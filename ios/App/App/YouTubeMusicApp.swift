@@ -1,6 +1,7 @@
 import SwiftUI
 import AVKit
 import AVFoundation
+import Observation
 
 @main
 struct YouTubeMusicApp: App {
@@ -18,6 +19,7 @@ final class MusicPlayerModel {
     var currentLyricIndex = 2
     var isLyricsPresented = false
     var isQueuePresented = false
+    private let duration: Double = 224
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
     private var timer: Timer?
@@ -39,16 +41,24 @@ final class MusicPlayerModel {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self, self.isPlaying else { return }
             self.progress = min(1, self.progress + 0.006)
-            self.currentLyricIndex = min(self.track.lyrics.count - 1, Int(self.progress * Double(self.track.lyrics.count)))
+            self.currentLyricIndex = self.track.lyrics.index(at: self.progress * self.duration)
             if self.progress >= 1 { self.isPlaying = false; self.audioPlayer.pause(); self.videoPlayer.pause() }
         }
     }
     func seek(_ value: Double) {
         progress = min(max(value, 0), 1)
-        currentLyricIndex = min(track.lyrics.count - 1, Int(progress * Double(track.lyrics.count)))
-        let time = CMTime(seconds: progress * 224, preferredTimescale: 600)
+        currentLyricIndex = track.lyrics.index(at: progress * duration)
+        let time = CMTime(seconds: progress * duration, preferredTimescale: 600)
         audioPlayer.seek(to: time)
         videoPlayer.seek(to: time)
+    }
+
+    func toggleMode() {
+        let wasPlaying = isPlaying
+        if wasPlaying { audioPlayer.pause(); videoPlayer.pause() }
+        mode = mode == .audio ? .video : .audio
+        seek(progress)
+        if wasPlaying { if mode == .audio { audioPlayer.play() } else { videoPlayer.play() } }
     }
 }
 
@@ -58,11 +68,28 @@ struct DemoTrack {
         LyricLine(time: "0:00", text: "Waiting in the car"), LyricLine(time: "0:06", text: "Waiting for the ride in the dark"), LyricLine(time: "0:12", text: "The night city grows"), LyricLine(time: "0:18", text: "Look and see the lights glow"), LyricLine(time: "0:24", text: "Waiting in the car"), LyricLine(time: "0:30", text: "Drinking in the night"), LyricLine(time: "0:36", text: "Follow the city lights")
     ])
 }
-struct LyricLine: Identifiable { let id = UUID(); let time: String; let text: String }
+struct LyricLine: Identifiable {
+    let id = UUID()
+    let seconds: Double
+    let time: String
+    let text: String
+
+    init(time: String, text: String) {
+        self.time = time
+        self.text = text
+        let parts = time.split(separator: ":").compactMap { Double($0) }
+        self.seconds = parts.count == 2 ? parts[0] * 60 + parts[1] : 0
+    }
+}
+
+private extension Array where Element == LyricLine {
+    func index(at seconds: Double) -> Int { lastIndex(where: { $0.seconds <= seconds }) ?? 0 }
+}
 
 struct MusicHomeView: View {
     @Environment(MusicPlayerModel.self) private var player
     var body: some View {
+        @Bindable var player = player
         NavigationStack {
             ScrollView { VStack(alignment: .leading, spacing: 22) { header; playerSurface; trackInfo; transport; lyricsPreview; nextUp }.padding(20).padding(.bottom, 90) }
                 .background(Color.black).navigationBarHidden(true)
@@ -75,7 +102,7 @@ struct MusicHomeView: View {
         if player.mode == .video { VideoPlayer(player: player.videoPlayer).frame(height: 280).clipShape(RoundedRectangle(cornerRadius: 22)) }
         else { AsyncImage(url: player.track.artworkURL) { phase in if case .success(let image) = phase { image.resizable().scaledToFill() } else { artworkPlaceholder } }.frame(height: 280).clipShape(RoundedRectangle(cornerRadius: 22)) }
         LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom).clipShape(RoundedRectangle(cornerRadius: 22))
-        HStack { Label(player.mode == .video ? "视频" : "音频", systemImage: player.mode == .video ? "video.fill" : "waveform").font(.caption.bold()).padding(10).background(.black.opacity(0.65), in: Capsule()); Spacer(); Button { player.mode = player.mode == .audio ? .video : .audio } label: { Image(systemName: player.mode == .audio ? "video.fill" : "waveform").frame(width: 40, height: 40).background(.white.opacity(0.18), in: Circle()) }.accessibilityLabel(player.mode == .audio ? "切换到视频" : "切换到音频") }.padding(16)
+        HStack { Label(player.mode == .video ? "视频" : "音频", systemImage: player.mode == .video ? "video.fill" : "waveform").font(.caption.bold()).padding(10).background(.black.opacity(0.65), in: Capsule()); Spacer(); Button { player.toggleMode() } label: { Image(systemName: player.mode == .audio ? "video.fill" : "waveform").frame(width: 40, height: 40).background(.white.opacity(0.18), in: Circle()) }.accessibilityLabel(player.mode == .audio ? "切换到视频" : "切换到音频") }.padding(16)
     } }
     private var artworkPlaceholder: some View { LinearGradient(colors: [.indigo, .purple, .orange], startPoint: .topLeading, endPoint: .bottomTrailing).overlay { Image(systemName: "music.note").font(.system(size: 66)).foregroundStyle(.white.opacity(0.75)) } }
     private var trackInfo: some View { HStack(alignment: .top) { VStack(alignment: .leading, spacing: 5) { Text(player.track.title).font(.title3.bold()); Text(player.track.artist + " · " + player.track.album).foregroundStyle(.secondary) }; Spacer(); Button {} label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多操作") } }

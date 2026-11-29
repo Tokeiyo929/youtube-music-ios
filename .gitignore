@@ -1,0 +1,4 @@
+ios/App/build/
+smoke/
+autotest/
+*.ipa

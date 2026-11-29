@@ -18,3 +18,29 @@ jobs:
         with:
           name: youtube-music-unsigned-ipa
           path: youtube-music-unsigned.ipa
+      - name: Upload simulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-music-simulator-evidence
+          path: |
+            smoke/
+            autotest/
+            smoke-console.txt
+            autotest-console.txt
+          if-no-files-found: ignore
+      - name: Build simulator app
+        working-directory: ios/App
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 'iPhone' | sed -E 's/.*\(([A-F0-9-]{36})\).*/\1/')
+          xcodebuild -project App.xcodeproj -scheme YouTubeMusic -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build
+      - name: Simulator smoke and self test
+        working-directory: .
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 'iPhone' | sed -E 's/.*\(([A-F0-9-]{36})\).*/\1/')
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" ios/App/build/Build/Products/Debug-iphonesimulator/YouTubeMusic.app
+          bash tests/test_simulator_runner.sh
+          bash tests/run_simulator_tests.sh "$UDID" smoke
+          bash tests/run_simulator_tests.sh "$UDID" autotest

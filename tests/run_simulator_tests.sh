@@ -29,5 +29,7 @@ test -f "$directory/done.txt"
 test "$(cat "$directory/done.txt")" = PASS
 grep -qx 'RESULT: ALL PASS' "$directory/result.txt"
 for name in $names; do test -s "$mode/$name.png"; done
-wait "$pid" || true
+status=0
+wait "$pid" || status=$?
+test "$status" -eq 0
 cat "$directory/result.txt"
