@@ -18,17 +18,6 @@ jobs:
         with:
           name: youtube-music-unsigned-ipa
           path: youtube-music-unsigned.ipa
-      - name: Upload simulator evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: youtube-music-simulator-evidence
-          path: |
-            smoke/
-            autotest/
-            smoke-console.txt
-            autotest-console.txt
-          if-no-files-found: ignore
       - name: Build simulator app
         working-directory: ios/App
         run: |
@@ -44,3 +33,19 @@ jobs:
           bash tests/test_simulator_runner.sh
           bash tests/run_simulator_tests.sh "$UDID" smoke
           bash tests/run_simulator_tests.sh "$UDID" autotest
+      - name: Upload simulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-music-simulator-evidence
+          path: |
+            smoke/
+            autotest/
+            smoke-console.txt
+            autotest-console.txt
+          if-no-files-found: ignore
+      - name: Publish IPA release
+        if: github.ref == 'refs/heads/master'
+        run: gh release create "ipa-${{ github.run_number }}" youtube-music-unsigned.ipa --title "YouTube Music IPA build ${{ github.run_number }}" --notes "Unsigned IPA and simulator smoke evidence"
+        env:
+          GH_TOKEN: ${{ github.token }}
