@@ -27,7 +27,7 @@ final class MusicPlayerModel {
     init() {
         audioPlayer = AVPlayer(url: DemoTrack.sample.audioURL)
         videoPlayer = AVPlayer(url: DemoTrack.sample.videoURL)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .music)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
     }
 
@@ -39,10 +39,12 @@ final class MusicPlayerModel {
             audioPlayer.pause(); videoPlayer.pause(); return
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            guard let self, self.isPlaying else { return }
-            self.progress = min(1, self.progress + 0.006)
-            self.currentLyricIndex = self.track.lyrics.index(at: self.progress * self.duration)
-            if self.progress >= 1 { self.isPlaying = false; self.audioPlayer.pause(); self.videoPlayer.pause() }
+            Task { @MainActor [weak self] in
+                guard let self, self.isPlaying else { return }
+                self.progress = min(1, self.progress + 0.006)
+                self.currentLyricIndex = self.track.lyrics.index(at: self.progress * self.duration)
+                if self.progress >= 1 { self.isPlaying = false; self.audioPlayer.pause(); self.videoPlayer.pause() }
+            }
         }
     }
     func seek(_ value: Double) {
