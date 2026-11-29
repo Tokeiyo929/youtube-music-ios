@@ -1,0 +1,26 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = { };
+ objectVersion = 56;
+ objects = {
+  100000000000000000000001 = {isa = PBXBuildFile; fileRef = 100000000000000000000002; };
+  100000000000000000000010 = {isa = PBXBuildFile; fileRef = 100000000000000000000011; };
+  100000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeMusicApp.swift; sourceTree = "<group>"; };
+  100000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestHarness.swift; sourceTree = "<group>"; };
+  100000000000000000000003 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = YouTubeMusic.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  100000000000000000000004 = {isa = PBXGroup; children = (100000000000000000000002, 100000000000000000000011); path = App; sourceTree = "<group>"; };
+  100000000000000000000005 = {isa = PBXGroup; children = (100000000000000000000004, 100000000000000000000003); sourceTree = "<group>"; };
+  100000000000000000000006 = {isa = PBXNativeTarget; buildConfigurationList = 100000000000000000000009; buildPhases = (100000000000000000000007, 100000000000000000000008); name = YouTubeMusic; productName = YouTubeMusic; productReference = 100000000000000000000003; productType = "com.apple.product-type.application"; };
+  100000000000000000000007 = {isa = PBXSourcesBuildPhase; files = (100000000000000000000001, 100000000000000000000010); };
+  100000000000000000000008 = {isa = PBXResourcesBuildPhase; files = (); };
+  100000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (10000000000000000000000A, 10000000000000000000000B); defaultConfigurationName = Release; };
+  10000000000000000000000A = {isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.example.youtubeMusic; PRODUCT_NAME = YouTubeMusic; INFOPLIST_FILE = App/Info.plist; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TARGETED_DEVICE_FAMILY = "1,2"; SDKROOT = iphoneos; };
+  10000000000000000000000B = {isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.example.youtubeMusic; PRODUCT_NAME = YouTubeMusic; INFOPLIST_FILE = App/Info.plist; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TARGETED_DEVICE_FAMILY = "1,2"; SDKROOT = iphoneos; };
+  10000000000000000000000C = {isa = PBXProject; buildConfigurationList = 10000000000000000000000D; compatibilityVersion = "Xcode 14.0"; mainGroup = 100000000000000000000005; productRefGroup = 100000000000000000000005; targets = (100000000000000000000006); };
+  10000000000000000000000D = {isa = XCConfigurationList; buildConfigurations = (10000000000000000000000E, 10000000000000000000000F); defaultConfigurationName = Release; };
+  10000000000000000000000E = {isa = XCBuildConfiguration; name = Debug; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; SWIFT_VERSION = 5.0; }; };
+  10000000000000000000000F = {isa = XCBuildConfiguration; name = Release; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; SWIFT_VERSION = 5.0; }; };
+ };
+ rootObject = 10000000000000000000000C;
+}

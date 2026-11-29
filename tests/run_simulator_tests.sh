@@ -1,0 +1,33 @@
+#!/bin/bash
+set -euo pipefail
+udid=$1
+mode=$2
+case "$mode" in
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics" ;;
+  autotest) argument=-autoTest; names= ;;
+  *) exit 1 ;;
+esac
+bundle=com.example.youtubeMusic
+container=$(xcrun simctl get_app_container "$udid" "$bundle" data)
+directory="$container/Library/Caches/tmp/$mode"
+mkdir -p "$directory" "$mode"
+rm -f "$directory"/done.txt "$directory"/result.txt "$directory"/now-* "$directory"/ack-*
+xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+xcrun simctl launch --console "$udid" "$bundle" "$argument" > "$mode-console.txt" 2>&1 &
+pid=$!
+for ((second=0; second<180; second++)); do
+  for name in $names; do
+    if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
+      xcrun simctl io "$udid" screenshot "$mode/$name.png"
+      : > "$directory/ack-$name"
+    fi
+  done
+  [ -f "$directory/done.txt" ] && break
+  sleep 1
+done
+test -f "$directory/done.txt"
+test "$(cat "$directory/done.txt")" = PASS
+grep -qx 'RESULT: ALL PASS' "$directory/result.txt"
+for name in $names; do test -s "$mode/$name.png"; done
+wait "$pid" || true
+cat "$directory/result.txt"
