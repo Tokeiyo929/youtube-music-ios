@@ -2,6 +2,7 @@ import SwiftUI
 import AVKit
 import AVFoundation
 import Observation
+import WebKit
 
 @main
 struct YouTubeMusicApp: App {
@@ -13,6 +14,7 @@ struct YouTubeMusicApp: App {
                 .environment(player)
                 .preferredColorScheme(.dark)
                 .task { TestHarness.startIfRequested() }
+                .task { await player.loadCatalog() }
         }
     }
 }
@@ -25,7 +27,7 @@ final class MusicPlayerModel {
         var id: String { rawValue }
     }
 
-    let track = DemoTrack.sample
+    var track = DemoTrack.bilibiliSample
     var mode: PlaybackMode = .audio
     var isPlaying = false
     var progress = 0.03
@@ -36,12 +38,32 @@ final class MusicPlayerModel {
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
     private var timer: Timer?
+    private let catalog = MusicCatalog()
 
     init() {
-        audioPlayer = AVPlayer(url: DemoTrack.sample.audioURL)
-        videoPlayer = AVPlayer(url: DemoTrack.sample.videoURL)
+        audioPlayer = AVPlayer(url: DemoTrack.bilibiliSample.audioURL)
+        videoPlayer = AVPlayer(url: DemoTrack.bilibiliSample.videoURL)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    func loadCatalog() async {
+        if let remote = await catalog.load().first {
+            track = remote
+            await refreshBilibiliStreams()
+        }
+    }
+
+    private func refreshBilibiliStreams() async {
+        guard let stream = await catalog.loadStream(bvid: track.bvid) else { return }
+        let audio = URL(string: stream.audioURL)
+        let video = URL(string: stream.videoURL)
+        let options: [String: Any] = [AVURLAssetHTTPHeaderFieldsKey: [
+            "Referer": "https://www.bilibili.com/",
+            "User-Agent": "youtube-music-ios/1.0"
+        ]]
+        if let audio { audioPlayer.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: audio, options: options))) }
+        if let video { videoPlayer.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: video, options: options))) }
     }
 
     func togglePlayback() {
@@ -96,14 +118,16 @@ struct DemoTrack {
     let audioURL: URL
     let videoURL: URL
     let lyrics: [LyricLine]
+    let bilibiliURL: URL
+    let bvid: String
 
-    static let sample = DemoTrack(
-        title: "Em Mây",
-        artist: "Hạnh Sino",
-        album: "Em Mây Mix",
+    static let bilibiliSample = DemoTrack(
+        title: "金玉良缘 DJ 降调版",
+        artist: "守家老锤石",
+        album: "国风大慢摇",
         artworkURL: URL(string: "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80")!,
         audioURL: URL(string: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")!,
-        videoURL: URL(string: "https://storage.googleapis.com/coverr-main/mp4/Mt_Baker.mp4")!,
+        videoURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
         lyrics: [
             LyricLine(time: "0:00", text: "Em mây trôi ngang qua thành phố"),
             LyricLine(time: "0:08", text: "Mang theo những câu chuyện chưa kể"),
@@ -111,8 +135,39 @@ struct DemoTrack {
             LyricLine(time: "0:24", text: "Và để trái tim được nghỉ ngơi"),
             LyricLine(time: "0:32", text: "Em mây bay qua tầng trời xanh"),
             LyricLine(time: "0:40", text: "Một ngày mới đang chờ phía trước")
-        ]
+        ],
+        bilibiliURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
+        bvid: "BV1d6Et6WE8E"
     )
+}
+
+struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
+struct RemoteTrack: Decodable {
+    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String
+    func demoTrack() -> DemoTrack {
+        let base = DemoTrack.bilibiliSample
+        let lines = lyrics_text.split(separator: "\n").enumerated().map { LyricLine(time: String(format: "0:%02d", $0.offset * 8), text: String($0.element)) }
+        return DemoTrack(title: title, artist: artist, album: album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines.isEmpty ? base.lyrics : lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid)
+    }
+}
+
+@MainActor final class MusicCatalog {
+    private let endpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/tracks")!
+    func load() async -> [DemoTrack] {
+        guard let (data, response) = try? await URLSession.shared.data(from: endpoint), (response as? HTTPURLResponse)?.statusCode == 200, let payload = try? JSONDecoder().decode(MusicCatalogResponse.self, from: data) else { return [DemoTrack.bilibiliSample] }
+        return payload.items.map { $0.demoTrack() }
+    }
+
+    func loadStream(bvid: String) async -> RemoteStream? {
+        guard let url = URL(string: endpoint.absoluteString + "/\(bvid)/stream"), let (data, response) = try? await URLSession.shared.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(RemoteStream.self, from: data)
+    }
+}
+
+struct RemoteStream: Decodable {
+    let audioURL: String
+    let videoURL: String
+    enum CodingKeys: String, CodingKey { case audioURL = "audio_url"; case videoURL = "video_url" }
 }
 
 struct LyricLine: Identifiable {
@@ -137,7 +192,7 @@ private enum PlayerStyle {
     static let background = Color(red: 0.16, green: 0.035, blue: 0.04)
     static let surface = Color.white.opacity(0.12)
     static let muted = Color.white.opacity(0.68)
-    static let sidePadding: CGFloat = 32
+    static let sidePadding: CGFloat = 64
 }
 
 struct MusicHomeView: View {
@@ -151,9 +206,9 @@ struct MusicHomeView: View {
                     topBar
                     modePicker
                     artwork(proxy: proxy)
-                        .padding(.top, 54)
+                        .padding(.top, 48)
                     titleBlock
-                        .padding(.top, 52)
+                        .padding(.top, 48)
                     actionRow
                         .padding(.top, 42)
                     playbackControls
@@ -213,14 +268,15 @@ struct MusicHomeView: View {
     private func artwork(proxy: GeometryProxy) -> some View {
         Group {
             if player.mode == .video {
-                VideoPlayer(player: player.videoPlayer)
+                BilibiliView(url: player.track.bilibiliURL)
             } else {
-                Image("em-may")
-                    .resizable()
-                    .scaledToFill()
+                AsyncImage(url: player.track.artworkURL) { phase in
+                    if case .success(let image) = phase { image.resizable().scaledToFill() }
+                    else { Image("em-may").resizable().scaledToFill() }
+                }
             }
         }
-        .frame(width: min(proxy.size.width - 64, 700), height: min(proxy.size.width - 64, 700))
+        .frame(width: min(proxy.size.width - 128, 700), height: min(proxy.size.width - 128, 700))
         .clipShape(RoundedRectangle(cornerRadius: 26))
         .overlay(alignment: .bottomTrailing) {
             if player.mode == .audio {
@@ -269,7 +325,7 @@ struct MusicHomeView: View {
         VStack(spacing: 20) {
             Slider(value: Binding(get: { player.progress }, set: player.seek)).tint(.white).padding(.horizontal, PlayerStyle.sidePadding)
             HStack { Text(timeString).font(.subheadline).foregroundStyle(PlayerStyle.muted); Spacer(); Text("3:25").font(.subheadline).foregroundStyle(PlayerStyle.muted) }.padding(.horizontal, PlayerStyle.sidePadding)
-            HStack(spacing: 16) {
+            HStack(spacing: 18) {
                 controlButton("shuffle", label: "随机播放")
                 controlButton("backward.fill", label: "上一首")
                 Button { player.togglePlayback() } label: {
@@ -305,4 +361,19 @@ struct LyricsView: View {
 struct QueueView: View {
     @Environment(MusicPlayerModel.self) private var player
     var body: some View { NavigationStack { List { Section("正在播放") { Label(player.track.title, systemImage: "waveform"); Label("Outro", systemImage: "music.note"); Label("Wait", systemImage: "music.note") } }.navigationTitle("播放队列").toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } } } } }
+}
+
+struct BilibiliView: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> WKWebView {
+        let view = WKWebView()
+        view.isOpaque = false
+        view.backgroundColor = .black
+        view.scrollView.isScrollEnabled = false
+        view.load(URLRequest(url: url))
+        return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {
+        if view.url != url { view.load(URLRequest(url: url)) }
+    }
 }
