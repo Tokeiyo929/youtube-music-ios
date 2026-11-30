@@ -1,8 +1,7 @@
 import SwiftUI
-import AVKit
 import AVFoundation
 import Observation
-import WebKit
+import AVKit
 
 @main
 struct YouTubeMusicApp: App {
@@ -34,7 +33,7 @@ final class MusicPlayerModel {
     var currentLyricIndex = 0
     var isLyricsPresented = false
     var isQueuePresented = false
-    private let duration: Double = 205
+    var duration: Double { max(track.duration, 1) }
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
     private var timer: Timer?
@@ -120,6 +119,7 @@ struct DemoTrack {
     let lyrics: [LyricLine]
     let bilibiliURL: URL
     let bvid: String
+    let duration: Double
 
     static let bilibiliSample = DemoTrack(
         title: "金玉良缘 DJ 降调版",
@@ -129,25 +129,27 @@ struct DemoTrack {
         audioURL: URL(string: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")!,
         videoURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
         lyrics: [
-            LyricLine(time: "0:00", text: "Em mây trôi ngang qua thành phố"),
-            LyricLine(time: "0:08", text: "Mang theo những câu chuyện chưa kể"),
-            LyricLine(time: "0:16", text: "Đêm nay mình cùng nghe gió hát"),
-            LyricLine(time: "0:24", text: "Và để trái tim được nghỉ ngơi"),
-            LyricLine(time: "0:32", text: "Em mây bay qua tầng trời xanh"),
-            LyricLine(time: "0:40", text: "Một ngày mới đang chờ phía trước")
+            LyricLine(time: "0:00", text: "就算是天定的良缘"),
+            LyricLine(time: "0:08", text: "也会有辛苦"),
+            LyricLine(time: "0:16", text: "和错"),
+            LyricLine(time: "0:24", text: "都不必太在乎"),
+            LyricLine(time: "0:32", text: "为爱退让并不是输"),
+            LyricLine(time: "0:40", text: "抓紧你的手走过"),
+            LyricLine(time: "0:48", text: "我的朝朝暮暮")
         ],
         bilibiliURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
-        bvid: "BV1d6Et6WE8E"
+        bvid: "BV1d6Et6WE8E",
+        duration: 181
     )
 }
 
 struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
 struct RemoteTrack: Decodable {
-    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String
+    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String; let duration_seconds: Int?
     func demoTrack() -> DemoTrack {
         let base = DemoTrack.bilibiliSample
-        let lines = lyrics_text.split(separator: "\n").enumerated().map { LyricLine(time: String(format: "0:%02d", $0.offset * 8), text: String($0.element)) }
-        return DemoTrack(title: title, artist: artist, album: album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines.isEmpty ? base.lyrics : lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid)
+        let lines = lyrics_text.split(separator: "\n").compactMap { LyricLine(lrc: String($0)) }
+        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines.isEmpty ? base.lyrics : lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, duration: Double(duration_seconds ?? Int(base.duration)))
     }
 }
 
@@ -181,6 +183,13 @@ struct LyricLine: Identifiable {
         self.text = text
         let parts = time.split(separator: ":").compactMap { Double($0) }
         self.seconds = parts.count == 2 ? parts[0] * 60 + parts[1] : 0
+    }
+
+    init?(lrc: String) {
+        let parts = lrc.split(separator: "]", maxSplits: 1, omittingEmptySubsequences: false)
+        let timestamp = parts.first.map { $0.dropFirst().split(separator: ":").compactMap { Double($0) } } ?? []
+        guard parts.count == 2, parts[0].hasPrefix("["), timestamp.count == 2 else { return nil }
+        self.init(time: String(parts[0].dropFirst()), text: String(parts[1]).trimmingCharacters(in: .whitespaces))
     }
 }
 
@@ -268,22 +277,19 @@ struct MusicHomeView: View {
     private func artwork(proxy: GeometryProxy) -> some View {
         Group {
             if player.mode == .video {
-                BilibiliView(url: player.track.bilibiliURL)
+                RemoteVideoView(player: player.videoPlayer)
             } else {
-                AsyncImage(url: player.track.artworkURL) { phase in
-                    if case .success(let image) = phase { image.resizable().scaledToFill() }
-                    else { Image("em-may").resizable().scaledToFill() }
-                }
+                Color.clear
             }
         }
-        .frame(width: min(proxy.size.width - 128, 700), height: min(proxy.size.width - 128, 700))
+        .frame(width: min(proxy.size.width - 64, 700), height: min(proxy.size.width - 64, 700))
         .clipShape(RoundedRectangle(cornerRadius: 26))
         .overlay(alignment: .bottomTrailing) {
             if player.mode == .audio {
                 Image(systemName: "music.note")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 58, height: 58)
                     .background(.black.opacity(0.42), in: Circle())
                     .padding(18)
             }
@@ -302,7 +308,8 @@ struct MusicHomeView: View {
     private var actionRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 14) {
-                HStack(spacing: 14) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider(); Image(systemName: "hand.thumbsdown") }
+                HStack(spacing: 14) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider().frame(height: 36); Image(systemName: "hand.thumbsdown") }
+                    .padding(.horizontal, 18)
                     .frame(height: 56)
                 actionButton("bubble.left.fill", value: "4")
                 actionButton("text.line.first.and.arrowtriangle.forward", value: "Save")
@@ -324,7 +331,7 @@ struct MusicHomeView: View {
     private var playbackControls: some View {
         VStack(spacing: 20) {
             Slider(value: Binding(get: { player.progress }, set: player.seek)).tint(.white).padding(.horizontal, PlayerStyle.sidePadding)
-            HStack { Text(timeString).font(.subheadline).foregroundStyle(PlayerStyle.muted); Spacer(); Text("3:25").font(.subheadline).foregroundStyle(PlayerStyle.muted) }.padding(.horizontal, PlayerStyle.sidePadding)
+            HStack { Text(timeString).font(.subheadline).foregroundStyle(PlayerStyle.muted); Spacer(); Text(durationString).font(.subheadline).foregroundStyle(PlayerStyle.muted) }.padding(.horizontal, PlayerStyle.sidePadding)
             HStack(spacing: 18) {
                 controlButton("shuffle", label: "随机播放")
                 controlButton("backward.fill", label: "上一首")
@@ -343,7 +350,8 @@ struct MusicHomeView: View {
         }
     }
 
-    private var timeString: String { let seconds = Int(player.progress * 205); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
+    private var timeString: String { let seconds = Int(player.progress * player.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
+    private var durationString: String { let seconds = Int(player.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
 
     private func controlButton(_ symbol: String, label: String) -> some View {
         Button {} label: { Image(systemName: symbol).font(.system(size: 30, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel(label)
@@ -363,17 +371,22 @@ struct QueueView: View {
     var body: some View { NavigationStack { List { Section("正在播放") { Label(player.track.title, systemImage: "waveform"); Label("Outro", systemImage: "music.note"); Label("Wait", systemImage: "music.note") } }.navigationTitle("播放队列").toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } } } } }
 }
 
-struct BilibiliView: UIViewRepresentable {
-    let url: URL
-    func makeUIView(context: Context) -> WKWebView {
-        let view = WKWebView()
-        view.isOpaque = false
-        view.backgroundColor = .black
-        view.scrollView.isScrollEnabled = false
-        view.load(URLRequest(url: url))
+struct RemoteVideoView: UIViewRepresentable {
+    let player: AVPlayer
+    func makeUIView(context: Context) -> VideoPlayerView {
+        let view = VideoPlayerView()
+        view.player = player
         return view
     }
-    func updateUIView(_ view: WKWebView, context: Context) {
-        if view.url != url { view.load(URLRequest(url: url)) }
+    func updateUIView(_ view: VideoPlayerView, context: Context) {
+        view.player = player
     }
+}
+
+final class VideoPlayerView: UIView {
+    var player: AVPlayer? { didSet { playerLayer.player = player } }
+    private let playerLayer = AVPlayerLayer()
+    override init(frame: CGRect) { super.init(frame: frame); backgroundColor = .black; layer.addSublayer(playerLayer) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() { super.layoutSubviews(); playerLayer.frame = bounds; playerLayer.videoGravity = .resizeAspectFill }
 }
