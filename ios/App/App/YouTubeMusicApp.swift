@@ -58,7 +58,7 @@ final class MusicPlayerModel {
         guard let stream = await catalog.loadStream(bvid: track.bvid) else { return }
         let audio = URL(string: stream.audioURL)
         let video = URL(string: stream.videoURL)
-        let options: [String: Any] = [AVURLAssetHTTPHeaderFieldsKey: [
+        let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": [
             "Referer": "https://www.bilibili.com/",
             "User-Agent": "youtube-music-ios/1.0"
         ]]
