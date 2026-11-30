@@ -8,9 +8,21 @@ enum TestHarness {
             writeResult(mode: "autotest")
             finish()
         } else if arguments.contains("-autoSmoke") {
-            for name in ["01-listening", "02-video", "03-lyrics"] { writeMarker(mode: "smoke", name: name) }
-            writeResult(mode: "smoke")
-            finish()
+            // Wait for WindowGroup and the first SwiftUI frame before the runner captures.
+            // The runner acknowledges each marker, so keep the process alive through all screenshots.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                writeMarker(mode: "smoke", name: "01-listening")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    writeMarker(mode: "smoke", name: "02-video")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        writeMarker(mode: "smoke", name: "03-lyrics")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                            writeResult(mode: "smoke")
+                            finish()
+                        }
+                    }
+                }
+            }
         }
         #endif
     }
