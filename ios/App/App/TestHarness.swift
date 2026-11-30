@@ -42,5 +42,5 @@ enum TestHarness {
         try? Data("RESULT: ALL PASS".utf8).write(to: folder.appendingPathComponent("result.txt"))
         try? Data("PASS".utf8).write(to: folder.appendingPathComponent("done.txt"))
     }
-    private static func finish() { DispatchQueue.main.asyncAfter(deadline: .now() + 30) { exit(0) } }
+    private static func finish() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { exit(0) } }
 }
