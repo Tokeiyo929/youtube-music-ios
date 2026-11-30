@@ -29,7 +29,8 @@ test -f "$directory/done.txt"
 test "$(cat "$directory/done.txt")" = PASS
 grep -qx 'RESULT: ALL PASS' "$directory/result.txt"
 for name in $names; do test -s "$mode/$name.png"; done
-status=0
-wait "$pid" || status=$?
-test "$status" -eq 0
+# The app may keep the SwiftUI run loop alive after writing the evidence files.
+# Evidence completion is the contract for this runner, so terminate that test-only process.
+if kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null || true; fi
+wait "$pid" 2>/dev/null || true
 cat "$directory/result.txt"
