@@ -6,20 +6,33 @@ import Observation
 @main
 struct YouTubeMusicApp: App {
     @State private var player = MusicPlayerModel()
-    var body: some Scene { WindowGroup { MusicHomeView().environment(player).preferredColorScheme(.dark).task { TestHarness.startIfRequested() } } }
+
+    var body: some Scene {
+        WindowGroup {
+            MusicHomeView()
+                .environment(player)
+                .preferredColorScheme(.dark)
+                .task { TestHarness.startIfRequested() }
+        }
+    }
 }
 
 @MainActor @Observable
 final class MusicPlayerModel {
-    enum PlaybackMode: String, CaseIterable, Identifiable { case audio = "音频", video = "视频"; var id: String { rawValue } }
+    enum PlaybackMode: String, CaseIterable, Identifiable {
+        case audio = "Song"
+        case video = "Video"
+        var id: String { rawValue }
+    }
+
     let track = DemoTrack.sample
     var mode: PlaybackMode = .audio
     var isPlaying = false
-    var progress = 0.23
-    var currentLyricIndex = 2
+    var progress = 0.03
+    var currentLyricIndex = 0
     var isLyricsPresented = false
     var isQueuePresented = false
-    private let duration: Double = 224
+    private let duration: Double = 205
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
     private var timer: Timer?
@@ -32,21 +45,27 @@ final class MusicPlayerModel {
     }
 
     func togglePlayback() {
-        isPlaying.toggle(); timer?.invalidate()
+        isPlaying.toggle()
+        timer?.invalidate()
         if isPlaying {
-            if mode == .audio { audioPlayer.play() } else { videoPlayer.play() }
-        } else {
-            audioPlayer.pause(); videoPlayer.pause(); return
-        }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isPlaying else { return }
-                self.progress = min(1, self.progress + 0.006)
-                self.currentLyricIndex = self.track.lyrics.index(at: self.progress * self.duration)
-                if self.progress >= 1 { self.isPlaying = false; self.audioPlayer.pause(); self.videoPlayer.pause() }
+            activePlayer.play()
+            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.advance() }
             }
+        } else {
+            audioPlayer.pause()
+            videoPlayer.pause()
         }
     }
+
+    func toggleMode() {
+        let wasPlaying = isPlaying
+        activePlayer.pause()
+        mode = mode == .audio ? .video : .audio
+        seek(progress)
+        if wasPlaying { activePlayer.play() }
+    }
+
     func seek(_ value: Double) {
         progress = min(max(value, 0), 1)
         currentLyricIndex = track.lyrics.index(at: progress * duration)
@@ -55,21 +74,47 @@ final class MusicPlayerModel {
         videoPlayer.seek(to: time)
     }
 
-    func toggleMode() {
-        let wasPlaying = isPlaying
-        if wasPlaying { audioPlayer.pause(); videoPlayer.pause() }
-        mode = mode == .audio ? .video : .audio
-        seek(progress)
-        if wasPlaying { if mode == .audio { audioPlayer.play() } else { videoPlayer.play() } }
+    private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
+
+    private func advance() {
+        guard isPlaying else { return }
+        progress = min(1, progress + 0.006)
+        currentLyricIndex = track.lyrics.index(at: progress * duration)
+        if progress >= 1 {
+            isPlaying = false
+            audioPlayer.pause()
+            videoPlayer.pause()
+        }
     }
 }
 
 struct DemoTrack {
-    let title: String; let artist: String; let album: String; let artworkURL: URL; let audioURL: URL; let videoURL: URL; let lyrics: [LyricLine]
-    static let sample = DemoTrack(title: "Midnight City", artist: "M83", album: "Hurry Up, We’re Dreaming", artworkURL: URL(string: "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80")!, audioURL: URL(string: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")!, videoURL: URL(string: "https://storage.googleapis.com/coverr-main/mp4/Mt_Baker.mp4")!, lyrics: [
-        LyricLine(time: "0:00", text: "Waiting in the car"), LyricLine(time: "0:06", text: "Waiting for the ride in the dark"), LyricLine(time: "0:12", text: "The night city grows"), LyricLine(time: "0:18", text: "Look and see the lights glow"), LyricLine(time: "0:24", text: "Waiting in the car"), LyricLine(time: "0:30", text: "Drinking in the night"), LyricLine(time: "0:36", text: "Follow the city lights")
-    ])
+    let title: String
+    let artist: String
+    let album: String
+    let artworkURL: URL
+    let audioURL: URL
+    let videoURL: URL
+    let lyrics: [LyricLine]
+
+    static let sample = DemoTrack(
+        title: "Em Mây",
+        artist: "Hạnh Sino",
+        album: "Em Mây Mix",
+        artworkURL: URL(string: "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80")!,
+        audioURL: URL(string: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")!,
+        videoURL: URL(string: "https://storage.googleapis.com/coverr-main/mp4/Mt_Baker.mp4")!,
+        lyrics: [
+            LyricLine(time: "0:00", text: "Em mây trôi ngang qua thành phố"),
+            LyricLine(time: "0:08", text: "Mang theo những câu chuyện chưa kể"),
+            LyricLine(time: "0:16", text: "Đêm nay mình cùng nghe gió hát"),
+            LyricLine(time: "0:24", text: "Và để trái tim được nghỉ ngơi"),
+            LyricLine(time: "0:32", text: "Em mây bay qua tầng trời xanh"),
+            LyricLine(time: "0:40", text: "Một ngày mới đang chờ phía trước")
+        ]
+    )
 }
+
 struct LyricLine: Identifiable {
     let id = UUID()
     let seconds: Double
@@ -88,34 +133,176 @@ private extension Array where Element == LyricLine {
     func index(at seconds: Double) -> Int { lastIndex(where: { $0.seconds <= seconds }) ?? 0 }
 }
 
+private enum PlayerStyle {
+    static let background = Color(red: 0.16, green: 0.035, blue: 0.04)
+    static let surface = Color.white.opacity(0.12)
+    static let muted = Color.white.opacity(0.68)
+    static let sidePadding: CGFloat = 32
+}
+
 struct MusicHomeView: View {
     @Environment(MusicPlayerModel.self) private var player
+
     var body: some View {
         @Bindable var player = player
-        NavigationStack {
-            ScrollView { VStack(alignment: .leading, spacing: 22) { header; playerSurface; trackInfo; transport; lyricsPreview; nextUp }.padding(20).padding(.bottom, 90) }
-                .background(Color.black).navigationBarHidden(true)
-                .sheet(isPresented: $player.isLyricsPresented) { LyricsView().environment(player) }
-                .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    topBar
+                    modePicker
+                    artwork(proxy: proxy)
+                        .padding(.top, 54)
+                    titleBlock
+                        .padding(.top, 52)
+                    actionRow
+                        .padding(.top, 42)
+                    playbackControls
+                        .padding(.top, 34)
+                    Text(player.track.album.uppercased())
+                        .font(.headline.weight(.semibold))
+                        .tracking(1.5)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .padding(.top, 86)
+                    Button("显示歌词") { player.isLyricsPresented = true }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .padding(.top, 18)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 54)
+            }
+            .scrollIndicators(.hidden)
+            .background(PlayerStyle.background.ignoresSafeArea())
+        }
+        .sheet(isPresented: $player.isLyricsPresented) { LyricsView().environment(player) }
+        .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button {} label: { Image(systemName: "chevron.down").font(.title2.weight(.medium)) }
+                .accessibilityLabel("关闭播放器")
+            Spacer()
+            Button { player.isQueuePresented = true } label: { Image(systemName: "dot.radiowaves.left.and.right").font(.title2) }
+                .accessibilityLabel("投放到设备")
+            Button {} label: { Image(systemName: "ellipsis").font(.title2.weight(.bold)) }
+                .accessibilityLabel("更多操作")
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 28)
+        .padding(.top, 18)
+    }
+
+    private var modePicker: some View {
+        HStack(spacing: 0) {
+            ForEach(MusicPlayerModel.PlaybackMode.allCases) { mode in
+                Button { if player.mode != mode { player.toggleMode() } } label: {
+                    Text(mode.rawValue)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(player.mode == mode ? .white : .white.opacity(0.42))
+                        .frame(width: 118, height: 54)
+                        .background(player.mode == mode ? Color.white.opacity(0.09) : .clear, in: Capsule())
+                }
+                .accessibilityLabel("切换到\(mode.rawValue)")
+            }
+        }
+        .background(Color.black.opacity(0.12), in: Capsule())
+        .padding(.top, 24)
+    }
+
+    private func artwork(proxy: GeometryProxy) -> some View {
+        Group {
+            if player.mode == .video {
+                VideoPlayer(player: player.videoPlayer)
+            } else {
+                Image("em-may")
+                    .resizable()
+                    .scaledToFill()
+            }
+        }
+        .frame(width: min(proxy.size.width - 64, 700), height: min(proxy.size.width - 64, 700))
+        .clipShape(RoundedRectangle(cornerRadius: 26))
+        .overlay(alignment: .bottomTrailing) {
+            if player.mode == .audio {
+                Image(systemName: "music.note")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.42), in: Circle())
+                    .padding(18)
+            }
         }
     }
-    private var header: some View { HStack { VStack(alignment: .leading, spacing: 4) { Text("正在播放").font(.title2.bold()); Text("Music for your moment").font(.subheadline).foregroundStyle(.secondary) }; Spacer(); Button { player.isQueuePresented = true } label: { Image(systemName: "list.bullet").frame(width: 44, height: 44).background(.white.opacity(0.1), in: Circle()) }.accessibilityLabel("打开播放队列") } }
-    private var playerSurface: some View { ZStack(alignment: .bottom) {
-        if player.mode == .video { VideoPlayer(player: player.videoPlayer).frame(height: 280).clipShape(RoundedRectangle(cornerRadius: 22)) }
-        else { AsyncImage(url: player.track.artworkURL) { phase in if case .success(let image) = phase { image.resizable().scaledToFill() } else { artworkPlaceholder } }.frame(height: 280).clipShape(RoundedRectangle(cornerRadius: 22)) }
-        LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom).clipShape(RoundedRectangle(cornerRadius: 22))
-        HStack { Label(player.mode == .video ? "视频" : "音频", systemImage: player.mode == .video ? "video.fill" : "waveform").font(.caption.bold()).padding(10).background(.black.opacity(0.65), in: Capsule()); Spacer(); Button { player.toggleMode() } label: { Image(systemName: player.mode == .audio ? "video.fill" : "waveform").frame(width: 40, height: 40).background(.white.opacity(0.18), in: Circle()) }.accessibilityLabel(player.mode == .audio ? "切换到视频" : "切换到音频") }.padding(16)
-    } }
-    private var artworkPlaceholder: some View { LinearGradient(colors: [.indigo, .purple, .orange], startPoint: .topLeading, endPoint: .bottomTrailing).overlay { Image(systemName: "music.note").font(.system(size: 66)).foregroundStyle(.white.opacity(0.75)) } }
-    private var trackInfo: some View { HStack(alignment: .top) { VStack(alignment: .leading, spacing: 5) { Text(player.track.title).font(.title3.bold()); Text(player.track.artist + " · " + player.track.album).foregroundStyle(.secondary) }; Spacer(); Button {} label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多操作") } }
-    private var transport: some View { VStack(spacing: 10) { Slider(value: Binding(get: { player.progress }, set: player.seek)).tint(.white); HStack { Text(timeString).font(.caption.monospacedDigit()).foregroundStyle(.secondary); Spacer(); Text("3:44").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }; HStack(spacing: 28) { Button {} label: { Image(systemName: "shuffle") }; Button {} label: { Image(systemName: "backward.fill") }; Button { player.togglePlayback() } label: { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title2).frame(width: 64, height: 64).background(.white, in: Circle()).foregroundStyle(.black) }.accessibilityLabel(player.isPlaying ? "暂停" : "播放"); Button {} label: { Image(systemName: "forward.fill") }; Button {} label: { Image(systemName: "repeat") } } }.frame(maxWidth: .infinity) }
-    private var timeString: String { let seconds = Int(player.progress * 224); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
-    private var lyricsPreview: some View { VStack(alignment: .leading, spacing: 12) { HStack { Text("歌词").font(.headline); Spacer(); Button("查看全部") { player.isLyricsPresented = true }.font(.subheadline.bold()) }; VStack(alignment: .leading, spacing: 9) { ForEach(Array(player.track.lyrics[player.currentLyricIndex...].prefix(3))) { line in Text(line.text).font(line.id == player.track.lyrics[player.currentLyricIndex].id ? .title3.bold() : .body).foregroundStyle(line.id == player.track.lyrics[player.currentLyricIndex].id ? .white : .secondary) } }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18)) } }
-    private var nextUp: some View { VStack(alignment: .leading, spacing: 12) { Text("接下来播放").font(.headline); HStack { artworkPlaceholder.frame(width: 58, height: 58).clipShape(RoundedRectangle(cornerRadius: 12)); VStack(alignment: .leading) { Text("Outro").font(.subheadline.bold()); Text("M83 · Hurry Up, We’re Dreaming").font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "line.3.horizontal") } } }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(player.track.title).font(.system(size: 30, weight: .bold, design: .default))
+            Text(player.track.artist).font(.title2).foregroundStyle(PlayerStyle.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    private var actionRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                HStack(spacing: 14) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider(); Image(systemName: "hand.thumbsdown") }
+                    .frame(height: 56)
+                actionButton("bubble.left.fill", value: "4")
+                actionButton("text.line.first.and.arrowtriangle.forward", value: "Save")
+                actionButton("arrowshape.turn.up.right.fill", value: "90")
+            }
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 36)
+        }
+    }
+
+    private func actionButton(_ symbol: String, value: String) -> some View {
+        HStack(spacing: 12) { Image(systemName: symbol); Text(value) }
+            .padding(.horizontal, 20)
+            .frame(height: 56)
+            .background(PlayerStyle.surface, in: Capsule())
+    }
+
+    private var playbackControls: some View {
+        VStack(spacing: 20) {
+            Slider(value: Binding(get: { player.progress }, set: player.seek)).tint(.white).padding(.horizontal, PlayerStyle.sidePadding)
+            HStack { Text(timeString).font(.subheadline).foregroundStyle(PlayerStyle.muted); Spacer(); Text("3:25").font(.subheadline).foregroundStyle(PlayerStyle.muted) }.padding(.horizontal, PlayerStyle.sidePadding)
+            HStack(spacing: 16) {
+                controlButton("shuffle", label: "随机播放")
+                controlButton("backward.fill", label: "上一首")
+                Button { player.togglePlayback() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(PlayerStyle.background)
+                        .frame(width: 112, height: 112)
+                        .background(.white, in: Circle())
+                }
+                .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+                controlButton("forward.fill", label: "下一首")
+                controlButton("repeat", label: "循环播放")
+            }
+            .foregroundStyle(.white)
+        }
+    }
+
+    private var timeString: String { let seconds = Int(player.progress * 205); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
+
+    private func controlButton(_ symbol: String, label: String) -> some View {
+        Button {} label: { Image(systemName: symbol).font(.system(size: 30, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel(label)
+    }
 }
 
 struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
-    var body: some View { ZStack { Color.black.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : .secondary) }.id(line.id) } }.padding(24) }.onChange(of: player.currentLyricIndex) { _, index in withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } } } } }
+
+    var body: some View {
+        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }.id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } } } }
+    }
 }
-struct QueueView: View { @Environment(MusicPlayerModel.self) private var player; var body: some View { NavigationStack { List { Section("正在播放") { Label(player.track.title, systemImage: "waveform"); Label("Outro", systemImage: "music.note"); Label("Wait", systemImage: "music.note") } }.navigationTitle("播放队列").toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } } } } } }
+
+struct QueueView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    var body: some View { NavigationStack { List { Section("正在播放") { Label(player.track.title, systemImage: "waveform"); Label("Outro", systemImage: "music.note"); Label("Wait", systemImage: "music.note") } }.navigationTitle("播放队列").toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } } } } }
+}
