@@ -83,7 +83,10 @@ final class MusicPlayerModel {
     }
 
     /// Prepends a timestamped diagnostics line, keeping the overlay bounded.
-    private func note(_ text: String) {
+    /// Internal so the harness probe views (LyricsView.onAppear) can also
+    /// report through the overlay: stdout capture has been flaky (ipa-62),
+    /// the diagnostics bar is the reliable evidence channel.
+    func note(_ text: String) {
         let stamp = Int(Date().timeIntervalSince1970) % 1000
         let previous = diagnostics.split(separator: "\n").prefix(4)
         diagnostics = "\(stamp)s \(text)" + (previous.isEmpty ? "" : "\n" + previous.joined(separator: "\n"))
@@ -742,7 +745,7 @@ struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
-        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }.id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in guard player.track.lyrics.indices.contains(index) else { return }; withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } } } }
+        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }.id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in guard player.track.lyrics.indices.contains(index) else { return }; withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } }.onAppear { print("HARNESS lyrics onAppear"); player.note("lyrics view appeared") } } }
     }
 }
 
