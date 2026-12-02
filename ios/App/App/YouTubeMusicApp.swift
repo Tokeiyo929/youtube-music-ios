@@ -47,13 +47,16 @@ final class MusicPlayerModel {
     }
 
     func loadCatalog() async {
-        if let remote = await catalog.load().first {
-            track = remote
-            playbackState = PlaybackState(duration: remote.duration, lyricTimes: remote.lyrics.map(\.seconds))
-        }
-        // Resolve streams on-device even when the catalog is unreachable:
-        // the sample track's Bilibili IDs still work with a direct playurl call.
+        // Resolve playable streams before anything else: the playurl call is the
+        // only path playback depends on, while the catalog endpoint can hang for
+        // the session's full timeout when its domain is unreachable — users who
+        // press play during that window would get nothing but a stalled sample.
         await refreshBilibiliStreams()
+        guard let remote = await catalog.load().first else { return }
+        let bvidChanged = remote.bvid != track.bvid
+        track = remote
+        playbackState = PlaybackState(duration: remote.duration, lyricTimes: remote.lyrics.map(\.seconds))
+        if bvidChanged { await refreshBilibiliStreams() }
     }
 
     private func refreshBilibiliStreams() async {
@@ -167,7 +170,9 @@ struct RemoteTrack: Decodable {
 @MainActor final class MusicCatalog {
     private let endpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/tracks")!
     func load() async -> [DemoTrack] {
-        guard let (data, response) = try? await URLSession.shared.data(from: endpoint), (response as? HTTPURLResponse)?.statusCode == 200, let payload = try? JSONDecoder().decode(MusicCatalogResponse.self, from: data) else { return [DemoTrack.bilibiliSample] }
+        var request = URLRequest(url: endpoint)
+        request.timeoutInterval = 8
+        guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200, let payload = try? JSONDecoder().decode(MusicCatalogResponse.self, from: data) else { return [DemoTrack.bilibiliSample] }
         return payload.items.map { $0.demoTrack() }
     }
 
