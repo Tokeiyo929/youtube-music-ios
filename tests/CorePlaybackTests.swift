@@ -89,7 +89,7 @@ struct CorePlaybackTests {
         precondition(http.statusCode == 200, "expected 200, got \(http.statusCode)")
         precondition(String(decoding: data, as: UTF8.self) == "HELLO-DASH-SEGMENT", "body mismatch")
         precondition(http.value(forHTTPHeaderField: "X-Echo-Referer") == "https://www.bilibili.com/", "Referer not injected")
-        precondition(http.value(forHTTPHeaderField: "X-Echo-User-Agent") == "youtube-music-ios/1.0", "User-Agent not injected")
+        precondition(http.value(forHTTPHeaderField: "X-Echo-User-Agent")?.hasPrefix("Mozilla/5.0 (iPhone") == true, "browser User-Agent not injected")
         precondition(http.value(forHTTPHeaderField: "X-Echo-Range") == "bytes=1024-", "Range not forwarded")
         precondition(http.value(forHTTPHeaderField: "Accept-Ranges") == "bytes")
 

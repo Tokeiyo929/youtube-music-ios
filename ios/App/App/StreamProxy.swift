@@ -13,7 +13,13 @@ final class StreamProxyServer {
 
     static let injectedHeaders = [
         "Referer": "https://www.bilibili.com/",
-        "User-Agent": "youtube-music-ios/1.0",
+        // Bilibili's CDN edge hard-rejects unknown User-Agents with the
+        // non-standard 781 status regardless of Referer or Range (verified
+        // against the live API: a browser-like UA passes the edge while
+        // youtube-music-ios/1.0 gets 781), so the relay must present a
+        // browser UA. URLSession follows the edge's cross-host redirect and
+        // re-applies these headers to the redirected request.
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
     ]
 
     /// CDN hosts Bilibili hands out in playurl responses (overseas mirrors sit
