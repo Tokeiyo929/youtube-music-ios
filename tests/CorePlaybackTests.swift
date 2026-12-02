@@ -15,6 +15,7 @@ struct CorePlaybackTests {
         catalogDecodeChecks()
         queueSearchChecks()
         localPlayCounterChecks()
+        localLikeStoreChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -94,6 +95,24 @@ struct CorePlaybackTests {
         LocalPlayCounter.increment(bvid: "BV11113zgENH", defaults: defaults)
         precondition(LocalPlayCounter.count(for: "BV1d6Et6WE8E", defaults: defaults) == 2, "counts are per-track")
         precondition(LocalPlayCounter.counts(defaults: defaults)["BV11113zgENH"] == 1, "other track's count stays independent")
+    }
+
+    /// Local like set: toggling flips the state and persists it, per-track,
+    /// isolated to the injected defaults suite.
+    static func localLikeStoreChecks() {
+        let suite = "coretest.likes.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "fresh track starts unliked")
+        precondition(LocalLikeStore.toggle("BV1d6Et6WE8E", defaults: defaults), "the first toggle likes the track")
+        precondition(LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like persists in the store")
+        precondition(!LocalLikeStore.toggle("BV1d6Et6WE8E", defaults: defaults), "a second toggle unlikes")
+        precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults))
+        LocalLikeStore.toggle("BV11113zgENH", defaults: defaults)
+        precondition(LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "likes are per-track")
+        precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "other track's like stays independent")
     }
 
     /// Speed cycle (PlaybackSpeed): the full 1 → 1.25 → 1.5 → 2 → 1 loop,

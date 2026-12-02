@@ -137,3 +137,30 @@ enum LocalPlayCounter {
         return tally
     }
 }
+
+/// Local like set: YouTube Music's thumb toggles on and stays liked across
+/// launches, stored as a bvid array in UserDefaults — the device-side mirror
+/// of a playlist/likes service this client doesn't have yet. Kept here so
+/// the Foundation-only core test layer can exercise it with an isolated
+/// defaults suite, exactly like LocalPlayCounter.
+enum LocalLikeStore {
+    static let storageKey = "local_liked_bvids"
+
+    static func isLiked(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
+        liked(defaults: defaults).contains(bvid)
+    }
+
+    /// Flips the like and reports the new state. Entries written outside
+    /// this type must not sink the rest, so the read is defensive too.
+    @discardableResult
+    static func toggle(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
+        var set = liked(defaults: defaults)
+        if set.contains(bvid) { set.remove(bvid) } else { set.insert(bvid) }
+        defaults.set(Array(set), forKey: storageKey)
+        return set.contains(bvid)
+    }
+
+    static func liked(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: storageKey) ?? [])
+    }
+}

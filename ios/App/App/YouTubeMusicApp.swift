@@ -80,6 +80,7 @@ final class MusicPlayerModel {
         installLockScreenControls()
         observeAudioSessionInterruptions()
         playCounts = LocalPlayCounter.counts()
+        likedBvids = LocalLikeStore.liked()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
             player.publisher(for: \.timeControlStatus).sink { [weak self] status in
@@ -381,6 +382,20 @@ final class MusicPlayerModel {
     /// Display read for the play tally; @Observable tracks the playCounts
     /// mutation so rows and the player chip update live.
     func playCount(for bvid: String) -> Int { playCounts[bvid] ?? 0 }
+
+    // MARK: Like toggle (YouTube Music's thumb) + share
+
+    /// Mirrors LocalLikeStore so SwiftUI observes changes; the store stays
+    /// the source of truth across launches.
+    private(set) var likedBvids: Set<String>
+
+    var isLiked: Bool { likedBvids.contains(track.bvid) }
+
+    func toggleLike() {
+        let liked = LocalLikeStore.toggle(track.bvid)
+        likedBvids = LocalLikeStore.liked()
+        note("like \(liked ? "on" : "off")")
+    }
 
     /// Jumps to a lyric line's timestamp (YouTube Music's tap-a-line-to-seek).
     /// Clamped against a zero duration; seek() keeps the playing state.
@@ -881,12 +896,29 @@ struct MusicHomeView: View {
             // lineLimit(1) lost its glyph entirely (CI 46895213889). The
             // play icon carries the meaning; the queue row shows the unit.
             actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid))")
-            HStack(spacing: 8) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider().frame(height: 20); Image(systemName: "hand.thumbsdown") }
+            // Like chip, YouTube Music's thumb: toggles and persists locally.
+            Button { player.toggleLike() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
+                    Text("615")
+                    Divider().frame(height: 20)
+                    Image(systemName: "hand.thumbsdown")
+                }
                 .padding(.horizontal, 12)
                 .frame(height: 40)
+                .background(PlayerStyle.surface, in: Capsule())
+            }
+            .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
             actionButton("bubble.left.fill", value: "4")
             actionButton("text.line.first.and.arrowtriangle.forward", value: "Save")
-            actionButton("arrowshape.turn.up.right.fill", value: "90")
+            ShareLink(item: player.track.bilibiliURL) {
+                HStack(spacing: 6) { Image(systemName: "arrowshape.turn.up.right.fill"); Text("90") }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(PlayerStyle.surface, in: Capsule())
+            }
+            .accessibilityLabel("分享")
         }
         .font(.callout.weight(.semibold))
         .foregroundStyle(.white)
