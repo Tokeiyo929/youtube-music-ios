@@ -448,57 +448,6 @@ extension MusicPlayerModel {
     }
 }
 
-struct DemoTrack {
-    let title: String
-    let artist: String
-    let album: String
-    let artworkURL: URL
-    let audioURL: URL
-    let videoURL: URL
-    let lyrics: [LyricLine]
-    let bilibiliURL: URL
-    let bvid: String
-    let cid: UInt64
-    let duration: Double
-
-    static let bilibiliSample = DemoTrack(
-        title: "金玉良缘 DJ 降调版",
-        artist: "守家老锤石",
-        album: "国风大慢摇",
-        artworkURL: URL(string: "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80")!,
-        audioURL: URL(string: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")!,
-        videoURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
-        lyrics: [
-            LyricLine(time: "0:00", text: "就算是天定的良缘"),
-            LyricLine(time: "0:08", text: "也会有辛苦"),
-            LyricLine(time: "0:16", text: "和错"),
-            LyricLine(time: "0:24", text: "都不必太在乎"),
-            LyricLine(time: "0:32", text: "为爱退让并不是输"),
-            LyricLine(time: "0:40", text: "抓紧你的手走过"),
-            LyricLine(time: "0:48", text: "我的朝朝暮暮")
-        ],
-        bilibiliURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
-        bvid: "BV1d6Et6WE8E",
-        cid: 38935396652,
-        duration: 181
-    )
-}
-
-struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
-struct RemoteTrack: Decodable {
-    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String; let duration_seconds: Int?; let cid: UInt64?
-    func demoTrack() -> DemoTrack {
-        let base = DemoTrack.bilibiliSample
-        // Sorted so display order matches PlaybackState's index lookup even
-        // when the file lists lines out of order. No sample substitution: an
-        // unparsable payload shows nothing rather than another song's lyrics.
-        let lines = lyrics_text
-            .split(separator: "\n")
-            .flatMap { LyricLine.parse($0) }
-            .sorted { $0.seconds < $1.seconds }
-        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, cid: cid ?? base.cid, duration: Double(duration_seconds ?? Int(base.duration)))
-    }
-}
 
 @MainActor final class MusicCatalog {
     private let endpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/tracks")!

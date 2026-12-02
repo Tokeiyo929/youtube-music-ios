@@ -1,0 +1,85 @@
+import Foundation
+
+/// Track model, the sample queue entry, and the remote catalog payload.
+/// Kept in its own Foundation-only file so the swiftc core test layer can
+/// compile and exercise the decoding logic (see tests/CorePlaybackTests.swift).
+struct DemoTrack {
+    let title: String
+    let artist: String
+    let album: String
+    let artworkURL: URL
+    let audioURL: URL
+    let videoURL: URL
+    let lyrics: [LyricLine]
+    let bilibiliURL: URL
+    let bvid: String
+    let cid: UInt64
+    let duration: Double
+
+    static let bilibiliSample = DemoTrack(
+        title: "金玉良缘 DJ 降调版",
+        artist: "守家老锤石",
+        album: "国风大慢摇",
+        artworkURL: URL(string: "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80")!,
+        audioURL: URL(string: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")!,
+        videoURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
+        lyrics: [
+            LyricLine(time: "0:00", text: "就算是天定的良缘"),
+            LyricLine(time: "0:08", text: "也会有辛苦"),
+            LyricLine(time: "0:16", text: "和错"),
+            LyricLine(time: "0:24", text: "都不必太在乎"),
+            LyricLine(time: "0:32", text: "为爱退让并不是输"),
+            LyricLine(time: "0:40", text: "抓紧你的手走过"),
+            LyricLine(time: "0:48", text: "我的朝朝暮暮")
+        ],
+        bilibiliURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
+        bvid: "BV1d6Et6WE8E",
+        cid: 38935396652,
+        duration: 181
+    )
+}
+
+struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
+struct RemoteTrack: Decodable {
+    private enum Keys: String, CodingKey { case title, artist, album, bilibili_url, bvid, cover_url, audio_url, video_url, lyrics_url, subtitle_url, lyrics_text, duration_seconds, cid }
+    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String; let duration_seconds: Int?; let cid: UInt64?
+
+    /// The worker serializes Postgres int8 columns (id, cid, …) as JSON
+    /// strings — strict decoding of `cid: UInt64` failed the whole payload
+    /// and every catalog load silently fell back to the sample. Accept the
+    /// value as either a number or a numeric string so one column's
+    /// representation can't sink the fetch again.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        album = try c.decodeIfPresent(String.self, forKey: .album) ?? ""
+        bilibili_url = try c.decodeIfPresent(String.self, forKey: .bilibili_url) ?? ""
+        bvid = try c.decodeIfPresent(String.self, forKey: .bvid) ?? ""
+        cover_url = try c.decodeIfPresent(String.self, forKey: .cover_url) ?? ""
+        audio_url = try c.decodeIfPresent(String.self, forKey: .audio_url) ?? ""
+        video_url = try c.decodeIfPresent(String.self, forKey: .video_url) ?? ""
+        lyrics_url = try c.decodeIfPresent(String.self, forKey: .lyrics_url) ?? ""
+        subtitle_url = try c.decodeIfPresent(String.self, forKey: .subtitle_url) ?? ""
+        lyrics_text = try c.decodeIfPresent(String.self, forKey: .lyrics_text) ?? ""
+        cid = Self.number(c, .cid)
+        duration_seconds = Self.number(c, .duration_seconds)
+    }
+
+    private static func number<T: FixedWidthInteger>(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) -> T? {
+        if let text = try? c.decodeIfPresent(String.self, forKey: key), let value = T(text) { return value }
+        return try? c.decodeIfPresent(T.self, forKey: key)
+    }
+
+    func demoTrack() -> DemoTrack {
+        let base = DemoTrack.bilibiliSample
+        // Sorted so display order matches PlaybackState's index lookup even
+        // when the file lists lines out of order. No sample substitution: an
+        // unparsable payload shows nothing rather than another song's lyrics.
+        let lines = lyrics_text
+            .split(separator: "\n")
+            .flatMap { LyricLine.parse($0) }
+            .sorted { $0.seconds < $1.seconds }
+        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, cid: cid ?? base.cid, duration: Double(duration_seconds ?? Int(base.duration)))
+    }
+}

@@ -9,7 +9,48 @@ struct CorePlaybackTests {
         try await proxyChecks()
         lyricParserChecks()
         repeatDecisionChecks()
+        catalogDecodeChecks()
         print("CORE PLAYBACK PASS")
+    }
+
+    /// Catalog decode: the worker serializes Postgres int8 columns as JSON
+    /// strings, and strict `cid: UInt64` decoding once failed the whole
+    /// payload — every fetch silently fell back to the sample's unsplash
+    /// cover. Both spellings must decode and demoTrack() must keep the
+    /// remote hdslb artwork, not the sample's placeholder.
+    static func catalogDecodeChecks() {
+        let hdslb = "https://i0.hdslb.com/bfs/archive/867de4ade1db0354563a0177204fcf6080a283ae.jpg"
+        // Exact worker shape: cid quoted, duration_seconds numeric, page
+        // present but unused.
+        let stringCid = """
+        {"items":[{"title":"金玉良缘 DJ 降调版","artist":"守家老锤石","album":"国风大慢摇","bilibili_url":"https://www.bilibili.com/video/BV1d6Et6WE8E","bvid":"BV1d6Et6WE8E","page":1,"cid":"38935396652","cover_url":"\(hdslb)","audio_url":"","video_url":"","lyrics_url":"","subtitle_url":"s","lyrics_text":"[00:00.00]就算是天定的良缘\\n[00:08.00]也会有辛苦","duration_seconds":181}]}
+        """
+        let payload = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(stringCid.utf8))
+        precondition(payload.items.count == 1, "worker payload must decode when cid is a JSON string")
+        let remote = payload.items[0]
+        precondition(remote.cid == 38935396652, "quoted int8 cid must parse")
+        precondition(remote.duration_seconds == 181)
+        precondition(remote.cover_url == hdslb)
+
+        let demo = remote.demoTrack()
+        precondition(demo.title == "金玉良缘 DJ 降调版")
+        precondition(demo.cid == 38935396652, "demoTrack must adopt the parsed cid")
+        precondition(demo.duration == 181)
+        // The regression this file exists to guard: the remote hdslb cover
+        // must win over the sample's unsplash placeholder artwork.
+        precondition(demo.artworkURL.absoluteString == hdslb, "remote hdslb cover must replace the sample placeholder")
+        precondition(demo.videoURL.absoluteString == "https://www.bilibili.com/video/BV1d6Et6WE8E")
+        precondition(demo.lyrics.count == 2, "lyrics_text lines must parse into lyric entries")
+        precondition(abs(demo.lyrics[0].seconds) < 0.001, "lyrics must be sorted by time")
+
+        // Numeric spellings stay supported in both fields.
+        let numericCid = """
+        {"items":[{"title":"t","artist":"a","album":"al","bilibili_url":"u","bvid":"BV1","cover_url":"","audio_url":"","video_url":"","lyrics_url":"","subtitle_url":"","lyrics_text":"","duration_seconds":"200","cid":42}]}
+        """
+        let alt = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(numericCid.utf8))
+        precondition(alt.items[0].cid == 42, "numeric cid must still decode")
+        precondition(alt.items[0].duration_seconds == 200, "quoted duration_seconds must parse")
+        precondition(alt.items[0].demoTrack().lyrics.isEmpty, "empty lyrics_text yields no lyric entries")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,
