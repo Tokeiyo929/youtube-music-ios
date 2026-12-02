@@ -716,7 +716,9 @@ struct MusicHomeView: View {
 
     private var actionRow: some View {
         HStack(spacing: 10) {
-            actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid)) 次")
+            // Non-breaking space: a regular one is a line-break point, and
+            // under lineLimit(1) the unit wrapped away invisibly (CI 46893102456).
+            actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid))\u{00A0}次")
             HStack(spacing: 8) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider().frame(height: 20); Image(systemName: "hand.thumbsdown") }
                 .padding(.horizontal, 12)
                 .frame(height: 40)
@@ -818,7 +820,7 @@ struct QueueView: View {
                                 .foregroundStyle(PlayerStyle.muted)
                         }
                         Spacer()
-                        Text("\(player.playCount(for: item.bvid)) 次")
+                        Text("\(player.playCount(for: item.bvid))\u{00A0}次")
                             .font(.footnote.monospacedDigit())
                             .foregroundStyle(PlayerStyle.muted)
                     }
