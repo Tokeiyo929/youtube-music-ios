@@ -311,6 +311,16 @@ final class MusicPlayerModel {
         await play(at: (queueIndex - 1 + queue.count) % queue.count)
     }
 
+    /// Queue drag-to-reorder from the sheet's List (Up Next style). The
+    /// playing row keeps its identity: the move is replayed over an index
+    /// permutation so queueIndex follows the same track, not the position.
+    func moveQueue(from source: IndexSet, to destination: Int) {
+        let playing = queueIndex
+        queue.move(fromOffsets: source, toOffset: destination)
+        queueIndex = PlaybackState.movedPlayingIndex(count: queue.count, playing: playing, from: source, to: destination)
+        note("queue reordered ->\(destination)")
+    }
+
     func cycleRepeatMode() {
         repeatMode = switch repeatMode {
         case .off: .all
@@ -874,6 +884,9 @@ struct LyricsView: View {
 struct QueueView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var query = ""
+    /// Reorder mode (Up Next's drag handles). Kept explicit — tapping a row
+    /// plays it, so drag and tap must never fight for the same gesture.
+    @State private var isReordering = false
 
     /// Indices surviving the search filter, in queue order; each stays an
     /// original-queue index so tapping a row still plays the right track.
@@ -926,9 +939,28 @@ struct QueueView: View {
                         }
                     }
                 }
+                .onMove(perform: isReordering && query.isEmpty ? { source, destination in
+                    player.moveQueue(from: source, to: destination)
+                } : nil)
+                .environment(\.editMode, .constant(isReordering ? .active : .inactive))
+                .animation(.default, value: isReordering)
             }
             .navigationTitle("播放队列")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } } }
+            .toolbar {
+                // Sorting stays a deliberate mode (like YTM's Up Next edit):
+                // handles appear, tap-to-play yields. Searching drops the
+                // handles — filtered offsets are not queue offsets.
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(isReordering ? "完成排序" : "排序") {
+                        isReordering.toggle()
+                        if isReordering { player.note("queue reorder mode on") }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } }
+            }
+            .onChange(of: query) { _, newValue in
+                if !newValue.isEmpty { isReordering = false }
+            }
         }
         .preferredColorScheme(.dark)
     }

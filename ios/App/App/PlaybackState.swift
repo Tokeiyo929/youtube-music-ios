@@ -78,4 +78,17 @@ struct PlaybackState {
         case .off: return index + 1 < count ? index + 1 : nil
         }
     }
+
+    /// Queue drag-to-reorder (YouTube Music's Up Next). Replays the move over
+    /// an index permutation so the now-playing row keeps its identity by
+    /// position rather than bvid — duplicated tracks can't collide. Invalid
+    /// selections leave the playing index untouched. Pure so the core test
+    /// layer can pin it.
+    static func movedPlayingIndex(count: Int, playing: Int, from source: IndexSet, to destination: Int) -> Int {
+        guard count > 0, (0..<count).contains(playing) else { return playing }
+        guard !source.isEmpty, destination >= 0, destination <= count, source.allSatisfy({ $0 < count }) else { return playing }
+        var order = Array(0..<count)
+        order.move(fromOffsets: source, toOffset: destination)
+        return order.firstIndex(of: playing) ?? playing
+    }
 }

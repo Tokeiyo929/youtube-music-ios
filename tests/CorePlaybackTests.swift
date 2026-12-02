@@ -10,6 +10,7 @@ struct CorePlaybackTests {
         lyricParserChecks()
         repeatDecisionChecks()
         playbackSpeedChecks()
+        queueReorderChecks()
         catalogDecodeChecks()
         queueSearchChecks()
         localPlayCounterChecks()
@@ -109,6 +110,29 @@ struct CorePlaybackTests {
         precondition(PlaybackSpeed.label(for: 1.5) == "1.5x")
         precondition(PlaybackSpeed.label(for: 2.0) == "2x", "the top chip stays two characters")
     }
+
+    /// Queue drag-to-reorder (PlaybackState.movedPlayingIndex): the playing
+    /// row follows its own move, unmoved rows shift when a row crosses them,
+    /// and invalid selections leave everything untouched — the index identity
+    /// means duplicated bvids can't collide.
+    static func queueReorderChecks() {
+        // The playing row is the one being dragged: it lands per the
+        // Array.move offset (toOffset applies after removal).
+        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [2], to: 4) == 4, "dragging the playing row down must follow it")
+        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [2], to: 0) == 0, "dragging the playing row to the top must follow it")
+        // A row crossing the playing row shifts it; the reverse direction doesn't.
+        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [0], to: 5) == 1, "a row moving from before to after shifts the playing index up")
+        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 3, from: [0], to: 2) == 3, "a row staying ahead of the playing row keeps the index")
+        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 3, from: [4], to: 0) == 4, "a row moving from after to before shifts the playing index down")
+        // Invalid selections are inert, never a crash or a silent swap.
+        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [2], to: 9) == 2, "out-of-range destination must be rejected")
+        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [], to: 0) == 2, "an empty selection must be rejected")
+        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 9, from: [1], to: 0) == 9, "an out-of-range playing index passes through")
+        precondition(PlaybackState.movedPlayingIndex(count: 0, playing: 0, from: [0], to: 0) == 0, "an empty queue must not crash")
+    }
+
+    /// End-of-track repeat decisions: one stays put, all wraps past the end,
+    /// off advances only while tracks remain, and empty queues stop cleanly.
     static func repeatDecisionChecks() {
         precondition(PlaybackState.repeatAdvance(mode: .one, index: 3, count: 5) == 3, "repeat-one replays the same track")
         precondition(PlaybackState.repeatAdvance(mode: .all, index: 4, count: 5) == 0, "repeat-all wraps past the end")
