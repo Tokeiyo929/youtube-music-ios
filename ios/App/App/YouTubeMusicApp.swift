@@ -158,6 +158,7 @@ final class MusicPlayerModel {
         let needsRefresh = adopted.bvid != track.bvid || adopted.cid != track.cid
         track = adopted
         playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
+        note("catalog adopted, cover=\(adopted.artworkURL.host ?? "?")")
         if needsRefresh {
             await refreshBilibiliStreams()
         }

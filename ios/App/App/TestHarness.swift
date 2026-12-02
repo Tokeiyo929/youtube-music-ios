@@ -8,9 +8,12 @@ enum TestHarness {
             writeResult(mode: "autotest")
             finish()
         } else if arguments.contains("-autoSmoke") {
-            // Wait for WindowGroup and the first SwiftUI frame before the runner captures.
+            // Wait for WindowGroup, the first SwiftUI frame AND the async
+            // catalog adoption (playurl + catalog load can take a few
+            // seconds) before the runner captures, or the listening shot
+            // still shows the sample's placeholder artwork.
             // The runner acknowledges each marker, so keep the process alive through all screenshots.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
                 writeMarker(mode: "smoke", name: "01-listening")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     writeMarker(mode: "smoke", name: "02-video")
