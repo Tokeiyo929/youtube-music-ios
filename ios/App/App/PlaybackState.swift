@@ -18,6 +18,7 @@ struct PlaybackState {
     mutating func seek(progress: Double) {
         self.progress = min(max(progress, 0), 1)
         updateLyricIndex()
+        if progress >= 1 { isPlaying = false }
     }
 
     /// Adopts the player's real elapsed time so progress reflects actual playback
