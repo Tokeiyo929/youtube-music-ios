@@ -80,7 +80,7 @@ struct CorePlaybackTests {
 
         var request = URLRequest(url: via!)
         request.setValue("bytes=1024-", forHTTPHeaderField: "Range")
-        let (data, response) = try await URLSession.shared.data(from: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { preconditionFailure("non-HTTP proxy response") }
         precondition(http.statusCode == 200, "expected 200, got \(http.statusCode)")
         precondition(String(decoding: data, as: UTF8.self) == "HELLO-DASH-SEGMENT", "body mismatch")
