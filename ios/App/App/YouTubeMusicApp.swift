@@ -15,7 +15,6 @@ struct YouTubeMusicApp: App {
             MusicHomeView()
                 .environment(player)
                 .preferredColorScheme(.dark)
-                .task { TestHarness.startIfRequested { player.isLyricsPresented = true } }
                 .task { await player.loadCatalog() }
         }
     }
@@ -88,6 +87,17 @@ final class MusicPlayerModel {
         let stamp = Int(Date().timeIntervalSince1970) % 1000
         let previous = diagnostics.split(separator: "\n").prefix(4)
         diagnostics = "\(stamp)s \(text)" + (previous.isEmpty ? "" : "\n" + previous.joined(separator: "\n"))
+    }
+
+    /// Test-only entry for the smoke tour: opens the lyrics sheet from the
+    /// harness and reports back through the overlay, so the 03-lyrics capture
+    /// proves both that the request fired and that the flag stuck.
+    func harnessPresentLyrics() {
+        note("lyrics sheet requested")
+        isLyricsPresented = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            note("lyrics flag=\(isLyricsPresented ? "up" : "down")")
+        }
     }
 
     private func watch(_ item: AVPlayerItem, label: String) {
@@ -562,6 +572,7 @@ struct MusicHomeView: View {
         }
         .sheet(isPresented: $player.isLyricsPresented) { LyricsView().environment(player) }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
+        .task { TestHarness.startIfRequested { player.harnessPresentLyrics() } }
     }
 
     private var topBar: some View {
