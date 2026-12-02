@@ -451,6 +451,45 @@ final class MusicPlayerModel {
 
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
 
+    // MARK: Sleep timer (YouTube Music's overflow menu)
+
+    private(set) var sleepDeadline: Date?
+    private var sleepTimer: Timer?
+
+    /// Arms (minutes > 0) or cancels (nil) the sleep timer. The deadline
+    /// pauses playback when it passes, matching YouTube Music's sleep timer.
+    func setSleepTimer(minutes: Double?) {
+        sleepTimer?.invalidate()
+        sleepTimer = nil
+        guard let minutes, minutes > 0 else {
+            guard sleepDeadline != nil else { return }
+            sleepDeadline = nil
+            note("sleep timer off")
+            return
+        }
+        sleepDeadline = Date().addingTimeInterval(minutes * 60)
+        note("sleep timer \(Int(minutes))m")
+        sleepTimer = Timer.scheduledTimer(withTimeInterval: minutes * 60, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.sleepTimerFired() }
+        }
+    }
+
+    private func sleepTimerFired() {
+        sleepTimer = nil
+        sleepDeadline = nil
+        if playbackState.isPlaying {
+            playbackState.pause()
+            audioPlayer.pause()
+            videoPlayer.pause()
+            stopSyncTimer()
+            updateNowPlaying()
+        }
+        note("sleep timer fired")
+    }
+
+    /// Menu-side readiness: the 关闭 entry only appears while a timer runs.
+    var isSleepTimerArmed: Bool { sleepDeadline != nil }
+
     private var syncTimer: Timer?
     /// Guards the end-of-track path against duplicate firings (a same-tick
     /// progress poll plus the DidPlayToEnd notification, or both items ending
@@ -666,6 +705,17 @@ struct MusicHomeView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.82))
                         .padding(.top, 12)
+                    if player.isSleepTimerArmed {
+                        // Live countdown: a TimelineView tick, because the
+                        // deadline is a plain Date the UI can't observe.
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            if let text = SleepTimer.remainingText(deadline: player.sleepDeadline, now: context.date) {
+                                Text("定时停止 \(text)")
+                                    .font(.footnote.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.82))
+                            }
+                        }
+                    }
                     Text(player.diagnostics)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.45))
@@ -716,8 +766,19 @@ struct MusicHomeView: View {
             Spacer()
             Button { player.isQueuePresented = true } label: { Image(systemName: "dot.radiowaves.left.and.right").font(.body) }
                 .accessibilityLabel("投放到设备")
-            Button {} label: { Image(systemName: "ellipsis").font(.body.weight(.bold)) }
-                .accessibilityLabel("更多操作")
+            Menu {
+                Section("睡眠定时器") {
+                    ForEach(SleepTimer.choices, id: \.self) { minutes in
+                        Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }
+                    }
+                }
+                if player.isSleepTimerArmed {
+                    Button("关闭定时器", role: .destructive) { player.setSleepTimer(minutes: nil) }
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.body.weight(.bold))
+            }
+            .accessibilityLabel("更多操作")
         }
         .foregroundStyle(.white)
         .padding(.horizontal, PlayerStyle.sidePadding)

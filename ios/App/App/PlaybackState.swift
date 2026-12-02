@@ -24,6 +24,22 @@ enum PlaybackSpeed {
     }
 }
 
+/// Sleep timer mirrors YouTube Music's overflow-menu item: pick a duration
+/// or cancel, and the deadline pauses playback when it passes. Pure helpers
+/// so the core test layer can pin the choices and the countdown text.
+enum SleepTimer {
+    static let choices: [Double] = [15, 30, 60, 90] // minutes
+
+    /// "m:ss" remaining, nil once expired or unset. Rounds up so a fresh
+    /// timer reads its full duration ("15:00", not "14:59").
+    static func remainingText(deadline: Date?, now: Date) -> String? {
+        guard let deadline else { return nil }
+        let seconds = Int(deadline.timeIntervalSince(now).rounded(.up))
+        guard seconds > 0 else { return nil }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
 struct PlaybackState {
     private(set) var progress: Double = 0
     private(set) var lyricIndex = 0

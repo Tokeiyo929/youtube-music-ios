@@ -11,6 +11,7 @@ struct CorePlaybackTests {
         repeatDecisionChecks()
         playbackSpeedChecks()
         queueReorderChecks()
+        sleepTimerChecks()
         catalogDecodeChecks()
         queueSearchChecks()
         localPlayCounterChecks()
@@ -129,6 +130,20 @@ struct CorePlaybackTests {
         precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [], to: 0) == 2, "an empty selection must be rejected")
         precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 9, from: [1], to: 0) == 9, "an out-of-range playing index passes through")
         precondition(PlaybackState.movedPlayingIndex(count: 0, playing: 0, from: [0], to: 0) == 0, "an empty queue must not crash")
+    }
+
+    /// Sleep timer (SleepTimer.remainingText): "m:ss" rounded up so a fresh
+    /// timer reads its full duration, nil once the deadline passes, and nil
+    /// when no timer is set.
+    static func sleepTimerChecks() {
+        let base = Date(timeIntervalSince1970: 0)
+        precondition(SleepTimer.remainingText(deadline: nil, now: base) == nil, "no deadline means no countdown")
+        precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(15 * 60), now: base) == "15:00", "a fresh timer reads its full duration")
+        precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(90), now: base) == "1:30", "90 seconds reads m:ss")
+        precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(5.4), now: base) == "0:06", "sub-second remainders round up")
+        precondition(SleepTimer.remainingText(deadline: base, now: base) == nil, "an expired deadline drops the countdown")
+        precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(-60), now: base) == nil, "a past deadline drops the countdown")
+        precondition(SleepTimer.choices == [15, 30, 60, 90], "the menu offers YouTube Music's four durations")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,
