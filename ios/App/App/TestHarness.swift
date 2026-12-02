@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 enum TestHarness {
     static func startIfRequested(presentLyrics: @escaping () -> Void = {}) {
@@ -8,12 +9,33 @@ enum TestHarness {
             writeResult(mode: "autotest")
             finish()
         } else if arguments.contains("-autoSmoke") {
-            // Wait for WindowGroup, the first SwiftUI frame AND the async
-            // catalog adoption (playurl + catalog load can take a few
-            // seconds) before the runner captures, or the listening shot
-            // still shows the sample's placeholder artwork.
-            // The runner acknowledges each marker, so keep the process alive through all screenshots.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
+            // SpringBoard on a freshly booted, slow CI runner can leave the
+            // launched app behind the home screen; the marker chain firing
+            // then captures the home screen instead of the app (the runner's
+            // re-launch activation does not always win the race). Hold the
+            // chain until the scene is actually active.
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics) }
+        }
+        #endif
+    }
+
+    private static func waitForForeground(retries: Int = 120, then run: @escaping () -> Void) {
+        if UIApplication.shared.applicationState == .active || retries <= 0 {
+            run()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            waitForForeground(retries: retries - 1, then: run)
+        }
+    }
+
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void) {
+        // Wait for WindowGroup, the first SwiftUI frame AND the async
+        // catalog adoption (playurl + catalog load can take a few
+        // seconds) before the runner captures, or the listening shot
+        // still shows the sample's placeholder artwork.
+        // The runner acknowledges each marker, so keep the process alive through all screenshots.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
                 writeMarker(mode: "smoke", name: "01-listening")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     writeMarker(mode: "smoke", name: "02-video")
@@ -32,8 +54,6 @@ enum TestHarness {
                     }
                 }
             }
-        }
-        #endif
     }
     private static func directory(mode: String) -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

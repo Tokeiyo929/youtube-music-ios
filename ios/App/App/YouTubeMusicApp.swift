@@ -96,14 +96,14 @@ final class MusicPlayerModel {
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
     func harnessPresentLyrics() {
-        print("HARNESS model entry: player=\(ObjectIdentifier(self))")
+        print("HARNESS model entry: player=\(ObjectIdentifier(self))"); fflush(stdout)
         note("lyrics sheet requested")
         isLyricsPresented = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             let up = self?.isLyricsPresented == true
             // The overlay can scroll below the fold when a later note lands
             // (ipa-61), so the flag verdict belongs on stdout too.
-            print("HARNESS flag check: up=\(up) obj=\(self.map { "\(ObjectIdentifier($0))" } ?? "released")")
+            print("HARNESS flag check: up=\(up) obj=\(self.map { "\(ObjectIdentifier($0))" } ?? "released")"); fflush(stdout)
             self?.note("lyrics flag=\(up ? "up" : "down")")
         }
     }
@@ -580,6 +580,7 @@ struct MusicHomeView: View {
         }
         .sheet(isPresented: $player.isLyricsPresented) {
             let _ = print("HARNESS lyrics sheet content built")
+            let _ = fflush(stdout)
             LyricsView().environment(player)
         }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
@@ -587,7 +588,7 @@ struct MusicHomeView: View {
             // Fires only if @Observable observation reaches this view; if this
             // prints but the sheet never appears, the fault is presentation-
             // side, not state-side.
-            print("HARNESS onChange lyrics: \(up)")
+            print("HARNESS onChange lyrics: \(up)"); fflush(stdout)
         }
         .task {
             // Bind the model object itself, not the @Bindable/@Environment
@@ -596,9 +597,9 @@ struct MusicHomeView: View {
             // reached the method. Object identity in the console log proves
             // the home view captured the same instance the app injected.
             let model = player
-            print("HARNESS home task: player=\(ObjectIdentifier(model))")
+            print("HARNESS home task: player=\(ObjectIdentifier(model))"); fflush(stdout)
             TestHarness.startIfRequested {
-                print("HARNESS presentLyrics fired")
+                print("HARNESS presentLyrics fired"); fflush(stdout)
                 model.harnessPresentLyrics()
             }
         }
@@ -745,7 +746,7 @@ struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
-        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }.id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in guard player.track.lyrics.indices.contains(index) else { return }; withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } }.onAppear { print("HARNESS lyrics onAppear"); player.note("lyrics view appeared") } } }
+        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }.id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in guard player.track.lyrics.indices.contains(index) else { return }; withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } }.onAppear { print("HARNESS lyrics onAppear"); fflush(stdout); player.note("lyrics view appeared") } } }
     }
 }
 
