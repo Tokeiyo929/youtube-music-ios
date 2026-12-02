@@ -97,7 +97,11 @@ final class MusicPlayerModel {
         note("lyrics sheet requested")
         isLyricsPresented = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            self?.note("lyrics flag=\(self?.isLyricsPresented == true ? "up" : "down")")
+            let up = self?.isLyricsPresented == true
+            // The overlay can scroll below the fold when a later note lands
+            // (ipa-61), so the flag verdict belongs on stdout too.
+            print("HARNESS flag check: up=\(up) obj=\(self.map { "\(ObjectIdentifier($0))" } ?? "released")")
+            self?.note("lyrics flag=\(up ? "up" : "down")")
         }
     }
 
@@ -571,8 +575,17 @@ struct MusicHomeView: View {
             .scrollIndicators(.hidden)
             .background(PlayerStyle.background.ignoresSafeArea())
         }
-        .sheet(isPresented: $player.isLyricsPresented) { LyricsView().environment(player) }
+        .sheet(isPresented: $player.isLyricsPresented) {
+            let _ = print("HARNESS lyrics sheet content built")
+            LyricsView().environment(player)
+        }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
+        .onChange(of: player.isLyricsPresented) { _, up in
+            // Fires only if @Observable observation reaches this view; if this
+            // prints but the sheet never appears, the fault is presentation-
+            // side, not state-side.
+            print("HARNESS onChange lyrics: \(up)")
+        }
         .task {
             // Bind the model object itself, not the @Bindable/@Environment
             // wrappers: the harness fires 9s later from a DispatchQueue
