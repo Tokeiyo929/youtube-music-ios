@@ -252,7 +252,6 @@ extension MusicPlayerModel {
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: playbackState.progress * duration,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoPropertyValue.audio.rawValue,
         ]
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -296,9 +295,9 @@ extension MusicPlayerModel {
             let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             guard let raw, AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
             Task { @MainActor in
-                guard let self, playbackState.isPlaying else { return }
-                note("audio session interrupted")
-                togglePlayback()
+                guard let self, self.playbackState.isPlaying else { return }
+                self.note("audio session interrupted")
+                self.togglePlayback()
             }
         }
     }
@@ -442,7 +441,9 @@ private enum PlayerStyle {
     static let background = Color(red: 0.16, green: 0.035, blue: 0.04)
     static let surface = Color.white.opacity(0.12)
     static let muted = Color.white.opacity(0.68)
-    static let sidePadding: CGFloat = 32
+    // Matches the margins Apple Music uses on iPhone; oversized paddings made
+    // the player spill past one screen on real devices.
+    static let sidePadding: CGFloat = 24
 }
 
 struct MusicHomeView: View {
@@ -456,31 +457,31 @@ struct MusicHomeView: View {
                     topBar
                     modePicker
                     artwork(proxy: proxy)
-                        .padding(.top, 48)
+                        .padding(.top, 16)
                     titleBlock
-                        .padding(.top, 48)
+                        .padding(.top, 20)
                     actionRow
-                        .padding(.top, 42)
+                        .padding(.top, 18)
                     playbackControls
-                        .padding(.top, 34)
+                        .padding(.top, 16)
                     Text(player.track.album.uppercased())
-                        .font(.headline.weight(.semibold))
+                        .font(.callout.weight(.semibold))
                         .tracking(1.5)
                         .foregroundStyle(PlayerStyle.muted)
-                        .padding(.top, 86)
+                        .padding(.top, 28)
                     Button("显示歌词") { player.isLyricsPresented = true }
-                        .font(.subheadline.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.82))
-                        .padding(.top, 18)
+                        .padding(.top, 12)
                     Text(player.diagnostics)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.45))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, PlayerStyle.sidePadding)
-                        .padding(.top, 20)
+                        .padding(.top, 12)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 54)
+                .frame(maxWidth: 520)
+                .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
             .background(PlayerStyle.background.ignoresSafeArea())
@@ -491,17 +492,17 @@ struct MusicHomeView: View {
 
     private var topBar: some View {
         HStack {
-            Button {} label: { Image(systemName: "chevron.down").font(.title2.weight(.medium)) }
+            Button {} label: { Image(systemName: "chevron.down").font(.title3.weight(.medium)) }
                 .accessibilityLabel("关闭播放器")
             Spacer()
-            Button { player.isQueuePresented = true } label: { Image(systemName: "dot.radiowaves.left.and.right").font(.title2) }
+            Button { player.isQueuePresented = true } label: { Image(systemName: "dot.radiowaves.left.and.right").font(.body) }
                 .accessibilityLabel("投放到设备")
-            Button {} label: { Image(systemName: "ellipsis").font(.title2.weight(.bold)) }
+            Button {} label: { Image(systemName: "ellipsis").font(.body.weight(.bold)) }
                 .accessibilityLabel("更多操作")
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 28)
-        .padding(.top, 18)
+        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.top, 10)
     }
 
     private var modePicker: some View {
@@ -509,16 +510,16 @@ struct MusicHomeView: View {
             ForEach(MusicPlayerModel.PlaybackMode.allCases) { mode in
                 Button { if player.mode != mode { player.toggleMode() } } label: {
                     Text(mode.rawValue)
-                        .font(.headline.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(player.mode == mode ? .white : .white.opacity(0.42))
-                        .frame(width: 118, height: 54)
+                        .frame(width: 96, height: 36)
                         .background(player.mode == mode ? Color.white.opacity(0.09) : .clear, in: Capsule())
                 }
                 .accessibilityLabel("切换到\(mode.rawValue)")
             }
         }
         .background(Color.black.opacity(0.12), in: Capsule())
-        .padding(.top, 24)
+        .padding(.top, 8)
     }
 
     private func artwork(proxy: GeometryProxy) -> some View {
@@ -529,65 +530,67 @@ struct MusicHomeView: View {
                 Color.clear
             }
         }
-        .frame(width: min(proxy.size.width - 64, 700), height: min(proxy.size.width - 64, 700))
-        .clipShape(RoundedRectangle(cornerRadius: 26))
+        // Apple Music keeps a ~24pt margin on each side and caps the square
+        // on iPad instead of letting it swallow the whole screen.
+        .frame(width: min(proxy.size.width - 48, 420), height: min(proxy.size.width - 48, 420))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(alignment: .bottomTrailing) {
             if player.mode == .audio {
                 Image(systemName: "music.note")
-                    .font(.title3.weight(.bold))
+                    .font(.body.weight(.bold))
                     .foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
+                    .frame(width: 44, height: 44)
                     .background(.black.opacity(0.42), in: Circle())
-                    .padding(18)
+                    .padding(12)
             }
         }
     }
 
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(player.track.title).font(.system(size: 30, weight: .bold, design: .default))
-            Text(player.track.artist).font(.title2).foregroundStyle(PlayerStyle.muted)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(player.track.title).font(.title2.bold())
+            Text(player.track.artist).font(.subheadline).foregroundStyle(PlayerStyle.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
     private var actionRow: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 14) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider().frame(height: 36); Image(systemName: "hand.thumbsdown") }
-                .padding(.horizontal, 14)
-                .frame(height: 56)
+        HStack(spacing: 10) {
+            HStack(spacing: 8) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider().frame(height: 20); Image(systemName: "hand.thumbsdown") }
+                .padding(.horizontal, 12)
+                .frame(height: 40)
             actionButton("bubble.left.fill", value: "4")
             actionButton("text.line.first.and.arrowtriangle.forward", value: "Save")
             actionButton("arrowshape.turn.up.right.fill", value: "90")
         }
-        .font(.title3.weight(.semibold))
+        .font(.callout.weight(.semibold))
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
     private func actionButton(_ symbol: String, value: String) -> some View {
-        HStack(spacing: 10) { Image(systemName: symbol); Text(value) }
-            .padding(.horizontal, 18)
-            .frame(height: 56)
+        HStack(spacing: 6) { Image(systemName: symbol); Text(value) }
+            .padding(.horizontal, 14)
+            .frame(height: 40)
             .background(PlayerStyle.surface, in: Capsule())
             .lineLimit(1)
             .minimumScaleFactor(0.6)
     }
 
     private var playbackControls: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 12) {
             Slider(value: Binding(get: { player.progress }, set: player.seek)).tint(.white).padding(.horizontal, PlayerStyle.sidePadding)
-            HStack { Text(timeString).font(.subheadline).foregroundStyle(PlayerStyle.muted); Spacer(); Text(durationString).font(.subheadline).foregroundStyle(PlayerStyle.muted) }.padding(.horizontal, PlayerStyle.sidePadding)
-            HStack(spacing: 18) {
+            HStack { Text(timeString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted); Spacer(); Text(durationString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted) }.padding(.horizontal, PlayerStyle.sidePadding)
+            HStack(spacing: 12) {
                 controlButton("shuffle", label: "随机播放")
                 controlButton("backward.fill", label: "上一首")
                 Button { player.togglePlayback() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 34, weight: .bold))
+                        .font(.system(size: 24, weight: .bold))
                         .foregroundStyle(PlayerStyle.background)
-                        .frame(width: 112, height: 112)
+                        .frame(width: 56, height: 56)
                         .background(.white, in: Circle())
                 }
                 .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
@@ -602,7 +605,7 @@ struct MusicHomeView: View {
     private var durationString: String { let seconds = Int(player.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
 
     private func controlButton(_ symbol: String, label: String) -> some View {
-        Button {} label: { Image(systemName: symbol).font(.system(size: 30, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel(label)
+        Button {} label: { Image(systemName: symbol).font(.system(size: 22, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel(label)
     }
 }
 
