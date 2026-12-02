@@ -150,9 +150,15 @@ final class MusicPlayerModel {
         queue = remote
         let index = queue.firstIndex(where: { $0.bvid == track.bvid }) ?? 0
         queueIndex = index
-        if queue[index].bvid != track.bvid {
-            track = queue[index]
-            playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
+        // Always adopt the remote entry, even when its bvid matches the
+        // sample — the sample mirrors the same video with placeholder
+        // artwork, so keeping it silently drops the payload's real cover.
+        // Re-resolve streams only if the adopted video actually differs.
+        let adopted = queue[index]
+        let needsRefresh = adopted.bvid != track.bvid || adopted.cid != track.cid
+        track = adopted
+        playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
+        if needsRefresh {
             await refreshBilibiliStreams()
         }
         updateNowPlaying()
