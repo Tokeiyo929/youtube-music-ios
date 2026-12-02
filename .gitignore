@@ -4,3 +4,4 @@ autotest/
 *.ipa
 .qa/
 .qa2/
+__pycache__/
