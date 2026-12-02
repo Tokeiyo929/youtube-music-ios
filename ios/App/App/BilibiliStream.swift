@@ -52,6 +52,7 @@ enum BilibiliStreamResolver {
         }
 
         struct Media: Decodable {
+            let url: String?
             let baseUrl: String?
             let base_url: String?
         }
