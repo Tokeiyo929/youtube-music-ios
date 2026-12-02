@@ -58,8 +58,8 @@ final class MusicPlayerModel {
 
     private func refreshBilibiliStreams() async {
         guard let stream = await catalog.resolveStream(bvid: track.bvid, cid: track.cid) else { return }
-        let audio = URL(string: stream.audioURL)
-        let video = URL(string: stream.videoURL)
+        let audio = stream.audioURL
+        let video = stream.videoURL
         let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": [
             "Referer": "https://www.bilibili.com/",
             "User-Agent": "youtube-music-ios/1.0"
