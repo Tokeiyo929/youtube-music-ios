@@ -185,7 +185,15 @@ final class MusicPlayerModel {
         // the session's full timeout when its domain is unreachable — users who
         // press play during that window would get nothing but a stalled sample.
         await refreshBilibiliStreams()
-        let remote = await catalog.load(note: note)
+        var remote = await catalog.load(note: note)
+        if remote.isEmpty {
+            // CI runners occasionally blip on the first TLS handshake (run
+            // b0f9543 logged "transport failed" at 95s after a healthy run
+            // minutes earlier); one delayed retry keeps a transient blip from
+            // leaving the queue stuck on the lone sample for the whole session.
+            try? await Task.sleep(for: .seconds(3))
+            remote = await catalog.load(note: note)
+        }
         guard !remote.isEmpty else { return }
         queue = remote
         // Catalog adoption also carries each track's server play_count; only
@@ -522,21 +530,25 @@ extension MusicPlayerModel {
     func load(note: @escaping (String) -> Void = { _ in }) async -> [DemoTrack] {
         var request = URLRequest(url: endpoint)
         request.timeoutInterval = 8
+        // Every failure path returns [] rather than a sample fallback: the
+        // caller keeps whatever queue it already has, so a transport blip can
+        // never downgrade a 63-track queue to the lone sample (run b0f9543's
+        // 04-queue shot captured exactly that downgrade).
         guard let (data, response) = try? await URLSession.shared.data(for: request) else {
             lastOutcome = "transport failed"
             note(lastOutcome)
-            return [DemoTrack.bilibiliSample]
+            return []
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200 else {
             lastOutcome = "http \(status)"
             note(lastOutcome)
-            return [DemoTrack.bilibiliSample]
+            return []
         }
         guard let payload = try? JSONDecoder().decode(MusicCatalogResponse.self, from: data) else {
             lastOutcome = "decode failed, bytes=\(data.count)"
             note(lastOutcome)
-            return [DemoTrack.bilibiliSample]
+            return []
         }
         lastOutcome = "loaded \(payload.items.count)"
         note(lastOutcome)
