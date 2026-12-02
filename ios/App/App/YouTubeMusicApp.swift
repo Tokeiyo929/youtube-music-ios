@@ -316,7 +316,7 @@ final class MusicPlayerModel {
     /// permutation so queueIndex follows the same track, not the position.
     func moveQueue(from source: IndexSet, to destination: Int) {
         let playing = queueIndex
-        queue.move(fromOffsets: source, toOffset: destination)
+        queue = PlaybackState.moved(queue, from: source, to: destination)
         queueIndex = PlaybackState.movedPlayingIndex(count: queue.count, playing: playing, from: source, to: destination)
         note("queue reordered ->\(destination)")
     }

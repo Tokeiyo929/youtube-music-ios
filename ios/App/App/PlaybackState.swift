@@ -87,8 +87,23 @@ struct PlaybackState {
     static func movedPlayingIndex(count: Int, playing: Int, from source: IndexSet, to destination: Int) -> Int {
         guard count > 0, (0..<count).contains(playing) else { return playing }
         guard !source.isEmpty, destination >= 0, destination <= count, source.allSatisfy({ $0 < count }) else { return playing }
-        var order = Array(0..<count)
-        order.move(fromOffsets: source, toOffset: destination)
+        let order = moved(Array(0..<count), from: source, to: destination)
         return order.firstIndex(of: playing) ?? playing
+    }
+
+    /// Array.move(fromOffsets:toOffset:) reimplemented by hand: the compiler
+    /// behind the core self test doesn't see that Foundation extension
+    /// (run 8bbd04b, "[Int] has no member 'move'"), and the semantics are
+    /// one documented paragraph — remove the selected block, then insert it
+    /// at the offset in the post-removal collection. Invalid input is inert.
+    static func moved<T>(_ items: [T], from source: IndexSet, to destination: Int) -> [T] {
+        guard !source.isEmpty, destination >= 0, destination <= items.count,
+              source.allSatisfy({ $0 < items.count }) else { return items }
+        let sorted = source.sorted()
+        var result = items
+        let block = sorted.map { result[$0] }
+        for index in sorted.reversed() { result.remove(at: index) }
+        result.insert(contentsOf: block, at: min(destination, result.count))
+        return result
     }
 }
