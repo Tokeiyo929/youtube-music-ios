@@ -18,6 +18,13 @@ pid=$!
 for ((second=0; second<180; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
+      # The launch can lose the foreground race against SpringBoard on a
+      # fresh boot: the app runs, writes its markers, yet its UI never
+      # reaches the screen and screenshots capture the home screen.
+      # Launching the installed bundle again activates the already-running
+      # instance, so every capture happens with the app frontmost.
+      xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
+      sleep 1
       xcrun simctl io "$udid" screenshot "$mode/$name.png"
       : > "$directory/ack-$name"
     fi
