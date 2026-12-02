@@ -145,7 +145,7 @@ final class MusicPlayerModel {
         // the session's full timeout when its domain is unreachable — users who
         // press play during that window would get nothing but a stalled sample.
         await refreshBilibiliStreams()
-        let remote = await catalog.load()
+        let remote = await catalog.load(note: note)
         guard !remote.isEmpty else { return }
         queue = remote
         let index = queue.firstIndex(where: { $0.bvid == track.bvid }) ?? 0
@@ -158,7 +158,7 @@ final class MusicPlayerModel {
         let needsRefresh = adopted.bvid != track.bvid || adopted.cid != track.cid
         track = adopted
         playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
-        note("catalog adopted, cover=\(adopted.artworkURL.host ?? "?")")
+        note("catalog adopted, cover=\(adopted.artworkURL.absoluteString)")
         if needsRefresh {
             await refreshBilibiliStreams()
         }
@@ -499,10 +499,23 @@ struct RemoteTrack: Decodable {
 
 @MainActor final class MusicCatalog {
     private let endpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/tracks")!
-    func load() async -> [DemoTrack] {
+    func load(note: @escaping (String) -> Void = { _ in }) async -> [DemoTrack] {
         var request = URLRequest(url: endpoint)
         request.timeoutInterval = 8
-        guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200, let payload = try? JSONDecoder().decode(MusicCatalogResponse.self, from: data) else { return [DemoTrack.bilibiliSample] }
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+            note("catalog transport failed")
+            return [DemoTrack.bilibiliSample]
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200 else {
+            note("catalog http \(status)")
+            return [DemoTrack.bilibiliSample]
+        }
+        guard let payload = try? JSONDecoder().decode(MusicCatalogResponse.self, from: data) else {
+            note("catalog decode failed, bytes=\(data.count)")
+            return [DemoTrack.bilibiliSample]
+        }
+        note("catalog loaded \(payload.items.count)")
         return payload.items.map { $0.demoTrack() }
     }
 
