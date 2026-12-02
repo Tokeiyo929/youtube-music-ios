@@ -40,6 +40,9 @@ final class MusicPlayerModel {
     /// neighbor, repeat cycles off → all → one like Apple Music.
     var repeatMode: RepeatMode = .all
     var isShuffle = false
+    /// Playback speed (PlaybackSpeed.cycle), shown as a chip in the time row
+    /// like YouTube Music's podcast speed control.
+    var speed: Double = 1.0
     private(set) var queue: [DemoTrack] = []
     private(set) var queueIndex = 0
     /// Per-track play tally driving the UI. Seeded from the local UserDefaults
@@ -157,7 +160,10 @@ final class MusicPlayerModel {
         if let item = watchedItem(for: next, label: label) {
             player.replaceCurrentItem(with: item)
             player.seek(to: position)
-            if player === activePlayer && playbackState.isPlaying { player.play() }
+            if player === activePlayer && playbackState.isPlaying {
+                player.play()
+                player.rate = Float(speed)
+            }
         }
     }
 
@@ -278,6 +284,7 @@ final class MusicPlayerModel {
     private func startPlayback() {
         playbackState.play()
         activePlayer.play()
+        applyPlaybackRate()
         stopSyncTimer()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.syncFromPlayer() }
@@ -311,6 +318,22 @@ final class MusicPlayerModel {
         case .one: .off
         }
         note("repeat \(repeatMode)")
+    }
+
+    /// Advances the speed cycle and re-applies the rate to the live player.
+    /// Only the active player gets the rate: the idle twin stays paused, and
+    /// setting its rate would start it playing.
+    func cycleSpeed() {
+        speed = PlaybackSpeed.next(after: speed)
+        if isPlaying { activePlayer.rate = Float(speed) }
+        updateNowPlaying()
+        note("speed \(speed)")
+    }
+
+    /// Keeps the active player at the chosen speed after any play() resume;
+    /// play() alone always returns to rate 1.
+    private func applyPlaybackRate() {
+        activePlayer.rate = Float(speed)
     }
 
     func toggleShuffle() {
@@ -397,7 +420,7 @@ final class MusicPlayerModel {
         activePlayer.pause()
         mode = mode == .audio ? .video : .audio
         seek(progress)
-        if wasPlaying { activePlayer.play() }
+        if wasPlaying { activePlayer.play(); applyPlaybackRate() }
         updateNowPlaying()
     }
 
@@ -451,7 +474,7 @@ extension MusicPlayerModel {
             MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: playbackState.progress * duration,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speed : 0.0,
         ]
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -778,7 +801,24 @@ struct MusicHomeView: View {
     private var playbackControls: some View {
         VStack(spacing: 12) {
             Slider(value: Binding(get: { player.progress }, set: player.seek)).tint(.white).padding(.horizontal, PlayerStyle.sidePadding)
-            HStack { Text(timeString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted); Spacer(); Text(durationString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted) }.padding(.horizontal, PlayerStyle.sidePadding)
+            HStack {
+                Text(timeString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
+                Spacer()
+                // Speed chip, YouTube-Music-podcast style: sits between the
+                // elapsed and remaining labels, cycles 1 → 1.25 → 1.5 → 2 → 1.
+                Button { player.cycleSpeed() } label: {
+                    Text(PlaybackSpeed.label(for: player.speed))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(PlayerStyle.surface, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .accessibilityLabel("倍速")
+                Spacer()
+                Text(durationString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
+            }.padding(.horizontal, PlayerStyle.sidePadding)
             HStack(spacing: 12) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                 controlButton("backward.fill", label: "上一首") { Task { await player.skipBackward() } }

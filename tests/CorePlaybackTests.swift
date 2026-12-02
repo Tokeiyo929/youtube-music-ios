@@ -9,6 +9,7 @@ struct CorePlaybackTests {
         try await proxyChecks()
         lyricParserChecks()
         repeatDecisionChecks()
+        playbackSpeedChecks()
         catalogDecodeChecks()
         queueSearchChecks()
         localPlayCounterChecks()
@@ -93,8 +94,21 @@ struct CorePlaybackTests {
         precondition(LocalPlayCounter.counts(defaults: defaults)["BV11113zgENH"] == 1, "other track's count stays independent")
     }
 
-    /// End-of-track repeat decisions: one stays put, all wraps past the end,
-    /// off advances only while tracks remain, and empty queues stop cleanly.
+    /// Speed cycle (PlaybackSpeed): the full 1 → 1.25 → 1.5 → 2 → 1 loop,
+    /// an off-grid value snapping forward, and the chip labels — whole
+    /// values drop decimals, fractions keep them, all ASCII.
+    static func playbackSpeedChecks() {
+        precondition(PlaybackSpeed.next(after: 1.0) == 1.25, "1.0 advances to 1.25")
+        precondition(PlaybackSpeed.next(after: 1.25) == 1.5, "1.25 advances to 1.5")
+        precondition(PlaybackSpeed.next(after: 1.5) == 2.0, "1.5 advances to 2.0")
+        precondition(PlaybackSpeed.next(after: 2.0) == 1.0, "the top speed wraps back to 1.0")
+        precondition(PlaybackSpeed.next(after: 1.3) == 1.5, "an off-grid speed snaps forward")
+        precondition(PlaybackSpeed.next(after: 0.5) == 1.0, "below the cycle pins to 1.0")
+        precondition(PlaybackSpeed.label(for: 1.0) == "1x", "whole speeds drop the decimals")
+        precondition(PlaybackSpeed.label(for: 1.25) == "1.25x", "fractional speeds keep the decimals")
+        precondition(PlaybackSpeed.label(for: 1.5) == "1.5x")
+        precondition(PlaybackSpeed.label(for: 2.0) == "2x", "the top chip stays two characters")
+    }
     static func repeatDecisionChecks() {
         precondition(PlaybackState.repeatAdvance(mode: .one, index: 3, count: 5) == 3, "repeat-one replays the same track")
         precondition(PlaybackState.repeatAdvance(mode: .all, index: 4, count: 5) == 0, "repeat-all wraps past the end")
