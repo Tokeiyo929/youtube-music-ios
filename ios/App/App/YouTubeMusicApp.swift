@@ -70,6 +70,18 @@ final class MusicPlayerModel {
                 self?.note("\(label) ctl=\(Self.controlStatusName(status))")
             }.store(in: &watchers)
         }
+        // The reliable end-of-track signal: payload duration and the real
+        // stream length can disagree by fractions of a second, and a progress
+        // poll that never reaches 1.0 silently kills repeat and auto-advance.
+        NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
+            .sink { [weak self] notification in
+                guard let item = notification.object as? AVPlayerItem else { return }
+                Task { @MainActor in
+                    guard let self, item === self.activePlayer.currentItem else { return }
+                    self.note("item ended")
+                    self.handleTrackEnd()
+                }
+            }.store(in: &watchers)
     }
 
     /// Prepends a timestamped diagnostics line, keeping the overlay bounded.
@@ -244,6 +256,9 @@ final class MusicPlayerModel {
     }
 
     func play(at index: Int) async {
+        // Reset first: even a rejected index must not leave the end-of-track
+        // guard latched, or repeat would silently die after that point.
+        isHandlingEnd = false
         guard queue.indices.contains(index) else { return }
         queueIndex = index
         track = queue[index]
@@ -267,20 +282,26 @@ final class MusicPlayerModel {
         return next < queue.count ? next : (wrapping ? 0 : queueIndex)
     }
 
-    /// sync() only flips isPlaying at the end of the track, so reaching this
-    /// branch means the item really finished — advance per the repeat mode.
+    /// Repeat-one must restart from the head: play() on an item parked at its
+    /// own end is a no-op, so the explicit seek is what makes it actually loop.
     private func handleTrackEnd() {
+        guard !isHandlingEnd else { return }
+        isHandlingEnd = true
         stopSyncTimer()
         audioPlayer.pause()
         videoPlayer.pause()
         switch repeatMode {
         case .one:
-            togglePlayback()
+            seek(0)
+            startPlayback()
+            isHandlingEnd = false
         case .all:
             Task { await play(at: nextIndex(wrapping: true)) }
         case .off:
             if queueIndex + 1 < queue.count {
                 Task { await play(at: queueIndex + 1) }
+            } else {
+                isHandlingEnd = false
             }
         }
     }
@@ -305,6 +326,10 @@ final class MusicPlayerModel {
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
 
     private var syncTimer: Timer?
+    /// Guards the end-of-track path against duplicate firings (a same-tick
+    /// progress poll plus the DidPlayToEnd notification, or both items ending
+    /// after a slider drag to the very end).
+    private var isHandlingEnd = false
     // Lock-screen integration state; behavior lives in the extension below.
     private var interruptionToken: NSObjectProtocol?
     private var cachedArtwork: MPMediaItemArtwork?
@@ -597,7 +622,19 @@ struct MusicHomeView: View {
             if player.mode == .video {
                 RemoteVideoView(player: player.videoPlayer)
             } else {
-                Color.clear
+                // Audio mode shows the video's own cover (the payload's
+                // cover_url is the Bilibili archive thumbnail; hdslb serves it
+                // without a Referer). A placeholder covers the load window.
+                AsyncImage(url: player.track.artworkURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    ZStack {
+                        PlayerStyle.background
+                        Image(systemName: "music.note")
+                            .font(.system(size: 44).weight(.light))
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
             }
         }
         // Apple Music keeps a ~24pt margin on each side and caps the square
