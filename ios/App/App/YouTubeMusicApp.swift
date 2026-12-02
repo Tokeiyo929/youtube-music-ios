@@ -28,15 +28,15 @@ final class MusicPlayerModel {
 
     var track = DemoTrack.bilibiliSample
     var mode: PlaybackMode = .audio
-    var isPlaying = false
-    var progress = 0.03
-    var currentLyricIndex = 0
+    private var playbackState = PlaybackState(duration: DemoTrack.bilibiliSample.duration, lyricTimes: DemoTrack.bilibiliSample.lyrics.map(\.seconds))
+    var isPlaying: Bool { playbackState.isPlaying }
+    var progress: Double { playbackState.progress }
+    var currentLyricIndex: Int { playbackState.lyricIndex }
     var isLyricsPresented = false
     var isQueuePresented = false
-    var duration: Double { max(track.duration, 1) }
+    var duration: Double { playbackState.duration }
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
-    private var timer: Timer?
     private let catalog = MusicCatalog()
 
     init() {
@@ -49,12 +49,15 @@ final class MusicPlayerModel {
     func loadCatalog() async {
         if let remote = await catalog.load().first {
             track = remote
-            await refreshBilibiliStreams()
+            playbackState = PlaybackState(duration: remote.duration, lyricTimes: remote.lyrics.map(\.seconds))
         }
+        // Resolve streams on-device even when the catalog is unreachable:
+        // the sample track's Bilibili IDs still work with a direct playurl call.
+        await refreshBilibiliStreams()
     }
 
     private func refreshBilibiliStreams() async {
-        guard let stream = await catalog.loadStream(bvid: track.bvid) else { return }
+        guard let stream = await catalog.resolveStream(bvid: track.bvid, cid: track.cid) else { return }
         let audio = URL(string: stream.audioURL)
         let video = URL(string: stream.videoURL)
         let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": [
@@ -66,16 +69,19 @@ final class MusicPlayerModel {
     }
 
     func togglePlayback() {
-        isPlaying.toggle()
-        timer?.invalidate()
-        if isPlaying {
-            activePlayer.play()
-            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.advance() }
-            }
-        } else {
+        if playbackState.progress >= 1 { seek(0) }
+        if playbackState.isPlaying {
+            playbackState.pause()
             audioPlayer.pause()
             videoPlayer.pause()
+            syncTimer?.invalidate()
+            syncTimer = nil
+        } else {
+            playbackState.play()
+            activePlayer.play()
+            syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.syncFromPlayer() }
+            }
         }
     }
 
@@ -88,21 +94,24 @@ final class MusicPlayerModel {
     }
 
     func seek(_ value: Double) {
-        progress = min(max(value, 0), 1)
-        currentLyricIndex = track.lyrics.index(at: progress * duration)
-        let time = CMTime(seconds: progress * duration, preferredTimescale: 600)
+        playbackState.seek(progress: value)
+        let time = CMTime(seconds: playbackState.progress * duration, preferredTimescale: 600)
         audioPlayer.seek(to: time)
         videoPlayer.seek(to: time)
     }
 
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
 
-    private func advance() {
-        guard isPlaying else { return }
-        progress = min(1, progress + 0.006)
-        currentLyricIndex = track.lyrics.index(at: progress * duration)
-        if progress >= 1 {
-            isPlaying = false
+    private var syncTimer: Timer?
+
+    /// Progress mirrors the active player's real clock; a stalled or failed
+    /// stream keeps the UI honest instead of drifting on a timer.
+    private func syncFromPlayer() {
+        guard playbackState.isPlaying else { return }
+        playbackState.sync(seconds: activePlayer.currentTime().seconds)
+        if !playbackState.isPlaying {
+            syncTimer?.invalidate()
+            syncTimer = nil
             audioPlayer.pause()
             videoPlayer.pause()
         }
@@ -119,6 +128,7 @@ struct DemoTrack {
     let lyrics: [LyricLine]
     let bilibiliURL: URL
     let bvid: String
+    let cid: UInt64
     let duration: Double
 
     static let bilibiliSample = DemoTrack(
@@ -139,17 +149,18 @@ struct DemoTrack {
         ],
         bilibiliURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
         bvid: "BV1d6Et6WE8E",
+        cid: 38935396652,
         duration: 181
     )
 }
 
 struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
 struct RemoteTrack: Decodable {
-    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String; let duration_seconds: Int?
+    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String; let duration_seconds: Int?; let cid: UInt64?
     func demoTrack() -> DemoTrack {
         let base = DemoTrack.bilibiliSample
         let lines = lyrics_text.split(separator: "\n").compactMap { LyricLine(lrc: String($0)) }
-        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines.isEmpty ? base.lyrics : lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, duration: Double(duration_seconds ?? Int(base.duration)))
+        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines.isEmpty ? base.lyrics : lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, cid: cid ?? base.cid, duration: Double(duration_seconds ?? Int(base.duration)))
     }
 }
 
@@ -160,16 +171,16 @@ struct RemoteTrack: Decodable {
         return payload.items.map { $0.demoTrack() }
     }
 
-    func loadStream(bvid: String) async -> RemoteStream? {
-        guard let url = URL(string: endpoint.absoluteString + "/\(bvid)/stream"), let (data, response) = try? await URLSession.shared.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return try? JSONDecoder().decode(RemoteStream.self, from: data)
+    /// Calls Bilibili's playurl API directly from the device: the API rejects
+    /// datacenter IPs, so the worker cannot resolve media on the app's behalf.
+    func resolveStream(bvid: String, cid: UInt64) async -> BilibiliStream? {
+        guard let url = BilibiliStreamResolver.requestURL(bvid: bvid, cid: cid) else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("youtube-music-ios/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+        guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return BilibiliStreamResolver.resolve(data)
     }
-}
-
-struct RemoteStream: Decodable {
-    let audioURL: String
-    let videoURL: String
-    enum CodingKeys: String, CodingKey { case audioURL = "audio_url"; case videoURL = "video_url" }
 }
 
 struct LyricLine: Identifiable {
@@ -201,7 +212,7 @@ private enum PlayerStyle {
     static let background = Color(red: 0.16, green: 0.035, blue: 0.04)
     static let surface = Color.white.opacity(0.12)
     static let muted = Color.white.opacity(0.68)
-    static let sidePadding: CGFloat = 64
+    static let sidePadding: CGFloat = 32
 }
 
 struct MusicHomeView: View {
@@ -306,26 +317,27 @@ struct MusicHomeView: View {
     }
 
     private var actionRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                HStack(spacing: 14) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider().frame(height: 36); Image(systemName: "hand.thumbsdown") }
-                    .padding(.horizontal, 18)
-                    .frame(height: 56)
-                actionButton("bubble.left.fill", value: "4")
-                actionButton("text.line.first.and.arrowtriangle.forward", value: "Save")
-                actionButton("arrowshape.turn.up.right.fill", value: "90")
-            }
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 36)
+        HStack(spacing: 14) {
+            HStack(spacing: 14) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider().frame(height: 36); Image(systemName: "hand.thumbsdown") }
+                .padding(.horizontal, 14)
+                .frame(height: 56)
+            actionButton("bubble.left.fill", value: "4")
+            actionButton("text.line.first.and.arrowtriangle.forward", value: "Save")
+            actionButton("arrowshape.turn.up.right.fill", value: "90")
         }
+        .font(.title3.weight(.semibold))
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
     private func actionButton(_ symbol: String, value: String) -> some View {
-        HStack(spacing: 12) { Image(systemName: symbol); Text(value) }
-            .padding(.horizontal, 20)
+        HStack(spacing: 10) { Image(systemName: symbol); Text(value) }
+            .padding(.horizontal, 18)
             .frame(height: 56)
             .background(PlayerStyle.surface, in: Capsule())
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
     }
 
     private var playbackControls: some View {

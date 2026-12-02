@@ -10,6 +10,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Core playback self test
+        run: |
+          mkdir -p build
+          swiftc -DDEBUG tests/CorePlaybackTests.swift ios/App/App/PlaybackState.swift ios/App/App/BilibiliStream.swift -o build/core-playback-tests
+          ./build/core-playback-tests
       - name: Build device app
         working-directory: ios/App
         run: xcodebuild -project App.xcodeproj -scheme YouTubeMusic -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=""

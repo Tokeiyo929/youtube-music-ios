@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		AA00002000000000000000AAB /* YouTubeMusicApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00002000000000000000AAA /* YouTubeMusicApp.swift */; };
 		AA00001200000000000000AAB /* TestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00001200000000000000AAA /* TestHarness.swift */; };
+		AA00003000000000000000AAB /* PlaybackState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00003000000000000000AAA /* PlaybackState.swift */; };
+		AA00004000000000000000AAB /* BilibiliStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00004000000000000000AAA /* BilibiliStream.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 /* End PBXBuildFile section */
@@ -16,6 +18,8 @@
 /* Begin PBXFileReference section */
 		AA00002000000000000000AAA /* YouTubeMusicApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeMusicApp.swift; sourceTree = "<group>"; };
 		AA00001200000000000000AAA /* TestHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestHarness.swift; sourceTree = "<group>"; };
+		AA00003000000000000000AAA /* PlaybackState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackState.swift; sourceTree = "<group>"; };
+		AA00004000000000000000AAA /* BilibiliStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliStream.swift; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* YouTubeMusic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = YouTubeMusic.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3101FED79650016851F /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = LaunchScreen; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -55,6 +59,8 @@
 				504EC3131FED79650016851F /* Info.plist */,
 				AA00002000000000000000AAA /* YouTubeMusicApp.swift */,
 				AA00001200000000000000AAA /* TestHarness.swift */,
+				AA00003000000000000000AAA /* PlaybackState.swift */,
+				AA00004000000000000000AAA /* BilibiliStream.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -132,6 +138,8 @@
 			files = (
 				AA00002000000000000000AAB /* YouTubeMusicApp.swift in Sources */,
 				AA00001200000000000000AAB /* TestHarness.swift in Sources */,
+				AA00003000000000000000AAB /* PlaybackState.swift in Sources */,
+				AA00004000000000000000AAB /* BilibiliStream.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
