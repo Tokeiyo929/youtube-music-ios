@@ -954,7 +954,9 @@ struct QueueView: View {
                 .onMove(perform: isReordering && query.isEmpty ? { source, destination in
                     player.moveQueue(from: source, to: destination)
                 } : nil)
-                .environment(\.editMode, .constant(isReordering ? .active : .inactive))
+                // EditMode's inference across the ternary chokes the app
+                // target's compiler (runs 8bbd04b/ad9b37e) — spell the cases.
+                .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
                 .animation(.default, value: isReordering)
             }
             .navigationTitle("播放队列")
