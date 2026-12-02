@@ -7,7 +7,30 @@ struct CorePlaybackTests {
         playStateChecks()
         streamResolverChecks()
         try await proxyChecks()
+        lyricParserChecks()
         print("CORE PLAYBACK PASS")
+    }
+
+    /// LRC parsing: both timestamp spellings, multi-timestamp fan-out, and
+    /// metadata/prose rejected rather than leaking brackets into the list.
+    static func lyricParserChecks() {
+        let standard = LyricLine.parse("[00:08.34]first"[...])
+        precondition(standard.count == 1, "standard mm:ss.xx should parse")
+        precondition(abs(standard[0].seconds - 8.34) < 0.001)
+        precondition(standard[0].text == "first")
+
+        let colon = LyricLine.parse("[01:02:03]second"[...])
+        precondition(colon.count == 1 && abs(colon[0].seconds - 62.03) < 0.001, "mm:ss:xx variant should parse")
+
+        let multi = LyricLine.parse("[00:01.00][00:05.50]chorus"[...])
+        precondition(multi.count == 2, "multi-timestamp line should fan out")
+        precondition(multi.map(\.seconds) == [1.0, 5.5])
+        precondition(multi.allSatisfy { $0.text == "chorus" })
+
+        precondition(LyricLine.parse("[ti:song]"[...]).isEmpty, "metadata tags are not lyrics")
+        precondition(LyricLine.parse("prose without a timestamp"[...]).isEmpty)
+        precondition(LyricLine.parse("[12]"[...]).isEmpty, "malformed tag must not become a lyric")
+        precondition(LyricLine.parse("[00:aa]x"[...]).isEmpty)
     }
 
     static func playStateChecks() {

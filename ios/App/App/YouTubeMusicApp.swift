@@ -452,8 +452,14 @@ struct RemoteTrack: Decodable {
     let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String; let duration_seconds: Int?; let cid: UInt64?
     func demoTrack() -> DemoTrack {
         let base = DemoTrack.bilibiliSample
-        let lines = lyrics_text.split(separator: "\n").compactMap { LyricLine(lrc: String($0)) }
-        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines.isEmpty ? base.lyrics : lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, cid: cid ?? base.cid, duration: Double(duration_seconds ?? Int(base.duration)))
+        // Sorted so display order matches PlaybackState's index lookup even
+        // when the file lists lines out of order. No sample substitution: an
+        // unparsable payload shows nothing rather than another song's lyrics.
+        let lines = lyrics_text
+            .split(separator: "\n")
+            .flatMap { LyricLine.parse($0) }
+            .sorted { $0.seconds < $1.seconds }
+        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, cid: cid ?? base.cid, duration: Double(duration_seconds ?? Int(base.duration)))
     }
 }
 
@@ -499,31 +505,6 @@ struct RemoteTrack: Decodable {
         guard status == 200 else { return nil }
         return BilibiliStreamResolver.resolve(data)
     }
-}
-
-struct LyricLine: Identifiable {
-    let id = UUID()
-    let seconds: Double
-    let time: String
-    let text: String
-
-    init(time: String, text: String) {
-        self.time = time
-        self.text = text
-        let parts = time.split(separator: ":").compactMap { Double($0) }
-        self.seconds = parts.count == 2 ? parts[0] * 60 + parts[1] : 0
-    }
-
-    init?(lrc: String) {
-        let parts = lrc.split(separator: "]", maxSplits: 1, omittingEmptySubsequences: false)
-        let timestamp = parts.first.map { $0.dropFirst().split(separator: ":").compactMap { Double($0) } } ?? []
-        guard parts.count == 2, parts[0].hasPrefix("["), timestamp.count == 2 else { return nil }
-        self.init(time: String(parts[0].dropFirst()), text: String(parts[1]).trimmingCharacters(in: .whitespaces))
-    }
-}
-
-private extension Array where Element == LyricLine {
-    func index(at seconds: Double) -> Int { lastIndex(where: { $0.seconds <= seconds }) ?? 0 }
 }
 
 private enum PlayerStyle {
@@ -708,7 +689,7 @@ struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
-        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }.id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } } } }
+        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }.id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in guard player.track.lyrics.indices.contains(index) else { return }; withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } } } }
     }
 }
 
