@@ -908,7 +908,8 @@ struct QueueView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(PlayerStyle.muted)
@@ -956,6 +957,9 @@ struct QueueView: View {
                                     .foregroundStyle(PlayerStyle.muted)
                             }
                         }
+                        // Row identity for the reader: the playing row
+                        // scrolls into view on open and on track advance.
+                        .id(index)
                     }
                     .onMove(perform: isReordering && query.isEmpty ? { source, destination in
                         player.moveQueue(from: source, to: destination)
@@ -965,6 +969,17 @@ struct QueueView: View {
                 // target's compiler (runs 8bbd04b/ad9b37e) — spell the cases.
                 .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
                 .animation(.default, value: isReordering)
+            }
+            // YTM's Up Next opens with the current track at the top; the
+            // sheet follows the playing row while it stays open.
+            .onAppear {
+                guard player.queue.indices.contains(player.queueIndex) else { return }
+                proxy.scrollTo(player.queueIndex, anchor: .top)
+            }
+            .onChange(of: player.queueIndex) { _, newIndex in
+                guard player.queue.indices.contains(newIndex) else { return }
+                withAnimation { proxy.scrollTo(newIndex, anchor: .top) }
+            }
             }
             .navigationTitle("播放队列")
             .toolbar {
