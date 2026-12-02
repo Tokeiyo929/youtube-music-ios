@@ -95,8 +95,8 @@ final class MusicPlayerModel {
     func harnessPresentLyrics() {
         note("lyrics sheet requested")
         isLyricsPresented = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            note("lyrics flag=\(isLyricsPresented ? "up" : "down")")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            self?.note("lyrics flag=\(self?.isLyricsPresented == true ? "up" : "down")")
         }
     }
 
