@@ -1,5 +1,7 @@
 import SwiftUI
 import AVFoundation
+import MediaPlayer
+import UIKit
 import Observation
 import AVKit
 import Combine
@@ -53,6 +55,9 @@ final class MusicPlayerModel {
         videoPlayer = AVPlayer(url: DemoTrack.bilibiliSample.videoURL)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
+        installLockScreenControls()
+        observeAudioSessionInterruptions()
+        loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
             player.publisher(for: \.timeControlStatus).sink { [weak self] status in
                 self?.note("\(label) ctl=\(Self.controlStatusName(status))")
@@ -127,6 +132,8 @@ final class MusicPlayerModel {
         track = remote
         playbackState = PlaybackState(duration: remote.duration, lyricTimes: remote.lyrics.map(\.seconds))
         if bvidChanged { await refreshBilibiliStreams() }
+        updateNowPlaying()
+        loadArtworkIfNeeded()
     }
 
     private func refreshBilibiliStreams() async {
@@ -183,6 +190,7 @@ final class MusicPlayerModel {
                 Task { @MainActor [weak self] in self?.syncFromPlayer() }
             }
         }
+        updateNowPlaying()
     }
 
     func toggleMode() {
@@ -191,6 +199,7 @@ final class MusicPlayerModel {
         mode = mode == .audio ? .video : .audio
         seek(progress)
         if wasPlaying { activePlayer.play() }
+        updateNowPlaying()
     }
 
     func seek(_ value: Double) {
@@ -198,22 +207,118 @@ final class MusicPlayerModel {
         let time = CMTime(seconds: playbackState.progress * duration, preferredTimescale: 600)
         audioPlayer.seek(to: time)
         videoPlayer.seek(to: time)
+        updateNowPlaying()
     }
 
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
 
     private var syncTimer: Timer?
+    // Lock-screen integration state; behavior lives in the extension below.
+    private var interruptionToken: NSObjectProtocol?
+    private var cachedArtwork: MPMediaItemArtwork?
+    private var artworkSource: URL?
 
     /// Progress mirrors the active player's real clock; a stalled or failed
     /// stream keeps the UI honest instead of drifting on a timer.
     private func syncFromPlayer() {
         guard playbackState.isPlaying else { return }
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
+        updateNowPlaying()
         if !playbackState.isPlaying {
             syncTimer?.invalidate()
             syncTimer = nil
             audioPlayer.pause()
             videoPlayer.pause()
+        }
+    }
+}
+
+// MARK: - Lock screen (Now Playing + remote commands)
+//
+// Background audio needs more than UIBackgroundModes: the system expects the
+// app to publish MPNowPlayingInfoCenter metadata and answer commands through
+// MPRemoteCommandCenter, otherwise the lock screen has nothing to show and
+// no way to pause. Interruptions (calls, Siri) must pause playback so state
+// and the lock screen stay in sync.
+
+extension MusicPlayerModel {
+    /// Lock-screen elapsed time has to stay fresh: iOS renders its progress
+    /// from the last published elapsed + rate, so an unrenewed value drifts.
+    private func updateNowPlaying() {
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyArtist: track.artist,
+            MPMediaItemPropertyAlbumTitle: track.album,
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: playbackState.progress * duration,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoPropertyValue.audio.rawValue,
+        ]
+        if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func installLockScreenControls() {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.remotePlay() }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.remotePause() }
+            return .success
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent,
+                  let self, duration > 0 else { return .commandFailed }
+            let clamped = min(max(event.positionTime, 0), duration)
+            Task { @MainActor in self.seek(clamped / self.duration) }
+            return .success
+        }
+    }
+
+    func remotePlay() {
+        if !playbackState.isPlaying { togglePlayback() }
+    }
+
+    func remotePause() {
+        if playbackState.isPlaying { togglePlayback() }
+    }
+
+    /// A call or Siri grab suspends the audio session; mirror that in the UI
+    /// instead of pretending playback continues.
+    private func observeAudioSessionInterruptions() {
+        interruptionToken = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            guard let raw, AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+            Task { @MainActor in
+                guard let self, playbackState.isPlaying else { return }
+                note("audio session interrupted")
+                togglePlayback()
+            }
+        }
+    }
+
+    private func loadArtworkIfNeeded() {
+        guard artworkSource != track.artworkURL else { return }
+        artworkSource = track.artworkURL
+        cachedArtwork = nil
+        updateNowPlaying()
+        let source = track.artworkURL
+        Task {
+            guard let (data, response) = try? await URLSession.shared.data(from: source),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let image = UIImage(data: data) else { return }
+            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            await MainActor.run {
+                guard artworkSource == source else { return }
+                cachedArtwork = artwork
+                updateNowPlaying()
+            }
         }
     }
 }
