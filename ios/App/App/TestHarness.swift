@@ -1,7 +1,7 @@
 import Foundation
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
