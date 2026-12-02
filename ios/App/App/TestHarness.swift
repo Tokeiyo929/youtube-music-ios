@@ -34,35 +34,57 @@ enum TestHarness {
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
         // still shows the sample's placeholder artwork.
-        // The runner acknowledges each marker, so keep the process alive through all screenshots.
+        // Handshake on the runner's ack files instead of guessing sleeps:
+        // the lyrics sheet must not exist while the runner is still
+        // re-activating the app for the 01/02 captures, because run 865df98
+        // proved a post-presentation re-activation breaks the sheet's
+        // composited surface — the probe still reported it presented while
+        // the pixels showed the pre-sheet player.
         DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
-                writeMarker(mode: "smoke", name: "01-listening")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    writeMarker(mode: "smoke", name: "02-video")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                        // Drive the real UI: open the lyrics sheet and let the
-                        // presentation animation settle before the capture, so
-                        // 03-lyrics shows the lyrics page, not the player.
-                        presentLyrics()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                            // Late presentation probe: run 46869700868 proved
-                            // the sheet was up at +0.3s yet absent from the
-                            // capture with the binding never flipping false,
-                            // so re-check UIKit at the capture instant to tell
-                            // a torn-down presentation from a stale screenshot.
-                            logPresentation(stage: "03-capture")
-                            writeMarker(mode: "smoke", name: "03-lyrics")
-                            // The runner re-activates the app and waits 3s
-                            // before each capture; exit(0) any earlier would
-                            // send the device back to SpringBoard first.
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
-                                writeResult(mode: "smoke")
-                                finish()
-                            }
+            writeMarker(mode: "smoke", name: "01-listening")
+            waitForAck("01-listening") {
+                writeMarker(mode: "smoke", name: "02-video")
+                waitForAck("02-video") {
+                    // Drive the real UI: open the lyrics sheet only after both
+                    // earlier captures are acknowledged, then let the
+                    // presentation animation settle before marker 03 — which
+                    // the runner captures immediately, with no re-activation.
+                    presentLyrics()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                        // Late presentation probe: run 46869700868 proved
+                        // the sheet was up at +0.3s yet absent from the
+                        // capture with the binding never flipping false,
+                        // so re-check UIKit at the capture instant to tell
+                        // a torn-down presentation from a stale screenshot.
+                        logPresentation(stage: "03-capture")
+                        writeMarker(mode: "smoke", name: "03-lyrics")
+                        // Short liveness window so the process outlives the
+                        // runner's immediate 03 capture; exiting earlier
+                        // would send the device back to SpringBoard first.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+                            writeResult(mode: "smoke")
+                            finish()
                         }
                     }
                 }
             }
+        }
+    }
+
+    /// Polls for the runner's capture acknowledgement so the next chain step
+    /// starts only after the previous screenshot is actually taken.
+    private static func waitForAck(_ name: String, retries: Int = 240, then run: @escaping () -> Void) {
+        let path = directory(mode: "smoke").appendingPathComponent("ack-\(name)").path
+        if FileManager.default.fileExists(atPath: path) || retries <= 0 {
+            if retries <= 0 {
+                print("HARNESS ack[\(name)] timed out, proceeding"); fflush(stdout)
+            }
+            run()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            waitForAck(name, retries: retries - 1, then: run)
+        }
     }
     static func logPresentation(stage: String) {
         let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first

@@ -22,10 +22,17 @@ for ((second=0; second<180; second++)); do
       # on this runner: with the per-marker activation removed, ALL three
       # captures showed SpringBoard. And 46869700868 showed why 1s was never
       # enough: the sheet animated in while the app was backgrounded, so the
-      # capture grabbed the stale pre-sheet surface. Re-activate before every
-      # capture and give the render server 3s to redraw the real state.
-      xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
-      sleep 3
+      # capture grabbed the stale pre-sheet surface. Re-activate with a 3s
+      # settle before 01/02 — but NOT 03: run 865df98 proved a re-activation
+      # after the lyrics sheet is presented breaks its composited surface
+      # (the in-process probe still reported the sheet while the pixels
+      # showed the pre-sheet player). The app now presents the sheet only
+      # after ack-02, so 03 captures immediately at the marker while the
+      # foregrounded app is still compositing the live sheet.
+      if [ "$name" != "03-lyrics" ]; then
+        xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
+        sleep 3
+      fi
       xcrun simctl io "$udid" screenshot "$mode/$name.png"
       : > "$directory/ack-$name"
     fi
