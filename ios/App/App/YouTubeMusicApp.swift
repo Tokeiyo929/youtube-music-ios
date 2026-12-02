@@ -39,7 +39,6 @@ final class MusicPlayerModel {
     var isQueuePresented = false
     /// Playback modes the transport row drives: shuffle picks a random
     /// neighbor, repeat cycles off → all → one like Apple Music.
-    enum RepeatMode { case off, all, one }
     var repeatMode: RepeatMode = .all
     var isShuffle = false
     private(set) var queue: [DemoTrack] = []
@@ -284,26 +283,29 @@ final class MusicPlayerModel {
 
     /// Repeat-one must restart from the head: play() on an item parked at its
     /// own end is a no-op, so the explicit seek is what makes it actually loop.
+    /// Other modes follow the pure repeatAdvance decision, nil meaning stop.
     private func handleTrackEnd() {
         guard !isHandlingEnd else { return }
         isHandlingEnd = true
         stopSyncTimer()
         audioPlayer.pause()
         videoPlayer.pause()
-        switch repeatMode {
-        case .one:
+        if repeatMode == .one {
             seek(0)
             startPlayback()
             isHandlingEnd = false
-        case .all:
-            Task { await play(at: nextIndex(wrapping: true)) }
-        case .off:
-            if queueIndex + 1 < queue.count {
-                Task { await play(at: queueIndex + 1) }
-            } else {
-                isHandlingEnd = false
-            }
+            return
         }
+        // Shuffle keeps jumping to a random neighbor on auto-advance; the pure
+        // decision covers the deterministic orders (all sequential, off).
+        let next = (repeatMode == .all && isShuffle)
+            ? nextIndex(wrapping: true)
+            : PlaybackState.repeatAdvance(mode: repeatMode, index: queueIndex, count: queue.count)
+        guard let next else {
+            isHandlingEnd = false
+            return
+        }
+        Task { await play(at: next) }
     }
 
     func toggleMode() {

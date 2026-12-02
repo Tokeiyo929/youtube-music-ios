@@ -8,7 +8,21 @@ struct CorePlaybackTests {
         streamResolverChecks()
         try await proxyChecks()
         lyricParserChecks()
+        repeatDecisionChecks()
         print("CORE PLAYBACK PASS")
+    }
+
+    /// End-of-track repeat decisions: one stays put, all wraps past the end,
+    /// off advances only while tracks remain, and empty queues stop cleanly.
+    static func repeatDecisionChecks() {
+        precondition(PlaybackState.repeatAdvance(mode: .one, index: 3, count: 5) == 3, "repeat-one replays the same track")
+        precondition(PlaybackState.repeatAdvance(mode: .all, index: 4, count: 5) == 0, "repeat-all wraps past the end")
+        precondition(PlaybackState.repeatAdvance(mode: .all, index: 0, count: 5) == 1)
+        precondition(PlaybackState.repeatAdvance(mode: .off, index: 3, count: 5) == 4)
+        precondition(PlaybackState.repeatAdvance(mode: .off, index: 4, count: 5) == nil, "repeat-off stops at the last track")
+        precondition(PlaybackState.repeatAdvance(mode: .all, index: 0, count: 0) == nil, "empty queue must not crash")
+        precondition(PlaybackState.repeatAdvance(mode: .all, index: 0, count: 1) == 0, "single track still loops under repeat-all")
+        precondition(PlaybackState.repeatAdvance(mode: .one, index: 0, count: 1) == 0)
     }
 
     /// LRC parsing: both timestamp spellings, multi-timestamp fan-out, and

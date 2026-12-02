@@ -1,5 +1,8 @@
 import Foundation
 
+/// Repeat mode mirrors Apple Music's cycle: off → all → one.
+enum RepeatMode { case off, all, one }
+
 struct PlaybackState {
     private(set) var progress: Double = 0
     private(set) var lyricIndex = 0
@@ -41,5 +44,17 @@ struct PlaybackState {
     private mutating func updateLyricIndex() {
         let seconds = progress * duration
         lyricIndex = lyricTimes.lastIndex(where: { $0 <= seconds }) ?? 0
+    }
+
+    /// Pure end-of-track decision: which queue index to play when the active
+    /// item finishes, or nil to stop. Repeat-one answers the same index —
+    /// meaning restart in place, not a full reload. Manual skips wrap
+    /// regardless; only the automatic advance consults the repeat mode.
+    static func repeatAdvance(mode: RepeatMode, index: Int, count: Int) -> Int? {
+        switch mode {
+        case .one: return count > 0 ? index : nil
+        case .all: return count > 0 ? (index + 1) % count : nil
+        case .off: return index + 1 < count ? index + 1 : nil
+        }
     }
 }
