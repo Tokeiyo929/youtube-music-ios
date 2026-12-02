@@ -1,7 +1,7 @@
 import Foundation
 
 enum TestHarness {
-    static func startIfRequested() {
+    static func startIfRequested(presentLyrics: () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -18,10 +18,16 @@ enum TestHarness {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     writeMarker(mode: "smoke", name: "02-video")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                        writeMarker(mode: "smoke", name: "03-lyrics")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                            writeResult(mode: "smoke")
-                            finish()
+                        // Drive the real UI: open the lyrics sheet and let the
+                        // presentation animation settle before the capture, so
+                        // 03-lyrics shows the lyrics page, not the player.
+                        presentLyrics()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                            writeMarker(mode: "smoke", name: "03-lyrics")
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                                writeResult(mode: "smoke")
+                                finish()
+                            }
                         }
                     }
                 }

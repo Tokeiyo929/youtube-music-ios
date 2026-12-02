@@ -15,7 +15,7 @@ struct YouTubeMusicApp: App {
             MusicHomeView()
                 .environment(player)
                 .preferredColorScheme(.dark)
-                .task { TestHarness.startIfRequested() }
+                .task { TestHarness.startIfRequested { player.isLyricsPresented = true } }
                 .task { await player.loadCatalog() }
         }
     }
