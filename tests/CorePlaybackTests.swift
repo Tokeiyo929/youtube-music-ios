@@ -1,10 +1,12 @@
 import Foundation
+import Network
 
 @main
 struct CorePlaybackTests {
-    static func main() {
+    static func main() async throws {
         playStateChecks()
         streamResolverChecks()
+        try await proxyChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -38,16 +40,16 @@ struct CorePlaybackTests {
 
     static func streamResolverChecks() {
         // fnval=16 DASH payload: audio and video resolve to the first CDN URLs.
-        let dash = #"{"code":0,"message":"OK","data":{"dash":{"audio":[{"baseUrl":"https://cdn.example/audio.m4s","base_url":"https://cdn.example/audio-fallback.m4s"}],"video":[{"base_url":"https://cdn.example/video.m4s"}]}}}"#
+        let dash = #"{"code":0,"message":"OK","data":{"dash":{"audio":[{"baseUrl":"https://upos.example/audio.m4s","base_url":"https://upos.example/audio-fallback.m4s"}],"video":[{"base_url":"https://upos.example/video.m4s"}]}}}"#
         let stream = BilibiliStreamResolver.resolve(Data(dash.utf8))
-        precondition(stream?.audioURL?.absoluteString == "https://cdn.example/audio.m4s")
-        precondition(stream?.videoURL?.absoluteString == "https://cdn.example/video.m4s")
+        precondition(stream?.audioURL?.absoluteString == "https://upos.example/audio.m4s")
+        precondition(stream?.videoURL?.absoluteString == "https://upos.example/video.m4s")
 
         // Legacy progressive payload (durl) serves one URL for both tracks.
-        let durl = #"{"code":0,"data":{"durl":[{"url":"https://cdn.example/progressive.mp4"}]}}"#
+        let durl = #"{"code":0,"data":{"durl":[{"url":"https://upos.example/progressive.mp4"}]}}"#
         let fallback = BilibiliStreamResolver.resolve(Data(durl.utf8))
-        precondition(fallback?.audioURL?.absoluteString == "https://cdn.example/progressive.mp4")
-        precondition(fallback?.videoURL?.absoluteString == "https://cdn.example/progressive.mp4")
+        precondition(fallback?.audioURL?.absoluteString == "https://upos.example/progressive.mp4")
+        precondition(fallback?.videoURL?.absoluteString == "https://upos.example/progressive.mp4")
 
         // Error codes and malformed bodies resolve to nothing.
         precondition(BilibiliStreamResolver.resolve(Data(#"{"code":-404,"data":{}}"#.utf8)) == nil)
@@ -57,5 +59,96 @@ struct CorePlaybackTests {
         // The request URL carries the query Bilibili's API expects.
         let request = BilibiliStreamResolver.requestURL(bvid: "BV1d6Et6WE8E", cid: 38935396652)
         precondition(request?.absoluteString == "https://api.bilibili.com/x/player/playurl?fnval=16&fnver=0&fourk=1&bvid=BV1d6Et6WE8E&cid=38935396652")
+    }
+
+    /// End-to-end check of the loopback proxy: an echo origin echoes back the
+    /// Referer/User-Agent/Range it received, so a request routed through the
+    /// proxy proves the headers Bilibili's CDN requires are really injected
+    /// and that Range passthrough (seeking) survives the hop.
+    static func proxyChecks() async throws {
+        await StreamProxyServer.shared.start()
+        guard let proxyBase = StreamProxyServer.shared.baseURL else {
+            preconditionFailure("proxy did not start")
+        }
+        guard let origin = await EchoOriginServer.start() else {
+            preconditionFailure("echo origin did not start")
+        }
+        let target = URL(string: "http://127.0.0.1:\(origin.port)/audio.m4s")!
+        let via = StreamProxyServer.shared.proxyURL(for: target)
+        precondition(via?.host == "127.0.0.1", "proxy URL should stay loopback")
+        precondition(via?.query?.hasPrefix("target=http") == true, "proxy URL should wrap the target")
+
+        var request = URLRequest(url: via!)
+        request.setValue("bytes=1024-", forHTTPHeaderField: "Range")
+        let (data, response) = try await URLSession.shared.data(from: request)
+        guard let http = response as? HTTPURLResponse else { preconditionFailure("non-HTTP proxy response") }
+        precondition(http.statusCode == 200, "expected 200, got \(http.statusCode)")
+        precondition(String(decoding: data, as: UTF8.self) == "HELLO-DASH-SEGMENT", "body mismatch")
+        precondition(http.value(forHTTPHeaderField: "X-Echo-Referer") == "https://www.bilibili.com/", "Referer not injected")
+        precondition(http.value(forHTTPHeaderField: "X-Echo-User-Agent") == "youtube-music-ios/1.0", "User-Agent not injected")
+        precondition(http.value(forHTTPHeaderField: "X-Echo-Range") == "bytes=1024-", "Range not forwarded")
+        precondition(http.value(forHTTPHeaderField: "Accept-Ranges") == "bytes")
+
+        // Requests without a usable CDN target are refused, not proxied blindly.
+        let (_, junkResponse) = try await URLSession.shared.data(from: URL(string: "\(proxyBase.absoluteString)/stream")!)
+        precondition((junkResponse as? HTTPURLResponse)?.statusCode == 400, "expected 400 for targetless request")
+    }
+}
+
+/// Minimal HTTP origin for the proxy test: answers GET with a fixed body and
+/// echoes the header values the proxy was supposed to inject.
+final class EchoOriginServer {
+    let listener: NWListener
+    let queue = DispatchQueue(label: "core.test.origin")
+
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    private init(listener: NWListener) { self.listener = listener }
+
+    static func start() async -> EchoOriginServer? {
+        guard let listener = try? NWListener(using: .tcp, on: .any) else { return nil }
+        let server = EchoOriginServer(listener: listener)
+        listener.newConnectionHandler = { server.serve($0) }
+        listener.start(queue: server.queue)
+        for _ in 0..<40 {
+            if server.port != 0 { return server }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return nil
+    }
+
+    private func serve(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        receiveHead(connection, accumulated: Data())
+    }
+
+    private func receiveHead(_ connection: NWConnection, accumulated: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, isComplete, error in
+            guard let self, error == nil, !isComplete, let data else { connection.cancel(); return }
+            let buffer = accumulated + data
+            guard let headEnd = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+                if buffer.count > 32 * 1024 { connection.cancel() } else { self.receiveHead(connection, accumulated: buffer) }
+                return
+            }
+            let head = String(decoding: buffer[..<headEnd.lowerBound], as: UTF8.self)
+            var headers: [String: String] = [:]
+            for line in head.components(separatedBy: "\r\n").dropFirst() {
+                guard let colon = line.firstIndex(of: ":") else { continue }
+                headers[String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()] =
+                    String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            }
+            let body = Data("HELLO-DASH-SEGMENT".utf8)
+            var response = "HTTP/1.1 200 OK\r\n"
+            response += "Content-Type: application/octet-stream\r\n"
+            response += "Content-Length: \(body.count)\r\n"
+            response += "Accept-Ranges: bytes\r\n"
+            response += "X-Echo-Referer: \(headers["referer"] ?? "MISSING")\r\n"
+            response += "X-Echo-User-Agent: \(headers["user-agent"] ?? "MISSING")\r\n"
+            response += "X-Echo-Range: \(headers["range"] ?? "MISSING")\r\n"
+            response += "Connection: close\r\n\r\n"
+            connection.send(content: Data(response.utf8) + body, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+        }
     }
 }

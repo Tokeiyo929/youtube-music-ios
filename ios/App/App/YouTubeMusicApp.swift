@@ -61,14 +61,22 @@ final class MusicPlayerModel {
 
     private func refreshBilibiliStreams() async {
         guard let stream = await catalog.resolveStream(bvid: track.bvid, cid: track.cid) else { return }
-        let audio = stream.audioURL
-        let video = stream.videoURL
-        let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": [
-            "Referer": "https://www.bilibili.com/",
-            "User-Agent": "youtube-music-ios/1.0"
-        ]]
-        if let audio { audioPlayer.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: audio, options: options))) }
-        if let video { videoPlayer.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: video, options: options))) }
+        // Mature AVPlayer-based clients never rely on AVURLAssetHTTPHeader-
+        // FieldsKey: AVPlayer silently drops custom request headers on real
+        // devices and Bilibili's CDN 403s without a Referer. Route the CDN
+        // URLs through the loopback proxy, which adds the headers server-side;
+        // the undocumented asset option stays only as a last-resort fallback.
+        await StreamProxyServer.shared.start()
+        if let audio = stream.audioURL { audioPlayer.replaceCurrentItem(with: mediaItem(for: audio)) }
+        if let video = stream.videoURL { videoPlayer.replaceCurrentItem(with: mediaItem(for: video)) }
+    }
+
+    private func mediaItem(for remote: URL) -> AVPlayerItem? {
+        if let local = StreamProxyServer.shared.proxyURL(for: remote) {
+            return AVPlayerItem(asset: AVURLAsset(url: local))
+        }
+        let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": StreamProxyServer.injectedHeaders]
+        return AVPlayerItem(asset: AVURLAsset(url: remote, options: options))
     }
 
     func togglePlayback() {

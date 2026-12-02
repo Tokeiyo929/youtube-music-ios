@@ -11,6 +11,7 @@
 		AA00001200000000000000AAB /* TestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00001200000000000000AAA /* TestHarness.swift */; };
 		AA00003000000000000000AAB /* PlaybackState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00003000000000000000AAA /* PlaybackState.swift */; };
 		AA00004000000000000000AAB /* BilibiliStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00004000000000000000AAA /* BilibiliStream.swift */; };
+		AA00005000000000000000AAB /* StreamProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00005000000000000000AAA /* StreamProxy.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 /* End PBXBuildFile section */
@@ -20,6 +21,7 @@
 		AA00001200000000000000AAA /* TestHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestHarness.swift; sourceTree = "<group>"; };
 		AA00003000000000000000AAA /* PlaybackState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackState.swift; sourceTree = "<group>"; };
 		AA00004000000000000000AAA /* BilibiliStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliStream.swift; sourceTree = "<group>"; };
+		AA00005000000000000000AAA /* StreamProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamProxy.swift; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* YouTubeMusic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = YouTubeMusic.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3101FED79650016851F /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = LaunchScreen; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -61,6 +63,7 @@
 				AA00001200000000000000AAA /* TestHarness.swift */,
 				AA00003000000000000000AAA /* PlaybackState.swift */,
 				AA00004000000000000000AAA /* BilibiliStream.swift */,
+				AA00005000000000000000AAA /* StreamProxy.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -140,6 +143,7 @@
 				AA00001200000000000000AAB /* TestHarness.swift in Sources */,
 				AA00003000000000000000AAB /* PlaybackState.swift in Sources */,
 				AA00004000000000000000AAB /* BilibiliStream.swift in Sources */,
+				AA00005000000000000000AAB /* StreamProxy.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
