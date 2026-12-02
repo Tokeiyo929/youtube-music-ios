@@ -43,6 +43,16 @@ final class MusicPlayerModel {
     /// Playback speed (PlaybackSpeed.cycle), shown as a chip in the time row
     /// like YouTube Music's podcast speed control.
     var speed: Double = 1.0
+    /// App-level loudness (0...1) applied to both players, styled like the
+    /// volume slider YouTube Music sits under the transport controls.
+    var volume: Float = 1.0 {
+        didSet {
+            let clamped = min(max(volume, 0), 1)
+            if clamped != volume { volume = clamped }
+            audioPlayer.volume = volume
+            videoPlayer.volume = volume
+        }
+    }
     private(set) var queue: [DemoTrack] = []
     private(set) var queueIndex = 0
     /// Per-track play tally driving the UI. Seeded from the local UserDefaults
@@ -696,6 +706,8 @@ struct MusicHomeView: View {
                         .padding(.top, 18)
                     playbackControls
                         .padding(.top, 16)
+                    volumeRow
+                        .padding(.top, 18)
                     Text(player.track.album.uppercased())
                         .font(.callout.weight(.semibold))
                         .tracking(1.5)
@@ -783,6 +795,21 @@ struct MusicHomeView: View {
         .foregroundStyle(.white)
         .padding(.horizontal, PlayerStyle.sidePadding)
         .padding(.top, 10)
+    }
+
+    private var volumeRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.fill")
+                .font(.footnote)
+                .foregroundStyle(PlayerStyle.muted)
+            Slider(value: $player.volume, in: 0...1)
+                .tint(.white)
+                .accessibilityLabel("音量")
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.footnote)
+                .foregroundStyle(PlayerStyle.muted)
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
     private var modePicker: some View {
