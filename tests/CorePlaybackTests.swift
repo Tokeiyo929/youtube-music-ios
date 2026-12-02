@@ -10,6 +10,7 @@ struct CorePlaybackTests {
         lyricParserChecks()
         repeatDecisionChecks()
         catalogDecodeChecks()
+        localPlayCounterChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -51,6 +52,22 @@ struct CorePlaybackTests {
         precondition(alt.items[0].cid == 42, "numeric cid must still decode")
         precondition(alt.items[0].duration_seconds == 200, "quoted duration_seconds must parse")
         precondition(alt.items[0].demoTrack().lyrics.isEmpty, "empty lyrics_text yields no lyric entries")
+    }
+
+    /// Local play tally: increments are per-track, isolated to the injected
+    /// defaults suite, and the count is readable back through count(for:).
+    static func localPlayCounterChecks() {
+        let suite = "coretest.playcount.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlayCounter.count(for: "BV1d6Et6WE8E", defaults: defaults) == 0, "fresh track starts at zero")
+        precondition(LocalPlayCounter.increment(bvid: "BV1d6Et6WE8E", defaults: defaults) == 1)
+        precondition(LocalPlayCounter.increment(bvid: "BV1d6Et6WE8E", defaults: defaults) == 2, "second play must bump to two")
+        LocalPlayCounter.increment(bvid: "BV11113zgENH", defaults: defaults)
+        precondition(LocalPlayCounter.count(for: "BV1d6Et6WE8E", defaults: defaults) == 2, "counts are per-track")
+        precondition(LocalPlayCounter.counts(defaults: defaults)["BV11113zgENH"] == 1, "other track's count stays independent")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

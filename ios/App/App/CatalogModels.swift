@@ -83,3 +83,37 @@ struct RemoteTrack: Decodable {
         return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, cid: cid ?? base.cid, duration: Double(duration_seconds ?? Int(base.duration)))
     }
 }
+
+/// Local playback tally: every on-device play of a track bumps its count in
+/// UserDefaults, so the number survives relaunches and works with no network.
+/// This is the user's own listening count, unrelated to bilibili's view
+/// count; the server copy (POST /api/music/plays) mirrors it for cross-device
+/// visibility. Kept here so the Foundation-only core test layer can exercise
+/// it with an isolated defaults suite.
+enum LocalPlayCounter {
+    static let storageKey = "local_play_counts"
+
+    static func count(for bvid: String, defaults: UserDefaults = .standard) -> Int {
+        counts(defaults: defaults)[bvid] ?? 0
+    }
+
+    @discardableResult
+    static func increment(bvid: String, defaults: UserDefaults = .standard) -> Int {
+        var tally = counts(defaults: defaults)
+        tally[bvid, default: 0] += 1
+        defaults.set(tally, forKey: storageKey)
+        return tally[bvid]!
+    }
+
+    /// Reads the whole tally defensively: entries written outside this type
+    /// (or an older app version) must not sink unrelated keys.
+    static func counts(defaults: UserDefaults = .standard) -> [String: Int] {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        var tally: [String: Int] = [:]
+        for (bvid, value) in raw {
+            if let n = value as? Int { tally[bvid] = n }
+            else if let n = value as? NSNumber { tally[bvid] = n.intValue }
+        }
+        return tally
+    }
+}

@@ -290,12 +290,27 @@ final class MusicPlayerModel {
         queueIndex = index
         track = queue[index]
         playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
+        recordPlay(bvid: track.bvid)
         note("switch \(track.bvid)")
         await refreshBilibiliStreams()
         seek(0)
         startPlayback()
         updateNowPlaying()
         loadArtworkIfNeeded()
+    }
+
+    /// Records one on-device play: the local UserDefaults tally plus a
+    /// fire-and-forget report so the server keeps the shared count. Neither
+    /// may hold playback back, so both are best-effort.
+    private func recordPlay(bvid: String) {
+        let local = LocalPlayCounter.increment(bvid: bvid)
+        note("play-count \(local) \(bvid)")
+        var request = URLRequest(url: MusicCatalog.playsEndpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 8
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["bvid": bvid])
+        Task { _ = try? await URLSession.shared.data(for: request) }
     }
 
     private func nextIndex(wrapping: Bool) -> Int {
@@ -468,6 +483,7 @@ extension MusicPlayerModel {
 
 
 @MainActor final class MusicCatalog {
+    static let playsEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/plays")!
     private let endpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/tracks")!
     private(set) var lastOutcome = "not attempted"
     func load(note: @escaping (String) -> Void = { _ in }) async -> [DemoTrack] {
