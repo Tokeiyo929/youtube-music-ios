@@ -802,8 +802,8 @@ struct MusicHomeView: View {
             Button {} label: { Image(systemName: "chevron.down").font(.title3.weight(.medium)) }
                 .accessibilityLabel("关闭播放器")
             Spacer()
-            Button { player.isQueuePresented = true } label: { Image(systemName: "dot.radiowaves.left.and.right").font(.body) }
-                .accessibilityLabel("投放到设备")
+            Button { player.isQueuePresented = true } label: { Image(systemName: "music.note.list").font(.body) }
+                .accessibilityLabel("播放队列")
             Menu {
                 Section("睡眠定时器") {
                     ForEach(SleepTimer.choices, id: \.self) { minutes in
@@ -932,7 +932,7 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
             actionButton("bubble.left.fill", value: "4")
-            actionButton("text.line.first.and.arrowtriangle.forward", value: "Save")
+            actionButton("plus", value: "Save")
             ShareLink(item: player.track.bilibiliURL) {
                 HStack(spacing: 6) { Image(systemName: "arrowshape.turn.up.right.fill"); Text("90") }
                     .padding(.horizontal, 14)
