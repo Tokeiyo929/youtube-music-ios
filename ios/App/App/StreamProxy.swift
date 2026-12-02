@@ -23,9 +23,11 @@ final class StreamProxyServer {
         "bilivideo.com", "bilibili.com", "akamaized.net", "hdslb.com",
     ]
 
-    private static let relayedHeaders: Set<String> = [
-        "content-type", "content-length", "content-range", "accept-ranges",
-        "etag", "last-modified",
+    /// Hop-by-hop headers a relay must not forward; everything else from the
+    /// CDN response is passed through untouched.
+    private static let hopByHopHeaders: Set<String> = [
+        "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+        "te", "trailer", "transfer-encoding", "upgrade",
     ]
 
     private static let unreservedCharacters: CharacterSet = {
@@ -150,7 +152,7 @@ final class StreamProxyServer {
                 var relayed: [String: String] = [:]
                 for (key, value) in http.allHeaderFields {
                     let name = "\(key)".lowercased()
-                    if Self.relayedHeaders.contains(name) { relayed[name] = "\(value)" }
+                    if !Self.hopByHopHeaders.contains(name) { relayed[name] = "\(value)" }
                 }
                 if http.statusCode == 200 { relayed["accept-ranges"] = relayed["accept-ranges"] ?? "bytes" }
                 try await reply(connection, status: http.statusCode, headers: relayed)
