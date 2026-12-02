@@ -42,6 +42,10 @@ final class MusicPlayerModel {
     var isShuffle = false
     private(set) var queue: [DemoTrack] = []
     private(set) var queueIndex = 0
+    /// Per-track play tally driving the UI. Seeded from the local UserDefaults
+    /// counter, refreshed on every play, and filled in from the catalog's
+    /// server-side play_count so a fresh device still shows history.
+    private(set) var playCounts: [String: Int] = [:]
     var duration: Double { playbackState.duration }
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
@@ -62,6 +66,7 @@ final class MusicPlayerModel {
         try? AVAudioSession.sharedInstance().setActive(true)
         installLockScreenControls()
         observeAudioSessionInterruptions()
+        playCounts = LocalPlayCounter.counts()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
             player.publisher(for: \.timeControlStatus).sink { [weak self] status in
@@ -166,6 +171,12 @@ final class MusicPlayerModel {
         let remote = await catalog.load(note: note)
         guard !remote.isEmpty else { return }
         queue = remote
+        // Catalog adoption also carries each track's server play_count; only
+        // tracks with no local entry take it, since the local tally (kept
+        // live by recordPlay) stays authoritative once this device has data.
+        for item in remote where playCounts[item.bvid] == nil {
+            playCounts[item.bvid] = item.playCount
+        }
         let index = queue.firstIndex(where: { $0.bvid == track.bvid }) ?? 0
         queueIndex = index
         // Always adopt the remote entry, even when its bvid matches the
@@ -299,11 +310,16 @@ final class MusicPlayerModel {
         loadArtworkIfNeeded()
     }
 
+    /// Display read for the play tally; @Observable tracks the playCounts
+    /// mutation so rows and the player chip update live.
+    func playCount(for bvid: String) -> Int { playCounts[bvid] ?? 0 }
+
     /// Records one on-device play: the local UserDefaults tally plus a
     /// fire-and-forget report so the server keeps the shared count. Neither
     /// may hold playback back, so both are best-effort.
     private func recordPlay(bvid: String) {
         let local = LocalPlayCounter.increment(bvid: bvid)
+        playCounts[bvid] = local
         note("play-count \(local) \(bvid)")
         var request = URLRequest(url: MusicCatalog.playsEndpoint)
         request.httpMethod = "POST"
@@ -700,6 +716,7 @@ struct MusicHomeView: View {
 
     private var actionRow: some View {
         HStack(spacing: 10) {
+            actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid)) 次")
             HStack(spacing: 8) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider().frame(height: 20); Image(systemName: "hand.thumbsdown") }
                 .padding(.horizontal, 12)
                 .frame(height: 40)
@@ -800,6 +817,10 @@ struct QueueView: View {
                                 .font(.footnote)
                                 .foregroundStyle(PlayerStyle.muted)
                         }
+                        Spacer()
+                        Text("\(player.playCount(for: item.bvid)) 次")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(PlayerStyle.muted)
                     }
                 }
             }

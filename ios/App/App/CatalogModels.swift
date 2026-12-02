@@ -15,6 +15,10 @@ struct DemoTrack {
     let bvid: String
     let cid: UInt64
     let duration: Double
+    /// Server-side mirror of the play tally (POST /api/music/plays); the
+    /// displayed count prefers the local tally and falls back to this when
+    /// this device has never played the track.
+    let playCount: Int
 
     static let bilibiliSample = DemoTrack(
         title: "金玉良缘 DJ 降调版",
@@ -35,14 +39,15 @@ struct DemoTrack {
         bilibiliURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
         bvid: "BV1d6Et6WE8E",
         cid: 38935396652,
-        duration: 181
+        duration: 181,
+        playCount: 0
     )
 }
 
 struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
 struct RemoteTrack: Decodable {
-    private enum Keys: String, CodingKey { case title, artist, album, bilibili_url, bvid, cover_url, audio_url, video_url, lyrics_url, subtitle_url, lyrics_text, duration_seconds, cid }
-    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String; let duration_seconds: Int?; let cid: UInt64?
+    private enum Keys: String, CodingKey { case title, artist, album, bilibili_url, bvid, cover_url, audio_url, video_url, lyrics_url, subtitle_url, lyrics_text, duration_seconds, cid, play_count }
+    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String; let duration_seconds: Int?; let cid: UInt64?; let play_count: Int
 
     /// The worker serializes Postgres int8 columns (id, cid, …) as JSON
     /// strings — strict decoding of `cid: UInt64` failed the whole payload
@@ -64,6 +69,9 @@ struct RemoteTrack: Decodable {
         lyrics_text = try c.decodeIfPresent(String.self, forKey: .lyrics_text) ?? ""
         cid = Self.number(c, .cid)
         duration_seconds = Self.number(c, .duration_seconds)
+        // INTEGER (not int8) so Supabase sends a JSON number, but accept the
+        // string spelling too for symmetry with cid; absent = zero plays.
+        play_count = Self.number(c, .play_count) ?? 0
     }
 
     private static func number<T: FixedWidthInteger & Decodable>(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) -> T? {
@@ -80,7 +88,7 @@ struct RemoteTrack: Decodable {
             .split(separator: "\n")
             .flatMap { LyricLine.parse($0) }
             .sorted { $0.seconds < $1.seconds }
-        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, cid: cid ?? base.cid, duration: Double(duration_seconds ?? Int(base.duration)))
+        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, cid: cid ?? base.cid, duration: Double(duration_seconds ?? Int(base.duration)), playCount: play_count)
     }
 }
 
