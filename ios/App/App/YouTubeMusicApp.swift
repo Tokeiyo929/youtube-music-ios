@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import Observation
 import AVKit
+import Combine
 
 @main
 struct YouTubeMusicApp: App {
@@ -37,13 +38,61 @@ final class MusicPlayerModel {
     var duration: Double { playbackState.duration }
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
+    /// Newest-first diagnostics lines shown on the player screen; keeps a
+    /// failing build debuggable without Xcode attached.
+    var diagnostics = "boot"
     private let catalog = MusicCatalog()
+    private var watchers: Set<AnyCancellable> = []
 
     init() {
         audioPlayer = AVPlayer(url: DemoTrack.bilibiliSample.audioURL)
         videoPlayer = AVPlayer(url: DemoTrack.bilibiliSample.videoURL)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
+        for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
+            player.publisher(for: \.timeControlStatus).sink { [weak self] status in
+                self?.note("\(label) ctl=\(Self.controlStatusName(status))")
+            }.store(in: &watchers)
+        }
+    }
+
+    /// Prepends a timestamped diagnostics line, keeping the overlay bounded.
+    private func note(_ text: String) {
+        let stamp = Int(Date().timeIntervalSince1970) % 1000
+        let previous = diagnostics.split(separator: "\n").prefix(4)
+        diagnostics = "\(stamp)s \(text)" + (previous.isEmpty ? "" : "\n" + previous.joined(separator: "\n"))
+    }
+
+    private func watch(_ item: AVPlayerItem, label: String) {
+        var didNoteLoad = false
+        item.publisher(for: \.status).sink { [weak self] _ in
+            self?.note("\(label) status=\(Self.itemStatusName(item.status)) err=\(item.error?.localizedDescription ?? "none")")
+        }.store(in: &watchers)
+        // The first buffered range is the proof the proxy actually fetched
+        // bytes from the CDN; later progress events add nothing new.
+        item.publisher(for: \.loadedTimeRanges).sink { [weak self] ranges in
+            guard let self, !didNoteLoad, let first = ranges.first?.timeRangeValue else { return }
+            didNoteLoad = true
+            self.note("\(label) buffered \(Int(first.duration.seconds))s")
+        }.store(in: &watchers)
+    }
+
+    private static func controlStatusName(_ status: AVPlayer.TimeControlStatus) -> String {
+        switch status {
+        case .paused: return "paused"
+        case .waitingToPlayAtSpecifiedRate: return "waiting"
+        case .playing: return "playing"
+        @unknown default: return "unknown"
+        }
+    }
+
+    private static func itemStatusName(_ status: AVPlayerItem.Status) -> String {
+        switch status {
+        case .unknown: return "unknown"
+        case .readyToPlay: return "ready"
+        case .failed: return "FAILED"
+        @unknown default: return "?"
+        }
     }
 
     func loadCatalog() async {
@@ -60,15 +109,30 @@ final class MusicPlayerModel {
     }
 
     private func refreshBilibiliStreams() async {
-        guard let stream = await catalog.resolveStream(bvid: track.bvid, cid: track.cid) else { return }
+        await StreamProxyServer.shared.start()
+        if let base = StreamProxyServer.shared.baseURL {
+            note("proxy :\(base.port ?? 0)")
+        } else {
+            note("proxy failed to start")
+        }
+        guard let stream = await catalog.resolveStream(bvid: track.bvid, cid: track.cid, note: note) else {
+            note("resolve failed, keeping sample")
+            return
+        }
         // Mature AVPlayer-based clients never rely on AVURLAssetHTTPHeader-
         // FieldsKey: AVPlayer silently drops custom request headers on real
         // devices and Bilibili's CDN 403s without a Referer. Route the CDN
         // URLs through the loopback proxy, which adds the headers server-side;
         // the undocumented asset option stays only as a last-resort fallback.
-        await StreamProxyServer.shared.start()
-        if let audio = stream.audioURL { audioPlayer.replaceCurrentItem(with: mediaItem(for: audio)) }
-        if let video = stream.videoURL { videoPlayer.replaceCurrentItem(with: mediaItem(for: video)) }
+        if let audio = stream.audioURL { audioPlayer.replaceCurrentItem(with: watchedItem(for: audio, label: "audio")) }
+        if let video = stream.videoURL { videoPlayer.replaceCurrentItem(with: watchedItem(for: video, label: "video")) }
+        note("items replaced")
+    }
+
+    private func watchedItem(for remote: URL, label: String) -> AVPlayerItem? {
+        let item = mediaItem(for: remote)
+        if let item { watch(item, label: label) }
+        return item
     }
 
     private func mediaItem(for remote: URL) -> AVPlayerItem? {
@@ -186,12 +250,35 @@ struct RemoteTrack: Decodable {
 
     /// Calls Bilibili's playurl API directly from the device: the API rejects
     /// datacenter IPs, so the worker cannot resolve media on the app's behalf.
-    func resolveStream(bvid: String, cid: UInt64) async -> BilibiliStream? {
-        guard let url = BilibiliStreamResolver.requestURL(bvid: bvid, cid: cid) else { return nil }
+    /// Progressive MP4 (platform=html5) is tried first because AVPlayer plays
+    /// it far more reliably than fMP4 DASH segments; DASH stays as fallback.
+    /// `note` reports each attempt's outcome so a failing build can be
+    /// diagnosed straight from the screen.
+    func resolveStream(bvid: String, cid: UInt64, note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
+        if let html5 = BilibiliStreamResolver.html5RequestURL(bvid: bvid, cid: cid),
+           let stream = await playurl(html5, note: note), stream.audioURL != nil {
+            return stream
+        }
+        if let dash = BilibiliStreamResolver.requestURL(bvid: bvid, cid: cid),
+           let stream = await playurl(dash, note: note) {
+            return stream
+        }
+        return nil
+    }
+
+    private func playurl(_ url: URL, note: @escaping (String) -> Void) async -> BilibiliStream? {
         var request = URLRequest(url: url)
         request.setValue("youtube-music-ios/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-        guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+            note("playurl transport failed: \(url.query?.suffix(60) ?? "")")
+            return nil
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let code = (try? JSONSerialization.jsonObject(with: data))
+            .flatMap { ($0 as? [String: Any])?["code"] as? Int }
+        note("playurl http=\(status) code=\(code.map(String.init) ?? "?") bytes=\(data.count)")
+        guard status == 200 else { return nil }
         return BilibiliStreamResolver.resolve(data)
     }
 }
@@ -255,6 +342,12 @@ struct MusicHomeView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.82))
                         .padding(.top, 18)
+                    Text(player.diagnostics)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, PlayerStyle.sidePadding)
+                        .padding(.top, 20)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 54)

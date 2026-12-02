@@ -9,6 +9,22 @@ struct BilibiliStream {
 /// Resolution must happen on-device: the playurl API rejects datacenter IPs,
 /// so proxying it through the worker always fails in production.
 enum BilibiliStreamResolver {
+    /// Progressive-MP4 request: without fnval=16 Bilibili returns a plain MP4
+    /// under durl instead of fMP4 DASH segments. AVPlayer plays that single
+    /// progressive file far more reliably, so it is requested first and DASH
+    /// stays as the fallback.
+    static func html5RequestURL(bvid: String, cid: UInt64) -> URL? {
+        var components = URLComponents(string: "https://api.bilibili.com/x/player/playurl")
+        components?.queryItems = [
+            URLQueryItem(name: "fnval", value: "0"),
+            URLQueryItem(name: "platform", value: "html5"),
+            URLQueryItem(name: "high_quality", value: "1"),
+            URLQueryItem(name: "bvid", value: bvid),
+            URLQueryItem(name: "cid", value: String(cid)),
+        ]
+        return components?.url
+    }
+
     static func requestURL(bvid: String, cid: UInt64) -> URL? {
         var components = URLComponents(string: "https://api.bilibili.com/x/player/playurl")
         components?.queryItems = [

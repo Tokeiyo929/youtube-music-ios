@@ -59,6 +59,10 @@ struct CorePlaybackTests {
         // The request URL carries the query Bilibili's API expects.
         let request = BilibiliStreamResolver.requestURL(bvid: "BV1d6Et6WE8E", cid: 38935396652)
         precondition(request?.absoluteString == "https://api.bilibili.com/x/player/playurl?fnval=16&fnver=0&fourk=1&bvid=BV1d6Et6WE8E&cid=38935396652")
+
+        // Progressive html5 request keeps its own query shape.
+        let html5 = BilibiliStreamResolver.html5RequestURL(bvid: "BV1d6Et6WE8E", cid: 38935396652)
+        precondition(html5?.absoluteString == "https://api.bilibili.com/x/player/playurl?fnval=0&platform=html5&high_quality=1&bvid=BV1d6Et6WE8E&cid=38935396652")
     }
 
     /// End-to-end check of the loopback proxy: an echo origin echoes back the
