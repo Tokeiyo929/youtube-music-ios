@@ -93,6 +93,7 @@ final class MusicPlayerModel {
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
     func harnessPresentLyrics() {
+        print("HARNESS model entry: player=\(ObjectIdentifier(self))")
         note("lyrics sheet requested")
         isLyricsPresented = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
@@ -572,7 +573,19 @@ struct MusicHomeView: View {
         }
         .sheet(isPresented: $player.isLyricsPresented) { LyricsView().environment(player) }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
-        .task { TestHarness.startIfRequested { player.harnessPresentLyrics() } }
+        .task {
+            // Bind the model object itself, not the @Bindable/@Environment
+            // wrappers: the harness fires 9s later from a DispatchQueue
+            // closure, and whichever wrapper resolved wrong last run never
+            // reached the method. Object identity in the console log proves
+            // the home view captured the same instance the app injected.
+            let model = player
+            print("HARNESS home task: player=\(ObjectIdentifier(model))")
+            TestHarness.startIfRequested {
+                print("HARNESS presentLyrics fired")
+                model.harnessPresentLyrics()
+            }
+        }
     }
 
     private var topBar: some View {
