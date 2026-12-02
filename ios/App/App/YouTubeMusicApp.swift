@@ -927,33 +927,40 @@ struct QueueView: View {
                 .background(PlayerStyle.surface, in: Capsule())
                 .padding(.horizontal, PlayerStyle.sidePadding)
                 .padding(.top, 8)
-                List(visibleIndices, id: \.self) { index in
-                    let item = player.queue[index]
-                    Button {
-                        player.isQueuePresented = false
-                        Task { await player.play(at: index) }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
-                                .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title)
-                                    .font(index == player.queueIndex ? .body.bold() : .body)
-                                    .foregroundStyle(index == player.queueIndex ? Color.white : Color.primary)
-                                Text(item.artist)
-                                    .font(.footnote)
+                List {
+                    // onMove lives on ForEach (DynamicViewContent), not on
+                    // List — chaining it on the List shorthand was a compile
+                    // error that cascaded into the modifiers below (run
+                    // 46932753651). Filtered offsets are not queue offsets,
+                    // so reordering is nil while searching.
+                    ForEach(visibleIndices, id: \.self) { index in
+                        let item = player.queue[index]
+                        Button {
+                            player.isQueuePresented = false
+                            Task { await player.play(at: index) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
+                                    .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(index == player.queueIndex ? .body.bold() : .body)
+                                        .foregroundStyle(index == player.queueIndex ? Color.white : Color.primary)
+                                    Text(item.artist)
+                                        .font(.footnote)
+                                        .foregroundStyle(PlayerStyle.muted)
+                                }
+                                Spacer()
+                                Text("\(player.playCount(for: item.bvid))\u{00A0}次")
+                                    .font(.footnote.monospacedDigit())
                                     .foregroundStyle(PlayerStyle.muted)
                             }
-                            Spacer()
-                            Text("\(player.playCount(for: item.bvid))\u{00A0}次")
-                                .font(.footnote.monospacedDigit())
-                                .foregroundStyle(PlayerStyle.muted)
                         }
                     }
+                    .onMove(perform: isReordering && query.isEmpty ? { source, destination in
+                        player.moveQueue(from: source, to: destination)
+                    } : nil)
                 }
-                .onMove(perform: isReordering && query.isEmpty ? { source, destination in
-                    player.moveQueue(from: source, to: destination)
-                } : nil)
                 // EditMode's inference across the ternary chokes the app
                 // target's compiler (runs 8bbd04b/ad9b37e) — spell the cases.
                 .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
