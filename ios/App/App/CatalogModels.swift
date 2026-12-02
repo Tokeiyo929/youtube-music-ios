@@ -66,7 +66,7 @@ struct RemoteTrack: Decodable {
         duration_seconds = Self.number(c, .duration_seconds)
     }
 
-    private static func number<T: FixedWidthInteger>(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) -> T? {
+    private static func number<T: FixedWidthInteger & Decodable>(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) -> T? {
         if let text = try? c.decodeIfPresent(String.self, forKey: key), let value = T(text) { return value }
         return try? c.decodeIfPresent(T.self, forKey: key)
     }
