@@ -383,6 +383,16 @@ final class MusicPlayerModel {
     /// mutation so rows and the player chip update live.
     func playCount(for bvid: String) -> Int { playCounts[bvid] ?? 0 }
 
+    /// YouTube Music's "Play next" from the Up Next context menu: moves the
+    /// chosen row to directly after the playing row without disturbing
+    /// playback.
+    func playNext(at index: Int) {
+        guard let order = PlaybackState.playedNext(count: queue.count, playing: queueIndex, target: index) else { return }
+        queue = order.map { queue[$0] }
+        queueIndex = order.firstIndex(of: queueIndex) ?? queueIndex
+        note("play next: \(queue[min(queueIndex + 1, queue.count - 1)].title)")
+    }
+
     // MARK: Like toggle (YouTube Music's thumb) + share
 
     /// Mirrors LocalLikeStore so SwiftUI observes changes; the store stays
@@ -1113,6 +1123,15 @@ struct QueueView: View {
                         // Row identity for the reader: the playing row
                         // scrolls into view on open and on track advance.
                         .id(index)
+                        // YouTube Music's Up Next long-press menu; the playing
+                        // row and the already-next row are no-ops.
+                        .contextMenu {
+                            Button {
+                                player.playNext(at: index)
+                            } label: {
+                                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                            }
+                        }
                     }
                     .onMove(perform: isReordering && query.isEmpty ? { source, destination in
                         player.moveQueue(from: source, to: destination)

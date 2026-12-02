@@ -12,6 +12,7 @@ struct CorePlaybackTests {
         playbackSpeedChecks()
         queueReorderChecks()
         sleepTimerChecks()
+        playNextChecks()
         catalogDecodeChecks()
         queueSearchChecks()
         localPlayCounterChecks()
@@ -163,6 +164,25 @@ struct CorePlaybackTests {
         precondition(SleepTimer.remainingText(deadline: base, now: base) == nil, "an expired deadline drops the countdown")
         precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(-60), now: base) == nil, "a past deadline drops the countdown")
         precondition(SleepTimer.choices == [15, 30, 60, 90], "the menu offers YouTube Music's four durations")
+    }
+
+    /// Play next (PlaybackState.playedNext): the target lands directly after
+    /// the playing row, the playing row keeps its position-identity, and
+    /// no-op or invalid selections are nil.
+    static func playNextChecks() {
+        // Target ahead of the playing row: removal shifts playing up one,
+        // then the target re-inserts right after it.
+        precondition(PlaybackState.playedNext(count: 5, playing: 3, target: 1) == [0, 2, 3, 1, 4], "a target from before lands after the playing row")
+        precondition(PlaybackState.playedNext(count: 5, playing: 3, target: 1)?.firstIndex(of: 3) == 2, "the playing row follows its own shift")
+        // Target well after the playing row: playing stays put.
+        precondition(PlaybackState.playedNext(count: 5, playing: 1, target: 4) == [0, 1, 4, 2, 3], "a target from after slots in behind the playing row")
+        // Adjacent already means next: no-op.
+        precondition(PlaybackState.playedNext(count: 5, playing: 1, target: 2) == nil, "the row already next is a no-op")
+        // The playing row can't be next to itself.
+        precondition(PlaybackState.playedNext(count: 5, playing: 2, target: 2) == nil, "playing the current row next is a no-op")
+        // Invalid input is inert.
+        precondition(PlaybackState.playedNext(count: 5, playing: 9, target: 1) == nil)
+        precondition(PlaybackState.playedNext(count: 1, playing: 0, target: 0) == nil, "a one-track queue has nothing to move")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

@@ -107,6 +107,21 @@ struct PlaybackState {
         return order.firstIndex(of: playing) ?? playing
     }
 
+    /// YouTube Music's "Play next": an index permutation moving `target` to
+    /// directly after `playing`. The playing row keeps its identity by
+    /// position like movedPlayingIndex. nil when the move is a no-op (the
+    /// target already sits next, or it is the playing row) or invalid.
+    static func playedNext(count: Int, playing: Int, target: Int) -> [Int]? {
+        guard count > 1, (0..<count).contains(playing), (0..<count).contains(target),
+              target != playing, target != playing + 1 else { return nil }
+        var order = Array(0..<count)
+        order.remove(at: target)
+        // After removing target, `playing` sits at playing - 1 when target
+        // was ahead of it, so the insertion point becomes playing either way.
+        order.insert(target, at: target < playing ? playing : playing + 1)
+        return order
+    }
+
     /// Array.move(fromOffsets:toOffset:) reimplemented by hand: the compiler
     /// behind the core self test doesn't see that Foundation extension
     /// (run 8bbd04b, "[Int] has no member 'move'"), and the semantics are
