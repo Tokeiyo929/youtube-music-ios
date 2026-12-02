@@ -25,18 +25,20 @@ REF="https://www.bilibili.com/"
 fail() { echo "FAIL: $1"; exit 1; }
 fetch() { curl -sS -A "$UA_API" -H "Referer: $REF" "$1"; }
 
-# 1. Progressive html5: what refreshBilibiliStreams tries first.
-body=$(fetch "https://api.bilibili.com/x/player/playurl?fnval=0&platform=html5&high_quality=1&bvid=$BV&cid=$CID") || fail "html5 request transport"
+# 1. Progressive html5: what refreshBilibiliStreams tries first, mirroring
+#    BilibiliStreamResolver.html5RequestURL (qn=64 serves 720P without login).
+body=$(fetch "https://api.bilibili.com/x/player/playurl?fnval=0&platform=html5&high_quality=1&qn=64&bvid=$BV&cid=$CID") || fail "html5 request transport"
 echo "$body" | grep -q '"code":0' || fail "html5 playurl code != 0: $(echo "$body" | head -c 120)"
 html5_url=$(echo "$body" | grep -oE '"url":"[^"]+"' | head -1 | sed 's/^"url":"//;s/"$//;s/\\u0026/\&/g')
 [ -n "$html5_url" ] || fail "html5 payload has no durl url"
-echo "OK  html5 progressive resolves: $(echo "$html5_url" | sed 's|.*upgcxcode/||;s|?.*||')"
+echo "OK  html5 progressive resolves: $(echo "$html5_url" | sed 's|.*upgcxcode/||;s|?.*||') (quality $(echo "$body" | grep -oE '"quality":[0-9]+' | head -1 | cut -d: -f2))"
 
 # 2. DASH: the fallback path.
 body=$(fetch "https://api.bilibili.com/x/player/playurl?fnval=16&fnver=0&fourk=1&bvid=$BV&cid=$CID") || fail "dash request transport"
 echo "$body" | grep -q '"code":0' || fail "dash playurl code != 0"
 echo "$body" | grep -q '"dash"' || fail "dash payload has no dash section"
 echo "OK  dash resolves: video/audio segment URLs present"
+if echo "$body" | grep -qE '"backupUrl"|"backup_url"'; then echo "OK  dash carries backup CDN URLs (fallback candidates available)"; else echo "note: dash payload has no backup URLs this time"; fi
 
 # 3. CDN probe with the injected header set (informational).
 status=$(curl -sS -o /dev/null -w "%{http_code}" -r 0-1023 -A "$UA_CDN" -H "Referer: $REF" --max-time 10 "$html5_url" || echo "transport")

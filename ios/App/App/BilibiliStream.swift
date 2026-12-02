@@ -3,6 +3,11 @@ import Foundation
 struct BilibiliStream {
     let audioURL: URL?
     let videoURL: URL?
+    /// Alternate CDN URLs for the same streams; Bilibili's edges reject
+    /// unevenly, so a failed primary gets swapped for its backup the way
+    /// mature clients treat primary and backup as interchangeable.
+    var audioBackups: [URL] = []
+    var videoBackups: [URL] = []
 }
 
 /// Parses Bilibili playurl responses (fnval=16 DASH) into CDN stream URLs.
@@ -19,6 +24,7 @@ enum BilibiliStreamResolver {
             URLQueryItem(name: "fnval", value: "0"),
             URLQueryItem(name: "platform", value: "html5"),
             URLQueryItem(name: "high_quality", value: "1"),
+            URLQueryItem(name: "qn", value: "64"),
             URLQueryItem(name: "bvid", value: bvid),
             URLQueryItem(name: "cid", value: String(cid)),
         ]
@@ -41,12 +47,27 @@ enum BilibiliStreamResolver {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data), payload.code == 0 else { return nil }
         let body = payload.data
         if let dash = body?.dash {
-            let audio = dash.audio?.first.flatMap(primaryURL)
-            let video = dash.video?.first.flatMap(primaryURL)
-            if audio != nil || video != nil { return BilibiliStream(audioURL: audio, videoURL: video) }
+            let audio = dash.audio?.first
+            let video = dash.video?.first
+            let audioURL = audio.flatMap(primaryURL)
+            let videoURL = video.flatMap(primaryURL)
+            if audioURL != nil || videoURL != nil {
+                return BilibiliStream(
+                    audioURL: audioURL,
+                    videoURL: videoURL,
+                    audioBackups: backupURLs(from: audio),
+                    videoBackups: backupURLs(from: video)
+                )
+            }
         }
-        guard let url = body?.durl?.first?.url.flatMap(URL.init(string:)) else { return nil }
-        return BilibiliStream(audioURL: url, videoURL: url)
+        guard let entry = body?.durl?.first, let url = entry.url.flatMap(URL.init(string:)) else { return nil }
+        let backups = (entry.backup_url ?? []).compactMap(URL.init(string:))
+        return BilibiliStream(audioURL: url, videoURL: url, audioBackups: backups, videoBackups: backups)
+    }
+
+    /// Dash payloads spell backups both as backupUrl and backup_url.
+    private static func backupURLs(from media: Payload.Media?) -> [URL] {
+        ((media?.backupUrl ?? []) + (media?.backup_url ?? [])).compactMap(URL.init(string:))
     }
 
     private static func primaryURL(_ media: Payload.Media) -> URL? {
@@ -71,6 +92,8 @@ enum BilibiliStreamResolver {
             let url: String?
             let baseUrl: String?
             let base_url: String?
+            let backupUrl: [String]?
+            let backup_url: [String]?
         }
     }
 }

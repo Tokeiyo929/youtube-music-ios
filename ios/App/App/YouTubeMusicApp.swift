@@ -43,6 +43,10 @@ final class MusicPlayerModel {
     var diagnostics = "boot"
     private let catalog = MusicCatalog()
     private var watchers: Set<AnyCancellable> = []
+    /// Untried CDN candidates per player label (primary first); a failed item
+    /// consumes one, mirroring how mature clients treat Bilibili's edges as
+    /// interchangeable.
+    private var backups: [String: [URL]] = [:]
 
     init() {
         audioPlayer = AVPlayer(url: DemoTrack.bilibiliSample.audioURL)
@@ -67,6 +71,7 @@ final class MusicPlayerModel {
         var didNoteLoad = false
         item.publisher(for: \.status).sink { [weak self] _ in
             self?.note("\(label) status=\(Self.itemStatusName(item.status)) err=\(item.error?.localizedDescription ?? "none")")
+            if item.status == .failed { self?.tryNextBackup(label: label) }
         }.store(in: &watchers)
         // The first buffered range is the proof the proxy actually fetched
         // bytes from the CDN; later progress events add nothing new.
@@ -75,6 +80,22 @@ final class MusicPlayerModel {
             didNoteLoad = true
             self.note("\(label) buffered \(Int(first.duration.seconds))s")
         }.store(in: &watchers)
+    }
+
+    /// Swaps in the next CDN URL after a failed item, restoring position and
+    /// playback only for the active player so the inactive one stays silent.
+    private func tryNextBackup(label: String) {
+        guard var remaining = backups[label], let next = remaining.first else { return }
+        remaining.removeFirst()
+        backups[label] = remaining
+        note("\(label) switching to backup CDN")
+        let player = label == "audio" ? audioPlayer : videoPlayer
+        let position = CMTime(seconds: playbackState.progress * duration, preferredTimescale: 600)
+        if let item = watchedItem(for: next, label: label) {
+            player.replaceCurrentItem(with: item)
+            player.seek(to: position)
+            if player === activePlayer && playbackState.isPlaying { player.play() }
+        }
     }
 
     private static func controlStatusName(_ status: AVPlayer.TimeControlStatus) -> String {
@@ -124,6 +145,10 @@ final class MusicPlayerModel {
         // devices and Bilibili's CDN 403s without a Referer. Route the CDN
         // URLs through the loopback proxy, which adds the headers server-side;
         // the undocumented asset option stays only as a last-resort fallback.
+        backups = [
+            "audio": [stream.audioURL].compactMap { $0 } + stream.audioBackups,
+            "video": [stream.videoURL].compactMap { $0 } + stream.videoBackups,
+        ]
         if let audio = stream.audioURL { audioPlayer.replaceCurrentItem(with: watchedItem(for: audio, label: "audio")) }
         if let video = stream.videoURL { videoPlayer.replaceCurrentItem(with: watchedItem(for: video, label: "video")) }
         note("items replaced")

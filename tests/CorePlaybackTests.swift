@@ -60,9 +60,18 @@ struct CorePlaybackTests {
         let request = BilibiliStreamResolver.requestURL(bvid: "BV1d6Et6WE8E", cid: 38935396652)
         precondition(request?.absoluteString == "https://api.bilibili.com/x/player/playurl?fnval=16&fnver=0&fourk=1&bvid=BV1d6Et6WE8E&cid=38935396652")
 
-        // Progressive html5 request keeps its own query shape.
+        // Progressive html5 request keeps its own query shape, asking for
+        // 720P directly (the API serves qn=64 without login on this platform).
         let html5 = BilibiliStreamResolver.html5RequestURL(bvid: "BV1d6Et6WE8E", cid: 38935396652)
-        precondition(html5?.absoluteString == "https://api.bilibili.com/x/player/playurl?fnval=0&platform=html5&high_quality=1&bvid=BV1d6Et6WE8E&cid=38935396652")
+        precondition(html5?.absoluteString == "https://api.bilibili.com/x/player/playurl?fnval=0&platform=html5&high_quality=1&qn=64&bvid=BV1d6Et6WE8E&cid=38935396652")
+
+        // Backup CDN URLs survive resolution in both payload spellings.
+        let dashBackups = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://a.primary","backupUrl":["https://a.backup1","https://a.backup2"]}],"video":[{"base_url":"https://v.primary","backup_url":["https://v.backup"]}]}}}"#.utf8))
+        precondition(dashBackups?.audioBackups.map(\.absoluteString) == ["https://a.backup1", "https://a.backup2"])
+        precondition(dashBackups?.videoBackups.map(\.absoluteString) == ["https://v.backup"])
+        let durlBackups = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"durl":[{"url":"https://p.primary","backup_url":["https://p.backup"]}]}}"#.utf8))
+        precondition(durlBackups?.audioBackups.map(\.absoluteString) == ["https://p.backup"])
+        precondition(durlBackups?.videoBackups.map(\.absoluteString) == ["https://p.backup"])
     }
 
     /// End-to-end check of the loopback proxy: an echo origin echoes back the
