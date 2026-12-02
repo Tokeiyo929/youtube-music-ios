@@ -15,6 +15,11 @@ jobs:
           mkdir -p build
           swiftc -DDEBUG tests/CorePlaybackTests.swift ios/App/App/PlaybackState.swift ios/App/App/BilibiliStream.swift ios/App/App/StreamProxy.swift ios/App/App/Lyrics.swift -o build/core-playback-tests
           ./build/core-playback-tests
+      - name: Probe catalog endpoint
+        run: |
+          # The simulator shares this runner's network, so what curl sees
+          # here is exactly what the app's catalog fetch would see.
+          curl -sS --max-time 15 "https://myfood.tuqingyu.xyz/api/music/tracks" | head -c 600; echo
       - name: Build device app
         working-directory: ios/App
         run: xcodebuild -project App.xcodeproj -scheme YouTubeMusic -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=""

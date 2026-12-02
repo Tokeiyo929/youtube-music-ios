@@ -158,7 +158,10 @@ final class MusicPlayerModel {
         let needsRefresh = adopted.bvid != track.bvid || adopted.cid != track.cid
         track = adopted
         playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
-        note("catalog adopted, cover=\(adopted.artworkURL.absoluteString)")
+        // Fold the catalog outcome into this note: the on-screen overlay
+        // only keeps the last lines, so the decisive fact must live on the
+        // final line to survive into evidence screenshots.
+        note("catalog \(catalog.lastOutcome), cover=\(adopted.artworkURL.absoluteString.prefix(90))")
         if needsRefresh {
             await refreshBilibiliStreams()
         }
@@ -499,23 +502,28 @@ struct RemoteTrack: Decodable {
 
 @MainActor final class MusicCatalog {
     private let endpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/tracks")!
+    private(set) var lastOutcome = "not attempted"
     func load(note: @escaping (String) -> Void = { _ in }) async -> [DemoTrack] {
         var request = URLRequest(url: endpoint)
         request.timeoutInterval = 8
         guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-            note("catalog transport failed")
+            lastOutcome = "transport failed"
+            note(lastOutcome)
             return [DemoTrack.bilibiliSample]
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200 else {
-            note("catalog http \(status)")
+            lastOutcome = "http \(status)"
+            note(lastOutcome)
             return [DemoTrack.bilibiliSample]
         }
         guard let payload = try? JSONDecoder().decode(MusicCatalogResponse.self, from: data) else {
-            note("catalog decode failed, bytes=\(data.count)")
+            lastOutcome = "decode failed, bytes=\(data.count)"
+            note(lastOutcome)
             return [DemoTrack.bilibiliSample]
         }
-        note("catalog loaded \(payload.items.count)")
+        lastOutcome = "loaded \(payload.items.count)"
+        note(lastOutcome)
         return payload.items.map { $0.demoTrack() }
     }
 
