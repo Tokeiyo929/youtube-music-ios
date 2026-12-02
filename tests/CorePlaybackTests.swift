@@ -10,6 +10,7 @@ struct CorePlaybackTests {
         lyricParserChecks()
         repeatDecisionChecks()
         catalogDecodeChecks()
+        queueSearchChecks()
         localPlayCounterChecks()
         print("CORE PLAYBACK PASS")
     }
@@ -61,6 +62,19 @@ struct CorePlaybackTests {
         """
         let legacy = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(noCount.utf8))
         precondition(legacy.items[0].play_count == 0, "older seeds without play_count must decode to zero")
+    }
+
+    /// Queue search (DemoTrack.matches): blank queries match everything, a
+    /// query hits either the title or the artist, CJK and ASCII both work,
+    /// and a miss stays a miss.
+    static func queueSearchChecks() {
+        let track = DemoTrack.bilibiliSample
+        precondition(track.matches(""), "blank query must match every track")
+        precondition(track.matches("   "), "whitespace-only query must match every track")
+        precondition(track.matches("金玉"), "CJK title fragment must match")
+        precondition(track.matches("dj 降调"), "case-insensitive mixed query must match the title")
+        precondition(track.matches("老锤石"), "artist fragment must match")
+        precondition(!track.matches("never-matching-token"), "a real miss must not match")
     }
 
     /// Local play tally: increments are per-track, isolated to the injected

@@ -833,30 +833,57 @@ struct LyricsView: View {
 
 struct QueueView: View {
     @Environment(MusicPlayerModel.self) private var player
+    @State private var query = ""
+
+    /// Indices surviving the search filter, in queue order; each stays an
+    /// original-queue index so tapping a row still plays the right track.
+    private var visibleIndices: [Int] {
+        player.queue.indices.filter { player.queue[$0].matches(query) }
+    }
 
     var body: some View {
         NavigationStack {
-            List(player.queue.indices, id: \.self) { index in
-                let item = player.queue[index]
-                Button {
-                    player.isQueuePresented = false
-                    Task { await player.play(at: index) }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
-                            .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                                .font(index == player.queueIndex ? .body.bold() : .body)
-                                .foregroundStyle(index == player.queueIndex ? Color.white : Color.primary)
-                            Text(item.artist)
-                                .font(.footnote)
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(PlayerStyle.muted)
+                    TextField("搜索队列", text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(PlayerStyle.muted)
                         }
-                        Spacer()
-                        Text("\(player.playCount(for: item.bvid))\u{00A0}次")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(PlayerStyle.surface, in: Capsule())
+                .padding(.horizontal, PlayerStyle.sidePadding)
+                .padding(.top, 8)
+                List(visibleIndices, id: \.self) { index in
+                    let item = player.queue[index]
+                    Button {
+                        player.isQueuePresented = false
+                        Task { await player.play(at: index) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
+                                .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(index == player.queueIndex ? .body.bold() : .body)
+                                    .foregroundStyle(index == player.queueIndex ? Color.white : Color.primary)
+                                Text(item.artist)
+                                    .font(.footnote)
+                                    .foregroundStyle(PlayerStyle.muted)
+                            }
+                            Spacer()
+                            Text("\(player.playCount(for: item.bvid))\u{00A0}次")
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(PlayerStyle.muted)
+                        }
                     }
                 }
             }

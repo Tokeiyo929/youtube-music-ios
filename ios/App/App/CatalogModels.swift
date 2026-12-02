@@ -20,6 +20,18 @@ struct DemoTrack {
     /// this device has never played the track.
     let playCount: Int
 
+    /// Queue search (mirrors YouTube Music's magnifier in the Up Next
+    /// sheet): an empty or whitespace query matches every track, otherwise
+    /// the query must appear in the title or the artist, case- and
+    /// diacritic-insensitively. Kept here so the core test layer can pin
+    /// the matching rules.
+    func matches(_ query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        return title.localizedCaseInsensitiveContains(trimmed)
+            || artist.localizedCaseInsensitiveContains(trimmed)
+    }
+
     static let bilibiliSample = DemoTrack(
         title: "金玉良缘 DJ 降调版",
         artist: "守家老锤石",
