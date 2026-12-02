@@ -1011,6 +1011,10 @@ struct MusicHomeView: View {
 
 struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
+    /// YTMD's pause-on-manual-scroll (docs/player-architecture.md): a drag
+    /// within the resume window suppresses the auto-center so reading isn't
+    /// yanked back to the active line.
+    @State private var lastUserScroll = Date.distantPast
 
     var body: some View {
         ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }
@@ -1018,7 +1022,15 @@ struct LyricsView: View {
                             // currentLyricIndex change drives the auto-scroll.
                             .contentShape(Rectangle())
                             .onTapGesture { player.seekToLyric(seconds: line.seconds) }
-                            .id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in guard player.track.lyrics.indices.contains(index) else { return }; withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } }.onAppear {
+                            .id(line.id) } }.padding(28) }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 8).onChanged { _ in lastUserScroll = Date() }
+                    )
+                .onChange(of: player.currentLyricIndex) { _, index in
+                    guard player.track.lyrics.indices.contains(index) else { return }
+                    guard Date().timeIntervalSince(lastUserScroll) > 3 else { return }
+                    withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) }
+                }.onAppear {
                 print("HARNESS lyrics onAppear"); fflush(stdout)
                 // The sheet state is up and this view mounted, yet the smoke
                 // capture still showed the player: record which window the
