@@ -45,6 +45,12 @@ enum TestHarness {
                         // 03-lyrics shows the lyrics page, not the player.
                         presentLyrics()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                            // Late presentation probe: run 46869700868 proved
+                            // the sheet was up at +0.3s yet absent from the
+                            // capture with the binding never flipping false,
+                            // so re-check UIKit at the capture instant to tell
+                            // a torn-down presentation from a stale screenshot.
+                            logPresentation(stage: "03-capture")
                             writeMarker(mode: "smoke", name: "03-lyrics")
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                                 writeResult(mode: "smoke")
@@ -54,6 +60,13 @@ enum TestHarness {
                     }
                 }
             }
+    }
+    static func logPresentation(stage: String) {
+        let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
+        for window in scene?.windows ?? [] {
+            let presented = window.rootViewController?.presentedViewController
+            print("HARNESS probe[\(stage)] key=\(window.isKeyWindow) hidden=\(window.isHidden) presented=\(presented != nil ? String(describing: type(of: presented!)) : "nil")"); fflush(stdout)
+        }
     }
     private static func directory(mode: String) -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

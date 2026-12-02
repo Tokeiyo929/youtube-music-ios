@@ -18,10 +18,10 @@ pid=$!
 for ((second=0; second<180; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
-      # Belt and braces against the foreground race: launching the bundle
-      # again activates the running instance when it works, and is ignored
-      # otherwise. The primary fix is the post-boot settle in the workflow.
-      xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
+      # No simctl launch here: firing one while the lyrics sheet is presented
+      # coincided with the presentation vanishing before the capture (run
+      # 46869700868), and the foreground gate in the app (waitForForeground)
+      # already owns the activation race this launch used to paper over.
       sleep 1
       xcrun simctl io "$udid" screenshot "$mode/$name.png"
       : > "$directory/ack-$name"
