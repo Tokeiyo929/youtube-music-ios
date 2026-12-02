@@ -716,9 +716,11 @@ struct MusicHomeView: View {
 
     private var actionRow: some View {
         HStack(spacing: 10) {
-            // Non-breaking space: a regular one is a line-break point, and
-            // under lineLimit(1) the unit wrapped away invisibly (CI 46893102456).
-            actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid))\u{00A0}次")
+            // Bare number: this chip shares the row with four others and
+            // gets compressed, and CJK text under minimumScaleFactor +
+            // lineLimit(1) lost its glyph entirely (CI 46895213889). The
+            // play icon carries the meaning; the queue row shows the unit.
+            actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid))")
             HStack(spacing: 8) { Image(systemName: "hand.thumbsup.fill"); Text("615"); Divider().frame(height: 20); Image(systemName: "hand.thumbsdown") }
                 .padding(.horizontal, 12)
                 .frame(height: 40)
