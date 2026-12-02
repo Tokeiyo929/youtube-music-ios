@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -14,7 +14,7 @@ enum TestHarness {
             // then captures the home screen instead of the app (the runner's
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
-            waitForForeground { runSmokeChain(presentLyrics: presentLyrics) }
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue) }
         }
         #endif
     }
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -58,12 +58,23 @@ enum TestHarness {
                         // a torn-down presentation from a stale screenshot.
                         logPresentation(stage: "03-capture")
                         writeMarker(mode: "smoke", name: "03-lyrics")
-                        // Short liveness window so the process outlives the
-                        // runner's immediate 03 capture; exiting earlier
-                        // would send the device back to SpringBoard first.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
-                            writeResult(mode: "smoke")
-                            finish()
+                        waitForAck("03-lyrics") {
+                            // Fourth capture covers the queue rows and their
+                            // per-track play counts, which no earlier shot
+                            // visits. harnessOpenQueue dismisses the lyrics
+                            // sheet first (one presentation context), so the
+                            // queue is settled ~1.8s after the call — the
+                            // runner captures at the marker with no
+                            // re-activation, same contract as 03.
+                            openQueue()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                logPresentation(stage: "04-capture")
+                                writeMarker(mode: "smoke", name: "04-queue")
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+                                    writeResult(mode: "smoke")
+                                    finish()
+                                }
+                            }
                         }
                     }
                 }

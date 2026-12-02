@@ -97,6 +97,23 @@ final class MusicPlayerModel {
         diagnostics = "\(stamp)s \(text)" + (previous.isEmpty ? "" : "\n" + previous.joined(separator: "\n"))
     }
 
+    /// Test-only entry for the queue capture: closes the lyrics sheet first
+    /// (two sheets cannot share the root presentation context), then opens
+    /// the queue once the dismissal has settled, mirroring the lyrics
+    /// entry's flag check so a stuck presentation shows up in evidence.
+    func harnessOpenQueue() {
+        note("queue sheet requested")
+        isLyricsPresented = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self else { return }
+            isQueuePresented = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                let up = self.isQueuePresented == true
+                print("HARNESS queue flag check: up=\(up) obj=\(ObjectIdentifier(self))"); fflush(stdout)
+            }
+        }
+    }
+
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
@@ -630,10 +647,13 @@ struct MusicHomeView: View {
             // the home view captured the same instance the app injected.
             let model = player
             print("HARNESS home task: player=\(ObjectIdentifier(model))"); fflush(stdout)
-            TestHarness.startIfRequested {
+            TestHarness.startIfRequested(presentLyrics: {
                 print("HARNESS presentLyrics fired"); fflush(stdout)
                 model.harnessPresentLyrics()
-            }
+            }, openQueue: {
+                print("HARNESS openQueue fired"); fflush(stdout)
+                model.harnessOpenQueue()
+            })
         }
     }
 

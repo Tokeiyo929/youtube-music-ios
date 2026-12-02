@@ -3,7 +3,7 @@ set -euo pipefail
 udid=$1
 mode=$2
 case "$mode" in
-  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics" ;;
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue" ;;
   autotest) argument=-autoTest; names= ;;
   *) exit 1 ;;
 esac
@@ -28,8 +28,11 @@ for ((second=0; second<180; second++)); do
       # (the in-process probe still reported the sheet while the pixels
       # showed the pre-sheet player). The app now presents the sheet only
       # after ack-02, so 03 captures immediately at the marker while the
-      # foregrounded app is still compositing the live sheet.
-      if [ "$name" != "03-lyrics" ]; then
+      # foregrounded app is still compositing the live sheet. The same
+      # contract now covers 04 (queue presented after the lyrics dismissal):
+      # re-activation post-presentation breaks the sheet, so both 03 and 04
+      # capture immediately at the marker with no re-activation.
+      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ]; then
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi
