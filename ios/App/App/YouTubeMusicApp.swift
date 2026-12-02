@@ -37,6 +37,13 @@ final class MusicPlayerModel {
     var currentLyricIndex: Int { playbackState.lyricIndex }
     var isLyricsPresented = false
     var isQueuePresented = false
+    /// Playback modes the transport row drives: shuffle picks a random
+    /// neighbor, repeat cycles off → all → one like Apple Music.
+    enum RepeatMode { case off, all, one }
+    var repeatMode: RepeatMode = .all
+    var isShuffle = false
+    private(set) var queue: [DemoTrack] = []
+    private(set) var queueIndex = 0
     var duration: Double { playbackState.duration }
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
@@ -127,11 +134,16 @@ final class MusicPlayerModel {
         // the session's full timeout when its domain is unreachable — users who
         // press play during that window would get nothing but a stalled sample.
         await refreshBilibiliStreams()
-        guard let remote = await catalog.load().first else { return }
-        let bvidChanged = remote.bvid != track.bvid
-        track = remote
-        playbackState = PlaybackState(duration: remote.duration, lyricTimes: remote.lyrics.map(\.seconds))
-        if bvidChanged { await refreshBilibiliStreams() }
+        let remote = await catalog.load()
+        guard !remote.isEmpty else { return }
+        queue = remote
+        let index = queue.firstIndex(where: { $0.bvid == track.bvid }) ?? 0
+        queueIndex = index
+        if queue[index].bvid != track.bvid {
+            track = queue[index]
+            playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
+            await refreshBilibiliStreams()
+        }
         updateNowPlaying()
         loadArtworkIfNeeded()
     }
@@ -181,16 +193,96 @@ final class MusicPlayerModel {
             playbackState.pause()
             audioPlayer.pause()
             videoPlayer.pause()
-            syncTimer?.invalidate()
-            syncTimer = nil
+            stopSyncTimer()
         } else {
-            playbackState.play()
-            activePlayer.play()
-            syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.syncFromPlayer() }
-            }
+            startPlayback()
         }
         updateNowPlaying()
+    }
+
+    private func startPlayback() {
+        playbackState.play()
+        activePlayer.play()
+        stopSyncTimer()
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.syncFromPlayer() }
+        }
+    }
+
+    private func stopSyncTimer() {
+        syncTimer?.invalidate()
+        syncTimer = nil
+    }
+
+    // MARK: Queue navigation (shuffle / repeat / previous / next)
+
+    /// Manual skips always wrap like Apple Music; automatic advance at track
+    /// end respects the repeat mode instead.
+    func skipForward() async {
+        guard !queue.isEmpty else { return }
+        await play(at: nextIndex(wrapping: true))
+    }
+
+    func skipBackward() async {
+        if playbackState.progress * duration > 3 { seek(0); return }
+        guard !queue.isEmpty else { return }
+        await play(at: (queueIndex - 1 + queue.count) % queue.count)
+    }
+
+    func cycleRepeatMode() {
+        repeatMode = switch repeatMode {
+        case .off: .all
+        case .all: .one
+        case .one: .off
+        }
+        note("repeat \(repeatMode)")
+    }
+
+    func toggleShuffle() {
+        isShuffle.toggle()
+        note("shuffle \(isShuffle ? "on" : "off")")
+    }
+
+    func play(at index: Int) async {
+        guard queue.indices.contains(index) else { return }
+        queueIndex = index
+        track = queue[index]
+        playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
+        note("switch \(track.bvid)")
+        await refreshBilibiliStreams()
+        seek(0)
+        startPlayback()
+        updateNowPlaying()
+        loadArtworkIfNeeded()
+    }
+
+    private func nextIndex(wrapping: Bool) -> Int {
+        guard queue.count > 1 else { return queueIndex }
+        if isShuffle {
+            var candidate = queueIndex
+            while candidate == queueIndex { candidate = Int.random(in: 0..<queue.count) }
+            return candidate
+        }
+        let next = queueIndex + 1
+        return next < queue.count ? next : (wrapping ? 0 : queueIndex)
+    }
+
+    /// sync() only flips isPlaying at the end of the track, so reaching this
+    /// branch means the item really finished — advance per the repeat mode.
+    private func handleTrackEnd() {
+        stopSyncTimer()
+        audioPlayer.pause()
+        videoPlayer.pause()
+        switch repeatMode {
+        case .one:
+            togglePlayback()
+        case .all:
+            Task { await play(at: nextIndex(wrapping: true)) }
+        case .off:
+            if queueIndex + 1 < queue.count {
+                Task { await play(at: queueIndex + 1) }
+            }
+        }
     }
 
     func toggleMode() {
@@ -225,10 +317,7 @@ final class MusicPlayerModel {
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
         updateNowPlaying()
         if !playbackState.isPlaying {
-            syncTimer?.invalidate()
-            syncTimer = nil
-            audioPlayer.pause()
-            videoPlayer.pause()
+            handleTrackEnd()
         }
     }
 }
@@ -584,8 +673,8 @@ struct MusicHomeView: View {
             Slider(value: Binding(get: { player.progress }, set: player.seek)).tint(.white).padding(.horizontal, PlayerStyle.sidePadding)
             HStack { Text(timeString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted); Spacer(); Text(durationString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted) }.padding(.horizontal, PlayerStyle.sidePadding)
             HStack(spacing: 12) {
-                controlButton("shuffle", label: "随机播放")
-                controlButton("backward.fill", label: "上一首")
+                controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
+                controlButton("backward.fill", label: "上一首") { Task { await player.skipBackward() } }
                 Button { player.togglePlayback() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 24, weight: .bold))
@@ -594,18 +683,24 @@ struct MusicHomeView: View {
                         .background(.white, in: Circle())
                 }
                 .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
-                controlButton("forward.fill", label: "下一首")
-                controlButton("repeat", label: "循环播放")
+                controlButton("forward.fill", label: "下一首") { Task { await player.skipForward() } }
+                controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放", active: player.repeatMode != .off) { player.cycleRepeatMode() }
             }
-            .foregroundStyle(.white)
         }
     }
 
     private var timeString: String { let seconds = Int(player.progress * player.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
     private var durationString: String { let seconds = Int(player.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
 
-    private func controlButton(_ symbol: String, label: String) -> some View {
-        Button {} label: { Image(systemName: symbol).font(.system(size: 22, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel(label)
+    /// 44pt touch target per HIG; inactive modes dim like the mode picker.
+    private func controlButton(_ symbol: String, label: String, active: Bool = true, action: (() -> Void)? = nil) -> some View {
+        Button(action: action ?? {}) {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(active ? Color.white : Color.white.opacity(0.42))
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(label)
     }
 }
 
@@ -619,7 +714,34 @@ struct LyricsView: View {
 
 struct QueueView: View {
     @Environment(MusicPlayerModel.self) private var player
-    var body: some View { NavigationStack { List { Section("正在播放") { Label(player.track.title, systemImage: "waveform"); Label("Outro", systemImage: "music.note"); Label("Wait", systemImage: "music.note") } }.navigationTitle("播放队列").toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } } } } }
+
+    var body: some View {
+        NavigationStack {
+            List(player.queue.indices, id: \.self) { index in
+                let item = player.queue[index]
+                Button {
+                    player.isQueuePresented = false
+                    Task { await player.play(at: index) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
+                            .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(index == player.queueIndex ? .body.bold() : .body)
+                                .foregroundStyle(index == player.queueIndex ? Color.white : Color.primary)
+                            Text(item.artist)
+                                .font(.footnote)
+                                .foregroundStyle(PlayerStyle.muted)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("播放队列")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } } }
+        }
+        .preferredColorScheme(.dark)
+    }
 }
 
 struct RemoteVideoView: UIViewRepresentable {
