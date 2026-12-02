@@ -177,7 +177,8 @@ final class StreamProxyServer {
         guard let encoded = String(rawPath[marker.upperBound...]).removingPercentEncoding,
               let url = URL(string: encoded), let host = url.host else { return nil }
         guard url.scheme == "https" || url.scheme == "http" else { return nil }
-        guard Self.allowedHostSuffixes.contains(where: { host.hasSuffix($0) }) else { return nil }
+        let loopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
+        guard loopback || Self.allowedHostSuffixes.contains(where: { host.hasSuffix($0) }) else { return nil }
         return url
     }
 
