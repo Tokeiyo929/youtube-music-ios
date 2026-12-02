@@ -746,7 +746,19 @@ struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
-        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }.id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in guard player.track.lyrics.indices.contains(index) else { return }; withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } }.onAppear { print("HARNESS lyrics onAppear"); fflush(stdout); player.note("lyrics view appeared") } } }
+        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }.id(line.id) } }.padding(28) }.onChange(of: player.currentLyricIndex) { _, index in guard player.track.lyrics.indices.contains(index) else { return }; withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) } }.onAppear {
+                print("HARNESS lyrics onAppear"); fflush(stdout)
+                // The sheet state is up and this view mounted, yet the smoke
+                // capture still showed the player: record which window the
+                // view landed in and whether UIKit actually presented it.
+                if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                    for window in scene.windows {
+                        let presented = window.rootViewController?.presentedViewController
+                        print("HARNESS window key=\(window.isKeyWindow) hidden=\(window.isHidden) frame=\(window.frame) presented=\(presented != nil ? String(describing: type(of: presented!)) : "nil")"); fflush(stdout)
+                    }
+                }
+                player.note("lyrics view appeared")
+            } } }
     }
 }
 
