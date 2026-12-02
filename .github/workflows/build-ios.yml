@@ -36,6 +36,11 @@ jobs:
           UDID=$(xcrun simctl list devices available | grep -m1 'iPhone' | sed -E 's/.*\(([A-F0-9-]{36})\).*/\1/')
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
+          # bootstatus returns before SpringBoard finishes its first-launch
+          # animation; an app launched into that window can end up running
+          # behind the home screen, and screenshots then capture it instead.
+          # Give the simulator UI time to settle before anything launches.
+          sleep 20
           xcrun simctl install "$UDID" ios/App/build/Build/Products/Debug-iphonesimulator/YouTubeMusic.app
           bash tests/test_simulator_runner.sh
           bash tests/run_simulator_tests.sh "$UDID" smoke

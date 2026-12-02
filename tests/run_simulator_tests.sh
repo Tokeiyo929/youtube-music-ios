@@ -18,13 +18,10 @@ pid=$!
 for ((second=0; second<180; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
-      # The launch can lose the foreground race against SpringBoard on a
-      # fresh boot: the app runs, writes its markers, yet its UI never
-      # reaches the screen and screenshots capture the home screen. A
-      # second simctl launch does not reliably foreground a running
-      # instance, so open the app's own URL scheme instead — SpringBoard
-      # activates the existing process, keeping its adopted catalog state.
-      xcrun simctl openurl "$udid" "youtubemusic://capture" >/dev/null 2>&1 || true
+      # Belt and braces against the foreground race: launching the bundle
+      # again activates the running instance when it works, and is ignored
+      # otherwise. The primary fix is the post-boot settle in the workflow.
+      xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
       sleep 1
       xcrun simctl io "$udid" screenshot "$mode/$name.png"
       : > "$directory/ack-$name"
