@@ -52,7 +52,10 @@ enum TestHarness {
                             // a torn-down presentation from a stale screenshot.
                             logPresentation(stage: "03-capture")
                             writeMarker(mode: "smoke", name: "03-lyrics")
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                            // The runner re-activates the app and waits 3s
+                            // before each capture; exit(0) any earlier would
+                            // send the device back to SpringBoard first.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
                                 writeResult(mode: "smoke")
                                 finish()
                             }

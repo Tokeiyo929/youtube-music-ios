@@ -18,11 +18,14 @@ pid=$!
 for ((second=0; second<180; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
-      # No simctl launch here: firing one while the lyrics sheet is presented
-      # coincided with the presentation vanishing before the capture (run
-      # 46869700868), and the foreground gate in the app (waitForForeground)
-      # already owns the activation race this launch used to paper over.
-      sleep 1
+      # 46872177096 proved the app loses foreground within seconds of launch
+      # on this runner: with the per-marker activation removed, ALL three
+      # captures showed SpringBoard. And 46869700868 showed why 1s was never
+      # enough: the sheet animated in while the app was backgrounded, so the
+      # capture grabbed the stale pre-sheet surface. Re-activate before every
+      # capture and give the render server 3s to redraw the real state.
+      xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
+      sleep 3
       xcrun simctl io "$udid" screenshot "$mode/$name.png"
       : > "$directory/ack-$name"
     fi
