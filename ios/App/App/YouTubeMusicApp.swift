@@ -474,6 +474,17 @@ final class MusicPlayerModel {
         updateNowPlaying()
     }
 
+    /// Double-tap artwork seek (YouTube Music's video gesture): taps on the
+    /// left half rewind 10 seconds, right half jump 10 seconds forward.
+    /// Clamped at both ends; paused playback just moves the playhead.
+    func seekRelative(_ seconds: Double) {
+        let current = playbackState.progress * duration
+        let next = min(max(current + seconds, 0), duration)
+        guard abs(next - current) > 0.001 else { return }
+        seek(next / duration)
+        note("seek \(seconds > 0 ? "+" : "")\(Int(seconds))s")
+    }
+
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
 
     // MARK: Sleep timer (YouTube Music's overflow menu)
@@ -868,6 +879,16 @@ struct MusicHomeView: View {
         // on iPad instead of letting it swallow the whole screen.
         .frame(width: min(proxy.size.width - 48, 420), height: min(proxy.size.width - 48, 420))
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        // Double-tap seek, YouTube Music's video gesture: the left half
+        // rewinds 10 seconds, the right half jumps 10 seconds forward. The
+        // tap location is artwork-relative, so the split uses the capped
+        // frame width, not the reader's.
+        .gesture(
+            SpatialTapGesture(count: 2).onEnded { value in
+                let halfWidth = min(proxy.size.width - 48, 420) / 2
+                player.seekRelative(value.location.x < halfWidth ? -10 : 10)
+            }
+        )
         .overlay(alignment: .bottomTrailing) {
             if player.mode == .audio {
                 Image(systemName: "music.note")
