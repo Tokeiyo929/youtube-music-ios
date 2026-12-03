@@ -1158,6 +1158,18 @@ extension MusicPlayerModel {
             Task { @MainActor in await self?.skipBackward() }
             return .success
         }
+        // Lock-screen and headphone ±10s: the same clip the double-tap
+        // artwork gesture drives, so headphone wearers get the nudge too.
+        center.skipForwardCommand.preferredIntervals = [10]
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.seekRelative(10) }
+            return .success
+        }
+        center.skipBackwardCommand.preferredIntervals = [10]
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.seekRelative(-10) }
+            return .success
+        }
     }
 
     func remotePlay() {
