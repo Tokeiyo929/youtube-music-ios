@@ -3965,7 +3965,7 @@ private struct DanmakuOverlayView: View {
     /// Center coordinates for one entry: scroll modes (1-3) drift right to
     /// left across exactly the window's span; bottom/top-fixed comments sit
     /// static in their lane's row, mirrored from the matching edge.
-    private func position(for entry: (id: Int, comment: Danmaku, lane: Int, elapsed: Double), size: CGSize) -> CGPoint {
+    private func position(for entry: DanmakuEntry, size: CGSize) -> CGPoint {
         let laneY = edgeInset + laneHeight * (CGFloat(entry.lane) + 0.5)
         switch entry.comment.mode {
         case 4:
@@ -3974,7 +3974,7 @@ private struct DanmakuOverlayView: View {
             return CGPoint(x: size.width / 2, y: laneY)
         default:
             let progress = DanmakuLayout.progress(elapsed: entry.elapsed, window: DanmakuLayout.window)
-            return CGPoint(x: size.width * (1 - progress), y: laneY)
+            return CGPoint(x: size.width * (1 - CGFloat(progress)), y: laneY)
         }
     }
 }

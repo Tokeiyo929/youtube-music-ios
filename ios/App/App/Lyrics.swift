@@ -159,6 +159,17 @@ enum DanmakuParser {
     }
 }
 
+/// One overlay row at one playback moment: a stable full-list identity
+/// (the overlay's ForEach key), the comment, its lane, and how long it has
+/// been on screen. A struct rather than a tuple because SwiftUI's ForEach
+/// ids travel by keypath and keypaths cannot reference tuple members.
+struct DanmakuEntry {
+    let id: Int
+    let comment: Danmaku
+    let lane: Int
+    let elapsed: Double
+}
+
 /// The overlay's render contract, kept pure so the core test layer pins it:
 /// which comments a moment shows, which lane each scrolls in, and how far
 /// across the screen it has travelled.
@@ -170,10 +181,10 @@ enum DanmakuLayout {
     /// and, critically, stays stable as playback advances (an index taken
     /// from the visible window alone would re-lane a comment mid-flight
     /// every time an older one expired).
-    static func entries(on danmaku: [Danmaku], at seconds: Double, window: Double = 6) -> [(id: Int, comment: Danmaku, lane: Int, elapsed: Double)] {
-        var result: [(id: Int, comment: Danmaku, lane: Int, elapsed: Double)] = []
+    static func entries(on danmaku: [Danmaku], at seconds: Double, window: Double = 6) -> [DanmakuEntry] {
+        var result: [DanmakuEntry] = []
         for (index, entry) in danmaku.enumerated() where entry.seconds <= seconds && seconds - entry.seconds < window {
-            result.append((id: index, comment: entry, lane: index % laneCount, elapsed: seconds - entry.seconds))
+            result.append(DanmakuEntry(id: index, comment: entry, lane: index % laneCount, elapsed: seconds - entry.seconds))
         }
         return result
     }
