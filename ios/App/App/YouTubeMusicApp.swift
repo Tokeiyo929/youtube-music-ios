@@ -2317,7 +2317,7 @@ private struct PlaylistRow: View {
             HStack(spacing: 14) {
                 Image(systemName: "music.note.list")
                     .font(.body)
-                    .foregroundStyle(PlayerStyle.tint)
+                    .foregroundStyle(.white)
                     .frame(width: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
