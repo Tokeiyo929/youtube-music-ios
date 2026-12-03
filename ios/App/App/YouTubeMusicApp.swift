@@ -672,6 +672,30 @@ final class MusicPlayerModel {
         await playArtist(name)
     }
 
+    /// The album page's rows: catalog indices whose album matches the
+    /// name case-insensitively, in catalog order.
+    func albumIndices(_ name: String) -> [Int] {
+        queue.indices.filter { queue[$0].album.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    /// The album page's 播放全部: the same queue takeover as a playlist.
+    func playAlbum(_ name: String) async {
+        let indices = albumIndices(name)
+        guard let first = indices.first else {
+            note("album \(name) empty in catalog")
+            return
+        }
+        queue = indices.map { queue[$0] }
+        queueIndex = 0
+        await play(at: 0)
+    }
+
+    /// The album page's 随机播放: identical takeover with shuffle armed.
+    func playAlbumShuffled(_ name: String) async {
+        if !isShuffle { toggleShuffle() }
+        await playAlbum(name)
+    }
+
     /// 每日混合's candidates: the pure mix over this queue from local
     /// signals, seeded by the calendar day so the order shifts daily.
     /// 换一批 (YTM's Daily Mix refresh): each tap advances the seed the mix
@@ -1653,6 +1677,9 @@ struct MusicHomeView: View {
         .sheet(isPresented: $isArtistPresented) {
             ArtistDetailView(name: artistDetailName)
         }
+        .sheet(isPresented: $isAlbumPresented) {
+            AlbumDetailView(name: albumDetailName)
+        }
         .onChange(of: player.isLyricsPresented) { _, up in
             // Fires only if @Observable observation reaches this view; if this
             // prints but the sheet never appears, the fault is presentation-
@@ -1875,6 +1902,24 @@ struct MusicHomeView: View {
                     .font(.subheadline)
                     .foregroundStyle(PlayerStyle.muted)
             }
+            // The album line is a second link (YTM's album page): the small
+            // chevron marks it navigable; an empty album name stays inert.
+            if !player.track.album.isEmpty {
+                Button {
+                    albumDetailName = player.track.album
+                    isAlbumPresented = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(player.track.album)
+                            .font(.caption)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlayerStyle.sidePadding)
@@ -1885,6 +1930,10 @@ struct MusicHomeView: View {
     /// The artist page (YTM's artist page), opened from the title block.
     @State private var isArtistPresented = false
     @State private var artistDetailName = ""
+    /// The album page (YTM's album page), opened from the title block's
+    /// album line.
+    @State private var isAlbumPresented = false
+    @State private var albumDetailName = ""
 
     private var actionRow: some View {
         HStack(spacing: 10) {
@@ -2792,6 +2841,88 @@ private struct ArtistDetailView: View {
                 }
                 ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
                     QueueRow(index: index, icon: "music.person", highlightsPlaying: true)
+                }
+            } header: {
+                Text("\(indices.count) 首")
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .preferredColorScheme(.dark)
+    }
+}
+
+/// The album page (YTM's album page): the same shape as the artist page —
+/// a big icon hero beside the name and track count, the 播放全部/随机播放
+/// pills, then every catalog track from that album in catalog order.
+/// QueueRow keeps the generic row menu.
+private struct AlbumDetailView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let name: String
+
+    var body: some View {
+        let indices = player.albumIndices(name)
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.white)
+                        .frame(width: 92, height: 92)
+                        .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 16))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("专辑")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.65))
+                        Text(name)
+                            .font(.title3.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(3)
+                        Text("\(indices.count) 首")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+            }
+            Section {
+                // Same sideways pills as the artist page; the takeover
+                // plays this album's rows only.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { await player.playAlbum(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "play.fill")
+                                Text("播放全部")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(PlayerStyle.surface, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                        Button {
+                            Task { await player.playAlbumShuffled(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "shuffle")
+                                Text("随机播放")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(PlayerStyle.surface, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                    }
+                }
+                ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
+                    QueueRow(index: index, icon: "music.note.list", highlightsPlaying: true)
                 }
             } header: {
                 Text("\(indices.count) 首")
