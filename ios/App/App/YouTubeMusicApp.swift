@@ -1800,6 +1800,19 @@ struct QueueView: View {
                 .background(PlayerStyle.surface, in: Capsule())
                 .padding(.horizontal, PlayerStyle.sidePadding)
                 .padding(.top, 8)
+                if !player.queue.isEmpty {
+                    // YouTube Music's playlist duration line under the
+                    // queue title: how long the whole queue runs.
+                    Text(PlaybackState.queueSummary(
+                        count: player.queue.count,
+                        totalSeconds: player.queue.reduce(0) { $0 + $1.duration }
+                    ))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(PlayerStyle.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.top, 6)
+                }
                 List {
                     // Search history (YouTube Music's suggestions): tappable
                     // recent terms while the field is empty. Tapping fills

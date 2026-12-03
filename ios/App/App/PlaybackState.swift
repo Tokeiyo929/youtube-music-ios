@@ -169,4 +169,19 @@ struct PlaybackState {
         let catalogSet = Set(catalogBvids)
         return currentBvids.filter { radioBvids.contains($0) && !catalogSet.contains($0) }
     }
+
+    /// YouTube Music's playlist duration line ("12 首 · 47 分钟"): the
+    /// queue's aggregate length, hours split out once the total passes an
+    /// hour and dropped entirely when the queue is shorter than a minute.
+    /// Pure so the core test layer can pin the rounding and both splits.
+    static func queueSummary(count: Int, totalSeconds: Double) -> String {
+        guard count > 0 else { return "" }
+        let minutes = Int((totalSeconds / 60).rounded())
+        guard minutes > 0 else { return "\(count) 首" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        if hours == 0 { return "\(count) 首 · \(rest) 分钟" }
+        if rest == 0 { return "\(count) 首 · \(hours) 小时" }
+        return "\(count) 首 · \(hours) 小时 \(rest) 分钟"
+    }
 }
