@@ -659,6 +659,12 @@ final class MusicPlayerModel {
         return PlaybackState.playlistShareText(name: name, rows: rows)
     }
 
+    /// The playlist's collage sources: catalog-mapped rows' artwork, in
+    /// playlist order, capped at four tiles.
+    func playlistCovers(_ name: String) -> [URL] {
+        playlistIndices(name: name).prefix(4).map { queue[$0].artworkURL }
+    }
+
     /// The playlist page's 随机播放: identical takeover with shuffle armed,
     /// so every advance jumps inside the list. Toggling off later is the
     /// player screen's own shuffle chip.
@@ -2443,14 +2449,12 @@ private struct PlaylistRow: View {
 
     var body: some View {
         let count = player.playlistIndices(name: name).count
+        let covers = player.playlistCovers(name: name)
         Button {
             onOpen()
         } label: {
             HStack(spacing: 14) {
-                Image(systemName: "music.note.list")
-                    .font(.body)
-                    .foregroundStyle(.white)
-                    .frame(width: 34)
+                PlaylistCover(covers: covers)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
                         .font(.callout.weight(.semibold))
@@ -2467,6 +2471,38 @@ private struct PlaylistRow: View {
         .contextMenu {
             Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
         }
+    }
+}
+
+/// A playlist row's cover (YTM's collage): the list's first tracks'
+/// artwork tiled two-by-two, repeated to fill all four quadrants; a list
+/// with no catalog rows falls back to the placeholder glyph. Standalone
+/// view, same type-check-cliff rule as PlaylistRow.
+private struct PlaylistCover: View {
+    let covers: [URL]
+
+    var body: some View {
+        Group {
+            if covers.isEmpty {
+                Image(systemName: "music.note.list")
+                    .font(.body)
+                    .foregroundStyle(.white)
+            } else {
+                let slots = (0..<4).map { covers[$0 % covers.count] }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 1), GridItem(.flexible(), spacing: 1)], spacing: 1) {
+                    ForEach(slots.indices, id: \.self) { index in
+                        AsyncImage(url: slots[index]) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            PlayerStyle.surface
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: 34, height: 34)
+        .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
 
