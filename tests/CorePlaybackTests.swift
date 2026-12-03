@@ -11,6 +11,7 @@ struct CorePlaybackTests {
         repeatDecisionChecks()
         qualityStoreChecks()
         playlistSortChecks()
+        playlistSearchChecks()
         queueReorderChecks()
         sleepTimerChecks()
         sleepFadeChecks()
@@ -214,6 +215,27 @@ struct CorePlaybackTests {
         let tied = PlaybackState.playlistSorted(rows, key: .duration)
         precondition(tied.firstIndex(of: 0)! < tied.firstIndex(of: 3)!, "duration ties keep the stored order")
         precondition(PlaybackState.playlistSorted([], key: .title) == [], "an empty playlist sorts to nothing")
+    }
+
+    /// Playlist-page search (在此播放列表中搜索): title or artist must match
+    /// case-insensitively, the stored order carries through, whitespace
+    /// around the query is trimmed, and an empty query passes everything.
+    /// Field-by-field assertions — labeled-tuple arrays can't use ==.
+    static func playlistSearchChecks() {
+        let rows: [(index: Int, title: String, artist: String, duration: Double)] = [
+            (index: 0, title: "晴天", artist: "周杰倫", duration: 269),
+            (index: 1, title: "七里香", artist: "周杰倫", duration: 300),
+            (index: 2, title: "Bridge Over Troubled Water", artist: "Simon & Garfunkel", duration: 296)
+        ]
+        precondition(PlaybackState.playlistFiltered(rows, query: "").count == 3, "an empty query passes every row through")
+        let title = PlaybackState.playlistFiltered(rows, query: "晴天")
+        precondition(title.count == 1 && title[0].index == 0, "a title match keeps the row")
+        let artist = PlaybackState.playlistFiltered(rows, query: "garfunkel")
+        precondition(artist.count == 1 && artist[0].index == 2, "artist matching is case-insensitive")
+        let shared = PlaybackState.playlistFiltered(rows, query: "周杰倫")
+        precondition(shared.count == 2 && shared[0].index == 0 && shared[1].index == 1, "an artist match keeps both rows in order")
+        precondition(PlaybackState.playlistFiltered(rows, query: "  晴天  ").count == 1, "whitespace around the query is trimmed")
+        precondition(PlaybackState.playlistFiltered(rows, query: "不存在的歌").count == 0, "no match yields no rows")
     }
 
     /// Queue drag-to-reorder (PlaybackState.movedPlayingIndex): the playing

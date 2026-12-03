@@ -2867,13 +2867,24 @@ private struct PlaylistDetailView: View {
     /// 排序 (YTM's playlist "Sort by" menu): display-only reordering; the
     /// stored order stays intact and drag reordering pins back to custom.
     @State private var sortKey: PlaylistSortKey = .custom
+    /// 内搜索 (YTM's 在此播放列表中搜索): filters the displayed rows only;
+    /// the stored playlist order stays untouched. Search and drag reordering
+    /// are mutually exclusive — a filtered subset can't map moves back to
+    /// the stored order.
+    @State private var query = ""
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
         let rows = indices.map { index in
             (index: index, title: player.queue[index].title, artist: player.queue[index].artist, duration: player.queue[index].duration)
         }
-        let display = PlaybackState.playlistSorted(rows, key: isReordering ? .custom : sortKey)
+        // Filter the row tuples (title/artist match), then sort — the sort
+        // is a permutation, so filtering first lands on the same subset in
+        // the same order as filtering the sorted display.
+        let visible = PlaybackState.playlistSorted(
+            PlaybackState.playlistFiltered(rows, query: query),
+            key: isReordering ? .custom : sortKey
+        )
         let covers = player.playlistCovers(name)
         List {
             // Hero header (YTM's playlist page top): the big collage cover
@@ -2893,6 +2904,31 @@ private struct PlaylistDetailView: View {
                     Spacer()
                 }
                 .padding(.vertical, 4)
+            }
+            if !indices.isEmpty {
+                // 内搜索 (YTM's 在此播放列表中搜索): a queue-page-style capsule
+                // over the rows. Typing is locked out during 编辑 so the drag
+                // handles always see the full stored order.
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(PlayerStyle.muted)
+                        TextField("搜索此歌单", text: $query)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .disabled(isReordering)
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(PlayerStyle.muted)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(PlayerStyle.surface, in: Capsule())
+                }
+                .listRowBackground(Color.clear)
             }
             Section {
                 // Three pills overflow narrow phones; the row scrolls
@@ -2951,11 +2987,20 @@ private struct PlaylistDetailView: View {
                     .disabled(indices.isEmpty || isCachingAll)
                     }
                 }
-                ForEach(Array(display.enumerated()), id: \.offset) { _, index in
+                ForEach(Array(visible.enumerated()), id: \.offset) { _, index in
                     PlaylistDetailRow(index: index, playlist: name)
                 }
                 .onMove { source, destination in
+                    // A filtered subset can't map moves back to the stored
+                    // order; 编辑 and search are kept mutually exclusive.
+                    guard query.isEmpty else { return }
                     player.reorderPlaylist(name: name, from: source, to: destination)
+                }
+                if !query.isEmpty, visible.isEmpty {
+                    Text("没有匹配的歌曲")
+                        .font(.callout)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -2964,11 +3009,16 @@ private struct PlaylistDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 // 编辑 re-enters the stored order first (YTM's custom order):
-                // drag handles only make sense over the real sequence.
+                // drag handles only make sense over the real sequence, so it
+                // waits for any search filter to clear first.
                 Button(isReordering ? "完成" : "编辑") {
                     isReordering.toggle()
-                    if isReordering { sortKey = .custom }
+                    if isReordering {
+                        sortKey = .custom
+                        query = ""
+                    }
                 }
+                .disabled(!isReordering && !query.isEmpty)
             }
             // 排序 (YTM's playlist "Sort by" menu): a display-only reorder;
             // the stored order and edit mode stay untouched.

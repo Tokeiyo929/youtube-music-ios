@@ -295,6 +295,18 @@ struct PlaybackState {
         }
     }
 
+    /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows
+    /// whose title or artist contains the query, case-insensitively, keeping
+    /// the sort's order. Whitespace around the query is trimmed and an empty
+    /// query passes every row through. Pure so the core test layer pins the
+    /// matching.
+    static func playlistFiltered(_ rows: [(index: Int, title: String, artist: String, duration: Double)], query: String) -> [(index: Int, title: String, artist: String, duration: Double)] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return rows }
+        let needle = trimmed.lowercased()
+        return rows.filter { $0.title.lowercased().contains(needle) || $0.artist.lowercased().contains(needle) }
+    }
+
     /// Playlist share text (YTM's playlist share): a plain-text export —
     /// a 「name」 header line, then one numbered "title - artist" row per
     /// track. An empty list shares the header alone. Pure so the core
