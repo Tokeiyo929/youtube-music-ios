@@ -2504,8 +2504,18 @@ struct LyricsView: View {
         ZStack { (player.themeColor ?? PlayerStyle.background).ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); lyricCalibrationRow; if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .system(size: CGFloat(LyricScale.activeSize(for: player.lyricScale)), weight: .bold) : .system(size: CGFloat(LyricScale.restSize(for: player.lyricScale)), weight: .medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }
                             // Tap a line to jump there (YTM lyrics); the
                             // currentLyricIndex change drives the auto-scroll.
+                            // Long-press opens YTM's line share card: the
+                            // quoted line plus where in the song it lands.
                             .contentShape(Rectangle())
                             .onTapGesture { player.seekToLyric(seconds: line.seconds) }
+                            .contextMenu {
+                                ShareLink(item: PlaybackState.lyricShareText(line: line.text, track: player.track.title, artist: player.track.artist, at: line.seconds)) {
+                                    Label("分享歌词", systemImage: "square.and.arrow.up")
+                                }
+                                Button { UIPasteboard.general.string = line.text } label: {
+                                    Label("复制歌词", systemImage: "doc.on.doc")
+                                }
+                            }
                             .id(line.id) } }.padding(28) }
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 8).onChanged { _ in lastUserScroll = Date() }

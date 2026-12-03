@@ -355,6 +355,19 @@ struct PlaybackState {
         return body.isEmpty ? "歌单「\(name)」" : "歌单「\(name)」\n" + body
     }
 
+    /// One lyric line's share card (YTM's long-press-a-line share): the
+    /// quoted line, then the track identity, then a "listen at m:ss" stamp
+    /// so the recipient knows where in the song the line lands. Pure so
+    /// the core test layer pins the layout. A blank line (instrumental
+    /// markers) still shares — the stamp keeps the card self-explanatory.
+    static func lyricShareText(line: String, track: String, artist: String, at seconds: Double) -> String {
+        let stamp = String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+        var card = "♪ \(line)\n"
+        card += "\n— \(track) · \(artist)\n"
+        card += "\n（在 \(stamp) 收听）"
+        return card
+    }
+
     /// 热门 50 (YTM's Explore charts): the catalog's most-played tracks,
     /// ranked by play count descending with ties keeping catalog order,
     /// capped to the chart size. Tracks the queue never served (zero or

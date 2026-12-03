@@ -5,6 +5,7 @@ import Network
 struct CorePlaybackTests {
     static func main() async throws {
         playStateChecks()
+        lyricShareChecks()
         streamResolverChecks()
         try await proxyChecks()
         lyricParserChecks()
@@ -1184,6 +1185,19 @@ struct CorePlaybackTests {
         // The opacity floor keeps every color legible over bright frames.
         precondition(DanmakuSettings.renderedOpacity(base: 1.0, setting: 0.5) == 0.5)
         precondition(DanmakuSettings.renderedOpacity(base: 0.15, setting: 0.5) == 0.1, "fades never go below the floor")
+    }
+
+    /// The lyric share card (YTM's long-press-a-line share): the quoted
+    /// line leads with the ♪ mark, the track identity follows, and the
+    /// listen-at stamp formats through the minute boundary.
+    static func lyricShareChecks() {
+        let card = PlaybackState.lyricShareText(line: "風に舞う", track: "金玉良缘 DJ 降调版", artist: "守家老锤石", at: 63)
+        precondition(card.hasPrefix("♪ 風に舞う\n"), "the quoted line leads")
+        precondition(card.contains("— 金玉良缘 DJ 降调版 · 守家老锤石"), "the track identity follows")
+        precondition(card.contains("（在 1:03 收听）"), "the stamp crosses the minute boundary")
+        precondition(PlaybackState.lyricShareText(line: "a", track: "t", artist: "ar", at: 0).contains("（在 0:00 收听）"), "zero seconds still stamps")
+        let late = PlaybackState.lyricShareText(line: "b", track: "t", artist: "ar", at: 754.7)
+        precondition(late.contains("（在 12:34 收听）"), "seconds truncate to the whole minute")
     }
 
     static func playStateChecks() {
