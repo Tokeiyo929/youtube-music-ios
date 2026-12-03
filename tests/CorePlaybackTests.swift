@@ -866,11 +866,13 @@ struct CorePlaybackTests {
         LocalPlaylistStore.rename(from: "不存在", to: "改名", defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 2, "renaming an unknown list is inert")
         LocalPlaylistStore.rename(from: "夜跑", to: "晨骑", defaults: defaults)
-        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.name == "晨骑" && LocalPlaylistStore.playlists(defaults: defaults).first?.bvids.isEmpty == true, "a rename onto a taken target is inert")
+        // 夜跑 (U+591C) sorts before 晨骑 (U+6668), so intact tracks under
+        // 夜跑 prove the taken-target rename never ran.
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B", "D", "E", "F"], "a rename onto a taken target is inert")
         LocalPlaylistStore.rename(from: "夜跑", to: "  ", defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 2, "a blank target is inert")
         LocalPlaylistStore.rename(from: "夜跑", to: "夜跑", defaults: defaults)
-        precondition(LocalPlaylistStore.playlists(defaults: defaults).last?.bvids == ["C", "A", "B", "D", "E", "F"], "renaming onto itself leaves the list untouched")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B", "D", "E", "F"], "renaming onto itself leaves the list untouched")
         LocalPlaylistStore.rename(from: "夜跑", to: "通勤", defaults: defaults)
         let renamed = LocalPlaylistStore.playlists(defaults: defaults)
         precondition(renamed.map { $0.name } == ["晨骑", "通勤"], "the rename lands under the new name")
