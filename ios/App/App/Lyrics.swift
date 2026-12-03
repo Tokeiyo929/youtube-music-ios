@@ -232,7 +232,12 @@ enum DanmakuSettings {
     }
 
     private static func cycle(_ current: Double, through values: [Double]) -> Double {
-        if let index = values.firstIndex(where: { $0 > current + 0.001 }) { return values[index] }
+        // Walk by array position, not magnitude: these cycles descend
+        // (opacity 1.0→0.8→0.5), unlike the font scale's ascending steps,
+        // so "next bigger value" would deadlock on the first entry.
+        if let index = values.firstIndex(where: { abs($0 - current) < 0.001 }) {
+            return values[(index + 1) % values.count]
+        }
         return values[0]
     }
 
