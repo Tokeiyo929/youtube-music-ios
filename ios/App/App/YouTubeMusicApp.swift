@@ -1607,6 +1607,13 @@ struct QueueView: View {
         return player.recentBvids.compactMap { positions[$0] }
     }
 
+    /// Queue indices of liked tracks, in queue order (YouTube Music's
+    /// 我喜欢的音乐 section). Liking or unliking folds rows in and out
+    /// without touching playback — the section only re-renders.
+    private var likedIndices: [Int] {
+        player.queue.indices.filter { player.likedBvids.contains(player.queue[$0].bvid) }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -1651,78 +1658,10 @@ struct QueueView: View {
                     // 46932753651). Filtered offsets are not queue offsets,
                     // so reordering is nil while searching.
                     ForEach(visibleIndices, id: \.self) { index in
-                        let item = player.queue[index]
-                        Button {
-                            player.isQueuePresented = false
-                            Task { await player.play(at: index) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
-                                    .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .font(index == player.queueIndex ? .body.bold() : .body)
-                                        .foregroundStyle(index == player.queueIndex ? Color.white : Color.primary)
-                                    Text(item.artist)
-                                        .font(.footnote)
-                                        .foregroundStyle(PlayerStyle.muted)
-                                }
-                                if index == player.upcomingIndex, index != player.queueIndex {
-                                    Text("接下来")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(PlayerStyle.muted)
-                                }
-                                Spacer()
-                                if player.isAudioCached(bvid: item.bvid, cid: item.cid) {
-                                    // Smart Downloads badge: this row plays
-                                    // from disk even with no network.
-                                    Image(systemName: "arrow.down.circle.fill")
-                                        .font(.footnote)
-                                        .foregroundStyle(PlayerStyle.muted)
-                                }
-                                Text("\(player.playCount(for: item.bvid))\u{00A0}次")
-                                    .font(.footnote.monospacedDigit())
-                                    .foregroundStyle(PlayerStyle.muted)
-                            }
-                        }
-                        // Row identity for the reader: the playing row
-                        // scrolls into view on open and on track advance.
-                        .id(index)
-                        // YouTube Music's Up Next long-press menu; the playing
-                        // row and the already-next row are no-ops.
-                        .contextMenu {
-                            Button {
-                                player.playNext(at: index)
-                            } label: {
-                                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-                            }
-                            Button {
-                                player.toggleLike(bvid: item.bvid)
-                            } label: {
-                                Label(player.likedBvids.contains(item.bvid) ? "取消收藏" : "收藏",
-                                      systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
-                            }
-                            Button {
-                                Task { await player.cacheTrack(at: index) }
-                            } label: {
-                                Label("立即缓存", systemImage: "arrow.down.circle")
-                            }
-                            ShareLink(item: item.bilibiliURL) {
-                                Label("分享", systemImage: "square.and.arrow.up")
-                            }
-                        }
-                        // YouTube Music's Up Next swipe: flick a row away to
-                        // drop it from the queue. removeQueue protects the
-                        // playing row, so the action shows on every row but
-                        // only bites upcoming ones. Reordering mode takes
-                        // over the row entirely, so swipes sit idle there.
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                player.removeQueue(at: index)
-                            } label: {
-                                Label("移出队列", systemImage: "minus.circle")
-                            }
-                        }
+                        QueueRow(index: index, icon: "music.note", highlightsPlaying: true)
+                            // Row identity for the reader: the playing row
+                            // scrolls into view on open and on track advance.
+                            .id(index)
                     }
                     .onMove(perform: isReordering && query.isEmpty ? { source, destination in
                         player.moveQueue(from: source, to: destination)
@@ -1734,57 +1673,17 @@ struct QueueView: View {
                     if query.isEmpty, !historyIndices.isEmpty {
                         Section("最近播放") {
                             ForEach(Array(historyIndices.enumerated()), id: \.offset) { _, index in
-                                let item = player.queue[index]
-                                Button {
-                                    player.isQueuePresented = false
-                                    Task { await player.play(at: index) }
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "clock.arrow.circlepath")
-                                            .foregroundStyle(PlayerStyle.muted)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.title)
-                                                .font(.body)
-                                                .foregroundStyle(Color.primary)
-                                            Text(item.artist)
-                                                .font(.footnote)
-                                                .foregroundStyle(PlayerStyle.muted)
-                                        }
-                                        Spacer()
-                                        if player.isAudioCached(bvid: item.bvid, cid: item.cid) {
-                                            Image(systemName: "arrow.down.circle.fill")
-                                                .font(.footnote)
-                                                .foregroundStyle(PlayerStyle.muted)
-                                        }
-                                        Text("\(player.playCount(for: item.bvid))\u{00A0}次")
-                                            .font(.footnote.monospacedDigit())
-                                            .foregroundStyle(PlayerStyle.muted)
-                                    }
-                                }
-                                // Same long-press menu as the queue rows:
-                                // history indices are queue indices too, so
-                                // 下一首播放 and 立即缓存 work unchanged here.
-                                .contextMenu {
-                                    Button {
-                                        player.playNext(at: index)
-                                    } label: {
-                                        Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-                                    }
-                                    Button {
-                                        player.toggleLike(bvid: item.bvid)
-                                    } label: {
-                                        Label(player.likedBvids.contains(item.bvid) ? "取消收藏" : "收藏",
-                                              systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
-                                    }
-                                    Button {
-                                        Task { await player.cacheTrack(at: index) }
-                                    } label: {
-                                        Label("立即缓存", systemImage: "arrow.down.circle")
-                                    }
-                                    ShareLink(item: item.bilibiliURL) {
-                                        Label("分享", systemImage: "square.and.arrow.up")
-                                    }
-                                }
+                                QueueRow(index: index, icon: "clock.arrow.circlepath", highlightsPlaying: false)
+                            }
+                        }
+                    }
+                    // 我喜欢的音乐 (YouTube Music's liked songs): every queued
+                    // track currently liked, in queue order. Same row
+                    // component, so the menu and swipe apply here too.
+                    if query.isEmpty, !likedIndices.isEmpty {
+                        Section("我喜欢的音乐") {
+                            ForEach(Array(likedIndices.enumerated()), id: \.offset) { _, index in
+                                QueueRow(index: index, icon: "hand.thumbsup.fill", highlightsPlaying: false)
                             }
                         }
                     }
@@ -1826,6 +1725,88 @@ struct QueueView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+/// One Up Next row: tap plays, the long-press menu and the swipe match
+/// YouTube Music's. The queue, 最近播放 and 我喜欢的 sections all render
+/// through this component; `highlightsPlaying` gives the queue's own rows
+/// the speaker/bold treatment while the sections stay plain.
+private struct QueueRow: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let index: Int
+    let icon: String
+    let highlightsPlaying: Bool
+
+    var body: some View {
+        let item = player.queue[index]
+        let isPlaying = highlightsPlaying && index == player.queueIndex
+        Button {
+            player.isQueuePresented = false
+            Task { await player.play(at: index) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: isPlaying ? "speaker.wave.2.fill" : icon)
+                    .foregroundStyle(isPlaying ? Color.white : PlayerStyle.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(isPlaying ? .body.bold() : .body)
+                        .foregroundStyle(isPlaying ? Color.white : Color.primary)
+                    Text(item.artist)
+                        .font(.footnote)
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+                if index == player.upcomingIndex, index != player.queueIndex {
+                    Text("接下来")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+                Spacer()
+                if player.isAudioCached(bvid: item.bvid, cid: item.cid) {
+                    // Smart Downloads badge: this row plays
+                    // from disk even with no network.
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+                Text("\(player.playCount(for: item.bvid))\u{00A0}次")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+        }
+        // YouTube Music's Up Next long-press menu; the playing
+        // row and the already-next row are no-ops.
+        .contextMenu {
+            Button {
+                player.playNext(at: index)
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button {
+                player.toggleLike(bvid: item.bvid)
+            } label: {
+                Label(player.likedBvids.contains(item.bvid) ? "取消收藏" : "收藏",
+                      systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+            }
+            Button {
+                Task { await player.cacheTrack(at: index) }
+            } label: {
+                Label("立即缓存", systemImage: "arrow.down.circle")
+            }
+            ShareLink(item: item.bilibiliURL) {
+                Label("分享", systemImage: "square.and.arrow.up")
+            }
+        }
+        // YouTube Music's Up Next swipe: flick a row away to drop it from
+        // the queue. removeQueue protects the playing row, so the action
+        // shows on every row but only bites upcoming ones.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                player.removeQueue(at: index)
+            } label: {
+                Label("移出队列", systemImage: "minus.circle")
+            }
+        }
     }
 }
 
