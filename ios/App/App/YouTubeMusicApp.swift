@@ -571,12 +571,22 @@ final class MusicPlayerModel {
     }
 
     func isInPlaylist(_ name: String) -> Bool {
-        playlists.first(where: { $0.name == name })?.bvids.contains(track.bvid) ?? false
+        isInPlaylist(name, bvid: track.bvid)
     }
 
-    /// Save-menu toggle: adds or removes the playing track from one list.
+    func isInPlaylist(_ name: String, bvid: String) -> Bool {
+        playlists.first(where: { $0.name == name })?.bvids.contains(bvid) ?? false
+    }
+
+    /// Save-menu toggle: adds or removes one track from one list. The
+    /// one-argument forms target the playing row; queue rows pass their
+    /// own bvid through the long-press menu.
     func togglePlaylist(_ name: String) {
-        let added = LocalPlaylistStore.toggle(bvid: track.bvid, name: name)
+        togglePlaylist(name, bvid: track.bvid)
+    }
+
+    func togglePlaylist(_ name: String, bvid: String) {
+        let added = LocalPlaylistStore.toggle(bvid: bvid, name: name)
         refreshPlaylists()
         note("\(added ? "saved to" : "removed from") \(name)")
     }
@@ -584,8 +594,12 @@ final class MusicPlayerModel {
     /// YTM's 新建歌单 from the save menu: creates the list and drops the
     /// current track in — a fresh list is never left empty.
     func createPlaylist(named name: String) {
+        createPlaylist(named: name, bvid: track.bvid)
+    }
+
+    func createPlaylist(named name: String, bvid: String) {
         LocalPlaylistStore.create(name)
-        LocalPlaylistStore.toggle(bvid: track.bvid, name: name)
+        LocalPlaylistStore.toggle(bvid: bvid, name: name)
         refreshPlaylists()
         note("playlist \(name) created")
     }
@@ -2343,6 +2357,11 @@ private struct QueueRow: View {
     let index: Int
     let icon: String
     let highlightsPlaying: Bool
+    // The row's own save-to-playlist prompt (YTM's track menu): creating a
+    // new list from a queue row drops that row's track in, not the playing
+    // one.
+    @State private var isRowPlaylistPromptPresented = false
+    @State private var rowPlaylistName = ""
 
     var body: some View {
         let item = player.queue[index]
@@ -2394,6 +2413,18 @@ private struct QueueRow: View {
                 Label(player.likedBvids.contains(item.bvid) ? "取消收藏" : "收藏",
                       systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
             }
+            // 加入歌单 (YTM's Save to playlist in the track menu): every
+            // local list toggles this row's membership; ✓ marks current ones.
+            Menu {
+                ForEach(player.playlists, id: \.name) { playlist in
+                    Button(player.isInPlaylist(playlist.name, bvid: item.bvid) ? "\(playlist.name) ✓" : playlist.name) {
+                        player.togglePlaylist(playlist.name, bvid: item.bvid)
+                    }
+                }
+                Button("新建歌单…") { isRowPlaylistPromptPresented = true }
+            } label: {
+                Label("加入歌单", systemImage: "music.note.list")
+            }
             Button {
                 Task { await player.cacheTrack(at: index) }
             } label: {
@@ -2412,6 +2443,16 @@ private struct QueueRow: View {
             } label: {
                 Label("移出队列", systemImage: "minus.circle")
             }
+        }
+        .alert("新建歌单", isPresented: $isRowPlaylistPromptPresented) {
+            TextField("歌单名称", text: $rowPlaylistName)
+            Button("创建") {
+                player.createPlaylist(named: rowPlaylistName.trimmingCharacters(in: .whitespaces), bvid: item.bvid)
+                rowPlaylistName = ""
+            }
+            Button("取消", role: .cancel) { rowPlaylistName = "" }
+        } message: {
+            Text("将该曲目加入新歌单")
         }
     }
 }
