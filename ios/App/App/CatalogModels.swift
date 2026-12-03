@@ -56,6 +56,45 @@ struct DemoTrack {
     )
 }
 
+/// Codable for queue persistence: every stored field round-trips, so a
+/// restored queue carries the full row (cover, cid, duration, tally) — the
+/// playback entry URLs refresh through the playurl resolver anyway.
+extension DemoTrack: Codable {
+    private enum Keys: String, CodingKey { case title, artist, album, artworkURL, audioURL, videoURL, lyrics, bilibiliURL, bvid, cid, duration, playCount }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        title = try c.decode(String.self, forKey: .title)
+        artist = try c.decode(String.self, forKey: .artist)
+        album = try c.decode(String.self, forKey: .album)
+        artworkURL = try c.decode(URL.self, forKey: .artworkURL)
+        audioURL = try c.decode(URL.self, forKey: .audioURL)
+        videoURL = try c.decode(URL.self, forKey: .videoURL)
+        lyrics = try c.decode([LyricLine].self, forKey: .lyrics)
+        bilibiliURL = try c.decode(URL.self, forKey: .bilibiliURL)
+        bvid = try c.decode(String.self, forKey: .bvid)
+        cid = try c.decode(UInt64.self, forKey: .cid)
+        duration = try c.decode(Double.self, forKey: .duration)
+        playCount = try c.decode(Int.self, forKey: .playCount)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(title, forKey: .title)
+        try c.encode(artist, forKey: .artist)
+        try c.encode(album, forKey: .album)
+        try c.encode(artworkURL, forKey: .artworkURL)
+        try c.encode(audioURL, forKey: .audioURL)
+        try c.encode(videoURL, forKey: .videoURL)
+        try c.encode(lyrics, forKey: .lyrics)
+        try c.encode(bilibiliURL, forKey: .bilibiliURL)
+        try c.encode(bvid, forKey: .bvid)
+        try c.encode(cid, forKey: .cid)
+        try c.encode(duration, forKey: .duration)
+        try c.encode(playCount, forKey: .playCount)
+    }
+}
+
 struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
 struct RemoteTrack: Decodable {
     private enum Keys: String, CodingKey { case title, artist, album, bilibili_url, bvid, cover_url, audio_url, video_url, lyrics_url, subtitle_url, lyrics_text, duration_seconds, cid, play_count }
@@ -329,6 +368,37 @@ enum LocalLyricScaleStore {
 
     static func save(_ scale: Double, defaults: UserDefaults = .standard) {
         defaults.set(scale, forKey: storageKey)
+    }
+}
+
+/// Persisted Up Next queue: the whole queue and the playing slot survive
+/// relaunches, so an offline start (catalog fetch fails) still opens with
+/// the previous session's queue instead of the lone sample. Online starts
+/// hand the queue to the catalog refresh, which stays authoritative.
+/// An unparsable snapshot reads as nil and the app falls back to its
+/// catalog-seeded state. Isolated-suite testable like the other stores.
+enum LocalQueueStore {
+    static let tracksKey = "local_queue_tracks"
+    static let indexKey = "local_queue_index"
+
+    static func queue(defaults: UserDefaults = .standard) -> [DemoTrack]? {
+        guard let data = defaults.data(forKey: tracksKey) else { return nil }
+        return try? JSONDecoder().decode([DemoTrack].self, from: data)
+    }
+
+    static func index(defaults: UserDefaults = .standard) -> Int? {
+        guard defaults.object(forKey: indexKey) != nil else { return nil }
+        return max(defaults.integer(forKey: indexKey), 0)
+    }
+
+    static func save(tracks: [DemoTrack], index: Int, defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(tracks) else { return }
+        defaults.set(data, forKey: tracksKey)
+        defaults.set(max(index, 0), forKey: indexKey)
+    }
+
+    static func saveIndex(_ index: Int, defaults: UserDefaults = .standard) {
+        defaults.set(max(index, 0), forKey: indexKey)
     }
 }
 

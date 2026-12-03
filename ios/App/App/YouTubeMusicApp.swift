@@ -61,8 +61,18 @@ final class MusicPlayerModel {
             videoPlayer.volume = volume
         }
     }
-    private(set) var queue: [DemoTrack] = []
-    private(set) var queueIndex = 0
+    private(set) var queue: [DemoTrack] = [] {
+        didSet {
+            // The Up Next queue persists on every mutation, so an offline
+            // relaunch reopens the last session's queue. The catalog refresh
+            // overwrites it on healthy online starts.
+            guard !queue.isEmpty else { return }
+            LocalQueueStore.save(tracks: queue, index: queueIndex)
+        }
+    }
+    private(set) var queueIndex = 0 {
+        didSet { LocalQueueStore.saveIndex(queueIndex) }
+    }
     /// Per-track play tally driving the UI. Seeded from the local UserDefaults
     /// counter, refreshed on every play, and filled in from the catalog's
     /// server-side play_count so a fresh device still shows history.
@@ -97,6 +107,14 @@ final class MusicPlayerModel {
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
         if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
         lyricScale = LocalLyricScaleStore.scale() ?? 1.0
+        // Session queue restore: an offline relaunch opens with the previous
+        // Up Next instead of the lone sample; a healthy catalog refresh
+        // replaces this queue moments later (it stays authoritative online).
+        if let restored = LocalQueueStore.queue(), !restored.isEmpty {
+            queue = restored
+            let savedIndex = LocalQueueStore.index() ?? 0
+            queueIndex = restored.indices.contains(savedIndex) ? savedIndex : 0
+        }
         refreshCacheStats()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {

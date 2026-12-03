@@ -29,6 +29,7 @@ struct CorePlaybackTests {
         playbackModeChecks()
         volumeChecks()
         lyricScaleChecks()
+        queueStoreChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -527,6 +528,37 @@ struct CorePlaybackTests {
         precondition(LocalLyricScaleStore.scale(defaults: defaults) == 1.5, "the step persists")
         defaults.set(1.7, forKey: LocalLyricScaleStore.storageKey)
         precondition(LocalLyricScaleStore.scale(defaults: defaults) == nil, "an off-grid entry reads as unstored")
+    }
+
+    /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot
+    /// round-trips with its rows intact (lyrics rebuild through the stored
+    /// timestamp spelling), the index clamps, and an unparsable snapshot
+    /// reads as nil so a corrupt save falls back to the catalog seed.
+    static func queueStoreChecks() {
+        let suite = "coretest.queue.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalQueueStore.queue(defaults: defaults) == nil, "no queue stored yet")
+        precondition(LocalQueueStore.index(defaults: defaults) == nil, "no index stored yet")
+
+        let track = DemoTrack.bilibiliSample
+        LocalQueueStore.save(tracks: [track, track], index: 5, defaults: defaults)
+        let restored = LocalQueueStore.queue(defaults: defaults) ?? []
+        precondition(restored.count == 2, "both rows survive the round trip")
+        precondition(restored[0].bvid == track.bvid && restored[0].cid == track.cid, "the row's identity survives")
+        precondition(restored[0].title == track.title && restored[0].artist == track.artist, "the row's text survives")
+        precondition(restored[0].lyrics.count == track.lyrics.count, "the lyrics survive")
+        precondition(restored[0].lyrics.map(\.seconds) == track.lyrics.map(\.seconds), "the lyric timeline survives")
+        precondition(restored[0].artworkURL == track.artworkURL, "the artwork survives")
+        precondition(LocalQueueStore.index(defaults: defaults) == 5, "the index persists")
+
+        defaults.set(-3, forKey: LocalQueueStore.indexKey)
+        precondition(LocalQueueStore.index(defaults: defaults) == 0, "a negative index clamps to zero")
+
+        defaults.set(Data("not json".utf8), forKey: LocalQueueStore.tracksKey)
+        precondition(LocalQueueStore.queue(defaults: defaults) == nil, "an unparsable snapshot reads as unstored")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

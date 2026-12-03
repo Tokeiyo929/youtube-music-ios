@@ -40,6 +40,26 @@ struct LyricLine: Identifiable {
     }
 }
 
+/// Codable for queue persistence: only the timestamp and text round-trip —
+/// decoding rebuilds each line through init(time:text:), so the derived
+/// seconds and the per-render UUID identity regenerate from the stored
+/// spelling instead of persisting them.
+extension LyricLine: Codable {
+    private enum Keys: String, CodingKey { case time, text }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        self.init(time: try container.decode(String.self, forKey: .time),
+                  text: try container.decode(String.self, forKey: .text))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        try container.encode(time, forKey: .time)
+        try container.encode(text, forKey: .text)
+    }
+}
+
 /// Lyrics font scale (three steps, like YouTube Music's larger-lyrics
 /// setting): the active line and the rest grow together from the view's
 /// base sizes. Pure helpers so the core test layer can pin the cycle and
