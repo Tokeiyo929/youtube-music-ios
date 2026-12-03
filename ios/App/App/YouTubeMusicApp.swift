@@ -88,7 +88,9 @@ final class MusicPlayerModel {
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
             player.publisher(for: \.timeControlStatus).sink { [weak self] status in
-                self?.note("\(label) ctl=\(Self.controlStatusName(status))")
+                guard let self else { return }
+                if self.activePlayer === player { self.isBuffering = status == .waitingToPlayAtSpecifiedRate }
+                self.note("\(label) ctl=\(Self.controlStatusName(status))")
             }.store(in: &watchers)
         }
         // The reliable end-of-track signal: payload duration and the real
@@ -606,6 +608,9 @@ final class MusicPlayerModel {
         let wasPlaying = isPlaying
         activePlayer.pause()
         mode = mode == .audio ? .video : .audio
+        // The status watcher only fires on change; the freshly active player
+        // may already sit in a buffering state, so recompute directly.
+        isBuffering = activePlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
         seek(progress)
         if wasPlaying { activePlayer.play(); applyPlaybackRate() }
         updateNowPlaying()
@@ -652,6 +657,12 @@ final class MusicPlayerModel {
     /// The user's remembered tier (YouTube Music remembers your quality);
     /// nil means no preference and keeps the progressive-first default.
     private(set) var preferredVideoQuality: Int?
+
+    /// Buffering state of the active player: the play button shows a
+    /// spinner while AVPlayer waits on the CDN (waitingToPlayAtSpecifiedRate),
+    /// so a stalled stream never reads as a frozen app. Sourced from the
+    /// same timeControlStatus watcher that feeds the diagnostics.
+    private(set) var isBuffering = false
 
     /// Retry chip action: re-resolve streams for the current track. The
     /// playurl gate 403s signed URLs intermittently, so one tap usually
@@ -1347,13 +1358,22 @@ struct MusicHomeView: View {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                 controlButton("backward.fill", label: "上一首") { Task { await player.skipBackward() } }
                 Button { player.togglePlayback() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(PlayerStyle.background)
-                        .frame(width: 56, height: 56)
-                        .background(.white, in: Circle())
+                    ZStack {
+                        // Buffering spinner replaces the glyph while AVPlayer
+                        // waits on the CDN, Apple-Music style.
+                        if player.isBuffering {
+                            ProgressView()
+                                .tint(PlayerStyle.background)
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundStyle(PlayerStyle.background)
+                        }
+                    }
+                    .frame(width: 56, height: 56)
+                    .background(.white, in: Circle())
                 }
-                .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+                .accessibilityLabel(player.isBuffering ? "缓冲中" : (player.isPlaying ? "暂停" : "播放"))
                 controlButton("forward.fill", label: "下一首") { Task { await player.skipForward() } }
                 controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放", active: player.repeatMode != .off) { player.cycleRepeatMode() }
             }
