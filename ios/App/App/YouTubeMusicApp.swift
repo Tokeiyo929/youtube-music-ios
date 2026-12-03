@@ -3076,6 +3076,11 @@ private struct QueueRow: View {
     // one.
     @State private var isRowPlaylistPromptPresented = false
     @State private var rowPlaylistName = ""
+    // The track menu's navigation (YTM's 查看艺人/查看专辑): the sheets
+    // present from the row itself, so every host (queue, library,
+    // playlist, artist and album pages) gets the entries for free.
+    @State private var isRowArtistPresented = false
+    @State private var isRowAlbumPresented = false
 
     var body: some View {
         let item = player.queue[index]
@@ -3139,6 +3144,21 @@ private struct QueueRow: View {
             } label: {
                 Label("加入歌单", systemImage: "music.note.list")
             }
+            // 查看艺人/查看专辑 (YTM's track menu navigation): the row's
+            // own metadata opens the matching page. An empty album name
+            // (some catalog rows carry none) hides the entry.
+            Button {
+                isRowArtistPresented = true
+            } label: {
+                Label("查看艺人", systemImage: "music.person")
+            }
+            if !item.album.isEmpty {
+                Button {
+                    isRowAlbumPresented = true
+                } label: {
+                    Label("查看专辑", systemImage: "music.note.list")
+                }
+            }
             Button {
                 Task { await player.cacheTrack(at: index) }
             } label: {
@@ -3167,6 +3187,12 @@ private struct QueueRow: View {
             Button("取消", role: .cancel) { rowPlaylistName = "" }
         } message: {
             Text("将该曲目加入新歌单")
+        }
+        .sheet(isPresented: $isRowArtistPresented) {
+            ArtistDetailView(name: item.artist)
+        }
+        .sheet(isPresented: $isRowAlbumPresented) {
+            AlbumDetailView(name: item.album)
         }
     }
 }
