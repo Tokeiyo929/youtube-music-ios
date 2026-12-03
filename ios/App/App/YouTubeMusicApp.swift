@@ -2368,6 +2368,18 @@ private struct CacheView: View {
     var body: some View {
         NavigationStack {
             List {
+                // Total usage (YTM's downloads page totals): count and byte
+                // sum over the same grouped rows.
+                if !summaries.isEmpty {
+                    HStack {
+                        Text("共 \(summaries.count) 首")
+                        Spacer()
+                        Text(StreamCache.formattedSize(summaries.map(\.bytes).reduce(0, +)))
+                            .font(.footnote.monospacedDigit())
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(PlayerStyle.muted)
+                }
                 if summaries.isEmpty {
                     Label("还没有缓存", systemImage: "arrow.down.circle")
                         .foregroundStyle(PlayerStyle.muted)
