@@ -1594,6 +1594,21 @@ struct QueueView: View {
                 .padding(.horizontal, PlayerStyle.sidePadding)
                 .padding(.top, 8)
                 List {
+                    // Empty states: a search with no hits, or a queue drained
+                    // to nothing, would otherwise render a blank sheet.
+                    if !query.isEmpty, visibleIndices.isEmpty {
+                        Label("无匹配曲目", systemImage: "magnifyingglass")
+                            .foregroundStyle(PlayerStyle.muted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 24)
+                            .listRowBackground(Color.clear)
+                    } else if query.isEmpty, player.queue.isEmpty {
+                        Label("队列为空", systemImage: "music.note.list")
+                            .foregroundStyle(PlayerStyle.muted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 24)
+                            .listRowBackground(Color.clear)
+                    }
                     // onMove lives on ForEach (DynamicViewContent), not on
                     // List — chaining it on the List shorthand was a compile
                     // error that cascaded into the modifiers below (run
