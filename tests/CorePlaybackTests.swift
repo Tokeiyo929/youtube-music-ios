@@ -13,6 +13,7 @@ struct CorePlaybackTests {
         queueReorderChecks()
         sleepTimerChecks()
         playNextChecks()
+        streamCacheChecks()
         catalogDecodeChecks()
         queueSearchChecks()
         localPlayCounterChecks()
@@ -183,6 +184,27 @@ struct CorePlaybackTests {
         // Invalid input is inert.
         precondition(PlaybackState.playedNext(count: 5, playing: 9, target: 1) == nil)
         precondition(PlaybackState.playedNext(count: 1, playing: 0, target: 0) == nil, "a one-track queue has nothing to move")
+    }
+
+    /// Stream cache eviction (StreamCache.evictionPlan): oldest files go
+    /// first until the directory fits the cap, a fitting directory loses
+    /// nothing, and one oversize file is dropped whole.
+    static func streamCacheChecks() {
+        func entry(_ name: String, _ size: Int, _ minutesAgo: Int) -> StreamCache.Entry {
+            StreamCache.Entry(name: name, size: size, modified: Date(timeIntervalSinceNow: Double(-minutesAgo * 60)))
+        }
+        let files = [entry("new.mp3", 40, 1), entry("mid.mp3", 40, 10), entry("old.mp3", 40, 60)]
+        precondition(StreamCache.evictionPlan(files, capBytes: 120) == [], "a fitting directory loses nothing")
+        precondition(StreamCache.evictionPlan(files, capBytes: 100) == ["old.mp3"], "the oldest file goes first")
+        precondition(StreamCache.evictionPlan(files, capBytes: 50) == ["old.mp3", "mid.mp3"], "eviction continues until it fits")
+        let oversize = [entry("huge.mp3", 300, 5), entry("small.mp3", 10, 1)]
+        precondition(StreamCache.evictionPlan(oversize, capBytes: 100) == ["huge.mp3"], "one oversize file is dropped whole")
+        precondition(StreamCache.evictionPlan([], capBytes: 0) == [], "an empty directory never evicts")
+        precondition(StreamCache.evictionPlan(files, capBytes: -1) == [], "a negative cap is inert")
+        let a = StreamCache.fileURL(for: "BV1d6Et6WE8E", cid: 42, kind: "audio")
+        let b = StreamCache.fileURL(for: "BV1d6Et6WE8E", cid: 43, kind: "audio")
+        precondition(a != b, "distinct cids map to distinct files")
+        precondition(a.lastPathComponent == "BV1d6Et6WE8E-42.audio", "the file name carries bvid, cid and kind")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

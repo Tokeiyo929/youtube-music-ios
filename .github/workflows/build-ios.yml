@@ -13,7 +13,7 @@ jobs:
       - name: Core playback self test
         run: |
           mkdir -p build
-          swiftc -DDEBUG tests/CorePlaybackTests.swift ios/App/App/PlaybackState.swift ios/App/App/BilibiliStream.swift ios/App/App/StreamProxy.swift ios/App/App/Lyrics.swift ios/App/App/CatalogModels.swift -o build/core-playback-tests
+          swiftc -DDEBUG tests/CorePlaybackTests.swift ios/App/App/PlaybackState.swift ios/App/App/BilibiliStream.swift ios/App/App/StreamProxy.swift ios/App/App/Lyrics.swift ios/App/App/CatalogModels.swift ios/App/App/StreamCache.swift -o build/core-playback-tests
           ./build/core-playback-tests
       - name: Probe catalog endpoint
         run: |

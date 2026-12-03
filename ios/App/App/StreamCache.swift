@@ -1,0 +1,86 @@
+import Foundation
+
+/// Offline audio cache (YouTube Music's Smart Downloads spirit): the first
+/// play streams through the loopback proxy and warms a disk copy in
+/// Caches/streams; later plays of the same track serve the local file
+/// directly. Audio only — video stays streamed, its files are an order of
+/// magnitude larger. Foundation-only so the core test layer can compile and
+/// exercise the eviction policy.
+enum StreamCache {
+    struct Entry {
+        let name: String
+        let size: Int
+        let modified: Date
+    }
+
+    /// Total bytes the cache may hold before oldest-first eviction; the OS
+    /// can purge Caches anyway, this just keeps one library from squatting.
+    static let capacityBytes = 200 * 1024 * 1024
+
+    static var directory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("streams", isDirectory: true)
+    }
+
+    /// One file per (track, stream kind): the CDN URL is signed and rotates,
+    /// so the identity has to come from the catalog row, not the remote path.
+    static func fileURL(for bvid: String, cid: UInt64, kind: String) -> URL {
+        directory.appendingPathComponent("\(bvid)-\(cid).\(kind)", isDirectory: false)
+    }
+
+    static func has(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path)
+    }
+
+    static func store(_ data: Data, to destination: URL) {
+        try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: destination, options: .atomic)
+        evict()
+    }
+
+    /// Warms the cache from a freshly resolved CDN URL. The URL is signed
+    /// and short-lived, so callers start this the moment resolve returns;
+    /// a failed or partial download just leaves no file and the next play
+    /// streams as before. Only a complete 200 response is stored.
+    @discardableResult
+    static func download(from remote: URL, headers: [String: String], to destination: URL) async -> Bool {
+        var request = URLRequest(url: remote)
+        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty
+        else { return false }
+        store(data, to: destination)
+        return true
+    }
+
+    /// Oldest-first eviction until the directory fits the cap. Returns the
+    /// file names to delete, in deletion order. Pure so the core test layer
+    /// can pin the ordering and the fits-already and single-oversize cases.
+    static func evictionPlan(_ entries: [Entry], capBytes: Int) -> [String] {
+        guard capBytes >= 0 else { return [] }
+        var total = entries.reduce(0) { $0 + $1.size }
+        guard total > capBytes else { return [] }
+        let sorted = entries.sorted { $0.modified < $1.modified }
+        var doomed: [String] = []
+        for entry in sorted {
+            if total <= capBytes { break }
+            doomed.append(entry.name)
+            total -= entry.size
+        }
+        return doomed
+    }
+
+    private static func evict() {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
+        )) ?? []
+        let entries: [Entry] = files.compactMap { url in
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            guard let size = values?.fileSize, size > 0 else { return nil }
+            return Entry(name: url.lastPathComponent, size: size, modified: values?.contentModificationDate ?? .distantPast)
+        }
+        for name in evictionPlan(entries, capBytes: capacityBytes) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+}

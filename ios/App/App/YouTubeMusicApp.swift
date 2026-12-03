@@ -260,7 +260,22 @@ final class MusicPlayerModel {
             "audio": [stream.audioURL].compactMap { $0 } + stream.audioBackups,
             "video": [stream.videoURL].compactMap { $0 } + stream.videoBackups,
         ]
-        if let audio = stream.audioURL { audioPlayer.replaceCurrentItem(with: watchedItem(for: audio, label: "audio")) }
+        if let audio = stream.audioURL {
+            let cached = StreamCache.fileURL(for: track.bvid, cid: track.cid, kind: "audio")
+            if StreamCache.has(cached) {
+                // Local file needs no proxy and no CDN headers.
+                audioPlayer.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: cached)))
+                note("audio from cache")
+            } else {
+                audioPlayer.replaceCurrentItem(with: watchedItem(for: audio, label: "audio"))
+                // The CDN URL is signed and short-lived: warm the disk copy
+                // now with the same headers the proxy injects. A failed warm
+                // leaves no file and the next play streams as before.
+                let headers = StreamProxyServer.injectedHeaders
+                Task.detached { await StreamCache.download(from: audio, headers: headers, to: cached) }
+                note("audio streamed, warming cache")
+            }
+        }
         if let video = stream.videoURL { videoPlayer.replaceCurrentItem(with: watchedItem(for: video, label: "video")) }
         note("items replaced")
     }
