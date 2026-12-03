@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -14,7 +14,7 @@ enum TestHarness {
             // then captures the home screen instead of the app (the runner's
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
-            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue) }
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, presentFullscreen: presentFullscreen) }
         }
         #endif
     }
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, presentFullscreen: @escaping () -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -70,9 +70,22 @@ enum TestHarness {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                                 logPresentation(stage: "04-capture")
                                 writeMarker(mode: "smoke", name: "04-queue")
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
-                                    writeResult(mode: "smoke")
-                                    finish()
+                                // Fifth capture: the fullscreen cover, the
+                                // only surface the danmaku overlay renders
+                                // on. The queue dismissal and cover settle
+                                // inside the closure, so 05 captures
+                                // immediately at the marker with no
+                                // re-activation — the same contract as 03/04.
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                    presentFullscreen()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                                        logPresentation(stage: "05-capture")
+                                        writeMarker(mode: "smoke", name: "05-fullscreen")
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+                                            writeResult(mode: "smoke")
+                                            finish()
+                                        }
+                                    }
                                 }
                             }
                         }

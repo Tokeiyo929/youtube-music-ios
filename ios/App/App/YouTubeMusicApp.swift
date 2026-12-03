@@ -2021,6 +2021,9 @@ struct MusicHomeView: View {
             }, openQueue: {
                 print("HARNESS openQueue fired"); fflush(stdout)
                 model.harnessOpenQueue()
+            }, presentFullscreen: {
+                print("HARNESS presentFullscreen fired"); fflush(stdout)
+                isVideoFullscreen = true
             })
         }
     }
