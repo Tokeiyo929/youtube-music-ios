@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -14,7 +14,7 @@ enum TestHarness {
             // then captures the home screen instead of the app (the runner's
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
-            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, presentFullscreen: presentFullscreen) }
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen) }
         }
         #endif
     }
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, presentFullscreen: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -68,8 +68,17 @@ enum TestHarness {
                             // re-activation, same contract as 03.
                             openQueue()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                                logPresentation(stage: "04-capture")
-                                writeMarker(mode: "smoke", name: "04-queue")
+                                // Scroll the sheet to the 最近播放 history
+                                // block before the capture: the grouping
+                                // (今天/昨天/本周/更早) sits below the whole
+                                // queue, which no earlier shot reached.
+                                // ~1.2s covers the scroll animation, and the
+                                // marker still fires with no re-activation —
+                                // the same contract as 03.
+                                scrollHistory()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                    logPresentation(stage: "04-capture")
+                                    writeMarker(mode: "smoke", name: "04-queue")
                                 // Fifth capture: the fullscreen cover, the
                                 // only surface the danmaku overlay renders
                                 // on. The queue dismissal and cover settle
@@ -92,6 +101,7 @@ enum TestHarness {
                     }
                 }
             }
+        }
         }
     }
 

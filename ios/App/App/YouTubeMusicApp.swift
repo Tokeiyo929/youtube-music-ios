@@ -230,6 +230,18 @@ final class MusicPlayerModel {
         }
     }
 
+    /// Test-only: asks the queue sheet to scroll to the 最近播放 history
+    /// block before the 04 marker, so the smoke capture shows the
+    /// 今天/昨天/本周/更早 grouping instead of the queue top. The QueueView
+    /// observes this flag and scrolls through its own proxy.
+    var harnessScrollHistory = false
+
+    /// Test-only entry driving the flag above from the smoke chain.
+    func harnessScrollToHistory() {
+        note("history scroll requested")
+        harnessScrollHistory = true
+    }
+
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
@@ -2066,6 +2078,9 @@ struct MusicHomeView: View {
             }, openQueue: {
                 print("HARNESS openQueue fired"); fflush(stdout)
                 model.harnessOpenQueue()
+            }, scrollHistory: {
+                print("HARNESS scrollHistory fired"); fflush(stdout)
+                model.harnessScrollToHistory()
             }, presentFullscreen: {
                 print("HARNESS presentFullscreen fired"); fflush(stdout)
                 // The real archive finished loading long ago, so the seed
@@ -2547,6 +2562,19 @@ private struct HistorySection: Identifiable {
     let label: String
     let indices: [Int]
     var id: String { label }
+    /// Group-qualified row identity: a bare enumerated offset would collide
+    /// across the sibling sections sharing this List's identity space (the
+    /// queue rows above key on the Int queue index, liked and chart rows on
+    /// their own offsets).
+    var identifiableIndices: [(id: String, index: Int)] {
+        indices.enumerated().map { ("\(id)#\($0.offset)", $0.element) }
+    }
+}
+
+/// Stable scroll anchor at the top of the 最近播放 block, for the smoke
+/// tour's history capture. Kept off the row identity space above.
+private enum HistoryScrollAnchor {
+    static let id = "history-block-top"
 }
 
 struct QueueView: View {
@@ -2636,12 +2664,24 @@ struct QueueView: View {
         player.queue.indices.filter { player.likedBvids.contains(player.queue[$0].bvid) }
     }
 
+    /// Liked rows carrying list-qualified identity, same reasoning as the
+    /// history rows' identifiableIndices.
+    private var likedIdentifiable: [(id: String, index: Int)] {
+        likedIndices.enumerated().map { ("liked#\($0.offset)", $0.element) }
+    }
+
     /// Queue indices of the 热门 50 chart, in ranked order (first place
     /// first). Kept off the List body — that closure already sits near the
     /// type-check cliff, and a playlistOrder call inline pushed a previous
     /// section over it.
     private var chartIndices: [Int] {
         PlaybackState.playlistOrder(catalogBvids: player.queue.map(\.bvid), wanted: player.hotChartBvids)
+    }
+
+    /// Chart rows with their rank, carrying list-qualified identity like
+    /// the history and liked rows.
+    private var chartIdentifiable: [(id: String, rank: Int, index: Int)] {
+        chartIndices.enumerated().map { ("chart#\($0.offset)", $0.offset, $0.element) }
     }
 
     /// The 艺人 section's rows (YTM's library artists): distinct artists
@@ -2766,14 +2806,15 @@ struct QueueView: View {
                     // 最近播放 (YouTube Music History): the tracks this
                     // queue served, bucketed 今天/昨天/本周/更早 like the
                     // site's History page, each bucket most recent first.
-                    // Row ids use a group-qualified enumerated offset —
-                    // reusing the Int queue indices here would collide with
-                    // the queue rows' identity above.
+                    // Row ids are group-qualified (see HistorySection) so
+                    // sibling buckets never share identity in this List.
                     if query.isEmpty, !historyIndices.isEmpty {
+                        Color.clear.frame(height: 1).opacity(0)
+                            .id(HistoryScrollAnchor.id)
                         ForEach(historySections) { group in
                             Section("最近播放 · \(group.label)") {
-                                ForEach(Array(group.indices.enumerated()), id: \.offset) { _, index in
-                                    QueueRow(index: index, icon: "clock.arrow.circlepath", highlightsPlaying: false)
+                                ForEach(group.identifiableIndices, id: \.id) { row in
+                                    QueueRow(index: row.index, icon: "clock.arrow.circlepath", highlightsPlaying: false)
                                 }
                             }
                         }
@@ -2783,8 +2824,8 @@ struct QueueView: View {
                     // component, so the menu and swipe apply here too.
                     if query.isEmpty, !likedIndices.isEmpty {
                         Section("我喜欢的音乐") {
-                            ForEach(Array(likedIndices.enumerated()), id: \.offset) { _, index in
-                                QueueRow(index: index, icon: "hand.thumbsup.fill", highlightsPlaying: false)
+                            ForEach(likedIdentifiable, id: \.id) { row in
+                                QueueRow(index: row.index, icon: "hand.thumbsup.fill", highlightsPlaying: false)
                             }
                         }
                     }
@@ -2802,8 +2843,8 @@ struct QueueView: View {
                     if query.isEmpty, !chartIndices.isEmpty {
                         Section("热门 50") {
                             HotChartHeader()
-                            ForEach(Array(chartIndices.enumerated()), id: \.offset) { rank, index in
-                                HotChartRow(rank: rank + 1, index: index)
+                            ForEach(chartIdentifiable, id: \.id) { row in
+                                HotChartRow(rank: row.rank + 1, index: row.index)
                             }
                         }
                     }
@@ -2883,6 +2924,14 @@ struct QueueView: View {
                 guard jumpToken > 0, player.queue.indices.contains(player.queueIndex) else { return }
                 withAnimation { proxy.scrollTo(player.queueIndex, anchor: .top) }
                 player.note("queue jumped to playing")
+            }
+            // Smoke tour only: jump to the 最近播放 block so the 04 capture
+            // shows the history grouping. Guarded on the flag so normal use
+            // never scrolls.
+            .onChange(of: player.harnessScrollHistory) { _, requested in
+                guard requested else { return }
+                withAnimation { proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top) }
+                player.note("history scrolled for capture")
             }
             }
             .navigationTitle("播放队列")
