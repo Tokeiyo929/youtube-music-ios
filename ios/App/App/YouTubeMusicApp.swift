@@ -1965,6 +1965,15 @@ struct QueueView: View {
             }
             .navigationTitle("播放队列")
             .toolbar {
+                // Keyboard bar: the search field needs an escape hatch, and
+                // committing on the way out keeps the history honest.
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        if !query.isEmpty { recordSearch() }
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                }
                 // Sorting stays a deliberate mode (like YTM's Up Next edit):
                 // handles appear, tap-to-play yields. Searching drops the
                 // handles — filtered offsets are not queue offsets.
