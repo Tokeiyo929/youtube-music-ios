@@ -822,7 +822,8 @@ struct CorePlaybackTests {
     /// Local playlist storage (LocalPlaylistStore): the CRUD round-trips
     /// through an isolated defaults suite — blank and duplicate creates are
     /// inert, toggle flips membership, reorder permutes the stored order,
-    /// reorder of an unknown list is inert, and delete removes the list.
+    /// reorder of an unknown list is inert, rename carries the tracks with
+    /// taken/blank/unknown/self targets inert, and delete removes the list.
     static func localPlaylistStoreChecks() {
         let suite = "coretest.playlist.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
@@ -859,8 +860,25 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistStore.append(bvids: ["G"], name: "不存在", defaults: defaults) == 0, "bulk append into an unknown list is inert")
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B", "D", "E", "F"], "the list holds every joined track exactly once")
 
-        LocalPlaylistStore.delete("夜跑", defaults: defaults)
-        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "delete removes the list")
+        // Renames (YTM's playlist edit): the tracks ride along; taken,
+        // blank, unknown and same-name targets stay inert.
+        LocalPlaylistStore.create("晨骑", defaults: defaults)
+        LocalPlaylistStore.rename(from: "不存在", to: "改名", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 2, "renaming an unknown list is inert")
+        LocalPlaylistStore.rename(from: "夜跑", to: "晨骑", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.name == "晨骑" && LocalPlaylistStore.playlists(defaults: defaults).first?.bvids.isEmpty == true, "a rename onto a taken target is inert")
+        LocalPlaylistStore.rename(from: "夜跑", to: "  ", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 2, "a blank target is inert")
+        LocalPlaylistStore.rename(from: "夜跑", to: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).last?.bvids == ["C", "A", "B", "D", "E", "F"], "renaming onto itself leaves the list untouched")
+        LocalPlaylistStore.rename(from: "夜跑", to: "通勤", defaults: defaults)
+        let renamed = LocalPlaylistStore.playlists(defaults: defaults)
+        precondition(renamed.map { $0.name } == ["晨骑", "通勤"], "the rename lands under the new name")
+        precondition(renamed[1].bvids == ["C", "A", "B", "D", "E", "F"], "the renamed list keeps every track")
+
+        LocalPlaylistStore.delete("通勤", defaults: defaults)
+        LocalPlaylistStore.delete("晨骑", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "delete removes the lists")
     }
 
     /// Search filter chips (PlaybackState.searchPasses + labels): a blank

@@ -655,6 +655,15 @@ final class MusicPlayerModel {
         note("playlist \(name) deleted")
     }
 
+    /// Playlist edit's 重命名: the store guards duplicates/blanks; here we
+    /// just trim the draft like every other naming prompt does.
+    func renamePlaylist(_ name: String, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        LocalPlaylistStore.rename(from: name, to: trimmed)
+        refreshPlaylists()
+        note("playlist \(name) renamed to \(trimmed)")
+    }
+
     /// Playlist detail drag-to-reorder: the detail page shows the catalog
     /// mapping in playlist order, so its row offsets map onto the stored
     /// bvid slots through playlistIndices. Rows the catalog dropped stay in
@@ -2193,6 +2202,11 @@ struct MusicHomeView: View {
 
     @State private var isPlaylistPromptPresented = false
     @State private var newPlaylistName = ""
+    // Rename prompt (playlist long-press): plain Bool + plain strings, the
+    // same shape as the create alert, to spare the List's type checker.
+    @State private var isRenamingPlaylist = false
+    @State private var renameTarget = ""
+    @State private var renameDraft = ""
     /// The artist page (YTM's artist page), opened from the title block.
     @State private var isArtistPresented = false
     @State private var artistDetailName = ""
@@ -2285,6 +2299,15 @@ struct MusicHomeView: View {
             Button("取消", role: .cancel) { newPlaylistName = "" }
         } message: {
             Text("将当前曲目加入新歌单")
+        }
+        .alert("重命名歌单", isPresented: $isRenamingPlaylist) {
+            TextField("歌单名称", text: $renameDraft)
+            Button("保存") {
+                player.renamePlaylist(renameTarget, to: renameDraft)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("重命名不改歌单里的曲目")
         }
     }
 
@@ -2673,7 +2696,11 @@ struct QueueView: View {
                     if query.isEmpty, !player.playlists.isEmpty {
                         Section("歌单") {
                             ForEach(player.playlists, id: \.name) { playlist in
-                                PlaylistRow(name: playlist.name) {
+                                PlaylistRow(name: playlist.name, onRename: {
+                                    renameTarget = playlist.name
+                                    renameDraft = playlist.name
+                                    isRenamingPlaylist = true
+                                }) {
                                     detailPlaylistName = playlist.name
                                     isPlaylistDetailPresented = true
                                 }
@@ -2889,12 +2916,13 @@ private struct RoutePicker: UIViewRepresentable {
 }
 
 /// One playlist row in the queue sheet's 歌单 section: tap opens the list's
-/// detail page, long-press deletes it. A standalone view keeps the
-/// method-call interpolation out of the queue List's type-check load.
+/// detail page, long-press renames or deletes it. A standalone view keeps
+/// the method-call interpolation out of the queue List's type-check load.
 private struct PlaylistRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
     let onOpen: () -> Void
+    var onRename: (() -> Void)? = nil
 
     var body: some View {
         let count = player.playlistIndices(name: name).count
@@ -2918,6 +2946,9 @@ private struct PlaylistRow: View {
             .padding(.vertical, 4)
         }
         .contextMenu {
+            if let onRename {
+                Button("重命名歌单") { onRename() }
+            }
             Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
         }
     }
