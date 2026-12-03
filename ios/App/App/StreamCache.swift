@@ -32,6 +32,35 @@ enum StreamCache {
         FileManager.default.fileExists(atPath: url.path)
     }
 
+    /// Snapshots the cache directory for stats displays; modified dates are
+    /// not needed here and stale ones keep the compactMap cheap.
+    static func directoryEntries() -> [Entry] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.fileSizeKey]
+        )) ?? []
+        return files.compactMap { url in
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+            guard let size = values?.fileSize, size > 0 else { return nil }
+            return Entry(name: url.lastPathComponent, size: size, modified: .distantPast)
+        }
+    }
+
+    static func totalBytes(_ entries: [Entry]) -> Int {
+        entries.reduce(0) { $0 + $1.size }
+    }
+
+    /// "12.3 MB" style; deterministic so the core test layer pins it.
+    static func formattedSize(_ bytes: Int) -> String {
+        String(format: "%.1f MB", Double(bytes) / 1_048_576)
+    }
+
+    static func clearAll() {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil
+        )) ?? []
+        for url in files { try? FileManager.default.removeItem(at: url) }
+    }
+
     static func store(_ data: Data, to destination: URL) {
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: destination, options: .atomic)

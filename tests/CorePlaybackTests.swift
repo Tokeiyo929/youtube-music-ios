@@ -205,6 +205,11 @@ struct CorePlaybackTests {
         let b = StreamCache.fileURL(for: "BV1d6Et6WE8E", cid: 43, kind: "audio")
         precondition(a != b, "distinct cids map to distinct files")
         precondition(a.lastPathComponent == "BV1d6Et6WE8E-42.audio", "the file name carries bvid, cid and kind")
+        precondition(StreamCache.totalBytes(files) == 120, "totalBytes sums every entry")
+        precondition(StreamCache.totalBytes([]) == 0, "an empty directory sums to zero")
+        precondition(StreamCache.formattedSize(0) == "0.0 MB", "an empty cache formats as 0.0 MB")
+        precondition(StreamCache.formattedSize(1_048_576) == "1.0 MB", "a mebibyte formats as 1.0 MB")
+        precondition(StreamCache.formattedSize(2_621_440) == "2.5 MB", "fractions keep one decimal")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

@@ -81,6 +81,7 @@ final class MusicPlayerModel {
         observeAudioSessionInterruptions()
         playCounts = LocalPlayCounter.counts()
         likedBvids = LocalLikeStore.liked()
+        refreshCacheStats()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
             player.publisher(for: \.timeControlStatus).sink { [weak self] status in
@@ -272,7 +273,11 @@ final class MusicPlayerModel {
                 // now with the same headers the proxy injects. A failed warm
                 // leaves no file and the next play streams as before.
                 let headers = StreamProxyServer.injectedHeaders
-                Task.detached { await StreamCache.download(from: audio, headers: headers, to: cached) }
+                Task.detached { [weak self] in
+                    if await StreamCache.download(from: audio, headers: headers, to: cached) {
+                        await MainActor.run { self?.refreshCacheStats() }
+                    }
+                }
                 note("audio streamed, warming cache")
             }
         }
@@ -512,6 +517,24 @@ final class MusicPlayerModel {
     }
 
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
+
+    // MARK: Offline cache stats (Smart Downloads management)
+
+    /// Bytes on disk in Caches/streams; the overflow menu displays it and
+    /// refreshed stats lag one play — the warm finishes asynchronously.
+    private(set) var cacheBytesUsed = 0
+
+    func refreshCacheStats() {
+        cacheBytesUsed = StreamCache.totalBytes(StreamCache.directoryEntries())
+    }
+
+    /// Wipes every cached stream, matching the clear button in YouTube
+    /// Music's downloads management.
+    func clearStreamCache() {
+        StreamCache.clearAll()
+        refreshCacheStats()
+        note("cache cleared")
+    }
 
     // MARK: Sleep timer (YouTube Music's overflow menu)
 
@@ -831,6 +854,10 @@ struct MusicHomeView: View {
             Button { player.isQueuePresented = true } label: { Image(systemName: "music.note.list").font(.body) }
                 .accessibilityLabel("播放队列")
             Menu {
+                Section("离线缓存") {
+                    Text("已缓存 \(StreamCache.formattedSize(player.cacheBytesUsed))")
+                    Button("清除缓存", role: .destructive) { player.clearStreamCache() }
+                }
                 Section("睡眠定时器") {
                     ForEach(SleepTimer.choices, id: \.self) { minutes in
                         Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }
