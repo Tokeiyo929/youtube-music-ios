@@ -31,6 +31,7 @@ struct CorePlaybackTests {
         volumeChecks()
         lyricScaleChecks()
         bilibiliLinkChecks()
+        listenStatsChecks()
         queueStoreChecks()
         print("CORE PLAYBACK PASS")
     }
@@ -660,6 +661,33 @@ struct CorePlaybackTests {
         let readback = URLComponents(url: stamped, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "t" })?.value
         precondition(readback == "204", "the stamp parses back as plain seconds")
+    }
+
+    /// Listening stats (ListenStats): top tracks rank heaviest first with
+    /// bvid-ascending ties and honor the cap, totals sum the tally, and the
+    /// activity window counts distinct calendar days inside the trailing
+    /// window on an injectable UTC calendar.
+    static func listenStatsChecks() {
+        let tally = ["a": 1, "b": 3, "c": 3, "d": 1]
+        precondition(ListenStats.topTracks(tally, limit: 3).map(\.bvid) == ["b", "c", "a"], "the cap keeps the heaviest with deterministic ties")
+        precondition(ListenStats.topTracks(tally, limit: 10).count == 4, "an oversized cap returns every track")
+        precondition(ListenStats.topTracks(tally, limit: 0).isEmpty, "a zero cap lists nothing")
+        precondition(ListenStats.topTracks([:], limit: 5).isEmpty, "an empty tally lists nothing")
+        precondition(ListenStats.totalPlays(tally) == 8, "the total sums every tally entry")
+        precondition(ListenStats.totalPlays([:]) == 0, "an empty tally totals zero")
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 12))!
+        let history = [
+            "a": calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 9))!.timeIntervalSince1970,
+            "b": calendar.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 23))!.timeIntervalSince1970,
+            "c": calendar.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 8))!.timeIntervalSince1970
+        ]
+        precondition(ListenStats.activeDays(history: history, now: now, window: 7, calendar: calendar) == 2, "only days inside the window count, once each")
+        precondition(ListenStats.activeDays(history: history, now: now, window: 365, calendar: calendar) == 3, "a wide window counts every day")
+        precondition(ListenStats.activeDays(history: [:], now: now, window: 7, calendar: calendar) == 0, "no history means no active days")
+        precondition(ListenStats.activeDays(history: history, now: now, window: 0, calendar: calendar) == 0, "a zero window lists nothing")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

@@ -177,6 +177,39 @@ enum LocalPlayCounter {
     }
 }
 
+/// Listening stats (YouTube Music Recap spirit): pure aggregations over the
+/// local play tally and history so the settings sheet can surface numbers,
+/// and the core test layer can pin the ranking, the cap and the
+/// activity-window count.
+enum ListenStats {
+    /// Most-played tracks, heaviest first; ties break by bvid so the order
+    /// is deterministic; capped at `limit`.
+    static func topTracks(_ tally: [String: Int], limit: Int) -> [(bvid: String, count: Int)] {
+        guard limit > 0 else { return [] }
+        return tally.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .prefix(limit)
+            .map { (bvid: $0.key, count: $0.value) }
+    }
+
+    /// Whole-library plays.
+    static func totalPlays(_ tally: [String: Int]) -> Int {
+        tally.values.reduce(0, +)
+    }
+
+    /// Distinct local calendar days with at least one play inside the
+    /// trailing `window` days ending at `now`. History timestamps are
+    /// epoch seconds; the calendar is injectable so tests pin exact days.
+    static func activeDays(history: [String: Double], now: Date, window: Int, calendar: Calendar = .current) -> Int {
+        guard window > 0 else { return 0 }
+        let cutoff = now.addingTimeInterval(-Double(window) * 86400).timeIntervalSince1970
+        var seen = Set<DateComponents>()
+        for stamp in history.values where stamp >= cutoff {
+            seen.insert(calendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: stamp)))
+        }
+        return seen.count
+    }
+}
+
 /// Local like set: YouTube Music's thumb toggles on and stays liked across
 /// launches, stored as a bvid array in UserDefaults — the device-side mirror
 /// of a playlist/likes service this client doesn't have yet. Kept here so

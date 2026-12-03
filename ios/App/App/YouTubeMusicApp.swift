@@ -522,6 +522,17 @@ final class MusicPlayerModel {
         note("history cleared")
     }
 
+    /// Listening-stats readouts (YouTube Music Recap spirit) for the
+    /// overflow menu. playCounts already merges the remote catalog baseline
+    /// with the local tally, so the numbers stay meaningful on a fresh
+    /// install; the activity window reads the history store at call time so
+    /// the menu reflects the latest plays without another observed field.
+    var listenStatsTotal: Int { ListenStats.totalPlays(playCounts) }
+    var listenStatsTop: [(bvid: String, count: Int)] { ListenStats.topTracks(playCounts, limit: 3) }
+    func listenStatsActiveDays(window: Int) -> Int {
+        ListenStats.activeDays(history: LocalPlayHistory.all(), now: Date(), window: window)
+    }
+
     /// Parks the current track's playhead in the resume store. Cheap enough
     /// to call on every progress tick — the store buckets writes internally.
     func saveResumePosition() {
@@ -1506,6 +1517,13 @@ struct MusicHomeView: View {
                 }
                 Section("播放历史") {
                     Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
+                }
+                Section("听歌统计") {
+                    Text("累计 \(player.listenStatsTotal) 次播放")
+                    Text("最近 7 天 \(player.listenStatsActiveDays(window: 7)) 天在听")
+                    ForEach(player.listenStatsTop, id: \.bvid) { entry in
+                        Text("\(entry.bvid) · \(entry.count) 次")
+                    }
                 }
                 Section("睡眠定时器") {
                     ForEach(SleepTimer.choices, id: \.self) { minutes in
