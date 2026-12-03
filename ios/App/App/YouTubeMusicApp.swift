@@ -2516,9 +2516,16 @@ private struct PlaylistDetailView: View {
     /// 缓存全部 runs the row cache loop one track at a time; the pill
     /// disables itself until the sweep ends (cached rows short-circuit).
     @State private var isCachingAll = false
+    /// 排序 (YTM's playlist "Sort by" menu): display-only reordering; the
+    /// stored order stays intact and drag reordering pins back to custom.
+    @State private var sortKey: PlaylistSortKey = .custom
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
+        let rows = indices.map { index in
+            (index: index, title: player.queue[index].title, artist: player.queue[index].artist, duration: player.queue[index].duration)
+        }
+        let display = PlaybackState.playlistSorted(rows, key: isReordering ? .custom : sortKey)
         let covers = player.playlistCovers(name)
         List {
             // Hero header (YTM's playlist page top): the big collage cover
@@ -2596,7 +2603,7 @@ private struct PlaylistDetailView: View {
                     .disabled(indices.isEmpty || isCachingAll)
                     }
                 }
-                ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
+                ForEach(Array(display.enumerated()), id: \.offset) { _, index in
                     PlaylistDetailRow(index: index, playlist: name)
                 }
                 .onMove { source, destination in
@@ -2608,7 +2615,27 @@ private struct PlaylistDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(isReordering ? "完成" : "编辑") { isReordering.toggle() }
+                // 编辑 re-enters the stored order first (YTM's custom order):
+                // drag handles only make sense over the real sequence.
+                Button(isReordering ? "完成" : "编辑") {
+                    isReordering.toggle()
+                    if isReordering { sortKey = .custom }
+                }
+            }
+            // 排序 (YTM's playlist "Sort by" menu): a display-only reorder;
+            // the stored order and edit mode stay untouched.
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("排序方式", selection: $sortKey) {
+                        Text("自定义顺序").tag(PlaylistSortKey.custom)
+                        Text("标题").tag(PlaylistSortKey.title)
+                        Text("艺人").tag(PlaylistSortKey.artist)
+                        Text("时长").tag(PlaylistSortKey.duration)
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+                .disabled(indices.isEmpty || isReordering)
             }
             // 分享 (YTM's playlist share): plain-text export through the
             // system sheet.

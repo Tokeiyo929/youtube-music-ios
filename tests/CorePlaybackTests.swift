@@ -10,6 +10,7 @@ struct CorePlaybackTests {
         lyricParserChecks()
         repeatDecisionChecks()
         qualityStoreChecks()
+        playlistSortChecks()
         queueReorderChecks()
         sleepTimerChecks()
         playNextChecks()
@@ -188,6 +189,28 @@ struct CorePlaybackTests {
         precondition(LocalQualityStore.quality(defaults: defaults) == 80, "a new tier overwrites")
         LocalQualityStore.clear(defaults: defaults)
         precondition(LocalQualityStore.quality(defaults: defaults) == nil, "clearing returns to the default choice")
+    }
+
+    /// Playlist "Sort by" (PlaybackState.playlistSorted): custom passes the
+    /// stored order through untouched, title and artist sort case-
+    /// insensitively ascending, duration sorts shortest-first, and ties
+    /// keep the stored order (Swift's sort is stable).
+    static func playlistSortChecks() {
+        let rows: [(index: Int, title: String, artist: String, duration: Double)] = [
+            (index: 0, title: "Night", artist: "zhou", duration: 226),
+            (index: 1, title: "apple", artist: "charlie", duration: 181),
+            (index: 2, title: "Anaconda", artist: "nicki", duration: 260),
+            (index: 3, title: "berry", artist: "Chen", duration: 226)
+        ]
+        precondition(PlaybackState.playlistSorted(rows, key: .custom) == [0, 1, 2, 3], "custom order passes through untouched")
+        precondition(PlaybackState.playlistSorted(rows, key: .title) == [2, 1, 3, 0], "title sorts case-insensitively ascending")
+        precondition(PlaybackState.playlistSorted(rows, key: .artist) == [1, 3, 2, 0], "artist sorts case-insensitively ascending")
+        precondition(PlaybackState.playlistSorted(rows, key: .duration) == [1, 0, 3, 2], "duration sorts shortest-first")
+        // Ties fall back to the stored order: 226 appears twice and the
+        // earlier row keeps its slot (stable sort).
+        let tied = PlaybackState.playlistSorted(rows, key: .duration)
+        precondition(tied.firstIndex(of: 0)! < tied.firstIndex(of: 3)!, "duration ties keep the stored order")
+        precondition(PlaybackState.playlistSorted([], key: .title) == [], "an empty playlist sorts to nothing")
     }
 
     /// Queue drag-to-reorder (PlaybackState.movedPlayingIndex): the playing

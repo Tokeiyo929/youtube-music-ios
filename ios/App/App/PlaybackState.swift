@@ -8,6 +8,9 @@ enum RepeatMode: String { case off, all, one }
 /// queue search matches under.
 enum SearchScope: String, CaseIterable { case all, title, artist }
 
+/// Playlist sort keys (YouTube Music's playlist page "Sort by" menu).
+enum PlaylistSortKey { case custom, title, artist, duration }
+
 /// Sleep timer mirrors YouTube Music's overflow-menu item: pick a duration
 /// or cancel, and the deadline pauses playback when it passes. Pure helpers
 /// so the core test layer can pin the choices and the countdown text.
@@ -259,6 +262,24 @@ struct PlaybackState {
         guard !picked.isEmpty else { return [] }
         let shift = daySeed % picked.count
         return Array(picked[shift...] + picked[..<shift])
+    }
+
+    /// YouTube Music's playlist "Sort by": display-only reordering of the
+    /// playlist's catalog indices. Custom keeps the stored order untouched;
+    /// title and artist sort case-insensitively ascending, duration sorts
+    /// shortest-first, and ties keep the stored order (Swift's sort is
+    /// stable). Pure so the core test layer pins each key's ordering.
+    static func playlistSorted(_ rows: [(index: Int, title: String, artist: String, duration: Double)], key: PlaylistSortKey) -> [Int] {
+        switch key {
+        case .custom:
+            return rows.map(\.index)
+        case .title:
+            return rows.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }.map(\.index)
+        case .artist:
+            return rows.sorted { $0.artist.localizedCaseInsensitiveCompare($1.artist) == .orderedAscending }.map(\.index)
+        case .duration:
+            return rows.sorted { $0.duration < $1.duration }.map(\.index)
+        }
     }
 
     /// Playlist share text (YTM's playlist share): a plain-text export —
