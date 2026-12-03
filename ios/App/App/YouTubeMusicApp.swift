@@ -428,6 +428,15 @@ final class MusicPlayerModel {
     /// mutation so rows and the player chip update live.
     func playCount(for bvid: String) -> Int { playCounts[bvid] ?? 0 }
 
+    /// YouTube Music's history management: wipes the local recent-play
+    /// list, so the queue sheet's 最近播放 section folds away. Play tallies
+    /// and likes stay untouched — this only clears the "when" record.
+    func clearPlayHistory() {
+        LocalPlayHistory.clearAll()
+        recentBvids = LocalPlayHistory.recentBvids()
+        note("history cleared")
+    }
+
     /// Parks the current track's playhead in the resume store. Cheap enough
     /// to call on every progress tick — the store buckets writes internally.
     func saveResumePosition() {
@@ -1008,6 +1017,9 @@ struct MusicHomeView: View {
                 Section("离线缓存") {
                     Text("已缓存 \(StreamCache.formattedSize(player.cacheBytesUsed))")
                     Button("清除缓存", role: .destructive) { player.clearStreamCache() }
+                }
+                Section("播放历史") {
+                    Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
                 }
                 Section("睡眠定时器") {
                     ForEach(SleepTimer.choices, id: \.self) { minutes in

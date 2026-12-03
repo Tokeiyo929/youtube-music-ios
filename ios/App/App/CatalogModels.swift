@@ -242,6 +242,12 @@ enum LocalPlayHistory {
         all(defaults: defaults).sorted { $0.value > $1.value }.map(\.key)
     }
 
+    /// History management (YouTube Music's 清除观看记录): empties the whole
+    /// store so the 最近播放 section folds away.
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+
     /// Reads the whole map defensively: entries written outside this type
     /// (or an older app version) must not sink unrelated keys.
     static func all(defaults: UserDefaults = .standard) -> [String: Double] {

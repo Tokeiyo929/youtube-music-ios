@@ -299,6 +299,11 @@ struct CorePlaybackTests {
         let legacy: [String: Any] = ["legacy": 5, "BV1d6Et6WE8E": 400.0]
         defaults.set(legacy, forKey: LocalPlayHistory.storageKey)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E", "legacy"], "legacy integer entries decode too")
+        LocalPlayHistory.clearAll(defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults).isEmpty, "clearing history empties the store")
+        // Clearing leaves the storage sane: a fresh record starts over.
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 500), defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E"], "history records again after a clear")
     }
 
     /// Catalog refresh remap (PlaybackState.refreshedIndex): the playing row
