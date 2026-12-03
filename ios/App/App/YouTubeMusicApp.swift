@@ -696,6 +696,16 @@ final class MusicPlayerModel {
         await playAlbum(name)
     }
 
+    /// The artist/album pages' hero line (YTM's aggregate runtime): the
+    /// group's own "N 首 · X 分钟" spelled by queueSummary, which those
+    /// pages share with the queue title.
+    func runtimeSummary(_ indices: [Int]) -> String {
+        PlaybackState.queueSummary(
+            count: indices.count,
+            totalSeconds: indices.reduce(0) { $0 + queue[$1].duration }
+        )
+    }
+
     /// 每日混合's candidates: the pure mix over this queue from local
     /// signals, seeded by the calendar day so the order shifts daily.
     /// 换一批 (YTM's Daily Mix refresh): each tap advances the seed the mix
@@ -2968,8 +2978,8 @@ private struct ArtistDetailView: View {
                             .font(.title3.bold())
                             .foregroundStyle(.white)
                             .lineLimit(3)
-                        Text("\(indices.count) 首")
-                            .font(.caption)
+                        Text(player.runtimeSummary(indices))
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.white.opacity(0.65))
                     }
                     Spacer()
@@ -3050,8 +3060,8 @@ private struct AlbumDetailView: View {
                             .font(.title3.bold())
                             .foregroundStyle(.white)
                             .lineLimit(3)
-                        Text("\(indices.count) 首")
-                            .font(.caption)
+                        Text(player.runtimeSummary(indices))
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.white.opacity(0.65))
                     }
                     Spacer()
