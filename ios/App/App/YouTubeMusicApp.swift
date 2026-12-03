@@ -44,6 +44,9 @@ final class MusicPlayerModel {
     /// 自动连播 (YouTube Music's Start radio): when repeat-off reaches the
     /// queue end, related videos extend the queue and playback rolls on.
     private(set) var isRadioOn = false
+    /// The bvids the radio extension appended, so a catalog refresh can
+    /// re-attach them instead of evaporating the whole rail.
+    private var radioBvids: Set<String> = []
     /// Lyrics font scale (LyricScale.steps), persisted like the speed.
     var lyricScale: Double = 1.0
     /// Playback speed (PlaybackSpeed.cycle), shown as a chip in the time row
@@ -249,7 +252,12 @@ final class MusicPlayerModel {
             remote = await catalog.load(note: note)
         }
         guard !remote.isEmpty else { return }
-        queue = remote
+        // 自动连播 rows outlive the refresh: they aren't catalog rows, so the
+        // whole-queue replacement would evaporate them — re-attach the still-
+        // queued related tracks after the fresh queue in their original order.
+        let extraBvids = Set(PlaybackState.radioExtras(currentBvids: queue.map(\.bvid), catalogBvids: remote.map(\.bvid), radioBvids: radioBvids))
+        let radioExtraTracks = queue.filter { extraBvids.contains($0.bvid) }
+        queue = remote + radioExtraTracks
         // Catalog adoption also carries each track's server play_count; only
         // tracks with no local entry take it, since the local tally (kept
         // live by recordPlay) stays authoritative once this device has data.
@@ -770,6 +778,7 @@ final class MusicPlayerModel {
             note("radio found nothing new")
             return
         }
+        fresh.forEach { radioBvids.insert($0.bvid) }
         queue.append(contentsOf: fresh)
         note("radio added \(fresh.count)")
     }

@@ -160,4 +160,13 @@ struct PlaybackState {
         if let index = freshBvids.firstIndex(of: playingBvid) { return index }
         return min(max(fallback, 0), max(freshBvids.count - 1, 0))
     }
+
+    /// 自动连播 rows that outlive a catalog refresh: the related tracks
+    /// aren't catalog rows, so the whole-queue replacement would evaporate
+    /// them — these re-attach after the fresh queue in their original
+    /// order. Pure so the core test layer pins the filter.
+    static func radioExtras(currentBvids: [String], catalogBvids: [String], radioBvids: Set<String>) -> [String] {
+        let catalogSet = Set(catalogBvids)
+        return currentBvids.filter { radioBvids.contains($0) && !catalogSet.contains($0) }
+    }
 }

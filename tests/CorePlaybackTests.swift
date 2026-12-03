@@ -459,6 +459,15 @@ struct CorePlaybackTests {
         let minted = LocalBuvidStore.ensure(defaults: defaults)
         precondition(!minted.isEmpty && minted.hasSuffix("infoc"), "the minted cookie carries the site suffix")
         precondition(LocalBuvidStore.ensure(defaults: defaults) == minted, "the cookie is stable for the install's lifetime")
+
+        // Refresh survival: radio rows re-attach after the fresh queue in
+        // order, a radio row the catalog now carries doesn't duplicate, and
+        // no radio rows means no extras.
+        let current = ["BV1", "BVR1", "BV2", "BVR2"]
+        let extras = PlaybackState.radioExtras(currentBvids: current, catalogBvids: ["BV1", "BV2"], radioBvids: ["BVR1", "BVR2"])
+        precondition(extras == ["BVR1", "BVR2"], "radio rows outlive the refresh in order")
+        precondition(PlaybackState.radioExtras(currentBvids: current, catalogBvids: ["BV1", "BVR1"], radioBvids: ["BVR1", "BVR2"]) == ["BVR2"], "a catalog-adopted radio row doesn't duplicate")
+        precondition(PlaybackState.radioExtras(currentBvids: current, catalogBvids: ["BV1"], radioBvids: []).isEmpty, "no radio rows, no extras")
     }
 
     /// Playback-mode persistence (LocalPlaybackModeStore): the repeat mode
