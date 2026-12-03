@@ -40,6 +40,7 @@ struct CorePlaybackTests {
         queueStoreChecks()
         dailyMixChecks()
         shareTextChecks()
+        hotChartChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -814,6 +815,18 @@ struct CorePlaybackTests {
         let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
         precondition(PlaybackState.playlistShareText(name: "夜跑", rows: rows) == "歌单「夜跑」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the share text numbers every row under the header")
         precondition(PlaybackState.playlistShareText(name: "空", rows: []) == "歌单「空」", "an empty list shares the header alone")
+    }
+
+    /// 热门 50 (PlaybackState.hotChart): play count ranking, catalog-order
+    /// ties, the limit cap and the zero-count exclusion.
+    static func hotChartChecks() {
+        let catalog = ["A", "B", "C", "D", "E"]
+        let counts = ["A": 3, "B": 7, "C": 3, "D": 0, "E": 7]
+        precondition(PlaybackState.hotChart(counts: counts, catalogBvids: catalog, limit: 50) == ["B", "E", "A", "C"], "the chart ranks by count with catalog-order ties")
+        precondition(PlaybackState.hotChart(counts: counts, catalogBvids: catalog, limit: 2) == ["B", "E"], "the cap keeps only the chart's head")
+        precondition(PlaybackState.hotChart(counts: counts, catalogBvids: ["D"], limit: 50) == [], "a zero-count catalog charts nothing")
+        precondition(PlaybackState.hotChart(counts: [:], catalogBvids: catalog, limit: 50) == [], "no counts, no chart")
+        precondition(PlaybackState.hotChart(counts: counts, catalogBvids: [], limit: 50) == [], "an empty catalog maps nothing")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

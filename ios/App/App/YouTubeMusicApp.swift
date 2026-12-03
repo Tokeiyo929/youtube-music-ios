@@ -730,6 +730,24 @@ final class MusicPlayerModel {
         await play(at: 0)
     }
 
+    /// 热门 50's rows: the pure chart over this queue's play counts.
+    var hotChartBvids: [String] {
+        PlaybackState.hotChart(counts: localPlayCounts, catalogBvids: queue.map(\.bvid), limit: 50)
+    }
+
+    /// 热门 50's play action: the same queue takeover as the daily mix —
+    /// the chart becomes Up Next in ranked order.
+    func playHotChart() async {
+        let indices = PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: hotChartBvids)
+        guard !indices.isEmpty else {
+            note("chart is empty — play something first")
+            return
+        }
+        queue = indices.map { queue[$0] }
+        queueIndex = 0
+        await play(at: 0)
+    }
+
     /// Parks the current track's playhead in the resume store. Cheap enough
     /// to call on every progress tick — the store buckets writes internally.
     func saveResumePosition() {
@@ -2183,6 +2201,14 @@ struct QueueView: View {
         player.queue.indices.filter { player.likedBvids.contains(player.queue[$0].bvid) }
     }
 
+    /// Queue indices of the 热门 50 chart, in ranked order (first place
+    /// first). Kept off the List body — that closure already sits near the
+    /// type-check cliff, and a playlistOrder call inline pushed a previous
+    /// section over it.
+    private var chartIndices: [Int] {
+        PlaybackState.playlistOrder(catalogBvids: player.queue.map(\.bvid), wanted: player.hotChartBvids)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -2317,6 +2343,17 @@ struct QueueView: View {
                     if query.isEmpty, !player.dailyMixBvids.isEmpty {
                         Section("每日混合") {
                             DailyMixRow()
+                        }
+                    }
+                    // 热门 50 (YTM's Explore charts): the catalog's
+                    // most-played tracks, ranked by local play count. A
+                    // numbered row per place, the takeover pill on top.
+                    if query.isEmpty, !chartIndices.isEmpty {
+                        Section("热门 50") {
+                            HotChartHeader()
+                            ForEach(Array(chartIndices.enumerated()), id: \.offset) { rank, index in
+                                HotChartRow(rank: rank + 1, index: index)
+                            }
                         }
                     }
                     // 歌单 section (YTM's library playlists): one row per
@@ -2619,6 +2656,56 @@ private struct DailyMixRow: View {
                 Label("换一批", systemImage: "arrow.triangle.2.circlepath")
             }
             .disabled(count == 0)
+        }
+    }
+}
+
+/// 热门 50's takeover pill: the header row that plays the whole chart in
+/// ranked order (the 播放全部 of the chart). Standalone view, same
+/// type-check-cliff rule as PlaylistRow.
+private struct HotChartHeader: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        Button {
+            Task { await player.playHotChart() }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "flame.fill")
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("热门 50")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(player.hotChartBvids.count) 首")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+
+/// One ranked row of the 热门 50 chart: the place number in front of the
+/// generic queue row. Standalone view, same type-check-cliff rule as
+/// PlaylistRow.
+private struct HotChartRow: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let rank: Int
+    let index: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("\(rank)")
+                .font(.footnote.monospacedDigit().weight(.bold))
+                .foregroundStyle(rank <= 3 ? .white : PlayerStyle.muted)
+                .frame(width: 24)
+            QueueRow(index: index, icon: "flame", highlightsPlaying: true)
         }
     }
 }

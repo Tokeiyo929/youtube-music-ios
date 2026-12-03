@@ -292,4 +292,24 @@ struct PlaybackState {
         }.joined(separator: "\n")
         return body.isEmpty ? "歌单「\(name)」" : "歌单「\(name)」\n" + body
     }
+
+    /// 热门 50 (YTM's Explore charts): the catalog's most-played tracks,
+    /// ranked by play count descending with ties keeping catalog order,
+    /// capped to the chart size. Tracks the queue never served (zero or
+    /// negative counts) stay off the chart. Pure so the core test layer
+    /// pins the ranking, the tie-break and the exclusions.
+    static func hotChart(counts: [String: Int], catalogBvids: [String], limit: Int) -> [String] {
+        let ranked = catalogBvids
+            .enumerated()
+            .filter { (counts[$1] ?? 0) > 0 }
+            .sorted { left, right in
+                let leftCount = counts[left.element] ?? 0
+                let rightCount = counts[right.element] ?? 0
+                if leftCount != rightCount { return leftCount > rightCount }
+                // Equal counts keep catalog order via the index tie-break.
+                return left.offset < right.offset
+            }
+            .map(\.element)
+        return Array(ranked.prefix(max(limit, 0)))
+    }
 }
