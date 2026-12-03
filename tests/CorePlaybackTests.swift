@@ -910,6 +910,10 @@ struct CorePlaybackTests {
         precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑").isEmpty, "a lone album has no siblings")
         precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑  ").count == 1, "only exact case-insensitive twins fold out")
         precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "YE PAO").count == 1, "a different name never folds out")
+        precondition(PlaybackState.playbackSpeeds.count == 6 && PlaybackState.playbackSpeeds.contains(1.0), "the speed list keeps one normal rate")
+        precondition(PlaybackState.playbackSpeedLabel(1.0) == "1x", "a whole speed drops the decimal")
+        precondition(PlaybackState.playbackSpeedLabel(0.75) == "0.75x", "a fractional speed keeps its exact step")
+        precondition(PlaybackState.playbackSpeedLabel(2.0) == "2x", "the top speed stays bare")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

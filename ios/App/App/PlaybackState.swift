@@ -190,6 +190,17 @@ struct PlaybackState {
         return "已把 \(count) 首加入队列"
     }
 
+    /// 播放倍速's offered speeds (YTM's playback speed menu). Pure data so
+    /// the core test layer and the menu share one list.
+    static let playbackSpeeds: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+
+    /// The speed chip's spelling ("0.5x" … "2x"): %g keeps whole numbers
+    /// bare and every fractional step exact. Pure so the core test layer
+    /// pins the label.
+    static func playbackSpeedLabel(_ speed: Double) -> String {
+        "\(String(format: "%g", speed))x"
+    }
+
     /// Sleep-timer fade span: the loudness starts ramping down this many
     /// seconds before the deadline.
     static let sleepFadeSpan: Double = 30

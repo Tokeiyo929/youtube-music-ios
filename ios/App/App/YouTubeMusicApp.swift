@@ -64,6 +64,28 @@ final class MusicPlayerModel {
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         if appendToast == text { appendToast = nil }
     }
+
+    /// The playback speed (YTM's 播放倍速 menu): one rate for both players.
+    /// AVPlayer resets its rate to 1.0 whenever an item replaces or
+    /// playback starts, so every such path calls applyPlaybackSpeed.
+    var playbackSpeed: Double = 1.0
+
+    /// The 倍速 menu's pick: stores the rate and reasserts it on whatever
+    /// is sounding right now, so a mid-song change takes immediately. A
+    /// paused player only stores — applying would unpause it.
+    func setPlaybackSpeed(_ speed: Double) {
+        playbackSpeed = speed
+        applyPlaybackSpeed()
+        note("speed \(PlaybackState.playbackSpeedLabel(speed))")
+    }
+
+    /// Restates the chosen rate on both players while sound is running.
+    private func applyPlaybackSpeed() {
+        guard playbackState.isPlaying else { return }
+        let rate = Float(playbackSpeed)
+        audioPlayer.rate = rate
+        videoPlayer.rate = rate
+    }
     /// Downloads management (YouTube Music's downloads page): one sheet
     /// listing every cached track with per-row removal.
     var isCacheManagerPresented = false
@@ -377,6 +399,7 @@ final class MusicPlayerModel {
             }
         }
         if let video = stream.videoURL { videoPlayer.replaceCurrentItem(with: watchedItem(for: video, label: "video")) }
+        applyPlaybackSpeed()
         note("items replaced")
         Task { [weak self] in await self?.warmNextTrack() }
     }
@@ -453,6 +476,7 @@ final class MusicPlayerModel {
     private func startPlayback() {
         playbackState.play()
         activePlayer.play()
+        applyPlaybackSpeed()
         stopSyncTimer()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.syncFromPlayer() }
@@ -1778,10 +1802,35 @@ struct MusicHomeView: View {
                         .padding(.top, 16)
                     volumeRow
                         .padding(.top, 18)
-                    if let quality = player.qualityLabel {
-                        qualityChip(label: quality)
-                            .padding(.top, 14)
+                    HStack(spacing: 8) {
+                        if let quality = player.qualityLabel {
+                            qualityChip(label: quality)
+                        }
+                        // 播放倍速 chip (YTM's playback speed): the label
+                        // shows the running rate, the menu picks another.
+                        Menu {
+                            ForEach(PlaybackState.playbackSpeeds, id: \.self) { speed in
+                                Button {
+                                    player.setPlaybackSpeed(speed)
+                                } label: {
+                                    if speed == player.playbackSpeed {
+                                        Label(PlaybackState.playbackSpeedLabel(speed), systemImage: "checkmark")
+                                    } else {
+                                        Text(PlaybackState.playbackSpeedLabel(speed))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(PlaybackState.playbackSpeedLabel(player.playbackSpeed))
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                                .foregroundStyle(.white.opacity(0.82))
+                        }
+                        .accessibilityLabel("播放倍速")
                     }
+                    .padding(.top, 14)
                     Text(player.track.album.uppercased())
                         .font(.callout.weight(.semibold))
                         .tracking(1.5)
