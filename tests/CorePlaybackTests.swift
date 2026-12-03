@@ -604,7 +604,7 @@ struct CorePlaybackTests {
         precondition(PlaybackState.queueSummary(count: 12, totalSeconds: 20) == "12 首", "a sub-minute queue drops the duration")
         precondition(PlaybackState.queueSummary(count: 12, totalSeconds: 60) == "12 首 · 1 分钟", "exactly one minute reads plainly")
         precondition(PlaybackState.queueSummary(count: 12, totalSeconds: 2820) == "12 首 · 47 分钟", "a mid-length queue reads in minutes")
-        precondition(PlaybackState.queueSummary(count: 12, totalSeconds: 3570) == "12 首 · 60 分钟", "59.5 minutes rounds up before the hour split")
+        precondition(PlaybackState.queueSummary(count: 12, totalSeconds: 3570) == "12 首 · 1 小时", "59.5 minutes rounds up into the hour split")
         precondition(PlaybackState.queueSummary(count: 12, totalSeconds: 3600) == "12 首 · 1 小时", "a whole hour drops the minute tail")
         precondition(PlaybackState.queueSummary(count: 12, totalSeconds: 3810) == "12 首 · 1 小时 4 分钟", "hours and minutes split together")
     }
