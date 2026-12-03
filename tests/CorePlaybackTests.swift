@@ -8,6 +8,7 @@ struct CorePlaybackTests {
         streamResolverChecks()
         try await proxyChecks()
         lyricParserChecks()
+        danmakuParserChecks()
         repeatDecisionChecks()
         qualityStoreChecks()
         playlistSortChecks()
@@ -1048,6 +1049,42 @@ struct CorePlaybackTests {
         precondition(LyricLine.parse("prose without a timestamp"[...]).isEmpty)
         precondition(LyricLine.parse("[12]"[...]).isEmpty, "malformed tag must not become a lyric")
         precondition(LyricLine.parse("[00:aa]x"[...]).isEmpty)
+    }
+
+    /// Danmaku parsing (DanmakuParser): the dm XML's attribute line splits
+    /// into time/mode/color, entities unescape, malformed entries and the
+    /// render-hostile modes drop out one at a time, and the visible-window
+    /// query returns exactly the comments playback has reached.
+    static func danmakuParserChecks() {
+        let xml = "<i><chatserver>chat.bilibili.com</chatserver>"
+            + "<d p=\"12.5,1,25,16777215,0,0,0,0\">前方高能</d>"
+            + "<d p=\"15,4,25,16711680,0,0,0,0\">&lt;红字&gt;</d>"
+            + "<d p=\"17,7,25,65280,0,0,0,0\">advanced</d>"
+            + "<d p=\"oops,1,25,255,0,0,0,0\">broken time</d>"
+            + "<d p=\"20,1,25,255,0,0,0,0\"></d>"
+            + "<d p=\"22,1,25,255\">missing field</d>"
+            + "</i>"
+        let parsed = DanmakuParser.parse(Data(xml.utf8))
+        precondition(parsed.count == 2, "malformed time, empty text and truncated attrs drop out; advanced mode drops too")
+        precondition(parsed[0].seconds == 12.5 && parsed[0].mode == 1 && parsed[0].color == 16777215 && parsed[0].text == "前方高能")
+        precondition(parsed[1].text == "<红字>", "entities unescape to the raw text")
+
+        precondition(DanmakuParser.unescaped("a&amp;b &#39;c&quot;d") == "a&b 'c\"d", "amp decodes last so entity forms survive")
+
+        let scrolled = DanmakuParser.danmaku(attrs: "3.2,1,25,255,0,0,0,0", text: "hi")
+        precondition(scrolled == Danmaku(seconds: 3.2, mode: 1, color: 255, text: "hi"))
+        precondition(DanmakuParser.danmaku(attrs: "3.2,7,25,255,0,0,0,0", text: "hi") == nil, "mode 7 (advanced) is not renderable")
+        precondition(DanmakuParser.danmaku(attrs: "3.2,1,25,255,0,0,0,0", text: "  ") == nil, "a blank text is not a comment")
+
+        let onScreen = [
+            Danmaku(seconds: 58, mode: 1, color: 0, text: "just hit"),
+            Danmaku(seconds: 55, mode: 1, color: 0, text: "still travelling"),
+            Danmaku(seconds: 51.9, mode: 1, color: 0, text: "expired"),
+            Danmaku(seconds: 60.5, mode: 1, color: 0, text: "not yet"),
+        ]
+        let visible = DanmakuParser.visible(onScreen, at: 60, window: 6)
+        precondition(visible.map { $0.text } == ["just hit", "still travelling"], "the window keeps comments from the last 6 seconds, in feed order")
+        precondition(DanmakuParser.visible(onScreen, at: 10, window: 6).isEmpty, "playback before any comment shows nothing")
     }
 
     static func playStateChecks() {

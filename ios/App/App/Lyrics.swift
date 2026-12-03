@@ -85,3 +85,76 @@ enum LyricScale {
         }
     }
 }
+
+/// One danmaku comment (Bilibili's signature scrolling overlay): the
+/// second it appears, its display mode (1-3 scroll, 4 bottom-fixed, 5
+/// top-fixed), its packed RGB color, and the text.
+struct Danmaku: Equatable {
+    let seconds: Double
+    let mode: Int
+    let color: Int
+    let text: String
+}
+
+/// Parses Bilibili's dm/list.so XML (Foundation-only, core-testable): one
+/// `<d p="time,mode,fontSize,color,pool,sender,dmid">text</d>` per comment.
+/// A string scan instead of XMLParser keeps the failure mode total-and-
+/// simple — malformed attributes and empty texts drop out one entry at a
+/// time rather than aborting the whole file.
+enum DanmakuParser {
+    /// The comments on screen during [seconds, seconds + window): a
+    /// comment enters when playback reaches it and stays `window` seconds
+    /// (the app renders its own travel duration per lane).
+    static func visible(_ danmaku: [Danmaku], at seconds: Double, window: Double = 6) -> [Danmaku] {
+        var hits: [Danmaku] = []
+        for entry in danmaku where entry.seconds <= seconds && seconds - entry.seconds < window {
+            hits.append(entry)
+        }
+        return hits
+    }
+
+    static func parse(_ data: Data) -> [Danmaku] {
+        guard let xml = String(data: data, encoding: .utf8) else { return [] }
+        var result: [Danmaku] = []
+        var cursor = xml.startIndex
+        while let attrStart = xml.range(of: "<d p=\"", range: cursor..<xml.endIndex) {
+            guard let attrEnd = xml.range(of: "\">", range: attrStart.upperBound..<xml.endIndex) else { break }
+            let attrs = String(xml[attrStart.upperBound..<attrEnd.lowerBound])
+            guard let close = xml.range(of: "</d>", range: attrEnd.upperBound..<xml.endIndex) else { break }
+            let text = unescaped(String(xml[attrEnd.upperBound..<close.lowerBound]))
+            if let entry = danmaku(attrs: attrs, text: text) {
+                result.append(entry)
+            }
+            cursor = close.upperBound
+        }
+        return result
+    }
+
+    /// One entry's attribute line + text; nil for truncated attribute
+    /// lines (the documented format carries at least
+    /// time,mode,fontSize,color,pool,sender,dmid), unparsable fields,
+    /// blank texts, and the code/BTS modes (6-9) the player cannot render.
+    static func danmaku(attrs: String, text: String) -> Danmaku? {
+        let fields = attrs.split(separator: ",", omittingEmptySubsequences: false)
+        guard fields.count >= 7,
+              let seconds = Double(fields[0]),
+              let mode = Int(fields[1]),
+              let color = Int(fields[3]),
+              (1...5).contains(mode),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return Danmaku(seconds: seconds, mode: mode, color: color, text: text)
+    }
+
+    /// The five entities the dm XML actually carries; &amp; last so the
+    /// escaped forms it guards survive one pass.
+    static func unescaped(_ text: String) -> String {
+        var out = text
+        out = out.replacingOccurrences(of: "&lt;", with: "<")
+        out = out.replacingOccurrences(of: "&gt;", with: ">")
+        out = out.replacingOccurrences(of: "&quot;", with: "\"")
+        out = out.replacingOccurrences(of: "&#39;", with: "'")
+        out = out.replacingOccurrences(of: "&apos;", with: "'")
+        out = out.replacingOccurrences(of: "&amp;", with: "&")
+        return out
+    }
+}
