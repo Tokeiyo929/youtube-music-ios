@@ -834,7 +834,10 @@ struct MusicHomeView: View {
     }
 
     private var volumeRow: some View {
-        HStack(spacing: 12) {
+        // The body-level @Bindable doesn't reach computed subviews; this one
+        // owns its own (run 46999354882, "cannot find '$player' in scope").
+        @Bindable var player = player
+        return HStack(spacing: 12) {
             Image(systemName: "speaker.fill")
                 .font(.footnote)
                 .foregroundStyle(PlayerStyle.muted)
