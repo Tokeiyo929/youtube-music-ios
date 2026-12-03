@@ -48,11 +48,13 @@ final class MusicPlayerModel {
     /// like YouTube Music's podcast speed control.
     var speed: Double = 1.0
     /// App-level loudness (0...1) applied to both players, styled like the
-    /// volume slider YouTube Music sits under the transport controls.
+    /// volume slider YouTube Music sits under the transport controls. The
+    /// choice persists across launches (YouTube Music remembers it too).
     var volume: Float = 1.0 {
         didSet {
             let clamped = min(max(volume, 0), 1)
             if clamped != volume { volume = clamped }
+            LocalVolumeStore.save(Double(clamped))
             audioPlayer.volume = volume
             videoPlayer.volume = volume
         }
@@ -91,6 +93,7 @@ final class MusicPlayerModel {
         isRadioOn = LocalRadioStore.isOn()
         repeatMode = LocalPlaybackModeStore.repeatMode()
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
+        if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
         refreshCacheStats()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {

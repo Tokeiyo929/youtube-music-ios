@@ -297,6 +297,24 @@ enum LocalPlaybackModeStore {
     }
 }
 
+/// Persisted loudness: the app-level volume slider survives relaunches so a
+/// quiet-listening session doesn't blast on the next open (YouTube Music
+/// remembers your volume). Stored as a raw double; anything outside 0...1
+/// or absent reads as the 1.0 default. Isolated-suite testable like the
+/// other local stores.
+enum LocalVolumeStore {
+    static let storageKey = "local_volume"
+
+    static func volume(defaults: UserDefaults = .standard) -> Double? {
+        let value = defaults.double(forKey: storageKey)
+        return (0...1).contains(value) && defaults.object(forKey: storageKey) != nil ? value : nil
+    }
+
+    static func save(_ volume: Double, defaults: UserDefaults = .standard) {
+        defaults.set(volume, forKey: storageKey)
+    }
+}
+
 /// Local play history: the most recent time each track was played, stored
 /// as a bvid→epoch map in UserDefaults — the backbone of a YouTube
 /// Music-style 最近播放 section. Kept here so the Foundation-only core

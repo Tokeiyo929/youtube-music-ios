@@ -27,6 +27,7 @@ struct CorePlaybackTests {
         catalogRefreshChecks()
         relatedRadioChecks()
         playbackModeChecks()
+        volumeChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -482,6 +483,23 @@ struct CorePlaybackTests {
         precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .off, "repeat-off persists")
         LocalPlaybackModeStore.save(shuffle: false, defaults: defaults)
         precondition(!LocalPlaybackModeStore.isShuffleOn(defaults: defaults), "shuffle clears")
+    }
+
+    /// Volume persistence (LocalVolumeStore): the saved loudness round-trips,
+    /// and absent or out-of-range entries read as nil so the model keeps 1.0.
+    static func volumeChecks() {
+        let suite = "coretest.volume.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalVolumeStore.volume(defaults: defaults) == nil, "no volume stored yet")
+        LocalVolumeStore.save(0.6, defaults: defaults)
+        precondition(LocalVolumeStore.volume(defaults: defaults) == 0.6, "the saved volume round-trips")
+        LocalVolumeStore.save(2.0, defaults: defaults)
+        precondition(LocalVolumeStore.volume(defaults: defaults) == nil, "an out-of-range entry reads as unstored")
+        LocalVolumeStore.save(0.0, defaults: defaults)
+        precondition(LocalVolumeStore.volume(defaults: defaults) == 0.0, "zero is a valid volume")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,
