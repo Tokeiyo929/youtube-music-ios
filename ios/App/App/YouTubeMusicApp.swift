@@ -936,6 +936,17 @@ extension MusicPlayerModel {
             Task { @MainActor in self.seek(clamped / self.duration) }
             return .success
         }
+        // Lock-screen and headphone prev/next: the same wrap semantics as
+        // the transport row's 上一首/下一首, so a press past the queue ends
+        // up wrapped like Apple Music.
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.skipForward() }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.skipBackward() }
+            return .success
+        }
     }
 
     func remotePlay() {
