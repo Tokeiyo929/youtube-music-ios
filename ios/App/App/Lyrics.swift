@@ -158,3 +158,37 @@ enum DanmakuParser {
         return out
     }
 }
+
+/// The overlay's render contract, kept pure so the core test layer pins it:
+/// which comments a moment shows, which lane each scrolls in, and how far
+/// across the screen it has travelled.
+enum DanmakuLayout {
+    static let laneCount = 6
+
+    /// Lanes are assigned from the full list's index — the archive is
+    /// time-ordered, so this round-robins comments across lanes by arrival
+    /// and, critically, stays stable as playback advances (an index taken
+    /// from the visible window alone would re-lane a comment mid-flight
+    /// every time an older one expired).
+    static func entries(on danmaku: [Danmaku], at seconds: Double, window: Double = 6) -> [(id: Int, comment: Danmaku, lane: Int, elapsed: Double)] {
+        var result: [(id: Int, comment: Danmaku, lane: Int, elapsed: Double)] = []
+        for (index, entry) in danmaku.enumerated() where entry.seconds <= seconds && seconds - entry.seconds < window {
+            result.append((id: index, comment: entry, lane: index % laneCount, elapsed: seconds - entry.seconds))
+        }
+        return result
+    }
+
+    /// Travel fraction through the window (0 = just entered, 1 = expiring);
+    /// the view maps this straight onto right-to-left offset.
+    static func progress(elapsed: Double, window: Double) -> Double {
+        min(max(elapsed / window, 0), 1)
+    }
+
+    /// The packed 0xRRGGBB the dm attribute line carries, split into
+    /// 0-1 channels; core layer has no SwiftUI, so the view converts.
+    static func colorChannels(for packed: Int) -> (red: Double, green: Double, blue: Double) {
+        (red: Double((packed >> 16) & 0xFF) / 255,
+         green: Double((packed >> 8) & 0xFF) / 255,
+         blue: Double(packed & 0xFF) / 255)
+    }
+}

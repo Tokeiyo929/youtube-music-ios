@@ -1085,6 +1085,17 @@ struct CorePlaybackTests {
         let visible = DanmakuParser.visible(onScreen, at: 60, window: 6)
         precondition(visible.map { $0.text } == ["just hit", "still travelling"], "the window keeps comments from the last 6 seconds, in feed order")
         precondition(DanmakuParser.visible(onScreen, at: 10, window: 6).isEmpty, "playback before any comment shows nothing")
+
+        // Overlay render contract: lanes round-robin off the full list (so
+        // they never re-shuffle as the window slides), progress clamps at
+        // both ends, and the packed color splits into 0-1 channels.
+        let laid = DanmakuLayout.entries(on: onScreen, at: 60, window: 6)
+        precondition(laid.map { $0.id } == [0, 1], "window members carry their full-list index")
+        precondition(laid.allSatisfy { $0.lane == $0.id % DanmakuLayout.laneCount })
+        precondition(DanmakuLayout.progress(elapsed: 3, window: 6) == 0.5)
+        precondition(DanmakuLayout.progress(elapsed: -1, window: 6) == 0, "progress clamps at both ends")
+        precondition(DanmakuLayout.progress(elapsed: 9, window: 6) == 1)
+        precondition(DanmakuLayout.colorChannels(for: 0xFF0080) == (red: 1.0, green: 0.0, blue: 128.0 / 255.0))
     }
 
     static func playStateChecks() {
