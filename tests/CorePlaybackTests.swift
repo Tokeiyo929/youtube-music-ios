@@ -161,7 +161,7 @@ struct CorePlaybackTests {
         precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults))
         LocalDislikeStore.toggle("BV11113zgENH", defaults: defaults)
         precondition(LocalDislikeStore.isDisliked("BV11113zgENH", defaults: defaults), "dislikes are per-track")
-        precondition(!LocalDislikeStore.isLiked("BV11113zgENH", defaults: defaults), "the like store stays untouched")
+        precondition(!LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "the like store stays untouched")
     }
 
     /// Resume positions (LocalResumePosition): the offset decision skips
