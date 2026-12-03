@@ -15,6 +15,7 @@ struct CorePlaybackTests {
         playNextChecks()
         streamCacheChecks()
         precacheOrderChecks()
+        cachedBvidsChecks()
         catalogDecodeChecks()
         queueSearchChecks()
         localPlayCounterChecks()
@@ -276,6 +277,27 @@ struct CorePlaybackTests {
         precondition(StreamCache.precacheOrder(liked: [], recent: [], limit: 5) == [], "an empty worklist is empty")
         precondition(StreamCache.precacheOrder(liked: ["B1"], recent: ["B2"], limit: 0) == [], "a zero limit is inert")
         precondition(StreamCache.precacheOrder(liked: ["B1"], recent: ["B2"], limit: -3) == [], "a negative limit is inert")
+    }
+
+    /// Smart Downloads cache readout (StreamCache.cachedBvids): file names
+    /// carry bvid-cid.kind, so only .audio files count and the bvid is
+    /// everything before the last dash.
+    static func cachedBvidsChecks() {
+        func entry(_ name: String) -> StreamCache.Entry {
+            StreamCache.Entry(name: name, size: 1, modified: .distantPast)
+        }
+        let entries = [
+            entry("BV1d6Et6WE8E-42.audio"),
+            entry("BV11113zgENH-7.audio"),
+            entry("BV1d6Et6WE8E-42.video"),
+            entry("notes.txt"),
+        ]
+        precondition(
+            StreamCache.cachedBvids(from: entries) == Set(["BV1d6Et6WE8E", "BV11113zgENH"]),
+            "only audio files count, one bvid per track"
+        )
+        precondition(StreamCache.cachedBvids(from: []) == [], "an empty directory reads as no cache")
+        precondition(StreamCache.cachedBvids(from: [entry("BV1d6Et6WE8E.audio")]) == [], "a name without a dash yields no bvid")
     }
 
     /// Play history (LocalPlayHistory): re-recording a bvid bumps it back

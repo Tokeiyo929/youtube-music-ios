@@ -644,14 +644,28 @@ final class MusicPlayerModel {
 
     func refreshCacheStats() {
         cacheBytesUsed = StreamCache.totalBytes(StreamCache.directoryEntries())
+        cachedAudioBvids = Self.cachedBvids(from: StreamCache.directoryEntries())
     }
 
-    /// Smart Downloads readout: whether a track's audio already sits in the
-    /// disk cache, so queue rows can badge it. Reads the filesystem each
-    /// call; precacheAudio's refreshCacheStats() mutations give @Observable
-    /// the invalidation signal so rows re-evaluate as downloads land.
-    func isAudioCached(bvid: String, cid: UInt64) -> Bool {
-        StreamCache.has(StreamCache.fileURL(for: bvid, cid: cid, kind: "audio"))
+    /// Smart Downloads readout: bvids whose audio already sits in the disk
+    /// cache, so queue rows can badge it. A tracked @Observable property —
+    /// reading it in a row registers the dependency, so badges refresh as
+    /// precacheAudio lands files (a bare filesystem stat would never
+    /// invalidate the view). File names carry bvid-cid.kind; BV ids are
+    /// alphanumeric, so the last dash separates them.
+    private(set) var cachedAudioBvids: Set<String> = []
+
+    static func cachedBvids(from entries: [StreamCache.Entry]) -> Set<String> {
+        var bvids: Set<String> = []
+        for entry in entries where entry.name.hasSuffix(".audio") {
+            let stem = String(entry.name.dropLast(".audio".count))
+            if let dash = stem.lastIndex(of: "-") { bvids.insert(String(stem[..<dash])) }
+        }
+        return bvids
+    }
+
+    func isAudioCached(bvid: String, cid _: UInt64) -> Bool {
+        cachedAudioBvids.contains(bvid)
     }
 
     /// Wipes every cached stream, matching the clear button in YouTube
@@ -1523,7 +1537,9 @@ final class VideoPlayerView: UIView {
     /// mode floats the picture automatically — the system owns the
     /// background transition when the auto flag is on, so no scene-phase
     /// plumbing is needed. Inert where PiP is unavailable (simulator).
-    private let pipController: AVPictureInPictureController?
+    /// var: optional lets of classes have no implicit nil, and this one is
+    /// only decided after super.init (CI 47006790938).
+    private var pipController: AVPictureInPictureController?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
