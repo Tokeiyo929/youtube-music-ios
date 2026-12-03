@@ -533,6 +533,16 @@ final class MusicPlayerModel {
         if liked { kickPrecache() }
     }
 
+    /// Like toggle from the queue row's long-press menu: flips any queue
+    /// track, not just the playing one (YouTube Music's Up Next row menu).
+    /// Same store, same Smart Downloads bump as the playing-row button.
+    func toggleLike(bvid: String) {
+        let liked = LocalLikeStore.toggle(bvid)
+        likedBvids = LocalLikeStore.liked()
+        note("like \(liked ? "on" : "off")")
+        if liked { kickPrecache() }
+    }
+
     /// Jumps to a lyric line's timestamp (YouTube Music's tap-a-line-to-seek).
     /// Clamped against a zero duration; seek() keeps the playing state.
     func seekToLyric(seconds: Double) {
@@ -747,15 +757,40 @@ final class MusicPlayerModel {
         )
         for bvid in order {
             guard let index = queue.firstIndex(where: { $0.bvid == bvid }) else { continue }
-            let target = queue[index]
-            let destination = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
-            guard !StreamCache.has(destination) else { continue }
-            guard let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid) else { continue }
-            guard let audio = stream.audioURL else { continue }
-            if await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination) {
-                refreshCacheStats()
-            }
+            _ = await downloadAudio(for: queue[index])
             try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    /// One track's audio download: resolve, write to the cache, refresh the
+    /// badge counts. Shared by the background precache pass and the queue
+    /// row's 立即缓存 menu item; false also covers "already on disk" and
+    /// "resolve failed" — callers that need to tell those apart check first.
+    private func downloadAudio(for target: DemoTrack) async -> Bool {
+        let destination = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
+        guard !StreamCache.has(destination) else { return false }
+        guard let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid),
+              let audio = stream.audioURL else { return false }
+        let ok = await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination)
+        if ok { refreshCacheStats() }
+        return ok
+    }
+
+    /// The queue row menu's 立即缓存: downloads this one track now instead of
+    /// waiting for the background pass to reach it, with a note so the user
+    /// sees the outcome — the pass itself stays quiet by design.
+    func cacheTrack(at index: Int) async {
+        guard queue.indices.contains(index) else { return }
+        let target = queue[index]
+        let destination = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
+        guard !StreamCache.has(destination) else {
+            note("已缓存「\(target.title)」")
+            return
+        }
+        if await downloadAudio(for: target) {
+            note("已缓存「\(target.title)」")
+        } else {
+            note("缓存失败 \(target.title)")
         }
     }
 
@@ -1587,6 +1622,20 @@ struct QueueView: View {
                             } label: {
                                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
                             }
+                            Button {
+                                player.toggleLike(bvid: item.bvid)
+                            } label: {
+                                Label(player.likedBvids.contains(item.bvid) ? "取消收藏" : "收藏",
+                                      systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            }
+                            Button {
+                                Task { await player.cacheTrack(at: index) }
+                            } label: {
+                                Label("立即缓存", systemImage: "arrow.down.circle")
+                            }
+                            ShareLink(item: item.bilibiliURL) {
+                                Label("分享", systemImage: "square.and.arrow.up")
+                            }
                         }
                     }
                     .onMove(perform: isReordering && query.isEmpty ? { source, destination in
@@ -1624,6 +1673,30 @@ struct QueueView: View {
                                         Text("\(player.playCount(for: item.bvid))\u{00A0}次")
                                             .font(.footnote.monospacedDigit())
                                             .foregroundStyle(PlayerStyle.muted)
+                                    }
+                                }
+                                // Same long-press menu as the queue rows:
+                                // history indices are queue indices too, so
+                                // 下一首播放 and 立即缓存 work unchanged here.
+                                .contextMenu {
+                                    Button {
+                                        player.playNext(at: index)
+                                    } label: {
+                                        Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                                    }
+                                    Button {
+                                        player.toggleLike(bvid: item.bvid)
+                                    } label: {
+                                        Label(player.likedBvids.contains(item.bvid) ? "取消收藏" : "收藏",
+                                              systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                                    }
+                                    Button {
+                                        Task { await player.cacheTrack(at: index) }
+                                    } label: {
+                                        Label("立即缓存", systemImage: "arrow.down.circle")
+                                    }
+                                    ShareLink(item: item.bilibiliURL) {
+                                        Label("分享", systemImage: "square.and.arrow.up")
                                     }
                                 }
                             }
