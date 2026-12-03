@@ -624,19 +624,19 @@ struct CorePlaybackTests {
         state.setLyricOffset(0)
         precondition(state.lyricIndex == 1, "a zero offset restores the plain clock")
 
-        let suite = "coretest.lyricoffset.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
+        let offsetSuite = "coretest.lyricoffset.\(UUID().uuidString)"
+        guard let offsetDefaults = UserDefaults(suiteName: offsetSuite) else {
             preconditionFailure("isolated defaults suite missing")
         }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: defaults) == 0, "an uncalibrated track reads zero")
-        LocalLyricOffsetStore.save(offset: 2.5, bvid: "BV1", defaults: defaults)
-        LocalLyricOffsetStore.save(offset: -1, bvid: "BV2", defaults: defaults)
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: defaults) == 2.5, "a calibration persists per track")
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV2", defaults: defaults) == -1, "a negative calibration persists")
-        LocalLyricOffsetStore.save(offset: 0, bvid: "BV1", defaults: defaults)
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: defaults) == 0, "zero drops the entry")
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV2", defaults: defaults) == -1, "a zero write spares the sibling")
+        defer { offsetDefaults.removePersistentDomain(forName: offsetSuite) }
+        precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: offsetDefaults) == 0, "an uncalibrated track reads zero")
+        LocalLyricOffsetStore.save(offset: 2.5, bvid: "BV1", defaults: offsetDefaults)
+        LocalLyricOffsetStore.save(offset: -1, bvid: "BV2", defaults: offsetDefaults)
+        precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: offsetDefaults) == 2.5, "a calibration persists per track")
+        precondition(LocalLyricOffsetStore.offset(bvid: "BV2", defaults: offsetDefaults) == -1, "a negative calibration persists")
+        LocalLyricOffsetStore.save(offset: 0, bvid: "BV1", defaults: offsetDefaults)
+        precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: offsetDefaults) == 0, "zero drops the entry")
+        precondition(LocalLyricOffsetStore.offset(bvid: "BV2", defaults: offsetDefaults) == -1, "a zero write spares the sibling")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot
