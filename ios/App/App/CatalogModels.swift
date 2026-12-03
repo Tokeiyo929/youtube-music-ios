@@ -164,3 +164,61 @@ enum LocalLikeStore {
         Set(defaults.stringArray(forKey: storageKey) ?? [])
     }
 }
+
+/// Local resume positions: the seconds each track was last parked at, so
+/// reopening a long track continues where it left off (YouTube Music's
+/// resume behavior for podcasts and long videos). Stored as a bvid→seconds
+/// map in UserDefaults, kept here so the Foundation-only core test layer
+/// can exercise it with an isolated defaults suite, exactly like
+/// LocalPlayCounter.
+enum LocalResumePosition {
+    static let storageKey = "local_resume_seconds"
+
+    /// Resume decision: a saved position past the intro and clear of the
+    /// tail continues playback there; intros and near-finished tracks
+    /// restart. An unknown duration (≤ 0) resumes whenever the offset is
+    /// real. Pure so the core test layer pins every boundary.
+    static func resumeOffset(saved: Double?, duration: Double, minimum: Double = 5, tailMargin: Double = 10) -> Double? {
+        guard let saved, saved >= minimum else { return nil }
+        guard duration <= 0 || saved <= duration - tailMargin else { return nil }
+        return saved
+    }
+
+    /// The progress poll runs per second; bucketing to 10-second marks and
+    /// skipping unchanged buckets keeps UserDefaults writes rare.
+    static func saveBucketed(bvid: String, seconds: Double, defaults: UserDefaults = .standard) {
+        let bucket = (seconds / 10).rounded(.down) * 10
+        guard position(for: bvid, defaults: defaults) != bucket else { return }
+        save(bvid: bvid, seconds: bucket, defaults: defaults)
+    }
+
+    static func save(bvid: String, seconds: Double, defaults: UserDefaults = .standard) {
+        var tally = all(defaults: defaults)
+        tally[bvid] = seconds
+        defaults.set(tally, forKey: storageKey)
+    }
+
+    /// Finished tracks restart on the next open, so their entries go away.
+    static func remove(bvid: String, defaults: UserDefaults = .standard) {
+        var tally = all(defaults: defaults)
+        guard tally.removeValue(forKey: bvid) != nil else { return }
+        defaults.set(tally, forKey: storageKey)
+    }
+
+    static func position(for bvid: String, defaults: UserDefaults = .standard) -> Double? {
+        all(defaults: defaults)[bvid]
+    }
+
+    /// Reads the whole map defensively: entries written outside this type
+    /// (or an older app version) must not sink unrelated keys.
+    static func all(defaults: UserDefaults = .standard) -> [String: Double] {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        var tally: [String: Double] = [:]
+        for (bvid, value) in raw {
+            if let n = value as? Double { tally[bvid] = n }
+            else if let n = value as? Int { tally[bvid] = Double(n) }
+            else if let n = value as? NSNumber { tally[bvid] = n.doubleValue }
+        }
+        return tally
+    }
+}

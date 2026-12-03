@@ -18,6 +18,7 @@ struct CorePlaybackTests {
         queueSearchChecks()
         localPlayCounterChecks()
         localLikeStoreChecks()
+        resumePositionChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -115,6 +116,39 @@ struct CorePlaybackTests {
         LocalLikeStore.toggle("BV11113zgENH", defaults: defaults)
         precondition(LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "likes are per-track")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "other track's like stays independent")
+    }
+
+    /// Resume positions (LocalResumePosition): the offset decision skips
+    /// intros and near-finished tracks, the store persists per-track in the
+    /// injected defaults suite, bucketed saves throttle writes, and a
+    /// finished track's entry goes away.
+    static func resumePositionChecks() {
+        precondition(LocalResumePosition.resumeOffset(saved: nil, duration: 300) == nil, "nothing saved restarts")
+        precondition(LocalResumePosition.resumeOffset(saved: 2, duration: 300) == nil, "an intro-sized offset restarts")
+        precondition(LocalResumePosition.resumeOffset(saved: 5, duration: 300) == 5, "the minimum offset resumes")
+        precondition(LocalResumePosition.resumeOffset(saved: 120, duration: 300) == 120, "a mid-track offset resumes")
+        precondition(LocalResumePosition.resumeOffset(saved: 295, duration: 300) == nil, "a near-finished offset restarts")
+        precondition(LocalResumePosition.resumeOffset(saved: 300, duration: 0) == 300, "an unknown duration still resumes")
+        let suite = "coretest.resume.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalResumePosition.position(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "fresh track has no offset")
+        LocalResumePosition.save(bvid: "BV1d6Et6WE8E", seconds: 75, defaults: defaults)
+        precondition(LocalResumePosition.position(for: "BV1d6Et6WE8E", defaults: defaults) == 75)
+        LocalResumePosition.saveBucketed(bvid: "BV11113zgENH", seconds: 14, defaults: defaults)
+        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 10, "bucketed saves round down to the 10s mark")
+        LocalResumePosition.saveBucketed(bvid: "BV11113zgENH", seconds: 17.5, defaults: defaults)
+        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 10, "an unchanged bucket writes nothing")
+        LocalResumePosition.saveBucketed(bvid: "BV11113zgENH", seconds: 21, defaults: defaults)
+        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 20, "a new bucket persists")
+        precondition(LocalResumePosition.position(for: "BV1d6Et6WE8E", defaults: defaults) == 75, "other track's offset stays independent")
+        LocalResumePosition.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalResumePosition.position(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "a finished track's entry goes away")
+        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 20, "removal is per-track")
+        LocalResumePosition.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 20, "a repeated removal is inert")
     }
 
     /// Speed cycle (PlaybackSpeed): the full 1 → 1.25 → 1.5 → 2 → 1 loop,

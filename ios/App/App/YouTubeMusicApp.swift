@@ -302,6 +302,7 @@ final class MusicPlayerModel {
     func togglePlayback() {
         if playbackState.progress >= 1 { seek(0) }
         if playbackState.isPlaying {
+            saveResumePosition()
             playbackState.pause()
             audioPlayer.pause()
             videoPlayer.pause()
@@ -387,13 +388,22 @@ final class MusicPlayerModel {
         // guard latched, or repeat would silently die after that point.
         isHandlingEnd = false
         guard queue.indices.contains(index) else { return }
+        // Park the outgoing track's position before leaving it; resume stores
+        // survive relaunches so reopening a long track continues where it left.
+        saveResumePosition()
         queueIndex = index
         track = queue[index]
         playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
         recordPlay(bvid: track.bvid)
         note("switch \(track.bvid)")
         await refreshBilibiliStreams()
-        seek(0)
+        // Continue-where-you-left-off (YouTube Music's resume): a stored
+        // offset past the intro and clear of the tail picks up there.
+        let resume = LocalResumePosition.resumeOffset(
+            saved: LocalResumePosition.position(for: track.bvid), duration: track.duration
+        )
+        if let resume { note("resume at \(Int(resume))s") }
+        seek((resume ?? 0) / max(track.duration, 1))
         startPlayback()
         updateNowPlaying()
         loadArtworkIfNeeded()
@@ -402,6 +412,12 @@ final class MusicPlayerModel {
     /// Display read for the play tally; @Observable tracks the playCounts
     /// mutation so rows and the player chip update live.
     func playCount(for bvid: String) -> Int { playCounts[bvid] ?? 0 }
+
+    /// Parks the current track's playhead in the resume store. Cheap enough
+    /// to call on every progress tick — the store buckets writes internally.
+    func saveResumePosition() {
+        LocalResumePosition.saveBucketed(bvid: track.bvid, seconds: playbackState.progress * duration)
+    }
 
     /// YouTube Music's "Play next" from the Up Next context menu: moves the
     /// chosen row to directly after the playing row without disturbing
@@ -470,6 +486,8 @@ final class MusicPlayerModel {
         stopSyncTimer()
         audioPlayer.pause()
         videoPlayer.pause()
+        // A finished track restarts from the top on the next open.
+        LocalResumePosition.remove(bvid: track.bvid)
         if repeatMode == .one {
             seek(0)
             startPlayback()
@@ -563,6 +581,7 @@ final class MusicPlayerModel {
         sleepTimer = nil
         sleepDeadline = nil
         if playbackState.isPlaying {
+            saveResumePosition()
             playbackState.pause()
             audioPlayer.pause()
             videoPlayer.pause()
@@ -590,6 +609,7 @@ final class MusicPlayerModel {
     private func syncFromPlayer() {
         guard playbackState.isPlaying else { return }
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
+        saveResumePosition()
         updateNowPlaying()
         if !playbackState.isPlaying {
             handleTrackEnd()
