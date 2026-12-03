@@ -1898,6 +1898,20 @@ struct QueueView: View {
                         if isReordering { player.note("queue reorder mode on") }
                     }
                 }
+                // YTM's Up Next "jump to current": one tap recenters the
+                // sheet on the playing row after scrolling away. Inert with
+                // an empty queue.
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        guard player.queue.indices.contains(player.queueIndex) else { return }
+                        withAnimation { proxy.scrollTo(player.queueIndex, anchor: .top) }
+                        player.note("queue jumped to playing")
+                    } label: {
+                        Image(systemName: "waveform")
+                    }
+                    .accessibilityLabel("回到正在播放")
+                    .disabled(player.queue.isEmpty)
+                }
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } }
             }
             .onChange(of: query) { _, newValue in
