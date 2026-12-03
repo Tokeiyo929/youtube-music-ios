@@ -300,16 +300,19 @@ enum LocalPlaylistStore {
         defaults.set(lists, forKey: storageKey)
     }
 
-    /// Renames a list, keeping its tracks (YTM's playlist edit). The same
-    /// guard as create: a blank or already-taken target is inert so a
-    /// rename can never collide with, or wipe, a filled list; an unknown
-    /// source is inert too. Renaming onto the source itself falls through
-    /// the taken-target guard and leaves the store untouched.
+    /// Renames a list, keeping its tracks (YTM's playlist edit). The
+    /// target is trimmed, and a blank or already-taken one is inert so a
+    /// rename can never collide with, wipe, or strand a list under an
+    /// all-whitespace name (the source is removed, so a whitespace target
+    /// would orphan its tracks); an unknown source is inert too. Renaming
+    /// onto the source itself falls through the taken-target guard and
+    /// leaves the store untouched.
     static func rename(from oldName: String, to newName: String, defaults: UserDefaults = .standard) {
         var lists = dictionary(defaults: defaults)
-        guard let bvids = lists[oldName], !newName.isEmpty, lists[newName] == nil else { return }
+        let target = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let bvids = lists[oldName], !target.isEmpty, lists[target] == nil else { return }
         lists.removeValue(forKey: oldName)
-        lists[newName] = bvids
+        lists[target] = bvids
         defaults.set(lists, forKey: storageKey)
     }
 

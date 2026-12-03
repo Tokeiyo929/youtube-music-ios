@@ -870,7 +870,7 @@ struct CorePlaybackTests {
         // 夜跑 prove the taken-target rename never ran.
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B", "D", "E", "F"], "a rename onto a taken target is inert")
         LocalPlaylistStore.rename(from: "夜跑", to: "  ", defaults: defaults)
-        precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 2, "a blank target is inert")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B", "D", "E", "F"], "a whitespace target is inert — the list is never stranded under a blank name")
         LocalPlaylistStore.rename(from: "夜跑", to: "夜跑", defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B", "D", "E", "F"], "renaming onto itself leaves the list untouched")
         LocalPlaylistStore.rename(from: "夜跑", to: "通勤", defaults: defaults)
