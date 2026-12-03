@@ -14,6 +14,7 @@ struct CorePlaybackTests {
         sleepTimerChecks()
         playNextChecks()
         streamCacheChecks()
+        precacheOrderChecks()
         catalogDecodeChecks()
         queueSearchChecks()
         localPlayCounterChecks()
@@ -246,6 +247,35 @@ struct CorePlaybackTests {
         precondition(StreamCache.formattedSize(0) == "0.0 MB", "an empty cache formats as 0.0 MB")
         precondition(StreamCache.formattedSize(1_048_576) == "1.0 MB", "a mebibyte formats as 1.0 MB")
         precondition(StreamCache.formattedSize(2_621_440) == "2.5 MB", "fractions keep one decimal")
+    }
+
+    /// Smart Downloads worklist (StreamCache.precacheOrder): likes lead,
+    /// recent history fills in the tail, duplicates keep their first
+    /// mention, the list caps, and the guard rails are inert.
+    static func precacheOrderChecks() {
+        precondition(
+            StreamCache.precacheOrder(liked: ["B2", "B1"], recent: ["B3", "B4"], limit: 10)
+                == ["B2", "B1", "B3", "B4"],
+            "likes lead, recent history follows"
+        )
+        precondition(
+            StreamCache.precacheOrder(liked: ["B1"], recent: ["B1", "B2", "B1"], limit: 10)
+                == ["B1", "B2"],
+            "duplicates keep their first mention"
+        )
+        precondition(
+            StreamCache.precacheOrder(liked: ["B1", "B2", "B3"], recent: ["B4", "B5"], limit: 3)
+                == ["B1", "B2", "B3"],
+            "the limit truncates, favoring likes"
+        )
+        precondition(
+            StreamCache.precacheOrder(liked: [], recent: ["B7", "B6"], limit: 5) == ["B7", "B6"],
+            "no likes means recent history leads"
+        )
+        precondition(StreamCache.precacheOrder(liked: ["B1"], recent: [], limit: 5) == ["B1"], "a lone like survives")
+        precondition(StreamCache.precacheOrder(liked: [], recent: [], limit: 5) == [], "an empty worklist is empty")
+        precondition(StreamCache.precacheOrder(liked: ["B1"], recent: ["B2"], limit: 0) == [], "a zero limit is inert")
+        precondition(StreamCache.precacheOrder(liked: ["B1"], recent: ["B2"], limit: -3) == [], "a negative limit is inert")
     }
 
     /// Play history (LocalPlayHistory): re-recording a bvid bumps it back

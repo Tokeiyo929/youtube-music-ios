@@ -82,6 +82,22 @@ enum StreamCache {
         return true
     }
 
+    /// Smart Downloads worklist: liked tracks lead, recent history fills in,
+    /// duplicates keep their first mention, and the list caps so a cold start
+    /// can't hammer the CDN with a hundred resolves. Pure so the core test
+    /// layer can pin the ordering, dedup and limit behavior.
+    static func precacheOrder(liked: [String], recent: [String], limit: Int) -> [String] {
+        guard limit > 0 else { return [] }
+        var seen = Set<String>()
+        var order: [String] = []
+        for bvid in liked + recent where !seen.contains(bvid) {
+            seen.insert(bvid)
+            order.append(bvid)
+            if order.count == limit { break }
+        }
+        return order
+    }
+
     /// Oldest-first eviction until the directory fits the cap. Returns the
     /// file names to delete, in deletion order. Pure so the core test layer
     /// can pin the ordering and the fits-already and single-oversize cases.

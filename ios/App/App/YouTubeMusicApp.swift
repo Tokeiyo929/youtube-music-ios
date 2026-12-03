@@ -240,6 +240,8 @@ final class MusicPlayerModel {
         }
         updateNowPlaying()
         loadArtworkIfNeeded()
+        // Smart Downloads: with the queue in place, warm liked tracks first.
+        kickPrecache()
     }
 
     private func refreshBilibiliStreams() async {
@@ -470,6 +472,9 @@ final class MusicPlayerModel {
         let liked = LocalLikeStore.toggle(track.bvid)
         likedBvids = LocalLikeStore.liked()
         note("like \(liked ? "on" : "off")")
+        // A fresh like jumps the track to the head of the Smart Downloads
+        // worklist, so warm it right away instead of waiting for next launch.
+        if liked { kickPrecache() }
     }
 
     /// Jumps to a lyric line's timestamp (YouTube Music's tap-a-line-to-seek).
@@ -590,6 +595,48 @@ final class MusicPlayerModel {
         StreamCache.clearAll()
         refreshCacheStats()
         note("cache cleared")
+    }
+
+    // MARK: Smart pre-cache (Smart Downloads: liked first, then recent)
+
+    private var isPrecaching = false
+    /// Upper bound on background warmups per pass; a cold start shouldn't
+    /// fire twenty playurl resolves back to back at the CDN.
+    static let precacheLimit = 20
+
+    /// Warms the audio cache for liked tracks first, then recent history
+    /// (Smart Downloads). Skips already-cached tracks and gaps resolves so
+    /// the CDN sees a trickle, not a burst; a failed resolve just skips that
+    /// track and the next pass tries again. Notes stay quiet — the on-screen
+    /// overlay keeps only the last lines and must not be flooded by a task
+    /// the user never asked for.
+    func precacheAudio() async {
+        guard !isPrecaching else { return }
+        isPrecaching = true
+        defer { isPrecaching = false }
+        let order = StreamCache.precacheOrder(
+            liked: likedBvids.sorted(),
+            recent: recentBvids,
+            limit: Self.precacheLimit
+        )
+        for bvid in order {
+            guard let index = queue.firstIndex(where: { $0.bvid == bvid }) else { continue }
+            let target = queue[index]
+            let destination = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
+            guard !StreamCache.has(destination) else { continue }
+            guard let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid) else { continue }
+            guard let audio = stream.audioURL else { continue }
+            if await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination) {
+                refreshCacheStats()
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    /// Fires one precache pass off the main flow: catalog load and a fresh
+    /// like both kick it, the guard inside makes reruns inert.
+    func kickPrecache() {
+        Task { await precacheAudio() }
     }
 
     // MARK: Sleep timer (YouTube Music's overflow menu)
