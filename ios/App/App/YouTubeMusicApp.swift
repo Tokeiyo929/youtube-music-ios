@@ -2202,11 +2202,6 @@ struct MusicHomeView: View {
 
     @State private var isPlaylistPromptPresented = false
     @State private var newPlaylistName = ""
-    // Rename prompt (playlist long-press): plain Bool + plain strings, the
-    // same shape as the create alert, to spare the List's type checker.
-    @State private var isRenamingPlaylist = false
-    @State private var renameTarget = ""
-    @State private var renameDraft = ""
     /// The artist page (YTM's artist page), opened from the title block.
     @State private var isArtistPresented = false
     @State private var artistDetailName = ""
@@ -2299,15 +2294,6 @@ struct MusicHomeView: View {
             Button("取消", role: .cancel) { newPlaylistName = "" }
         } message: {
             Text("将当前曲目加入新歌单")
-        }
-        .alert("重命名歌单", isPresented: $isRenamingPlaylist) {
-            TextField("歌单名称", text: $renameDraft)
-            Button("保存") {
-                player.renamePlaylist(renameTarget, to: renameDraft)
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("重命名不改歌单里的曲目")
         }
     }
 
@@ -2457,6 +2443,21 @@ struct QueueView: View {
     /// commits the whole Up Next into it.
     @State private var isSaveQueuePrompted = false
     @State private var saveQueueName = ""
+    // Rename prompt (playlist long-press): plain Bool + plain strings, the
+    // same shape as the create alert, to spare the List's type checker.
+    @State private var isRenamingPlaylist = false
+    @State private var renameTarget = ""
+    @State private var renameDraft = ""
+
+    /// The long-press 重命名 entry: stages the row's list name into the
+    /// draft, then opens the naming alert. A named method (not an inline
+    /// multi-statement closure) keeps the 歌单 row call site off the
+    /// queue List's type-check cliff (run 47124019922).
+    private func renameTapped(_ name: String) {
+        renameTarget = name
+        renameDraft = name
+        isRenamingPlaylist = true
+    }
 
     /// Commits the current term to the persisted history (dedupe + cap in
     /// the pure helper). Blank queries record nothing.
@@ -2697,9 +2698,7 @@ struct QueueView: View {
                         Section("歌单") {
                             ForEach(player.playlists, id: \.name) { playlist in
                                 PlaylistRow(name: playlist.name, onRename: {
-                                    renameTarget = playlist.name
-                                    renameDraft = playlist.name
-                                    isRenamingPlaylist = true
+                                    renameTapped(playlist.name)
                                 }) {
                                     detailPlaylistName = playlist.name
                                     isPlaylistDetailPresented = true
@@ -2802,6 +2801,15 @@ struct QueueView: View {
                 Button("取消", role: .cancel) { saveQueueName = "" }
             } message: {
                 Text("当前队列的 \(player.queue.count) 首会进入这个歌单；已有的歌会跳过。")
+            }
+            .alert("重命名歌单", isPresented: $isRenamingPlaylist) {
+                TextField("歌单名称", text: $renameDraft)
+                Button("保存") {
+                    player.renamePlaylist(renameTarget, to: renameDraft)
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("重命名不改歌单里的曲目")
             }
             .onChange(of: query) { _, newValue in
                 if !newValue.isEmpty { isReordering = false }
