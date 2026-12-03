@@ -105,6 +105,7 @@ final class MusicPlayerModel {
         installLockScreenControls()
         observeAudioSessionInterruptions()
         playCounts = LocalPlayCounter.counts()
+        localPlayCounts = LocalPlayCounter.counts()
         likedBvids = LocalLikeStore.liked()
         recentBvids = LocalPlayHistory.recentBvids()
         speed = LocalPlaybackSpeedStore.speed() ?? 1.0
@@ -657,6 +658,29 @@ final class MusicPlayerModel {
         await playPlaylist(name)
     }
 
+    /// 每日混合's candidates: the pure mix over this queue from local
+    /// signals, seeded by the calendar day so the order shifts daily.
+    var dailyMixBvids: [String] {
+        PlaybackState.dailyMix(
+            counts: localPlayCounts, liked: likedBvids, recent: recentBvids,
+            catalogBvids: queue.map(\.bvid),
+            daySeed: Int(Date().timeIntervalSince1970 / 86400), limit: 25
+        )
+    }
+
+    /// 每日混合's play action: the same queue takeover as a playlist — the
+    /// mix becomes Up Next in its scored order.
+    func playDailyMix() async {
+        let indices = PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: dailyMixBvids)
+        guard !indices.isEmpty else {
+            note("no mix yet — play or like something first")
+            return
+        }
+        queue = indices.map { queue[$0] }
+        queueIndex = 0
+        await play(at: 0)
+    }
+
     /// Parks the current track's playhead in the resume store. Cheap enough
     /// to call on every progress tick — the store buckets writes internally.
     func saveResumePosition() {
@@ -720,6 +744,10 @@ final class MusicPlayerModel {
     /// the source of truth across launches. The inline default keeps init's
     /// early self-calls (lock-screen wiring) legal before the load line.
     private(set) var likedBvids: Set<String> = []
+    /// 每日混合's personal signal: local tallies only. The playCounts dict
+    /// mixes in server play_count seeds, and popularity is not "you played
+    /// this" — the mix must stay personal.
+    private(set) var localPlayCounts: [String: Int] = [:]
 
     var isLiked: Bool { likedBvids.contains(track.bvid) }
 
@@ -756,6 +784,7 @@ final class MusicPlayerModel {
     private func recordPlay(bvid: String) {
         let local = LocalPlayCounter.increment(bvid: bvid)
         playCounts[bvid] = local
+        localPlayCounts[bvid] = local
         LocalPlayHistory.record(bvid: bvid)
         recentBvids = LocalPlayHistory.recentBvids()
         note("play-count \(local) \(bvid)")
@@ -2206,6 +2235,14 @@ struct QueueView: View {
                             }
                         }
                     }
+                    // 每日混合 (YTM's Daily Mix): one row over the
+                    // personal local-signal mix; tap takes the queue over
+                    // in scored order, same takeover as a playlist.
+                    if query.isEmpty, !player.dailyMixBvids.isEmpty {
+                        Section("每日混合") {
+                            DailyMixRow()
+                        }
+                    }
                     // 歌单 section (YTM's library playlists): one row per
                     // local playlist, its catalog-mapped count as "N 首".
                     // Tap plays the list in its own order; long-press deletes.
@@ -2420,6 +2457,38 @@ private struct PlaylistRow: View {
         }
         .contextMenu {
             Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
+        }
+    }
+}
+
+/// 每日混合's single row (YTM's Daily Mix card): the mix's count and a
+/// play action that takes the queue over in scored order. Standalone
+/// view, same type-check-cliff rule as PlaylistRow.
+private struct DailyMixRow: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        let count = player.dailyMixBvids.count
+        Button {
+            Task { await player.playDailyMix() }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("每日混合")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(count) 首")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
         }
     }
 }

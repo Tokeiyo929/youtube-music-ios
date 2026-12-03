@@ -37,6 +37,7 @@ struct CorePlaybackTests {
         localPlaylistStoreChecks()
         searchScopeChecks()
         queueStoreChecks()
+        dailyMixChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -778,6 +779,27 @@ struct CorePlaybackTests {
         precondition(PlaybackState.searchPasses(scope: .artist, title: "金玉良缘", artist: "守家老锤石", query: "守家") == true, "the artist scope matches the artist")
         precondition(PlaybackState.searchPasses(scope: .artist, title: "金玉良缘", artist: "守家老锤石", query: "良缘") == false, "the artist scope ignores the title")
         precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "良缘 锤石") == false, "a term spanning both fields matches nothing")
+    }
+
+    /// 每日混合 (PlaybackState.dailyMix): local signals score the catalog
+    /// (capped counts, like bonus, recency decay), zero-score rows stay
+    /// out, the cap applies, and the calendar-day seed rotates the picked
+    /// order without changing its membership.
+    static func dailyMixChecks() {
+        let catalog = ["A", "B", "C", "D", "E"]
+        // A: 30 raw plays, capped to 20. B: 12 plays + recency 8 (first in
+        // recent) = 20 — the bvid tie-break puts A ahead. C: 3 plays +
+        // recency 3 (sixth slot) = 6. D: like only = 5. E: no signal.
+        let counts = ["A": 30, "B": 12, "C": 3]
+        let liked: Set<String> = ["D"]
+        let recent = ["B", "Z", "Z", "Z", "Z", "C"]
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25) == ["A", "B", "C", "D"], "score order with the bvid tie-break; the cap keeps 30 plays at 20")
+        precondition(!PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25).contains("E"), "a never-touched row scores zero and stays out")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25) == ["B", "C", "D", "A"], "the day seed rotates the picked order")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25).sorted() == ["A", "B", "C", "D"], "rotation keeps the membership")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 2) == ["B", "A"], "the cap trims the tail before rotation")
+        precondition(PlaybackState.dailyMix(counts: [:], liked: [], recent: [], catalogBvids: catalog, daySeed: 5, limit: 25) == [], "no signals, no mix")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: [], daySeed: 5, limit: 25) == [], "an empty catalog maps nothing")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

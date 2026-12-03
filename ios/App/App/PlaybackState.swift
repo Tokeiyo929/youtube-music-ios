@@ -256,4 +256,29 @@ struct PlaybackState {
             return artist.localizedCaseInsensitiveContains(trimmed)
         }
     }
+
+    /// 每日混合 (YTM's Daily Mix): a personal mix over the catalog built
+    /// from local signals only — play counts (capped so one replayed
+    /// track can't dominate), likes and listening recency — ranked by
+    /// score, then rotated by the calendar-day seed so the order shifts
+    /// daily without losing the ranking. Tracks never played, liked or
+    /// recently heard score zero and stay out. Pure so the core test layer
+    /// pins the scoring, the cap, the exclusion and the per-day rotation.
+    static func dailyMix(counts: [String: Int], liked: Set<String>, recent: [String], catalogBvids: [String], daySeed: Int, limit: Int) -> [String] {
+        var recency: [String: Int] = [:]
+        for (index, bvid) in recent.enumerated() where recency[bvid] == nil { recency[bvid] = index }
+        let scored = catalogBvids
+            .map { bvid -> (bvid: String, score: Int) in
+                let count = min(max(counts[bvid] ?? 0, 0), 20)
+                let like = liked.contains(bvid) ? 5 : 0
+                let fresh = recency[bvid].map { max(0, 8 - $0) } ?? 0
+                return (bvid, count + like + fresh)
+            }
+            .filter { $0.score > 0 }
+            .sorted { $0.score != $1.score ? $0.score > $1.score : $0.bvid < $1.bvid }
+        let picked = scored.prefix(max(limit, 0)).map(\.bvid)
+        guard !picked.isEmpty else { return [] }
+        let shift = daySeed % picked.count
+        return Array(picked[shift...] + picked[..<shift])
+    }
 }
