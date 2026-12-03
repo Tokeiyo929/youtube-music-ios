@@ -696,6 +696,19 @@ final class MusicPlayerModel {
         await playAlbum(name)
     }
 
+    /// The album page's 加入队列: the album's own rows line up at the
+    /// queue's tail without touching playback, so the current song keeps
+    /// playing while the album waits its turn. The indices snapshot into
+    /// track values first — they name positions in the pre-append queue.
+    func appendAlbum(_ name: String) async {
+        let rows = albumIndices(name).map { queue[$0] }
+        guard !rows.isEmpty else {
+            note("album \(name) empty in catalog")
+            return
+        }
+        queue.append(contentsOf: rows)
+    }
+
     /// The artist/album pages' hero line (YTM's aggregate runtime): the
     /// group's own "N 首 · X 分钟" spelled by queueSummary, which those
     /// pages share with the queue title.
@@ -3179,8 +3192,8 @@ private struct ArtistDetailView: View {
 }
 
 /// The album page (YTM's album page): the same shape as the artist page —
-/// a big icon hero beside the name and track count, the 播放全部/随机播放
-/// pills, then every catalog track from that album in catalog order.
+/// a big icon hero beside the name and track count, the 播放全部/随机播放/
+/// 加入队列 pills, then every catalog track from that album in catalog order.
 /// QueueRow keeps the generic row menu.
 private struct AlbumDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
@@ -3259,6 +3272,20 @@ private struct AlbumDetailView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "shuffle")
                                 Text("随机播放")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(PlayerStyle.surface, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                        Button {
+                            Task { await player.appendAlbum(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "text.badge.plus")
+                                Text("加入队列")
                             }
                             .font(.callout.weight(.semibold))
                             .foregroundStyle(.white)
