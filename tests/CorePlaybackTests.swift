@@ -41,6 +41,7 @@ struct CorePlaybackTests {
         dailyMixChecks()
         shareTextChecks()
         hotChartChecks()
+        artistGroupChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -827,6 +828,17 @@ struct CorePlaybackTests {
         precondition(PlaybackState.hotChart(counts: counts, catalogBvids: ["D"], limit: 50) == [], "a zero-count catalog charts nothing")
         precondition(PlaybackState.hotChart(counts: [:], catalogBvids: catalog, limit: 50) == [], "no counts, no chart")
         precondition(PlaybackState.hotChart(counts: counts, catalogBvids: [], limit: 50) == [], "an empty catalog maps nothing")
+    }
+
+    /// 库的艺人 (PlaybackState.artistGroups): distinct artists in
+    /// first-seen order with row counts; blank names stay out.
+    static func artistGroupChecks() {
+        let groups = PlaybackState.artistGroups(artists: ["周杰倫", "林宥嘉", "周杰倫"])
+        precondition(groups.count == 2, "the grouping dedupes artists")
+        precondition(groups[0].name == "周杰倫" && groups[0].count == 2, "first-seen order keeps the first artist ahead")
+        precondition(groups[1].name == "林宥嘉" && groups[1].count == 1, "each group counts its rows")
+        precondition(PlaybackState.artistGroups(artists: ["周杰倫", "", "周杰倫"]) == [(name: "周杰倫", count: 2)], "a blank name never groups")
+        precondition(PlaybackState.artistGroups(artists: []).isEmpty, "no rows, no groups")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

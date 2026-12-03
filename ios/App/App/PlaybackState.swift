@@ -312,4 +312,17 @@ struct PlaybackState {
             .map(\.element)
         return Array(ranked.prefix(max(limit, 0)))
     }
+
+    /// 库的艺人 rows (YTM's library artists tab): distinct artist names
+    /// in first-seen catalog order with their row counts; blank names stay
+    /// out. Pure so the core test layer pins the grouping.
+    static func artistGroups(artists: [String]) -> [(name: String, count: Int)] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for name in artists where !name.isEmpty {
+            if counts[name] == nil { order.append(name) }
+            counts[name, default: 0] += 1
+        }
+        return order.map { (name: $0, count: counts[$0] ?? 0) }
+    }
 }

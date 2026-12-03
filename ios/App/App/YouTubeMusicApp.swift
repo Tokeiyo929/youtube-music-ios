@@ -2164,6 +2164,9 @@ struct QueueView: View {
     /// the list's own tracks, with 播放全部 and per-row removal.
     @State private var isPlaylistDetailPresented = false
     @State private var detailPlaylistName = ""
+    /// The artist page, opened from a 艺人 library row.
+    @State private var isArtistDetailPresented = false
+    @State private var artistDetailName = ""
 
     /// Commits the current term to the persisted history (dedupe + cap in
     /// the pure helper). Blank queries record nothing.
@@ -2207,6 +2210,12 @@ struct QueueView: View {
     /// section over it.
     private var chartIndices: [Int] {
         PlaybackState.playlistOrder(catalogBvids: player.queue.map(\.bvid), wanted: player.hotChartBvids)
+    }
+
+    /// The 艺人 section's rows (YTM's library artists): distinct artists
+    /// with their catalog counts, grouped by the pure helper.
+    private var artistGroups: [(name: String, count: Int)] {
+        PlaybackState.artistGroups(artists: player.queue.map(\.artist))
     }
 
     var body: some View {
@@ -2356,6 +2365,19 @@ struct QueueView: View {
                             }
                         }
                     }
+                    // 艺人 section (YTM's library artists): one row per
+                    // distinct artist with its catalog count; tap opens the
+                    // artist page.
+                    if query.isEmpty, !artistGroups.isEmpty {
+                        Section("艺人") {
+                            ForEach(artistGroups, id: \.name) { group in
+                                ArtistGroupRow(name: group.name, count: group.count) {
+                                    artistDetailName = group.name
+                                    isArtistDetailPresented = true
+                                }
+                            }
+                        }
+                    }
                     // 歌单 section (YTM's library playlists): one row per
                     // local playlist, its catalog-mapped count as "N 首".
                     // Tap plays the list in its own order; long-press deletes.
@@ -2385,6 +2407,9 @@ struct QueueView: View {
                 // sheet from a 歌单 row tap.
                 .sheet(isPresented: $isPlaylistDetailPresented) {
                     PlaylistDetailView(name: detailPlaylistName)
+                }
+                .sheet(isPresented: $isArtistDetailPresented) {
+                    ArtistDetailView(name: artistDetailName)
                 }
             }
             // YTM's Up Next opens with the current track at the top; the
@@ -2706,6 +2731,40 @@ private struct HotChartRow: View {
                 .foregroundStyle(rank <= 3 ? .white : PlayerStyle.muted)
                 .frame(width: 24)
             QueueRow(index: index, icon: "flame", highlightsPlaying: true)
+        }
+    }
+}
+
+/// One row of the 艺人 section (YTM's library artists): the icon hero,
+/// the artist's name and its catalog count; the tap callback opens the
+/// artist page. Standalone view, same type-check-cliff rule as PlaylistRow.
+private struct ArtistGroupRow: View {
+    let name: String
+    let count: Int
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 10) {
+                Image(systemName: "music.person")
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(count) 首")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+            .padding(.vertical, 4)
         }
     }
 }
