@@ -34,6 +34,7 @@ struct CorePlaybackTests {
         listenStatsChecks()
         warmupTargetChecks()
         playlistOrderChecks()
+        localPlaylistStoreChecks()
         queueStoreChecks()
         print("CORE PLAYBACK PASS")
     }
@@ -722,6 +723,44 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistOrder(catalogBvids: catalog, wanted: ["A", "A", "C", "A"]) == [0, 2], "duplicate mentions keep one row each")
         precondition(PlaybackState.playlistOrder(catalogBvids: ["A", "B", "A", "C"], wanted: ["A"]) == [0], "a repeated catalog bvid keeps its first position")
         precondition(PlaybackState.playlistOrder(catalogBvids: [], wanted: ["A"]) == [], "an empty catalog maps nothing")
+    }
+
+    /// Local playlist storage (LocalPlaylistStore): the CRUD round-trips
+    /// through an isolated defaults suite — blank and duplicate creates are
+    /// inert, toggle flips membership, reorder permutes the stored order,
+    /// reorder of an unknown list is inert, and delete removes the list.
+    static func localPlaylistStoreChecks() {
+        let suite = "coretest.playlist.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "no playlists stored yet")
+
+        LocalPlaylistStore.create("", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "a blank name creates nothing")
+        LocalPlaylistStore.create("夜跑", defaults: defaults)
+        LocalPlaylistStore.create("夜跑", defaults: defaults)
+        let afterCreate = LocalPlaylistStore.playlists(defaults: defaults)
+        precondition(afterCreate.count == 1 && afterCreate[0].name == "夜跑" && afterCreate[0].bvids.isEmpty, "duplicate create is inert and the list starts empty")
+
+        precondition(LocalPlaylistStore.toggle(bvid: "A", name: "夜跑", defaults: defaults), "toggle reports the add")
+        LocalPlaylistStore.toggle(bvid: "B", name: "夜跑", defaults: defaults)
+        LocalPlaylistStore.toggle(bvid: "C", name: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistStore.contains(bvid: "A", name: "夜跑", defaults: defaults), "contains sees membership")
+        precondition(LocalPlaylistStore.toggle(bvid: "A", name: "夜跑", defaults: defaults) == false, "toggle reports the removal")
+        LocalPlaylistStore.toggle(bvid: "A", name: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["B", "C", "A"], "membership order is append order")
+
+        LocalPlaylistStore.reorder(name: "夜跑", from: IndexSet(integer: 2), to: 0, defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["A", "B", "C"], "reorder permutes the stored order")
+        LocalPlaylistStore.reorder(name: "夜跑", from: IndexSet(integersIn: 0...1), to: 3, defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B"], "a block move lands past the tail")
+        LocalPlaylistStore.reorder(name: "不存在", from: IndexSet(integer: 0), to: 1, defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 1, "reorder of an unknown list is inert")
+
+        LocalPlaylistStore.delete("夜跑", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "delete removes the list")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

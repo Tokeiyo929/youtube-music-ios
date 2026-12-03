@@ -610,6 +610,22 @@ final class MusicPlayerModel {
         note("playlist \(name) deleted")
     }
 
+    /// Playlist detail drag-to-reorder: the detail page shows the catalog
+    /// mapping in playlist order, so its row offsets map onto the stored
+    /// bvid slots through playlistIndices. Rows the catalog dropped stay in
+    /// place around the moved block; a destination past the last mapped row
+    /// parks the block at the stored list's end.
+    func reorderPlaylist(name: String, from offsets: IndexSet, to displayedDestination: Int) {
+        let display = playlistIndices(name: name)
+        let slots = IndexSet(offsets.compactMap { display.indices.contains($0) ? display[$0] : nil })
+        guard !slots.isEmpty else { return }
+        let bvids = LocalPlaylistStore.playlists().first(where: { $0.name == name })?.bvids ?? []
+        let destination = display.indices.contains(displayedDestination) ? display[displayedDestination] : bvids.count
+        LocalPlaylistStore.reorder(name: name, from: slots, to: destination)
+        refreshPlaylists()
+        note("playlist \(name) reordered")
+    }
+
     /// The queue indices a playlist maps to, in the playlist's own order —
     /// rows the catalog no longer carries fold out.
     func playlistIndices(name: String) -> [Int] {
@@ -2371,6 +2387,10 @@ private struct PlaylistRow: View {
 private struct PlaylistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
+    /// Edit mode (YTM's playlist page 编辑 button): drag handles move rows
+    /// through the stored playlist order. Explicit cases — the ternary
+    /// inference chokes the app target's compiler.
+    @State private var isReordering = false
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
@@ -2393,12 +2413,21 @@ private struct PlaylistDetailView: View {
                 ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
                     PlaylistDetailRow(index: index, playlist: name)
                 }
+                .onMove { source, destination in
+                    player.reorderPlaylist(name: name, from: source, to: destination)
+                }
             } header: {
                 Text("\(indices.count) 首")
             }
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(isReordering ? "完成" : "编辑") { isReordering.toggle() }
+            }
+        }
+        .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
         .preferredColorScheme(.dark)
     }
 }

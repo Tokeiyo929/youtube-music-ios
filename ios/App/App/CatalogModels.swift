@@ -292,6 +292,17 @@ enum LocalPlaylistStore {
         dictionary(defaults: defaults)[name]?.contains(bvid) ?? false
     }
 
+    /// Drag-to-reorder (YTM's playlist page edit mode): replays the move
+    /// over the stored bvid order through PlaybackState.moved, the same
+    /// permutation the queue's reorder uses. Unknown or empty lists are
+    /// inert.
+    static func reorder(name: String, from source: IndexSet, to destination: Int, defaults: UserDefaults = .standard) {
+        var lists = dictionary(defaults: defaults)
+        guard let bvids = lists[name], !bvids.isEmpty else { return }
+        lists[name] = PlaybackState.moved(bvids, from: source, to: destination)
+        defaults.set(lists, forKey: storageKey)
+    }
+
     private static func dictionary(defaults: UserDefaults) -> [String: [String]] {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var lists: [String: [String]] = [:]
