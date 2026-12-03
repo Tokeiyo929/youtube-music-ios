@@ -1695,7 +1695,17 @@ struct MusicHomeView: View {
             .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
             actionButton("bubble.left.fill", value: "4")
             actionButton("plus", value: "Save")
-            ShareLink(item: player.track.bilibiliURL) {
+            // Share chip, YouTube Music's share menu: plain link, or one
+            // stamped with ?t=<seconds> so Bilibili's web player opens the
+            // recipient straight at this moment.
+            Menu {
+                ShareLink(item: player.track.bilibiliURL) {
+                    Label("分享", systemImage: "arrowshape.turn.up.right.fill")
+                }
+                ShareLink(item: BilibiliLink.timeStamped(player.track.bilibiliURL, at: player.progress * player.duration)) {
+                    Label("从当前进度分享 (\(timeString))", systemImage: "clock")
+                }
+            } label: {
                 HStack(spacing: 6) { Image(systemName: "arrowshape.turn.up.right.fill"); Text("90") }
                     .padding(.horizontal, 14)
                     .frame(height: 40)

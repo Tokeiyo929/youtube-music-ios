@@ -1,5 +1,23 @@
 import Foundation
 
+/// Share-link time stamps (YouTube Music's "share at time"): Bilibili's web
+/// player honors `?t=<seconds>`, so a mid-track share link drops the
+/// recipient straight into the moment. Pure so the core test layer can pin
+/// the query splicing.
+enum BilibiliLink {
+    /// Appends (or replaces) the `t` query item. Zero/negative and
+    /// unparseable inputs return the URL untouched — a fresh track has no
+    /// moment worth deep-linking to.
+    static func timeStamped(_ url: URL, at seconds: Double) -> URL {
+        guard seconds > 0, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        var items = components.queryItems ?? []
+        items.removeAll { $0.name == "t" }
+        items.append(URLQueryItem(name: "t", value: String(Int(seconds))))
+        components.queryItems = items
+        return components.url ?? url
+    }
+}
+
 struct BilibiliStream {
     let audioURL: URL?
     let videoURL: URL?

@@ -30,6 +30,7 @@ struct CorePlaybackTests {
         playbackModeChecks()
         volumeChecks()
         lyricScaleChecks()
+        bilibiliLinkChecks()
         queueStoreChecks()
         print("CORE PLAYBACK PASS")
     }
@@ -637,6 +638,28 @@ struct CorePlaybackTests {
         LocalLyricOffsetStore.save(offset: 0, bvid: "BV1", defaults: offsetDefaults)
         precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: offsetDefaults) == 0, "zero drops the entry")
         precondition(LocalLyricOffsetStore.offset(bvid: "BV2", defaults: offsetDefaults) == -1, "a zero write spares the sibling")
+    }
+
+    /// Share-link time stamps (BilibiliLink.timeStamped): the ?t= query
+    /// item lands on queryless URLs, merges into existing queries, replaces
+    /// a stale stamp instead of stacking, and zero/negative or unparseable
+    /// inputs return the URL untouched.
+    static func bilibiliLinkChecks() {
+        let plain = URL(string: "https://www.bilibili.com/video/BV1abc")!
+        let stamped = BilibiliLink.timeStamped(plain, at: 204.7)
+        precondition(stamped.absoluteString == "https://www.bilibili.com/video/BV1abc?t=204", "a queryless link gains ?t=")
+        let withQuery = URL(string: "https://www.bilibili.com/video/BV1abc?p=2")!
+        let merged = BilibiliLink.timeStamped(withQuery, at: 60)
+        precondition(merged.query?.contains("p=2") == true && merged.query?.contains("t=60") == true, "an existing query keeps its items")
+        let restamped = BilibiliLink.timeStamped(URL(string: "https://www.bilibili.com/video/BV1abc?t=10")!, at: 90)
+        precondition(restamped.query == "t=90", "a stale stamp is replaced, not stacked")
+        let zero = BilibiliLink.timeStamped(plain, at: 0)
+        precondition(zero == plain, "zero seconds shares the plain link")
+        let negative = BilibiliLink.timeStamped(plain, at: -3)
+        precondition(negative == plain, "a negative stamp is inert")
+        let readback = URLComponents(url: stamped, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "t" })?.value
+        precondition(readback == "204", "the stamp parses back as plain seconds")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot
