@@ -5,6 +5,7 @@ import UIKit
 import Observation
 import AVKit
 import Combine
+import CoreImage.CIFilterBuiltins
 
 @main
 struct YouTubeMusicApp: App {
@@ -664,6 +665,11 @@ final class MusicPlayerModel {
     /// same timeControlStatus watcher that feeds the diagnostics.
     private(set) var isBuffering = false
 
+    /// The player's thematic background: the artwork's average color darkened
+    /// into the brand red (YouTube Music paints the player from the album
+    /// art). nil keeps the fixed brand background when the art never loads.
+    private(set) var themeColor: Color?
+
     /// Retry chip action: re-resolve streams for the current track. The
     /// playurl gate 403s signed URLs intermittently, so one tap usually
     /// brings the stream back without a relaunch.
@@ -915,6 +921,7 @@ extension MusicPlayerModel {
         guard artworkSource != track.artworkURL else { return }
         artworkSource = track.artworkURL
         cachedArtwork = nil
+        themeColor = nil
         updateNowPlaying()
         let source = track.artworkURL
         Task {
@@ -922,12 +929,39 @@ extension MusicPlayerModel {
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let image = UIImage(data: data) else { return }
             let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            let average = Self.artworkAverageColor(image)
             await MainActor.run {
                 guard artworkSource == source else { return }
                 cachedArtwork = artwork
+                themeColor = average.map { PlayerStyle.thematicBackground(from: $0) }
                 updateNowPlaying()
             }
         }
+    }
+
+    /// One-pass CIAreaAverage over a 24×24 downsample, which keeps the
+    /// kernel's cost trivial regardless of source resolution. Returns nil
+    /// when CoreImage cannot produce a kernel output; the caller keeps the
+    /// fixed brand background then. Static so a harness probe could call it
+    /// without the whole model.
+    static func artworkAverageColor(_ image: UIImage) -> UIColor? {
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        guard let cgImage = sample.cgImage else { return nil }
+        let ciImage = CIImage(cgImage: cgImage)
+        guard let filter = CIFilter(name: "CIAreaAverage", parameters: [
+            kCIInputImageKey: ciImage,
+            kCIInputExtentKey: CIVector(cgRect: ciImage.extent),
+        ]), let output = filter.outputImage else { return nil }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = CIContext(options: [.workingColorSpace: NSNull()])
+        context.render(
+            output, toBitmap: &pixel, rowBytes: 4,
+            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+            format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB()
+        )
+        return UIColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
     }
 }
 
@@ -1011,12 +1045,31 @@ extension MusicPlayerModel {
 }
 
 private enum PlayerStyle {
-    static let background = Color(red: 0.16, green: 0.035, blue: 0.04)
+    /// Brand background channels kept separate so thematicBackground can mix
+    /// numerically — Color.red is the system named color, not a component.
+    private static let brandChannels = (red: 0.16, green: 0.035, blue: 0.04)
+    static let background = Color(red: brandChannels.red, green: brandChannels.green, blue: brandChannels.blue)
     static let surface = Color.white.opacity(0.12)
     static let muted = Color.white.opacity(0.68)
     // Matches the margins Apple Music uses on iPhone; oversized paddings made
     // the player spill past one screen on real devices.
     static let sidePadding: CGFloat = 24
+
+    /// The fixed brand red blended toward the artwork's average color: 70%
+    /// brand keeps the player dark and legible, the 30% art tint makes each
+    /// track carry its own mood without washing out the white text.
+    static func thematicBackground(from average: UIColor) -> Color {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        average.getRed(&red, &green: &green, blue: &blue, alpha: &alpha)
+        func blend(_ channel: CGFloat, brand: CGFloat) -> Double {
+            0.7 * Double(brand) + 0.3 * Double(channel)
+        }
+        return Color(
+            red: blend(red, brand: brandChannels.red),
+            green: blend(green, brand: brandChannels.green),
+            blue: blend(blue, brand: brandChannels.blue)
+        )
+    }
 }
 
 struct MusicHomeView: View {
@@ -1093,7 +1146,13 @@ struct MusicHomeView: View {
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
-            .background(PlayerStyle.background.ignoresSafeArea())
+            .background(
+                // Thematic background: the artwork's tint once its average
+                // color lands, the brand red until then.
+                (player.themeColor ?? PlayerStyle.background)
+                    .ignoresSafeArea()
+                    .animation(.easeInOut(duration: 0.5), value: player.themeColor)
+            )
         }
         .sheet(isPresented: $player.isLyricsPresented) {
             let _ = print("HARNESS lyrics sheet content built")
@@ -1403,7 +1462,7 @@ struct LyricsView: View {
     @State private var lastUserScroll = Date.distantPast
 
     var body: some View {
-        ZStack { PlayerStyle.background.ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }
+        ZStack { (player.themeColor ?? PlayerStyle.background).ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }
                             // Tap a line to jump there (YTM lyrics); the
                             // currentLyricIndex change drives the auto-scroll.
                             .contentShape(Rectangle())
