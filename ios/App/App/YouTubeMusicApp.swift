@@ -2132,33 +2132,14 @@ struct QueueView: View {
                     // 歌单 section (YTM's library playlists): one row per
                     // local playlist, its catalog-mapped count as "N 首".
                     // Tap plays the list in its own order; long-press deletes.
+                    // The row lives in PlaylistRow — this List's body already
+                    // sits near the type-check cliff, and an inline closure
+                    // with a method-call interpolation pushed it over
+                    // (run 47053630769).
                     if query.isEmpty, !player.playlists.isEmpty {
                         Section("歌单") {
                             ForEach(player.playlists, id: \.name) { playlist in
-                                Button {
-                                    Task { await player.playPlaylist(playlist.name) }
-                                } label: {
-                                    HStack(spacing: 14) {
-                                        Image(systemName: "music.note.list")
-                                            .font(.body)
-                                            .foregroundStyle(PlayerStyle.tint)
-                                            .frame(width: 34)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(playlist.name)
-                                                .font(.callout.weight(.semibold))
-                                                .foregroundStyle(.white)
-                                                .lineLimit(1)
-                                            Text("\(player.playlistIndices(name: playlist.name).count) 首")
-                                                .font(.caption)
-                                                .foregroundStyle(.white.opacity(0.65))
-                                        }
-                                        Spacer()
-                                    }
-                                    .padding(.vertical, 4)
-                                }
-                                .contextMenu {
-                                    Button("删除歌单", role: .destructive) { player.deletePlaylist(playlist.name) }
-                                }
+                                PlaylistRow(name: playlist.name)
                             }
                         }
                     }
@@ -2319,6 +2300,42 @@ private struct RoutePicker: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+/// One playlist row in the queue sheet's 歌单 section: tap plays the list
+/// in its own order, long-press deletes it. A standalone view keeps the
+/// method-call interpolation out of the queue List's type-check load.
+private struct PlaylistRow: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let name: String
+
+    var body: some View {
+        let count = player.playlistIndices(name: name).count
+        Button {
+            Task { await player.playPlaylist(name) }
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "music.note.list")
+                    .font(.body)
+                    .foregroundStyle(PlayerStyle.tint)
+                    .frame(width: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(count) 首")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
+        .contextMenu {
+            Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
+        }
+    }
 }
 
 private struct QueueRow: View {
