@@ -1735,9 +1735,21 @@ struct LyricsView: View {
 struct QueueView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var query = ""
+    /// Recent search terms (YouTube Music's search history): suggestions
+    /// under the field while it is empty, persisted across launches.
+    @State private var searchHistory = LocalSearchHistory.all()
     /// Reorder mode (Up Next's drag handles). Kept explicit — tapping a row
     /// plays it, so drag and tap must never fight for the same gesture.
     @State private var isReordering = false
+
+    /// Commits the current term to the persisted history (dedupe + cap in
+    /// the pure helper). Blank queries record nothing.
+    private func recordSearch() {
+        let updated = LocalSearchHistory.updated(searchHistory, with: query)
+        guard updated != searchHistory else { return }
+        searchHistory = updated
+        LocalSearchHistory.save(updated)
+    }
 
     /// Indices surviving the search filter, in queue order; each stays an
     /// original-queue index so tapping a row still plays the right track.
@@ -1771,6 +1783,7 @@ struct QueueView: View {
                     TextField("搜索队列", text: $query)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .onSubmit { recordSearch() }
                     if !query.isEmpty {
                         Button { query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -1784,6 +1797,26 @@ struct QueueView: View {
                 .padding(.horizontal, PlayerStyle.sidePadding)
                 .padding(.top, 8)
                 List {
+                    // Search history (YouTube Music's suggestions): tappable
+                    // recent terms while the field is empty. Tapping fills
+                    // the field and records the term so it moves to the
+                    // front next time.
+                    if query.isEmpty, !searchHistory.isEmpty {
+                        Section("最近搜索") {
+                            ForEach(searchHistory, id: \.self) { term in
+                                Button {
+                                    query = term
+                                    recordSearch()
+                                } label: {
+                                    Label(term, systemImage: "clock.arrow.circlepath")
+                                }
+                            }
+                            Button("清除搜索记录", role: .destructive) {
+                                searchHistory = []
+                                LocalSearchHistory.clearAll()
+                            }
+                        }
+                    }
                     // Empty states: a search with no hits, or a queue drained
                     // to nothing, would otherwise render a blank sheet.
                     if !query.isEmpty, visibleIndices.isEmpty {

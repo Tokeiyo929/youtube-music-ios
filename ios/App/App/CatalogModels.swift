@@ -441,6 +441,39 @@ enum LocalPlayHistory {
     }
 }
 
+/// Recent search terms (YouTube Music's search history): the queries this
+/// install ran, most recent first, shown as tappable suggestions whenever
+/// the queue search field is empty. Pure helpers so the core test layer
+/// can pin dedupe, recency and the cap.
+enum LocalSearchHistory {
+    static let storageKey = "local_search_history"
+    static let limit = 8
+
+    /// Returns the updated history: an already-stored term moves to the
+    /// front, a new term is prepended, and the list is capped. Blank terms
+    /// are ignored — they can't produce a search.
+    static func updated(_ history: [String], with term: String, limit: Int = LocalSearchHistory.limit) -> [String] {
+        let trimmed = term.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return history }
+        let deduped = [trimmed] + history.filter { $0 != trimmed }
+        return Array(deduped.prefix(limit))
+    }
+
+    static func all(defaults: UserDefaults = .standard) -> [String] {
+        return defaults.stringArray(forKey: storageKey) ?? []
+    }
+
+    static func save(_ history: [String], defaults: UserDefaults = .standard) {
+        defaults.set(history, forKey: storageKey)
+    }
+
+    /// YouTube Music's 清除搜索记录: empties the store so the suggestion
+    /// rows fold away.
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// Play-report outbox: a server report that failed (offline blip, app kill)
 /// parks here and retries on the next launch or catalog refresh, so the
 /// shared tally eventually catches up with the local one. One entry = one

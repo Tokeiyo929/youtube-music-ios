@@ -23,6 +23,7 @@ struct CorePlaybackTests {
         localLikeStoreChecks()
         resumePositionChecks()
         playHistoryChecks()
+        searchHistoryChecks()
         pendingPlaysChecks()
         catalogRefreshChecks()
         relatedRadioChecks()
@@ -372,6 +373,33 @@ struct CorePlaybackTests {
         // Clearing leaves the storage sane: a fresh record starts over.
         LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 500), defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E"], "history records again after a clear")
+    }
+
+    /// Search history (LocalSearchHistory): a repeat term moves to the
+    /// front, the list caps at its limit, blank terms record nothing, and
+    /// the round-trip through UserDefaults plus the clear keeps the store
+    /// sane.
+    static func searchHistoryChecks() {
+        var history = LocalSearchHistory.updated([], with: "  ")
+        precondition(history.isEmpty, "blank terms record nothing")
+        history = LocalSearchHistory.updated(history, with: "周深")
+        history = LocalSearchHistory.updated(history, with: "lofi")
+        history = LocalSearchHistory.updated(history, with: "周深")
+        precondition(history == ["周深", "lofi"], "a repeat term moves to the front without duplicating")
+        for index in 0..<12 { history = LocalSearchHistory.updated(history, with: "term\(index)") }
+        precondition(history.count == LocalSearchHistory.limit, "the history caps at the limit")
+        precondition(history.first == "term11", "the newest term leads the capped list")
+        precondition(!history.contains("周深"), "the cap evicts the oldest terms")
+        let suite = "coretest.searchhistory.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalSearchHistory.all(defaults: defaults).isEmpty, "fresh search history is empty")
+        LocalSearchHistory.save(history, defaults: defaults)
+        precondition(LocalSearchHistory.all(defaults: defaults) == history, "the history round-trips through defaults")
+        LocalSearchHistory.clearAll(defaults: defaults)
+        precondition(LocalSearchHistory.all(defaults: defaults).isEmpty, "clearing search history empties the store")
     }
 
     /// Play-report outbox (LocalPendingPlays): one entry per unreported
