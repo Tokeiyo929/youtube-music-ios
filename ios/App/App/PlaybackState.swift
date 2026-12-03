@@ -376,4 +376,14 @@ struct PlaybackState {
     static func albumGroups(albums: [String]) -> [(name: String, count: Int)] {
         artistGroups(artists: albums)
     }
+
+    /// The album page's sibling rows (YTM's "more from the artist"): the
+    /// same grouping with the page's own album folded out, matched
+    /// case-insensitively like albumIndices so a differently cased twin
+    /// still disappears. Pure so the core test layer pins the exclusion.
+    static func otherAlbumGroups(albums: [String], excluding name: String) -> [(name: String, count: Int)] {
+        albumGroups(albums: albums).filter {
+            $0.name.localizedCaseInsensitiveCompare(name) != .orderedSame
+        }
+    }
 }

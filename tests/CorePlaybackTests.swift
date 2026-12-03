@@ -905,6 +905,11 @@ struct CorePlaybackTests {
         precondition(PlaybackState.appendedToast(count: 0) == nil, "an empty append stays silent")
         precondition(PlaybackState.appendedToast(count: 1) == "已把 1 首加入队列", "the toast counts its one row")
         precondition(PlaybackState.appendedToast(count: 12) == "已把 12 首加入队列", "the toast counts its rows")
+        let others = PlaybackState.otherAlbumGroups(albums: ["国风大慢摇", "夜跑", "国风大慢摇"], excluding: "国风大慢摇")
+        precondition(others.count == 1 && others[0].name == "夜跑" && others[0].count == 1, "the siblings fold the page's own album out")
+        precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑").isEmpty, "a lone album has no siblings")
+        precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑  ").count == 1, "only exact case-insensitive twins fold out")
+        precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "YE PAO").count == 1, "a different name never folds out")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

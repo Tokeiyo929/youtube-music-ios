@@ -770,6 +770,16 @@ final class MusicPlayerModel {
         }
     }
 
+    /// The album page's siblings (YTM's "more from the artist"): the hero
+    /// artist's other albums in first-seen order, the page's own album
+    /// folded out by otherAlbumGroups.
+    func albumSiblings(_ name: String, artist: String) -> [(name: String, count: Int)] {
+        PlaybackState.otherAlbumGroups(
+            albums: artistIndices(artist).map { queue[$0].album },
+            excluding: name
+        )
+    }
+
     /// The artist/album pages' hero line (YTM's aggregate runtime): the
     /// group's own "N 首 · X 分钟" spelled by queueSummary, which those
     /// pages share with the queue title.
@@ -3285,8 +3295,9 @@ private struct ArtistDetailView: View {
 
 /// The album page (YTM's album page): the same shape as the artist page —
 /// a big icon hero beside the name and track count, the 播放全部/随机播放/
-/// 加入队列 pills, then every catalog track from that album in catalog order.
-/// QueueRow keeps the generic row menu.
+/// 加入队列 pills, then every catalog track from that album in catalog order,
+/// and the hero artist's other albums as sibling rows. QueueRow keeps the
+/// generic row menu.
 private struct AlbumDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
@@ -3294,6 +3305,10 @@ private struct AlbumDetailView: View {
     /// the runtime opens the artist page as a sheet over this one.
     @State private var isArtistDetailPresented = false
     @State private var artistDetailName = ""
+    /// Sibling tap-through (YTM's "more from the artist"): a row opens
+    /// that album's page as a sheet over this one.
+    @State private var isSiblingAlbumPresented = false
+    @State private var siblingAlbumName = ""
 
     /// The album's artist: its first catalog track's artist, the same
     /// convention the page's takeover already uses for one-artist albums.
@@ -3394,11 +3409,29 @@ private struct AlbumDetailView: View {
             } header: {
                 Text("\(indices.count) 首")
             }
+            // 更多来自 the artist (YTM's album-page siblings): the hero
+            // artist's other releases, each opening its own album page.
+            if let artist = albumArtist {
+                let siblings = player.albumSiblings(name, artist: artist)
+                if !siblings.isEmpty {
+                    Section("更多来自 \(artist)") {
+                        ForEach(siblings, id: \.name) { group in
+                            LibraryGroupRow(icon: "music.note.list", name: group.name, count: group.count) {
+                                siblingAlbumName = group.name
+                                isSiblingAlbumPresented = true
+                            }
+                        }
+                    }
+                }
+            }
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isArtistDetailPresented) {
             ArtistDetailView(name: artistDetailName)
+        }
+        .sheet(isPresented: $isSiblingAlbumPresented) {
+            AlbumDetailView(name: siblingAlbumName)
         }
         .preferredColorScheme(.dark)
     }
