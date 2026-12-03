@@ -105,7 +105,7 @@ enum DanmakuParser {
     /// The comments on screen during [seconds, seconds + window): a
     /// comment enters when playback reaches it and stays `window` seconds
     /// (the app renders its own travel duration per lane).
-    static func visible(_ danmaku: [Danmaku], at seconds: Double, window: Double = 6) -> [Danmaku] {
+    static func visible(_ danmaku: [Danmaku], at seconds: Double, window: Double = DanmakuLayout.window) -> [Danmaku] {
         var hits: [Danmaku] = []
         for entry in danmaku where entry.seconds <= seconds && seconds - entry.seconds < window {
             hits.append(entry)
@@ -176,12 +176,18 @@ struct DanmakuEntry {
 enum DanmakuLayout {
     static let laneCount = 6
 
+    /// How long one comment stays on screen (seconds). The overlay's
+    /// travel duration and the parser's visibility window both derive from
+    /// this; the core test layer pins it so the literal in the function
+    /// signatures cannot drift away from the constant the view reads.
+    static let window: Double = 6
+
     /// Lanes are assigned from the full list's index — the archive is
     /// time-ordered, so this round-robins comments across lanes by arrival
     /// and, critically, stays stable as playback advances (an index taken
     /// from the visible window alone would re-lane a comment mid-flight
     /// every time an older one expired).
-    static func entries(on danmaku: [Danmaku], at seconds: Double, window: Double = 6) -> [DanmakuEntry] {
+    static func entries(on danmaku: [Danmaku], at seconds: Double, window: Double = DanmakuLayout.window) -> [DanmakuEntry] {
         var result: [DanmakuEntry] = []
         for (index, entry) in danmaku.enumerated() where entry.seconds <= seconds && seconds - entry.seconds < window {
             result.append(DanmakuEntry(id: index, comment: entry, lane: index % laneCount, elapsed: seconds - entry.seconds))

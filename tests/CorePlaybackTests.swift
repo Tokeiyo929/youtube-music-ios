@@ -1096,6 +1096,14 @@ struct CorePlaybackTests {
         precondition(DanmakuLayout.progress(elapsed: -1, window: 6) == 0, "progress clamps at both ends")
         precondition(DanmakuLayout.progress(elapsed: 9, window: 6) == 1)
         precondition(DanmakuLayout.colorChannels(for: 0xFF0080) == (red: 1.0, green: 0.0, blue: 128.0 / 255.0))
+
+        // The view reads DanmakuLayout.window directly (it was added after a
+        // be6c74e compile failure proved the reference needed a real
+        // constant), so the pin keeps the literal in the signature defaults
+        // and the constant the overlay renders with from drifting apart.
+        precondition(DanmakuLayout.window == 6, "the overlay window stays at 6 seconds")
+        let defaulted = DanmakuLayout.entries(on: onScreen, at: 60)
+        precondition(defaulted.count == laid.count, "the default window matches the pinned constant")
     }
 
     static func playStateChecks() {
