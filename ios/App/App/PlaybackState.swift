@@ -122,6 +122,18 @@ struct PlaybackState {
         return order
     }
 
+    /// YouTube Music's remove-from-queue: an index permutation dropping
+    /// `target` while the playing row keeps its identity by position, like
+    /// playedNext. nil when the removal is disallowed (the playing row) or
+    /// invalid. Pure so the core test layer can pin it.
+    static func removed(count: Int, playing: Int, target: Int) -> [Int]? {
+        guard count > 1, (0..<count).contains(playing), (0..<count).contains(target),
+              target != playing else { return nil }
+        var order = Array(0..<count)
+        order.remove(at: target)
+        return order
+    }
+
     /// Array.move(fromOffsets:toOffset:) reimplemented by hand: the compiler
     /// behind the core self test doesn't see that Foundation extension
     /// (run 8bbd04b, "[Int] has no member 'move'"), and the semantics are

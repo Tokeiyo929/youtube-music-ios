@@ -13,6 +13,7 @@ struct CorePlaybackTests {
         queueReorderChecks()
         sleepTimerChecks()
         playNextChecks()
+        removeQueueChecks()
         streamCacheChecks()
         precacheOrderChecks()
         cachedBvidsChecks()
@@ -244,6 +245,23 @@ struct CorePlaybackTests {
         // Invalid input is inert.
         precondition(PlaybackState.playedNext(count: 5, playing: 9, target: 1) == nil)
         precondition(PlaybackState.playedNext(count: 1, playing: 0, target: 0) == nil, "a one-track queue has nothing to move")
+    }
+
+    /// Remove from queue (PlaybackState.removed): the target drops and the
+    /// playing row keeps its position-identity; the playing row and invalid
+    /// selections are nil.
+    static func removeQueueChecks() {
+        // Removing a row ahead of the playing row shifts it up one.
+        precondition(PlaybackState.removed(count: 5, playing: 3, target: 1) == [0, 2, 3, 4], "a removed row from before shifts the playing index up")
+        precondition(PlaybackState.removed(count: 5, playing: 3, target: 1)?.firstIndex(of: 3) == 2, "the playing row follows its own shift")
+        // Removing a row after the playing row leaves the index alone.
+        precondition(PlaybackState.removed(count: 5, playing: 1, target: 4) == [0, 1, 2, 3], "a removed row from after keeps the playing index")
+        // The playing row can't drop itself.
+        precondition(PlaybackState.removed(count: 5, playing: 2, target: 2) == nil, "removing the playing row is refused")
+        // Invalid input is inert.
+        precondition(PlaybackState.removed(count: 5, playing: 9, target: 1) == nil, "an out-of-range playing index is refused")
+        precondition(PlaybackState.removed(count: 5, playing: 1, target: 9) == nil, "an out-of-range target is refused")
+        precondition(PlaybackState.removed(count: 1, playing: 0, target: 0) == nil, "a one-track queue has nothing to remove")
     }
 
     /// Stream cache eviction (StreamCache.evictionPlan): oldest files go

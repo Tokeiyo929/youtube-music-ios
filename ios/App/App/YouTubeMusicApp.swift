@@ -515,6 +515,18 @@ final class MusicPlayerModel {
         note("play next: \(queue[min(queueIndex + 1, queue.count - 1)].title)")
     }
 
+    /// YouTube Music's remove-from-queue (the Up Next swipe): drops one
+    /// upcoming row without disturbing playback. The playing row is not
+    /// removable — the queue always keeps the track that's sounding.
+    func removeQueue(at index: Int) {
+        guard queue.indices.contains(index), index != queueIndex,
+              let survivors = PlaybackState.removed(count: queue.count, playing: queueIndex, target: index) else { return }
+        let title = queue[index].title
+        queue = survivors.map { queue[$0] }
+        queueIndex = survivors.firstIndex(of: queueIndex) ?? queueIndex
+        note("removed \(title)")
+    }
+
     // MARK: Like toggle (YouTube Music's thumb) + share
 
     /// Mirrors LocalLikeStore so SwiftUI observes changes; the store stays
@@ -1635,6 +1647,18 @@ struct QueueView: View {
                             }
                             ShareLink(item: item.bilibiliURL) {
                                 Label("分享", systemImage: "square.and.arrow.up")
+                            }
+                        }
+                        // YouTube Music's Up Next swipe: flick a row away to
+                        // drop it from the queue. removeQueue protects the
+                        // playing row, so the action shows on every row but
+                        // only bites upcoming ones. Reordering mode takes
+                        // over the row entirely, so swipes sit idle there.
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                player.removeQueue(at: index)
+                            } label: {
+                                Label("移出队列", systemImage: "minus.circle")
                             }
                         }
                     }
