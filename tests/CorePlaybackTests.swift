@@ -611,11 +611,11 @@ struct CorePlaybackTests {
         // (the active index recomputes immediately), negative pulls earlier,
         // the clamp is ±10, and the per-track store drops zero entries.
         var state = PlaybackState(duration: 60, lyricTimes: [5, 15, 25])
-        state.seek(progress: 14 / 60)
+        state.seek(progress: 0.25) // exactly 15.0s: binary-exact, no FP drift
         precondition(state.lyricIndex == 1, "the plain clock picks the current line")
-        state.setLyricOffset(5)
+        state.setLyricOffset(10)
         precondition(state.lyricIndex == 0, "a positive offset delays the line")
-        state.setLyricOffset(-5)
+        state.setLyricOffset(-10)
         precondition(state.lyricIndex == 2, "a negative offset pulls the line earlier")
         state.setLyricOffset(50)
         precondition(state.lyricOffset == 10, "the offset clamps at ten seconds")
