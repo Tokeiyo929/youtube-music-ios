@@ -2443,21 +2443,6 @@ struct QueueView: View {
     /// commits the whole Up Next into it.
     @State private var isSaveQueuePrompted = false
     @State private var saveQueueName = ""
-    // Rename prompt (playlist long-press): plain Bool + plain strings, the
-    // same shape as the create alert, to spare the List's type checker.
-    @State private var isRenamingPlaylist = false
-    @State private var renameTarget = ""
-    @State private var renameDraft = ""
-
-    /// The long-press 重命名 entry: stages the row's list name into the
-    /// draft, then opens the naming alert. A named method (not an inline
-    /// multi-statement closure) keeps the 歌单 row call site off the
-    /// queue List's type-check cliff (run 47124019922).
-    private func renameTapped(_ name: String) {
-        renameTarget = name
-        renameDraft = name
-        isRenamingPlaylist = true
-    }
 
     /// Commits the current term to the persisted history (dedupe + cap in
     /// the pure helper). Blank queries record nothing.
@@ -2697,9 +2682,7 @@ struct QueueView: View {
                     if query.isEmpty, !player.playlists.isEmpty {
                         Section("歌单") {
                             ForEach(player.playlists, id: \.name) { playlist in
-                                PlaylistRow(name: playlist.name, onRename: {
-                                    renameTapped(playlist.name)
-                                }) {
+                                PlaylistRow(name: playlist.name) {
                                     detailPlaylistName = playlist.name
                                     isPlaylistDetailPresented = true
                                 }
@@ -2801,15 +2784,6 @@ struct QueueView: View {
                 Button("取消", role: .cancel) { saveQueueName = "" }
             } message: {
                 Text("当前队列的 \(player.queue.count) 首会进入这个歌单；已有的歌会跳过。")
-            }
-            .alert("重命名歌单", isPresented: $isRenamingPlaylist) {
-                TextField("歌单名称", text: $renameDraft)
-                Button("保存") {
-                    player.renamePlaylist(renameTarget, to: renameDraft)
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("重命名不改歌单里的曲目")
             }
             .onChange(of: query) { _, newValue in
                 if !newValue.isEmpty { isReordering = false }
@@ -2925,12 +2899,16 @@ private struct RoutePicker: UIViewRepresentable {
 
 /// One playlist row in the queue sheet's 歌单 section: tap opens the list's
 /// detail page, long-press renames or deletes it. A standalone view keeps
-/// the method-call interpolation out of the queue List's type-check load.
+/// the method-call interpolation out of the queue List's type-check load;
+/// the rename prompt is row-local (own @State + alert) so the queue List
+/// carries zero extra load — the alert pushed over the cliff when it lived
+/// on the sheet (run 47125986540).
 private struct PlaylistRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
     let onOpen: () -> Void
-    var onRename: (() -> Void)? = nil
+    @State private var isRenaming = false
+    @State private var renameDraft = ""
 
     var body: some View {
         let count = player.playlistIndices(name: name).count
@@ -2954,10 +2932,20 @@ private struct PlaylistRow: View {
             .padding(.vertical, 4)
         }
         .contextMenu {
-            if let onRename {
-                Button("重命名歌单") { onRename() }
+            Button("重命名歌单") {
+                renameDraft = name
+                isRenaming = true
             }
             Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
+        }
+        .alert("重命名歌单", isPresented: $isRenaming) {
+            TextField("歌单名称", text: $renameDraft)
+            Button("保存") {
+                player.renamePlaylist(name, to: renameDraft)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("重命名不改歌单里的曲目")
         }
     }
 }
