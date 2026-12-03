@@ -674,12 +674,23 @@ final class MusicPlayerModel {
 
     /// 每日混合's candidates: the pure mix over this queue from local
     /// signals, seeded by the calendar day so the order shifts daily.
+    /// 换一批 (YTM's Daily Mix refresh): each tap advances the seed the mix
+    /// rotates by, so the same scored candidates come back in a fresh order.
+    var mixReshuffles = 0
+
     var dailyMixBvids: [String] {
         PlaybackState.dailyMix(
             counts: localPlayCounts, liked: likedBvids, recent: recentBvids,
             catalogBvids: queue.map(\.bvid),
-            daySeed: Int(Date().timeIntervalSince1970 / 86400), limit: 25
+            daySeed: Int(Date().timeIntervalSince1970 / 86400) + mixReshuffles, limit: 25
         )
+    }
+
+    /// 换一批's action: bump the rotation seed; the recomputed mix lands in
+    /// a different order on the next observation.
+    func reshuffleDailyMix() {
+        mixReshuffles += 1
+        note("mix reshuffle \(mixReshuffles)")
     }
 
     /// 每日混合's play action: the same queue takeover as a playlist — the
@@ -2550,6 +2561,15 @@ private struct DailyMixRow: View {
                 Spacer()
             }
             .padding(.vertical, 4)
+        }
+        // 换一批 (YTM's Daily Mix refresh): a long-press rotates the mix.
+        .contextMenu {
+            Button {
+                player.reshuffleDailyMix()
+            } label: {
+                Label("换一批", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(count == 0)
         }
     }
 }
