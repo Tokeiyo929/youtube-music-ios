@@ -295,8 +295,11 @@ struct PlaybackState {
     static func dailyMix(counts: [String: Int], liked: Set<String>, disliked: Set<String>, recent: [String], catalogBvids: [String], daySeed: Int, limit: Int) -> [String] {
         var recency: [String: Int] = [:]
         for (index, bvid) in recent.enumerated() where recency[bvid] == nil { recency[bvid] = index }
-        let scored = catalogBvids
-            .filter { !disliked.contains($0) }
+        // The dislike filter stands alone: chaining it onto the scoring
+        // pipeline pushed the whole expression over the type-check cliff
+        // (run 47114325153).
+        let candidates = catalogBvids.filter { !disliked.contains($0) }
+        let scored = candidates
             .map { bvid -> (bvid: String, score: Int) in
                 let count = min(max(counts[bvid] ?? 0, 0), 20)
                 let like = liked.contains(bvid) ? 5 : 0
