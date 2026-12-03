@@ -648,7 +648,7 @@ final class MusicPlayerModel {
 
     func refreshCacheStats() {
         cacheBytesUsed = StreamCache.totalBytes(StreamCache.directoryEntries())
-        cachedAudioBvids = Self.cachedBvids(from: StreamCache.directoryEntries())
+        cachedAudioBvids = StreamCache.cachedBvids(from: StreamCache.directoryEntries())
     }
 
     /// Smart Downloads readout: bvids whose audio already sits in the disk
@@ -658,15 +658,6 @@ final class MusicPlayerModel {
     /// invalidate the view). File names carry bvid-cid.kind; BV ids are
     /// alphanumeric, so the last dash separates them.
     private(set) var cachedAudioBvids: Set<String> = []
-
-    static func cachedBvids(from entries: [StreamCache.Entry]) -> Set<String> {
-        var bvids: Set<String> = []
-        for entry in entries where entry.name.hasSuffix(".audio") {
-            let stem = String(entry.name.dropLast(".audio".count))
-            if let dash = stem.lastIndex(of: "-") { bvids.insert(String(stem[..<dash])) }
-        }
-        return bvids
-    }
 
     func isAudioCached(bvid: String, cid _: UInt64) -> Bool {
         cachedAudioBvids.contains(bvid)

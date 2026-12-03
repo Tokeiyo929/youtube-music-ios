@@ -98,6 +98,19 @@ enum StreamCache {
         return order
     }
 
+    /// Smart Downloads cache readout: the bvids whose audio already sits on
+    /// disk, extracted from file names of the shape bvid-cid.kind (BV ids
+    /// are alphanumeric, so the last dash separates them). Pure so the core
+    /// test layer can pin the .audio filter and the dash-splitting.
+    static func cachedBvids(from entries: [Entry]) -> Set<String> {
+        var bvids: Set<String> = []
+        for entry in entries where entry.name.hasSuffix(".audio") {
+            let stem = String(entry.name.dropLast(".audio".count))
+            if let dash = stem.lastIndex(of: "-") { bvids.insert(String(stem[..<dash])) }
+        }
+        return bvids
+    }
+
     /// Oldest-first eviction until the directory fits the cap. Returns the
     /// file names to delete, in deletion order. Pure so the core test layer
     /// can pin the ordering and the fits-already and single-oversize cases.
