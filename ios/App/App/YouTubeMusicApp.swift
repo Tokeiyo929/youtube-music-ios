@@ -221,7 +221,19 @@ final class MusicPlayerModel {
         for item in remote where playCounts[item.bvid] == nil {
             playCounts[item.bvid] = item.playCount
         }
-        let index = queue.firstIndex(where: { $0.bvid == track.bvid }) ?? 0
+        // Session restore (YouTube Music's resume behavior): the first
+        // queue that actually arrives after launch parks on the most
+        // recently played track instead of the feed's first row — playback
+        // itself still waits for the user, per iOS launch rules. Later
+        // loads (pull-to-refresh) keep the current row.
+        let wanted: String
+        if !hasRestoredSession {
+            hasRestoredSession = true
+            wanted = LocalPlayHistory.recentBvids().first ?? track.bvid
+        } else {
+            wanted = track.bvid
+        }
+        let index = queue.firstIndex(where: { $0.bvid == wanted }) ?? 0
         queueIndex = index
         // Always adopt the remote entry, even when its bvid matches the
         // sample — the sample mirrors the same video with placeholder
@@ -600,6 +612,8 @@ final class MusicPlayerModel {
     // MARK: Smart pre-cache (Smart Downloads: liked first, then recent)
 
     private var isPrecaching = false
+    /// Session restore fires once per launch, on the first catalog load.
+    private var hasRestoredSession = false
     /// Upper bound on background warmups per pass; a cold start shouldn't
     /// fire twenty playurl resolves back to back at the CDN.
     static let precacheLimit = 20
