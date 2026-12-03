@@ -369,6 +369,29 @@ enum LocalPrecacheStore {
     }
 }
 
+/// Per-track lyrics offset (the calibration nudges desynced LRC files
+/// need): bvid→seconds, so a calibrated timeline survives relaunches.
+/// Zero removes the entry — an uncalibrated track stores nothing.
+enum LocalLyricOffsetStore {
+    static let storageKey = "local_lyric_offsets"
+
+    static func offset(bvid: String, defaults: UserDefaults = .standard) -> Double {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        switch raw[bvid] {
+        case let n as Double: return n
+        case let n as Int: return Double(n)
+        case let n as NSNumber: return n.doubleValue
+        default: return 0
+        }
+    }
+
+    static func save(offset: Double, bvid: String, defaults: UserDefaults = .standard) {
+        var table = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        if offset == 0 { table.removeValue(forKey: bvid) } else { table[bvid] = offset }
+        defaults.set(table, forKey: storageKey)
+    }
+}
+
 /// Persisted lyrics font scale: the chosen LyricScale step survives
 /// relaunches (YouTube Music's larger-lyrics preference). Anything not on
 /// the step list reads as nil so the view keeps its standard sizing.

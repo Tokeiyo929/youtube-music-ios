@@ -292,6 +292,7 @@ final class MusicPlayerModel {
         let needsRefresh = adopted.bvid != track.bvid || adopted.cid != track.cid
         track = adopted
         playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
+        playbackState.setLyricOffset(LocalLyricOffsetStore.offset(bvid: track.bvid))
         // Fold the catalog outcome into this note: the on-screen overlay
         // only keeps the last lines, so the decisive fact must live on the
         // final line to survive into evidence screenshots.
@@ -485,6 +486,7 @@ final class MusicPlayerModel {
         queueIndex = index
         track = queue[index]
         playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
+        playbackState.setLyricOffset(LocalLyricOffsetStore.offset(bvid: track.bvid))
         recordPlay(bvid: track.bvid)
         note("switch \(track.bvid)")
         await refreshBilibiliStreams()
@@ -830,6 +832,23 @@ final class MusicPlayerModel {
         guard abs(next - current) > 0.001 else { return }
         seek(next / duration)
         note("seek \(seconds > 0 ? "+" : "")\(Int(seconds))s")
+    }
+
+    /// Lyrics calibration readout: an uncalibrated track shows the neutral
+    /// word, a calibrated one the signed seconds. ASCII digits only.
+    var lyricOffsetLabel: String {
+        let offset = playbackState.lyricOffset
+        guard offset != 0 else { return "校准" }
+        return String(format: "%+.1fs", offset)
+    }
+
+    /// Steps the per-track lyrics offset (the 提前/延后 nudges): the state
+    /// recomputes the active line immediately and the choice persists for
+    /// this track, dropping the entry when it lands back on zero.
+    func adjustLyricOffset(_ seconds: Double) {
+        playbackState.setLyricOffset(playbackState.lyricOffset + seconds)
+        LocalLyricOffsetStore.save(offset: playbackState.lyricOffset, bvid: track.bvid)
+        note("lyric offset \(String(format: "%+.1f", playbackState.lyricOffset))s")
     }
 
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
@@ -1768,8 +1787,28 @@ struct LyricsView: View {
     /// yanked back to the active line.
     @State private var lastUserScroll = Date.distantPast
 
+    /// Lyrics calibration (the 提前/延后 nudges): steps the persisted
+    /// per-track offset in half-second increments. ASCII step labels keep
+    /// the row readable at small sizes; a zeroed offset reads as 校准 and
+    /// stores nothing.
+    private var lyricCalibrationRow: some View {
+        HStack(spacing: 10) {
+            Button { player.adjustLyricOffset(-0.5) } label: {
+                Text("-0.5s").font(.caption.monospacedDigit().weight(.semibold))
+            }
+            Text(player.lyricOffsetLabel).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
+            Button { player.adjustLyricOffset(0.5) } label: {
+                Text("+0.5s").font(.caption.monospacedDigit().weight(.semibold))
+            }
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(.white)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("歌词校准")
+    }
+
     var body: some View {
-        ZStack { (player.themeColor ?? PlayerStyle.background).ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .system(size: CGFloat(LyricScale.activeSize(for: player.lyricScale)), weight: .bold) : .system(size: CGFloat(LyricScale.restSize(for: player.lyricScale)), weight: .medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }
                             // Tap a line to jump there (YTM lyrics); the
                             // currentLyricIndex change drives the auto-scroll.
                             .contentShape(Rectangle())
