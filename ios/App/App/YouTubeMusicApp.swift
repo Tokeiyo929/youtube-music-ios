@@ -6,6 +6,7 @@ import Observation
 import AVKit
 import Combine
 import CoreImage.CIFilterBuiltins
+import Network
 
 @main
 struct YouTubeMusicApp: App {
@@ -113,6 +114,8 @@ final class MusicPlayerModel {
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
         if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
         lyricScale = LocalLyricScaleStore.scale() ?? 1.0
+        isPrecacheWifiOnly = LocalPrecacheStore.wifiOnly()
+        startNetworkMonitor()
         // Session queue restore: an offline relaunch opens with the previous
         // Up Next instead of the lone sample; a healthy catalog refresh
         // replaces this queue moments later (it stays authoritative online).
@@ -917,6 +920,34 @@ final class MusicPlayerModel {
     // MARK: Smart pre-cache (Smart Downloads: liked first, then recent)
 
     private var isPrecaching = false
+    /// Wi-Fi-only policy (YouTube Music's download setting): when on, the
+    /// background pass parks itself on metered links; manual caching is
+    /// never blocked.
+    var isPrecacheWifiOnly = false {
+        didSet {
+            guard isPrecacheWifiOnly != oldValue else { return }
+            LocalPrecacheStore.save(wifiOnly: isPrecacheWifiOnly)
+        }
+    }
+    /// Live network posture for the precache gate, refreshed by
+    /// NWPathMonitor; the default reads as "offline" until the first
+    /// update lands.
+    private var pathIsExpensive = false
+    private var pathIsConstrained = false
+    private var pathIsAvailable = false
+    private let networkMonitor = NWPathMonitor()
+
+    private func startNetworkMonitor() {
+        networkMonitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in
+                guard let self else { return }
+                self.pathIsExpensive = path.isExpensive
+                self.pathIsConstrained = path.isConstrained
+                self.pathIsAvailable = path.status == .satisfied
+            }
+        }
+        networkMonitor.start(queue: .global(qos: .utility))
+    }
     /// Session restore fires once per launch, on the first catalog load.
     private var hasRestoredSession = false
     /// Upper bound on background warmups per pass; a cold start shouldn't
@@ -931,6 +962,15 @@ final class MusicPlayerModel {
     /// the user never asked for.
     func precacheAudio() async {
         guard !isPrecaching else { return }
+        guard StreamCache.precacheAllowed(
+            isExpensive: pathIsExpensive,
+            isConstrained: pathIsConstrained,
+            isAvailable: pathIsAvailable,
+            wifiOnly: isPrecacheWifiOnly
+        ) else {
+            note("precache parked: network policy")
+            return
+        }
         isPrecaching = true
         defer { isPrecaching = false }
         let order = StreamCache.precacheOrder(
@@ -1425,6 +1465,12 @@ struct MusicHomeView: View {
                 Section("离线缓存") {
                     Text("已缓存 \(StreamCache.formattedSize(player.cacheBytesUsed))")
                     Button("管理缓存") { player.isCacheManagerPresented = true }
+                    Button {
+                        player.isPrecacheWifiOnly.toggle()
+                    } label: {
+                        Label(player.isPrecacheWifiOnly ? "仅 Wi-Fi 预缓存 ✓" : "仅 Wi-Fi 预缓存",
+                              systemImage: "wifi")
+                    }
                     Button("清除缓存", role: .destructive) { player.clearStreamCache() }
                 }
                 Section("播放历史") {

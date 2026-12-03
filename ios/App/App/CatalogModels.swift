@@ -354,6 +354,21 @@ enum LocalVolumeStore {
     }
 }
 
+/// Persisted precache policy (YouTube Music's download-over-Wi-Fi-only
+/// preference): when on, the background cache warmup parks itself on
+/// metered links; user-initiated downloads ignore the policy.
+enum LocalPrecacheStore {
+    static let storageKey = "local_precache_wifi_only"
+
+    static func wifiOnly(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: storageKey)
+    }
+
+    static func save(wifiOnly: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(wifiOnly, forKey: storageKey)
+    }
+}
+
 /// Persisted lyrics font scale: the chosen LyricScale step survives
 /// relaunches (YouTube Music's larger-lyrics preference). Anything not on
 /// the step list reads as nil so the view keeps its standard sizing.

@@ -367,6 +367,25 @@ struct CorePlaybackTests {
         precondition(grouped[0].bvid == "BV1d6Et6WE8E" && grouped[0].bytes == 800, "the heaviest track leads with merged bytes")
         precondition(grouped[1].bvid == "BV11113zgENH" && grouped[1].bytes == 100, "lighter tracks follow")
         precondition(StreamCache.groupedSummaries([]).isEmpty, "an empty cache lists nothing")
+
+        // Precache network gate: an offline link always parks the pass,
+        // an unmetered link always runs it, and the Wi-Fi-only policy
+        // blocks exactly the metered spellings.
+        precondition(StreamCache.precacheAllowed(isExpensive: false, isConstrained: false, isAvailable: false, wifiOnly: false) == false, "no network, no precache, ever")
+        precondition(StreamCache.precacheAllowed(isExpensive: true, isConstrained: false, isAvailable: true, wifiOnly: false) == true, "with the policy off, even a metered link runs the pass")
+        precondition(StreamCache.precacheAllowed(isExpensive: true, isConstrained: false, isAvailable: true, wifiOnly: true) == false, "an expensive link parks under Wi-Fi-only")
+        precondition(StreamCache.precacheAllowed(isExpensive: false, isConstrained: true, isAvailable: true, wifiOnly: true) == false, "a constrained link parks under Wi-Fi-only")
+        precondition(StreamCache.precacheAllowed(isExpensive: false, isConstrained: false, isAvailable: true, wifiOnly: true) == true, "a cheap satisfied link runs under Wi-Fi-only")
+
+        // The policy round-trips through defaults and reads false fresh.
+        let suite = "coretest.precache.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPrecacheStore.wifiOnly(defaults: defaults) == false, "the policy starts off")
+        LocalPrecacheStore.save(wifiOnly: true, defaults: defaults)
+        precondition(LocalPrecacheStore.wifiOnly(defaults: defaults) == true, "the policy round-trips")
     }
 
     /// Play history (LocalPlayHistory): re-recording a bvid bumps it back

@@ -135,6 +135,17 @@ enum StreamCache {
         try? FileManager.default.removeItem(at: url)
     }
 
+    /// Precache network gate (Smart Downloads' Wi-Fi-only option): the
+    /// background pass runs only on a usable link, and when the policy is
+    /// on, only on one the system doesn't flag as metered. Explicitly
+    /// requested downloads never consult this. Pure so the core test
+    /// layer pins the matrix.
+    static func precacheAllowed(isExpensive: Bool, isConstrained: Bool, isAvailable: Bool, wifiOnly: Bool) -> Bool {
+        guard isAvailable else { return false }
+        guard wifiOnly else { return true }
+        return !isExpensive && !isConstrained
+    }
+
     /// Smart Downloads cache readout: the bvids whose audio already sits on
     /// disk, extracted from file names of the shape bvid-cid.kind (BV ids
     /// are alphanumeric, so the last dash separates them). Pure so the core
