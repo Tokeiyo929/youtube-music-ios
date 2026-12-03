@@ -3055,6 +3055,18 @@ private struct PlaylistDetailView: View {
 private struct ArtistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
+    /// 专辑 section's tap-through (YTM's artist-page albums): a row opens
+    /// the album page as a sheet over this one.
+    @State private var isAlbumDetailPresented = false
+    @State private var albumDetailName = ""
+
+    /// The 专辑 section's rows: the artist's own tracks grouped by album
+    /// name (YTM's library albums grouping, scoped to this artist). A
+    /// single-album artist hides the section — the page already is that
+    /// album.
+    private var albumGroups: [(name: String, count: Int)] {
+        PlaybackState.albumGroups(albums: player.artistIndices(name).map { player.queue[$0].album })
+    }
 
     var body: some View {
         let indices = player.artistIndices(name)
@@ -3123,9 +3135,24 @@ private struct ArtistDetailView: View {
             } header: {
                 Text("\(indices.count) 首")
             }
+            if albumGroups.count > 1 {
+                // 专辑 (YTM's artist-page albums): this artist's own
+                // releases, same group rows as the library's 专辑 section.
+                Section("专辑") {
+                    ForEach(albumGroups, id: \.name) { group in
+                        LibraryGroupRow(icon: "music.note.list", name: group.name, count: group.count) {
+                            albumDetailName = group.name
+                            isAlbumDetailPresented = true
+                        }
+                    }
+                }
+            }
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $isAlbumDetailPresented) {
+            AlbumDetailView(name: albumDetailName)
+        }
         .preferredColorScheme(.dark)
     }
 }
