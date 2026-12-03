@@ -633,14 +633,20 @@ final class MusicPlayerModel {
         return PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: wanted)
     }
 
-    /// Starts playback at the playlist's first catalog row; the queue sheet
-    /// shows the rest through the 歌单 section.
+    /// YouTube Music's playlist playback: the list takes over Up Next — the
+    /// queue becomes the playlist's own catalog rows in the list's order, so
+    /// advancing walks the list and repeat-all wraps inside it instead of the
+    /// whole catalog. Rows the catalog no longer carries fold out
+    /// (playlistOrder); the old radio context ends with the old queue.
     func playPlaylist(_ name: String) async {
-        guard let first = playlistIndices(name: name).first else {
+        let indices = playlistIndices(name: name)
+        guard let first = indices.first else {
             note("playlist \(name) empty in catalog")
             return
         }
-        await play(at: first)
+        queue = indices.map { queue[$0] }
+        queueIndex = 0
+        await play(at: 0)
     }
 
     /// Parks the current track's playhead in the resume store. Cheap enough
