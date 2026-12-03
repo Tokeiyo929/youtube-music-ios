@@ -2004,6 +2004,10 @@ struct QueueView: View {
     /// Reorder mode (Up Next's drag handles). Kept explicit — tapping a row
     /// plays it, so drag and tap must never fight for the same gesture.
     @State private var isReordering = false
+    /// 歌单 detail sheet (YTM's playlist page): tapping a 歌单 row browses
+    /// the list's own tracks, with 播放全部 and per-row removal.
+    @State private var isPlaylistDetailPresented = false
+    @State private var detailPlaylistName = ""
 
     /// Commits the current term to the persisted history (dedupe + cap in
     /// the pure helper). Blank queries record nothing.
@@ -2153,7 +2157,10 @@ struct QueueView: View {
                     if query.isEmpty, !player.playlists.isEmpty {
                         Section("歌单") {
                             ForEach(player.playlists, id: \.name) { playlist in
-                                PlaylistRow(name: playlist.name)
+                                PlaylistRow(name: playlist.name) {
+                                    detailPlaylistName = playlist.name
+                                    isPlaylistDetailPresented = true
+                                }
                             }
                         }
                     }
@@ -2165,6 +2172,11 @@ struct QueueView: View {
                 // Pull to refresh (Up Next's reload): new worker videos join
                 // the queue without a relaunch.
                 .refreshable { await player.refreshCatalog() }
+                // 歌单 detail (YTM's playlist page), presented over this
+                // sheet from a 歌单 row tap.
+                .sheet(isPresented: $isPlaylistDetailPresented) {
+                    PlaylistDetailView(name: detailPlaylistName)
+                }
             }
             // YTM's Up Next opens with the current track at the top; the
             // sheet follows the playing row while it stays open.
@@ -2316,17 +2328,18 @@ private struct RoutePicker: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
-/// One playlist row in the queue sheet's 歌单 section: tap plays the list
-/// in its own order, long-press deletes it. A standalone view keeps the
+/// One playlist row in the queue sheet's 歌单 section: tap opens the list's
+/// detail page, long-press deletes it. A standalone view keeps the
 /// method-call interpolation out of the queue List's type-check load.
 private struct PlaylistRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
+    let onOpen: () -> Void
 
     var body: some View {
         let count = player.playlistIndices(name: name).count
         Button {
-            Task { await player.playPlaylist(name) }
+            onOpen()
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: "music.note.list")
@@ -2348,6 +2361,82 @@ private struct PlaylistRow: View {
         }
         .contextMenu {
             Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
+        }
+    }
+}
+
+/// 歌单 detail (YTM's playlist page): the list's own tracks in playlist
+/// order behind a 播放全部 header; long-press removes a row from the list.
+/// Standalone view, same type-check-cliff rule as PlaylistRow.
+private struct PlaylistDetailView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let name: String
+
+    var body: some View {
+        let indices = player.playlistIndices(name: name)
+        List {
+            Section {
+                Button {
+                    Task { await player.playPlaylist(name) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.fill")
+                        Text("播放全部")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(PlayerStyle.surface, in: Capsule())
+                }
+                .disabled(indices.isEmpty)
+                ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
+                    PlaylistDetailRow(index: index, playlist: name)
+                }
+            } header: {
+                Text("\(indices.count) 首")
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .preferredColorScheme(.dark)
+    }
+}
+
+/// One row of the 歌单 detail: tap plays that track, long-press folds it
+/// out of the list (YTM's remove from playlist).
+private struct PlaylistDetailRow: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let index: Int
+    let playlist: String
+
+    var body: some View {
+        let item = player.queue[index]
+        Button {
+            player.isQueuePresented = false
+            Task { await player.play(at: index) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
+                    .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(index == player.queueIndex ? .body.bold() : .body)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(item.artist)
+                        .font(.footnote)
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+                Spacer()
+            }
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                player.togglePlaylist(playlist, bvid: item.bvid)
+            } label: {
+                Label("从歌单移除", systemImage: "minus.circle")
+            }
         }
     }
 }
