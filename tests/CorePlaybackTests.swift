@@ -1133,12 +1133,11 @@ struct CorePlaybackTests {
         precondition(DanmakuSettings.travelWindow(speedScale: 0.75) == 8)
 
         // Mode switches mirror 滚动/顶部/底部 onto the parser's modes.
-        let all = DanmakuSettings.allows(mode:scrolling:top:bottom:)
-        precondition(all(1, scrolling: true, top: true, bottom: true))
-        precondition(all(4, scrolling: false, top: true, bottom: true))
-        precondition(!all(4, scrolling: true, top: true, bottom: false), "bottom switch gates mode 4")
-        precondition(!all(5, scrolling: true, top: false, bottom: true), "top switch gates mode 5")
-        precondition(!all(2, scrolling: false, top: true, bottom: true), "scrolling switch gates modes 1-3")
+        precondition(DanmakuSettings.allows(mode: 1, scrolling: true, top: true, bottom: true))
+        precondition(DanmakuSettings.allows(mode: 4, scrolling: false, top: true, bottom: true))
+        precondition(!DanmakuSettings.allows(mode: 4, scrolling: true, top: true, bottom: false), "bottom switch gates mode 4")
+        precondition(!DanmakuSettings.allows(mode: 5, scrolling: true, top: false, bottom: true), "top switch gates mode 5")
+        precondition(!DanmakuSettings.allows(mode: 2, scrolling: false, top: true, bottom: true), "scrolling switch gates modes 1-3")
 
         // The opacity floor keeps every color legible over bright frames.
         precondition(DanmakuSettings.renderedOpacity(base: 1.0, setting: 0.5) == 0.5)
