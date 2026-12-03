@@ -404,6 +404,7 @@ enum LocalQualityStore {
 enum LocalPlaybackModeStore {
     static let repeatKey = "local_repeat_mode"
     static let shuffleKey = "local_shuffle_on"
+    static let speedKey = "local_playback_speed"
 
     static func repeatMode(defaults: UserDefaults = .standard) -> RepeatMode {
         switch defaults.string(forKey: repeatKey) {
@@ -423,6 +424,18 @@ enum LocalPlaybackModeStore {
 
     static func save(shuffle: Bool, defaults: UserDefaults = .standard) {
         defaults.set(shuffle, forKey: shuffleKey)
+    }
+
+    /// The persisted playback speed: stored as a raw double, but only the
+    /// offered rates read back — anything else falls to 1.0x so a stale
+    /// or tampered store can't run the audio at an arbitrary rate.
+    static func playbackSpeed(defaults: UserDefaults = .standard) -> Double {
+        let value = defaults.double(forKey: speedKey)
+        return PlaybackState.playbackSpeeds.contains(value) ? value : 1.0
+    }
+
+    static func save(speed: Double, defaults: UserDefaults = .standard) {
+        defaults.set(speed, forKey: speedKey)
     }
 }
 

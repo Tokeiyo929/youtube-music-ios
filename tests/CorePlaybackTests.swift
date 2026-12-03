@@ -635,6 +635,13 @@ struct CorePlaybackTests {
         precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .off, "repeat-off persists")
         LocalPlaybackModeStore.save(shuffle: false, defaults: defaults)
         precondition(!LocalPlaybackModeStore.isShuffleOn(defaults: defaults), "shuffle clears")
+
+        LocalPlaybackModeStore.save(speed: 1.5, defaults: defaults)
+        precondition(LocalPlaybackModeStore.playbackSpeed(defaults: defaults) == 1.5, "a chosen speed persists")
+        defaults.set(2.7, forKey: LocalPlaybackModeStore.speedKey)
+        precondition(LocalPlaybackModeStore.playbackSpeed(defaults: defaults) == 1.0, "an unoffered rate reads as 1.0x")
+        LocalPlaybackModeStore.save(speed: 0.5, defaults: defaults)
+        precondition(LocalPlaybackModeStore.playbackSpeed(defaults: defaults) == 0.5, "a slow speed persists")
     }
 
     /// Volume persistence (LocalVolumeStore): the saved loudness round-trips,

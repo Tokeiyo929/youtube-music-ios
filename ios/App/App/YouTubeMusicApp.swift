@@ -72,9 +72,11 @@ final class MusicPlayerModel {
 
     /// The 倍速 menu's pick: stores the rate and reasserts it on whatever
     /// is sounding right now, so a mid-song change takes immediately. A
-    /// paused player only stores — applying would unpause it.
+    /// paused player only stores — applying would unpause it. The choice
+    /// is persisted so the next launch opens at the same rate.
     func setPlaybackSpeed(_ speed: Double) {
         playbackSpeed = speed
+        LocalPlaybackModeStore.save(speed: speed)
         applyPlaybackSpeed()
         note("speed \(PlaybackState.playbackSpeedLabel(speed))")
     }
@@ -157,6 +159,7 @@ final class MusicPlayerModel {
         isRadioOn = LocalRadioStore.isOn()
         repeatMode = LocalPlaybackModeStore.repeatMode()
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
+        playbackSpeed = LocalPlaybackModeStore.playbackSpeed()
         if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
         lyricScale = LocalLyricScaleStore.scale() ?? 1.0
         playlists = LocalPlaylistStore.playlists()
