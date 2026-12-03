@@ -181,6 +181,15 @@ struct PlaybackState {
         return "\(count) 首 · \(hours) 小时 \(rest) 分钟"
     }
 
+    /// The append actions' confirmation (YTM's add-to-queue snackbar): the
+    /// one honest line counting the rows an append lined up, nil so an
+    /// empty append stays silent instead of toasting about nothing.
+    /// Pure so the core test layer can pin the count and the silence.
+    static func appendedToast(count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return "已把 \(count) 首加入队列"
+    }
+
     /// Sleep-timer fade span: the loudness starts ramping down this many
     /// seconds before the deadline.
     static let sleepFadeSpan: Double = 30

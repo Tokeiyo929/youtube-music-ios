@@ -18,6 +18,20 @@ struct YouTubeMusicApp: App {
                 .environment(player)
                 .preferredColorScheme(.dark)
                 .task { await player.loadCatalog() }
+                // The append actions' one shared confirmation (YTM's
+                // add-to-queue snackbar): the root owns the single
+                // presentation site so every page's append lands here.
+                .overlay(alignment: .bottom) {
+                    if let toast = player.appendToast {
+                        Text(toast)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(.black.opacity(0.78), in: Capsule())
+                            .padding(.bottom, 90)
+                    }
+                }
         }
     }
 }
@@ -38,6 +52,18 @@ final class MusicPlayerModel {
     var currentLyricIndex: Int { playbackState.lyricIndex }
     var isLyricsPresented = false
     var isQueuePresented = false
+    /// The append actions' transient confirmation (YTM's add-to-queue
+    /// snackbar): the root view renders it, and the player retires it
+    /// itself so no page owns a dismissal timer.
+    var appendToast: String?
+
+    /// Shows the confirmation and retires it two seconds later. The
+    /// identity check keeps a slow clear from eating a newer toast.
+    func showAppendToast(_ text: String) async {
+        appendToast = text
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        if appendToast == text { appendToast = nil }
+    }
     /// Downloads management (YouTube Music's downloads page): one sheet
     /// listing every cached track with per-row removal.
     var isCacheManagerPresented = false
@@ -659,6 +685,9 @@ final class MusicPlayerModel {
             return
         }
         queue.append(contentsOf: rows)
+        if let toast = PlaybackState.appendedToast(count: rows.count) {
+            await showAppendToast(toast)
+        }
     }
 
     /// The artist page's rows: catalog indices whose artist matches the
@@ -696,6 +725,9 @@ final class MusicPlayerModel {
             return
         }
         queue.append(contentsOf: rows)
+        if let toast = PlaybackState.appendedToast(count: rows.count) {
+            await showAppendToast(toast)
+        }
     }
 
     /// The album page's rows: catalog indices whose album matches the
@@ -733,6 +765,9 @@ final class MusicPlayerModel {
             return
         }
         queue.append(contentsOf: rows)
+        if let toast = PlaybackState.appendedToast(count: rows.count) {
+            await showAppendToast(toast)
+        }
     }
 
     /// The artist/album pages' hero line (YTM's aggregate runtime): the

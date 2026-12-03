@@ -902,6 +902,9 @@ struct CorePlaybackTests {
         precondition(albumGroups.count == 2 && albumGroups[0].name == "国风大慢摇" && albumGroups[0].count == 2, "the album grouping mirrors the artist one")
         precondition(albumGroups[1].name == "夜跑" && albumGroups[1].count == 1, "each album group counts its rows")
         precondition(PlaybackState.albumGroups(albums: ["", ""]).isEmpty, "blank album names never group")
+        precondition(PlaybackState.appendedToast(count: 0) == nil, "an empty append stays silent")
+        precondition(PlaybackState.appendedToast(count: 1) == "已把 1 首加入队列", "the toast counts its one row")
+        precondition(PlaybackState.appendedToast(count: 12) == "已把 12 首加入队列", "the toast counts its rows")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot
