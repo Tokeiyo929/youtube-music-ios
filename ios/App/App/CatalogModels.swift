@@ -242,6 +242,31 @@ enum LocalPlaybackSpeedStore {
     }
 }
 
+/// Persisted video quality preference: the qn id of the tier the user picked
+/// in the quality menu, so it survives relaunches (YouTube Music remembers
+/// your quality). An absent entry reads as nil — "no preference", the
+/// resolver keeps its default progressive-first choice. Kept here so the
+/// Foundation-only core test layer can exercise it with an isolated defaults
+/// suite, exactly like LocalPlaybackSpeedStore.
+enum LocalQualityStore {
+    static let storageKey = "local_video_quality_qn"
+
+    static func quality(defaults: UserDefaults = .standard) -> Int? {
+        let value = defaults.integer(forKey: storageKey)
+        return value > 0 ? value : nil
+    }
+
+    static func save(_ quality: Int, defaults: UserDefaults = .standard) {
+        defaults.set(quality, forKey: storageKey)
+    }
+
+    /// Back to "no preference": the next resolve returns to the default
+    /// progressive-first choice.
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// Local play history: the most recent time each track was played, stored
 /// as a bvid→epoch map in UserDefaults — the backbone of a YouTube
 /// Music-style 最近播放 section. Kept here so the Foundation-only core

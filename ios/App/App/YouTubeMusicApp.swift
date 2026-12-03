@@ -83,6 +83,7 @@ final class MusicPlayerModel {
         likedBvids = LocalLikeStore.liked()
         recentBvids = LocalPlayHistory.recentBvids()
         speed = LocalPlaybackSpeedStore.speed() ?? 1.0
+        preferredVideoQuality = LocalQualityStore.quality()
         refreshCacheStats()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
@@ -264,13 +265,15 @@ final class MusicPlayerModel {
         } else {
             note("proxy failed to start")
         }
-        guard let stream = await catalog.resolveStream(bvid: track.bvid, cid: track.cid, note: note) else {
+        guard let stream = await catalog.resolveStream(bvid: track.bvid, cid: track.cid, preferredVideoID: preferredVideoQuality, note: note) else {
             isResolveFailed = true
             note("resolve failed, keeping sample")
             return
         }
         isResolveFailed = false
-        qualityLabel = stream.qualityLabel
+        qualityLabel = BilibiliStreamResolver.qualityLabel(for: stream.qualityID)
+        selectedVideoQuality = stream.qualityID
+        videoTiers = stream.videoTiers
         // Mature AVPlayer-based clients never rely on AVURLAssetHTTPHeader-
         // FieldsKey: AVPlayer silently drops custom request headers on real
         // devices and Bilibili's CDN 403s without a Referer. Route the CDN
@@ -639,12 +642,35 @@ final class MusicPlayerModel {
     /// label describes what actually plays, not what was attempted.
     private(set) var qualityLabel: String?
 
+    /// The qn id actually loaded (quality chip + menu checkmark).
+    private(set) var selectedVideoQuality: Int?
+
+    /// Every tier the last DASH resolve offered, for the quality menu;
+    /// progressive payloads offer one fixed choice, so they leave it empty.
+    private(set) var videoTiers: [BilibiliStream.Tier] = []
+
+    /// The user's remembered tier (YouTube Music remembers your quality);
+    /// nil means no preference and keeps the progressive-first default.
+    private(set) var preferredVideoQuality: Int?
+
     /// Retry chip action: re-resolve streams for the current track. The
     /// playurl gate 403s signed URLs intermittently, so one tap usually
     /// brings the stream back without a relaunch.
     func retryStreams() async {
         guard isResolveFailed else { return }
         await refreshBilibiliStreams()
+    }
+
+    /// Quality menu action: remember the tier and re-resolve so the video
+    /// player actually loads it; nil returns to the default progressive
+    /// choice. refreshBilibiliStreams swaps both players, so audio restarts
+    /// too — the same re-buffer cost YouTube Music charges on quality change.
+    func setVideoQuality(_ id: Int?) {
+        guard id != preferredVideoQuality else { return }
+        preferredVideoQuality = id
+        if let id { LocalQualityStore.save(id) } else { LocalQualityStore.clear() }
+        note("quality → \(id.map(String.init) ?? "default")")
+        Task { await refreshBilibiliStreams() }
     }
 
     // MARK: Offline cache stats (Smart Downloads management)
@@ -933,13 +959,24 @@ extension MusicPlayerModel {
     /// it far more reliably than fMP4 DASH segments; DASH stays as fallback.
     /// `note` reports each attempt's outcome so a failing build can be
     /// diagnosed straight from the screen.
-    func resolveStream(bvid: String, cid: UInt64, note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
-        if let html5 = BilibiliStreamResolver.html5RequestURL(bvid: bvid, cid: cid),
+    func resolveStream(bvid: String, cid: UInt64, preferredVideoID: Int? = nil, note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
+        // A remembered quality choice can only come from the DASH payload's
+        // tier list (the progressive request always serves 720P), so a
+        // preference flips the order to DASH-first with progressive as the
+        // last-resort fallback.
+        let progressiveFirst = preferredVideoID == nil
+        if progressiveFirst,
+           let html5 = BilibiliStreamResolver.html5RequestURL(bvid: bvid, cid: cid),
            let stream = await playurl(html5, note: note), stream.audioURL != nil {
             return stream
         }
         if let dash = BilibiliStreamResolver.requestURL(bvid: bvid, cid: cid),
            let stream = await playurl(dash, note: note) {
+            return stream
+        }
+        if !progressiveFirst,
+           let html5 = BilibiliStreamResolver.html5RequestURL(bvid: bvid, cid: cid),
+           let stream = await playurl(html5, note: note), stream.audioURL != nil {
             return stream
         }
         return nil
@@ -1007,15 +1044,7 @@ struct MusicHomeView: View {
                     volumeRow
                         .padding(.top, 18)
                     if let quality = player.qualityLabel {
-                        // The tier the playurl payload actually served
-                        // ("1080P60"); hidden entirely when neither payload
-                        // spell carried a tier.
-                        Text(quality)
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.12), in: Capsule())
-                            .foregroundStyle(.white.opacity(0.82))
+                        qualityChip(label: quality)
                             .padding(.top, 14)
                     }
                     Text(player.track.album.uppercased())
@@ -1142,6 +1171,37 @@ struct MusicHomeView: View {
                 .foregroundStyle(PlayerStyle.muted)
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    /// The tier chip above the album line. With several DASH tiers offered
+    /// it opens the quality menu (YouTube Music's quality selector) with a
+    /// checkmark on the loaded tier and a default escape hatch; otherwise it
+    /// is display-only.
+    private func qualityChip(label: String) -> some View {
+        let chip = Text(label)
+            .font(.caption.weight(.bold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(0.12), in: Capsule())
+            .foregroundStyle(.white.opacity(0.82))
+        guard player.videoTiers.count > 1 else { return AnyView(chip) }
+        return AnyView(Menu {
+            ForEach(player.videoTiers, id: \.id) { tier in
+                Button {
+                    player.setVideoQuality(tier.id)
+                } label: {
+                    let name = BilibiliStreamResolver.qualityLabel(for: tier.id) ?? "\(tier.id)"
+                    if tier.id == player.selectedVideoQuality {
+                        Label(name, systemImage: "checkmark")
+                    } else {
+                        Text(name)
+                    }
+                }
+            }
+            if player.preferredVideoQuality != nil {
+                Button("默认画质") { player.setVideoQuality(nil) }
+            }
+        } label: { chip })
     }
 
     private var modePicker: some View {

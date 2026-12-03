@@ -8,10 +8,20 @@ struct BilibiliStream {
     /// mature clients treat primary and backup as interchangeable.
     var audioBackups: [URL] = []
     var videoBackups: [URL] = []
-    /// The tier the resolved stream actually carries ("1080P"), read from
-    /// the DASH video's qn id or the progressive payload's quality field.
-    /// nil when neither spell carries it, so the chip simply hides.
-    var qualityLabel: String?
+    /// The qn id of the tier actually loaded: the chosen DASH video entry's
+    /// id, or the progressive payload's quality field. nil when neither
+    /// spell carries it, so the chip simply hides.
+    var qualityID: Int?
+    /// Every tier the DASH payload offered (primary payload order), so the
+    /// quality menu can list what this session can actually load. Progressive
+    /// payloads offer exactly one choice, so they leave this empty.
+    var videoTiers: [Tier] = []
+
+    struct Tier {
+        let id: Int
+        let url: URL?
+        let backups: [URL]
+    }
 }
 
 /// Parses Bilibili playurl responses (fnval=16 DASH) into CDN stream URLs.
@@ -47,28 +57,52 @@ enum BilibiliStreamResolver {
         return components?.url
     }
 
-    static func resolve(_ data: Data) -> BilibiliStream? {
+    /// `preferredVideoID` biases the DASH video choice toward the tier the
+    /// user picked before (quality selector); a tier the payload does not
+    /// offer falls back to the payload's own first entry.
+    static func resolve(_ data: Data, preferredVideoID: Int? = nil) -> BilibiliStream? {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data), payload.code == 0 else { return nil }
         let body = payload.data
         if let dash = body?.dash {
             let audio = dash.audio?.first
-            let video = dash.video?.first
+            // Only id-carrying entries become menu tiers; real DASH payloads
+            // always spell the qn id, but hand-rolled fixtures may not.
+            let tiers = (dash.video ?? []).compactMap { media -> Tier? in
+                guard let id = media.id, id > 0 else { return nil }
+                return Tier(id: id, url: primaryURL(media), backups: backupURLs(from: media))
+            }
+            let chosen = pickTier(tiers, preferred: preferredVideoID)
+            // An id-less first entry (fixture payloads) still resolves as
+            // video, it just stays out of the tier menu.
+            let fallbackVideo = dash.video?.first
+            let videoURL = chosen?.url ?? fallbackVideo.flatMap(primaryURL)
+            let videoBackups = chosen?.backups ?? backupURLs(from: fallbackVideo)
             let audioURL = audio.flatMap(primaryURL)
-            let videoURL = video.flatMap(primaryURL)
             if audioURL != nil || videoURL != nil {
                 return BilibiliStream(
                     audioURL: audioURL,
                     videoURL: videoURL,
                     audioBackups: backupURLs(from: audio),
-                    videoBackups: backupURLs(from: video),
-                    qualityLabel: qualityLabel(for: video?.id)
+                    videoBackups: videoBackups,
+                    qualityID: chosen?.id,
+                    videoTiers: tiers
                 )
             }
         }
         guard let entry = body?.durl?.first, let url = entry.url.flatMap(URL.init(string:)) else { return nil }
         let backups = (entry.backup_url ?? []).compactMap(URL.init(string:))
-        return BilibiliStream(audioURL: url, videoURL: url, audioBackups: backups, videoBackups: backups, qualityLabel: qualityLabel(for: body?.quality))
+        return BilibiliStream(audioURL: url, videoURL: url, audioBackups: backups, videoBackups: backups, qualityID: body?.quality)
     }
+
+    /// The quality selector's decision rule: the preferred tier when the
+    /// payload carries it, otherwise the payload's own first entry. Pure so
+    /// the core test layer pins all three cases.
+    static func pickTier(_ tiers: [Tier], preferred: Int?) -> Tier? {
+        guard !tiers.isEmpty else { return nil }
+        if let preferred, let match = tiers.first(where: { $0.id == preferred }) { return match }
+        return tiers.first
+    }
+
 
     /// Bilibili qn ids to the labels the site shows; unknown ids surface as
     /// their number so the chip never lies silently. Pure so the core test

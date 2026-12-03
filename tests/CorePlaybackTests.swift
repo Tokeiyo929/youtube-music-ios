@@ -181,6 +181,16 @@ struct CorePlaybackTests {
         precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == 2.0, "a new choice overwrites")
         defaults.set(0.0, forKey: LocalPlaybackSpeedStore.storageKey)
         precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == nil, "a zero entry reads as never chosen")
+
+        // LocalQualityStore mirrors the speed store: nil until chosen, the
+        // pick persists, and clearing returns to the no-preference default.
+        precondition(LocalQualityStore.quality(defaults: defaults) == nil, "a fresh install has no quality preference")
+        LocalQualityStore.save(116, defaults: defaults)
+        precondition(LocalQualityStore.quality(defaults: defaults) == 116, "the chosen tier persists")
+        LocalQualityStore.save(80, defaults: defaults)
+        precondition(LocalQualityStore.quality(defaults: defaults) == 80, "a new tier overwrites")
+        LocalQualityStore.clear(defaults: defaults)
+        precondition(LocalQualityStore.quality(defaults: defaults) == nil, "clearing returns to the default choice")
     }
 
     /// Queue drag-to-reorder (PlaybackState.movedPlayingIndex): the playing
@@ -455,13 +465,31 @@ struct CorePlaybackTests {
         // quality field both surface as the label the site shows; neither
         // spelling leaves the chip hidden and unknown ids show their number.
         let dashTier = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://a.primary"}],"video":[{"base_url":"https://v.primary","id":116}]}}}"#.utf8))
-        precondition(dashTier?.qualityLabel == "1080P60")
+        precondition(dashTier?.qualityID == 116)
+        precondition(dashTier?.videoTiers.map(\.id) == [116])
         let durlTier = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"quality":64,"durl":[{"url":"https://p.primary"}]}}"#.utf8))
-        precondition(durlTier?.qualityLabel == "720P")
-        precondition(BilibiliStreamResolver.resolve(Data(dash.utf8))?.qualityLabel == nil)
+        precondition(durlTier?.qualityID == 64)
+        precondition(durlTier?.videoTiers.isEmpty == true)
+        precondition(BilibiliStreamResolver.resolve(Data(dash.utf8))?.qualityID == nil)
         precondition(BilibiliStreamResolver.qualityLabel(for: nil) == nil)
         precondition(BilibiliStreamResolver.qualityLabel(for: 80) == "1080P")
         precondition(BilibiliStreamResolver.qualityLabel(for: 999) == "999")
+
+        // pickTier: the preferred tier wins when the payload offers it and
+        // the payload's own first entry answers otherwise.
+        let tierA = BilibiliStream.Tier(id: 32, url: URL(string: "https://v.480"), backups: [])
+        let tierB = BilibiliStream.Tier(id: 16, url: URL(string: "https://v.360"), backups: [])
+        precondition(BilibiliStreamResolver.pickTier([tierA, tierB], preferred: 16)?.id == 16)
+        precondition(BilibiliStreamResolver.pickTier([tierA, tierB], preferred: 80)?.id == 32)
+        precondition(BilibiliStreamResolver.pickTier([tierA, tierB], preferred: nil)?.id == 32)
+        precondition(BilibiliStreamResolver.pickTier([], preferred: 16) == nil)
+
+        // A preferredVideoID threads through resolve: the chosen tier
+        // becomes the video URL and its id the loaded quality.
+        let twoTiers = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://a.primary"}],"video":[{"base_url":"https://v.480","id":32},{"base_url":"https://v.360","id":16}]}}}"#.utf8), preferredVideoID: 16)
+        precondition(twoTiers?.videoURL?.absoluteString == "https://v.360")
+        precondition(twoTiers?.qualityID == 16)
+        precondition(twoTiers?.videoTiers.map(\.id) == [32, 16])
     }
 
     /// End-to-end check of the loopback proxy: an echo origin echoes back the
