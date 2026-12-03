@@ -1485,6 +1485,9 @@ struct MusicHomeView: View {
             Image(systemName: "speaker.wave.3.fill")
                 .font(.footnote)
                 .foregroundStyle(PlayerStyle.muted)
+            RoutePicker()
+                .frame(width: 28, height: 28)
+                .accessibilityLabel("隔空播放")
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
@@ -2022,6 +2025,21 @@ private struct CacheView: View {
         player.refreshCacheStats()
         player.note("cache row removed")
     }
+}
+
+/// AirPlay route picker (the system cast button): output can hop to
+/// speakers, TVs and other devices without leaving playback, matching
+/// YouTube Music's cast affordance. SwiftUI has no native equivalent,
+/// so the UIKit view is wrapped by hand; the player row tints it white.
+private struct RoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = .white
+        view.activeTintColor = .white
+        return view
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
 private struct QueueRow: View {
