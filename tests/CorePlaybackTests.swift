@@ -19,6 +19,7 @@ struct CorePlaybackTests {
         localPlayCounterChecks()
         localLikeStoreChecks()
         resumePositionChecks()
+        playHistoryChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -244,6 +245,29 @@ struct CorePlaybackTests {
         precondition(StreamCache.formattedSize(0) == "0.0 MB", "an empty cache formats as 0.0 MB")
         precondition(StreamCache.formattedSize(1_048_576) == "1.0 MB", "a mebibyte formats as 1.0 MB")
         precondition(StreamCache.formattedSize(2_621_440) == "2.5 MB", "fractions keep one decimal")
+    }
+
+    /// Play history (LocalPlayHistory): re-recording a bvid bumps it back
+    /// to the top without duplicating, ordering is most-recent-first, the
+    /// store survives in the injected defaults suite, and legacy Int
+    /// entries read through the defensive decode.
+    static func playHistoryChecks() {
+        let suite = "coretest.history.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults).isEmpty, "fresh history is empty")
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 100), defaults: defaults)
+        LocalPlayHistory.record(bvid: "BV11113zgENH", at: Date(timeIntervalSince1970: 200), defaults: defaults)
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 300), defaults: defaults)
+        let order = LocalPlayHistory.recentBvids(defaults: defaults)
+        precondition(order == ["BV1d6Et6WE8E", "BV11113zgENH"], "the newest play leads and replays do not duplicate")
+        LocalPlayHistory.record(bvid: "BV11113zgENH", at: Date(timeIntervalSince1970: 400), defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV11113zgENH", "BV1d6Et6WE8E"], "a newer play reorders")
+        let legacy: [String: Any] = ["legacy": 5, "BV1d6Et6WE8E": 400.0]
+        defaults.set(legacy, forKey: LocalPlayHistory.storageKey)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E", "legacy"], "legacy integer entries decode too")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

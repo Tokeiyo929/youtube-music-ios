@@ -222,3 +222,36 @@ enum LocalResumePosition {
         return tally
     }
 }
+
+/// Local play history: the most recent time each track was played, stored
+/// as a bvid→epoch map in UserDefaults — the backbone of a YouTube
+/// Music-style 最近播放 section. Kept here so the Foundation-only core
+/// test layer can exercise it with an isolated defaults suite, exactly
+/// like LocalPlayCounter.
+enum LocalPlayHistory {
+    static let storageKey = "local_play_history"
+
+    static func record(bvid: String, at date: Date = Date(), defaults: UserDefaults = .standard) {
+        var tally = all(defaults: defaults)
+        tally[bvid] = date.timeIntervalSince1970
+        defaults.set(tally, forKey: storageKey)
+    }
+
+    /// Bvids ordered most-recent play first.
+    static func recentBvids(defaults: UserDefaults = .standard) -> [String] {
+        all(defaults: defaults).sorted { $0.value > $1.value }.map(\.key)
+    }
+
+    /// Reads the whole map defensively: entries written outside this type
+    /// (or an older app version) must not sink unrelated keys.
+    static func all(defaults: UserDefaults = .standard) -> [String: Double] {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        var tally: [String: Double] = [:]
+        for (bvid, value) in raw {
+            if let n = value as? Double { tally[bvid] = n }
+            else if let n = value as? Int { tally[bvid] = Double(n) }
+            else if let n = value as? NSNumber { tally[bvid] = n.doubleValue }
+        }
+        return tally
+    }
+}

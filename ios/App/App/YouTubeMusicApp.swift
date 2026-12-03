@@ -81,6 +81,7 @@ final class MusicPlayerModel {
         observeAudioSessionInterruptions()
         playCounts = LocalPlayCounter.counts()
         likedBvids = LocalLikeStore.liked()
+        recentBvids = LocalPlayHistory.recentBvids()
         refreshCacheStats()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
@@ -419,6 +420,11 @@ final class MusicPlayerModel {
         LocalResumePosition.saveBucketed(bvid: track.bvid, seconds: playbackState.progress * duration)
     }
 
+    /// Mirrors LocalPlayHistory so the queue sheet observes changes; the
+    /// store stays the source of truth across launches. The inline default
+    /// keeps init's early self-calls legal before the load line.
+    private(set) var recentBvids: [String] = []
+
     /// YouTube Music's "Play next" from the Up Next context menu: moves the
     /// chosen row to directly after the playing row without disturbing
     /// playback.
@@ -457,6 +463,8 @@ final class MusicPlayerModel {
     private func recordPlay(bvid: String) {
         let local = LocalPlayCounter.increment(bvid: bvid)
         playCounts[bvid] = local
+        LocalPlayHistory.record(bvid: bvid)
+        recentBvids = LocalPlayHistory.recentBvids()
         note("play-count \(local) \(bvid)")
         var request = URLRequest(url: MusicCatalog.playsEndpoint)
         request.httpMethod = "POST"
@@ -1135,6 +1143,15 @@ struct QueueView: View {
         player.queue.indices.filter { player.queue[$0].matches(query) }
     }
 
+    /// Queue indices ordered by most-recent play (YouTube Music History).
+    /// Tracks outside this session's queue are unreachable by this client,
+    /// so they are skipped; duplicate bvids keep the later position.
+    private var historyIndices: [Int] {
+        var positions: [String: Int] = [:]
+        for (index, item) in player.queue.enumerated() { positions[item.bvid] = index }
+        return player.recentBvids.compactMap { positions[$0] }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -1202,6 +1219,38 @@ struct QueueView: View {
                     .onMove(perform: isReordering && query.isEmpty ? { source, destination in
                         player.moveQueue(from: source, to: destination)
                     } : nil)
+                    // 最近播放 (YouTube Music History): the tracks this
+                    // queue served, most recent first. Row ids use the
+                    // enumerated offset — reusing the Int queue indices here
+                    // would collide with the queue rows' identity above.
+                    if query.isEmpty, !historyIndices.isEmpty {
+                        Section("最近播放") {
+                            ForEach(Array(historyIndices.enumerated()), id: \.offset) { _, index in
+                                let item = player.queue[index]
+                                Button {
+                                    player.isQueuePresented = false
+                                    Task { await player.play(at: index) }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "clock.arrow.circlepath")
+                                            .foregroundStyle(PlayerStyle.muted)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.title)
+                                                .font(.body)
+                                                .foregroundStyle(Color.primary)
+                                            Text(item.artist)
+                                                .font(.footnote)
+                                                .foregroundStyle(PlayerStyle.muted)
+                                        }
+                                        Spacer()
+                                        Text("\(player.playCount(for: item.bvid))\u{00A0}次")
+                                            .font(.footnote.monospacedDigit())
+                                            .foregroundStyle(PlayerStyle.muted)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 // EditMode's inference across the ternary chokes the app
                 // target's compiler (runs 8bbd04b/ad9b37e) — spell the cases.
