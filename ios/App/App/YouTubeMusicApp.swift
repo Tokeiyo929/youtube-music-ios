@@ -2167,6 +2167,9 @@ struct QueueView: View {
     /// The artist page, opened from a 艺人 library row.
     @State private var isArtistDetailPresented = false
     @State private var artistDetailName = ""
+    /// The album page, opened from a 专辑 library row.
+    @State private var isAlbumDetailPresented = false
+    @State private var albumDetailName = ""
 
     /// Commits the current term to the persisted history (dedupe + cap in
     /// the pure helper). Blank queries record nothing.
@@ -2216,6 +2219,12 @@ struct QueueView: View {
     /// with their catalog counts, grouped by the pure helper.
     private var artistGroups: [(name: String, count: Int)] {
         PlaybackState.artistGroups(artists: player.queue.map(\.artist))
+    }
+
+    /// The 专辑 section's rows (YTM's library albums): distinct albums
+    /// with their catalog counts, grouped by the pure helper.
+    private var albumGroups: [(name: String, count: Int)] {
+        PlaybackState.albumGroups(albums: player.queue.map(\.album))
     }
 
     var body: some View {
@@ -2371,9 +2380,21 @@ struct QueueView: View {
                     if query.isEmpty, !artistGroups.isEmpty {
                         Section("艺人") {
                             ForEach(artistGroups, id: \.name) { group in
-                                ArtistGroupRow(name: group.name, count: group.count) {
+                                LibraryGroupRow(icon: "music.person", name: group.name, count: group.count) {
                                     artistDetailName = group.name
                                     isArtistDetailPresented = true
+                                }
+                            }
+                        }
+                    }
+                    // 专辑 section (YTM's library albums): the same
+                    // grouping over album names; tap opens the album page.
+                    if query.isEmpty, !albumGroups.isEmpty {
+                        Section("专辑") {
+                            ForEach(albumGroups, id: \.name) { group in
+                                LibraryGroupRow(icon: "music.note.list", name: group.name, count: group.count) {
+                                    albumDetailName = group.name
+                                    isAlbumDetailPresented = true
                                 }
                             }
                         }
@@ -2410,6 +2431,9 @@ struct QueueView: View {
                 }
                 .sheet(isPresented: $isArtistDetailPresented) {
                     ArtistDetailView(name: artistDetailName)
+                }
+                .sheet(isPresented: $isAlbumDetailPresented) {
+                    AlbumDetailView(name: albumDetailName)
                 }
             }
             // YTM's Up Next opens with the current track at the top; the
@@ -2735,10 +2759,12 @@ private struct HotChartRow: View {
     }
 }
 
-/// One row of the 艺人 section (YTM's library artists): the icon hero,
-/// the artist's name and its catalog count; the tap callback opens the
-/// artist page. Standalone view, same type-check-cliff rule as PlaylistRow.
-private struct ArtistGroupRow: View {
+/// One row of the 艺人/专辑 sections (YTM's library artists and albums
+/// tabs): the icon hero, the group's name and its catalog count; the tap
+/// callback opens the matching page. Standalone view, same
+/// type-check-cliff rule as PlaylistRow.
+private struct LibraryGroupRow: View {
+    let icon: String
     let name: String
     let count: Int
     let onOpen: () -> Void
@@ -2746,7 +2772,7 @@ private struct ArtistGroupRow: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 10) {
-                Image(systemName: "music.person")
+                Image(systemName: icon)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 8))

@@ -325,4 +325,10 @@ struct PlaybackState {
         }
         return order.map { (name: $0, count: counts[$0] ?? 0) }
     }
+
+    /// 库的专辑 rows (YTM's library albums tab): the same grouping over
+    /// album names. Pure so the core test layer pins the grouping.
+    static func albumGroups(albums: [String]) -> [(name: String, count: Int)] {
+        artistGroups(artists: albums)
+    }
 }

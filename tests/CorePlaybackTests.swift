@@ -837,8 +837,13 @@ struct CorePlaybackTests {
         precondition(groups.count == 2, "the grouping dedupes artists")
         precondition(groups[0].name == "周杰倫" && groups[0].count == 2, "first-seen order keeps the first artist ahead")
         precondition(groups[1].name == "林宥嘉" && groups[1].count == 1, "each group counts its rows")
-        precondition(PlaybackState.artistGroups(artists: ["周杰倫", "", "周杰倫"]) == [(name: "周杰倫", count: 2)], "a blank name never groups")
+        let blanked = PlaybackState.artistGroups(artists: ["周杰倫", "", "周杰倫"])
+        precondition(blanked.count == 1 && blanked[0].name == "周杰倫" && blanked[0].count == 2, "a blank name never groups")
         precondition(PlaybackState.artistGroups(artists: []).isEmpty, "no rows, no groups")
+        let albumGroups = PlaybackState.albumGroups(albums: ["国风大慢摇", "夜跑", "国风大慢摇"])
+        precondition(albumGroups.count == 2 && albumGroups[0].name == "国风大慢摇" && albumGroups[0].count == 2, "the album grouping mirrors the artist one")
+        precondition(albumGroups[1].name == "夜跑" && albumGroups[1].count == 1, "each album group counts its rows")
+        precondition(PlaybackState.albumGroups(albums: ["", ""]).isEmpty, "blank album names never group")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot
