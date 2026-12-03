@@ -323,9 +323,24 @@ final class MusicPlayerModel {
             videoPlayer.pause()
             stopSyncTimer()
         } else {
+            applyStoredResumeIfNeeded()
             startPlayback()
         }
         updateNowPlaying()
+    }
+
+    /// Reopening a parked track from the big play button (or the lock-screen
+    /// remote) should continue where it left off, exactly like tapping its
+    /// queue row does. Only a playhead still at zero applies the store — a
+    /// real pause keeps its position, and a finished track has no stored
+    /// offset left to apply.
+    private func applyStoredResumeIfNeeded() {
+        guard playbackState.progress <= 0.001 else { return }
+        guard let resume = LocalResumePosition.resumeOffset(
+            saved: LocalResumePosition.position(for: track.bvid), duration: track.duration
+        ) else { return }
+        note("resume at \(Int(resume))s")
+        seek(resume / max(track.duration, 1))
     }
 
     private func startPlayback() {
