@@ -443,6 +443,13 @@ final class MusicPlayerModel {
     /// mutation so rows and the player chip update live.
     func playCount(for bvid: String) -> Int { playCounts[bvid] ?? 0 }
 
+    /// The row the automatic track-end advance would pick (repeat-aware);
+    /// nil at the queue end with repeat off. The queue sheet badges it as
+    /// 接下来, mirroring YouTube Music's NEXT marker.
+    var upcomingIndex: Int? {
+        PlaybackState.repeatAdvance(mode: repeatMode, index: queueIndex, count: queue.count)
+    }
+
     /// YouTube Music's history management: wipes the local recent-play
     /// list, so the queue sheet's 最近播放 section folds away. Play tallies
     /// and likes stay untouched — this only clears the "when" record.
@@ -1353,6 +1360,11 @@ struct QueueView: View {
                                         .foregroundStyle(index == player.queueIndex ? Color.white : Color.primary)
                                     Text(item.artist)
                                         .font(.footnote)
+                                        .foregroundStyle(PlayerStyle.muted)
+                                }
+                                if index == player.upcomingIndex, index != player.queueIndex {
+                                    Text("接下来")
+                                        .font(.caption2.weight(.semibold))
                                         .foregroundStyle(PlayerStyle.muted)
                                 }
                                 Spacer()
