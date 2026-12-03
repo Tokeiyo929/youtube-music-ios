@@ -264,9 +264,11 @@ final class MusicPlayerModel {
             note("proxy failed to start")
         }
         guard let stream = await catalog.resolveStream(bvid: track.bvid, cid: track.cid, note: note) else {
+            isResolveFailed = true
             note("resolve failed, keeping sample")
             return
         }
+        isResolveFailed = false
         // Mature AVPlayer-based clients never rely on AVURLAssetHTTPHeader-
         // FieldsKey: AVPlayer silently drops custom request headers on real
         // devices and Bilibili's CDN 403s without a Referer. Route the CDN
@@ -622,6 +624,18 @@ final class MusicPlayerModel {
 
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
 
+    /// True when the last playurl resolve failed, so the player can surface
+    /// a retry chip instead of leaving the user with a silent dead stream.
+    private(set) var isResolveFailed = false
+
+    /// Retry chip action: re-resolve streams for the current track. The
+    /// playurl gate 403s signed URLs intermittently, so one tap usually
+    /// brings the stream back without a relaunch.
+    func retryStreams() async {
+        guard isResolveFailed else { return }
+        await refreshBilibiliStreams()
+    }
+
     // MARK: Offline cache stats (Smart Downloads management)
 
     /// Bytes on disk in Caches/streams; the overflow menu displays it and
@@ -955,6 +969,21 @@ struct MusicHomeView: View {
                         .padding(.top, 16)
                     titleBlock
                         .padding(.top, 20)
+                    if player.isResolveFailed {
+                        // Resolve failure surfaces as an actionable chip:
+                        // the playurl gate 403s intermittently and one tap
+                        // usually brings the stream back.
+                        Button {
+                            Task { await player.retryStreams() }
+                        } label: {
+                            Label("重试连接", systemImage: "arrow.clockwise")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .frame(height: 36)
+                                .background(Color.red.opacity(0.25), in: Capsule())
+                        }
+                        .padding(.top, 10)
+                    }
                     actionRow
                         .padding(.top, 18)
                     playbackControls
