@@ -2886,8 +2886,8 @@ private struct PlaylistDetailView: View {
                             .font(.title3.bold())
                             .foregroundStyle(.white)
                             .lineLimit(3)
-                        Text("\(indices.count) 首")
-                            .font(.caption)
+                        Text(player.runtimeSummary(indices))
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.white.opacity(0.65))
                     }
                     Spacer()
