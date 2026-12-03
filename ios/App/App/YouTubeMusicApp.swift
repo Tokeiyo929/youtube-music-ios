@@ -2480,12 +2480,15 @@ private struct PlaylistRow: View {
 /// view, same type-check-cliff rule as PlaylistRow.
 private struct PlaylistCover: View {
     let covers: [URL]
+    /// Rows wear the compact 34pt tile; the detail header scales the same
+    /// collage up (YTM's playlist page hero).
+    var size: CGFloat = 34
 
     var body: some View {
         Group {
             if covers.isEmpty {
                 Image(systemName: "music.note.list")
-                    .font(.body)
+                    .font(size >= 64 ? .largeTitle : .body)
                     .foregroundStyle(.white)
             } else {
                 let slots = (0..<4).map { covers[$0 % covers.count] }
@@ -2500,9 +2503,9 @@ private struct PlaylistCover: View {
                 }
             }
         }
-        .frame(width: 34, height: 34)
-        .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 6))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .frame(width: size, height: size)
+        .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: size * 0.18))
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.18))
     }
 }
 
@@ -2554,7 +2557,26 @@ private struct PlaylistDetailView: View {
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
+        let covers = player.playlistCovers(name)
         List {
+            // Hero header (YTM's playlist page top): the big collage cover
+            // beside the name and track count.
+            Section {
+                HStack(spacing: 16) {
+                    PlaylistCover(covers: covers, size: 92)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(name)
+                            .font(.title3.bold())
+                            .foregroundStyle(.white)
+                            .lineLimit(3)
+                        Text("\(indices.count) 首")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+            }
             Section {
                 // Three pills overflow narrow phones; the row scrolls
                 // sideways instead of clipping.
@@ -2618,8 +2640,6 @@ private struct PlaylistDetailView: View {
                 .onMove { source, destination in
                     player.reorderPlaylist(name: name, from: source, to: destination)
                 }
-            } header: {
-                Text("\(indices.count) 首")
             }
         }
         .navigationTitle(name)
