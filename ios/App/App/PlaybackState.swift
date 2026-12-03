@@ -181,6 +181,19 @@ struct PlaybackState {
         return "\(count) 首 · \(hours) 小时 \(rest) 分钟"
     }
 
+    /// Sleep-timer fade span: the loudness starts ramping down this many
+    /// seconds before the deadline.
+    static let sleepFadeSpan: Double = 30
+
+    /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
+    /// on the deadline, then a linear ramp to silence as it passes. The app
+    /// applies this straight to the AVPlayers so the persisted volume never
+    /// records the ramp-down. Pure so the core test layer can pin the curve.
+    static func fadeVolume(secondsRemaining: Double, fadeSpan: Double) -> Double {
+        guard fadeSpan > 0 else { return 1 }
+        return min(max(secondsRemaining, 0), fadeSpan) / fadeSpan
+    }
+
     /// Next-track warmup (seamless transition): the queue row the repeat
     /// mode would advance to, minus rows whose audio already sits on disk
     /// and minus the wrap-onto-self cases (repeat-one, a one-row queue).

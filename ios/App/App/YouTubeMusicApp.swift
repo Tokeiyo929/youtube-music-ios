@@ -1287,16 +1287,23 @@ final class MusicPlayerModel {
 
     private(set) var sleepDeadline: Date?
     private var sleepTimer: Timer?
+    /// Set once the deadline is inside the fade span and the players' live
+    /// volume has started ramping down. The fade bypasses the `volume`
+    /// property on purpose — the persisted loudness must survive the nap.
+    private var isSleepFadeActive = false
     /// Bilibili's 播完本曲 option: no fixed deadline, playback pauses when
     /// the current track ends instead of advancing. Mutually exclusive with
     /// the minute-based timer — arming one disarms the other.
     private(set) var isStopAfterTrackArmed = false
 
-    /// Arms (minutes > 0) or cancels (nil) the sleep timer. The deadline
-    /// pauses playback when it passes, matching YouTube Music's sleep timer.
+    /// Arms (minutes > 0) or cancels (nil) the sleep timer. The final
+    /// `sleepFadeSpan` seconds fade the players to silence before the
+    /// deadline pauses playback, matching YouTube Music's sleep timer; the
+    /// persisted loudness never records the ramp-down.
     func setSleepTimer(minutes: Double?) {
         sleepTimer?.invalidate()
         sleepTimer = nil
+        restoreSleepFade()
         if minutes != nil, isStopAfterTrackArmed {
             isStopAfterTrackArmed = false
         }
@@ -1308,9 +1315,45 @@ final class MusicPlayerModel {
         }
         sleepDeadline = Date().addingTimeInterval(minutes * 60)
         note("sleep timer \(Int(minutes))m")
-        sleepTimer = Timer.scheduledTimer(withTimeInterval: minutes * 60, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.sleepTimerFired() }
+        // Ticking instead of a one-shot: the fade needs a per-second hook
+        // anyway, and a suspended app catches up on a missed deadline here.
+        sleepTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.sleepTick() }
         }
+    }
+
+    /// Per-second sleep check: inside the fade span the players' live volume
+    /// ramps down (without touching the persisted `volume`), and at the
+    /// deadline the timer fires and playback pauses.
+    private func sleepTick() {
+        guard let deadline = sleepDeadline else {
+            sleepTimer?.invalidate()
+            sleepTimer = nil
+            return
+        }
+        let remaining = deadline.timeIntervalSinceNow
+        guard remaining > 0 else {
+            restoreSleepFade()
+            sleepTimerFired()
+            return
+        }
+        guard remaining <= PlaybackState.sleepFadeSpan else { return }
+        if !isSleepFadeActive {
+            isSleepFadeActive = true
+            note("sleep fade \(Int(PlaybackState.sleepFadeSpan))s")
+        }
+        let faded = Float(PlaybackState.fadeVolume(secondsRemaining: remaining, fadeSpan: PlaybackState.sleepFadeSpan)) * volume
+        audioPlayer.volume = faded
+        videoPlayer.volume = faded
+    }
+
+    /// Ends a running fade by handing the players their persisted loudness
+    /// back. No-op when nothing was fading.
+    private func restoreSleepFade() {
+        guard isSleepFadeActive else { return }
+        isSleepFadeActive = false
+        audioPlayer.volume = volume
+        videoPlayer.volume = volume
     }
 
     /// The 播完本曲 arm/cancel; true pauses at this track's natural end.
@@ -1320,13 +1363,16 @@ final class MusicPlayerModel {
         if on {
             sleepTimer?.invalidate()
             sleepTimer = nil
+            restoreSleepFade()
             sleepDeadline = nil
         }
         note(on ? "stop after track" : "stop-after off")
     }
 
     private func sleepTimerFired() {
+        sleepTimer?.invalidate()
         sleepTimer = nil
+        restoreSleepFade()
         sleepDeadline = nil
         if playbackState.isPlaying {
             saveResumePosition()

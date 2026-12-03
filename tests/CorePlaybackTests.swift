@@ -13,6 +13,7 @@ struct CorePlaybackTests {
         playlistSortChecks()
         queueReorderChecks()
         sleepTimerChecks()
+        sleepFadeChecks()
         playNextChecks()
         removeQueueChecks()
         streamCacheChecks()
@@ -247,6 +248,20 @@ struct CorePlaybackTests {
         precondition(SleepTimer.remainingText(deadline: base, now: base) == nil, "an expired deadline drops the countdown")
         precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(-60), now: base) == nil, "a past deadline drops the countdown")
         precondition(SleepTimer.choices == [15, 30, 60, 90], "the menu offers YouTube Music's four durations")
+    }
+
+    /// Sleep-timer fade: full loudness outside the fade span, a linear ramp
+    /// across it, silence at (and past) the deadline, and a zero span that
+    /// never fades at all.
+    static func sleepFadeChecks() {
+        let span = PlaybackState.sleepFadeSpan
+        precondition(span == 30, "the fade spans the timer's last half minute")
+        precondition(PlaybackState.fadeVolume(secondsRemaining: 120, fadeSpan: span) == 1, "outside the fade span loudness stays full")
+        precondition(abs(PlaybackState.fadeVolume(secondsRemaining: 15, fadeSpan: span) - 0.5) < 0.001, "half the span left means half loudness")
+        precondition(abs(PlaybackState.fadeVolume(secondsRemaining: 3, fadeSpan: span) - 0.1) < 0.001, "the ramp stays linear down the span")
+        precondition(PlaybackState.fadeVolume(secondsRemaining: 0, fadeSpan: span) == 0, "the deadline itself is silent")
+        precondition(PlaybackState.fadeVolume(secondsRemaining: -5, fadeSpan: span) == 0, "a past deadline stays silent")
+        precondition(PlaybackState.fadeVolume(secondsRemaining: 5, fadeSpan: 0) == 1, "a zero span never fades")
     }
 
     /// Play next (PlaybackState.playedNext): the target lands directly after
