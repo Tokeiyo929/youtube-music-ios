@@ -89,6 +89,8 @@ final class MusicPlayerModel {
         speed = LocalPlaybackSpeedStore.speed() ?? 1.0
         preferredVideoQuality = LocalQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
+        repeatMode = LocalPlaybackModeStore.repeatMode()
+        isShuffle = LocalPlaybackModeStore.isShuffleOn()
         refreshCacheStats()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
@@ -405,6 +407,7 @@ final class MusicPlayerModel {
         case .all: .one
         case .one: .off
         }
+        LocalPlaybackModeStore.save(repeat: repeatMode)
         note("repeat \(repeatMode)")
     }
 
@@ -429,6 +432,7 @@ final class MusicPlayerModel {
 
     func toggleShuffle() {
         isShuffle.toggle()
+        LocalPlaybackModeStore.save(shuffle: isShuffle)
         note("shuffle \(isShuffle ? "on" : "off")")
     }
 

@@ -26,6 +26,7 @@ struct CorePlaybackTests {
         pendingPlaysChecks()
         catalogRefreshChecks()
         relatedRadioChecks()
+        playbackModeChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -455,6 +456,32 @@ struct CorePlaybackTests {
         let minted = LocalBuvidStore.ensure(defaults: defaults)
         precondition(!minted.isEmpty && minted.hasSuffix("infoc"), "the minted cookie carries the site suffix")
         precondition(LocalBuvidStore.ensure(defaults: defaults) == minted, "the cookie is stable for the install's lifetime")
+    }
+
+    /// Playback-mode persistence (LocalPlaybackModeStore): the repeat mode
+    /// and shuffle flag survive a round trip, and a corrupted repeat entry
+    /// falls back to repeat-all like a fresh install.
+    static func playbackModeChecks() {
+        let suite = "coretest.mode.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .all, "a fresh install repeats all")
+        precondition(!LocalPlaybackModeStore.isShuffleOn(defaults: defaults), "a fresh install starts unshuffled")
+
+        LocalPlaybackModeStore.save(repeat: .one, defaults: defaults)
+        LocalPlaybackModeStore.save(shuffle: true, defaults: defaults)
+        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .one, "repeat-one persists")
+        precondition(LocalPlaybackModeStore.isShuffleOn(defaults: defaults), "shuffle persists")
+
+        defaults.set("corrupt", forKey: LocalPlaybackModeStore.repeatKey)
+        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .all, "a corrupted entry reads as repeat-all")
+
+        LocalPlaybackModeStore.save(repeat: .off, defaults: defaults)
+        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .off, "repeat-off persists")
+        LocalPlaybackModeStore.save(shuffle: false, defaults: defaults)
+        precondition(!LocalPlaybackModeStore.isShuffleOn(defaults: defaults), "shuffle clears")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

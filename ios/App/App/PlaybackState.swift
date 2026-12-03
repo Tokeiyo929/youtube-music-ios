@@ -1,7 +1,8 @@
 import Foundation
 
-/// Repeat mode mirrors Apple Music's cycle: off → all → one.
-enum RepeatMode { case off, all, one }
+/// Repeat mode mirrors Apple Music's cycle: off → all → one. The String
+/// raw value lets the persisted preference store spell it out.
+enum RepeatMode: String { case off, all, one }
 
 /// Playback speed mirrors YouTube Music's podcast speed chip: tap cycles
 /// 1 → 1.25 → 1.5 → 2 → 1. Pure helpers so the core test layer can pin the

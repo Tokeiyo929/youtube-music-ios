@@ -267,6 +267,36 @@ enum LocalQualityStore {
     }
 }
 
+/// Persisted playback-mode preference: the repeat mode and shuffle state
+/// survive relaunches the way YouTube Music remembers them. The repeat mode
+/// is stored under its raw spelling so a corrupted entry falls back to
+/// repeat-all. Kept here so the Foundation-only core test layer can exercise
+/// it with an isolated defaults suite, exactly like LocalPlaybackSpeedStore.
+enum LocalPlaybackModeStore {
+    static let repeatKey = "local_repeat_mode"
+    static let shuffleKey = "local_shuffle_on"
+
+    static func repeatMode(defaults: UserDefaults = .standard) -> RepeatMode {
+        switch defaults.string(forKey: repeatKey) {
+        case "off": return .off
+        case "one": return .one
+        default: return .all
+        }
+    }
+
+    static func save(repeat mode: RepeatMode, defaults: UserDefaults = .standard) {
+        defaults.set(mode.rawValue, forKey: repeatKey)
+    }
+
+    static func isShuffleOn(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: shuffleKey)
+    }
+
+    static func save(shuffle: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(shuffle, forKey: shuffleKey)
+    }
+}
+
 /// Local play history: the most recent time each track was played, stored
 /// as a bvid→epoch map in UserDefaults — the backbone of a YouTube
 /// Music-style 最近播放 section. Kept here so the Foundation-only core
