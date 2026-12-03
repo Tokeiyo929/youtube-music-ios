@@ -1738,6 +1738,10 @@ struct QueueView: View {
     /// Recent search terms (YouTube Music's search history): suggestions
     /// under the field while it is empty, persisted across launches.
     @State private var searchHistory = LocalSearchHistory.all()
+    /// Jump-to-playing token: the toolbar button sits outside the
+    /// ScrollViewReader scope, so the tap increments this counter and an
+    /// onChange inside the reader performs the scroll.
+    @State private var jumpToken = 0
     /// Reorder mode (Up Next's drag handles). Kept explicit — tapping a row
     /// plays it, so drag and tap must never fight for the same gesture.
     @State private var isReordering = false
@@ -1886,6 +1890,11 @@ struct QueueView: View {
                 guard player.queue.indices.contains(newIndex) else { return }
                 withAnimation { proxy.scrollTo(newIndex, anchor: .top) }
             }
+            .onChange(of: jumpToken) { _, _ in
+                guard jumpToken > 0, player.queue.indices.contains(player.queueIndex) else { return }
+                withAnimation { proxy.scrollTo(player.queueIndex, anchor: .top) }
+                player.note("queue jumped to playing")
+            }
             }
             .navigationTitle("播放队列")
             .toolbar {
@@ -1903,9 +1912,7 @@ struct QueueView: View {
                 // an empty queue.
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        guard player.queue.indices.contains(player.queueIndex) else { return }
-                        withAnimation { proxy.scrollTo(player.queueIndex, anchor: .top) }
-                        player.note("queue jumped to playing")
+                        jumpToken += 1
                     } label: {
                         Image(systemName: "waveform")
                     }
