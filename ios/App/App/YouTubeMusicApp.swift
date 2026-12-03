@@ -259,9 +259,20 @@ final class MusicPlayerModel {
         let modes = [1, 1, 1, 1, 1, 5]
         let colors = [16777215, 16711680, 65280, 65535]
         var seeded: [Danmaku] = []
-        var second = 0.0
+        // Six comments at second 0 — one per lane (consecutive list indices
+        // round-robin the lane grid) — so the capture proves every lane and
+        // both modes even when CI buffering kept the clock near zero the
+        // whole tour (run 47144469724's video sat at 0:00 until the very
+        // end, leaving one comment on screen).
+        for index in 0..<6 {
+            seeded.append(Danmaku(seconds: 0,
+                                  mode: modes[index % modes.count],
+                                  color: colors[index % colors.count],
+                                  text: String(format: "DM%02d", index)))
+        }
+        var second = 3.0
         while second < playbackState.duration {
-            let index = Int(second / 3)
+            let index = 6 + Int(second / 3)
             seeded.append(Danmaku(seconds: second,
                                   mode: modes[index % modes.count],
                                   color: colors[index % colors.count],
@@ -3959,8 +3970,10 @@ final class VideoPlayerView: UIView {
 private struct DanmakuOverlayView: View {
     let player: AVPlayer
     let danmaku: [Danmaku]
-    /// The lane grid: 15pt text plus breathing room, inset from both edges
-    /// so the first lane clears the notch and the last clears the controls.
+    /// The lane grid: 15pt text plus breathing room. The view itself sits
+    /// inside the safe area, so lane 0 clears the notch and the bottom
+    /// fixed lane clears the home indicator without extra math; edgeInset
+    /// only adds breathing room inside that frame.
     private let laneHeight: CGFloat = 26
     private let edgeInset: CGFloat = 12
 
@@ -4034,10 +4047,12 @@ private struct VideoFullscreenView: View {
             RemoteVideoView(player: model.videoPlayer, fitsBounds: true)
                 .ignoresSafeArea()
             // The comments ride above the picture, below the controls, and
-            // only when this track's archive actually has some.
+            // only when this track's archive actually has some. Safe-area
+            // respecting on purpose: run 47144469724's 05 capture showed
+            // lane 0 colliding with the status bar when the overlay went
+            // edge-to-edge, so the lanes now start below the notch.
             if !model.danmaku.isEmpty, showsDanmaku {
                 DanmakuOverlayView(player: model.videoPlayer, danmaku: model.danmaku)
-                    .ignoresSafeArea()
             }
             if showsControls {
                 controls
