@@ -8,6 +8,10 @@ struct BilibiliStream {
     /// mature clients treat primary and backup as interchangeable.
     var audioBackups: [URL] = []
     var videoBackups: [URL] = []
+    /// The tier the resolved stream actually carries ("1080P"), read from
+    /// the DASH video's qn id or the progressive payload's quality field.
+    /// nil when neither spell carries it, so the chip simply hides.
+    var qualityLabel: String?
 }
 
 /// Parses Bilibili playurl responses (fnval=16 DASH) into CDN stream URLs.
@@ -56,13 +60,35 @@ enum BilibiliStreamResolver {
                     audioURL: audioURL,
                     videoURL: videoURL,
                     audioBackups: backupURLs(from: audio),
-                    videoBackups: backupURLs(from: video)
+                    videoBackups: backupURLs(from: video),
+                    qualityLabel: qualityLabel(for: video?.id)
                 )
             }
         }
         guard let entry = body?.durl?.first, let url = entry.url.flatMap(URL.init(string:)) else { return nil }
         let backups = (entry.backup_url ?? []).compactMap(URL.init(string:))
-        return BilibiliStream(audioURL: url, videoURL: url, audioBackups: backups, videoBackups: backups)
+        return BilibiliStream(audioURL: url, videoURL: url, audioBackups: backups, videoBackups: backups, qualityLabel: qualityLabel(for: body?.quality))
+    }
+
+    /// Bilibili qn ids to the labels the site shows; unknown ids surface as
+    /// their number so the chip never lies silently. Pure so the core test
+    /// layer pins the common tiers and the fallback.
+    static func qualityLabel(for id: Int?) -> String? {
+        guard let id else { return nil }
+        switch id {
+        case 127: return "8K"
+        case 126: return "杜比"
+        case 125: return "HDR"
+        case 120: return "4K"
+        case 116: return "1080P60"
+        case 112: return "1080P+"
+        case 80: return "1080P"
+        case 74: return "720P60"
+        case 64: return "720P"
+        case 32: return "480P"
+        case 16: return "360P"
+        default: return "\(id)"
+        }
     }
 
     /// Dash payloads spell backups both as backupUrl and backup_url.
@@ -81,6 +107,9 @@ enum BilibiliStreamResolver {
         struct PayloadData: Decodable {
             let dash: Dash?
             let durl: [Media]?
+            /// Progressive (html5/durl) payloads carry the tier here; DASH
+            /// payloads spell it per-media as `id` instead.
+            let quality: Int?
         }
 
         struct Dash: Decodable {
@@ -94,6 +123,7 @@ enum BilibiliStreamResolver {
             let base_url: String?
             let backupUrl: [String]?
             let backup_url: [String]?
+            let id: Int?
         }
     }
 }

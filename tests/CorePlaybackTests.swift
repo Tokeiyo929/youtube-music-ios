@@ -450,6 +450,18 @@ struct CorePlaybackTests {
         let durlBackups = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"durl":[{"url":"https://p.primary","backup_url":["https://p.backup"]}]}}"#.utf8))
         precondition(durlBackups?.audioBackups.map(\.absoluteString) == ["https://p.backup"])
         precondition(durlBackups?.videoBackups.map(\.absoluteString) == ["https://p.backup"])
+
+        // Quality tier: the DASH video's qn id and the progressive payload's
+        // quality field both surface as the label the site shows; neither
+        // spelling leaves the chip hidden and unknown ids show their number.
+        let dashTier = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://a.primary"}],"video":[{"base_url":"https://v.primary","id":116}]}}}"#.utf8))
+        precondition(dashTier?.qualityLabel == "1080P60")
+        let durlTier = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"quality":64,"durl":[{"url":"https://p.primary"}]}}"#.utf8))
+        precondition(durlTier?.qualityLabel == "720P")
+        precondition(BilibiliStreamResolver.resolve(Data(dash.utf8))?.qualityLabel == nil)
+        precondition(BilibiliStreamResolver.qualityLabel(for: nil) == nil)
+        precondition(BilibiliStreamResolver.qualityLabel(for: 80) == "1080P")
+        precondition(BilibiliStreamResolver.qualityLabel(for: 999) == "999")
     }
 
     /// End-to-end check of the loopback proxy: an echo origin echoes back the

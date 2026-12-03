@@ -270,6 +270,7 @@ final class MusicPlayerModel {
             return
         }
         isResolveFailed = false
+        qualityLabel = stream.qualityLabel
         // Mature AVPlayer-based clients never rely on AVURLAssetHTTPHeader-
         // FieldsKey: AVPlayer silently drops custom request headers on real
         // devices and Bilibili's CDN 403s without a Referer. Route the CDN
@@ -631,6 +632,12 @@ final class MusicPlayerModel {
     /// True when the last playurl resolve failed, so the player can surface
     /// a retry chip instead of leaving the user with a silent dead stream.
     private(set) var isResolveFailed = false
+
+    /// The tier the currently loaded stream carries ("1080P"), straight from
+    /// the playurl payload. Stays on the previous value when a refresh fails
+    /// because the failed refresh left the old player items in place — the
+    /// label describes what actually plays, not what was attempted.
+    private(set) var qualityLabel: String?
 
     /// Retry chip action: re-resolve streams for the current track. The
     /// playurl gate 403s signed URLs intermittently, so one tap usually
@@ -999,6 +1006,18 @@ struct MusicHomeView: View {
                         .padding(.top, 16)
                     volumeRow
                         .padding(.top, 18)
+                    if let quality = player.qualityLabel {
+                        // The tier the playurl payload actually served
+                        // ("1080P60"); hidden entirely when neither payload
+                        // spell carried a tier.
+                        Text(quality)
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                            .foregroundStyle(.white.opacity(0.82))
+                            .padding(.top, 14)
+                    }
                     Text(player.track.album.uppercased())
                         .font(.callout.weight(.semibold))
                         .tracking(1.5)
