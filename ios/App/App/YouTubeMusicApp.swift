@@ -3970,6 +3970,13 @@ final class VideoPlayerView: UIView {
 private struct DanmakuOverlayView: View {
     let player: AVPlayer
     let danmaku: [Danmaku]
+    /// The settings drawer's live values, passed down so the overlay stays
+    /// a pure renderer: the drawer owns the state, this view only obeys.
+    var opacity: Double = 1.0
+    var window: Double = DanmakuLayout.window
+    var allowScrolling = true
+    var allowTop = true
+    var allowBottom = true
     /// The lane grid: 15pt text plus breathing room. The view itself sits
     /// inside the safe area, so lane 0 clears the notch and the bottom
     /// fixed lane clears the home indicator without extra math; edgeInset
@@ -3986,7 +3993,8 @@ private struct DanmakuOverlayView: View {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
                 let seconds = player.currentTime().seconds
                 GeometryReader { proxy in
-                    let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: DanmakuLayout.window)
+                    let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: window)
+                        .filter { DanmakuSettings.allows(mode: $0.comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom) }
                     ZStack {
                         ForEach(entries, id: \.id) { entry in
                             commentLabel(for: entry.comment)
@@ -4004,6 +4012,7 @@ private struct DanmakuOverlayView: View {
         return Text(comment.text)
             .font(.system(size: 15, weight: .medium))
             .foregroundStyle(Color(red: channels.red, green: channels.green, blue: channels.blue))
+            .opacity(DanmakuSettings.renderedOpacity(base: 1.0, setting: opacity))
             .lineLimit(1)
             .shadow(color: .black.opacity(0.6), radius: 1.5)
     }
@@ -4019,8 +4028,91 @@ private struct DanmakuOverlayView: View {
         case 5:
             return CGPoint(x: size.width / 2, y: laneY)
         default:
-            let progress = DanmakuLayout.progress(elapsed: entry.elapsed, window: DanmakuLayout.window)
+            let progress = DanmakuLayout.progress(elapsed: entry.elapsed, window: window)
             return CGPoint(x: size.width * (1 - CGFloat(progress)), y: laneY)
+        }
+    }
+}
+
+/// Bilibili's danmaku settings drawer, re-hosted as a bottom card over the
+/// fullscreen picture: the master toggle plus the stepped opacity/speed
+/// cycles and the three display-mode switches. A standalone struct keeps
+/// the fullscreen view's type-check load flat. Chip rows cycle through
+/// DanmakuSettings' steps — tapping 透明度/速度 steps to the next value and
+/// the chip's label announces where in the cycle it sits.
+private struct DanmakuSettingsDrawer: View {
+    @Binding var showsDanmaku: Bool
+    @Binding var opacity: Double
+    @Binding var speed: Double
+    @Binding var allowScrolling: Bool
+    @Binding var allowTop: Bool
+    @Binding var allowBottom: Bool
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack {
+                Text("弹幕设置")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { showsDanmaku = false }
+                } label: {
+                    Text(showsDanmaku ? "弹幕开" : "弹幕关")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(showsDanmaku ? .black : .white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(showsDanmaku ? Color.white : Color.white.opacity(0.2), in: Capsule())
+                }
+                .accessibilityLabel(showsDanmaku ? "关闭弹幕" : "打开弹幕")
+            }
+            chipRow(title: "不透明度", label: DanmakuSettings.opacityLabel(for: opacity)) {
+                opacity = DanmakuSettings.nextOpacity(after: opacity)
+            }
+            chipRow(title: "滚动速度", label: DanmakuSettings.speedLabel(for: speed)) {
+                speed = DanmakuSettings.nextSpeed(after: speed)
+            }
+            HStack(spacing: 10) {
+                modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
+                modeChip("顶部", isOn: allowTop) { allowTop.toggle() }
+                modeChip("底部", isOn: allowBottom) { allowBottom.toggle() }
+                Spacer()
+            }
+        }
+        .padding(20)
+        .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+    }
+
+    /// One stepped row: the title, then the chip carrying the current
+    /// step's label (stepping cycles, so the chip doubles as the readout).
+    private func chipRow(title: String, label: String, step: @escaping () -> Void) -> some View {
+        HStack {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.7))
+            Spacer()
+            Button(action: step) {
+                Text(label)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(Color.white, in: Capsule())
+            }
+        }
+    }
+
+    private func modeChip(_ title: String, isOn: Bool, toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isOn ? .black : .white.opacity(0.7))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(isOn ? Color.white : Color.white.opacity(0.15), in: Capsule())
         }
     }
 }
@@ -4040,6 +4132,14 @@ private struct VideoFullscreenView: View {
     /// who wants a clean picture can silence the overlay without touching
     /// the archive fetch.
     @State private var showsDanmaku = true
+    /// The settings drawer's live values (all session-local, B站 defaults):
+    /// the drawer writes, the overlay reads through the mount below.
+    @State private var danmakuOpacity = 1.0
+    @State private var danmakuSpeed = 1.0
+    @State private var allowScrolling = true
+    @State private var allowTop = true
+    @State private var allowBottom = true
+    @State private var showsDanmakuSettings = false
 
     var body: some View {
         ZStack {
@@ -4052,15 +4152,36 @@ private struct VideoFullscreenView: View {
             // lane 0 colliding with the status bar when the overlay went
             // edge-to-edge, so the lanes now start below the notch.
             if !model.danmaku.isEmpty, showsDanmaku {
-                DanmakuOverlayView(player: model.videoPlayer, danmaku: model.danmaku)
+                DanmakuOverlayView(player: model.videoPlayer, danmaku: model.danmaku,
+                                   opacity: danmakuOpacity,
+                                   window: DanmakuSettings.travelWindow(speedScale: danmakuSpeed),
+                                   allowScrolling: allowScrolling,
+                                   allowTop: allowTop,
+                                   allowBottom: allowBottom)
             }
             if showsControls {
                 controls
                     .transition(.opacity)
             }
+            if showsDanmakuSettings {
+                DanmakuSettingsDrawer(showsDanmaku: $showsDanmaku,
+                                      opacity: $danmakuOpacity,
+                                      speed: $danmakuSpeed,
+                                      allowScrolling: $allowScrolling,
+                                      allowTop: $allowTop,
+                                      allowBottom: $allowBottom)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .onTapGesture {
-            withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
+            // The drawer takes the tap first: while it is up, a tap
+            // dismisses it instead of toggling the controls, matching how
+            // the site's drawer swallows background taps.
+            if showsDanmakuSettings {
+                withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = false }
+            } else {
+                withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
+            }
         }
         .task(id: showsControls) {
             // The system player's auto-hide: any re-show cancels this and
@@ -4095,6 +4216,15 @@ private struct VideoFullscreenView: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(showsDanmaku ? "关闭弹幕" : "打开弹幕")
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = true }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("弹幕设置")
             }
             .padding(.horizontal, 16)
             Spacer()

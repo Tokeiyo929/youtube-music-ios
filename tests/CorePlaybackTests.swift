@@ -9,6 +9,7 @@ struct CorePlaybackTests {
         try await proxyChecks()
         lyricParserChecks()
         danmakuParserChecks()
+        danmakuSettingsChecks()
         repeatDecisionChecks()
         qualityStoreChecks()
         playlistSortChecks()
@@ -1104,6 +1105,44 @@ struct CorePlaybackTests {
         precondition(DanmakuLayout.window == 6, "the overlay window stays at 6 seconds")
         let defaulted = DanmakuLayout.entries(on: onScreen, at: 60)
         precondition(defaulted.count == laid.count, "the default window matches the pinned constant")
+    }
+
+    /// The settings drawer's contract, pinned where the site's own drawer
+    /// semantics live: stepped cycles that wrap, the speed multiplier
+    /// deriving the travel window, mode switches collapsed onto the modes
+    /// the parser admits, and the opacity floor.
+    static func danmakuSettingsChecks() {
+        // Cycles wrap at the top step and step forward in order.
+        precondition(DanmakuSettings.nextOpacity(after: 1.0) == 0.8)
+        precondition(DanmakuSettings.nextOpacity(after: 0.8) == 0.5)
+        precondition(DanmakuSettings.nextOpacity(after: 0.5) == 1.0, "the top step wraps back")
+        precondition(DanmakuSettings.nextSpeed(after: 0.75) == 1.0)
+        precondition(DanmakuSettings.nextSpeed(after: 1.5) == 0.75, "speed wraps too")
+
+        // The labels announce the cycle position (chips double as readouts).
+        precondition(DanmakuSettings.opacityLabel(for: 1.0) == "实")
+        precondition(DanmakuSettings.opacityLabel(for: 0.8) == "半")
+        precondition(DanmakuSettings.opacityLabel(for: 0.5) == "淡")
+        precondition(DanmakuSettings.speedLabel(for: 0.75) == "慢速")
+        precondition(DanmakuSettings.speedLabel(for: 1.0) == "标准")
+        precondition(DanmakuSettings.speedLabel(for: 1.5) == "快速")
+
+        // Speed derives the travel window from the pinned base constant.
+        precondition(DanmakuSettings.travelWindow(speedScale: 1.0) == 6)
+        precondition(DanmakuSettings.travelWindow(speedScale: 1.5) == 4, "faster speed shortens the stay")
+        precondition(DanmakuSettings.travelWindow(speedScale: 0.75) == 8)
+
+        // Mode switches mirror 滚动/顶部/底部 onto the parser's modes.
+        let all = DanmakuSettings.allows(mode:scrolling:top:bottom:)
+        precondition(all(1, scrolling: true, top: true, bottom: true))
+        precondition(all(4, scrolling: false, top: true, bottom: true))
+        precondition(!all(4, scrolling: true, top: true, bottom: false), "bottom switch gates mode 4")
+        precondition(!all(5, scrolling: true, top: false, bottom: true), "top switch gates mode 5")
+        precondition(!all(2, scrolling: false, top: true, bottom: true), "scrolling switch gates modes 1-3")
+
+        // The opacity floor keeps every color legible over bright frames.
+        precondition(DanmakuSettings.renderedOpacity(base: 1.0, setting: 0.5) == 0.5)
+        precondition(DanmakuSettings.renderedOpacity(base: 0.15, setting: 0.5) == 0.1, "fades never go below the floor")
     }
 
     static func playStateChecks() {

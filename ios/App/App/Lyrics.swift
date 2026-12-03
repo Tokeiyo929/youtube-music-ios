@@ -209,3 +209,70 @@ enum DanmakuLayout {
          blue: Double(packed & 0xFF) / 255)
     }
 }
+
+/// Bilibili's danmaku settings drawer, kept pure so the core test layer
+/// pins it: a stepped opacity cycle, a speed multiplier that derives the
+/// travel window from the base one, and per-display-mode switches that
+/// mirror the site's 滚动/顶部/底部 toggles. Session-local by design —
+/// the site persists these per account, but this app has no accounts, so
+/// the settings reset with the process.
+enum DanmakuSettings {
+    /// Stepped values instead of sliders: the three steps label cleanly
+    /// and the core cycle test can pin both ends, matching how the app's
+    /// other steppers (font scale) work.
+    static let opacities: [Double] = [1.0, 0.8, 0.5]
+    static let speeds: [Double] = [0.75, 1.0, 1.5]
+
+    static func nextOpacity(after current: Double) -> Double {
+        cycle(current, through: opacities)
+    }
+
+    static func nextSpeed(after current: Double) -> Double {
+        cycle(current, through: speeds)
+    }
+
+    private static func cycle(_ current: Double, through values: [Double]) -> Double {
+        if let index = values.firstIndex(where: { $0 > current + 0.001 }) { return values[index] }
+        return values[0]
+    }
+
+    static func opacityLabel(for opacity: Double) -> String {
+        switch opacity {
+        case ...0.6: return "淡"
+        case ...0.9: return "半"
+        default: return "实"
+        }
+    }
+
+    static func speedLabel(for speed: Double) -> String {
+        switch speed {
+        case ...0.9: return "慢速"
+        case ...1.1: return "标准"
+        default: return "快速"
+        }
+    }
+
+    /// One comment's travel window: faster playback of the lane stream
+    /// shortens the stay. Deriving from the base constant keeps the
+    /// parser's visibility window and the overlay's drift in lockstep.
+    static func travelWindow(speedScale: Double) -> Double {
+        DanmakuLayout.window / speedScale
+    }
+
+    /// The site's three display-mode switches, collapsed onto the modes
+    /// the parser admits: scrolling (modes 1-3), top-fixed (5), and
+    /// bottom-fixed (4).
+    static func allows(mode: Int, scrolling: Bool, top: Bool, bottom: Bool) -> Bool {
+        switch mode {
+        case ...3: return scrolling
+        case 4: return bottom
+        default: return top
+        }
+    }
+
+    /// One comment's opacity: the drawer's setting fades every comment,
+    /// on top of the color the dm attribute carries.
+    static func renderedOpacity(base: Double, setting: Double) -> Double {
+        min(max(base * setting, 0.1), 1.0)
+    }
+}
