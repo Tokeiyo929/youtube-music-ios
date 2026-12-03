@@ -518,6 +518,14 @@ final class MusicPlayerModel {
         videoPlayer.pause()
         // A finished track restarts from the top on the next open.
         LocalResumePosition.remove(bvid: track.bvid)
+        // 播完本曲 beats every advance path, including repeat-one replay.
+        if isStopAfterTrackArmed {
+            isStopAfterTrackArmed = false
+            playbackState.pause()
+            updateNowPlaying()
+            note("stopped after track")
+            return
+        }
         if repeatMode == .one {
             seek(0)
             startPlayback()
@@ -588,12 +596,19 @@ final class MusicPlayerModel {
 
     private(set) var sleepDeadline: Date?
     private var sleepTimer: Timer?
+    /// Bilibili's 播完本曲 option: no fixed deadline, playback pauses when
+    /// the current track ends instead of advancing. Mutually exclusive with
+    /// the minute-based timer — arming one disarms the other.
+    private(set) var isStopAfterTrackArmed = false
 
     /// Arms (minutes > 0) or cancels (nil) the sleep timer. The deadline
     /// pauses playback when it passes, matching YouTube Music's sleep timer.
     func setSleepTimer(minutes: Double?) {
         sleepTimer?.invalidate()
         sleepTimer = nil
+        if minutes != nil, isStopAfterTrackArmed {
+            isStopAfterTrackArmed = false
+        }
         guard let minutes, minutes > 0 else {
             guard sleepDeadline != nil else { return }
             sleepDeadline = nil
@@ -605,6 +620,18 @@ final class MusicPlayerModel {
         sleepTimer = Timer.scheduledTimer(withTimeInterval: minutes * 60, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in self?.sleepTimerFired() }
         }
+    }
+
+    /// The 播完本曲 arm/cancel; true pauses at this track's natural end.
+    func setStopAfterTrack(_ on: Bool) {
+        guard isStopAfterTrackArmed != on else { return }
+        isStopAfterTrackArmed = on
+        if on {
+            sleepTimer?.invalidate()
+            sleepTimer = nil
+            sleepDeadline = nil
+        }
+        note(on ? "stop after track" : "stop-after off")
     }
 
     private func sleepTimerFired() {
@@ -621,8 +648,9 @@ final class MusicPlayerModel {
         note("sleep timer fired")
     }
 
-    /// Menu-side readiness: the 关闭 entry only appears while a timer runs.
-    var isSleepTimerArmed: Bool { sleepDeadline != nil }
+    /// Menu-side readiness: the 关闭 entry only appears while a timer or
+    /// the stop-after-track flag runs.
+    var isSleepTimerArmed: Bool { sleepDeadline != nil || isStopAfterTrackArmed }
 
     private var syncTimer: Timer?
     /// Guards the end-of-track path against duplicate firings (a same-tick
@@ -842,7 +870,7 @@ struct MusicHomeView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.82))
                         .padding(.top, 12)
-                    if player.isSleepTimerArmed {
+                    if player.sleepDeadline != nil {
                         // Live countdown: a TimelineView tick, because the
                         // deadline is a plain Date the UI can't observe.
                         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -852,6 +880,10 @@ struct MusicHomeView: View {
                                     .foregroundStyle(.white.opacity(0.82))
                             }
                         }
+                    } else if player.isStopAfterTrackArmed {
+                        Text("播完本曲后停止")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.82))
                     }
                     Text(player.diagnostics)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -912,9 +944,17 @@ struct MusicHomeView: View {
                     ForEach(SleepTimer.choices, id: \.self) { minutes in
                         Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }
                     }
+                    if player.isStopAfterTrackArmed {
+                        Button("播完本曲停止 ✓") { player.setStopAfterTrack(false) }
+                    } else {
+                        Button("播完本曲停止") { player.setStopAfterTrack(true) }
+                    }
                 }
                 if player.isSleepTimerArmed {
-                    Button("关闭定时器", role: .destructive) { player.setSleepTimer(minutes: nil) }
+                    Button("关闭定时器", role: .destructive) {
+                        player.setSleepTimer(minutes: nil)
+                        player.setStopAfterTrack(false)
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.body.weight(.bold))
