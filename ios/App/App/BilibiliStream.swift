@@ -67,11 +67,12 @@ enum BilibiliStreamResolver {
             let audio = dash.audio?.first
             // Only id-carrying entries become menu tiers; real DASH payloads
             // always spell the qn id, but hand-rolled fixtures may not.
-            let tiers = (dash.video ?? []).compactMap { media -> Tier? in
+            let tiers = (dash.video ?? []).compactMap { media -> BilibiliStream.Tier? in
                 guard let id = media.id, id > 0 else { return nil }
-                return Tier(id: id, url: primaryURL(media), backups: backupURLs(from: media))
+                return BilibiliStream.Tier(id: id, url: primaryURL(media), backups: backupURLs(from: media))
             }
             let chosen = pickTier(tiers, preferred: preferredVideoID)
+
             // An id-less first entry (fixture payloads) still resolves as
             // video, it just stays out of the tier menu.
             let fallbackVideo = dash.video?.first
@@ -97,7 +98,7 @@ enum BilibiliStreamResolver {
     /// The quality selector's decision rule: the preferred tier when the
     /// payload carries it, otherwise the payload's own first entry. Pure so
     /// the core test layer pins all three cases.
-    static func pickTier(_ tiers: [Tier], preferred: Int?) -> Tier? {
+    static func pickTier(_ tiers: [BilibiliStream.Tier], preferred: Int?) -> BilibiliStream.Tier? {
         guard !tiers.isEmpty else { return nil }
         if let preferred, let match = tiers.first(where: { $0.id == preferred }) { return match }
         return tiers.first

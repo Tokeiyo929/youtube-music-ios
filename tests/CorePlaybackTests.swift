@@ -482,7 +482,7 @@ struct CorePlaybackTests {
         precondition(BilibiliStreamResolver.pickTier([tierA, tierB], preferred: 16)?.id == 16)
         precondition(BilibiliStreamResolver.pickTier([tierA, tierB], preferred: 80)?.id == 32)
         precondition(BilibiliStreamResolver.pickTier([tierA, tierB], preferred: nil)?.id == 32)
-        precondition(BilibiliStreamResolver.pickTier([], preferred: 16) == nil)
+        precondition(BilibiliStreamResolver.pickTier([BilibiliStream.Tier](), preferred: 16) == nil)
 
         // A preferredVideoID threads through resolve: the chosen tier
         // becomes the video URL and its id the loaded quality.
