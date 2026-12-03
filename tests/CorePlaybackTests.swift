@@ -169,6 +169,18 @@ struct CorePlaybackTests {
         precondition(PlaybackSpeed.label(for: 1.25) == "1.25x", "fractional speeds keep the decimals")
         precondition(PlaybackSpeed.label(for: 1.5) == "1.5x")
         precondition(PlaybackSpeed.label(for: 2.0) == "2x", "the top chip stays two characters")
+        let suite = "coretest.speed.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == nil, "a fresh install has no chosen speed")
+        LocalPlaybackSpeedStore.save(1.5, defaults: defaults)
+        precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == 1.5, "the chosen speed persists")
+        LocalPlaybackSpeedStore.save(2.0, defaults: defaults)
+        precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == 2.0, "a new choice overwrites")
+        defaults.set(0.0, forKey: LocalPlaybackSpeedStore.storageKey)
+        precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == nil, "a zero entry reads as never chosen")
     }
 
     /// Queue drag-to-reorder (PlaybackState.movedPlayingIndex): the playing

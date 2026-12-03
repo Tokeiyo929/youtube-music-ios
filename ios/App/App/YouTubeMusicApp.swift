@@ -82,6 +82,7 @@ final class MusicPlayerModel {
         playCounts = LocalPlayCounter.counts()
         likedBvids = LocalLikeStore.liked()
         recentBvids = LocalPlayHistory.recentBvids()
+        speed = LocalPlaybackSpeedStore.speed() ?? 1.0
         refreshCacheStats()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
@@ -396,9 +397,12 @@ final class MusicPlayerModel {
 
     /// Advances the speed cycle and re-applies the rate to the live player.
     /// Only the active player gets the rate: the idle twin stays paused, and
-    /// setting its rate would start it playing.
+    /// setting its rate would start it playing. The choice persists across
+    /// launches (YouTube Music remembers your speed) — the next init picks
+    /// it up through LocalPlaybackSpeedStore.
     func cycleSpeed() {
         speed = PlaybackSpeed.next(after: speed)
+        LocalPlaybackSpeedStore.save(speed)
         if isPlaying { activePlayer.rate = Float(speed) }
         updateNowPlaying()
         note("speed \(speed)")

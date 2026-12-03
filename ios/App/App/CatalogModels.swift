@@ -223,6 +223,25 @@ enum LocalResumePosition {
     }
 }
 
+/// Persisted playback speed: the chip's last choice survives relaunches
+/// (YouTube Music remembers your speed). One Double in UserDefaults; a
+/// missing entry reads as nil so the model keeps its 1.0 default. Kept
+/// here so the Foundation-only core test layer can exercise it with an
+/// isolated defaults suite, exactly like LocalPlayCounter.
+enum LocalPlaybackSpeedStore {
+    static let storageKey = "local_playback_speed"
+
+    /// Absent or non-positive entries mean "never chosen" and read as nil.
+    static func speed(defaults: UserDefaults = .standard) -> Double? {
+        let value = defaults.double(forKey: storageKey)
+        return value > 0 ? value : nil
+    }
+
+    static func save(_ speed: Double, defaults: UserDefaults = .standard) {
+        defaults.set(speed, forKey: storageKey)
+    }
+}
+
 /// Local play history: the most recent time each track was played, stored
 /// as a bvid→epoch map in UserDefaults — the backbone of a YouTube
 /// Music-style 最近播放 section. Kept here so the Foundation-only core
