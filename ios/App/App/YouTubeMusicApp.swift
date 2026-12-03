@@ -2160,7 +2160,23 @@ struct MusicHomeView: View {
                     .frame(width: 44, height: 44)
                     .background(.black.opacity(0.42), in: Circle())
                     .padding(12)
+            } else {
+                // Video mode's expand button (YTM's fullscreen affordance);
+                // the square doubles as the video, so the corner button is
+                // the only way in.
+                Button { isVideoFullscreen = true } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.black.opacity(0.42), in: Circle())
+                }
+                .accessibilityLabel("全屏播放")
+                .padding(12)
             }
+        }
+        .fullScreenCover(isPresented: $isVideoFullscreen) {
+            VideoFullscreenView(model: player, onClose: { isVideoFullscreen = false })
         }
     }
 
@@ -2209,6 +2225,9 @@ struct MusicHomeView: View {
     /// album line.
     @State private var isAlbumPresented = false
     @State private var albumDetailName = ""
+    /// Fullscreen video (YTM's video expand), opened from the square's
+    /// corner button and closed from the fullscreen overlay.
+    @State private var isVideoFullscreen = false
 
     private var actionRow: some View {
         HStack(spacing: 10) {
@@ -3800,13 +3819,17 @@ private struct QueueRow: View {
 
 struct RemoteVideoView: UIViewRepresentable {
     let player: AVPlayer
+    /// Letterbox instead of crop (the fullscreen cover sets this).
+    var fitsBounds = false
     func makeUIView(context: Context) -> VideoPlayerView {
         let view = VideoPlayerView()
         view.player = player
+        view.fillsBounds = !fitsBounds
         return view
     }
     func updateUIView(_ view: VideoPlayerView, context: Context) {
         view.player = player
+        view.fillsBounds = !fitsBounds
     }
 }
 
@@ -3836,5 +3859,88 @@ final class VideoPlayerView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func layoutSubviews() { super.layoutSubviews(); playerLayer.frame = bounds; playerLayer.videoGravity = .resizeAspectFill }
+    /// Fullscreen playback fits the frame instead of cropping it: the
+    /// inline square fills (current look), the fullscreen cover letterboxes.
+    var fillsBounds = true {
+        didSet { applyGravity() }
+    }
+    override func layoutSubviews() { super.layoutSubviews(); playerLayer.frame = bounds; applyGravity() }
+    private func applyGravity() { playerLayer.videoGravity = fillsBounds ? .resizeAspectFill : .resizeAspect }
+}
+
+/// Fullscreen video (YTM's expanded player): the playing AVPlayer
+/// re-presented edge-to-edge over black, letterboxed; a tap toggles the
+/// compact control overlay, which auto-hides like the system player's.
+/// A standalone view keeps the home surface's type-check load flat, and
+/// the model arrives as a plain property because @Observable environment
+/// propagation into presentations has burned this app before (the queue
+/// sheet re-injects for the same reason).
+private struct VideoFullscreenView: View {
+    let model: MusicPlayerModel
+    let onClose: () -> Void
+    @State private var showsControls = true
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            RemoteVideoView(player: model.videoPlayer, fitsBounds: true)
+                .ignoresSafeArea()
+            if showsControls {
+                controls
+                    .transition(.opacity)
+            }
+        }
+        .onTapGesture {
+            withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
+        }
+        .task(id: showsControls) {
+            // The system player's auto-hide: any re-show cancels this and
+            // restarts the countdown.
+            guard showsControls else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            withAnimation(.easeInOut(duration: 0.2)) { showsControls = false }
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button { onClose() } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("退出全屏")
+                Text(model.track.title)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            Spacer()
+            VStack(spacing: 8) {
+                Slider(value: Binding(get: { model.progress }, set: model.seek)).tint(.white)
+                HStack(spacing: 12) {
+                    Text(elapsed).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+                    Spacer()
+                    Button { model.togglePlayback() } label: {
+                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+                    Spacer()
+                    Text(total).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private var elapsed: String { let seconds = Int(model.progress * model.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
+    private var total: String { let seconds = Int(model.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
 }
