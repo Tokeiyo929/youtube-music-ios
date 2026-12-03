@@ -685,6 +685,19 @@ final class MusicPlayerModel {
         await playArtist(name)
     }
 
+    /// The artist page's 加入队列: the artist's own rows line up at the
+    /// queue's tail without touching playback, so the current song keeps
+    /// playing while the artist waits its turn. The indices snapshot into
+    /// track values first — they name positions in the pre-append queue.
+    func appendArtist(_ name: String) async {
+        let rows = artistIndices(name).map { queue[$0] }
+        guard !rows.isEmpty else {
+            note("artist \(name) empty in catalog")
+            return
+        }
+        queue.append(contentsOf: rows)
+    }
+
     /// The album page's rows: catalog indices whose album matches the
     /// name case-insensitively, in catalog order.
     func albumIndices(_ name: String) -> [Int] {
@@ -3093,8 +3106,8 @@ private struct PlaylistDetailView: View {
 }
 
 /// The artist page (YTM's artist page): a big icon hero beside the name
-/// and track count, the 播放全部/随机播放 pills, then every catalog track
-/// by that artist in catalog order. QueueRow keeps the generic row menu.
+/// and track count, the 播放全部/随机播放/加入队列 pills, then every catalog
+/// track by that artist in catalog order. QueueRow keeps the generic row menu.
 private struct ArtistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
@@ -3172,6 +3185,20 @@ private struct ArtistDetailView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "shuffle")
                                 Text("随机播放")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(PlayerStyle.surface, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                        Button {
+                            Task { await player.appendArtist(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "text.badge.plus")
+                                Text("加入队列")
                             }
                             .font(.callout.weight(.semibold))
                             .foregroundStyle(.white)
