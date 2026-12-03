@@ -2449,7 +2449,7 @@ private struct PlaylistRow: View {
 
     var body: some View {
         let count = player.playlistIndices(name: name).count
-        let covers = player.playlistCovers(name: name)
+        let covers = player.playlistCovers(name)
         Button {
             onOpen()
         } label: {
