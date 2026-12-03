@@ -315,6 +315,23 @@ enum LocalVolumeStore {
     }
 }
 
+/// Persisted lyrics font scale: the chosen LyricScale step survives
+/// relaunches (YouTube Music's larger-lyrics preference). Anything not on
+/// the step list reads as nil so the view keeps its standard sizing.
+/// Isolated-suite testable like the other local stores.
+enum LocalLyricScaleStore {
+    static let storageKey = "local_lyric_scale"
+
+    static func scale(defaults: UserDefaults = .standard) -> Double? {
+        let value = defaults.double(forKey: storageKey)
+        return LyricScale.steps.contains(value) ? value : nil
+    }
+
+    static func save(_ scale: Double, defaults: UserDefaults = .standard) {
+        defaults.set(scale, forKey: storageKey)
+    }
+}
+
 /// Local play history: the most recent time each track was played, stored
 /// as a bvid→epoch map in UserDefaults — the backbone of a YouTube
 /// Music-style 最近播放 section. Kept here so the Foundation-only core

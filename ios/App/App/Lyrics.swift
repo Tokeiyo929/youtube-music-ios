@@ -39,3 +39,29 @@ struct LyricLine: Identifiable {
         return timestamps.map { LyricLine(time: String($0), text: text) }
     }
 }
+
+/// Lyrics font scale (three steps, like YouTube Music's larger-lyrics
+/// setting): the active line and the rest grow together from the view's
+/// base sizes. Pure helpers so the core test layer can pin the cycle and
+/// the point sizes.
+enum LyricScale {
+    static let steps: [Double] = [1.0, 1.25, 1.5]
+
+    /// Next step in the cycle; an off-grid value snaps forward, the top
+    /// wraps back to standard.
+    static func next(after current: Double) -> Double {
+        if let index = steps.firstIndex(where: { $0 > current + 0.001 }) { return steps[index] }
+        return steps[0]
+    }
+
+    static func activeSize(for scale: Double) -> Double { 22 * scale }
+    static func restSize(for scale: Double) -> Double { 20 * scale }
+
+    static func label(for scale: Double) -> String {
+        switch scale {
+        case ...0.9: return "小"
+        case ...1.1: return "标准"
+        default: return "大"
+        }
+    }
+}

@@ -28,6 +28,7 @@ struct CorePlaybackTests {
         relatedRadioChecks()
         playbackModeChecks()
         volumeChecks()
+        lyricScaleChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -500,6 +501,32 @@ struct CorePlaybackTests {
         precondition(LocalVolumeStore.volume(defaults: defaults) == nil, "an out-of-range entry reads as unstored")
         LocalVolumeStore.save(0.0, defaults: defaults)
         precondition(LocalVolumeStore.volume(defaults: defaults) == 0.0, "zero is a valid volume")
+    }
+
+    /// Lyrics font scale (LyricScale + LocalLyricScaleStore): the three-step
+    /// cycle and the point sizes the LyricsView multiplies, and the persisted
+    /// step round-trips while off-grid entries read as unstored.
+    static func lyricScaleChecks() {
+        precondition(LyricScale.steps == [1.0, 1.25, 1.5], "three fixed steps")
+        precondition(LyricScale.next(after: 1.0) == 1.25, "standard grows to large")
+        precondition(LyricScale.next(after: 1.5) == 1.0, "the top wraps back to standard")
+        precondition(LyricScale.next(after: 2.0) == 1.0, "an off-grid value wraps to standard")
+        precondition(LyricScale.activeSize(for: 1.25) == 27.5, "the active line scales")
+        precondition(LyricScale.restSize(for: 1.25) == 25.0, "the rest scales with it")
+        precondition(LyricScale.activeSize(for: 1.5) == 33.0)
+        precondition(LyricScale.label(for: 1.0) == "标准")
+        precondition(LyricScale.label(for: 1.5) == "大")
+
+        let suite = "coretest.lyricscale.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalLyricScaleStore.scale(defaults: defaults) == nil, "no scale stored yet")
+        LocalLyricScaleStore.save(1.5, defaults: defaults)
+        precondition(LocalLyricScaleStore.scale(defaults: defaults) == 1.5, "the step persists")
+        defaults.set(1.7, forKey: LocalLyricScaleStore.storageKey)
+        precondition(LocalLyricScaleStore.scale(defaults: defaults) == nil, "an off-grid entry reads as unstored")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

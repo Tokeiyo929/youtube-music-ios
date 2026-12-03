@@ -44,6 +44,8 @@ final class MusicPlayerModel {
     /// 自动连播 (YouTube Music's Start radio): when repeat-off reaches the
     /// queue end, related videos extend the queue and playback rolls on.
     private(set) var isRadioOn = false
+    /// Lyrics font scale (LyricScale.steps), persisted like the speed.
+    var lyricScale: Double = 1.0
     /// Playback speed (PlaybackSpeed.cycle), shown as a chip in the time row
     /// like YouTube Music's podcast speed control.
     var speed: Double = 1.0
@@ -94,6 +96,7 @@ final class MusicPlayerModel {
         repeatMode = LocalPlaybackModeStore.repeatMode()
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
         if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
+        lyricScale = LocalLyricScaleStore.scale() ?? 1.0
         refreshCacheStats()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
@@ -698,6 +701,15 @@ final class MusicPlayerModel {
         if on {
             Task { await extendQueueWithRadio() }
         }
+    }
+
+    /// The lyrics font scale (YouTube Music's larger-lyrics setting):
+    /// persisted, and the LyricsView reads it live per render.
+    func setLyricScale(_ scale: Double) {
+        guard LyricScale.steps.contains(scale), lyricScale != scale else { return }
+        lyricScale = scale
+        LocalLyricScaleStore.save(scale)
+        note("lyric scale \(scale)")
     }
 
     /// Fetches related videos for the queue tail, resolves their cids, and
@@ -1402,6 +1414,15 @@ struct MusicHomeView: View {
                         set: { player.setRadio(on: $0) }
                     ))
                 }
+                Section("歌词字号") {
+                    ForEach(LyricScale.steps, id: \.self) { scale in
+                        if player.lyricScale == scale {
+                            Button("\(LyricScale.label(for: scale)) ✓") { player.setLyricScale(scale) }
+                        } else {
+                            Button(LyricScale.label(for: scale)) { player.setLyricScale(scale) }
+                        }
+                    }
+                }
                 if player.isSleepTimerArmed {
                     Button("关闭定时器", role: .destructive) {
                         player.setSleepTimer(minutes: nil)
@@ -1655,7 +1676,7 @@ struct LyricsView: View {
     @State private var lastUserScroll = Date.distantPast
 
     var body: some View {
-        ZStack { (player.themeColor ?? PlayerStyle.background).ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .title2.bold() : .title3.weight(.medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }
+        ZStack { (player.themeColor ?? PlayerStyle.background).ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .system(size: CGFloat(LyricScale.activeSize(for: player.lyricScale)), weight: .bold) : .system(size: CGFloat(LyricScale.restSize(for: player.lyricScale)), weight: .medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }
                             // Tap a line to jump there (YTM lyrics); the
                             // currentLyricIndex change drives the auto-scroll.
                             .contentShape(Rectangle())
