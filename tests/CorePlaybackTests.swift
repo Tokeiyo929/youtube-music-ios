@@ -15,6 +15,7 @@ struct CorePlaybackTests {
         queueReorderChecks()
         sleepTimerChecks()
         sleepFadeChecks()
+        popularTracksChecks()
         playNextChecks()
         removeQueueChecks()
         streamCacheChecks()
@@ -284,6 +285,26 @@ struct CorePlaybackTests {
         precondition(PlaybackState.fadeVolume(secondsRemaining: 0, fadeSpan: span) == 0, "the deadline itself is silent")
         precondition(PlaybackState.fadeVolume(secondsRemaining: -5, fadeSpan: span) == 0, "a past deadline stays silent")
         precondition(PlaybackState.fadeVolume(secondsRemaining: 5, fadeSpan: 0) == 1, "a zero span never fades")
+    }
+
+    /// Artist-page 热门: never-played rows stay out, plays rank descending,
+    /// ties keep the catalog order (stable sort), and the limit keeps only
+    /// the front of the ranking.
+    static func popularTracksChecks() {
+        let rows: [(index: Int, plays: Int)] = [
+            (index: 0, plays: 0),
+            (index: 1, plays: 5),
+            (index: 2, plays: 9),
+            (index: 3, plays: 5),
+            (index: 4, plays: 1)
+        ]
+        let ranked = PlaybackState.popularTracks(rows, limit: 5)
+        precondition(ranked == [2, 1, 3, 4], "plays rank descending; the play-count tie keeps catalog order")
+        precondition(!ranked.contains(0), "a never-played row stays out of 热门")
+        precondition(PlaybackState.popularTracks(rows, limit: 2) == [2, 1], "the limit keeps only the ranking's front")
+        precondition(PlaybackState.popularTracks(rows, limit: 0).isEmpty, "a zero limit takes nothing")
+        let unplayed: [(index: Int, plays: Int)] = [(index: 0, plays: 0), (index: 1, plays: 0)]
+        precondition(PlaybackState.popularTracks(unplayed, limit: 5).isEmpty, "no plays anywhere yields an empty 热门")
     }
 
     /// Play next (PlaybackState.playedNext): the target lands directly after

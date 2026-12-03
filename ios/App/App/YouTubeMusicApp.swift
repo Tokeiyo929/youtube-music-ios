@@ -3068,6 +3068,16 @@ private struct ArtistDetailView: View {
         PlaybackState.albumGroups(albums: player.artistIndices(name).map { player.queue[$0].album })
     }
 
+    /// 热门's rows: this artist's tracks with their play tallies, ranked by
+    /// the pure helper. Two or more played tracks earn the section — a lone
+    /// popular row is noise on a page that already lists everything.
+    private var popular: [Int] {
+        let pairs = player.artistIndices(name).map { index in
+            (index: index, plays: player.playCounts[player.queue[index].bvid] ?? 0)
+        }
+        return PlaybackState.popularTracks(pairs, limit: 5)
+    }
+
     var body: some View {
         let indices = player.artistIndices(name)
         List {
@@ -3129,6 +3139,17 @@ private struct ArtistDetailView: View {
                         .disabled(indices.isEmpty)
                     }
                 }
+            }
+            if popular.count >= 2 {
+                // 热门 (YTM's artist-page popular tracks): the artist's most
+                // played rows up front, place numbers via the chart row.
+                Section("热门") {
+                    ForEach(Array(popular.enumerated()), id: \.offset) { place, index in
+                        HotChartRow(rank: place + 1, index: index)
+                    }
+                }
+            }
+            Section {
                 ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
                     QueueRow(index: index, icon: "music.person", highlightsPlaying: true)
                 }

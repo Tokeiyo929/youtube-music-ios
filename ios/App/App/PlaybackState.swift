@@ -194,6 +194,17 @@ struct PlaybackState {
         return min(max(secondsRemaining, 0), fadeSpan) / fadeSpan
     }
 
+    /// The artist page's 热门 rows (YTM's artist-page popular tracks): rows
+    /// with at least one play, ranked by play count descending, ties keeping
+    /// the catalog order (Swift's sort is stable), capped at `limit`. Pure
+    /// so the core test layer pins the ranking.
+    static func popularTracks(_ rows: [(index: Int, plays: Int)], limit: Int) -> [Int] {
+        rows.filter { $0.plays > 0 }
+            .sorted { $0.plays > $1.plays }
+            .prefix(limit)
+            .map(\.index)
+    }
+
     /// Next-track warmup (seamless transition): the queue row the repeat
     /// mode would advance to, minus rows whose audio already sits on disk
     /// and minus the wrap-onto-self cases (repeat-one, a one-row queue).
