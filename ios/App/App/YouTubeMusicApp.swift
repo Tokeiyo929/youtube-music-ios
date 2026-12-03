@@ -3185,6 +3185,16 @@ private struct ArtistDetailView: View {
 private struct AlbumDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
+    /// Artist-link tap-through (YTM's album page): the artist line under
+    /// the runtime opens the artist page as a sheet over this one.
+    @State private var isArtistDetailPresented = false
+    @State private var artistDetailName = ""
+
+    /// The album's artist: its first catalog track's artist, the same
+    /// convention the page's takeover already uses for one-artist albums.
+    private var albumArtist: String? {
+        player.albumIndices(name).first.map { player.queue[$0].artist }
+    }
 
     var body: some View {
         let indices = player.albumIndices(name)
@@ -3207,6 +3217,18 @@ private struct AlbumDetailView: View {
                         Text(player.runtimeSummary(indices))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.white.opacity(0.65))
+                        if let artist = albumArtist {
+                            // YTM's album-page artist link: the page's one
+                            // way out to the artist side.
+                            Button {
+                                artistDetailName = artist
+                                isArtistDetailPresented = true
+                            } label: {
+                                Text(artist)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.82))
+                            }
+                        }
                     }
                     Spacer()
                 }
@@ -3256,6 +3278,9 @@ private struct AlbumDetailView: View {
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $isArtistDetailPresented) {
+            ArtistDetailView(name: artistDetailName)
+        }
         .preferredColorScheme(.dark)
     }
 }
