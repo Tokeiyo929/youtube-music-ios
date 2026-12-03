@@ -808,9 +808,7 @@ struct CorePlaybackTests {
     /// header alone.
     static func shareTextChecks() {
         let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
-        precondition(PlaybackState.playlistShareText(name: "夜跑", rows: rows) == "歌单「夜跑」
-1. 夜曲 - 周杰倫
-2. 晴天 - 周杰倫", "the share text numbers every row under the header")
+        precondition(PlaybackState.playlistShareText(name: "夜跑", rows: rows) == "歌单「夜跑」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the share text numbers every row under the header")
         precondition(PlaybackState.playlistShareText(name: "空", rows: []) == "歌单「空」", "an empty list shares the header alone")
     }
 
