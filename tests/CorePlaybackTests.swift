@@ -833,6 +833,12 @@ struct CorePlaybackTests {
         LocalPlaylistStore.reorder(name: "不存在", from: IndexSet(integer: 0), to: 1, defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 1, "reorder of an unknown list is inert")
 
+        precondition(LocalPlaylistStore.append(bvids: ["D", "E", "D", ""], name: "夜跑", defaults: defaults) == 2, "bulk append reports only the newcomers")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B", "D", "E"], "bulk append keeps the given order and skips repeats and blanks")
+        precondition(LocalPlaylistStore.append(bvids: ["B", "F"], name: "夜跑", defaults: defaults) == 1, "a re-save reports only the tracks the list lacked")
+        precondition(LocalPlaylistStore.append(bvids: ["G"], name: "不存在", defaults: defaults) == 0, "bulk append into an unknown list is inert")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B", "D", "E", "F"], "the list holds every joined track exactly once")
+
         LocalPlaylistStore.delete("夜跑", defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "delete removes the list")
     }

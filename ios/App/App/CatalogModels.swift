@@ -292,6 +292,25 @@ enum LocalPlaylistStore {
         dictionary(defaults: defaults)[name]?.contains(bvid) ?? false
     }
 
+    /// Bulk append (the save-the-queue flow): joins only the tracks the
+    /// list lacks, keeping the given order, so re-saving the same queue
+    /// stays idempotent. Blank tracks and blank names are inert; a list
+    /// that does not exist is inert — callers create it first. Returns
+    /// how many tracks actually joined.
+    @discardableResult
+    static func append(bvids: [String], name: String, defaults: UserDefaults = .standard) -> Int {
+        var lists = dictionary(defaults: defaults)
+        guard !name.isEmpty, var joined = lists[name] else { return 0 }
+        var added = 0
+        for bvid in bvids where !bvid.isEmpty && !joined.contains(bvid) {
+            joined.append(bvid)
+            added += 1
+        }
+        lists[name] = joined
+        defaults.set(lists, forKey: storageKey)
+        return added
+    }
+
     /// Drag-to-reorder (YTM's playlist page edit mode): replays the move
     /// over the stored bvid order through PlaybackState.moved, the same
     /// permutation the queue's reorder uses. Unknown or empty lists are

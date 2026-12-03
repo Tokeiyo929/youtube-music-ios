@@ -633,6 +633,21 @@ final class MusicPlayerModel {
         note("playlist \(name) created")
     }
 
+    /// Saves the whole Up Next as a playlist (the queue sheet's 保存为歌单):
+    /// the list is created on the first save, later saves to the same name
+    /// append only the tracks it lacks, so re-saving stays idempotent.
+    /// Returns how many tracks joined, for the confirm toast.
+    @discardableResult
+    func saveQueueAsPlaylist(named name: String) -> Int {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !queue.isEmpty else { return 0 }
+        LocalPlaylistStore.create(trimmed)
+        let added = LocalPlaylistStore.append(bvids: queue.map(\.bvid), name: trimmed)
+        refreshPlaylists()
+        note("saved queue to \(trimmed) (+\(added))")
+        return added
+    }
+
     func deletePlaylist(_ name: String) {
         LocalPlaylistStore.delete(name)
         refreshPlaylists()
@@ -2362,6 +2377,10 @@ struct QueueView: View {
     /// The album page, opened from a 专辑 library row.
     @State private var isAlbumDetailPresented = false
     @State private var albumDetailName = ""
+    /// 保存为歌单 naming alert: the prompt asks for the list name, 保存
+    /// commits the whole Up Next into it.
+    @State private var isSaveQueuePrompted = false
+    @State private var saveQueueName = ""
 
     /// Commits the current term to the persisted history (dedupe + cap in
     /// the pure helper). Blank queries record nothing.
@@ -2676,7 +2695,33 @@ struct QueueView: View {
                     .accessibilityLabel("回到正在播放")
                     .disabled(player.queue.isEmpty)
                 }
+                // 保存为歌单 (YTM's save-the-queue): the whole Up Next
+                // becomes a named playlist through the naming alert; the
+                // confirm toast reports how many tracks actually joined.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        isSaveQueuePrompted = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .accessibilityLabel("保存为歌单")
+                    .disabled(player.queue.isEmpty)
+                }
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } }
+            }
+            .alert("保存为歌单", isPresented: $isSaveQueuePrompted) {
+                TextField("歌单名称", text: $saveQueueName)
+                Button("保存") {
+                    let added = player.saveQueueAsPlaylist(named: saveQueueName)
+                    if added > 0 {
+                        let listName = saveQueueName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Task { await player.showAppendToast("已保存 \(added) 首到「\(listName)」") }
+                    }
+                    saveQueueName = ""
+                }
+                Button("取消", role: .cancel) { saveQueueName = "" }
+            } message: {
+                Text("当前队列的 \(player.queue.count) 首会进入这个歌单；已有的歌会跳过。")
             }
             .onChange(of: query) { _, newValue in
                 if !newValue.isEmpty { isReordering = false }
