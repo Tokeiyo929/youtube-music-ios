@@ -2911,10 +2911,23 @@ struct QueueView: View {
                 }
             }
             // YTM's Up Next opens with the current track at the top; the
-            // sheet follows the playing row while it stays open.
+            // sheet follows the playing row while it stays open. The smoke
+            // tour instead opens on the 最近播放 block: the flag is set
+            // before the sheet exists, so the scroll happens at appear time
+            // with no post-presentation state change.
             .onAppear {
-                guard player.queue.indices.contains(player.queueIndex) else { return }
-                proxy.scrollTo(player.queueIndex, anchor: .top)
+                if player.harnessScrollHistory {
+                    // The anchor row sits below the whole queue, so the
+                    // lazy List may not have materialized it on the first
+                    // frame — retry once after the layout settles, still
+                    // well before the capture marker.
+                    proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)
+                    }
+                } else if player.queue.indices.contains(player.queueIndex) {
+                    proxy.scrollTo(player.queueIndex, anchor: .top)
+                }
             }
             .onChange(of: player.queueIndex) { _, newIndex in
                 guard player.queue.indices.contains(newIndex) else { return }
@@ -2924,14 +2937,6 @@ struct QueueView: View {
                 guard jumpToken > 0, player.queue.indices.contains(player.queueIndex) else { return }
                 withAnimation { proxy.scrollTo(player.queueIndex, anchor: .top) }
                 player.note("queue jumped to playing")
-            }
-            // Smoke tour only: jump to the 最近播放 block so the 04 capture
-            // shows the history grouping. Guarded on the flag so normal use
-            // never scrolls.
-            .onChange(of: player.harnessScrollHistory) { _, requested in
-                guard requested else { return }
-                withAnimation { proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top) }
-                player.note("history scrolled for capture")
             }
             }
             .navigationTitle("播放队列")

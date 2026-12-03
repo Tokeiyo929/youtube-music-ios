@@ -66,19 +66,19 @@ enum TestHarness {
                             // queue is settled ~1.8s after the call — the
                             // runner captures at the marker with no
                             // re-activation, same contract as 03.
+                            // Scroll request goes out BEFORE the sheet
+                            // exists: the QueueView reads the flag at
+                            // onAppear and opens on the 最近播放 block —
+                            // no post-presentation state change, which the
+                            // stale-surface incidents (865df98) rule out
+                            // for sheets. The queue is settled ~1.8s after
+                            // the call, and the marker fires with no
+                            // re-activation — the same contract as 03.
+                            scrollHistory()
                             openQueue()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                                // Scroll the sheet to the 最近播放 history
-                                // block before the capture: the grouping
-                                // (今天/昨天/本周/更早) sits below the whole
-                                // queue, which no earlier shot reached.
-                                // ~1.2s covers the scroll animation, and the
-                                // marker still fires with no re-activation —
-                                // the same contract as 03.
-                                scrollHistory()
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                                    logPresentation(stage: "04-capture")
-                                    writeMarker(mode: "smoke", name: "04-queue")
+                                logPresentation(stage: "04-capture")
+                                writeMarker(mode: "smoke", name: "04-queue")
                                 // Fifth capture: the fullscreen cover, the
                                 // only surface the danmaku overlay renders
                                 // on. The queue dismissal and cover settle
@@ -101,7 +101,6 @@ enum TestHarness {
                     }
                 }
             }
-        }
         }
     }
 
