@@ -601,6 +601,14 @@ final class MusicPlayerModel {
         cacheBytesUsed = StreamCache.totalBytes(StreamCache.directoryEntries())
     }
 
+    /// Smart Downloads readout: whether a track's audio already sits in the
+    /// disk cache, so queue rows can badge it. Reads the filesystem each
+    /// call; precacheAudio's refreshCacheStats() mutations give @Observable
+    /// the invalidation signal so rows re-evaluate as downloads land.
+    func isAudioCached(bvid: String, cid: UInt64) -> Bool {
+        StreamCache.has(StreamCache.fileURL(for: bvid, cid: cid, kind: "audio"))
+    }
+
     /// Wipes every cached stream, matching the clear button in YouTube
     /// Music's downloads management.
     func clearStreamCache() {
@@ -1321,6 +1329,13 @@ struct QueueView: View {
                                         .foregroundStyle(PlayerStyle.muted)
                                 }
                                 Spacer()
+                                if player.isAudioCached(bvid: item.bvid, cid: item.cid) {
+                                    // Smart Downloads badge: this row plays
+                                    // from disk even with no network.
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .font(.footnote)
+                                        .foregroundStyle(PlayerStyle.muted)
+                                }
                                 Text("\(player.playCount(for: item.bvid))\u{00A0}次")
                                     .font(.footnote.monospacedDigit())
                                     .foregroundStyle(PlayerStyle.muted)
@@ -1366,6 +1381,11 @@ struct QueueView: View {
                                                 .foregroundStyle(PlayerStyle.muted)
                                         }
                                         Spacer()
+                                        if player.isAudioCached(bvid: item.bvid, cid: item.cid) {
+                                            Image(systemName: "arrow.down.circle.fill")
+                                                .font(.footnote)
+                                                .foregroundStyle(PlayerStyle.muted)
+                                        }
                                         Text("\(player.playCount(for: item.bvid))\u{00A0}次")
                                             .font(.footnote.monospacedDigit())
                                             .foregroundStyle(PlayerStyle.muted)
