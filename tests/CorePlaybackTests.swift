@@ -20,6 +20,7 @@ struct CorePlaybackTests {
         localLikeStoreChecks()
         resumePositionChecks()
         playHistoryChecks()
+        catalogRefreshChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -268,6 +269,19 @@ struct CorePlaybackTests {
         let legacy: [String: Any] = ["legacy": 5, "BV1d6Et6WE8E": 400.0]
         defaults.set(legacy, forKey: LocalPlayHistory.storageKey)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E", "legacy"], "legacy integer entries decode too")
+    }
+
+    /// Catalog refresh remap (PlaybackState.refreshedIndex): the playing row
+    /// follows its bvid to the fresh queue, a dropped track falls back to the
+    /// old slot clamped into range, and empty fresh queues clamp to zero.
+    static func catalogRefreshChecks() {
+        let fresh = ["BV1", "BV2", "BV3", "BV4"]
+        precondition(PlaybackState.refreshedIndex(playingBvid: "BV3", freshBvids: fresh, fallback: 9) == 2, "the playing row maps by identity")
+        precondition(PlaybackState.refreshedIndex(playingBvid: "BV4", freshBvids: fresh, fallback: 0) == 3)
+        precondition(PlaybackState.refreshedIndex(playingBvid: "BVgone", freshBvids: fresh, fallback: 2) == 2, "a dropped track keeps the old slot")
+        precondition(PlaybackState.refreshedIndex(playingBvid: "BVgone", freshBvids: fresh, fallback: 9) == 3, "the fallback clamps into range")
+        precondition(PlaybackState.refreshedIndex(playingBvid: "BVgone", freshBvids: fresh, fallback: -5) == 0, "a negative fallback clamps to zero")
+        precondition(PlaybackState.refreshedIndex(playingBvid: "BV1", freshBvids: [], fallback: 4) == 0, "an empty fresh queue clamps to zero")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

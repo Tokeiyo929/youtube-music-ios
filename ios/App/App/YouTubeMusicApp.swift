@@ -425,6 +425,28 @@ final class MusicPlayerModel {
     /// keeps init's early self-calls legal before the load line.
     private(set) var recentBvids: [String] = []
 
+    // MARK: Catalog refresh (Up Next pull to refresh)
+
+    /// Re-fetches the worker's track list without disturbing playback: a
+    /// failed load returns [] (the catalog never downgrades a working queue),
+    /// and the playing row remaps by bvid so a mid-song refresh keeps its
+    /// position. New videos from the worker show up without a relaunch.
+    @discardableResult
+    func refreshCatalog() async -> Bool {
+        let fresh = await catalog.load(note: note)
+        guard !fresh.isEmpty else { return false }
+        let playing = track.bvid
+        queue = fresh
+        for item in fresh where playCounts[item.bvid] == nil {
+            playCounts[item.bvid] = item.playCount
+        }
+        queueIndex = PlaybackState.refreshedIndex(
+            playingBvid: playing, freshBvids: fresh.map(\.bvid), fallback: queueIndex
+        )
+        note("catalog refreshed \(fresh.count)")
+        return true
+    }
+
     /// YouTube Music's "Play next" from the Up Next context menu: moves the
     /// chosen row to directly after the playing row without disturbing
     /// playback.
@@ -1256,6 +1278,9 @@ struct QueueView: View {
                 // target's compiler (runs 8bbd04b/ad9b37e) — spell the cases.
                 .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
                 .animation(.default, value: isReordering)
+                // Pull to refresh (Up Next's reload): new worker videos join
+                // the queue without a relaunch.
+                .refreshable { await player.refreshCatalog() }
             }
             // YTM's Up Next opens with the current track at the top; the
             // sheet follows the playing row while it stays open.

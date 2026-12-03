@@ -137,4 +137,14 @@ struct PlaybackState {
         result.insert(contentsOf: block, at: min(destination, result.count))
         return result
     }
+
+    /// Keeps the playing row's position after a catalog refresh: the queue
+    /// is re-served by bvid, so the playing row maps by identity, not by
+    /// slot. A track the fresh catalog no longer carries falls back to the
+    /// old index clamped into range. Pure so the core test layer pins the
+    /// mapping and the clamped-fallback cases.
+    static func refreshedIndex(playingBvid: String, freshBvids: [String], fallback: Int) -> Int {
+        if let index = freshBvids.firstIndex(of: playingBvid) { return index }
+        return min(max(fallback, 0), max(freshBvids.count - 1, 0))
+    }
 }
