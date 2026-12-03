@@ -32,6 +32,7 @@ struct CorePlaybackTests {
         lyricScaleChecks()
         bilibiliLinkChecks()
         listenStatsChecks()
+        warmupTargetChecks()
         queueStoreChecks()
         print("CORE PLAYBACK PASS")
     }
@@ -688,6 +689,23 @@ struct CorePlaybackTests {
         precondition(ListenStats.activeDays(history: history, now: now, window: 365, calendar: calendar) == 3, "a wide window counts every day")
         precondition(ListenStats.activeDays(history: [:], now: now, window: 7, calendar: calendar) == 0, "no history means no active days")
         precondition(ListenStats.activeDays(history: history, now: now, window: 0, calendar: calendar) == 0, "a zero window lists nothing")
+    }
+
+    /// Next-track warmup (PlaybackState.warmupTarget): the repeat mode
+    /// picks the row, a cached row warms nothing, repeat-one and one-row
+    /// queues wrap onto themselves and stop, and mismatched arrays are
+    /// inert.
+    static func warmupTargetChecks() {
+        let bvids = ["A", "B", "C"]
+        let cids: [UInt64] = [1, 2, 3]
+        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 0, mode: .all, cached: [])?.bvid == "B", "repeat-all warms the next row")
+        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 2, mode: .all, cached: [])?.bvid == "A", "repeat-all wraps to the first row")
+        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 0, mode: .off, cached: [])?.bvid == "B", "repeat-off still warms the next row")
+        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 2, mode: .off, cached: []) == nil, "the queue end warms nothing")
+        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 1, mode: .one, cached: []) == nil, "repeat-one warms nothing")
+        precondition(PlaybackState.warmupTarget(bvids: ["A"], cids: [1], playing: 0, mode: .all, cached: []) == nil, "a one-row queue wraps onto itself")
+        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 0, mode: .all, cached: ["B"]) == nil, "an already-cached row warms nothing")
+        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: [1, 2], playing: 0, mode: .all, cached: []) == nil, "mismatched arrays warm nothing")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

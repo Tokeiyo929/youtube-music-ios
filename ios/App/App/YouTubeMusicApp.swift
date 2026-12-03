@@ -355,6 +355,33 @@ final class MusicPlayerModel {
         }
         if let video = stream.videoURL { videoPlayer.replaceCurrentItem(with: watchedItem(for: video, label: "video")) }
         note("items replaced")
+        Task { [weak self] in await self?.warmNextTrack() }
+    }
+
+    /// Warms the next queue row's audio so the transition plays instantly
+    /// (YouTube Music's seamless next): resolve its stream now, while this
+    /// track still plays, and download the audio into the cache the player
+    /// already serves from. Shuffle hides the real next row, so it warms
+    /// nothing; a failed resolve or download just leaves the next play to
+    /// stream as before.
+    private func warmNextTrack() async {
+        guard !isShuffle else { return }
+        let cached = StreamCache.cachedBvids(from: StreamCache.directoryEntries())
+        guard let target = PlaybackState.warmupTarget(
+            bvids: queue.map(\.bvid),
+            cids: queue.map(\.cid),
+            playing: queueIndex,
+            mode: repeatMode,
+            cached: cached
+        ) else { return }
+        guard let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, preferredVideoID: preferredVideoQuality, note: note),
+              let audio = stream.audioURL else { return }
+        let destination = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
+        guard !StreamCache.has(destination) else { return }
+        if await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination) {
+            refreshCacheStats()
+            note("next warmed \(target.bvid)")
+        }
     }
 
     private func watchedItem(for remote: URL, label: String) -> AVPlayerItem? {

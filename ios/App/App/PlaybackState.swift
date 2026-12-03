@@ -194,4 +194,17 @@ struct PlaybackState {
         if rest == 0 { return "\(count) 首 · \(hours) 小时" }
         return "\(count) 首 · \(hours) 小时 \(rest) 分钟"
     }
+
+    /// Next-track warmup (seamless transition): the queue row the repeat
+    /// mode would advance to, minus rows whose audio already sits on disk
+    /// and minus the wrap-onto-self cases (repeat-one, a one-row queue).
+    /// nil means nothing to warm. Pure so the core test layer can pin the
+    /// matrix.
+    static func warmupTarget(bvids: [String], cids: [UInt64], playing: Int, mode: RepeatMode, cached: Set<String>) -> (bvid: String, cid: UInt64)? {
+        guard bvids.count == cids.count,
+              let next = repeatAdvance(mode: mode, index: playing, count: bvids.count),
+              next != playing,
+              !cached.contains(bvids[next]) else { return nil }
+        return (bvids[next], cids[next])
+    }
 }
