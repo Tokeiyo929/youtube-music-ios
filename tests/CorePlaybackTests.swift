@@ -25,6 +25,7 @@ struct CorePlaybackTests {
         playHistoryChecks()
         pendingPlaysChecks()
         catalogRefreshChecks()
+        relatedRadioChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -405,6 +406,55 @@ struct CorePlaybackTests {
         precondition(PlaybackState.refreshedIndex(playingBvid: "BVgone", freshBvids: fresh, fallback: 9) == 3, "the fallback clamps into range")
         precondition(PlaybackState.refreshedIndex(playingBvid: "BVgone", freshBvids: fresh, fallback: -5) == 0, "a negative fallback clamps to zero")
         precondition(PlaybackState.refreshedIndex(playingBvid: "BV1", freshBvids: [], fallback: 4) == 0, "an empty fresh queue clamps to zero")
+    }
+
+    /// 自动连播 (BilibiliRelated + the radio/buvid stores): the related rail's
+    /// real shape (bvid/title/duration/pic/owner.name), bvid-less rows drop
+    /// out, the view payload's cid accepts both spellings, and the persisted
+    /// toggle and device cookie round-trip on an isolated defaults suite.
+    static func relatedRadioChecks() {
+        let related = """
+        {"code":0,"data":[
+          {"bvid":"BV12eA8znEqj","title":"金玉良缘 完整版","duration":214,"pic":"http://i0.hdslb.com/bfs/archive/14ae3046064b1d7bdc654b2f0a02045ed909c56d.jpg","owner":{"mid":1387087474,"name":"养一只狸猫"}},
+          {"bvid":"","title":"缺 bvid 的行","duration":10,"pic":"","owner":{"mid":1,"name":"x"}}
+        ]}
+        """
+        let candidates = BilibiliRelated.parse(Data(related.utf8))
+        precondition(candidates.count == 1, "bvid-less rows must drop out")
+        precondition(candidates[0].bvid == "BV12eA8znEqj", "the row's bvid must survive")
+        precondition(candidates[0].artist == "养一只狸猫", "owner.name is the artist")
+        precondition(candidates[0].duration == 214, "duration is seconds")
+        precondition(candidates[0].coverURL.contains("hdslb.com"), "the rail's pic is the cover")
+        precondition(BilibiliRelated.parse(Data("{\"code\":-503}".utf8)).isEmpty, "a rejected payload parses empty")
+        precondition(BilibiliRelated.parse(Data("{\"data\":[{\"bvid\":\"BV1\"}]}".utf8)).isEmpty, "code != 0 is rejected even with rows")
+
+        // The view payload's cid: this API spells numbers, Postgres int8
+        // spells quoted strings — both must decode.
+        precondition(BilibiliRelated.parseViewCid(Data("{\"code\":0,\"data\":{\"cid\":38935396652}}".utf8)) == 38935396652, "numeric cid decodes")
+        precondition(BilibiliRelated.parseViewCid(Data("{\"code\":0,\"data\":{\"cid\":\"38935396652\"}}".utf8)) == 38935396652, "quoted cid decodes")
+        precondition(BilibiliRelated.parseViewCid(Data("{\"code\":0}".utf8)) == nil, "a missing cid stays nil")
+        precondition(BilibiliRelated.parseViewCid(Data("{\"code\":-503}".utf8)) == nil, "a rejected view payload stays nil")
+
+        let relatedURL = BilibiliRelated.requestURL(bvid: "BV1d6Et6WE8E")?.absoluteString ?? ""
+        precondition(relatedURL.contains("archive/related") && relatedURL.contains("bvid=BV1d6Et6WE8E") && relatedURL.contains("ps=8"), "related URL shape")
+        let viewURL = BilibiliRelated.viewRequestURL(bvid: "BV1d6Et6WE8E")?.absoluteString ?? ""
+        precondition(viewURL.contains("x/web-interface/view") && viewURL.contains("bvid=BV1d6Et6WE8E"), "view URL shape")
+
+        let suite = "coretest.radio.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalRadioStore.isOn(defaults: defaults), "the radio defaults to off")
+        LocalRadioStore.save(true, defaults: defaults)
+        precondition(LocalRadioStore.isOn(defaults: defaults), "the toggle persists")
+        LocalRadioStore.save(false, defaults: defaults)
+        precondition(!LocalRadioStore.isOn(defaults: defaults), "the toggle clears")
+
+        precondition(LocalBuvidStore.buvid(defaults: defaults) == nil, "no cookie minted yet")
+        let minted = LocalBuvidStore.ensure(defaults: defaults)
+        precondition(!minted.isEmpty && minted.hasSuffix("infoc"), "the minted cookie carries the site suffix")
+        precondition(LocalBuvidStore.ensure(defaults: defaults) == minted, "the cookie is stable for the install's lifetime")
     }
 
     /// End-of-track repeat decisions: one stays put, all wraps past the end,

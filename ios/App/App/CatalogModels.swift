@@ -334,3 +334,40 @@ enum LocalPendingPlays {
         defaults.set(list, forKey: storageKey)
     }
 }
+
+/// 自动连播 (YouTube Music's Start radio) persisted toggle, default off.
+/// Kept here so the Foundation-only core test layer can exercise it with an
+/// isolated defaults suite, exactly like LocalPendingPlays.
+enum LocalRadioStore {
+    static let storageKey = "local_radio_on"
+
+    static func isOn(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: storageKey)
+    }
+
+    static func save(_ on: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: storageKey)
+    }
+}
+
+/// Device identity cookie for the related-archive API: requests without one
+/// are rejected with code -503, so a random buvid3 is minted once and
+/// persisted for the app's lifetime. Isolated-suite testable like
+/// LocalRadioStore.
+enum LocalBuvidStore {
+    static let storageKey = "local_buvid3"
+
+    static func buvid(defaults: UserDefaults = .standard) -> String? {
+        let value = defaults.string(forKey: storageKey) ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    /// An existing value always wins; a missing one is minted exactly once
+    /// per install.
+    static func ensure(defaults: UserDefaults = .standard) -> String {
+        if let existing = buvid(defaults: defaults) { return existing }
+        let fresh = UUID().uuidString + "infoc"
+        defaults.set(fresh, forKey: storageKey)
+        return fresh
+    }
+}

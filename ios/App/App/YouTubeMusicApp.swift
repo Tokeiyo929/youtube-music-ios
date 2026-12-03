@@ -41,6 +41,9 @@ final class MusicPlayerModel {
     /// neighbor, repeat cycles off → all → one like Apple Music.
     var repeatMode: RepeatMode = .all
     var isShuffle = false
+    /// 自动连播 (YouTube Music's Start radio): when repeat-off reaches the
+    /// queue end, related videos extend the queue and playback rolls on.
+    private(set) var isRadioOn = false
     /// Playback speed (PlaybackSpeed.cycle), shown as a chip in the time row
     /// like YouTube Music's podcast speed control.
     var speed: Double = 1.0
@@ -85,6 +88,7 @@ final class MusicPlayerModel {
         recentBvids = LocalPlayHistory.recentBvids()
         speed = LocalPlaybackSpeedStore.speed() ?? 1.0
         preferredVideoQuality = LocalQualityStore.quality()
+        isRadioOn = LocalRadioStore.isOn()
         refreshCacheStats()
         loadArtworkIfNeeded()
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
@@ -658,9 +662,91 @@ final class MusicPlayerModel {
             : PlaybackState.repeatAdvance(mode: repeatMode, index: queueIndex, count: queue.count)
         guard let next else {
             isHandlingEnd = false
+            // 自动连播: the queue end with repeat off is exactly where
+            // YouTube Music's radio keeps the session going — extend first,
+            // then re-ask the now-longer queue for the next index.
+            if isRadioOn {
+                Task {
+                    await extendQueueWithRadio()
+                    if let next = PlaybackState.repeatAdvance(mode: .off, index: queueIndex, count: queue.count) {
+                        await play(at: next)
+                    }
+                }
+            }
             return
         }
         Task { await play(at: next) }
+    }
+
+    // MARK: 自动连播 (YouTube Music's Start radio)
+
+    /// The toggle mirrors the overflow-menu item: persisted, and turning it
+    /// on immediately seeds the queue tail so the next track end has
+    /// something to advance into. Turning it off is inert — the queue stays.
+    func setRadio(on: Bool) {
+        guard isRadioOn != on else { return }
+        isRadioOn = on
+        LocalRadioStore.save(on)
+        note("radio \(on ? "on" : "off")")
+        if on {
+            Task { await extendQueueWithRadio() }
+        }
+    }
+
+    /// Fetches related videos for the queue tail, resolves their cids, and
+    /// appends them as playable queue entries. Already-queued bvids and
+    /// cid-less rows drop out; a failed fetch is inert (radio off at the
+    /// queue end behaves like plain repeat off — playback just stops).
+    func extendQueueWithRadio() async {
+        guard let source = queue.last,
+              let url = BilibiliRelated.requestURL(bvid: source.bvid) else { return }
+        guard let (data, response) = try? await URLSession.shared.data(for: Self.relatedRequest(url: url)),
+              (response as? HTTPURLResponse)?.statusCode == 200 else {
+            note("radio fetch failed")
+            return
+        }
+        let queued = Set(queue.map(\.bvid))
+        let candidates = BilibiliRelated.parse(data).filter { !queued.contains($0.bvid) }
+        var fresh: [DemoTrack] = []
+        for candidate in candidates.prefix(5) {
+            guard let viewURL = BilibiliRelated.viewRequestURL(bvid: candidate.bvid),
+                  let (viewData, viewResponse) = try? await URLSession.shared.data(for: Self.relatedRequest(url: viewURL)),
+                  (viewResponse as? HTTPURLResponse)?.statusCode == 200,
+                  let cid = BilibiliRelated.parseViewCid(viewData) else { continue }
+            let sample = DemoTrack.bilibiliSample
+            fresh.append(DemoTrack(
+                title: candidate.title,
+                artist: candidate.artist,
+                album: "自动连播",
+                artworkURL: URL(string: candidate.coverURL) ?? sample.artworkURL,
+                audioURL: sample.audioURL,
+                videoURL: sample.videoURL,
+                lyrics: [],
+                bilibiliURL: URL(string: "https://www.bilibili.com/video/\(candidate.bvid)")!,
+                bvid: candidate.bvid,
+                cid: cid,
+                duration: Double(candidate.duration),
+                playCount: 0
+            ))
+        }
+        guard !fresh.isEmpty else {
+            note("radio found nothing new")
+            return
+        }
+        queue.append(contentsOf: fresh)
+        note("radio added \(fresh.count)")
+    }
+
+    /// The related/view APIs reject uncoookied datacenter requests (-503) and
+    /// rate-limit odd clients, so every request looks like a browser page and
+    /// carries the persisted device cookie.
+    private static func relatedRequest(url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+        request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Referer")
+        request.setValue("buvid3=\(LocalBuvidStore.ensure())", forHTTPHeaderField: "Cookie")
+        return request
     }
 
     func toggleMode() {
@@ -1302,6 +1388,12 @@ struct MusicHomeView: View {
                     } else {
                         Button("播完本曲停止") { player.setStopAfterTrack(true) }
                     }
+                }
+                Section("自动连播") {
+                    Toggle("相关视频接续播放", isOn: Binding(
+                        get: { player.isRadioOn },
+                        set: { player.setRadio(on: $0) }
+                    ))
                 }
                 if player.isSleepTimerArmed {
                     Button("关闭定时器", role: .destructive) {
