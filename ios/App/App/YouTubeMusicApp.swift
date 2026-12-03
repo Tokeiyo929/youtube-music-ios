@@ -3990,6 +3990,10 @@ private struct VideoFullscreenView: View {
     let model: MusicPlayerModel
     let onClose: () -> Void
     @State private var showsControls = true
+    /// Bilibili's danmaku toggle: session-local, defaulting on, so a user
+    /// who wants a clean picture can silence the overlay without touching
+    /// the archive fetch.
+    @State private var showsDanmaku = true
 
     var body: some View {
         ZStack {
@@ -3998,7 +4002,7 @@ private struct VideoFullscreenView: View {
                 .ignoresSafeArea()
             // The comments ride above the picture, below the controls, and
             // only when this track's archive actually has some.
-            if !model.danmaku.isEmpty {
+            if !model.danmaku.isEmpty, showsDanmaku {
                 DanmakuOverlayView(player: model.videoPlayer, danmaku: model.danmaku)
                     .ignoresSafeArea()
             }
@@ -4034,6 +4038,15 @@ private struct VideoFullscreenView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { showsDanmaku.toggle() }
+                } label: {
+                    Image(systemName: showsDanmaku ? "bubble.left.fill" : "bubble.left")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(showsDanmaku ? "关闭弹幕" : "打开弹幕")
             }
             .padding(.horizontal, 16)
             Spacer()
