@@ -4,6 +4,10 @@ import Foundation
 /// raw value lets the persisted preference store spell it out.
 enum RepeatMode: String { case off, all, one }
 
+/// Search filter chips (YouTube Music's search filter row): the scope a
+/// queue search matches under.
+enum SearchScope: String, CaseIterable { case all, title, artist }
+
 /// Playback speed mirrors YouTube Music's podcast speed chip: tap cycles
 /// 1 → 1.25 → 1.5 → 2 → 1. Pure helpers so the core test layer can pin the
 /// sequence and the chip labels.
@@ -221,6 +225,35 @@ struct PlaybackState {
             guard let index = positions[bvid], !seen.contains(bvid) else { return nil }
             seen.insert(bvid)
             return index
+        }
+    }
+
+    /// Chip text for one search scope: 全部 / 歌曲 / 艺人. Pure so the core
+    /// test layer pins the spelling.
+    static func searchScopeLabel(_ scope: SearchScope) -> String {
+        switch scope {
+        case .all: return "全部"
+        case .title: return "歌曲"
+        case .artist: return "艺人"
+        }
+    }
+
+    /// Queue search under a filter chip: a blank or whitespace query passes
+    /// every scope; otherwise the query must appear inside the chosen
+    /// field, case- and diacritic-insensitively. A term spanning both
+    /// fields matches neither. Pure so the core test layer pins the
+    /// semantics — the unscoped path mirrors DemoTrack.matches.
+    static func searchPasses(scope: SearchScope, title: String, artist: String, query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        switch scope {
+        case .all:
+            return title.localizedCaseInsensitiveContains(trimmed)
+                || artist.localizedCaseInsensitiveContains(trimmed)
+        case .title:
+            return title.localizedCaseInsensitiveContains(trimmed)
+        case .artist:
+            return artist.localizedCaseInsensitiveContains(trimmed)
         }
     }
 }

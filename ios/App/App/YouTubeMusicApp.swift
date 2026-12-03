@@ -2010,6 +2010,9 @@ struct LyricsView: View {
 struct QueueView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var query = ""
+    /// Search filter chips (YTM's 全部/歌曲/艺人 row): the scope the query
+    /// matches under while searching.
+    @State private var searchScope: SearchScope = .all
     /// Recent search terms (YouTube Music's search history): suggestions
     /// under the field while it is empty, persisted across launches.
     @State private var searchHistory = LocalSearchHistory.all()
@@ -2037,7 +2040,12 @@ struct QueueView: View {
     /// Indices surviving the search filter, in queue order; each stays an
     /// original-queue index so tapping a row still plays the right track.
     private var visibleIndices: [Int] {
-        player.queue.indices.filter { player.queue[$0].matches(query) }
+        player.queue.indices.filter {
+            PlaybackState.searchPasses(scope: searchScope,
+                                       title: player.queue[$0].title,
+                                       artist: player.queue[$0].artist,
+                                       query: query)
+        }
     }
 
     /// Queue indices ordered by most-recent play (YouTube Music History).
@@ -2089,6 +2097,27 @@ struct QueueView: View {
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(PlayerStyle.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.top, 6)
+                }
+                // Search filter chips (YTM's results-page filter row): the
+                // chips appear with the query and scope its matches.
+                if !query.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(SearchScope.allCases, id: \.self) { scope in
+                            Button {
+                                searchScope = scope
+                            } label: {
+                                Text(PlaybackState.searchScopeLabel(scope))
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(searchScope == scope ? .white : PlayerStyle.muted)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 32)
+                                    .background(searchScope == scope ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
+                            }
+                        }
+                        Spacer()
+                    }
                     .padding(.horizontal, PlayerStyle.sidePadding)
                     .padding(.top, 6)
                 }

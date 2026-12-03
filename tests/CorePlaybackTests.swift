@@ -35,6 +35,7 @@ struct CorePlaybackTests {
         warmupTargetChecks()
         playlistOrderChecks()
         localPlaylistStoreChecks()
+        searchScopeChecks()
         queueStoreChecks()
         print("CORE PLAYBACK PASS")
     }
@@ -761,6 +762,22 @@ struct CorePlaybackTests {
 
         LocalPlaylistStore.delete("夜跑", defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "delete removes the list")
+    }
+
+    /// Search filter chips (PlaybackState.searchPasses + labels): a blank
+    /// query passes every scope, each scope matches only its own field,
+    /// and a term spanning both fields matches neither.
+    static func searchScopeChecks() {
+        precondition(PlaybackState.searchScopeLabel(.all) == "全部"
+            && PlaybackState.searchScopeLabel(.title) == "歌曲"
+            && PlaybackState.searchScopeLabel(.artist) == "艺人", "the chips spell their scopes")
+        precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "   ") == true, "a blank query passes every scope")
+        precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "锤石") == true, "the all scope matches the artist")
+        precondition(PlaybackState.searchPasses(scope: .title, title: "金玉良缘", artist: "守家老锤石", query: "锤石") == false, "the title scope ignores the artist")
+        precondition(PlaybackState.searchPasses(scope: .title, title: "金玉良缘", artist: "守家老锤石", query: "良缘") == true, "the title scope matches the title")
+        precondition(PlaybackState.searchPasses(scope: .artist, title: "金玉良缘", artist: "守家老锤石", query: "守家") == true, "the artist scope matches the artist")
+        precondition(PlaybackState.searchPasses(scope: .artist, title: "金玉良缘", artist: "守家老锤石", query: "良缘") == false, "the artist scope ignores the title")
+        precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "良缘 锤石") == false, "a term spanning both fields matches nothing")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot
