@@ -993,12 +993,22 @@ final class MusicPlayerModel {
     /// advances to the next one, YTM's skip behavior. Tapping again
     /// un-dislikes without moving playback.
     func toggleDislike() {
-        let disliked = LocalDislikeStore.toggle(track.bvid)
+        toggleDislike(bvid: track.bvid)
+    }
+
+    /// Thumbs-down from the queue row's long-press menu: any row can be
+    /// disliked, not just the playing one. Only the playing track skips.
+    func toggleDislike(bvid: String) {
+        let disliked = LocalDislikeStore.toggle(bvid)
         dislikedBvids = LocalDislikeStore.disliked()
         if disliked {
-            if isLiked { toggleLike() }
-            note("dislike on, skipping")
-            Task { await skipForward() }
+            if likedBvids.contains(bvid) { toggleLike(bvid: bvid) }
+            if bvid == track.bvid {
+                note("dislike on, skipping")
+                Task { await skipForward() }
+            } else {
+                note("disliked a row")
+            }
         } else {
             note("dislike off")
         }
@@ -3687,6 +3697,14 @@ private struct QueueRow: View {
             } label: {
                 Label(player.likedBvids.contains(item.bvid) ? "取消收藏" : "收藏",
                       systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+            }
+            // 踩 (YTM's thumbs-down in the track menu): the daily mix
+            // drops this row's track; disliking the playing one skips it.
+            Button {
+                player.toggleDislike(bvid: item.bvid)
+            } label: {
+                Label(player.dislikedBvids.contains(item.bvid) ? "取消踩" : "踩",
+                      systemImage: player.dislikedBvids.contains(item.bvid) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
             }
             // 加入歌单 (YTM's Save to playlist in the track menu): every
             // local list toggles this row's membership; ✓ marks current ones.
