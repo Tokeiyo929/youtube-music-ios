@@ -371,31 +371,12 @@ enum LocalResumePosition {
     }
 }
 
-/// Persisted playback speed: the chip's last choice survives relaunches
-/// (YouTube Music remembers your speed). One Double in UserDefaults; a
-/// missing entry reads as nil so the model keeps its 1.0 default. Kept
-/// here so the Foundation-only core test layer can exercise it with an
-/// isolated defaults suite, exactly like LocalPlayCounter.
-enum LocalPlaybackSpeedStore {
-    static let storageKey = "local_playback_speed"
-
-    /// Absent or non-positive entries mean "never chosen" and read as nil.
-    static func speed(defaults: UserDefaults = .standard) -> Double? {
-        let value = defaults.double(forKey: storageKey)
-        return value > 0 ? value : nil
-    }
-
-    static func save(_ speed: Double, defaults: UserDefaults = .standard) {
-        defaults.set(speed, forKey: storageKey)
-    }
-}
-
 /// Persisted video quality preference: the qn id of the tier the user picked
 /// in the quality menu, so it survives relaunches (YouTube Music remembers
 /// your quality). An absent entry reads as nil — "no preference", the
 /// resolver keeps its default progressive-first choice. Kept here so the
 /// Foundation-only core test layer can exercise it with an isolated defaults
-/// suite, exactly like LocalPlaybackSpeedStore.
+/// suite, exactly like LocalPlayCounter.
 enum LocalQualityStore {
     static let storageKey = "local_video_quality_qn"
 
@@ -419,7 +400,7 @@ enum LocalQualityStore {
 /// survive relaunches the way YouTube Music remembers them. The repeat mode
 /// is stored under its raw spelling so a corrupted entry falls back to
 /// repeat-all. Kept here so the Foundation-only core test layer can exercise
-/// it with an isolated defaults suite, exactly like LocalPlaybackSpeedStore.
+/// it with an isolated defaults suite, exactly like LocalQualityStore.
 enum LocalPlaybackModeStore {
     static let repeatKey = "local_repeat_mode"
     static let shuffleKey = "local_shuffle_on"

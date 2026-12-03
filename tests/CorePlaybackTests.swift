@@ -9,7 +9,7 @@ struct CorePlaybackTests {
         try await proxyChecks()
         lyricParserChecks()
         repeatDecisionChecks()
-        playbackSpeedChecks()
+        qualityStoreChecks()
         queueReorderChecks()
         sleepTimerChecks()
         playNextChecks()
@@ -171,35 +171,16 @@ struct CorePlaybackTests {
         precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 20, "a repeated removal is inert")
     }
 
-    /// Speed cycle (PlaybackSpeed): the full 1 → 1.25 → 1.5 → 2 → 1 loop,
-    /// an off-grid value snapping forward, and the chip labels — whole
-    /// values drop decimals, fractions keep them, all ASCII.
-    static func playbackSpeedChecks() {
-        precondition(PlaybackSpeed.next(after: 1.0) == 1.25, "1.0 advances to 1.25")
-        precondition(PlaybackSpeed.next(after: 1.25) == 1.5, "1.25 advances to 1.5")
-        precondition(PlaybackSpeed.next(after: 1.5) == 2.0, "1.5 advances to 2.0")
-        precondition(PlaybackSpeed.next(after: 2.0) == 1.0, "the top speed wraps back to 1.0")
-        precondition(PlaybackSpeed.next(after: 1.3) == 1.5, "an off-grid speed snaps forward")
-        precondition(PlaybackSpeed.next(after: 0.5) == 1.0, "below the cycle pins to 1.0")
-        precondition(PlaybackSpeed.label(for: 1.0) == "1x", "whole speeds drop the decimals")
-        precondition(PlaybackSpeed.label(for: 1.25) == "1.25x", "fractional speeds keep the decimals")
-        precondition(PlaybackSpeed.label(for: 1.5) == "1.5x")
-        precondition(PlaybackSpeed.label(for: 2.0) == "2x", "the top chip stays two characters")
-        let suite = "coretest.speed.\(UUID().uuidString)"
+    /// LocalQualityStore: nil until chosen, the pick persists, and clearing
+    /// returns to the no-preference default.
+    static func qualityStoreChecks() {
+        let suite = "coretest.quality.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             preconditionFailure("isolated defaults suite missing")
         }
         defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == nil, "a fresh install has no chosen speed")
-        LocalPlaybackSpeedStore.save(1.5, defaults: defaults)
-        precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == 1.5, "the chosen speed persists")
-        LocalPlaybackSpeedStore.save(2.0, defaults: defaults)
-        precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == 2.0, "a new choice overwrites")
-        defaults.set(0.0, forKey: LocalPlaybackSpeedStore.storageKey)
-        precondition(LocalPlaybackSpeedStore.speed(defaults: defaults) == nil, "a zero entry reads as never chosen")
-
-        // LocalQualityStore mirrors the speed store: nil until chosen, the
-        // pick persists, and clearing returns to the no-preference default.
+        // LocalQualityStore mirrors the play-counter store: nil until chosen,
+        // the pick persists, and clearing returns to the no-preference default.
         precondition(LocalQualityStore.quality(defaults: defaults) == nil, "a fresh install has no quality preference")
         LocalQualityStore.save(116, defaults: defaults)
         precondition(LocalQualityStore.quality(defaults: defaults) == 116, "the chosen tier persists")

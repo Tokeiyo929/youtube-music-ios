@@ -8,27 +8,6 @@ enum RepeatMode: String { case off, all, one }
 /// queue search matches under.
 enum SearchScope: String, CaseIterable { case all, title, artist }
 
-/// Playback speed mirrors YouTube Music's podcast speed chip: tap cycles
-/// 1 → 1.25 → 1.5 → 2 → 1. Pure helpers so the core test layer can pin the
-/// sequence and the chip labels.
-enum PlaybackSpeed {
-    static let cycle: [Double] = [1.0, 1.25, 1.5, 2.0]
-
-    /// Next step in the cycle. An off-grid current value snaps forward to the
-    /// first step greater than it, and the top wraps back to 1.
-    static func next(after current: Double) -> Double {
-        if let index = cycle.firstIndex(where: { $0 > current + 0.001 }) { return cycle[index] }
-        return cycle[0]
-    }
-
-    /// Chip text: whole values drop the decimals ("2x"), fractions keep them
-    /// ("1.25x"). ASCII only so it survives chip compression.
-    static func label(for value: Double) -> String {
-        let text = value == value.rounded() ? String(Int(value)) : String(value)
-        return text + "x"
-    }
-}
-
 /// Sleep timer mirrors YouTube Music's overflow-menu item: pick a duration
 /// or cancel, and the deadline pauses playback when it passes. Pure helpers
 /// so the core test layer can pin the choices and the countdown text.

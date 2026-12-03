@@ -51,11 +51,8 @@ final class MusicPlayerModel {
     /// The bvids the radio extension appended, so a catalog refresh can
     /// re-attach them instead of evaporating the whole rail.
     private var radioBvids: Set<String> = []
-    /// Lyrics font scale (LyricScale.steps), persisted like the speed.
+    /// Lyrics font scale (LyricScale.steps), persisted like the quality.
     var lyricScale: Double = 1.0
-    /// Playback speed (PlaybackSpeed.cycle), shown as a chip in the time row
-    /// like YouTube Music's podcast speed control.
-    var speed: Double = 1.0
     /// App-level loudness (0...1) applied to both players, styled like the
     /// volume slider YouTube Music sits under the transport controls. The
     /// choice persists across launches (YouTube Music remembers it too).
@@ -108,7 +105,6 @@ final class MusicPlayerModel {
         localPlayCounts = LocalPlayCounter.counts()
         likedBvids = LocalLikeStore.liked()
         recentBvids = LocalPlayHistory.recentBvids()
-        speed = LocalPlaybackSpeedStore.speed() ?? 1.0
         preferredVideoQuality = LocalQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
         repeatMode = LocalPlaybackModeStore.repeatMode()
@@ -221,7 +217,6 @@ final class MusicPlayerModel {
             player.seek(to: position)
             if player === activePlayer && playbackState.isPlaying {
                 player.play()
-                player.rate = Float(speed)
             }
         }
     }
@@ -432,7 +427,6 @@ final class MusicPlayerModel {
     private func startPlayback() {
         playbackState.play()
         activePlayer.play()
-        applyPlaybackRate()
         stopSyncTimer()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.syncFromPlayer() }
@@ -477,25 +471,6 @@ final class MusicPlayerModel {
         }
         LocalPlaybackModeStore.save(repeat: repeatMode)
         note("repeat \(repeatMode)")
-    }
-
-    /// Advances the speed cycle and re-applies the rate to the live player.
-    /// Only the active player gets the rate: the idle twin stays paused, and
-    /// setting its rate would start it playing. The choice persists across
-    /// launches (YouTube Music remembers your speed) — the next init picks
-    /// it up through LocalPlaybackSpeedStore.
-    func cycleSpeed() {
-        speed = PlaybackSpeed.next(after: speed)
-        LocalPlaybackSpeedStore.save(speed)
-        if isPlaying { activePlayer.rate = Float(speed) }
-        updateNowPlaying()
-        note("speed \(speed)")
-    }
-
-    /// Keeps the active player at the chosen speed after any play() resume;
-    /// play() alone always returns to rate 1.
-    private func applyPlaybackRate() {
-        activePlayer.rate = Float(speed)
     }
 
     func toggleShuffle() {
@@ -990,7 +965,7 @@ final class MusicPlayerModel {
         // may already sit in a buffering state, so recompute directly.
         isBuffering = activePlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
         seek(progress)
-        if wasPlaying { activePlayer.play(); applyPlaybackRate() }
+        if wasPlaying { activePlayer.play() }
         updateNowPlaying()
     }
 
@@ -1322,7 +1297,7 @@ extension MusicPlayerModel {
             MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: playbackState.progress * duration,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speed : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
         ]
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -1950,19 +1925,6 @@ struct MusicHomeView: View {
             Slider(value: Binding(get: { player.progress }, set: player.seek)).tint(.white).padding(.horizontal, PlayerStyle.sidePadding)
             HStack {
                 Text(timeString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
-                Spacer()
-                // Speed chip, YouTube-Music-podcast style: sits between the
-                // elapsed and remaining labels, cycles 1 → 1.25 → 1.5 → 2 → 1.
-                Button { player.cycleSpeed() } label: {
-                    Text(PlaybackSpeed.label(for: player.speed))
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(PlayerStyle.surface, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .accessibilityLabel("倍速")
                 Spacer()
                 Text(durationString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
             }.padding(.horizontal, PlayerStyle.sidePadding)
