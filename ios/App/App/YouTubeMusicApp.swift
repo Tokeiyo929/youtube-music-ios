@@ -246,6 +246,32 @@ final class MusicPlayerModel {
         }
     }
 
+    /// Test-only seed for the smoke tour's fullscreen capture: the adopted
+    /// sample cid's real archive is empty (probe showed 0 comments), so the
+    /// 05-fullscreen shot would prove nothing about the overlay. Seeds a
+    /// synthetic comment every 3 seconds — whichever moment the capture
+    /// lands on, one or two are mid-flight on screen — with one top-fixed
+    /// entry in six so the shot also proves mode rendering. Text is ASCII:
+    /// SwiftUI chips drop CJK glyphs when squeezed. No-ops outside
+    /// -autoSmoke, so real launches keep their real archive.
+    func harnessSeedDanmaku() {
+        guard ProcessInfo.processInfo.arguments.contains("-autoSmoke") else { return }
+        let modes = [1, 1, 1, 1, 1, 5]
+        let colors = [16777215, 16711680, 65280, 65535]
+        var seeded: [Danmaku] = []
+        var second = 0.0
+        while second < playbackState.duration {
+            let index = Int(second / 3)
+            seeded.append(Danmaku(seconds: second,
+                                  mode: modes[index % modes.count],
+                                  color: colors[index % colors.count],
+                                  text: String(format: "DM%02d", index)))
+            second += 3
+        }
+        danmaku = seeded
+        note("danmaku seeded n=\(seeded.count)")
+    }
+
     private func watch(_ item: AVPlayerItem, label: String) {
         var didNoteLoad = false
         item.publisher(for: \.status).sink { [weak self] _ in
@@ -2023,6 +2049,10 @@ struct MusicHomeView: View {
                 model.harnessOpenQueue()
             }, presentFullscreen: {
                 print("HARNESS presentFullscreen fired"); fflush(stdout)
+                // The real archive finished loading long ago, so the seed
+                // sticks; the overlay only renders in fullscreen, so this is
+                // exactly the moment it needs to exist.
+                model.harnessSeedDanmaku()
                 isVideoFullscreen = true
             })
         }
