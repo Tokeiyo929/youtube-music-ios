@@ -281,4 +281,15 @@ struct PlaybackState {
         let shift = daySeed % picked.count
         return Array(picked[shift...] + picked[..<shift])
     }
+
+    /// Playlist share text (YTM's playlist share): a plain-text export —
+    /// a 「name」 header line, then one numbered "title - artist" row per
+    /// track. An empty list shares the header alone. Pure so the core
+    /// test layer pins the layout.
+    static func playlistShareText(name: String, rows: [(title: String, artist: String)]) -> String {
+        let body = rows.enumerated().map { index, row in
+            "\(index + 1). \(row.title) - \(row.artist)"
+        }.joined(separator: "\n")
+        return body.isEmpty ? "歌单「\(name)」" : "歌单「\(name)」\n" + body
+    }
 }

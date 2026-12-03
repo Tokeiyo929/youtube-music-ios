@@ -650,6 +650,15 @@ final class MusicPlayerModel {
         await play(at: 0)
     }
 
+    /// The playlist's plain-text export for the detail page's ShareLink:
+    /// catalog rows in playlist order.
+    func playlistShareText(_ name: String) -> String {
+        let rows = playlistIndices(name: name).map {
+            (title: queue[$0].title, artist: queue[$0].artist)
+        }
+        return PlaybackState.playlistShareText(name: name, rows: rows)
+    }
+
     /// The playlist page's 随机播放: identical takeover with shuffle armed,
     /// so every advance jumps inside the list. Toggling off later is the
     /// player screen's own shuffle chip.
@@ -2582,6 +2591,14 @@ private struct PlaylistDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(isReordering ? "完成" : "编辑") { isReordering.toggle() }
+            }
+            // 分享 (YTM's playlist share): plain-text export through the
+            // system sheet.
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareLink(item: player.playlistShareText(name)) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .disabled(indices.isEmpty)
             }
         }
         .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))

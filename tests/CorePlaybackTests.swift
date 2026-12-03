@@ -38,6 +38,7 @@ struct CorePlaybackTests {
         searchScopeChecks()
         queueStoreChecks()
         dailyMixChecks()
+        shareTextChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -800,6 +801,17 @@ struct CorePlaybackTests {
         precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 2) == ["B", "A"], "the cap trims the tail before rotation")
         precondition(PlaybackState.dailyMix(counts: [:], liked: [], recent: [], catalogBvids: catalog, daySeed: 5, limit: 25) == [], "no signals, no mix")
         precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: [], daySeed: 5, limit: 25) == [], "an empty catalog maps nothing")
+    }
+
+    /// Playlist share text (PlaybackState.playlistShareText): a header
+    /// line plus numbered "title - artist" rows; an empty list shares the
+    /// header alone.
+    static func shareTextChecks() {
+        let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
+        precondition(PlaybackState.playlistShareText(name: "夜跑", rows: rows) == "歌单「夜跑」
+1. 夜曲 - 周杰倫
+2. 晴天 - 周杰倫", "the share text numbers every row under the header")
+        precondition(PlaybackState.playlistShareText(name: "空", rows: []) == "歌单「空」", "an empty list shares the header alone")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot
