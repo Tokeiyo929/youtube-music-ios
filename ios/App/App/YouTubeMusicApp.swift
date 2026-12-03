@@ -1060,7 +1060,7 @@ private enum PlayerStyle {
     /// track carry its own mood without washing out the white text.
     static func thematicBackground(from average: UIColor) -> Color {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        average.getRed(&red, &green, &blue, &alpha)
+        average.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         func blend(_ channel: CGFloat, brand: CGFloat) -> Double {
             0.7 * Double(brand) + 0.3 * Double(channel)
         }
