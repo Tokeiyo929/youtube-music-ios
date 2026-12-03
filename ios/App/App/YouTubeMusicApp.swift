@@ -648,6 +648,19 @@ final class MusicPlayerModel {
         await playPlaylist(name)
     }
 
+    /// The playlist page's 加入队列: the list's own rows line up at the
+    /// queue's tail without touching playback, so the current song keeps
+    /// playing while the list waits its turn. The indices snapshot into
+    /// track values first — they name positions in the pre-append queue.
+    func appendPlaylist(_ name: String) async {
+        let rows = playlistIndices(name: name).map { queue[$0] }
+        guard !rows.isEmpty else {
+            note("playlist \(name) empty in catalog")
+            return
+        }
+        queue.append(contentsOf: rows)
+    }
+
     /// The artist page's rows: catalog indices whose artist matches the
     /// name case-insensitively, in catalog order.
     func artistIndices(_ name: String) -> [Int] {
@@ -2865,7 +2878,8 @@ private struct LibraryGroupRow: View {
 }
 
 /// 歌单 detail (YTM's playlist page): the list's own tracks in playlist
-/// order behind a 播放全部 header; long-press removes a row from the list.
+/// order behind a 播放全部 header; 加入队列 lines the rows up without
+/// touching playback, and long-press removes a row from the list.
 /// Standalone view, same type-check-cliff rule as PlaylistRow.
 private struct PlaylistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
@@ -2970,6 +2984,22 @@ private struct PlaylistDetailView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "shuffle")
                             Text("随机播放")
+                        }
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .frame(height: 42)
+                        .background(PlayerStyle.surface, in: Capsule())
+                    }
+                    .disabled(indices.isEmpty)
+                    // 加入队列 (YTM's playlist add-to-queue): the list's rows
+                    // line up at the queue's tail without touching playback.
+                    Button {
+                        Task { await player.appendPlaylist(name) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "text.badge.plus")
+                            Text("加入队列")
                         }
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.white)
