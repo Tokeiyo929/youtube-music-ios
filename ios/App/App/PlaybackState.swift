@@ -288,12 +288,15 @@ struct PlaybackState {
     /// track can't dominate), likes and listening recency — ranked by
     /// score, then rotated by the calendar-day seed so the order shifts
     /// daily without losing the ranking. Tracks never played, liked or
-    /// recently heard score zero and stay out. Pure so the core test layer
-    /// pins the scoring, the cap, the exclusion and the per-day rotation.
-    static func dailyMix(counts: [String: Int], liked: Set<String>, recent: [String], catalogBvids: [String], daySeed: Int, limit: Int) -> [String] {
+    /// recently heard score zero and stay out; a thumbs-downed track
+    /// stays out however strong its other signals are ("不感兴趣" wins).
+    /// Pure so the core test layer pins the scoring, the cap, the
+    /// exclusions and the per-day rotation.
+    static func dailyMix(counts: [String: Int], liked: Set<String>, disliked: Set<String>, recent: [String], catalogBvids: [String], daySeed: Int, limit: Int) -> [String] {
         var recency: [String: Int] = [:]
         for (index, bvid) in recent.enumerated() where recency[bvid] == nil { recency[bvid] = index }
         let scored = catalogBvids
+            .filter { !disliked.contains($0) }
             .map { bvid -> (bvid: String, score: Int) in
                 let count = min(max(counts[bvid] ?? 0, 0), 20)
                 let like = liked.contains(bvid) ? 5 : 0

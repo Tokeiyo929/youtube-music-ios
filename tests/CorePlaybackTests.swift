@@ -25,6 +25,7 @@ struct CorePlaybackTests {
         queueSearchChecks()
         localPlayCounterChecks()
         localLikeStoreChecks()
+        localDislikeStoreChecks()
         resumePositionChecks()
         playHistoryChecks()
         searchHistoryChecks()
@@ -142,6 +143,25 @@ struct CorePlaybackTests {
         LocalLikeStore.toggle("BV11113zgENH", defaults: defaults)
         precondition(LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "likes are per-track")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "other track's like stays independent")
+    }
+
+    /// Local dislikes (LocalDislikeStore): the thumbs-down round-trips
+    /// through an isolated defaults suite, per-track and independent of
+    /// the like store's entries.
+    static func localDislikeStoreChecks() {
+        let suite = "coretest.dislikes.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "fresh track starts undisliked")
+        precondition(LocalDislikeStore.toggle("BV1d6Et6WE8E", defaults: defaults), "the first toggle dislikes the track")
+        precondition(LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike persists in the store")
+        precondition(!LocalDislikeStore.toggle("BV1d6Et6WE8E", defaults: defaults), "a second toggle un-dislikes")
+        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults))
+        LocalDislikeStore.toggle("BV11113zgENH", defaults: defaults)
+        precondition(LocalDislikeStore.isDisliked("BV11113zgENH", defaults: defaults), "dislikes are per-track")
+        precondition(!LocalDislikeStore.isLiked("BV11113zgENH", defaults: defaults), "the like store stays untouched")
     }
 
     /// Resume positions (LocalResumePosition): the offset decision skips
@@ -871,13 +891,17 @@ struct CorePlaybackTests {
         let counts = ["A": 30, "B": 12, "C": 3]
         let liked: Set<String> = ["D"]
         let recent = ["B", "Z", "Z", "Z", "Z", "C"]
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25) == ["A", "B", "C", "D"], "score order with the bvid tie-break; the cap keeps 30 plays at 20")
-        precondition(!PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25).contains("E"), "a never-touched row scores zero and stays out")
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25) == ["B", "C", "D", "A"], "the day seed rotates the picked order")
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25).sorted() == ["A", "B", "C", "D"], "rotation keeps the membership")
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 2) == ["B", "A"], "the cap trims the tail before rotation")
-        precondition(PlaybackState.dailyMix(counts: [:], liked: [], recent: [], catalogBvids: catalog, daySeed: 5, limit: 25) == [], "no signals, no mix")
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: [], daySeed: 5, limit: 25) == [], "an empty catalog maps nothing")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25) == ["A", "B", "C", "D"], "score order with the bvid tie-break; the cap keeps 30 plays at 20")
+        precondition(!PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25).contains("E"), "a never-touched row scores zero and stays out")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25) == ["B", "C", "D", "A"], "the day seed rotates the picked order")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25).sorted() == ["A", "B", "C", "D"], "rotation keeps the membership")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 1, limit: 2) == ["B", "A"], "the cap trims the tail before rotation")
+        precondition(PlaybackState.dailyMix(counts: [:], liked: [], disliked: [], recent: [], catalogBvids: catalog, daySeed: 5, limit: 25) == [], "no signals, no mix")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: [], daySeed: 5, limit: 25) == [], "an empty catalog maps nothing")
+        // 不感兴趣 wins: B holds the second-highest score, a thumbs-down
+        // still drops it from the mix entirely.
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: ["B"], recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25) == ["A", "C", "D"], "a disliked track stays out however strong its signals")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: ["B", "C", "D"], recent: recent, catalogBvids: catalog, daySeed: 3, limit: 25) == ["A"], "disliking all but one leaves that one")
     }
 
     /// Playlist share text (PlaybackState.playlistShareText): a header

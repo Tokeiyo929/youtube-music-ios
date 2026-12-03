@@ -154,6 +154,7 @@ final class MusicPlayerModel {
         playCounts = LocalPlayCounter.counts()
         localPlayCounts = LocalPlayCounter.counts()
         likedBvids = LocalLikeStore.liked()
+        dislikedBvids = LocalDislikeStore.disliked()
         recentBvids = LocalPlayHistory.recentBvids()
         preferredVideoQuality = LocalQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
@@ -840,7 +841,7 @@ final class MusicPlayerModel {
 
     var dailyMixBvids: [String] {
         PlaybackState.dailyMix(
-            counts: localPlayCounts, liked: likedBvids, recent: recentBvids,
+            counts: localPlayCounts, liked: likedBvids, disliked: dislikedBvids, recent: recentBvids,
             catalogBvids: queue.map(\.bvid),
             daySeed: Int(Date().timeIntervalSince1970 / 86400) + mixReshuffles, limit: 25
         )
@@ -947,6 +948,10 @@ final class MusicPlayerModel {
     /// the source of truth across launches. The inline default keeps init's
     /// early self-calls (lock-screen wiring) legal before the load line.
     private(set) var likedBvids: Set<String> = []
+    /// Thumbs-downed tracks (YouTube Music's 不感兴趣): mirrors
+    /// LocalDislikeStore so SwiftUI observes changes. A dislike unlikes
+    /// and hides the track from the daily mix.
+    private(set) var dislikedBvids: Set<String> = []
     /// 每日混合's personal signal: local tallies only. The playCounts dict
     /// mixes in server play_count seeds, and popularity is not "you played
     /// this" — the mix must stay personal.
@@ -956,6 +961,10 @@ final class MusicPlayerModel {
 
     func toggleLike() {
         let liked = LocalLikeStore.toggle(track.bvid)
+        if liked {
+            LocalDislikeStore.toggle(track.bvid) // liking clears the thumbs-down
+            dislikedBvids = LocalDislikeStore.disliked()
+        }
         likedBvids = LocalLikeStore.liked()
         note("like \(liked ? "on" : "off")")
         // A fresh like jumps the track to the head of the Smart Downloads
@@ -968,9 +977,31 @@ final class MusicPlayerModel {
     /// Same store, same Smart Downloads bump as the playing-row button.
     func toggleLike(bvid: String) {
         let liked = LocalLikeStore.toggle(bvid)
+        if liked {
+            LocalDislikeStore.toggle(bvid) // liking clears the thumbs-down
+            dislikedBvids = LocalDislikeStore.disliked()
+        }
         likedBvids = LocalLikeStore.liked()
         note("like \(liked ? "on" : "off")")
         if liked { kickPrecache() }
+    }
+
+    var isDisliked: Bool { dislikedBvids.contains(track.bvid) }
+
+    /// Thumbs-down (YouTube Music's 不感兴趣): records the dislike,
+    /// unlikes the track, and — pressing the thumb on the playing track —
+    /// advances to the next one, YTM's skip behavior. Tapping again
+    /// un-dislikes without moving playback.
+    func toggleDislike() {
+        let disliked = LocalDislikeStore.toggle(track.bvid)
+        dislikedBvids = LocalDislikeStore.disliked()
+        if disliked {
+            if isLiked { toggleLike() }
+            note("dislike on, skipping")
+            Task { await skipForward() }
+        } else {
+            note("dislike off")
+        }
     }
 
     /// Jumps to a lyric line's timestamp (YouTube Music's tap-a-line-to-seek).
@@ -2167,20 +2198,32 @@ struct MusicHomeView: View {
             // lineLimit(1) lost its glyph entirely (CI 46895213889). The
             // play icon carries the meaning; the queue row shows the unit.
             actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid))")
-            // Like chip, YouTube Music's thumb: toggles and persists locally.
-            Button { player.toggleLike() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
-                    Text("615")
-                    Divider().frame(height: 20)
-                    Image(systemName: "hand.thumbsdown")
+            // Like chip, YouTube Music's thumb pair: the up thumb toggles
+            // and persists locally; the down thumb records 不感兴趣 — it
+            // unlikes, drops the track from the daily mix and skips it.
+            HStack(spacing: 0) {
+                Button { player.toggleLike() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
+                        Text("615")
+                    }
+                    .padding(.leading, 12)
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 40)
-                .background(PlayerStyle.surface, in: Capsule())
+                .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
+                Divider().frame(height: 20)
+                Button { player.toggleDislike() } label: {
+                    Image(systemName: player.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                        .foregroundStyle(player.isDisliked ? Color.yellow : Color.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 40)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(player.isDisliked ? "取消踩" : "踩")
             }
-            .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
+            .background(PlayerStyle.surface, in: Capsule())
             actionButton("bubble.left.fill", value: "4")
             // Save chip, YouTube Music's save-to-playlist menu: every local
             // list toggles the playing track's membership; 新建歌单 creates

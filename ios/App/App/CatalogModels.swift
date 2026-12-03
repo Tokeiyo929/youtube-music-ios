@@ -237,6 +237,34 @@ enum LocalLikeStore {
     }
 }
 
+/// Local dislikes (YouTube Music's thumbs-down): a bvid set marking
+/// "不感兴趣" tracks — the daily mix drops them and pressing the thumb
+/// on the playing track skips to the next. Kept here so the
+/// Foundation-only core test layer can exercise it with an isolated
+/// defaults suite, exactly like LocalLikeStore.
+enum LocalDislikeStore {
+    static let storageKey = "local_disliked_bvids"
+
+    static func isDisliked(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
+        disliked(defaults: defaults).contains(bvid)
+    }
+
+    /// Flips the dislike and reports the new state. Entries written
+    /// outside this type must not sink the rest, so the read is
+    /// defensive too — same shape as the like store.
+    @discardableResult
+    static func toggle(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
+        var set = disliked(defaults: defaults)
+        if set.contains(bvid) { set.remove(bvid) } else { set.insert(bvid) }
+        defaults.set(Array(set), forKey: storageKey)
+        return set.contains(bvid)
+    }
+
+    static func disliked(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: storageKey) ?? [])
+    }
+}
+
 /// Local playlists (YouTube Music's Save to playlist): named bvid lists in
 /// UserDefaults — the device-side stand-in for a playlists service this
 /// client doesn't have yet. Kept here so the Foundation-only core test
