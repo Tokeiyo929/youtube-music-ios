@@ -37,6 +37,9 @@ final class MusicPlayerModel {
     var currentLyricIndex: Int { playbackState.lyricIndex }
     var isLyricsPresented = false
     var isQueuePresented = false
+    /// Downloads management (YouTube Music's downloads page): one sheet
+    /// listing every cached track with per-row removal.
+    var isCacheManagerPresented = false
     /// Playback modes the transport row drives: shuffle picks a random
     /// neighbor, repeat cycles off → all → one like Apple Music.
     var repeatMode: RepeatMode = .all
@@ -1386,6 +1389,7 @@ struct MusicHomeView: View {
             LyricsView().environment(player)
         }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
+        .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
         .onChange(of: player.isLyricsPresented) { _, up in
             // Fires only if @Observable observation reaches this view; if this
             // prints but the sheet never appears, the fault is presentation-
@@ -1420,6 +1424,7 @@ struct MusicHomeView: View {
             Menu {
                 Section("离线缓存") {
                     Text("已缓存 \(StreamCache.formattedSize(player.cacheBytesUsed))")
+                    Button("管理缓存") { player.isCacheManagerPresented = true }
                     Button("清除缓存", role: .destructive) { player.clearStreamCache() }
                 }
                 Section("播放历史") {
@@ -1946,6 +1951,79 @@ struct QueueView: View {
 /// YouTube Music's. The queue, 最近播放 and 我喜欢的 sections all render
 /// through this component; `highlightsPlaying` gives the queue's own rows
 /// the speaker/bold treatment while the sections stay plain.
+/// Downloads management (YouTube Music's downloads page): every cached
+/// track with its combined bytes, delete per row, plus the clear-all the
+/// overflow menu already offered. Track titles come from this session's
+/// queue; a cache row whose track left the queue falls back to the raw
+/// bvid, since the client can't resolve titles for anything else.
+private struct CacheView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @State private var entries: [StreamCache.Entry] = []
+
+    private var summaries: [(bvid: String, bytes: Int)] {
+        StreamCache.groupedSummaries(entries)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if summaries.isEmpty {
+                    Label("还没有缓存", systemImage: "arrow.down.circle")
+                        .foregroundStyle(PlayerStyle.muted)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 24)
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(summaries, id: \.bvid) { summary in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title(for: summary.bvid)).lineLimit(1)
+                            Text(summary.bvid)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(PlayerStyle.muted)
+                        }
+                        Spacer()
+                        Text(StreamCache.formattedSize(summary.bytes))
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            removeTrack(summary.bvid)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("离线缓存")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { player.isCacheManagerPresented = false }
+                }
+            }
+            .onAppear {
+                player.refreshCacheStats()
+                entries = StreamCache.directoryEntries()
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func title(for bvid: String) -> String {
+        player.queue.first(where: { $0.bvid == bvid })?.title ?? bvid
+    }
+
+    private func removeTrack(_ bvid: String) {
+        for entry in entries where StreamCache.parsed(entry.name)?.bvid == bvid {
+            StreamCache.remove(entry.name)
+        }
+        entries = StreamCache.directoryEntries()
+        player.refreshCacheStats()
+        player.note("cache row removed")
+    }
+}
+
 private struct QueueRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let index: Int

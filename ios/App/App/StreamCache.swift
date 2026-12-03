@@ -98,6 +98,43 @@ enum StreamCache {
         return order
     }
 
+    /// Splits a cache filename into its identity parts, the inverse of
+    /// fileURL(for:kind:): `<bvid>-<cid>.<kind>`. BV ids are alphanumeric,
+    /// so the last dash separates them; anything the app didn't write
+    /// yields nil and stays invisible to the management list while its
+    /// bytes still count toward the totals. Pure so the core test layer
+    /// pins the shape.
+    static func parsed(_ name: String) -> (bvid: String, cid: UInt64, kind: String)? {
+        guard let dot = name.lastIndex(of: ".") else { return nil }
+        let kind = String(name[name.index(after: dot)...])
+        let stem = String(name[..<dot])
+        guard let dash = stem.lastIndex(of: "-"), dash != stem.startIndex else { return nil }
+        let bvid = String(stem[..<dash])
+        guard let cid = UInt64(stem[stem.index(after: dash)...]) else { return nil }
+        return (bvid, cid, kind)
+    }
+
+    /// Downloads management rows: one summary per cached track with its
+    /// combined bytes, heaviest first (ties break by bvid so the order is
+    /// deterministic). Unparsable entries contribute nothing. Pure so the
+    /// core test layer pins the grouping.
+    static func groupedSummaries(_ entries: [Entry]) -> [(bvid: String, bytes: Int)] {
+        var totals: [String: Int] = [:]
+        for entry in entries {
+            guard let parsed = parsed(entry.name) else { continue }
+            totals[parsed.bvid, default: 0] += entry.size
+        }
+        return totals.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .map { ($0.key, $0.value) }
+    }
+
+    /// Removes one cached file by its directory entry name (the per-row
+    /// delete in the management sheet); unknown names are inert.
+    static func remove(_ name: String) {
+        let url = directory.appendingPathComponent(name, isDirectory: false)
+        try? FileManager.default.removeItem(at: url)
+    }
+
     /// Smart Downloads cache readout: the bvids whose audio already sits on
     /// disk, extracted from file names of the shape bvid-cid.kind (BV ids
     /// are alphanumeric, so the last dash separates them). Pure so the core

@@ -345,6 +345,28 @@ struct CorePlaybackTests {
         )
         precondition(StreamCache.cachedBvids(from: []) == [], "an empty directory reads as no cache")
         precondition(StreamCache.cachedBvids(from: [entry("BV1d6Et6WE8E.audio")]) == [], "a name without a dash yields no bvid")
+
+        // Downloads management: the filename parser inverts fileURL, and
+        // the grouped summaries merge a track's files into one row sized
+        // by combined bytes, heaviest first with deterministic ties.
+        let audio = StreamCache.parsed("BV1d6Et6WE8E-42.audio")
+        precondition(audio?.bvid == "BV1d6Et6WE8E" && audio?.cid == 42 && audio?.kind == "audio", "the parser inverts the cache filename")
+        precondition(StreamCache.parsed("notes.txt") == nil, "a foreign file parses to nothing")
+        precondition(StreamCache.parsed("BV1d6Et6WE8E-abc.audio") == nil, "a non-numeric cid parses to nothing")
+        precondition(StreamCache.parsed("-42.audio") == nil, "an empty bvid parses to nothing")
+        func sized(_ name: String, _ size: Int) -> StreamCache.Entry {
+            StreamCache.Entry(name: name, size: size, modified: .distantPast)
+        }
+        let grouped = StreamCache.groupedSummaries([
+            sized("BV11113zgENH-7.audio", 100),
+            sized("BV1d6Et6WE8E-42.audio", 300),
+            sized("BV1d6Et6WE8E-42.video", 500),
+            sized("notes.txt", 9_999),
+        ])
+        precondition(grouped.count == 2, "foreign files carry no row")
+        precondition(grouped[0].bvid == "BV1d6Et6WE8E" && grouped[0].bytes == 800, "the heaviest track leads with merged bytes")
+        precondition(grouped[1].bvid == "BV11113zgENH" && grouped[1].bytes == 100, "lighter tracks follow")
+        precondition(StreamCache.groupedSummaries([]).isEmpty, "an empty cache lists nothing")
     }
 
     /// Play history (LocalPlayHistory): re-recording a bvid bumps it back
