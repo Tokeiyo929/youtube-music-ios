@@ -611,6 +611,19 @@ enum LocalQueueStore {
 /// Music-style 最近播放 section. Kept here so the Foundation-only core
 /// test layer can exercise it with an isolated defaults suite, exactly
 /// like LocalPlayCounter.
+/// One History bucket (a section header plus its bvids): a struct rather
+/// than a labeled tuple because SwiftUI's ForEach travels by keypath over
+/// Hashable elements, and tuples can never conform.
+struct PlayHistoryGroup: Hashable {
+    let label: String
+    let bvids: [String]
+
+    init(_ label: String, _ bvids: [String]) {
+        self.label = label
+        self.bvids = bvids
+    }
+}
+
 enum LocalPlayHistory {
     static let storageKey = "local_play_history"
 
@@ -642,6 +655,32 @@ enum LocalPlayHistory {
             else if let n = value as? NSNumber { tally[bvid] = n.doubleValue }
         }
         return tally
+    }
+
+    /// YouTube Music's grouped History: every entry bucketed by the day it
+    /// was played — 今天 / 昨天 / 本周 / 更早 — each bucket most recent
+    /// first, empty buckets dropped. The calendar comes in as a parameter
+    /// so the core test layer pins the bucketing in a fixed timezone
+    /// instead of trusting the CI runner's local date.
+    static func groups(from tally: [String: Double], now: Date = Date(), calendar: Calendar = .current) -> [PlayHistoryGroup] {
+        let day: TimeInterval = 86400
+        var today: [String] = [], yesterday: [String] = [], week: [String] = [], earlier: [String] = []
+        for (bvid, epoch) in tally.sorted(by: { $0.value > $1.value }) {
+            let played = Date(timeIntervalSince1970: epoch)
+            if calendar.isDate(played, inSameDayAs: now) {
+                today.append(bvid)
+            } else if calendar.isDate(played, inSameDayAs: now.addingTimeInterval(-day)) {
+                yesterday.append(bvid)
+            } else if epoch >= now.timeIntervalSince1970 - 7 * day {
+                week.append(bvid)
+            } else {
+                earlier.append(bvid)
+            }
+        }
+        return [("今天", today), ("昨天", yesterday),
+                ("本周", week), ("更早", earlier)]
+            .map(PlayHistoryGroup.init)
+            .filter { !$0.bvids.isEmpty }
     }
 }
 

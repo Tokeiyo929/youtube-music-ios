@@ -634,6 +634,14 @@ final class MusicPlayerModel {
         note("history cleared")
     }
 
+    /// The raw when-did-I-play-this map, read live for the queue sheet's
+    /// grouped History rows: the sheet renders each body pass, so a fresh
+    /// read beats caching a tally the model would have to invalidate on
+    /// every record.
+    func historyTally() -> [String: Double] {
+        LocalPlayHistory.all()
+    }
+
     /// Listening-stats readouts (YouTube Music Recap spirit) for the
     /// overflow menu. playCounts already merges the remote catalog baseline
     /// with the local tally, so the numbers stay meaningful on a fresh
@@ -2522,6 +2530,15 @@ struct LyricsView: View {
     }
 }
 
+/// One rendered History bucket in the queue sheet: the section label and
+/// its queue indices, Identifiable so the List's ForEach keys sections by
+/// label without tuple keypath edge cases.
+private struct HistorySection: Identifiable {
+    let label: String
+    let indices: [Int]
+    var id: String { label }
+}
+
 struct QueueView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var query = ""
@@ -2580,6 +2597,26 @@ struct QueueView: View {
         var positions: [String: Int] = [:]
         for (index, item) in player.queue.enumerated() { positions[item.bvid] = index }
         return player.recentBvids.compactMap { positions[$0] }
+    }
+
+    /// The same History, grouped the way YouTube Music's History page is:
+    /// 今天 / 昨天 / 本周 / 更早 buckets, each most recent first, tracks
+    /// outside this session's queue skipped. Empty groups drop out at the
+    /// source, so the section list renders exactly what has content.
+    private var groupedHistoryIndices: [(label: String, indices: [Int])] {
+        var positions: [String: Int] = [:]
+        for (index, item) in player.queue.enumerated() { positions[item.bvid] = index }
+        return LocalPlayHistory.groups(from: player.historyTally())
+            .map { group in (label: group.label, indices: group.bvids.compactMap { positions[$0] }) }
+            .filter { !$0.indices.isEmpty }
+    }
+
+    /// The render-ready form: Hashable groups carrying queue indices, so
+    /// the List's ForEach can key sections by label without tuple keypath
+    /// edge cases. Keys stay group-qualified (`label#position`) because a
+    /// bare Int would collide with the queue rows' identity above.
+    private var historySections: [HistorySection] {
+        groupedHistoryIndices.map { HistorySection(label: $0.label, indices: $0.indices) }
     }
 
     /// Queue indices of liked tracks, in queue order (YouTube Music's
@@ -2717,13 +2754,17 @@ struct QueueView: View {
                         player.moveQueue(from: source, to: destination)
                     } : nil)
                     // 最近播放 (YouTube Music History): the tracks this
-                    // queue served, most recent first. Row ids use the
-                    // enumerated offset — reusing the Int queue indices here
-                    // would collide with the queue rows' identity above.
+                    // queue served, bucketed 今天/昨天/本周/更早 like the
+                    // site's History page, each bucket most recent first.
+                    // Row ids use a group-qualified enumerated offset —
+                    // reusing the Int queue indices here would collide with
+                    // the queue rows' identity above.
                     if query.isEmpty, !historyIndices.isEmpty {
-                        Section("最近播放") {
-                            ForEach(Array(historyIndices.enumerated()), id: \.offset) { _, index in
-                                QueueRow(index: index, icon: "clock.arrow.circlepath", highlightsPlaying: false)
+                        ForEach(historySections) { group in
+                            Section("最近播放 · \(group.label)") {
+                                ForEach(Array(group.indices.enumerated()), id: \.offset) { _, index in
+                                    QueueRow(index: index, icon: "clock.arrow.circlepath", highlightsPlaying: false)
+                                }
                             }
                         }
                     }

@@ -30,6 +30,7 @@ struct CorePlaybackTests {
         localDislikeStoreChecks()
         resumePositionChecks()
         playHistoryChecks()
+        playHistoryGroupChecks()
         searchHistoryChecks()
         pendingPlaysChecks()
         catalogRefreshChecks()
@@ -508,6 +509,47 @@ struct CorePlaybackTests {
         // Clearing leaves the storage sane: a fresh record starts over.
         LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 500), defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E"], "history records again after a clear")
+    }
+
+    /// The History page's bucketing (YouTube Music's 今天/昨天/本周/更早):
+    /// pinned in a fixed UTC calendar so the CI runner's local timezone
+    /// cannot sway the day boundaries, each bucket most recent first,
+    /// empty buckets dropped.
+    static func playHistoryGroupChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        // A fixed noon anchor: every offset below stays inside one day.
+        let now = Date(timeIntervalSince1970: 1_700_000_000) // 2023-11-14 22:13 UTC
+        func played(_ secondsAgo: TimeInterval) -> Date {
+            now.addingTimeInterval(-secondsAgo)
+        }
+        func epoch(_ secondsAgo: TimeInterval) -> Double {
+            played(secondsAgo).timeIntervalSince1970
+        }
+        // 1h ago = today; 30h ago = yesterday; 3d ago = this week; 30d ago = earlier.
+        let tally: [String: Double] = [
+            "BVtoday": epoch(3600),
+            "BVyesterday": epoch(30 * 3600),
+            "BVweek": epoch(3 * 86400),
+            "BVearylater": epoch(30 * 86400),
+        ]
+        let groups = LocalPlayHistory.groups(from: tally, now: now, calendar: calendar)
+        precondition(groups.map(\.label) == ["今天", "昨天", "本周", "更早"], "every non-empty bucket renders in order")
+        precondition(groups.first?.bvids == ["BVtoday"], "today leads")
+        precondition(groups[1].bvids == ["BVyesterday"], "yesterday follows today")
+        precondition(groups[2].bvids == ["BVweek"], "the week bucket keeps the 7-day cutoff")
+        precondition(groups[3].bvids == ["BVearylater"], "older than a week lands in 更早")
+
+        // Recency inside one bucket: the most recent play leads, so a
+        // replay of an older track jumps it to the bucket's front.
+        let replay: [String: Double] = ["BVo1": epoch(7200), "BVo2": epoch(3600)]
+        let bucket = LocalPlayHistory.groups(from: replay, now: now, calendar: calendar)
+        precondition(bucket.count == 1 && bucket[0].label == "今天" && bucket[0].bvids == ["BVo2", "BVo1"], "bucket entries lead with the newest play")
+
+        // Empty buckets fold away: only what has content renders.
+        let solo: [String: Double] = ["BVonly": epoch(30 * 86400)]
+        let folded = LocalPlayHistory.groups(from: solo, now: now, calendar: calendar)
+        precondition(folded.count == 1 && folded[0].label == "更早" && folded[0].bvids == ["BVonly"], "empty buckets drop out")
     }
 
     /// Search history (LocalSearchHistory): a repeat term moves to the
