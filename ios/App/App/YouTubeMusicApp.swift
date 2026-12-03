@@ -2391,25 +2391,50 @@ private struct PlaylistDetailView: View {
     /// through the stored playlist order. Explicit cases — the ternary
     /// inference chokes the app target's compiler.
     @State private var isReordering = false
+    /// 缓存全部 runs the row cache loop one track at a time; the pill
+    /// disables itself until the sweep ends (cached rows short-circuit).
+    @State private var isCachingAll = false
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
         List {
             Section {
-                Button {
-                    Task { await player.playPlaylist(name) }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "play.fill")
-                        Text("播放全部")
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await player.playPlaylist(name) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "play.fill")
+                            Text("播放全部")
+                        }
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .frame(height: 42)
+                        .background(PlayerStyle.surface, in: Capsule())
                     }
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .frame(height: 42)
-                    .background(PlayerStyle.surface, in: Capsule())
+                    .disabled(indices.isEmpty)
+                    // 缓存全部 (YTM's playlist download): sweeps every row
+                    // through cacheTrack; rows already on disk skip out.
+                    Button {
+                        Task {
+                            isCachingAll = true
+                            for index in indices { await player.cacheTrack(at: index) }
+                            isCachingAll = false
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle")
+                            Text("缓存全部")
+                        }
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .frame(height: 42)
+                        .background(PlayerStyle.surface, in: Capsule())
+                    }
+                    .disabled(indices.isEmpty || isCachingAll)
                 }
-                .disabled(indices.isEmpty)
                 ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
                     PlaylistDetailRow(index: index, playlist: name)
                 }
@@ -2454,6 +2479,13 @@ private struct PlaylistDetailRow: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Text(item.artist)
+                        .font(.footnote)
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+                if player.isAudioCached(bvid: item.bvid, cid: item.cid) {
+                    // Smart Downloads badge, same one the queue rows show:
+                    // this row plays from disk even with no network.
+                    Image(systemName: "arrow.down.circle.fill")
                         .font(.footnote)
                         .foregroundStyle(PlayerStyle.muted)
                 }
