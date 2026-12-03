@@ -396,8 +396,9 @@ final class MusicPlayerModel {
     // MARK: Like toggle (YouTube Music's thumb) + share
 
     /// Mirrors LocalLikeStore so SwiftUI observes changes; the store stays
-    /// the source of truth across launches.
-    private(set) var likedBvids: Set<String>
+    /// the source of truth across launches. The inline default keeps init's
+    /// early self-calls (lock-screen wiring) legal before the load line.
+    private(set) var likedBvids: Set<String> = []
 
     var isLiked: Bool { likedBvids.contains(track.bvid) }
 
