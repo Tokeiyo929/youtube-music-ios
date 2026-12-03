@@ -1477,7 +1477,26 @@ struct RemoteVideoView: UIViewRepresentable {
 final class VideoPlayerView: UIView {
     var player: AVPlayer? { didSet { playerLayer.player = player } }
     private let playerLayer = AVPlayerLayer()
-    override init(frame: CGRect) { super.init(frame: frame); backgroundColor = .black; layer.addSublayer(playerLayer) }
+    /// Picture-in-picture (YouTube Music Premium's floating window): the
+    /// controller wraps this view's own layer, and leaving the app in video
+    /// mode floats the picture automatically — the system owns the
+    /// background transition when the auto flag is on, so no scene-phase
+    /// plumbing is needed. Inert where PiP is unavailable (simulator).
+    private let pipController: AVPictureInPictureController?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        layer.addSublayer(playerLayer)
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            let controller = AVPictureInPictureController(playerLayer: playerLayer)
+            controller?.canStartPictureInPictureAutomaticallyFromInline = true
+            pipController = controller
+        } else {
+            pipController = nil
+        }
+    }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() { super.layoutSubviews(); playerLayer.frame = bounds; playerLayer.videoGravity = .resizeAspectFill }
 }
