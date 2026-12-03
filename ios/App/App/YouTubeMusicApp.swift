@@ -57,6 +57,12 @@ final class MusicPlayerModel {
     /// itself so no page owns a dismissal timer.
     var appendToast: String?
 
+    /// The active track's danmaku archive (bilibili's scrolling comments):
+    /// fetched once per cid in adoptTrack and rendered by the fullscreen
+    /// overlay. Empty while loading, offline, or genuinely comment-less.
+    var danmaku: [Danmaku] = []
+    private var loadedDanmakuCid: UInt64?
+
     /// Shows the confirmation and retires it two seconds later. The
     /// identity check keeps a slow clear from eating a newer toast.
     func showAppendToast(_ text: String) async {
@@ -351,10 +357,21 @@ final class MusicPlayerModel {
         }
         updateNowPlaying()
         loadArtworkIfNeeded()
+        await loadDanmakuIfNeeded()
         // Smart Downloads: with the queue in place, warm liked tracks first.
         kickPrecache()
         // Deliver any play reports that failed on a previous launch.
         kickPendingPlays()
+    }
+
+    /// Danmaku follows the track's cid only — unlike streams it needs no
+    /// re-resolution when quality changes, and the catalog's per-session
+    /// cache makes replays free. The cid is claimed before fetching so a
+    /// fast double-adopt cannot stack two loads for the same archive.
+    private func loadDanmakuIfNeeded() async {
+        guard loadedDanmakuCid != track.cid else { return }
+        loadedDanmakuCid = track.cid
+        danmaku = await catalog.loadDanmaku(cid: track.cid, note: note)
     }
 
     private func refreshBilibiliStreams() async {
@@ -1804,6 +1821,35 @@ extension MusicPlayerModel {
         note("playurl http=\(status) code=\(code.map(String.init) ?? "?") bytes=\(data.count)")
         guard status == 200 else { return nil }
         return BilibiliStreamResolver.resolve(data)
+    }
+
+    /// Bilibili's danmaku archive for one cid. The list.so body arrives
+    /// deflate-compressed with a declared Content-Encoding, so URLSession
+    /// inflates it transparently and the parser only ever sees plain XML.
+    /// Same failure doctrine as load: any transport/parse problem returns
+    /// [] (an archive with zero comments is a legitimate result too) while
+    /// `note` keeps the distinction on screen for diagnosis. A comment
+    /// archive is static per video, so one per-session cache avoids
+    /// re-fetching on every replay.
+    private var danmakuCache: [UInt64: [Danmaku]] = [:]
+    func loadDanmaku(cid: UInt64, note: @escaping (String) -> Void = { _ in }) async -> [Danmaku] {
+        if let cached = danmakuCache[cid] { return cached }
+        var components = URLComponents(string: "https://api.bilibili.com/x/v1/dm/list.so")
+        components?.queryItems = [URLQueryItem(name: "oid", value: String(cid))]
+        guard let url = components?.url else { return [] }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.setValue("youtube-music-ios/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+            note("danmaku transport failed")
+            return []
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let parsed = DanmakuParser.parse(data)
+        danmakuCache[cid] = parsed
+        note("danmaku http=\(status) count=\(parsed.count)")
+        return parsed
     }
 }
 
@@ -3868,6 +3914,71 @@ final class VideoPlayerView: UIView {
     private func applyGravity() { playerLayer.videoGravity = fillsBounds ? .resizeAspectFill : .resizeAspect }
 }
 
+/// Bilibili's signature scrolling overlay for the fullscreen video: a
+/// TimelineView samples the player's real clock ~30 times a second and
+/// re-derives the whole comment set from the pure DanmakuLayout contract —
+/// no per-comment timers, no observed per-comment state, so pausing
+/// (frozen clock freezes every comment) and seeking (elapsed re-derives
+/// from the new position) fall out of the clock for free. Mounts on the
+/// fullscreen cover only: the inline artwork square is too cramped for
+/// drifting text. The overlay never intercepts touches, so the tap
+/// toggling the controls keeps working underneath.
+private struct DanmakuOverlayView: View {
+    let player: AVPlayer
+    let danmaku: [Danmaku]
+    /// The lane grid: 15pt text plus breathing room, inset from both edges
+    /// so the first lane clears the notch and the last clears the controls.
+    private let laneHeight: CGFloat = 26
+    private let edgeInset: CGFloat = 12
+
+    var body: some View {
+        if danmaku.isEmpty {
+            Color.clear
+        } else {
+            // 30 fps is plenty for drifting text and a third of the cost of
+            // animation-rate sampling.
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+                let seconds = player.currentTime().seconds
+                GeometryReader { proxy in
+                    let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: DanmakuLayout.window)
+                    ZStack {
+                        ForEach(entries, id: \.id) { entry in
+                            commentLabel(for: entry.comment)
+                                .position(position(for: entry, size: proxy.size))
+                        }
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func commentLabel(for comment: Danmaku) -> some View {
+        let channels = DanmakuLayout.colorChannels(for: comment.color)
+        return Text(comment.text)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(Color(red: channels.red, green: channels.green, blue: channels.blue))
+            .lineLimit(1)
+            .shadow(color: .black.opacity(0.6), radius: 1.5)
+    }
+
+    /// Center coordinates for one entry: scroll modes (1-3) drift right to
+    /// left across exactly the window's span; bottom/top-fixed comments sit
+    /// static in their lane's row, mirrored from the matching edge.
+    private func position(for entry: (id: Int, comment: Danmaku, lane: Int, elapsed: Double), size: CGSize) -> CGPoint {
+        let laneY = edgeInset + laneHeight * (CGFloat(entry.lane) + 0.5)
+        switch entry.comment.mode {
+        case 4:
+            return CGPoint(x: size.width / 2, y: size.height - laneY)
+        case 5:
+            return CGPoint(x: size.width / 2, y: laneY)
+        default:
+            let progress = DanmakuLayout.progress(elapsed: entry.elapsed, window: DanmakuLayout.window)
+            return CGPoint(x: size.width * (1 - progress), y: laneY)
+        }
+    }
+}
+
 /// Fullscreen video (YTM's expanded player): the playing AVPlayer
 /// re-presented edge-to-edge over black, letterboxed; a tap toggles the
 /// compact control overlay, which auto-hides like the system player's.
@@ -3885,6 +3996,12 @@ private struct VideoFullscreenView: View {
             Color.black.ignoresSafeArea()
             RemoteVideoView(player: model.videoPlayer, fitsBounds: true)
                 .ignoresSafeArea()
+            // The comments ride above the picture, below the controls, and
+            // only when this track's archive actually has some.
+            if !model.danmaku.isEmpty {
+                DanmakuOverlayView(player: model.videoPlayer, danmaku: model.danmaku)
+                    .ignoresSafeArea()
+            }
             if showsControls {
                 controls
                     .transition(.opacity)
