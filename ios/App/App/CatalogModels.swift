@@ -305,3 +305,32 @@ enum LocalPlayHistory {
         return tally
     }
 }
+
+/// Play-report outbox: a server report that failed (offline blip, app kill)
+/// parks here and retries on the next launch or catalog refresh, so the
+/// shared tally eventually catches up with the local one. One entry = one
+/// unreported play, so duplicates preserve multiplicity. Kept here so the
+/// Foundation-only core test layer can exercise it with an isolated
+/// defaults suite, exactly like LocalPlayCounter.
+enum LocalPendingPlays {
+    static let storageKey = "local_pending_play_reports"
+
+    static func pending(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: storageKey) ?? []
+    }
+
+    static func enqueue(bvid: String, defaults: UserDefaults = .standard) {
+        var list = pending(defaults: defaults)
+        list.append(bvid)
+        defaults.set(list, forKey: storageKey)
+    }
+
+    /// One delivered report removes exactly one entry: a bvid played twice
+    /// before going offline must retry twice.
+    static func removeOne(bvid: String, defaults: UserDefaults = .standard) {
+        var list = pending(defaults: defaults)
+        guard let index = list.firstIndex(of: bvid) else { return }
+        list.remove(at: index)
+        defaults.set(list, forKey: storageKey)
+    }
+}

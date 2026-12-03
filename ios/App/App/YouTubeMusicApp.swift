@@ -259,6 +259,8 @@ final class MusicPlayerModel {
         loadArtworkIfNeeded()
         // Smart Downloads: with the queue in place, warm liked tracks first.
         kickPrecache()
+        // Deliver any play reports that failed on a previous launch.
+        kickPendingPlays()
     }
 
     private func refreshBilibiliStreams() async {
@@ -491,6 +493,8 @@ final class MusicPlayerModel {
     /// position. New videos from the worker show up without a relaunch.
     @discardableResult
     func refreshCatalog() async -> Bool {
+        // A refresh implies reachability: retry the parked play reports too.
+        kickPendingPlays()
         let fresh = await catalog.load(note: note)
         guard !fresh.isEmpty else { return false }
         let playing = track.bvid
@@ -564,19 +568,51 @@ final class MusicPlayerModel {
 
     /// Records one on-device play: the local UserDefaults tally plus a
     /// fire-and-forget report so the server keeps the shared count. Neither
-    /// may hold playback back, so both are best-effort.
+    /// may hold playback back, so both are best-effort — a failed report
+    /// parks in the outbox and retries on the next flush.
     private func recordPlay(bvid: String) {
         let local = LocalPlayCounter.increment(bvid: bvid)
         playCounts[bvid] = local
         LocalPlayHistory.record(bvid: bvid)
         recentBvids = LocalPlayHistory.recentBvids()
         note("play-count \(local) \(bvid)")
+        Task {
+            if await Self.reportPlay(bvid: bvid) == false {
+                LocalPendingPlays.enqueue(bvid: bvid)
+            }
+        }
+    }
+
+    /// One server play report; HTTP 200 counts as delivered. Static so both
+    /// recordPlay and the outbox flush share the same wire shape.
+    private static func reportPlay(bvid: String) async -> Bool {
         var request = URLRequest(url: MusicCatalog.playsEndpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["bvid": bvid])
-        Task { _ = try? await URLSession.shared.data(for: request) }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return false }
+        _ = data
+        return http.statusCode == 200
+    }
+
+    /// Retries the play reports that failed earlier: each pending entry
+    /// posts once more and leaves the outbox on success. Called at init and
+    /// after a catalog refresh; the local tally stays the display source
+    /// either way, so a stalled flush never corrupts what the user sees.
+    func flushPendingPlays() async {
+        for bvid in LocalPendingPlays.pending() {
+            if await Self.reportPlay(bvid: bvid) {
+                LocalPendingPlays.removeOne(bvid: bvid)
+            }
+        }
+    }
+
+    /// Fires the outbox flush off the main flow (YouTube Music's deferred
+    /// sync): init and refreshCatalog both kick it.
+    func kickPendingPlays() {
+        Task { await flushPendingPlays() }
     }
 
     private func nextIndex(wrapping: Bool) -> Int {

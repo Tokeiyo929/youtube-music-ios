@@ -23,6 +23,7 @@ struct CorePlaybackTests {
         localLikeStoreChecks()
         resumePositionChecks()
         playHistoryChecks()
+        pendingPlaysChecks()
         catalogRefreshChecks()
         print("CORE PLAYBACK PASS")
     }
@@ -366,6 +367,31 @@ struct CorePlaybackTests {
         // Clearing leaves the storage sane: a fresh record starts over.
         LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 500), defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E"], "history records again after a clear")
+    }
+
+    /// Play-report outbox (LocalPendingPlays): one entry per unreported
+    /// play, duplicates preserve multiplicity, and each delivered report
+    /// removes exactly one.
+    static func pendingPlaysChecks() {
+        let suite = "coretest.pendingplays.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPendingPlays.pending(defaults: defaults).isEmpty, "a fresh outbox is empty")
+        LocalPendingPlays.enqueue(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        LocalPendingPlays.enqueue(bvid: "BV11113zgENH", defaults: defaults)
+        LocalPendingPlays.enqueue(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalPendingPlays.pending(defaults: defaults) == ["BV1d6Et6WE8E", "BV11113zgENH", "BV1d6Et6WE8E"], "duplicates park as separate entries")
+        LocalPendingPlays.removeOne(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalPendingPlays.pending(defaults: defaults) == ["BV11113zgENH", "BV1d6Et6WE8E"], "one delivery removes exactly one entry")
+        LocalPendingPlays.removeOne(bvid: "BV11113zgENH", defaults: defaults)
+        LocalPendingPlays.removeOne(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalPendingPlays.pending(defaults: defaults).isEmpty, "delivering every entry empties the outbox")
+        // Removing an unknown bvid must not disturb the survivors.
+        LocalPendingPlays.enqueue(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        LocalPendingPlays.removeOne(bvid: "BV99999NOTHERE", defaults: defaults)
+        precondition(LocalPendingPlays.pending(defaults: defaults) == ["BV1d6Et6WE8E"], "an unknown bvid leaves the outbox alone")
     }
 
     /// Catalog refresh remap (PlaybackState.refreshedIndex): the playing row
