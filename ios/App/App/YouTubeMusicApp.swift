@@ -114,6 +114,7 @@ final class MusicPlayerModel {
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
         if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
         lyricScale = LocalLyricScaleStore.scale() ?? 1.0
+        playlists = LocalPlaylistStore.playlists()
         isPrecacheWifiOnly = LocalPrecacheStore.wifiOnly()
         startNetworkMonitor()
         // Session queue restore: an offline relaunch opens with the previous
@@ -558,6 +559,58 @@ final class MusicPlayerModel {
     var listenStatsTop: [(bvid: String, count: Int)] { ListenStats.topTracks(playCounts, limit: 3) }
     func listenStatsActiveDays(window: Int) -> Int {
         ListenStats.activeDays(history: LocalPlayHistory.all(), now: Date(), window: window)
+    }
+
+    /// Local playlists (YouTube Music's Save to playlist): the observed
+    /// mirror of LocalPlaylistStore, so the Save menu's ✓ marks and the
+    /// queue sheet's 歌单 section follow every mutation.
+    private(set) var playlists: [(name: String, bvids: [String])] = []
+
+    private func refreshPlaylists() {
+        playlists = LocalPlaylistStore.playlists()
+    }
+
+    func isInPlaylist(_ name: String) -> Bool {
+        playlists.first(where: { $0.name == name })?.bvids.contains(track.bvid) ?? false
+    }
+
+    /// Save-menu toggle: adds or removes the playing track from one list.
+    func togglePlaylist(_ name: String) {
+        let added = LocalPlaylistStore.toggle(bvid: track.bvid, name: name)
+        refreshPlaylists()
+        note("\(added ? "saved to" : "removed from") \(name)")
+    }
+
+    /// YTM's 新建歌单 from the save menu: creates the list and drops the
+    /// current track in — a fresh list is never left empty.
+    func createPlaylist(named name: String) {
+        LocalPlaylistStore.create(name)
+        LocalPlaylistStore.toggle(bvid: track.bvid, name: name)
+        refreshPlaylists()
+        note("playlist \(name) created")
+    }
+
+    func deletePlaylist(_ name: String) {
+        LocalPlaylistStore.delete(name)
+        refreshPlaylists()
+        note("playlist \(name) deleted")
+    }
+
+    /// The queue indices a playlist maps to, in the playlist's own order —
+    /// rows the catalog no longer carries fold out.
+    func playlistIndices(name: String) -> [Int] {
+        let wanted = playlists.first(where: { $0.name == name })?.bvids ?? []
+        return PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: wanted)
+    }
+
+    /// Starts playback at the playlist's first catalog row; the queue sheet
+    /// shows the rest through the 歌单 section.
+    func playPlaylist(_ name: String) async {
+        guard let first = playlistIndices(name: name).first else {
+            note("playlist \(name) empty in catalog")
+            return
+        }
+        await play(at: first)
     }
 
     /// Parks the current track's playhead in the resume store. Cheap enough
@@ -1717,6 +1770,9 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
+    @State private var isPlaylistPromptPresented = false
+    @State private var newPlaylistName = ""
+
     private var actionRow: some View {
         HStack(spacing: 10) {
             // Bare number: this chip shares the row with four others and
@@ -1739,7 +1795,25 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
             actionButton("bubble.left.fill", value: "4")
-            actionButton("plus", value: "Save")
+            // Save chip, YouTube Music's save-to-playlist menu: every local
+            // list toggles the playing track's membership; 新建歌单 creates
+            // a list with the track already in it.
+            Menu {
+                ForEach(player.playlists, id: \.name) { playlist in
+                    Button(player.isInPlaylist(playlist.name) ? "\(playlist.name) ✓" : playlist.name) {
+                        player.togglePlaylist(playlist.name)
+                    }
+                }
+                Button("新建歌单…") { isPlaylistPromptPresented = true }
+            } label: {
+                HStack(spacing: 6) { Image(systemName: "plus"); Text("Save") }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(PlayerStyle.surface, in: Capsule())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .accessibilityLabel("保存到歌单")
             // Share chip, YouTube Music's share menu: plain link, or one
             // stamped with ?t=<seconds> so Bilibili's web player opens the
             // recipient straight at this moment.
@@ -1762,6 +1836,16 @@ struct MusicHomeView: View {
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlayerStyle.sidePadding)
+        .alert("新建歌单", isPresented: $isPlaylistPromptPresented) {
+            TextField("歌单名称", text: $newPlaylistName)
+            Button("创建") {
+                player.createPlaylist(named: newPlaylistName.trimmingCharacters(in: .whitespaces))
+                newPlaylistName = ""
+            }
+            Button("取消", role: .cancel) { newPlaylistName = "" }
+        } message: {
+            Text("将当前曲目加入新歌单")
+        }
     }
 
     private func actionButton(_ symbol: String, value: String) -> some View {
@@ -2042,6 +2126,39 @@ struct QueueView: View {
                         Section("我喜欢的音乐") {
                             ForEach(Array(likedIndices.enumerated()), id: \.offset) { _, index in
                                 QueueRow(index: index, icon: "hand.thumbsup.fill", highlightsPlaying: false)
+                            }
+                        }
+                    }
+                    // 歌单 section (YTM's library playlists): one row per
+                    // local playlist, its catalog-mapped count as "N 首".
+                    // Tap plays the list in its own order; long-press deletes.
+                    if query.isEmpty, !player.playlists.isEmpty {
+                        Section("歌单") {
+                            ForEach(player.playlists, id: \.name) { playlist in
+                                Button {
+                                    Task { await player.playPlaylist(playlist.name) }
+                                } label: {
+                                    HStack(spacing: 14) {
+                                        Image(systemName: "music.note.list")
+                                            .font(.body)
+                                            .foregroundStyle(PlayerStyle.tint)
+                                            .frame(width: 34)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(playlist.name)
+                                                .font(.callout.weight(.semibold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                            Text("\(player.playlistIndices(name: playlist.name).count) 首")
+                                                .font(.caption)
+                                                .foregroundStyle(.white.opacity(0.65))
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                                .contextMenu {
+                                    Button("删除歌单", role: .destructive) { player.deletePlaylist(playlist.name) }
+                                }
                             }
                         }
                     }

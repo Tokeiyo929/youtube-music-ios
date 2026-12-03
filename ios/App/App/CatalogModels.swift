@@ -237,6 +237,71 @@ enum LocalLikeStore {
     }
 }
 
+/// Local playlists (YouTube Music's Save to playlist): named bvid lists in
+/// UserDefaults — the device-side stand-in for a playlists service this
+/// client doesn't have yet. Kept here so the Foundation-only core test
+/// layer can exercise the CRUD with an isolated defaults suite, exactly
+/// like LocalLikeStore.
+enum LocalPlaylistStore {
+    static let storageKey = "local_playlists"
+
+    /// Named lists, name-ascending so every menu shows the same order.
+    /// Entries written outside this type (or by an older version) must not
+    /// sink unrelated keys, so the read stays defensive like the tally.
+    static func playlists(defaults: UserDefaults = .standard) -> [(name: String, bvids: [String])] {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        var lists: [String: [String]] = [:]
+        for (name, value) in raw {
+            if let bvids = value as? [String] { lists[name] = bvids }
+        }
+        return lists.sorted { $0.key < $1.key }.map { (name: $0.key, bvids: $0.value) }
+    }
+
+    /// Creates an empty list; an existing or blank name is inert so a
+    /// double-tap on 新建 never wipes a filled list.
+    static func create(_ name: String, defaults: UserDefaults = .standard) {
+        var lists = dictionary(defaults: defaults)
+        guard !name.isEmpty, lists[name] == nil else { return }
+        lists[name] = []
+        defaults.set(lists, forKey: storageKey)
+    }
+
+    static func delete(_ name: String, defaults: UserDefaults = .standard) {
+        var lists = dictionary(defaults: defaults)
+        lists.removeValue(forKey: name)
+        defaults.set(lists, forKey: storageKey)
+    }
+
+    /// Toggles one track's membership: present entries drop out, absent
+    /// ones join. Returns whether the track ended up in the list.
+    @discardableResult
+    static func toggle(bvid: String, name: String, defaults: UserDefaults = .standard) -> Bool {
+        var lists = dictionary(defaults: defaults)
+        var bvids = lists[name] ?? []
+        if let index = bvids.firstIndex(of: bvid) {
+            bvids.remove(at: index)
+        } else {
+            bvids.append(bvid)
+        }
+        lists[name] = bvids
+        defaults.set(lists, forKey: storageKey)
+        return bvids.contains(bvid)
+    }
+
+    static func contains(bvid: String, name: String, defaults: UserDefaults = .standard) -> Bool {
+        dictionary(defaults: defaults)[name]?.contains(bvid) ?? false
+    }
+
+    private static func dictionary(defaults: UserDefaults) -> [String: [String]] {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        var lists: [String: [String]] = [:]
+        for (name, value) in raw {
+            if let bvids = value as? [String] { lists[name] = bvids }
+        }
+        return lists
+    }
+}
+
 /// Local resume positions: the seconds each track was last parked at, so
 /// reopening a long track continues where it left off (YouTube Music's
 /// resume behavior for podcasts and long videos). Stored as a bvid→seconds

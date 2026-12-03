@@ -33,6 +33,7 @@ struct CorePlaybackTests {
         bilibiliLinkChecks()
         listenStatsChecks()
         warmupTargetChecks()
+        playlistOrderChecks()
         queueStoreChecks()
         print("CORE PLAYBACK PASS")
     }
@@ -706,6 +707,21 @@ struct CorePlaybackTests {
         precondition(PlaybackState.warmupTarget(bvids: ["A"], cids: [1], playing: 0, mode: .all, cached: []) == nil, "a one-row queue wraps onto itself")
         precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 0, mode: .all, cached: ["B"]) == nil, "an already-cached row warms nothing")
         precondition(PlaybackState.warmupTarget(bvids: bvids, cids: [1, 2], playing: 0, mode: .all, cached: []) == nil, "mismatched arrays warm nothing")
+    }
+
+    /// Loading a local playlist (PlaybackState.playlistOrder): catalog
+    /// indices come back in the playlist's own order, dropped rows are the
+    /// ones the catalog no longer carries, duplicates collapse to their
+    /// first mention, and a repeated catalog bvid keeps its first slot.
+    static func playlistOrderChecks() {
+        let catalog = ["A", "B", "C", "D"]
+        precondition(PlaybackState.playlistOrder(catalogBvids: catalog, wanted: ["C", "A"]) == [2, 0], "the playlist's own order wins over catalog order")
+        precondition(PlaybackState.playlistOrder(catalogBvids: catalog, wanted: []) == [], "an empty playlist maps to nothing")
+        precondition(PlaybackState.playlistOrder(catalogBvids: catalog, wanted: ["X"]) == [], "a row the catalog dropped folds out")
+        precondition(PlaybackState.playlistOrder(catalogBvids: catalog, wanted: ["B", "X", "D"]) == [1, 3], "dropped rows fold out between kept ones")
+        precondition(PlaybackState.playlistOrder(catalogBvids: catalog, wanted: ["A", "A", "C", "A"]) == [0, 2], "duplicate mentions keep one row each")
+        precondition(PlaybackState.playlistOrder(catalogBvids: ["A", "B", "A", "C"], wanted: ["A"]) == [0], "a repeated catalog bvid keeps its first position")
+        precondition(PlaybackState.playlistOrder(catalogBvids: [], wanted: ["A"]) == [], "an empty catalog maps nothing")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

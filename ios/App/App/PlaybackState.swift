@@ -207,4 +207,20 @@ struct PlaybackState {
               !cached.contains(bvids[next]) else { return nil }
         return (bvids[next], cids[next])
     }
+
+    /// Loading a local playlist into the playable queue: catalog indices in
+    /// the playlist's own order, dropping bvids the catalog no longer
+    /// carries and duplicate mentions. A catalog bvid repeated across rows
+    /// keeps its first position. Pure so the core test layer pins the
+    /// ordering.
+    static func playlistOrder(catalogBvids: [String], wanted: [String]) -> [Int] {
+        var positions: [String: Int] = [:]
+        for (index, bvid) in catalogBvids.enumerated() where positions[bvid] == nil { positions[bvid] = index }
+        var seen = Set<String>()
+        return wanted.compactMap { bvid in
+            guard let index = positions[bvid], !seen.contains(bvid) else { return nil }
+            seen.insert(bvid)
+            return index
+        }
+    }
 }
