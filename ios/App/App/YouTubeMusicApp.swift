@@ -649,6 +649,14 @@ final class MusicPlayerModel {
         await play(at: 0)
     }
 
+    /// The playlist page's 随机播放: identical takeover with shuffle armed,
+    /// so every advance jumps inside the list. Toggling off later is the
+    /// player screen's own shuffle chip.
+    func playPlaylistShuffled(_ name: String) async {
+        if !isShuffle { toggleShuffle() }
+        await playPlaylist(name)
+    }
+
     /// Parks the current track's playhead in the resume store. Cheap enough
     /// to call on every progress tick — the store buckets writes internally.
     func saveResumePosition() {
@@ -2434,13 +2442,32 @@ private struct PlaylistDetailView: View {
         let indices = player.playlistIndices(name: name)
         List {
             Section {
-                HStack(spacing: 10) {
+                // Three pills overflow narrow phones; the row scrolls
+                // sideways instead of clipping.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
                     Button {
                         Task { await player.playPlaylist(name) }
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "play.fill")
                             Text("播放全部")
+                        }
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .frame(height: 42)
+                        .background(PlayerStyle.surface, in: Capsule())
+                    }
+                    .disabled(indices.isEmpty)
+                    // 随机播放 (YTM's playlist page second button): same
+                    // takeover with shuffle armed.
+                    Button {
+                        Task { await player.playPlaylistShuffled(name) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "shuffle")
+                            Text("随机播放")
                         }
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.white)
@@ -2469,6 +2496,7 @@ private struct PlaylistDetailView: View {
                         .background(PlayerStyle.surface, in: Capsule())
                     }
                     .disabled(indices.isEmpty || isCachingAll)
+                    }
                 }
                 ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
                     PlaylistDetailRow(index: index, playlist: name)
