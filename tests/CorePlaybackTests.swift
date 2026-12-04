@@ -1225,6 +1225,11 @@ struct CorePlaybackTests {
     static func playStateChecks() {
         precondition(PlaybackState.clockText(754.7) == "12:34")
         precondition(PlaybackState.clockText(.nan) == "0:00")
+        // YTM's clock rolls hours into h:mm:ss — run 47329537266's hit
+        // streamed 25142s and rendered as 419:02.
+        precondition(PlaybackState.clockText(25142) == "6:59:02")
+        precondition(PlaybackState.clockText(3599.9) == "59:59")
+        precondition(PlaybackState.clockText(3600) == "1:00:00")
         var state = PlaybackState(duration: 181, lyricTimes: [0, 8, 16])
         state.play()
         state.seek(progress: 8.5 / 181)

@@ -71,6 +71,11 @@ struct PlaybackState {
 
     static func clockText(_ time: Double) -> String {
         let seconds = max(Int(exactly: time.rounded(.towardZero)) ?? 0, 0)
+        // YTM's clock: durations past an hour roll into h:mm:ss (6:59:02),
+        // not total minutes (419:02).
+        if seconds >= 3600 {
+            return "\(seconds / 3600):" + String(format: "%02d:%02d", (seconds % 3600) / 60, seconds % 60)
+        }
         return "\(seconds / 60):" + String(format: "%02d", seconds % 60)
     }
 
