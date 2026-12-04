@@ -176,20 +176,28 @@ enum BiliSearch {
 
     static func decode(_ data: Data) -> [BiliSearchItem]? {
         struct Payload: Decodable {
-            struct Item: Decodable {
-                let bvid: String?
-                let title: String?
-                let author: String?
-                let duration: String?
-                let pic: String?
-                let play: Int?
-                let isPay: Int?
+            struct PayloadData: Decodable {
+                struct Item: Decodable {
+                    let bvid: String?
+                    let title: String?
+                    let author: String?
+                    let duration: String?
+                    let pic: String?
+                    let play: Int?
+                    let isPay: Int?
+                    // is_pay 在 JSON 里是 snake_case，合成键名对不上。
+                    enum CodingKeys: String, CodingKey {
+                        case bvid, title, author, duration, pic, play
+                        case isPay = "is_pay"
+                    }
+                }
+                let result: [Item]?
             }
-            let result: [Item]?
+            let data: PayloadData
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
         // is_pay=1 是大会员/付费视频，直接 resolve 会 403，解析期滤掉。
-        return payload.result?.compactMap { item in
+        return payload.data.result?.compactMap { item in
             guard let bvid = item.bvid, !bvid.isEmpty, item.isPay != 1,
                   let seconds = item.duration.flatMap(durationSeconds) else { return nil }
             return BiliSearchItem(
