@@ -8,8 +8,6 @@ struct DemoTrack {
     let artist: String
     let album: String
     let artworkURL: URL
-    let audioURL: URL
-    let videoURL: URL
     let lyrics: [LyricLine]
     let bilibiliURL: URL
     let bvid: String
@@ -23,25 +21,11 @@ struct DemoTrack {
     /// empty when unclassified, which renders no badge.
     let version: String
 
-    /// Queue search (mirrors YouTube Music's magnifier in the Up Next
-    /// sheet): an empty or whitespace query matches every track, otherwise
-    /// the query must appear in the title or the artist, case- and
-    /// diacritic-insensitively. Kept here so the core test layer can pin
-    /// the matching rules.
-    func matches(_ query: String) -> Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
-        return title.localizedCaseInsensitiveContains(trimmed)
-            || artist.localizedCaseInsensitiveContains(trimmed)
-    }
-
     static let bilibiliSample = DemoTrack(
         title: "金玉良缘 DJ 降调版",
         artist: "守家老锤石",
         album: "国风大慢摇",
         artworkURL: URL(string: "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80")!,
-        audioURL: URL(string: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")!,
-        videoURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
         lyrics: [
             LyricLine(time: "0:00", text: "就算是天定的良缘"),
             LyricLine(time: "0:08", text: "也会有辛苦"),
@@ -58,22 +42,27 @@ struct DemoTrack {
         playCount: 0,
         version: "remix"
     )
+
+    static func preservingCurrent(_ current: DemoTrack, at position: Int, in tracks: [DemoTrack]) -> (tracks: [DemoTrack], index: Int) {
+        if let index = tracks.firstIndex(where: { $0.bvid == current.bvid }) { return (tracks, index) }
+        var updated = tracks
+        let index = min(max(position, 0), updated.count)
+        updated.insert(current, at: index)
+        return (updated, index)
+    }
 }
 
-/// Codable for queue persistence: every stored field round-trips, so a
-/// restored queue carries the full row (cover, cid, duration, tally) — the
-/// playback entry URLs refresh through the playurl resolver anyway.
+/// Old queue snapshots can still carry the prototype's media URLs. Codable
+/// ignores those keys because streams now resolve from bvid and cid.
 extension DemoTrack: Codable {
-    private enum Keys: String, CodingKey { case title, artist, album, artworkURL, audioURL, videoURL, lyrics, bilibiliURL, bvid, cid, duration, playCount, version }
+    private enum CodingKeys: String, CodingKey { case title, artist, album, artworkURL, lyrics, bilibiliURL, bvid, cid, duration, playCount, version }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: Keys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
         title = try c.decode(String.self, forKey: .title)
         artist = try c.decode(String.self, forKey: .artist)
         album = try c.decode(String.self, forKey: .album)
         artworkURL = try c.decode(URL.self, forKey: .artworkURL)
-        audioURL = try c.decode(URL.self, forKey: .audioURL)
-        videoURL = try c.decode(URL.self, forKey: .videoURL)
         lyrics = try c.decode([LyricLine].self, forKey: .lyrics)
         bilibiliURL = try c.decode(URL.self, forKey: .bilibiliURL)
         bvid = try c.decode(String.self, forKey: .bvid)
@@ -86,28 +75,12 @@ extension DemoTrack: Codable {
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
     }
 
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: Keys.self)
-        try c.encode(title, forKey: .title)
-        try c.encode(artist, forKey: .artist)
-        try c.encode(album, forKey: .album)
-        try c.encode(artworkURL, forKey: .artworkURL)
-        try c.encode(audioURL, forKey: .audioURL)
-        try c.encode(videoURL, forKey: .videoURL)
-        try c.encode(lyrics, forKey: .lyrics)
-        try c.encode(bilibiliURL, forKey: .bilibiliURL)
-        try c.encode(bvid, forKey: .bvid)
-        try c.encode(cid, forKey: .cid)
-        try c.encode(duration, forKey: .duration)
-        try c.encode(playCount, forKey: .playCount)
-        try c.encode(version, forKey: .version)
-    }
 }
 
 struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
 struct RemoteTrack: Decodable {
-    private enum Keys: String, CodingKey { case title, artist, album, bilibili_url, bvid, cover_url, audio_url, video_url, lyrics_url, subtitle_url, lyrics_text, duration_seconds, cid, play_count, version }
-    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let audio_url: String; let video_url: String; let lyrics_url: String; let subtitle_url: String; let lyrics_text: String; let duration_seconds: Int?; let cid: UInt64?; let play_count: Int; let version: String
+    private enum Keys: String, CodingKey { case title, artist, album, bilibili_url, bvid, cover_url, lyrics_text, duration_seconds, cid, play_count, version }
+    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let lyrics_text: String; let duration_seconds: Int?; let cid: UInt64?; let play_count: Int; let version: String
 
     /// The worker serializes Postgres int8 columns (id, cid, …) as JSON
     /// strings — strict decoding of `cid: UInt64` failed the whole payload
@@ -122,10 +95,6 @@ struct RemoteTrack: Decodable {
         bilibili_url = try c.decodeIfPresent(String.self, forKey: .bilibili_url) ?? ""
         bvid = try c.decodeIfPresent(String.self, forKey: .bvid) ?? ""
         cover_url = try c.decodeIfPresent(String.self, forKey: .cover_url) ?? ""
-        audio_url = try c.decodeIfPresent(String.self, forKey: .audio_url) ?? ""
-        video_url = try c.decodeIfPresent(String.self, forKey: .video_url) ?? ""
-        lyrics_url = try c.decodeIfPresent(String.self, forKey: .lyrics_url) ?? ""
-        subtitle_url = try c.decodeIfPresent(String.self, forKey: .subtitle_url) ?? ""
         lyrics_text = try c.decodeIfPresent(String.self, forKey: .lyrics_text) ?? ""
         cid = Self.number(c, .cid)
         duration_seconds = Self.number(c, .duration_seconds)
@@ -151,7 +120,22 @@ struct RemoteTrack: Decodable {
             .split(separator: "\n")
             .flatMap { LyricLine.parse($0) }
             .sorted { $0.seconds < $1.seconds }
-        return DemoTrack(title: title.isEmpty ? base.title : title, artist: artist.isEmpty ? base.artist : artist, album: album.isEmpty ? base.album : album, artworkURL: URL(string: cover_url) ?? base.artworkURL, audioURL: URL(string: audio_url) ?? base.audioURL, videoURL: URL(string: video_url) ?? base.videoURL, lyrics: lines, bilibiliURL: URL(string: bilibili_url) ?? base.bilibiliURL, bvid: bvid, cid: cid ?? base.cid, duration: Double(duration_seconds ?? Int(base.duration)), playCount: play_count, version: version)
+        let cover = URL(string: cover_url).flatMap { $0.host == nil ? nil : $0 }
+        let link = URL(string: bilibili_url).flatMap { $0.host == nil ? nil : $0 }
+        let videoPage = URL(string: "https://www.bilibili.com/video/\(bvid)") ?? base.bilibiliURL
+        return DemoTrack(
+            title: title.isEmpty ? base.title : title,
+            artist: artist.isEmpty ? base.artist : artist,
+            album: album.isEmpty ? base.album : album,
+            artworkURL: cover ?? base.artworkURL,
+            lyrics: lines,
+            bilibiliURL: link ?? videoPage,
+            bvid: bvid,
+            cid: cid ?? (bvid == base.bvid ? base.cid : 0),
+            duration: Double(duration_seconds ?? Int(base.duration)),
+            playCount: play_count,
+            version: version
+        )
     }
 }
 
@@ -367,14 +351,16 @@ enum LocalPlaylistStore {
         return added
     }
 
-    /// Drag-to-reorder (YTM's playlist page edit mode): replays the move
-    /// over the stored bvid order through PlaybackState.moved, the same
-    /// permutation the queue's reorder uses. Unknown or empty lists are
-    /// inert.
-    static func reorder(name: String, from source: IndexSet, to destination: Int, defaults: UserDefaults = .standard) {
+    /// Move the visible songs among their original slots in the saved list.
+    static func reorder(name: String, visibleBvids: Set<String>, from source: IndexSet, to destination: Int, defaults: UserDefaults = .standard) {
         var lists = dictionary(defaults: defaults)
-        guard let bvids = lists[name], !bvids.isEmpty else { return }
-        lists[name] = PlaybackState.moved(bvids, from: source, to: destination)
+        guard var bvids = lists[name] else { return }
+        let slots = bvids.indices.filter { visibleBvids.contains(bvids[$0]) }
+        let visible = slots.map { bvids[$0] }
+        let moved = PlaybackState.moved(visible, from: source, to: destination)
+        guard moved != visible else { return }
+        for (slot, bvid) in zip(slots, moved) { bvids[slot] = bvid }
+        lists[name] = bvids
         defaults.set(lists, forKey: storageKey)
     }
 
@@ -411,8 +397,10 @@ enum LocalResumePosition {
     /// skipping unchanged buckets keeps UserDefaults writes rare.
     static func saveBucketed(bvid: String, seconds: Double, defaults: UserDefaults = .standard) {
         let bucket = (seconds / 10).rounded(.down) * 10
-        guard position(for: bvid, defaults: defaults) != bucket else { return }
-        save(bvid: bvid, seconds: bucket, defaults: defaults)
+        var tally = all(defaults: defaults)
+        guard tally[bvid] != bucket else { return }
+        tally[bvid] = bucket
+        defaults.set(tally, forKey: storageKey)
     }
 
     static func save(bvid: String, seconds: Double, defaults: UserDefaults = .standard) {

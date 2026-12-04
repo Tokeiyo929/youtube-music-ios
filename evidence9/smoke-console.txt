@@ -1,0 +1,23 @@
+HARNESS home task: player=ObjectIdentifier(0x0000000100b06240)
+HARNESS presentLyrics fired
+HARNESS model entry: player=ObjectIdentifier(0x0000000100b06240)
+HARNESS lyrics sheet content built
+HARNESS onChange lyrics: true
+HARNESS lyrics onAppear
+HARNESS window key=true hidden=false frame=(0.0, 0.0, 402.0, 874.0) presented=PresentationHostingController<AnyView>
+HARNESS flag check: up=true obj=ObjectIdentifier(0x0000000100b06240)
+HARNESS probe[03-capture] key=true hidden=false presented=PresentationHostingController<AnyView>
+HARNESS scrollHistory fired
+HARNESS openQueue fired
+HARNESS onChange lyrics: false
+HARNESS list bottom-nudge pass 0: contentH=983 y=109
+HARNESS list bottom-nudge pass 1: contentH=3999 y=3378
+HARNESS queue flag check: up=true obj=ObjectIdentifier(0x0000000100b06240)
+HARNESS list bottom-nudge pass 2: contentH=4359 y=3739
+HARNESS list bottom-nudge pass 3: contentH=4532 y=3911
+HARNESS list bottom-nudge pass 4: contentH=4584 y=3964
+HARNESS list bottom-nudge converged contentH=4584 after 5 passes
+HARNESS probe[04-capture] key=true hidden=false presented=PresentationHostingController<AnyView>
+HARNESS presentFullscreen fired
+HARNESS probe[05-capture] key=true hidden=false presented=PresentationHostingController<AnyView>
+com.example.youtubeMusic: 6105

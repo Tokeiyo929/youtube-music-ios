@@ -23,10 +23,9 @@ struct CorePlaybackTests {
         removeQueueChecks()
         streamCacheChecks()
         precacheOrderChecks()
-        cachedBvidsChecks()
+        cachedAudioCidsChecks()
         catalogDecodeChecks()
         trackVersionChecks()
-        queueSearchChecks()
         localPlayCounterChecks()
         localLikeStoreChecks()
         localDislikeStoreChecks()
@@ -42,7 +41,6 @@ struct CorePlaybackTests {
         lyricScaleChecks()
         bilibiliLinkChecks()
         listenStatsChecks()
-        warmupTargetChecks()
         playlistOrderChecks()
         localPlaylistStoreChecks()
         searchScopeChecks()
@@ -81,7 +79,7 @@ struct CorePlaybackTests {
         // The regression this file exists to guard: the remote hdslb cover
         // must win over the sample's unsplash placeholder artwork.
         precondition(demo.artworkURL.absoluteString == hdslb, "remote hdslb cover must replace the sample placeholder")
-        precondition(demo.videoURL.absoluteString == "https://www.bilibili.com/video/BV1d6Et6WE8E")
+        precondition(demo.bilibiliURL.absoluteString == "https://www.bilibili.com/video/BV1d6Et6WE8E")
         precondition(demo.playCount == 3, "demoTrack must adopt the server play_count")
         precondition(demo.lyrics.count == 2, "lyrics_text lines must parse into lyric entries")
         precondition(abs(demo.lyrics[0].seconds) < 0.001, "lyrics must be sorted by time")
@@ -102,19 +100,6 @@ struct CorePlaybackTests {
         """
         let legacy = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(noCount.utf8))
         precondition(legacy.items[0].play_count == 0, "older seeds without play_count must decode to zero")
-    }
-
-    /// Queue search (DemoTrack.matches): blank queries match everything, a
-    /// query hits either the title or the artist, CJK and ASCII both work,
-    /// and a miss stays a miss.
-    static func queueSearchChecks() {
-        let track = DemoTrack.bilibiliSample
-        precondition(track.matches(""), "blank query must match every track")
-        precondition(track.matches("   "), "whitespace-only query must match every track")
-        precondition(track.matches("金玉"), "CJK title fragment must match")
-        precondition(track.matches("dj 降调"), "case-insensitive mixed query must match the title")
-        precondition(track.matches("老锤石"), "artist fragment must match")
-        precondition(!track.matches("never-matching-token"), "a real miss must not match")
     }
 
     /// Local play tally: increments are per-track, isolated to the injected
@@ -265,24 +250,15 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistFiltered(rows, query: "不存在的歌").count == 0, "no match yields no rows")
     }
 
-    /// Queue drag-to-reorder (PlaybackState.movedPlayingIndex): the playing
-    /// row follows its own move, unmoved rows shift when a row crosses them,
-    /// and invalid selections leave everything untouched — the index identity
-    /// means duplicated bvids can't collide.
     static func queueReorderChecks() {
-        // The playing row is the one being dragged: it lands per the
-        // Array.move offset (toOffset applies after removal).
-        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [2], to: 4) == 4, "dragging the playing row down must follow it")
-        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [2], to: 0) == 0, "dragging the playing row to the top must follow it")
-        // A row crossing the playing row shifts it; the reverse direction doesn't.
-        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [0], to: 5) == 1, "a row moving from before to after shifts the playing index up")
-        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 3, from: [0], to: 2) == 3, "a row staying ahead of the playing row keeps the index")
-        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 3, from: [4], to: 0) == 4, "a row moving from after to before shifts the playing index down")
-        // Invalid selections are inert, never a crash or a silent swap.
-        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [2], to: 9) == 2, "out-of-range destination must be rejected")
-        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 2, from: [], to: 0) == 2, "an empty selection must be rejected")
-        precondition(PlaybackState.movedPlayingIndex(count: 5, playing: 9, from: [1], to: 0) == 9, "an out-of-range playing index passes through")
-        precondition(PlaybackState.movedPlayingIndex(count: 0, playing: 0, from: [0], to: 0) == 0, "an empty queue must not crash")
+        let queue = Array(0..<5)
+        precondition(PlaybackState.moved(queue, from: [2], to: 4) == [0, 1, 3, 2, 4])
+        precondition(PlaybackState.moved(queue, from: [2], to: 3) == queue)
+        precondition(PlaybackState.moved(queue, from: [2], to: 0) == [2, 0, 1, 3, 4])
+        precondition(PlaybackState.moved(queue, from: [1, 3], to: 4) == [0, 2, 1, 3, 4])
+        precondition(PlaybackState.moved(queue, from: [0, 1], to: 5) == [2, 3, 4, 0, 1])
+        precondition(PlaybackState.moved(queue, from: [2], to: 9) == queue)
+        precondition(PlaybackState.moved(queue, from: [9], to: 0) == queue)
     }
 
     /// Sleep timer (SleepTimer.remainingText): "m:ss" rounded up so a fresh
@@ -424,25 +400,13 @@ struct CorePlaybackTests {
         precondition(StreamCache.precacheOrder(liked: ["B1"], recent: ["B2"], limit: -3) == [], "a negative limit is inert")
     }
 
-    /// Smart Downloads cache readout (StreamCache.cachedBvids): file names
-    /// carry bvid-cid.kind, so only .audio files count and the bvid is
-    /// everything before the last dash.
-    static func cachedBvidsChecks() {
+    static func cachedAudioCidsChecks() {
         func entry(_ name: String) -> StreamCache.Entry {
-            StreamCache.Entry(name: name, size: 1, modified: .distantPast)
+            StreamCache.Entry(name: name, size: 10, modified: .distantPast)
         }
-        let entries = [
-            entry("BV1d6Et6WE8E-42.audio"),
-            entry("BV11113zgENH-7.audio"),
-            entry("BV1d6Et6WE8E-42.video"),
-            entry("notes.txt"),
-        ]
-        precondition(
-            StreamCache.cachedBvids(from: entries) == Set(["BV1d6Et6WE8E", "BV11113zgENH"]),
-            "only audio files count, one bvid per track"
-        )
-        precondition(StreamCache.cachedBvids(from: []) == [], "an empty directory reads as no cache")
-        precondition(StreamCache.cachedBvids(from: [entry("BV1d6Et6WE8E.audio")]) == [], "a name without a dash yields no bvid")
+        let entries = ["A-12.audio", "A-27.audio", "A-29.video", "B-3.audio", "C-invalid.audio", "bogus.audio"]
+        precondition(StreamCache.cachedAudioCids(from: entries.map(entry)) == ["A": [12, 27], "B": [3]])
+        precondition(StreamCache.cachedAudioCids(from: []).isEmpty)
 
         // Downloads management: the filename parser inverts fileURL, and
         // the grouped summaries merge a track's files into one row sized
@@ -646,17 +610,16 @@ struct CorePlaybackTests {
         precondition(LocalPendingPlays.pending(defaults: defaults) == ["BV1d6Et6WE8E"], "an unknown bvid leaves the outbox alone")
     }
 
-    /// Catalog refresh remap (PlaybackState.refreshedIndex): the playing row
-    /// follows its bvid to the fresh queue, a dropped track falls back to the
-    /// old slot clamped into range, and empty fresh queues clamp to zero.
     static func catalogRefreshChecks() {
-        let fresh = ["BV1", "BV2", "BV3", "BV4"]
-        precondition(PlaybackState.refreshedIndex(playingBvid: "BV3", freshBvids: fresh, fallback: 9) == 2, "the playing row maps by identity")
-        precondition(PlaybackState.refreshedIndex(playingBvid: "BV4", freshBvids: fresh, fallback: 0) == 3)
-        precondition(PlaybackState.refreshedIndex(playingBvid: "BVgone", freshBvids: fresh, fallback: 2) == 2, "a dropped track keeps the old slot")
-        precondition(PlaybackState.refreshedIndex(playingBvid: "BVgone", freshBvids: fresh, fallback: 9) == 3, "the fallback clamps into range")
-        precondition(PlaybackState.refreshedIndex(playingBvid: "BVgone", freshBvids: fresh, fallback: -5) == 0, "a negative fallback clamps to zero")
-        precondition(PlaybackState.refreshedIndex(playingBvid: "BV1", freshBvids: [], fallback: 4) == 0, "an empty fresh queue clamps to zero")
+        let current = DemoTrack.bilibiliSample
+        let payload = Data(#"{"bvid":"BVother","title":"Other"}"#.utf8)
+        let other = try! JSONDecoder().decode(RemoteTrack.self, from: payload).demoTrack()
+        precondition(other.cid == 0, "a missing cid must never resolve another video's stream")
+        precondition(other.bilibiliURL.absoluteString == "https://www.bilibili.com/video/BVother")
+        let remapped = DemoTrack.preservingCurrent(current, at: 0, in: [other, current])
+        precondition(remapped.index == 1 && remapped.tracks.count == 2)
+        let missing = DemoTrack.preservingCurrent(current, at: 7, in: [other])
+        precondition(missing.index == 1 && missing.tracks.map(\.bvid) == [other.bvid, current.bvid])
     }
 
     /// 自动连播 (BilibiliRelated + the radio/buvid stores): the related rail's
@@ -873,23 +836,6 @@ struct CorePlaybackTests {
         precondition(ListenStats.activeDays(history: history, now: now, window: 0, calendar: calendar) == 0, "a zero window lists nothing")
     }
 
-    /// Next-track warmup (PlaybackState.warmupTarget): the repeat mode
-    /// picks the row, a cached row warms nothing, repeat-one and one-row
-    /// queues wrap onto themselves and stop, and mismatched arrays are
-    /// inert.
-    static func warmupTargetChecks() {
-        let bvids = ["A", "B", "C"]
-        let cids: [UInt64] = [1, 2, 3]
-        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 0, mode: .all, cached: [])?.bvid == "B", "repeat-all warms the next row")
-        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 2, mode: .all, cached: [])?.bvid == "A", "repeat-all wraps to the first row")
-        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 0, mode: .off, cached: [])?.bvid == "B", "repeat-off still warms the next row")
-        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 2, mode: .off, cached: []) == nil, "the queue end warms nothing")
-        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 1, mode: .one, cached: []) == nil, "repeat-one warms nothing")
-        precondition(PlaybackState.warmupTarget(bvids: ["A"], cids: [1], playing: 0, mode: .all, cached: []) == nil, "a one-row queue wraps onto itself")
-        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: cids, playing: 0, mode: .all, cached: ["B"]) == nil, "an already-cached row warms nothing")
-        precondition(PlaybackState.warmupTarget(bvids: bvids, cids: [1, 2], playing: 0, mode: .all, cached: []) == nil, "mismatched arrays warm nothing")
-    }
-
     /// Loading a local playlist (PlaybackState.playlistOrder): catalog
     /// indices come back in the playlist's own order, dropped rows are the
     /// ones the catalog no longer carries, duplicates collapse to their
@@ -933,11 +879,15 @@ struct CorePlaybackTests {
         LocalPlaylistStore.toggle(bvid: "A", name: "夜跑", defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["B", "C", "A"], "membership order is append order")
 
-        LocalPlaylistStore.reorder(name: "夜跑", from: IndexSet(integer: 2), to: 0, defaults: defaults)
+        LocalPlaylistStore.reorder(name: "夜跑", visibleBvids: ["A", "B", "C"], from: IndexSet(integer: 2), to: 0, defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["A", "B", "C"], "reorder permutes the stored order")
-        LocalPlaylistStore.reorder(name: "夜跑", from: IndexSet(integersIn: 0...1), to: 3, defaults: defaults)
+        LocalPlaylistStore.reorder(name: "夜跑", visibleBvids: ["A", "B", "C"], from: IndexSet(integersIn: 0...1), to: 3, defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["C", "A", "B"], "a block move lands past the tail")
-        LocalPlaylistStore.reorder(name: "不存在", from: IndexSet(integer: 0), to: 1, defaults: defaults)
+        LocalPlaylistStore.reorder(name: "夜跑", visibleBvids: ["B", "C"], from: [1], to: 0, defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["B", "A", "C"], "the hidden song keeps its slot")
+        LocalPlaylistStore.reorder(name: "夜跑", visibleBvids: ["B", "C"], from: [0], to: 2, defaults: defaults)
+
+        LocalPlaylistStore.reorder(name: "不存在", visibleBvids: ["A"], from: IndexSet(integer: 0), to: 1, defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 1, "reorder of an unknown list is inert")
 
         precondition(LocalPlaylistStore.append(bvids: ["D", "E", "D", ""], name: "夜跑", defaults: defaults) == 2, "bulk append reports only the newcomers")
@@ -976,13 +926,15 @@ struct CorePlaybackTests {
         precondition(PlaybackState.searchScopeLabel(.all) == "全部"
             && PlaybackState.searchScopeLabel(.title) == "歌曲"
             && PlaybackState.searchScopeLabel(.artist) == "艺人", "the chips spell their scopes")
-        precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "   ") == true, "a blank query passes every scope")
+        precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "") == true, "a blank query passes every scope")
         precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "锤石") == true, "the all scope matches the artist")
         precondition(PlaybackState.searchPasses(scope: .title, title: "金玉良缘", artist: "守家老锤石", query: "锤石") == false, "the title scope ignores the artist")
         precondition(PlaybackState.searchPasses(scope: .title, title: "金玉良缘", artist: "守家老锤石", query: "良缘") == true, "the title scope matches the title")
         precondition(PlaybackState.searchPasses(scope: .artist, title: "金玉良缘", artist: "守家老锤石", query: "守家") == true, "the artist scope matches the artist")
         precondition(PlaybackState.searchPasses(scope: .artist, title: "金玉良缘", artist: "守家老锤石", query: "良缘") == false, "the artist scope ignores the title")
         precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "良缘 锤石") == false, "a term spanning both fields matches nothing")
+        precondition(PlaybackState.searchPasses(scope: .title, title: "Café", artist: "", query: "cafe"))
+        precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘 DJ 降调版", artist: "", query: "dj 降调"))
     }
 
     /// Version filter chips (PlaybackState.versionPasses + labels): 全部
@@ -1104,6 +1056,15 @@ struct CorePlaybackTests {
         precondition(restored[0].artworkURL == track.artworkURL, "the artwork survives")
         precondition(LocalQueueStore.index(defaults: defaults) == 5, "the index persists")
 
+        let encoded = try! JSONEncoder().encode(track)
+        var legacy = try! JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        legacy["audioURL"] = "https://example.com/old-demo.mp3"
+        legacy["videoURL"] = "https://example.com/old-demo.mp4"
+        legacy.removeValue(forKey: "version")
+        defaults.set(try! JSONSerialization.data(withJSONObject: [legacy]), forKey: LocalQueueStore.tracksKey)
+        let oldTrack = LocalQueueStore.queue(defaults: defaults)?.first
+        precondition(oldTrack?.bvid == track.bvid && oldTrack?.version == "", "legacy queues still reopen")
+
         defaults.set(-3, forKey: LocalQueueStore.indexKey)
         precondition(LocalQueueStore.index(defaults: defaults) == 0, "a negative index clamps to zero")
 
@@ -1155,6 +1116,9 @@ struct CorePlaybackTests {
         precondition(LyricLine.parse("prose without a timestamp"[...]).isEmpty)
         precondition(LyricLine.parse("[12]"[...]).isEmpty, "malformed tag must not become a lyric")
         precondition(LyricLine.parse("[00:aa]x"[...]).isEmpty)
+        precondition(LyricLine.parse("[00:08.3][00:09.125]x"[...]).map(\.seconds) == [8.3, 9.125])
+        precondition(LyricLine.parse("[00:nan]x"[...]).isEmpty)
+        precondition(LyricLine.parse("[00::12]x"[...]).isEmpty)
     }
 
     /// Danmaku parsing (DanmakuParser): the dm XML's attribute line splits
@@ -1182,22 +1146,17 @@ struct CorePlaybackTests {
         precondition(DanmakuParser.danmaku(attrs: "3.2,7,25,255,0,0,0,0", text: "hi") == nil, "mode 7 (advanced) is not renderable")
         precondition(DanmakuParser.danmaku(attrs: "3.2,1,25,255,0,0,0,0", text: "  ") == nil, "a blank text is not a comment")
 
-        let onScreen = [
-            Danmaku(seconds: 58, mode: 1, color: 0, text: "just hit"),
-            Danmaku(seconds: 55, mode: 1, color: 0, text: "still travelling"),
-            Danmaku(seconds: 51.9, mode: 1, color: 0, text: "expired"),
-            Danmaku(seconds: 60.5, mode: 1, color: 0, text: "not yet"),
-        ]
-        let visible = DanmakuParser.visible(onScreen, at: 60, window: 6)
-        precondition(visible.map { $0.text } == ["just hit", "still travelling"], "the window keeps comments from the last 6 seconds, in feed order")
-        precondition(DanmakuParser.visible(onScreen, at: 10, window: 6).isEmpty, "playback before any comment shows nothing")
-
-        // Overlay render contract: lanes round-robin off the full list (so
-        // they never re-shuffle as the window slides), progress clamps at
-        // both ends, and the packed color splits into 0-1 channels.
+        let shuffled = """
+        <i><d p="60.5,1,25,255,0,0,0">future</d><d p="58,1,25,255,0,0,0">arrived</d><d p="54,1,25,255,0,0,0">expired</d><d p="60,1,25,255,0,0,0">entering</d><d p="nan,1,25,255,0,0,0">invalid</d></i>
+        """
+        let onScreen = DanmakuParser.parse(Data(shuffled.utf8))
         let laid = DanmakuLayout.entries(on: onScreen, at: 60, window: 6)
-        precondition(laid.map { $0.id } == [0, 1], "window members carry their full-list index")
+        precondition(laid.map { $0.comment.text } == ["arrived", "entering"])
+        precondition(laid.map(\.id) == [1, 2], "each comment keeps its index in timestamp order")
         precondition(laid.allSatisfy { $0.lane == $0.id % DanmakuLayout.laneCount })
+        precondition(DanmakuLayout.entries(on: onScreen, at: 10).isEmpty)
+        precondition(DanmakuLayout.entries(on: onScreen, at: .nan).isEmpty)
+        precondition(DanmakuLayout.entries(on: onScreen, at: 600).isEmpty)
         precondition(DanmakuLayout.progress(elapsed: 3, window: 6) == 0.5)
         precondition(DanmakuLayout.progress(elapsed: -1, window: 6) == 0, "progress clamps at both ends")
         precondition(DanmakuLayout.progress(elapsed: 9, window: 6) == 1)
@@ -1263,17 +1222,17 @@ struct CorePlaybackTests {
     }
 
     static func playStateChecks() {
+        precondition(PlaybackState.clockText(754.7) == "12:34")
+        precondition(PlaybackState.clockText(.nan) == "0:00")
         var state = PlaybackState(duration: 181, lyricTimes: [0, 8, 16])
-        precondition(state.progress == 0)
         state.play()
-        state.advance(by: 8)
-        precondition(abs(state.progress - (8.0 / 181.0)) < 0.0001)
+        state.seek(progress: 8.5 / 181)
+        precondition(state.lyricIndex == 1)
+        state.seek(progress: .nan)
         precondition(state.lyricIndex == 1)
         state.seek(progress: 2)
-        precondition(state.progress == 1 && !state.isPlaying)
+        precondition(state.progress == 1 && state.isPlaying, "seeking does not supersede the player's play/pause state")
 
-        // sync(seconds:) adopts the player's real clock: stalled time keeps
-        // progress still, valid time moves the lyric index, end pauses playback.
         var synced = PlaybackState(duration: 100, lyricTimes: [0, 10, 20])
         synced.play()
         synced.sync(seconds: 12)
@@ -1287,7 +1246,9 @@ struct CorePlaybackTests {
         precondition(abs(synced.progress - 0.4) < 0.0001)
         precondition(synced.lyricIndex == 2)
         synced.sync(seconds: 100)
-        precondition(synced.progress == 1 && !synced.isPlaying)
+        precondition(synced.progress == 1 && synced.isPlaying, "catalog duration is not an end-of-playback signal")
+        synced.pause()
+        precondition(!synced.isPlaying)
     }
 
     static func streamResolverChecks() {

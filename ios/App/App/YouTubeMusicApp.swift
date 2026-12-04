@@ -18,6 +18,7 @@ struct YouTubeMusicApp: App {
                 .environment(player)
                 .preferredColorScheme(.dark)
                 .task { await player.loadCatalog() }
+                .task(id: player.track.cid) { await player.loadDanmakuIfNeeded() }
                 // The append actions' one shared confirmation (YTM's
                 // add-to-queue snackbar): the root owns the single
                 // presentation site so every page's append lands here.
@@ -57,11 +58,8 @@ final class MusicPlayerModel {
     /// itself so no page owns a dismissal timer.
     var appendToast: String?
 
-    /// The active track's danmaku archive (bilibili's scrolling comments):
-    /// fetched once per cid in adoptTrack and rendered by the fullscreen
-    /// overlay. Empty while loading, offline, or genuinely comment-less.
+    /// The fullscreen overlay's comments for the current video.
     var danmaku: [Danmaku] = []
-    private var loadedDanmakuCid: UInt64?
 
     /// Shows the confirmation and retires it two seconds later. The
     /// identity check keeps a slow clear from eating a newer toast.
@@ -71,9 +69,6 @@ final class MusicPlayerModel {
         if appendToast == text { appendToast = nil }
     }
 
-    /// The playback speed (YTM's 播放倍速 menu): one rate for both players.
-    /// AVPlayer resets its rate to 1.0 whenever an item replaces or
-    /// playback starts, so every such path calls applyPlaybackSpeed.
     var playbackSpeed: Double = 1.0
 
     /// The 倍速 menu's pick: stores the rate and reasserts it on whatever
@@ -83,17 +78,11 @@ final class MusicPlayerModel {
     func setPlaybackSpeed(_ speed: Double) {
         playbackSpeed = speed
         LocalPlaybackModeStore.save(speed: speed)
-        applyPlaybackSpeed()
+        if isPlaying, activePlayer.currentItem != nil { activePlayer.rate = Float(speed) }
+        updateNowPlaying()
         note("speed \(PlaybackState.playbackSpeedLabel(speed))")
     }
 
-    /// Restates the chosen rate on both players while sound is running.
-    private func applyPlaybackSpeed() {
-        guard playbackState.isPlaying else { return }
-        let rate = Float(playbackSpeed)
-        audioPlayer.rate = rate
-        videoPlayer.rate = rate
-    }
     /// Downloads management (YouTube Music's downloads page): one sheet
     /// listing every cached track with per-row removal.
     var isCacheManagerPresented = false
@@ -121,7 +110,7 @@ final class MusicPlayerModel {
             videoPlayer.volume = volume
         }
     }
-    private(set) var queue: [DemoTrack] = [] {
+    private(set) var queue: [DemoTrack] = [.bilibiliSample] {
         didSet {
             // The Up Next queue persists on every mutation, so an offline
             // relaunch reopens the last session's queue. The catalog refresh
@@ -138,6 +127,7 @@ final class MusicPlayerModel {
     /// server-side play_count so a fresh device still shows history.
     private(set) var playCounts: [String: Int] = [:]
     var duration: Double { playbackState.duration }
+    var elapsedSeconds: Double { progress * duration }
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
     /// Newest-first diagnostics lines shown on the player screen; keeps a
@@ -145,20 +135,23 @@ final class MusicPlayerModel {
     var diagnostics = "boot"
     private let catalog = MusicCatalog()
     private var watchers: Set<AnyCancellable> = []
-    /// Untried CDN candidates per player label (primary first); a failed item
-    /// consumes one, mirroring how mature clients treat Bilibili's edges as
-    /// interchangeable.
+    private var itemWatchers: [String: Set<AnyCancellable>] = [:]
     private var backups: [String: [URL]] = [:]
+    private var trackSelection = UUID()
+    private var streamRequest: UUID?
+    private let didRestoreQueue: Bool
 
     init() {
-        audioPlayer = AVPlayer(url: DemoTrack.bilibiliSample.audioURL)
-        videoPlayer = AVPlayer(url: DemoTrack.bilibiliSample.videoURL)
+        let restored = LocalQueueStore.queue()
+        didRestoreQueue = restored?.isEmpty == false
+        audioPlayer = AVPlayer()
+        videoPlayer = AVPlayer()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         installLockScreenControls()
         observeAudioSessionInterruptions()
         playCounts = LocalPlayCounter.counts()
-        localPlayCounts = LocalPlayCounter.counts()
+        localPlayCounts = playCounts
         likedBvids = LocalLikeStore.liked()
         dislikedBvids = LocalDislikeStore.disliked()
         recentBvids = LocalPlayHistory.recentBvids()
@@ -175,15 +168,16 @@ final class MusicPlayerModel {
         // Session queue restore: an offline relaunch opens with the previous
         // Up Next instead of the lone sample; a healthy catalog refresh
         // replaces this queue moments later (it stays authoritative online).
-        if let restored = LocalQueueStore.queue(), !restored.isEmpty {
-            queue = restored
+        if let restored, !restored.isEmpty {
             let savedIndex = LocalQueueStore.index() ?? 0
+            queue = restored
             queueIndex = restored.indices.contains(savedIndex) ? savedIndex : 0
         }
         refreshCacheStats()
-        loadArtworkIfNeeded()
+        prepareTrack(queue[queueIndex])
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
-            player.publisher(for: \.timeControlStatus).sink { [weak self] status in
+            player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self, weak player] status in
+                guard let player, player.timeControlStatus == status else { return }
                 guard let self else { return }
                 if self.activePlayer === player { self.isBuffering = status == .waitingToPlayAtSpecifiedRate }
                 self.note("\(label) ctl=\(Self.controlStatusName(status))")
@@ -196,7 +190,7 @@ final class MusicPlayerModel {
             .sink { [weak self] notification in
                 guard let item = notification.object as? AVPlayerItem else { return }
                 Task { @MainActor in
-                    guard let self, item === self.activePlayer.currentItem else { return }
+                    guard let self, self.isPlaying, item === self.activePlayer.currentItem else { return }
                     self.note("item ended")
                     self.handleTrackEnd()
                 }
@@ -347,37 +341,35 @@ final class MusicPlayerModel {
         print("HARNESS history seeded n=\(seeded)"); fflush(stdout)
     }
 
-    private func watch(_ item: AVPlayerItem, label: String) {
-        var didNoteLoad = false
-        item.publisher(for: \.status).sink { [weak self] _ in
-            self?.note("\(label) status=\(Self.itemStatusName(item.status)) err=\(item.error?.localizedDescription ?? "none")")
-            if item.status == .failed { self?.tryNextBackup(label: label) }
-        }.store(in: &watchers)
-        // The first buffered range is the proof the proxy actually fetched
-        // bytes from the CDN; later progress events add nothing new.
-        item.publisher(for: \.loadedTimeRanges).sink { [weak self] ranges in
-            guard let self, !didNoteLoad, let first = ranges.first?.timeRangeValue else { return }
-            didNoteLoad = true
-            self.note("\(label) buffered \(Int(first.duration.seconds))s")
-        }.store(in: &watchers)
-    }
+    private func replaceItem(_ item: AVPlayerItem?, on player: AVPlayer, label: String) {
+        itemWatchers[label] = nil
+        player.replaceCurrentItem(with: item)
+        guard let item else { return }
+        let position = CMTime(seconds: elapsedSeconds, preferredTimescale: 600)
+        if elapsedSeconds > 0 { player.seek(to: position) }
+        if player === activePlayer, isPlaying { player.rate = Float(playbackSpeed) }
 
-    /// Swaps in the next CDN URL after a failed item, restoring position and
-    /// playback only for the active player so the inactive one stays silent.
-    private func tryNextBackup(label: String) {
-        guard var remaining = backups[label], let next = remaining.first else { return }
-        remaining.removeFirst()
-        backups[label] = remaining
-        note("\(label) switching to backup CDN")
-        let player = label == "audio" ? audioPlayer : videoPlayer
-        let position = CMTime(seconds: playbackState.progress * duration, preferredTimescale: 600)
-        if let item = watchedItem(for: next, label: label) {
-            player.replaceCurrentItem(with: item)
-            player.seek(to: position)
-            if player === activePlayer && playbackState.isPlaying {
-                player.play()
+        var subscriptions: Set<AnyCancellable> = []
+        item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak player, weak item] status in
+            guard let self, let player, let item, item === player.currentItem else { return }
+            self.note("\(label) status=\(Self.itemStatusName(status)) err=\(item.error?.localizedDescription ?? "none")")
+            guard status == .failed else { return }
+            if let next = self.backups[label]?.first {
+                self.backups[label]?.removeFirst()
+                self.note("\(label) switching to backup CDN")
+                self.replaceItem(self.mediaItem(for: next), on: player, label: label)
+            } else if player === self.activePlayer {
+                self.isResolveFailed = true
             }
-        }
+        }.store(in: &subscriptions)
+        item.publisher(for: \.loadedTimeRanges)
+            .compactMap { $0.first?.timeRangeValue.duration.seconds }
+            .filter { $0.isFinite }
+            .prefix(1)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.note("\(label) buffered \(Int($0))s") }
+            .store(in: &subscriptions)
+        itemWatchers[label] = subscriptions
     }
 
     private static func controlStatusName(_ status: AVPlayer.TimeControlStatus) -> String {
@@ -399,129 +391,114 @@ final class MusicPlayerModel {
     }
 
     func loadCatalog() async {
-        // Resolve playable streams before anything else: the playurl call is the
-        // only path playback depends on, while the catalog endpoint can hang for
-        // the session's full timeout when its domain is unreachable — users who
-        // press play during that window would get nothing but a stalled sample.
-        await refreshBilibiliStreams()
+        let selection = trackSelection
+        let restoreBvid = didRestoreQueue ? nil : recentBvids.first
+        async let initialStreams: Void = refreshBilibiliStreams()
         var remote = await catalog.load(note: note)
-        if remote.isEmpty {
-            // CI runners occasionally blip on the first TLS handshake (run
-            // b0f9543 logged "transport failed" at 95s after a healthy run
-            // minutes earlier); one delayed retry keeps a transient blip from
-            // leaving the queue stuck on the lone sample for the whole session.
+        if remote.isEmpty, !Task.isCancelled {
             try? await Task.sleep(for: .seconds(3))
-            remote = await catalog.load(note: note)
+            if !Task.isCancelled { remote = await catalog.load(note: note) }
         }
-        guard !remote.isEmpty else { return }
-        // 自动连播 rows outlive the refresh: they aren't catalog rows, so the
-        // whole-queue replacement would evaporate them — re-attach the still-
-        // queued related tracks after the fresh queue in their original order.
-        let extraBvids = Set(PlaybackState.radioExtras(currentBvids: queue.map(\.bvid), catalogBvids: remote.map(\.bvid), radioBvids: radioBvids))
-        let radioExtraTracks = queue.filter { extraBvids.contains($0.bvid) }
-        queue = remote + radioExtraTracks
-        // Catalog adoption also carries each track's server play_count; only
-        // tracks with no local entry take it, since the local tally (kept
-        // live by recordPlay) stays authoritative once this device has data.
-        for item in remote where playCounts[item.bvid] == nil {
-            playCounts[item.bvid] = item.playCount
+        if !remote.isEmpty, !Task.isCancelled {
+            let canSelect = trackSelection == selection && !isPlaying && progress == 0
+            let wanted = canSelect ? restoreBvid ?? track.bvid : track.bvid
+            if let adopted = remote.first(where: { $0.bvid == wanted }) ?? (canSelect && !didRestoreQueue ? remote.first : nil) {
+                if adopted.bvid == track.bvid, adopted.cid == track.cid {
+                    let seconds = elapsedSeconds
+                    let playing = isPlaying
+                    track = adopted
+                    resetTimeline(for: adopted)
+                    playbackState.sync(seconds: seconds)
+                    if playing { playbackState.play() }
+                    loadArtworkIfNeeded()
+                    updateNowPlaying()
+                } else if canSelect {
+                    prepareTrack(adopted)
+                }
+            }
+            applyCatalog(remote)
+            await refreshBilibiliStreams()
+            kickPrecache()
+            kickPendingPlays()
         }
-        // Session restore (YouTube Music's resume behavior): the first
-        // queue that actually arrives after launch parks on the most
-        // recently played track instead of the feed's first row — playback
-        // itself still waits for the user, per iOS launch rules. Later
-        // loads (pull-to-refresh) keep the current row.
-        let wanted: String
-        if !hasRestoredSession {
-            hasRestoredSession = true
-            wanted = LocalPlayHistory.recentBvids().first ?? track.bvid
-        } else {
-            wanted = track.bvid
-        }
-        let index = queue.firstIndex(where: { $0.bvid == wanted }) ?? 0
-        queueIndex = index
-        // Always adopt the remote entry, even when its bvid matches the
-        // sample — the sample mirrors the same video with placeholder
-        // artwork, so keeping it silently drops the payload's real cover.
-        // Re-resolve streams only if the adopted video actually differs.
-        let adopted = queue[index]
-        let needsRefresh = adopted.bvid != track.bvid || adopted.cid != track.cid
-        track = adopted
+        await initialStreams
+    }
+
+    func loadDanmakuIfNeeded() async {
+        let cid = track.cid
+        guard cid != 0, danmaku.isEmpty else { return }
+        let comments = await catalog.loadDanmaku(cid: cid, note: note)
+        guard !Task.isCancelled, track.cid == cid, danmaku.isEmpty else { return }
+        danmaku = comments
+    }
+
+    private func resetTimeline(for track: DemoTrack) {
         playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
         playbackState.setLyricOffset(LocalLyricOffsetStore.offset(bvid: track.bvid))
-        // Fold the catalog outcome into this note: the on-screen overlay
-        // only keeps the last lines, so the decisive fact must live on the
-        // final line to survive into evidence screenshots.
-        note("catalog \(catalog.lastOutcome), cover=\(adopted.artworkURL.absoluteString.prefix(90))")
-        if needsRefresh {
-            await refreshBilibiliStreams()
+    }
+
+    private func prepareTrack(_ target: DemoTrack) {
+        trackSelection = UUID()
+        streamRequest = nil
+        stopSyncTimer()
+        audioPlayer.pause()
+        videoPlayer.pause()
+        replaceItem(nil, on: audioPlayer, label: "audio")
+        replaceItem(nil, on: videoPlayer, label: "video")
+        backups.removeAll()
+        if track.cid != target.cid { danmaku = [] }
+        track = target
+        resetTimeline(for: target)
+        isResolveFailed = false
+        isBuffering = false
+        qualityLabel = nil
+        selectedVideoQuality = nil
+        videoTiers = []
+        let cached = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
+        if StreamCache.has(cached) {
+            replaceItem(AVPlayerItem(url: cached), on: audioPlayer, label: "audio")
+            note("audio from cache")
         }
-        updateNowPlaying()
         loadArtworkIfNeeded()
-        await loadDanmakuIfNeeded()
-        // Smart Downloads: with the queue in place, warm liked tracks first.
-        kickPrecache()
-        // Deliver any play reports that failed on a previous launch.
-        kickPendingPlays()
+        updateNowPlaying()
     }
 
-    /// Danmaku follows the track's cid only — unlike streams it needs no
-    /// re-resolution when quality changes, and the catalog's per-session
-    /// cache makes replays free. The cid is claimed before fetching so a
-    /// fast double-adopt cannot stack two loads for the same archive.
-    private func loadDanmakuIfNeeded() async {
-        guard loadedDanmakuCid != track.cid else { return }
-        loadedDanmakuCid = track.cid
-        danmaku = await catalog.loadDanmaku(cid: track.cid, note: note)
-    }
-
-    private func refreshBilibiliStreams() async {
-        await StreamProxyServer.shared.start()
-        if let base = StreamProxyServer.shared.baseURL {
-            note("proxy :\(base.port ?? 0)")
-        } else {
-            note("proxy failed to start")
-        }
-        guard let stream = await catalog.resolveStream(bvid: track.bvid, cid: track.cid, preferredVideoID: preferredVideoQuality, note: note) else {
-            isResolveFailed = true
-            note("resolve failed, keeping sample")
+    private func refreshBilibiliStreams(force: Bool = false) async {
+        let target = track
+        guard target.cid != 0 else {
+            isResolveFailed = activePlayer.currentItem == nil
             return
         }
-        isResolveFailed = false
+        guard force || (streamRequest == nil && videoPlayer.currentItem == nil && !isResolveFailed) else { return }
+        let request = UUID()
+        streamRequest = request
+        defer { if streamRequest == request { streamRequest = nil } }
+        let quality = preferredVideoQuality
+        await StreamProxyServer.shared.start()
+        guard !Task.isCancelled, streamRequest == request else { return }
+        let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, preferredVideoID: quality, note: note)
+        guard !Task.isCancelled, streamRequest == request, preferredVideoQuality == quality else { return }
+        guard let stream else {
+            isResolveFailed = true
+            note("stream resolution failed")
+            return
+        }
+
         qualityLabel = BilibiliStreamResolver.qualityLabel(for: stream.qualityID)
         selectedVideoQuality = stream.qualityID
         videoTiers = stream.videoTiers
-        // Mature AVPlayer-based clients never rely on AVURLAssetHTTPHeader-
-        // FieldsKey: AVPlayer silently drops custom request headers on real
-        // devices and Bilibili's CDN 403s without a Referer. Route the CDN
-        // URLs through the loopback proxy, which adds the headers server-side;
-        // the undocumented asset option stays only as a last-resort fallback.
-        backups = [
-            "audio": [stream.audioURL].compactMap { $0 } + stream.audioBackups,
-            "video": [stream.videoURL].compactMap { $0 } + stream.videoBackups,
-        ]
-        if let audio = stream.audioURL {
-            let cached = StreamCache.fileURL(for: track.bvid, cid: track.cid, kind: "audio")
-            if StreamCache.has(cached) {
-                // Local file needs no proxy and no CDN headers.
-                audioPlayer.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: cached)))
-                note("audio from cache")
-            } else {
-                audioPlayer.replaceCurrentItem(with: watchedItem(for: audio, label: "audio"))
-                // The CDN URL is signed and short-lived: warm the disk copy
-                // now with the same headers the proxy injects. A failed warm
-                // leaves no file and the next play streams as before.
-                let headers = StreamProxyServer.injectedHeaders
-                Task.detached { [weak self] in
-                    if await StreamCache.download(from: audio, headers: headers, to: cached) {
-                        await MainActor.run { self?.refreshCacheStats() }
-                    }
-                }
-                note("audio streamed, warming cache")
-            }
+        if let audio = stream.audioURL,
+           audioPlayer.currentItem == nil || audioPlayer.currentItem?.status == .failed {
+            backups["audio"] = stream.audioBackups.filter { $0 != audio }
+            replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio")
+            Task { await downloadAudio(for: target, resolvedURL: audio) }
         }
-        if let video = stream.videoURL { videoPlayer.replaceCurrentItem(with: watchedItem(for: video, label: "video")) }
-        applyPlaybackSpeed()
+        if let video = stream.videoURL {
+            backups["video"] = stream.videoBackups.filter { $0 != video }
+            replaceItem(mediaItem(for: video), on: videoPlayer, label: "video")
+        }
+        isResolveFailed = activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed
+        updateNowPlaying()
         note("items replaced")
         Task { [weak self] in await self?.warmNextTrack() }
     }
@@ -533,32 +510,11 @@ final class MusicPlayerModel {
     /// nothing; a failed resolve or download just leaves the next play to
     /// stream as before.
     private func warmNextTrack() async {
-        guard !isShuffle else { return }
-        let cached = StreamCache.cachedBvids(from: StreamCache.directoryEntries())
-        guard let target = PlaybackState.warmupTarget(
-            bvids: queue.map(\.bvid),
-            cids: queue.map(\.cid),
-            playing: queueIndex,
-            mode: repeatMode,
-            cached: cached
-        ) else { return }
-        guard let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, preferredVideoID: preferredVideoQuality, note: note),
-              let audio = stream.audioURL else { return }
-        let destination = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
-        guard !StreamCache.has(destination) else { return }
-        if await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination) {
-            refreshCacheStats()
-            note("next warmed \(target.bvid)")
-        }
+        guard !isShuffle, let next = upcomingIndex, next != queueIndex else { return }
+        await downloadAudio(for: queue[next])
     }
 
-    private func watchedItem(for remote: URL, label: String) -> AVPlayerItem? {
-        let item = mediaItem(for: remote)
-        if let item { watch(item, label: label) }
-        return item
-    }
-
-    private func mediaItem(for remote: URL) -> AVPlayerItem? {
+    private func mediaItem(for remote: URL) -> AVPlayerItem {
         if let local = StreamProxyServer.shared.proxyURL(for: remote) {
             return AVPlayerItem(asset: AVURLAsset(url: local))
         }
@@ -567,7 +523,6 @@ final class MusicPlayerModel {
     }
 
     func togglePlayback() {
-        if playbackState.progress >= 1 { seek(0) }
         if playbackState.isPlaying {
             saveResumePosition()
             playbackState.pause()
@@ -575,8 +530,10 @@ final class MusicPlayerModel {
             videoPlayer.pause()
             stopSyncTimer()
         } else {
+            if progress >= 1 { seek(0) }
             applyStoredResumeIfNeeded()
             startPlayback()
+            if activePlayer.currentItem == nil { Task { await refreshBilibiliStreams() } }
         }
         updateNowPlaying()
     }
@@ -597,8 +554,7 @@ final class MusicPlayerModel {
 
     private func startPlayback() {
         playbackState.play()
-        activePlayer.play()
-        applyPlaybackSpeed()
+        if activePlayer.currentItem != nil { activePlayer.rate = Float(playbackSpeed) }
         stopSyncTimer()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.syncFromPlayer() }
@@ -629,9 +585,10 @@ final class MusicPlayerModel {
     /// playing row keeps its identity: the move is replayed over an index
     /// permutation so queueIndex follows the same track, not the position.
     func moveQueue(from source: IndexSet, to destination: Int) {
-        let playing = queueIndex
-        queue = PlaybackState.moved(queue, from: source, to: destination)
-        queueIndex = PlaybackState.movedPlayingIndex(count: queue.count, playing: playing, from: source, to: destination)
+        let order = PlaybackState.moved(Array(queue.indices), from: source, to: destination)
+        guard let playing = order.firstIndex(of: queueIndex) else { return }
+        queue = order.map { queue[$0] }
+        queueIndex = playing
         note("queue reordered ->\(destination)")
     }
 
@@ -652,30 +609,18 @@ final class MusicPlayerModel {
     }
 
     func play(at index: Int) async {
-        // Reset first: even a rejected index must not leave the end-of-track
-        // guard latched, or repeat would silently die after that point.
-        isHandlingEnd = false
         guard queue.indices.contains(index) else { return }
         // Park the outgoing track's position before leaving it; resume stores
         // survive relaunches so reopening a long track continues where it left.
         saveResumePosition()
         queueIndex = index
-        track = queue[index]
-        playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
-        playbackState.setLyricOffset(LocalLyricOffsetStore.offset(bvid: track.bvid))
+        prepareTrack(queue[index])
         recordPlay(bvid: track.bvid)
         note("switch \(track.bvid)")
-        await refreshBilibiliStreams()
-        // Continue-where-you-left-off (YouTube Music's resume): a stored
-        // offset past the intro and clear of the tail picks up there.
-        let resume = LocalResumePosition.resumeOffset(
-            saved: LocalResumePosition.position(for: track.bvid), duration: track.duration
-        )
-        if let resume { note("resume at \(Int(resume))s") }
-        seek((resume ?? 0) / max(track.duration, 1))
+        applyStoredResumeIfNeeded()
         startPlayback()
         updateNowPlaying()
-        loadArtworkIfNeeded()
+        await refreshBilibiliStreams()
     }
 
     /// Display read for the play tally; @Observable tracks the playCounts
@@ -790,18 +735,9 @@ final class MusicPlayerModel {
         note("playlist \(name) renamed to \(trimmed)")
     }
 
-    /// Playlist detail drag-to-reorder: the detail page shows the catalog
-    /// mapping in playlist order, so its row offsets map onto the stored
-    /// bvid slots through playlistIndices. Rows the catalog dropped stay in
-    /// place around the moved block; a destination past the last mapped row
-    /// parks the block at the stored list's end.
     func reorderPlaylist(name: String, from offsets: IndexSet, to displayedDestination: Int) {
-        let display = playlistIndices(name: name)
-        let slots = IndexSet(offsets.compactMap { display.indices.contains($0) ? display[$0] : nil })
-        guard !slots.isEmpty else { return }
-        let bvids = LocalPlaylistStore.playlists().first(where: { $0.name == name })?.bvids ?? []
-        let destination = display.indices.contains(displayedDestination) ? display[displayedDestination] : bvids.count
-        LocalPlaylistStore.reorder(name: name, from: slots, to: destination)
+        let visibleBvids = Set(playlistIndices(name: name).map { queue[$0].bvid })
+        LocalPlaylistStore.reorder(name: name, visibleBvids: visibleBvids, from: offsets, to: displayedDestination)
         refreshPlaylists()
         note("playlist \(name) reordered")
     }
@@ -836,12 +772,6 @@ final class MusicPlayerModel {
             (title: queue[$0].title, artist: queue[$0].artist)
         }
         return PlaybackState.playlistShareText(name: name, rows: rows)
-    }
-
-    /// The playlist's collage sources: catalog-mapped rows' artwork, in
-    /// playlist order, capped at four tiles.
-    func playlistCovers(_ name: String) -> [URL] {
-        playlistIndices(name: name).prefix(4).map { queue[$0].artworkURL }
     }
 
     /// The playlist page's 随机播放: identical takeover with shuffle armed,
@@ -1023,7 +953,8 @@ final class MusicPlayerModel {
     /// Parks the current track's playhead in the resume store. Cheap enough
     /// to call on every progress tick — the store buckets writes internally.
     func saveResumePosition() {
-        LocalResumePosition.saveBucketed(bvid: track.bvid, seconds: playbackState.progress * duration)
+        guard progress > 0, progress < 1 else { return }
+        LocalResumePosition.saveBucketed(bvid: track.bvid, seconds: elapsedSeconds)
     }
 
     /// Mirrors LocalPlayHistory so the queue sheet observes changes; the
@@ -1042,17 +973,21 @@ final class MusicPlayerModel {
         // A refresh implies reachability: retry the parked play reports too.
         kickPendingPlays()
         let fresh = await catalog.load(note: note)
-        guard !fresh.isEmpty else { return false }
-        let playing = track.bvid
-        queue = fresh
+        guard !fresh.isEmpty, !Task.isCancelled else { return false }
+        applyCatalog(fresh)
+        return true
+    }
+
+    private func applyCatalog(_ fresh: [DemoTrack]) {
+        let freshBvids = fresh.map(\.bvid)
+        let extras = Set(PlaybackState.radioExtras(currentBvids: queue.map(\.bvid), catalogBvids: freshBvids, radioBvids: radioBvids))
+        let updated = DemoTrack.preservingCurrent(track, at: queueIndex, in: fresh + queue.filter { extras.contains($0.bvid) })
+        queue = updated.tracks
+        queueIndex = updated.index
         for item in fresh where playCounts[item.bvid] == nil {
             playCounts[item.bvid] = item.playCount
         }
-        queueIndex = PlaybackState.refreshedIndex(
-            playingBvid: playing, freshBvids: fresh.map(\.bvid), fallback: queueIndex
-        )
         note("catalog refreshed \(fresh.count)")
-        return true
     }
 
     /// YouTube Music's "Play next" from the Up Next context menu: moves the
@@ -1152,8 +1087,7 @@ final class MusicPlayerModel {
     /// Jumps to a lyric line's timestamp (YouTube Music's tap-a-line-to-seek).
     /// Clamped against a zero duration; seek() keeps the playing state.
     func seekToLyric(seconds: Double) {
-        guard duration > 0 else { return }
-        seek(min(max(seconds / duration, 0), 1))
+        seek((seconds + playbackState.lyricOffset) / duration)
     }
 
     /// Records one on-device play: the local UserDefaults tally plus a
@@ -1192,7 +1126,12 @@ final class MusicPlayerModel {
     /// posts once more and leaves the outbox on success. Called at init and
     /// after a catalog refresh; the local tally stays the display source
     /// either way, so a stalled flush never corrupts what the user sees.
-    func flushPendingPlays() async {
+    private var isFlushingPlays = false
+
+    private func flushPendingPlays() async {
+        guard !isFlushingPlays else { return }
+        isFlushingPlays = true
+        defer { isFlushingPlays = false }
         for bvid in LocalPendingPlays.pending() {
             if await Self.reportPlay(bvid: bvid) {
                 LocalPendingPlays.removeOne(bvid: bvid)
@@ -1221,25 +1160,23 @@ final class MusicPlayerModel {
     /// own end is a no-op, so the explicit seek is what makes it actually loop.
     /// Other modes follow the pure repeatAdvance decision, nil meaning stop.
     private func handleTrackEnd() {
-        guard !isHandlingEnd else { return }
-        isHandlingEnd = true
         stopSyncTimer()
+        playbackState.seek(progress: 1)
+        playbackState.pause()
         audioPlayer.pause()
         videoPlayer.pause()
+        updateNowPlaying()
         // A finished track restarts from the top on the next open.
         LocalResumePosition.remove(bvid: track.bvid)
         // 播完本曲 beats every advance path, including repeat-one replay.
         if isStopAfterTrackArmed {
             isStopAfterTrackArmed = false
-            playbackState.pause()
-            updateNowPlaying()
             note("stopped after track")
             return
         }
         if repeatMode == .one {
             seek(0)
             startPlayback()
-            isHandlingEnd = false
             return
         }
         // Shuffle keeps jumping to a random neighbor on auto-advance; the pure
@@ -1247,22 +1184,19 @@ final class MusicPlayerModel {
         let next = (repeatMode == .all && isShuffle)
             ? nextIndex(wrapping: true)
             : PlaybackState.repeatAdvance(mode: repeatMode, index: queueIndex, count: queue.count)
-        guard let next else {
-            isHandlingEnd = false
-            // 自动连播: the queue end with repeat off is exactly where
-            // YouTube Music's radio keeps the session going — extend first,
-            // then re-ask the now-longer queue for the next index.
-            if isRadioOn {
-                Task {
-                    await extendQueueWithRadio()
-                    if let next = PlaybackState.repeatAdvance(mode: .off, index: queueIndex, count: queue.count) {
-                        await play(at: next)
-                    }
+        let selection = trackSelection
+        Task {
+            guard trackSelection == selection, !isPlaying else { return }
+            if let next {
+                await play(at: next)
+            } else if isRadioOn {
+                await extendQueueWithRadio()
+                guard trackSelection == selection, !isPlaying, isRadioOn, repeatMode == .off else { return }
+                if let next = PlaybackState.repeatAdvance(mode: .off, index: queueIndex, count: queue.count) {
+                    await play(at: next)
                 }
             }
-            return
         }
-        Task { await play(at: next) }
     }
 
     // MARK: 自动连播 (YouTube Music's Start radio)
@@ -1294,7 +1228,7 @@ final class MusicPlayerModel {
     /// cid-less rows drop out; a failed fetch is inert (radio off at the
     /// queue end behaves like plain repeat off — playback just stops).
     func extendQueueWithRadio() async {
-        guard let source = queue.last,
+        guard isRadioOn, let source = queue.last,
               let url = BilibiliRelated.requestURL(bvid: source.bvid) else { return }
         guard let (data, response) = try? await URLSession.shared.data(for: Self.relatedRequest(url: url)),
               (response as? HTTPURLResponse)?.statusCode == 200 else {
@@ -1315,8 +1249,6 @@ final class MusicPlayerModel {
                 artist: candidate.artist,
                 album: "自动连播",
                 artworkURL: URL(string: candidate.coverURL) ?? sample.artworkURL,
-                audioURL: sample.audioURL,
-                videoURL: sample.videoURL,
                 lyrics: [],
                 bilibiliURL: URL(string: "https://www.bilibili.com/video/\(candidate.bvid)")!,
                 bvid: candidate.bvid,
@@ -1328,6 +1260,9 @@ final class MusicPlayerModel {
                 version: ""
             ))
         }
+        guard isRadioOn, queue.last?.bvid == source.bvid else { return }
+        let existing = Set(queue.map(\.bvid))
+        fresh.removeAll { existing.contains($0.bvid) }
         guard !fresh.isEmpty else {
             note("radio found nothing new")
             return
@@ -1356,9 +1291,10 @@ final class MusicPlayerModel {
         // The status watcher only fires on change; the freshly active player
         // may already sit in a buffering state, so recompute directly.
         isBuffering = activePlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        isResolveFailed = streamRequest == nil && (activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed)
         seek(progress)
-        if wasPlaying { activePlayer.play() }
-        updateNowPlaying()
+        if wasPlaying, activePlayer.currentItem != nil { activePlayer.rate = Float(playbackSpeed) }
+        if isResolveFailed { Task { await retryStreams() } }
     }
 
     func seek(_ value: Double) {
@@ -1436,19 +1372,17 @@ final class MusicPlayerModel {
     /// brings the stream back without a relaunch.
     func retryStreams() async {
         guard isResolveFailed else { return }
-        await refreshBilibiliStreams()
+        await refreshBilibiliStreams(force: true)
     }
 
     /// Quality menu action: remember the tier and re-resolve so the video
-    /// player actually loads it; nil returns to the default progressive
-    /// choice. refreshBilibiliStreams swaps both players, so audio restarts
-    /// too — the same re-buffer cost YouTube Music charges on quality change.
+    /// player loads it. Nil returns to the default progressive choice.
     func setVideoQuality(_ id: Int?) {
         guard id != preferredVideoQuality else { return }
         preferredVideoQuality = id
         if let id { LocalQualityStore.save(id) } else { LocalQualityStore.clear() }
         note("quality → \(id.map(String.init) ?? "default")")
-        Task { await refreshBilibiliStreams() }
+        Task { await refreshBilibiliStreams(force: true) }
     }
 
     // MARK: Offline cache stats (Smart Downloads management)
@@ -1458,20 +1392,15 @@ final class MusicPlayerModel {
     private(set) var cacheBytesUsed = 0
 
     func refreshCacheStats() {
-        cacheBytesUsed = StreamCache.totalBytes(StreamCache.directoryEntries())
-        cachedAudioBvids = StreamCache.cachedBvids(from: StreamCache.directoryEntries())
+        let entries = StreamCache.directoryEntries()
+        cacheBytesUsed = StreamCache.totalBytes(entries)
+        cachedAudioCids = StreamCache.cachedAudioCids(from: entries)
     }
 
-    /// Smart Downloads readout: bvids whose audio already sits in the disk
-    /// cache, so queue rows can badge it. A tracked @Observable property —
-    /// reading it in a row registers the dependency, so badges refresh as
-    /// precacheAudio lands files (a bare filesystem stat would never
-    /// invalidate the view). File names carry bvid-cid.kind; BV ids are
-    /// alphanumeric, so the last dash separates them.
-    private(set) var cachedAudioBvids: Set<String> = []
+    private var cachedAudioCids: [String: Set<UInt64>] = [:]
 
-    func isAudioCached(bvid: String, cid _: UInt64) -> Bool {
-        cachedAudioBvids.contains(bvid)
+    func isAudioCached(_ track: DemoTrack) -> Bool {
+        cachedAudioCids[track.bvid]?.contains(track.cid) == true
     }
 
     /// Wipes every cached stream, matching the clear button in YouTube
@@ -1513,8 +1442,6 @@ final class MusicPlayerModel {
         }
         networkMonitor.start(queue: .global(qos: .utility))
     }
-    /// Session restore fires once per launch, on the first catalog load.
-    private var hasRestoredSession = false
     /// Upper bound on background warmups per pass; a cold start shouldn't
     /// fire twenty playurl resolves back to back at the CDN.
     static let precacheLimit = 20
@@ -1550,16 +1477,27 @@ final class MusicPlayerModel {
         }
     }
 
-    /// One track's audio download: resolve, write to the cache, refresh the
-    /// badge counts. Shared by the background precache pass and the queue
-    /// row's 立即缓存 menu item; false also covers "already on disk" and
-    /// "resolve failed" — callers that need to tell those apart check first.
-    private func downloadAudio(for target: DemoTrack) async -> Bool {
+    private var pendingAudioDownloads: [URL: Task<Bool, Never>] = [:]
+
+    @discardableResult
+    private func downloadAudio(for target: DemoTrack, resolvedURL: URL? = nil) async -> Bool {
         let destination = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
-        guard !StreamCache.has(destination) else { return false }
-        guard let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid),
-              let audio = stream.audioURL else { return false }
-        let ok = await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination)
+        if StreamCache.has(destination) { return true }
+        guard target.cid != 0 else { return false }
+        if let pending = pendingAudioDownloads[destination] { return await pending.value }
+        let download = Task {
+            let audio: URL?
+            if let resolvedURL {
+                audio = resolvedURL
+            } else {
+                audio = await catalog.resolveStream(bvid: target.bvid, cid: target.cid)?.audioURL
+            }
+            guard let audio else { return false }
+            return await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination)
+        }
+        pendingAudioDownloads[destination] = download
+        let ok = await download.value
+        pendingAudioDownloads[destination] = nil
         if ok { refreshCacheStats() }
         return ok
     }
@@ -1570,11 +1508,6 @@ final class MusicPlayerModel {
     func cacheTrack(at index: Int) async {
         guard queue.indices.contains(index) else { return }
         let target = queue[index]
-        let destination = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
-        guard !StreamCache.has(destination) else {
-            note("已缓存「\(target.title)」")
-            return
-        }
         if await downloadAudio(for: target) {
             note("已缓存「\(target.title)」")
         } else {
@@ -1695,10 +1628,6 @@ final class MusicPlayerModel {
     var isSleepTimerArmed: Bool { sleepDeadline != nil || isStopAfterTrackArmed }
 
     private var syncTimer: Timer?
-    /// Guards the end-of-track path against duplicate firings (a same-tick
-    /// progress poll plus the DidPlayToEnd notification, or both items ending
-    /// after a slider drag to the very end).
-    private var isHandlingEnd = false
     // Lock-screen integration state; behavior lives in the extension below.
     private var interruptionToken: NSObjectProtocol?
     private var cachedArtwork: MPMediaItemArtwork?
@@ -1707,13 +1636,10 @@ final class MusicPlayerModel {
     /// Progress mirrors the active player's real clock; a stalled or failed
     /// stream keeps the UI honest instead of drifting on a timer.
     private func syncFromPlayer() {
-        guard playbackState.isPlaying else { return }
+        guard isPlaying, activePlayer.timeControlStatus == .playing else { return }
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
         saveResumePosition()
         updateNowPlaying()
-        if !playbackState.isPlaying {
-            handleTrackEnd()
-        }
     }
 }
 
@@ -1735,7 +1661,7 @@ extension MusicPlayerModel {
             MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: playbackState.progress * duration,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !isBuffering && activePlayer.currentItem != nil ? playbackSpeed : 0,
         ]
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -1861,32 +1787,23 @@ extension MusicPlayerModel {
 @MainActor final class MusicCatalog {
     static let playsEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/plays")!
     private let endpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/tracks")!
-    private(set) var lastOutcome = "not attempted"
     func load(note: @escaping (String) -> Void = { _ in }) async -> [DemoTrack] {
         var request = URLRequest(url: endpoint)
         request.timeoutInterval = 8
-        // Every failure path returns [] rather than a sample fallback: the
-        // caller keeps whatever queue it already has, so a transport blip can
-        // never downgrade a 63-track queue to the lone sample (run b0f9543's
-        // 04-queue shot captured exactly that downgrade).
         guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-            lastOutcome = "transport failed"
-            note(lastOutcome)
+            note("catalog transport failed")
             return []
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200 else {
-            lastOutcome = "http \(status)"
-            note(lastOutcome)
+            note("catalog http \(status)")
             return []
         }
         guard let payload = try? JSONDecoder().decode(MusicCatalogResponse.self, from: data) else {
-            lastOutcome = "decode failed, bytes=\(data.count)"
-            note(lastOutcome)
+            note("catalog decode failed, bytes=\(data.count)")
             return []
         }
-        lastOutcome = "loaded \(payload.items.count)"
-        note(lastOutcome)
+        note("catalog loaded \(payload.items.count)")
         return payload.items.map { $0.demoTrack() }
     }
 
@@ -1908,7 +1825,7 @@ extension MusicPlayerModel {
             return stream
         }
         if let dash = BilibiliStreamResolver.requestURL(bvid: bvid, cid: cid),
-           let stream = await playurl(dash, note: note) {
+           let stream = await playurl(dash, preferredVideoID: preferredVideoID, note: note) {
             return stream
         }
         if !progressiveFirst,
@@ -1919,7 +1836,7 @@ extension MusicPlayerModel {
         return nil
     }
 
-    private func playurl(_ url: URL, note: @escaping (String) -> Void) async -> BilibiliStream? {
+    private func playurl(_ url: URL, preferredVideoID: Int? = nil, note: @escaping (String) -> Void) async -> BilibiliStream? {
         var request = URLRequest(url: url)
         request.setValue("youtube-music-ios/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
@@ -1928,11 +1845,14 @@ extension MusicPlayerModel {
             return nil
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 200, let stream = BilibiliStreamResolver.resolve(data, preferredVideoID: preferredVideoID) {
+            note("playurl http=200 code=0 bytes=\(data.count)")
+            return stream
+        }
         let code = (try? JSONSerialization.jsonObject(with: data))
             .flatMap { ($0 as? [String: Any])?["code"] as? Int }
         note("playurl http=\(status) code=\(code.map(String.init) ?? "?") bytes=\(data.count)")
-        guard status == 200 else { return nil }
-        return BilibiliStreamResolver.resolve(data)
+        return nil
     }
 
     /// Bilibili's danmaku archive for one cid. The list.so body arrives
@@ -1958,6 +1878,7 @@ extension MusicPlayerModel {
             return []
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { return [] }
         let parsed = DanmakuParser.parse(data)
         danmakuCache[cid] = parsed
         note("danmaku http=\(status) count=\(parsed.count)")
@@ -2533,8 +2454,8 @@ struct MusicHomeView: View {
         }
     }
 
-    private var timeString: String { let seconds = Int(player.progress * player.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
-    private var durationString: String { let seconds = Int(player.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
+    private var timeString: String { PlaybackState.clockText(player.elapsedSeconds) }
+    private var durationString: String { PlaybackState.clockText(player.duration) }
 
     /// 44pt touch target per HIG; inactive modes dim like the mode picker.
     private func controlButton(_ symbol: String, label: String, active: Bool = true, action: (() -> Void)? = nil) -> some View {
@@ -2685,7 +2606,9 @@ struct QueueView: View {
     /// queue order; each stays an original-queue index so tapping a row
     /// still plays the right track.
     private var visibleIndices: [Int] {
-        player.queue.indices.filter {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty, versionFilter == .all { return Array(player.queue.indices) }
+        return player.queue.indices.filter {
             PlaybackState.searchPasses(scope: searchScope,
                                        title: player.queue[$0].title,
                                        artist: player.queue[$0].artist,
@@ -2695,60 +2618,25 @@ struct QueueView: View {
         }
     }
 
-    /// Queue indices ordered by most-recent play (YouTube Music History).
-    /// Tracks outside this session's queue are unreachable by this client,
-    /// so they are skipped; duplicate bvids keep the later position.
-    private var historyIndices: [Int] {
-        var positions: [String: Int] = [:]
-        for (index, item) in player.queue.enumerated() { positions[item.bvid] = index }
-        return player.recentBvids.compactMap { positions[$0] }
-    }
-
-    /// The same History, grouped the way YouTube Music's History page is:
-    /// 今天 / 昨天 / 本周 / 更早 buckets, each most recent first, tracks
-    /// outside this session's queue skipped. Empty groups drop out at the
-    /// source, so the section list renders exactly what has content.
-    private var groupedHistoryIndices: [(label: String, indices: [Int])] {
-        var positions: [String: Int] = [:]
-        for (index, item) in player.queue.enumerated() { positions[item.bvid] = index }
-        return LocalPlayHistory.groups(from: player.historyTally())
-            .map { group in (label: group.label, indices: group.bvids.compactMap { positions[$0] }) }
-            .filter { !$0.indices.isEmpty }
-    }
-
-    /// The render-ready form: Hashable groups carrying queue indices, so
-    /// the List's ForEach can key sections by label without tuple keypath
-    /// edge cases. Keys stay group-qualified (`label#position`) because a
-    /// bare Int would collide with the queue rows' identity above.
     private var historySections: [HistorySection] {
-        groupedHistoryIndices.map { HistorySection(label: $0.label, indices: $0.indices) }
+        var positions: [String: Int] = [:]
+        for (index, item) in player.queue.enumerated() { positions[item.bvid] = index }
+        return LocalPlayHistory.groups(from: player.historyTally()).compactMap { group in
+            let indices = group.bvids.compactMap { positions[$0] }
+            return indices.isEmpty ? nil : HistorySection(label: group.label, indices: indices)
+        }
     }
 
-    /// Queue indices of liked tracks, in queue order (YouTube Music's
-    /// 我喜欢的音乐 section). Liking or unliking folds rows in and out
-    /// without touching playback — the section only re-renders.
-    private var likedIndices: [Int] {
-        player.queue.indices.filter { player.likedBvids.contains(player.queue[$0].bvid) }
+    private var likedRows: [(id: String, index: Int)] {
+        player.queue.indices.compactMap { index in
+            guard player.likedBvids.contains(player.queue[index].bvid) else { return nil }
+            return (id: "liked#\(index)", index: index)
+        }
     }
 
-    /// Liked rows carrying list-qualified identity, same reasoning as the
-    /// history rows' identifiableIndices.
-    private var likedIdentifiable: [(id: String, index: Int)] {
-        likedIndices.enumerated().map { ("liked#\($0.offset)", $0.element) }
-    }
-
-    /// Queue indices of the 热门 50 chart, in ranked order (first place
-    /// first). Kept off the List body — that closure already sits near the
-    /// type-check cliff, and a playlistOrder call inline pushed a previous
-    /// section over it.
-    private var chartIndices: [Int] {
-        PlaybackState.playlistOrder(catalogBvids: player.queue.map(\.bvid), wanted: player.hotChartBvids)
-    }
-
-    /// Chart rows with their rank, carrying list-qualified identity like
-    /// the history and liked rows.
-    private var chartIdentifiable: [(id: String, rank: Int, index: Int)] {
-        chartIndices.enumerated().map { ("chart#\($0.offset)", $0.offset, $0.element) }
+    private var chartRows: [(id: String, rank: Int, index: Int)] {
+        let indices = PlaybackState.playlistOrder(catalogBvids: player.queue.map(\.bvid), wanted: player.hotChartBvids)
+        return indices.enumerated().map { ("chart#\($0.element)", $0.offset + 1, $0.element) }
     }
 
     /// The 艺人 section's rows (YTM's library artists): distinct artists
@@ -2764,6 +2652,13 @@ struct QueueView: View {
     }
 
     var body: some View {
+        let visible = visibleIndices
+        let history = query.isEmpty ? historySections : []
+        let liked = query.isEmpty ? likedRows : []
+        let chart = query.isEmpty ? chartRows : []
+        let artists = query.isEmpty ? artistGroups : []
+        let albums = query.isEmpty ? albumGroups : []
+        let dailyMixCount = query.isEmpty ? player.dailyMixBvids.count : 0
         NavigationStack {
             ScrollViewReader { proxy in
                 VStack(spacing: 0) {
@@ -2867,7 +2762,7 @@ struct QueueView: View {
                     }
                     // Empty states: a search with no hits, or a queue drained
                     // to nothing, would otherwise render a blank sheet.
-                    if !query.isEmpty, visibleIndices.isEmpty {
+                    if !query.isEmpty, visible.isEmpty {
                         Label("无匹配曲目", systemImage: "magnifyingglass")
                             .foregroundStyle(PlayerStyle.muted)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -2885,7 +2780,7 @@ struct QueueView: View {
                     // error that cascaded into the modifiers below (run
                     // 46932753651). Filtered offsets are not queue offsets,
                     // so reordering is nil while searching.
-                    ForEach(visibleIndices, id: \.self) { index in
+                    ForEach(visible, id: \.self) { index in
                         QueueRow(index: index, icon: "music.note", highlightsPlaying: true)
                             // Row identity for the reader: the playing row
                             // scrolls into view on open and on track advance.
@@ -2899,10 +2794,10 @@ struct QueueView: View {
                     // site's History page, each bucket most recent first.
                     // Row ids are group-qualified (see HistorySection) so
                     // sibling buckets never share identity in this List.
-                    if query.isEmpty, !historyIndices.isEmpty {
+                    if !history.isEmpty {
                         Color.clear.frame(height: 1).opacity(0)
                             .id(HistoryScrollAnchor.id)
-                        ForEach(historySections) { group in
+                        ForEach(history) { group in
                             Section("最近播放 · \(group.label)") {
                                 ForEach(group.identifiableIndices, id: \.id) { row in
                                     QueueRow(index: row.index, icon: "clock.arrow.circlepath", highlightsPlaying: false)
@@ -2913,9 +2808,9 @@ struct QueueView: View {
                     // 我喜欢的音乐 (YouTube Music's liked songs): every queued
                     // track currently liked, in queue order. Same row
                     // component, so the menu and swipe apply here too.
-                    if query.isEmpty, !likedIndices.isEmpty {
+                    if !liked.isEmpty {
                         Section("我喜欢的音乐") {
-                            ForEach(likedIdentifiable, id: \.id) { row in
+                            ForEach(liked, id: \.id) { row in
                                 QueueRow(index: row.index, icon: "hand.thumbsup.fill", highlightsPlaying: false)
                             }
                         }
@@ -2923,28 +2818,28 @@ struct QueueView: View {
                     // 每日混合 (YTM's Daily Mix): one row over the
                     // personal local-signal mix; tap takes the queue over
                     // in scored order, same takeover as a playlist.
-                    if query.isEmpty, !player.dailyMixBvids.isEmpty {
+                    if dailyMixCount > 0 {
                         Section("每日混合") {
-                            DailyMixRow()
+                            DailyMixRow(count: dailyMixCount)
                         }
                     }
                     // 热门 50 (YTM's Explore charts): the catalog's
                     // most-played tracks, ranked by local play count. A
                     // numbered row per place, the takeover pill on top.
-                    if query.isEmpty, !chartIndices.isEmpty {
+                    if !chart.isEmpty {
                         Section("热门 50") {
                             HotChartHeader()
-                            ForEach(chartIdentifiable, id: \.id) { row in
-                                HotChartRow(rank: row.rank + 1, index: row.index)
+                            ForEach(chart, id: \.id) { row in
+                                HotChartRow(rank: row.rank, index: row.index)
                             }
                         }
                     }
                     // 艺人 section (YTM's library artists): one row per
                     // distinct artist with its catalog count; tap opens the
                     // artist page.
-                    if query.isEmpty, !artistGroups.isEmpty {
+                    if !artists.isEmpty {
                         Section("艺人") {
-                            ForEach(artistGroups, id: \.name) { group in
+                            ForEach(artists, id: \.name) { group in
                                 LibraryGroupRow(icon: "music.person", name: group.name, count: group.count) {
                                     artistDetailName = group.name
                                     isArtistDetailPresented = true
@@ -2954,9 +2849,9 @@ struct QueueView: View {
                     }
                     // 专辑 section (YTM's library albums): the same
                     // grouping over album names; tap opens the album page.
-                    if query.isEmpty, !albumGroups.isEmpty {
+                    if !albums.isEmpty {
                         Section("专辑") {
-                            ForEach(albumGroups, id: \.name) { group in
+                            ForEach(albums, id: \.name) { group in
                                 LibraryGroupRow(icon: "music.note.list", name: group.name, count: group.count) {
                                     albumDetailName = group.name
                                     isAlbumDetailPresented = true
@@ -3236,8 +3131,9 @@ private struct PlaylistRow: View {
     @State private var renameDraft = ""
 
     var body: some View {
-        let count = player.playlistIndices(name: name).count
-        let covers = player.playlistCovers(name)
+        let indices = player.playlistIndices(name: name)
+        let count = indices.count
+        let covers = indices.prefix(4).map { player.queue[$0].artworkURL }
         Button {
             onOpen()
         } label: {
@@ -3315,9 +3211,9 @@ private struct PlaylistCover: View {
 /// view, same type-check-cliff rule as PlaylistRow.
 private struct DailyMixRow: View {
     @Environment(MusicPlayerModel.self) private var player
+    let count: Int
 
     var body: some View {
-        let count = player.dailyMixBvids.count
         Button {
             Task { await player.playDailyMix() }
         } label: {
@@ -3472,7 +3368,7 @@ private struct PlaylistDetailView: View {
             PlaybackState.playlistFiltered(rows, query: query),
             key: isReordering ? .custom : sortKey
         )
-        let covers = player.playlistCovers(name)
+        let covers = indices.prefix(4).map { player.queue[$0].artworkURL }
         List {
             // Hero header (YTM's playlist page top): the big collage cover
             // beside the name and track count.
@@ -3663,26 +3559,12 @@ private struct ArtistDetailView: View {
     @State private var isAlbumDetailPresented = false
     @State private var albumDetailName = ""
 
-    /// The 专辑 section's rows: the artist's own tracks grouped by album
-    /// name (YTM's library albums grouping, scoped to this artist). A
-    /// single-album artist hides the section — the page already is that
-    /// album.
-    private var albumGroups: [(name: String, count: Int)] {
-        PlaybackState.albumGroups(albums: player.artistIndices(name).map { player.queue[$0].album })
-    }
-
-    /// 热门's rows: this artist's tracks with their play tallies, ranked by
-    /// the pure helper. Two or more played tracks earn the section — a lone
-    /// popular row is noise on a page that already lists everything.
-    private var popular: [Int] {
-        let pairs = player.artistIndices(name).map { index in
-            (index: index, plays: player.playCounts[player.queue[index].bvid] ?? 0)
-        }
-        return PlaybackState.popularTracks(pairs, limit: 5)
-    }
-
     var body: some View {
         let indices = player.artistIndices(name)
+        let albumGroups = PlaybackState.albumGroups(albums: indices.map { player.queue[$0].album })
+        let popular = PlaybackState.popularTracks(indices.map { index in
+            (index: index, plays: player.playCount(for: player.queue[index].bvid))
+        }, limit: 5)
         List {
             Section {
                 HStack(spacing: 16) {
@@ -3812,14 +3694,9 @@ private struct AlbumDetailView: View {
     @State private var isSiblingAlbumPresented = false
     @State private var siblingAlbumName = ""
 
-    /// The album's artist: its first catalog track's artist, the same
-    /// convention the page's takeover already uses for one-artist albums.
-    private var albumArtist: String? {
-        player.albumIndices(name).first.map { player.queue[$0].artist }
-    }
-
     var body: some View {
         let indices = player.albumIndices(name)
+        let albumArtist = indices.first.map { player.queue[$0].artist }
         List {
             Section {
                 HStack(spacing: 16) {
@@ -3979,7 +3856,7 @@ private struct PlaylistDetailRow: View {
                         .font(.footnote)
                         .foregroundStyle(PlayerStyle.muted)
                 }
-                if player.isAudioCached(bvid: item.bvid, cid: item.cid) {
+                if player.isAudioCached(item) {
                     // Smart Downloads badge, same one the queue rows show:
                     // this row plays from disk even with no network.
                     Image(systemName: "arrow.down.circle.fill")
@@ -4053,7 +3930,7 @@ private struct QueueRow: View {
                         .foregroundStyle(PlayerStyle.muted)
                 }
                 Spacer()
-                if player.isAudioCached(bvid: item.bvid, cid: item.cid) {
+                if player.isAudioCached(item) {
                     // Smart Downloads badge: this row plays
                     // from disk even with no network.
                     Image(systemName: "arrow.down.circle.fill")
@@ -4494,6 +4371,6 @@ private struct VideoFullscreenView: View {
         }
     }
 
-    private var elapsed: String { let seconds = Int(model.progress * model.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
-    private var total: String { let seconds = Int(model.duration); return String(format: "%d:%02d", seconds / 60, seconds % 60) }
+    private var elapsed: String { PlaybackState.clockText(model.elapsedSeconds) }
+    private var total: String { PlaybackState.clockText(model.duration) }
 }

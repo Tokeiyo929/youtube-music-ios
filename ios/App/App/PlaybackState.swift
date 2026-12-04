@@ -55,9 +55,9 @@ enum SleepTimer {
     /// timer reads its full duration ("15:00", not "14:59").
     static func remainingText(deadline: Date?, now: Date) -> String? {
         guard let deadline else { return nil }
-        let seconds = Int(deadline.timeIntervalSince(now).rounded(.up))
-        guard seconds > 0 else { return nil }
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+        let seconds = deadline.timeIntervalSince(now).rounded(.up)
+        guard seconds > 0, seconds.isFinite else { return nil }
+        return PlaybackState.clockText(seconds)
     }
 }
 
@@ -69,8 +69,13 @@ struct PlaybackState {
     let duration: Double
     let lyricTimes: [Double]
 
+    static func clockText(_ time: Double) -> String {
+        let seconds = max(Int(exactly: time.rounded(.towardZero)) ?? 0, 0)
+        return "\(seconds / 60):" + String(format: "%02d", seconds % 60)
+    }
+
     init(duration: Double, lyricTimes: [Double]) {
-        self.duration = max(duration, 0.001)
+        self.duration = duration.isFinite ? max(duration, 0.001) : 0.001
         self.lyricTimes = lyricTimes.sorted()
     }
 
@@ -78,26 +83,16 @@ struct PlaybackState {
     mutating func pause() { isPlaying = false }
 
     mutating func seek(progress: Double) {
+        guard progress.isFinite else { return }
         self.progress = min(max(progress, 0), 1)
         updateLyricIndex()
-        if progress >= 1 { isPlaying = false }
     }
 
     /// Adopts the player's real elapsed time so progress reflects actual playback
     /// instead of a timer's assumption — a stalled stream keeps progress still.
     mutating func sync(seconds: Double) {
         guard seconds.isFinite, seconds >= 0 else { return }
-        progress = min(seconds / duration, 1)
-        updateLyricIndex()
-        if progress >= 1 { isPlaying = false }
-    }
-
-    mutating func advance(by seconds: Double) {
-        guard isPlaying else { return }
-        let next = progress + max(seconds, 0) / duration
-        progress = min(next, 1)
-        updateLyricIndex()
-        if progress >= 1 { isPlaying = false }
+        seek(progress: seconds / duration)
     }
 
     /// Lyrics timeline calibration (the 歌词提前/延后 nudge desynced LRC
@@ -126,21 +121,8 @@ struct PlaybackState {
         }
     }
 
-    /// Queue drag-to-reorder (YouTube Music's Up Next). Replays the move over
-    /// an index permutation so the now-playing row keeps its identity by
-    /// position rather than bvid — duplicated tracks can't collide. Invalid
-    /// selections leave the playing index untouched. Pure so the core test
-    /// layer can pin it.
-    static func movedPlayingIndex(count: Int, playing: Int, from source: IndexSet, to destination: Int) -> Int {
-        guard count > 0, (0..<count).contains(playing) else { return playing }
-        guard !source.isEmpty, destination >= 0, destination <= count, source.allSatisfy({ $0 < count }) else { return playing }
-        let order = moved(Array(0..<count), from: source, to: destination)
-        return order.firstIndex(of: playing) ?? playing
-    }
-
     /// YouTube Music's "Play next": an index permutation moving `target` to
-    /// directly after `playing`. The playing row keeps its identity by
-    /// position like movedPlayingIndex. nil when the move is a no-op (the
+    /// directly after `playing`. Returns nil when the move is a no-op (the
     /// target already sits next, or it is the playing row) or invalid.
     static func playedNext(count: Int, playing: Int, target: Int) -> [Int]? {
         guard count > 1, (0..<count).contains(playing), (0..<count).contains(target),
@@ -165,30 +147,15 @@ struct PlaybackState {
         return order
     }
 
-    /// Array.move(fromOffsets:toOffset:) reimplemented by hand: the compiler
-    /// behind the core self test doesn't see that Foundation extension
-    /// (run 8bbd04b, "[Int] has no member 'move'"), and the semantics are
-    /// one documented paragraph — remove the selected block, then insert it
-    /// at the offset in the post-removal collection. Invalid input is inert.
+    /// Foundation-only equivalent of SwiftUI's move. The destination is an
+    /// offset in the original collection, before any rows are removed.
     static func moved<T>(_ items: [T], from source: IndexSet, to destination: Int) -> [T] {
         guard !source.isEmpty, destination >= 0, destination <= items.count,
               source.allSatisfy({ $0 < items.count }) else { return items }
-        let sorted = source.sorted()
-        var result = items
-        let block = sorted.map { result[$0] }
-        for index in sorted.reversed() { result.remove(at: index) }
-        result.insert(contentsOf: block, at: min(destination, result.count))
-        return result
-    }
-
-    /// Keeps the playing row's position after a catalog refresh: the queue
-    /// is re-served by bvid, so the playing row maps by identity, not by
-    /// slot. A track the fresh catalog no longer carries falls back to the
-    /// old index clamped into range. Pure so the core test layer pins the
-    /// mapping and the clamped-fallback cases.
-    static func refreshedIndex(playingBvid: String, freshBvids: [String], fallback: Int) -> Int {
-        if let index = freshBvids.firstIndex(of: playingBvid) { return index }
-        return min(max(fallback, 0), max(freshBvids.count - 1, 0))
+        let insertion = destination - source.count(in: 0..<destination)
+        var reordered = Array(items.indices.lazy.filter { !source.contains($0) }.map { items[$0] })
+        reordered.insert(contentsOf: source.map { items[$0] }, at: insertion)
+        return reordered
     }
 
     /// 自动连播 rows that outlive a catalog refresh: the related tracks
@@ -259,19 +226,6 @@ struct PlaybackState {
             .map(\.index)
     }
 
-    /// Next-track warmup (seamless transition): the queue row the repeat
-    /// mode would advance to, minus rows whose audio already sits on disk
-    /// and minus the wrap-onto-self cases (repeat-one, a one-row queue).
-    /// nil means nothing to warm. Pure so the core test layer can pin the
-    /// matrix.
-    static func warmupTarget(bvids: [String], cids: [UInt64], playing: Int, mode: RepeatMode, cached: Set<String>) -> (bvid: String, cid: UInt64)? {
-        guard bvids.count == cids.count,
-              let next = repeatAdvance(mode: mode, index: playing, count: bvids.count),
-              next != playing,
-              !cached.contains(bvids[next]) else { return nil }
-        return (bvids[next], cids[next])
-    }
-
     /// Loading a local playlist into the playable queue: catalog indices in
     /// the playlist's own order, dropping bvids the catalog no longer
     /// carries and duplicate mentions. A catalog bvid repeated across rows
@@ -302,18 +256,16 @@ struct PlaybackState {
     /// every scope; otherwise the query must appear inside the chosen
     /// field, case- and diacritic-insensitively. A term spanning both
     /// fields matches neither. Pure so the core test layer pins the
-    /// semantics — the unscoped path mirrors DemoTrack.matches.
+    /// semantics. Callers trim the query once before filtering the list.
     static func searchPasses(scope: SearchScope, title: String, artist: String, query: String) -> Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
+        guard !query.isEmpty else { return true }
         switch scope {
         case .all:
-            return title.localizedCaseInsensitiveContains(trimmed)
-                || artist.localizedCaseInsensitiveContains(trimmed)
+            return title.localizedStandardContains(query) || artist.localizedStandardContains(query)
         case .title:
-            return title.localizedCaseInsensitiveContains(trimmed)
+            return title.localizedStandardContains(query)
         case .artist:
-            return artist.localizedCaseInsensitiveContains(trimmed)
+            return artist.localizedStandardContains(query)
         }
     }
 
@@ -396,8 +348,7 @@ struct PlaybackState {
     static func playlistFiltered(_ rows: [(index: Int, title: String, artist: String, duration: Double)], query: String) -> [(index: Int, title: String, artist: String, duration: Double)] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return rows }
-        let needle = trimmed.lowercased()
-        return rows.filter { $0.title.lowercased().contains(needle) || $0.artist.lowercased().contains(needle) }
+        return rows.filter { searchPasses(scope: .all, title: $0.title, artist: $0.artist, query: trimmed) }
     }
 
     /// Playlist share text (YTM's playlist share): a plain-text export —
@@ -417,7 +368,7 @@ struct PlaybackState {
     /// the core test layer pins the layout. A blank line (instrumental
     /// markers) still shares — the stamp keeps the card self-explanatory.
     static func lyricShareText(line: String, track: String, artist: String, at seconds: Double) -> String {
-        let stamp = String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+        let stamp = clockText(seconds)
         var card = "♪ \(line)\n"
         card += "\n— \(track) · \(artist)\n"
         card += "\n（在 \(stamp) 收听）"

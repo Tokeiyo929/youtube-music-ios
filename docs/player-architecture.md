@@ -7,4 +7,4 @@
 
 本项目只借鉴交互和状态设计，媒体播放使用 Apple AVFoundation 与 AVKit。MusicPlayerModel 统一管理音频播放器、视频播放器、播放进度、模式切换和歌词索引。LyricLine 把 mm:ss 转成秒数，LyricsView 使用 ScrollViewReader 把当前歌词滚动到中心。
 
-模式切换会保存当前进度，把另一个播放器 seek 到相同位置，再按原来的播放状态继续。真实目录服务接入时可以继续沿用带绝对时间戳的 LyricLine 数据结构。
+切换 Song／Video 时，先暂停当前播放器，再将目标播放器移到同一进度，并延续播放状态和倍速。队列保存当前曲目及位置，音频可以从本地缓存打开。流地址按 Bilibili 的 bvid 和 cid 解析，只有当前请求的结果可以替换播放器。播放结束由 AVFoundation 通知，目录时长用于进度显示与歌词同步。

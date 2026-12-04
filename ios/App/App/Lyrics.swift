@@ -6,18 +6,24 @@ struct LyricLine: Identifiable {
     let time: String
     let text: String
 
-    /// Both standard LRC timestamp spellings work: `mm:ss.xx` and the colon
-    /// variant `mm:ss:xx`, with fractional seconds of any length. Anything
-    /// unparsable lands at zero rather than silently shifting the timeline.
     init(time: String, text: String) {
+        self.init(time: time, text: text, seconds: Self.timestamp(time[...]) ?? 0)
+    }
+
+    private init(time: String, text: String, seconds: Double) {
         self.time = time
         self.text = text
-        let parts = time.split(whereSeparator: { $0 == ":" || $0 == "." }).compactMap { Double($0) }
-        switch parts.count {
-        case 2: self.seconds = parts[0] * 60 + parts[1]
-        case 3: self.seconds = parts[0] * 60 + parts[1] + parts[2] / 100
-        default: self.seconds = 0
-        }
+        self.seconds = seconds
+    }
+
+    private static func timestamp(_ time: Substring) -> Double? {
+        let parts = time.split(omittingEmptySubsequences: false) { $0 == ":" || $0 == "." }
+        guard (2...3).contains(parts.count),
+              parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }),
+              let minutes = Double(parts[0]), let seconds = Double(parts[1]) else { return nil }
+        let fraction = parts.count == 3 ? Double("0.\(parts[2])") ?? 0 : 0
+        let value = minutes * 60 + seconds + fraction
+        return value.isFinite ? value : nil
     }
 
     /// One LRC line can carry several timestamps (`[00:08.34][00:32.45]text`),
@@ -25,18 +31,17 @@ struct LyricLine: Identifiable {
     /// `[offset:…]`) and unbracketed text yield nothing instead of leaking
     /// brackets into the lyrics.
     static func parse(_ raw: Substring) -> [LyricLine] {
-        var timestamps: [Substring] = []
+        var timestamps: [(tag: Substring, seconds: Double)] = []
         var body = raw[...]
         while body.hasPrefix("["), let close = body.firstIndex(of: "]") {
             let tag = body[body.index(after: body.startIndex)..<close]
-            let parts = tag.split(whereSeparator: { $0 == ":" || $0 == "." })
-            guard parts.count >= 2, parts.allSatisfy({ !$0.isEmpty && Double($0) != nil }) else { return [] }
-            timestamps.append(tag)
+            guard let seconds = timestamp(tag) else { return [] }
+            timestamps.append((tag, seconds))
             body = body[body.index(after: close)...]
         }
-        guard let first = timestamps.first else { return [] }
+        guard !timestamps.isEmpty else { return [] }
         let text = String(body).trimmingCharacters(in: .whitespaces)
-        return timestamps.map { LyricLine(time: String($0), text: text) }
+        return timestamps.map { LyricLine(time: String($0.tag), text: text, seconds: $0.seconds) }
     }
 }
 
@@ -102,17 +107,6 @@ struct Danmaku: Equatable {
 /// simple — malformed attributes and empty texts drop out one entry at a
 /// time rather than aborting the whole file.
 enum DanmakuParser {
-    /// The comments on screen during [seconds, seconds + window): a
-    /// comment enters when playback reaches it and stays `window` seconds
-    /// (the app renders its own travel duration per lane).
-    static func visible(_ danmaku: [Danmaku], at seconds: Double, window: Double = DanmakuLayout.window) -> [Danmaku] {
-        var hits: [Danmaku] = []
-        for entry in danmaku where entry.seconds <= seconds && seconds - entry.seconds < window {
-            hits.append(entry)
-        }
-        return hits
-    }
-
     static func parse(_ data: Data) -> [Danmaku] {
         guard let xml = String(data: data, encoding: .utf8) else { return [] }
         var result: [Danmaku] = []
@@ -127,7 +121,7 @@ enum DanmakuParser {
             }
             cursor = close.upperBound
         }
-        return result
+        return result.sorted { $0.seconds < $1.seconds }
     }
 
     /// One entry's attribute line + text; nil for truncated attribute
@@ -138,6 +132,7 @@ enum DanmakuParser {
         let fields = attrs.split(separator: ",", omittingEmptySubsequences: false)
         guard fields.count >= 7,
               let seconds = Double(fields[0]),
+              seconds.isFinite, seconds >= 0,
               let mode = Int(fields[1]),
               let color = Int(fields[3]),
               (1...5).contains(mode),
@@ -188,8 +183,21 @@ enum DanmakuLayout {
     /// from the visible window alone would re-lane a comment mid-flight
     /// every time an older one expired).
     static func entries(on danmaku: [Danmaku], at seconds: Double, window: Double = DanmakuLayout.window) -> [DanmakuEntry] {
+        guard seconds.isFinite, window > 0 else { return [] }
+        var start = 0
+        var end = danmaku.count
+        while start < end {
+            let middle = start + (end - start) / 2
+            if seconds - danmaku[middle].seconds >= window {
+                start = middle + 1
+            } else {
+                end = middle
+            }
+        }
         var result: [DanmakuEntry] = []
-        for (index, entry) in danmaku.enumerated() where entry.seconds <= seconds && seconds - entry.seconds < window {
+        for index in start..<danmaku.count {
+            let entry = danmaku[index]
+            guard entry.seconds <= seconds else { break }
             result.append(DanmakuEntry(id: index, comment: entry, lane: index % laneCount, elapsed: seconds - entry.seconds))
         }
         return result

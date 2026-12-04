@@ -61,10 +61,15 @@ enum StreamCache {
         for url in files { try? FileManager.default.removeItem(at: url) }
     }
 
-    static func store(_ data: Data, to destination: URL) {
-        try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: destination, options: .atomic)
+    private static func store(_ data: Data, to destination: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: destination, options: .atomic)
+        } catch {
+            return false
+        }
         evict()
+        return has(destination)
     }
 
     /// Warms the cache from a freshly resolved CDN URL. The URL is signed
@@ -78,8 +83,7 @@ enum StreamCache {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty
         else { return false }
-        store(data, to: destination)
-        return true
+        return store(data, to: destination)
     }
 
     /// Smart Downloads worklist: liked tracks lead, recent history fills in,
@@ -146,17 +150,13 @@ enum StreamCache {
         return !isExpensive && !isConstrained
     }
 
-    /// Smart Downloads cache readout: the bvids whose audio already sits on
-    /// disk, extracted from file names of the shape bvid-cid.kind (BV ids
-    /// are alphanumeric, so the last dash separates them). Pure so the core
-    /// test layer can pin the .audio filter and the dash-splitting.
-    static func cachedBvids(from entries: [Entry]) -> Set<String> {
-        var bvids: Set<String> = []
-        for entry in entries where entry.name.hasSuffix(".audio") {
-            let stem = String(entry.name.dropLast(".audio".count))
-            if let dash = stem.lastIndex(of: "-") { bvids.insert(String(stem[..<dash])) }
+    static func cachedAudioCids(from entries: [Entry]) -> [String: Set<UInt64>] {
+        var tracks: [String: Set<UInt64>] = [:]
+        for entry in entries {
+            guard let key = parsed(entry.name), key.kind == "audio" else { continue }
+            tracks[key.bvid, default: []].insert(key.cid)
         }
-        return bvids
+        return tracks
     }
 
     /// Oldest-first eviction until the directory fits the cap. Returns the
