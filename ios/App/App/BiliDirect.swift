@@ -433,6 +433,18 @@ final class BiliDirectClient {
     /// 这条接口的风控放行与否本地 curl 探不到（Windows 出口直连被 WAF
     /// 拦成 HTML 中间页，见 2026-12-04 探针），失败由调用方降级为不显示。
     func view(bvid: String) async throws -> BiliVideoDetail {
+        do {
+            return try await viewOnce(bvid: bvid)
+        } catch {
+            // run 47336345008 的控制台证实 WAF 只盯会话首拍：种子曲首拍
+            // 回 HTML 挑战，切歌后的再拍原样拿到 200。退半秒重拍一次，
+            // 让首屏的种子曲也有卡；两拍都拒才向上抛。
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            return try await viewOnce(bvid: bvid)
+        }
+    }
+
+    private func viewOnce(bvid: String) async throws -> BiliVideoDetail {
         let url = URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)")!
         let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
         guard let detail = BiliVideoDetail.decode(data) else {
