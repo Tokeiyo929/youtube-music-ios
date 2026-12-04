@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}, presentComments: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -14,7 +14,7 @@ enum TestHarness {
             // then captures the home screen instead of the app (the runner's
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
-            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch, enqueueSearchHit: enqueueSearchHit, playSearchHit: playSearchHit, reopenSearch: reopenSearch, presentShare: presentShare) }
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch, enqueueSearchHit: enqueueSearchHit, playSearchHit: playSearchHit, reopenSearch: reopenSearch, presentShare: presentShare, presentComments: presentComments) }
         }
         #endif
     }
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void, presentShare: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void, presentShare: @escaping () -> Void, presentComments: @escaping () -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -192,9 +192,43 @@ enum TestHarness {
                                                                                         presentShare()
                                                                                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                                                                             writeMarker(mode: "smoke", name: "11-share")
-                                                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
-                                                                                                writeResult(mode: "smoke")
-                                                                                                finish()
+                                                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                                                                                // The twelfth capture proves
+                                                                                                // the comment entry: the chip
+                                                                                                // is a Button, so the sheet
+                                                                                                // opens programmatically —
+                                                                                                // no UIKit shim needed. The
+                                                                                                // share sheet must close
+                                                                                                // first (a present over a
+                                                                                                // presented activity sheet
+                                                                                                // fails silently), then the
+                                                                                                // SwiftUI comment sheet
+                                                                                                // slides in and its first
+                                                                                                // reply/main page fetches
+                                                                                                // over the network. 3s covers
+                                                                                                // the slide-in plus the first
+                                                                                                // rows: whatever the fetch
+                                                                                                // shows (rows, spinner, or
+                                                                                                // the retry row) the capture
+                                                                                                // proves the sheet and the
+                                                                                                // chip wired it; the console
+                                                                                                // COMMENTS lines are the
+                                                                                                // fetch verdict, same contract
+                                                                                                // as the detail card. No
+                                                                                                // re-activation, same
+                                                                                                // 03+ contract as 11.
+                                                                                                harnessDismissTop()
+                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                                                                                    logPresentation(stage: "12-capture")
+                                                                                                    presentComments()
+                                                                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                                                                                        writeMarker(mode: "smoke", name: "12-comments")
+                                                                                                        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+                                                                                                            writeResult(mode: "smoke")
+                                                                                                            finish()
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
                                                                                             }
                                                                                         }
                                                                                     }

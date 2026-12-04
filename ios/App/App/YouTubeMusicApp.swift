@@ -360,6 +360,21 @@ final class MusicPlayerModel {
         }
     }
 
+    /// Test-only close for the smoke tour: after 11-share the system share
+    /// sheet is still up, and the tour's next step (12-comments) presents
+    /// the SwiftUI comment sheet — a present over a presented activity
+    /// sheet fails silently, so dismiss the topmost controller first.
+    func harnessDismissTop() {
+        var topVC = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
+            .rootViewController
+        while let presented = topVC?.presentedViewController { topVC = presented }
+        print("HARNESS dismiss: top=\(String(describing: type(of: topVC)))"); fflush(stdout)
+        topVC?.dismiss(animated: true) {
+            print("HARNESS dismiss top done"); fflush(stdout)
+        }
+    }
+
     /// Test-only seed for the smoke tour's fullscreen capture: the adopted
     /// sample cid's real archive is empty (probe showed 0 comments), so the
     /// 05-fullscreen shot would prove nothing about the overlay. Seeds a
@@ -2185,6 +2200,9 @@ struct MusicHomeView: View {
         .sheet(isPresented: $isAlbumPresented) {
             AlbumDetailView(name: albumDetailName)
         }
+        .sheet(isPresented: $isCommentsPresented) {
+            CommentsView(bvid: player.track.bvid)
+        }
         .onChange(of: player.isLyricsPresented) { _, up in
             // Fires only if @Observable observation reaches this view; if this
             // prints but the sheet never appears, the fault is presentation-
@@ -2236,6 +2254,9 @@ struct MusicHomeView: View {
             }, presentShare: {
                 print("HARNESS presentShare fired"); fflush(stdout)
                 model.harnessPresentShare()
+            }, presentComments: {
+                print("HARNESS presentComments fired"); fflush(stdout)
+                isCommentsPresented = true
             })
         }
     }
@@ -2594,6 +2615,9 @@ struct MusicHomeView: View {
     /// Fullscreen video (YTM's video expand), opened from the square's
     /// corner button and closed from the fullscreen overlay.
     @State private var isVideoFullscreen = false
+    /// Comment sheet (YTM's comment page), opened from the action row's
+    /// comment chip; the view fetches its own pages.
+    @State private var isCommentsPresented = false
 
     private var actionRow: some View {
         HStack(spacing: 8) {
@@ -2628,7 +2652,26 @@ struct MusicHomeView: View {
                 .accessibilityLabel(player.isDisliked ? "取消踩" : "踩")
             }
             .background(PlayerStyle.surface, in: Capsule())
-            actionButton("bubble.left.fill", value: "4")
+            // Comments chip, YouTube Music's comment entry: opens the
+            // comment sheet fetched from reply/main. The count is the real
+            // archive reply total (raw digits — countText's 万/亿 are CJK
+            // and CJK glyphs vanish under minimumScaleFactor chips, CI
+            // 46895213889); without a detail card the chip is icon-only.
+            Button {
+                isCommentsPresented = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "bubble.left.fill")
+                    if let reply = archiveDetail?.reply {
+                        Text(String(reply))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(PlayerStyle.surface, in: Capsule())
+                .lineLimit(1)
+            }
+            .accessibilityLabel("评论")
             // Save chip, YouTube Music's save-to-playlist menu: every local
             // list toggles the playing track's membership; 新建歌单 creates
             // a list with the track already in it.
@@ -2855,6 +2898,180 @@ struct PlayingBarsIndicator: View {
             .frame(height: 14, alignment: .bottom)
         }
         .accessibilityLabel("正在播放")
+    }
+}
+
+/// 评论页（YTM 的 comment sheet）：从 actionRow 的评论 chip 打开，
+/// x/v2/reply/main cursor 翻页热门序拉取。加载失败显示可重试的错误
+/// 行——评论是增强不是依赖，网络在 CI 上偶发 WAF 挑战（详情卡先例），
+/// 失败不得把 sheet 变成白屏。
+struct CommentsView: View {
+    let bvid: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var comments: [BiliComment] = []
+    @State private var nextCursor: Int?
+    @State private var isEnd = false
+    @State private var allCount = 0
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    private enum FetchStage { case first, more }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if comments.isEmpty {
+                    emptyState
+                } else {
+                    listState
+                }
+            }
+            .navigationTitle("评论")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task { await load(.first) }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            if isLoading && comments.isEmpty {
+                ProgressView().tint(.white)
+            } else if let message = errorMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .multilineTextAlignment(.center)
+                Button("重试") { Task { await load(.first) } }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Image(systemName: "bubble.left")
+                    .font(.title2)
+                    .foregroundStyle(PlayerStyle.muted)
+                Text("还没有评论")
+                    .font(.footnote)
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var listState: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                ForEach(comments) { comment in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 10) {
+                            AsyncImage(url: comment.avatarURL) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Circle().fill(Color.white.opacity(0.12))
+                            }
+                            .frame(width: 32, height: 32)
+                            .clipShape(Circle())
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(comment.uname)
+                                    .font(.caption2)
+                                    .foregroundStyle(PlayerStyle.muted)
+                                    .lineLimit(1)
+                                Text(comment.timeText)
+                                    .font(.caption2)
+                                    .foregroundStyle(PlayerStyle.muted.opacity(0.7))
+                            }
+                            Spacer(minLength: 0)
+                            HStack(spacing: 4) {
+                                Image(systemName: "hand.thumbsup")
+                                Text(String(comment.like))
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                        }
+                        Text(comment.message)
+                            .font(.subheadline)
+                            .foregroundStyle(.white)
+                        if comment.nestedCount > 0 {
+                            Label("\(comment.nestedCount) 条回复", systemImage: "arrowshape.turn.up.left")
+                                .font(.caption2)
+                                .foregroundStyle(PlayerStyle.muted)
+                        }
+                    }
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    if comment.id != comments.last?.id { Divider().opacity(0.4) }
+                }
+                footer
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.vertical, 12)
+            }
+            .padding(.vertical, 8)
+        }
+    }
+
+    @ViewBuilder private var footer: some View {
+        if isEnd {
+            Text("没有更多评论了 · 共 \(allCount) 条")
+                .font(.caption)
+                .foregroundStyle(PlayerStyle.muted)
+                .frame(maxWidth: .infinity, alignment: .center)
+        } else if isLoading {
+            HStack(spacing: 8) {
+                ProgressView().tint(.white)
+                Text("加载中…")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+        } else if let message = errorMessage {
+            VStack(spacing: 8) {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+                Button("重试") { Task { await load(.more) } }
+                    .font(.caption)
+                    .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+        } else {
+            Button("加载更多") { Task { await load(.more) } }
+                .buttonStyle(.bordered)
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
+
+    /// 翻页加载。first 复位全部状态；more 追加。失败时保留已加载内容
+    /// （more 在列表底部换错误行，first 在空态换重试按钮），错误文案
+    /// 打 stdout 留证据，与 SEARCH/VIEW/COMMENTS 客户端行同一裁决链。
+    private func load(_ stage: FetchStage) async {
+        guard !isLoading else { return }
+        let cursor: Int
+        if stage == .first {
+            cursor = 0
+        } else {
+            guard let next = nextCursor, !isEnd else { return }
+            cursor = next
+        }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let page = try await BiliDirectClient.shared.comments(bvid: bvid, cursor: cursor)
+            if stage == .first {
+                comments = page.comments
+            } else {
+                comments += page.comments
+            }
+            nextCursor = page.nextCursor
+            isEnd = page.isEnd
+            allCount = page.allCount
+            print("COMMENTS loaded \(page.comments.count) rows cursor=\(cursor) all=\(page.allCount) end=\(page.isEnd)"); fflush(stdout)
+        } catch {
+            errorMessage = "评论加载失败，检查网络后重试"
+            print("COMMENTS load fail stage=\(stage) cursor=\(cursor): \(error)"); fflush(stdout)
+        }
     }
 }
 

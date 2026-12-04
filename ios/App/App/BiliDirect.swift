@@ -526,6 +526,26 @@ final class BiliDirectClient {
         wbiKeyFetchedAt = Date()
         return key
     }
+
+    /// 评论列表：x/v2/reply/main 的 cursor 翻页。老分页接口 x/v2/reply
+    /// 现在只回热评 3 条且 pn/ps 翻页全空（2026-12-05 探针），main 是
+    /// 现行端点且免 wbi 签名。oid 只认 aid，而端上全链路只携带 bvid，
+    /// 所以先走 BiliIDConverter 的纯数学转换——零网络，绕开 view 家族
+    /// 的按请求掷骰 WAF。mode=3 热门序（接口 support_mode [2,3]）。
+    func comments(bvid: String, cursor: Int) async throws -> BiliCommentPage {
+        guard let aid = BiliIDConverter.aid(from: bvid) else {
+            throw BiliDirectError.badBvid
+        }
+        let url = URL(string: "https://api.bilibili.com/x/v2/reply/main?jsonp=jsonp&type=1&oid=\(aid)&mode=3&next=\(cursor)")!
+        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        guard let page = BiliCommentPage.decode(data) else {
+            // 与 SEARCH/VIEW 同款证据：解不开时把响应头 600 字节打到
+            // stdout，WAF HTML 中间页、-412 拒绝体在 CI 控制台一眼可辨。
+            print("COMMENTS decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badCommentsResponse
+        }
+        return page
+    }
 }
 
 enum BiliDirectError: Error {
@@ -534,4 +554,132 @@ enum BiliDirectError: Error {
     case badPageListResponse
     case badViewResponse
     case badStatResponse
+    case badCommentsResponse
+    case badBvid
+}
+
+// MARK: - BV↔AV 纯数学转换
+
+/// BVID ↔ AID 互转，纯位运算零网络——评论接口的 oid 只认 aid，而端上
+/// 全链路（搜索行/pagelist/view）只携带 bvid。算法是公开的知乎版本：
+/// XOR/MASK 双掩码 + 3↔9、4↔7 两处字符交换 + 58 字符表。转换不触网，
+/// 天然绕开 view 家族按请求掷骰的 WAF；双向 roundtrip 在 core 测试
+/// 离线回归，与 pagelist?aid= 同 cid 的交叉验证过
+/// （BV1d6Et6WE8E → 116708824058879，2026-12-05 探针）。
+enum BiliIDConverter {
+    private static let xorCode: UInt64 = 23_442_827_791_579
+    private static let maskCode: UInt64 = 2_251_799_813_685_247
+    private static let maxAid: UInt64 = 1 << 51
+    private static let base: UInt64 = 58
+    /// 官方 58 字符表（bilibili-api-python 同源），顺序即 base-58 的 0..57。
+    private static let alphabet = Array(
+        "FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy1mUSDQX9RdoZf"
+    )
+
+    /// BV 号转 AV 号。格式不符或含表外字符返回 nil。
+    static func aid(from bvid: String) -> UInt64? {
+        guard bvid.count == 12, bvid.hasPrefix("BV1") else { return nil }
+        var chars = Array(bvid)
+        chars.swapAt(3, 9)
+        chars.swapAt(4, 7)
+        var tmp: UInt64 = 0
+        for c in chars[3...] {
+            guard let idx = alphabet.firstIndex(of: c) else { return nil }
+            tmp = tmp &* base &+ UInt64(idx)
+        }
+        return (tmp & maskCode) ^ xorCode
+    }
+
+    /// AV 号转 BV 号（补 maxAid 位是为了让高位数字以固定长度展开）。
+    static func bvid(from aid: UInt64) -> String {
+        var bytes = Array("BV1000000000")
+        var idx = 11
+        var tmp = (maxAid | aid) ^ xorCode
+        while tmp != 0 {
+            bytes[idx] = alphabet[Int(tmp % base)]
+            tmp /= base
+            idx -= 1
+        }
+        bytes.swapAt(3, 9)
+        bytes.swapAt(4, 7)
+        return String(bytes)
+    }
+}
+
+// MARK: - 评论解码
+
+/// x/v2/reply/main 的一条评论。rpid/oid 这些 int8 大数不参与定位（列表
+/// 用 rpid_str 字符串做 id），只解码展示需要的列。
+struct BiliComment: Identifiable, Equatable {
+    let id: String
+    let uname: String
+    let avatarURL: URL?
+    let message: String
+    let like: Int
+    /// 楼中楼回复数（rcount），0 表示没有内层回复。
+    let nestedCount: Int
+    let timeText: String
+
+    /// ctime 是 Unix 秒，展示成 B 站风格的相对时间。now 可注入以便
+    /// core 测试离线断言。
+    static func relativeTime(from unixSeconds: Int, now: Int = Int(Date().timeIntervalSince1970)) -> String {
+        let diff = max(0, now - unixSeconds)
+        if diff < 60 { return "刚刚" }
+        if diff < 3600 { return "\(diff / 60)分钟前" }
+        if diff < 86400 { return "\(diff / 3600)小时前" }
+        if diff < 86400 * 30 { return "\(diff / 86400)天前" }
+        if diff < 86400 * 365 { return "\(diff / 86400 / 30)个月前" }
+        return "\(diff / 86400 / 365)年前"
+    }
+}
+
+/// 一页评论 + 翻页游标。nextCursor 为 nil 或 isEnd 为真表示没有下一页。
+struct BiliCommentPage: Equatable {
+    let comments: [BiliComment]
+    let nextCursor: Int?
+    let isEnd: Bool
+    let allCount: Int
+
+    /// 解码 reply/main 的 data 节。replies 在 0 条评论时是 null，like/
+    /// rcount/ctime 是裸 JSON 数字（B 站直连无 worker 的 int8 引号问题）。
+    /// now 注入让相对时间在 core 测试里确定。
+    static func decode(_ data: Data, now: Int = Int(Date().timeIntervalSince1970)) -> BiliCommentPage? {
+        struct Payload: Decodable {
+            struct Reply: Decodable {
+                struct Member: Decodable { let uname: String; let avatar: String }
+                struct Content: Decodable { let message: String }
+                let like: Int
+                let rcount: Int
+                let ctime: Int
+                let rpid_str: String
+                let member: Member
+                let content: Content
+            }
+            struct Cursor: Decodable {
+                let next: Int?
+                let is_end: Bool
+                let all_count: Int
+            }
+            let replies: [Reply]?
+            let cursor: Cursor
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        let comments = (payload.replies ?? []).map { reply in
+            BiliComment(
+                id: reply.rpid_str,
+                uname: reply.member.uname,
+                avatarURL: URL(string: reply.member.avatar),
+                message: reply.content.message,
+                like: reply.like,
+                nestedCount: reply.rcount,
+                timeText: relativeTime(from: reply.ctime, now: now)
+            )
+        }
+        return BiliCommentPage(
+            comments: comments,
+            nextCursor: payload.cursor.next,
+            isEnd: payload.cursor.is_end,
+            allCount: payload.cursor.all_count
+        )
+    }
 }

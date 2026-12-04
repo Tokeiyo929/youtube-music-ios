@@ -1520,6 +1520,38 @@ struct CorePlaybackTests {
         precondition(BiliVideoDetail.countText(12345) == "1.2万", "万 counts scale to one decimal")
         precondition(BiliVideoDetail.countText(20000) == "2万", "exact-tier counts drop the .0")
         precondition(BiliVideoDetail.countText(150_000_000) == "1.5亿", "亿 counts scale")
+
+        // BV↔AV conversion: pure math, so the ground-truth pairs are the
+        // probes' cross-validated ones (pagelist?aid= returned the same cid
+        // as pagelist?bvid= for BV1d6Et6WE8E on 2026-12-05). Roundtrips must
+        // close exactly, and malformed input yields nil instead of garbage.
+        precondition(BiliIDConverter.aid(from: "BV1d6Et6WE8E") == 116_708_824_058_879, "seed bvid converts to its probe-verified aid")
+        precondition(BiliIDConverter.aid(from: "BV1GJ411x7h7") == 80433022, "the rickroll converts to its known aid")
+        precondition(BiliIDConverter.bvid(from: 116_708_824_058_879) == "BV1d6Et6WE8E", "the seed aid converts back")
+        precondition(BiliIDConverter.bvid(from: 80433022) == "BV1GJ411x7h7", "the rickroll aid converts back")
+        precondition(BiliIDConverter.aid(from: "BV1d6Et6WE8") == nil, "a short bvid yields nil")
+        precondition(BiliIDConverter.aid(from: "AV1d6Et6WE8E") == nil, "a wrong prefix yields nil")
+
+        // Comments decode: reply/main's page shape — replies may be null on
+        // an empty archive, cursor carries pagination, and the relative time
+        // comes from an injected now so the assertion is deterministic.
+        let now = 1_800_000_000
+        let commentsJSON = """
+        {"code":0,"data":{"replies":[{"rpid_str":"321","member":{"uname":"艾哥哥mix","avatar":"https://i1.hdslb.com/bfs/face/x.jpg"},"content":{"message":"补档6次了[打call]"},"like":3910,"rcount":56,"ctime":1799999345}],"cursor":{"next":2,"is_end":false,"all_count":7079}}}
+        """
+        let page = BiliCommentPage.decode(Data(commentsJSON.utf8), now: now)
+        precondition(page?.comments.count == 1, "one reply decodes")
+        precondition(page?.comments[0].id == "321" && page?.comments[0].uname == "艾哥哥mix", "reply identity decodes")
+        precondition(page?.comments[0].message == "补档6次了[打call]", "message decodes verbatim")
+        precondition(page?.comments[0].like == 3910 && page?.comments[0].nestedCount == 56, "like and nested counts decode")
+        precondition(page?.comments[0].timeText == "10分钟前", "relative time uses the injected now")
+        precondition(page?.nextCursor == 2 && page?.isEnd == false && page?.allCount == 7079, "cursor decodes for paging")
+        let emptyJSON = """
+        {"code":0,"data":{"replies":null,"cursor":{"next":0,"is_end":true,"all_count":0}}}
+        """
+        let empty = BiliCommentPage.decode(Data(emptyJSON.utf8), now: now)
+        precondition(empty?.comments.isEmpty == true && empty?.isEnd == true, "a null replies list decodes as an empty page")
+        precondition(BiliCommentPage.decode(Data("{\"code\":-412}".utf8)) == nil, "a rejection body decodes nil")
     }
 
 }
