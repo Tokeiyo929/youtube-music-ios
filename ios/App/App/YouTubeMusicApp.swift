@@ -246,6 +246,23 @@ final class MusicPlayerModel {
         harnessScrollHistory = true
     }
 
+    /// Test-only: asks the re-presented queue sheet to open in its search
+    /// filter state — a query plus a selected 版本 chip — so the sixth
+    /// smoke capture proves the version chips and their narrowed subset.
+    /// The QueueView reads the flag at onAppear (the same contract as
+    /// harnessScrollHistory: no post-presentation state change).
+    var harnessQueueFilter = false
+
+    /// Test-only entry for the sixth capture: flags the filter, closes the
+    /// queue sheet if it is still up under the dismissed fullscreen cover
+    /// (a stale presentation would swallow the re-present as a no-op and
+    /// onAppear would never fire), then reuses the queue presentation flow.
+    func harnessOpenFilteredQueue() {
+        harnessQueueFilter = true
+        isQueuePresented = false
+        harnessOpenQueue()
+    }
+
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
@@ -2126,6 +2143,12 @@ struct MusicHomeView: View {
                 // exactly the moment it needs to exist.
                 model.harnessSeedDanmaku()
                 isVideoFullscreen = true
+            }, closeFullscreen: {
+                print("HARNESS closeFullscreen fired"); fflush(stdout)
+                isVideoFullscreen = false
+            }, openFilteredQueue: {
+                print("HARNESS openFilteredQueue fired"); fflush(stdout)
+                model.harnessOpenFilteredQueue()
             })
         }
     }
@@ -2984,7 +3007,15 @@ struct QueueView: View {
             // before the sheet exists, so the scroll happens at appear time
             // with no post-presentation state change.
             .onAppear {
-                if player.harnessScrollHistory {
+                if player.harnessQueueFilter {
+                    // Sixth capture seeds the search state before the first
+                    // frame: the query diacritic-insensitively matches rows
+                    // of several release forms (Đã/DJ/Đề) and 官方MV is the
+                    // selected chip, so the capture shows the chips row and
+                    // the narrowed subset the filter leaves behind.
+                    query = "Đ"
+                    versionFilter = .mv
+                } else if player.harnessScrollHistory {
                     // A lazy List never materializes rows outside the
                     // viewport, so an anchor ~64 rows down has no
                     // registered value and proxy.scrollTo is a silent

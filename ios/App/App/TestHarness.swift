@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -14,7 +14,7 @@ enum TestHarness {
             // then captures the home screen instead of the app (the runner's
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
-            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen) }
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue) }
         }
         #endif
     }
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -101,9 +101,29 @@ enum TestHarness {
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                                         logPresentation(stage: "05-capture")
                                         writeMarker(mode: "smoke", name: "05-fullscreen")
-                                        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
-                                            writeResult(mode: "smoke")
-                                            finish()
+                                        // Sixth capture: the queue search's
+                                        // version chips. The fullscreen cover
+                                        // closes first (the home view's own
+                                        // state), then the queue re-presents
+                                        // with the filter flag set before the
+                                        // sheet exists — the same contract as
+                                        // 04, onAppear seeds the query and the
+                                        // selected 版本 chip — and the runner
+                                        // captures at the marker with no
+                                        // re-activation.
+                                        waitForAck("05-fullscreen") {
+                                            closeFullscreen()
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                                openFilteredQueue()
+                                                DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) {
+                                                    logPresentation(stage: "06-capture")
+                                                    writeMarker(mode: "smoke", name: "06-queue-filter")
+                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+                                                        writeResult(mode: "smoke")
+                                                        finish()
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
