@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -14,7 +14,7 @@ enum TestHarness {
             // then captures the home screen instead of the app (the runner's
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
-            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch, enqueueSearchHit: enqueueSearchHit, playSearchHit: playSearchHit, reopenSearch: reopenSearch) }
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch, enqueueSearchHit: enqueueSearchHit, playSearchHit: playSearchHit, reopenSearch: reopenSearch, presentShare: presentShare) }
         }
         #endif
     }
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void, presentShare: @escaping () -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -173,8 +173,30 @@ enum TestHarness {
                                                                                     logPresentation(stage: "10-capture")
                                                                                     writeMarker(mode: "smoke", name: "10-nowplaying")
                                                                                     DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
-                                                                                        writeResult(mode: "smoke")
-                                                                                        finish()
+                                                                                        // The eleventh capture proves the
+                                                                                        // share affordance: the share chip
+                                                                                        // is a SwiftUI Menu holding
+                                                                                        // ShareLink, and a Menu cannot be
+                                                                                        // opened programmatically — so the
+                                                                                        // tour presents the same system
+                                                                                        // share sheet ShareLink opens, with
+                                                                                        // the same bilibili URL, over the
+                                                                                        // topmost view controller. 1.5s
+                                                                                        // covers the sheet's slide-in; the
+                                                                                        // runner captures immediately at the
+                                                                                        // marker (no re-activation, same
+                                                                                        // contract as 03+ — presenting UI
+                                                                                        // under a re-launch tears its
+                                                                                        // surface, 865df98).
+                                                                                        logPresentation(stage: "11-capture")
+                                                                                        presentShare()
+                                                                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                                                                            writeMarker(mode: "smoke", name: "11-share")
+                                                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+                                                                                                writeResult(mode: "smoke")
+                                                                                                finish()
+                                                                                            }
+                                                                                        }
                                                                                     }
                                                                                 }
                                                                             }

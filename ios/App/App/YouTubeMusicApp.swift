@@ -341,6 +341,25 @@ final class MusicPlayerModel {
         }
     }
 
+    /// Test-only entry for the smoke tour's share capture: the share chip is
+    /// a SwiftUI Menu holding ShareLink, and a Menu cannot be opened
+    /// programmatically — so the tour presents the same system share sheet
+    /// ShareLink opens, with the same bilibili URL, on the key window's
+    /// topmost view controller. The 11-share capture then freezes the
+    /// sheet's URL preview.
+    func harnessPresentShare() {
+        note("share sheet requested")
+        var topVC = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
+            .rootViewController
+        while let presented = topVC?.presentedViewController { topVC = presented }
+        print("HARNESS share: top=\(String(describing: type(of: topVC))) url=\(track.bilibiliURL.absoluteString)"); fflush(stdout)
+        let sheet = UIActivityViewController(activityItems: [track.bilibiliURL], applicationActivities: nil)
+        topVC?.present(sheet, animated: true) {
+            print("HARNESS share sheet presented"); fflush(stdout)
+        }
+    }
+
     /// Test-only seed for the smoke tour's fullscreen capture: the adopted
     /// sample cid's real archive is empty (probe showed 0 comments), so the
     /// 05-fullscreen shot would prove nothing about the overlay. Seeds a
@@ -2214,6 +2233,9 @@ struct MusicHomeView: View {
             }, reopenSearch: {
                 print("HARNESS reopenSearch fired"); fflush(stdout)
                 model.harnessOpenSearch()
+            }, presentShare: {
+                print("HARNESS presentShare fired"); fflush(stdout)
+                model.harnessPresentShare()
             })
         }
     }
