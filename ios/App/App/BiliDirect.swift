@@ -29,12 +29,17 @@ enum WbiSign {
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
+    /// 参数按 key 字典序排序拼接。返回的字符串已编码，可直接追加到 URL。
+    static func encodedQuery(_ params: [String: String]) -> String {
+        params.keys.sorted()
+            .map { "\($0)=\(jsEncode(params[$0] ?? ""))" }
+            .joined(separator: "&")
+    }
+
     /// 参数按 key 字典序排序后拼接并附上 w_rid。返回的字符串已编码，
     /// 可以直接追加到请求 URL。
     static func signedQuery(_ params: [String: String], key: String) -> String {
-        let qs = params.keys.sorted()
-            .map { "\($0)=\(jsEncode(params[$0] ?? ""))" }
-            .joined(separator: "&")
+        let qs = encodedQuery(params)
         let rid = md5Hex(qs + key)
         return "\(qs)&w_rid=\(rid)"
     }
@@ -174,6 +179,22 @@ enum BiliSearch {
         return nil
     }
 
+    /// gaia 风控挑战的空载荷形状：code:0 但 data 里只有 v_voucher、没有
+    /// result。签名与 headers 都无辜（同参 curl/python 放行、URLSession
+    /// 被判），是客户端传输指纹被盯上的信号——客户端据此降级 unsigned
+    /// 老接口重试。纯函数，core 测试用真实挑战体 fixture 钉死。只在
+    /// decode 已失败后咨询，所以无需处理 result 同时存在的形状。
+    static func isChallenge(_ data: Data) -> Bool {
+        struct Payload: Decodable {
+            struct PayloadData: Decodable {
+                let v_voucher: String?
+            }
+            let data: PayloadData
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return false }
+        return payload.data.v_voucher != nil
+    }
+
     static func decode(_ data: Data) -> [BiliSearchItem]? {
         struct Payload: Decodable {
             struct PayloadData: Decodable {
@@ -268,25 +289,42 @@ final class BiliDirectClient {
 
     func search(keyword: String, page: Int = 1) async throws -> [BiliSearchItem] {
         let key = try await wbiKeyWithRefresh()
-        let params: [String: String] = [
+        let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key)
+        if let items = BiliSearch.decode(signedData) { return items }
+        let challenge = BiliSearch.isChallenge(signedData)
+        // The response body is the only evidence of which shape broke the
+        // decode — dump its head to stdout, where the smoke console and CI
+        // can correlate it with the failure state.
+        print("SEARCH signed decode fail challenge=\(challenge): \(String(data: signedData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        guard challenge else { throw BiliDirectError.badSearchResponse }
+        // gaia 挑战只认传输指纹，与签名无关：同一 headers 走 unsigned 老
+        // 接口（runner 探针证实同网络放行），响应形状相同、decode 共用。
+        let fallbackData = try await searchData(keyword: keyword, page: page, signed: false, key: nil)
+        if let items = BiliSearch.decode(fallbackData) { return items }
+        print("SEARCH fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        throw BiliDirectError.badSearchResponse
+    }
+
+    /// signed 走 wbi/search/type（query 自带 w_rid），unsigned 走老接口。
+    private func searchData(keyword: String, page: Int, signed: Bool, key: String?) async throws -> Data {
+        var params: [String: String] = [
             "search_type": "video",
             "keyword": keyword,
             "page": String(page),
-            "wts": String(Int(Date().timeIntervalSince1970)),
         ]
-        let query = WbiSign.signedQuery(params, key: key)
-        let url = URL(string: "https://api.bilibili.com/x/web-interface/wbi/search/type?\(query)")!
+        var path = "search/type"
+        if signed {
+            params["wts"] = String(Int(Date().timeIntervalSince1970))
+            path = "wbi/search/type"
+        }
+        let query = signed
+            ? WbiSign.signedQuery(params, key: key ?? "")
+            : WbiSign.encodedQuery(params)
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/\(path)?\(query)")!
         let (data, _) = try await session.data(
             for: request(url: url, referer: "https://search.bilibili.com/")
         )
-        guard let items = BiliSearch.decode(data) else {
-            // The response body is the only evidence of which field shape
-            // broke the decode — dump its head to stdout, where the smoke
-            // console and CI can correlate it with the failure state.
-            print("SEARCH decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badSearchResponse
-        }
-        return items
+        return data
     }
 
     /// pagelist(bvid) 取第一个分 P 的 cid。搜索结果不带 cid，这是

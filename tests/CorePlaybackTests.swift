@@ -1447,6 +1447,27 @@ struct CorePlaybackTests {
         precondition(driftedFirst.play == 64157644, "string play coerces to int")
         precondition(driftedFirst.durationSeconds == 419, "integer duration becomes seconds")
 
+        // gaia risk-control challenge: code:0 with only v_voucher in data
+        // (the exact shape the app's URLSession got on CI). This is the
+        // trigger for the unsigned-endpoint fallback in BiliDirectClient.
+        let challengeJSON = """
+        {"code":0,"message":"OK","ttl":1,"data":{"v_voucher":"voucher_f6130c64-5f29-4a11-b0ed-2b2d3ef54f26"}}
+        """
+        precondition(BiliSearch.isChallenge(Data(challengeJSON.utf8)), "v_voucher payload is a challenge")
+        precondition(!BiliSearch.isChallenge(Data(searchJSON.utf8)), "a result payload is not a challenge")
+        precondition(!BiliSearch.isChallenge(Data("{\"code\":-412,\"message\":\"\"}".utf8)), "a code-only rejection is not a challenge")
+
+        // The unsigned fallback shares the encodedQuery builder; pin its
+        // ordering so the fallback request keeps the same byte shape.
+        precondition(
+            WbiSign.encodedQuery([
+                "search_type": "video",
+                "keyword": "周杰伦 晴天",
+                "page": "1",
+            ]) == "keyword=%E5%91%A8%E6%9D%B0%E4%BC%A6%20%E6%99%B4%E5%A4%A9&page=1&search_type=video",
+            "unsigned query shares the signed ordering without w_rid"
+        )
+
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """
