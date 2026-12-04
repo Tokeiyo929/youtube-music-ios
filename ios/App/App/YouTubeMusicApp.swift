@@ -3002,9 +3002,13 @@ struct CommentsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .center)
         } else {
+            // 滚动到底自动翻页（YouTube Music 的评论区没有手动按钮）：
+            // footer 进入视口即触发下一页，保留可点的按钮兜底以防
+            // onAppear 在 LazyVStack 里被跳过。
             Button("加载更多") { Task { await load(.more) } }
                 .buttonStyle(.bordered)
                 .frame(maxWidth: .infinity, alignment: .center)
+                .onAppear { Task { await load(.more) } }
         }
     }
 
@@ -3033,7 +3037,10 @@ struct CommentsView: View {
             nextCursor = page.nextCursor
             isEnd = page.isEnd
             allCount = page.allCount
-            print("COMMENTS loaded \(page.comments.count) rows cursor=\(cursor) all=\(page.allCount) end=\(page.isEnd)"); fflush(stdout)
+            // 自动翻页死循环护栏：空页但游标未收尾时按到底处理，
+            // 否则 footer 复现即再触发，无评论的视频会狂打接口。
+            if comments.isEmpty && !isEnd { isEnd = true }
+            print("COMMENTS loaded \(page.comments.count) rows cursor=\(cursor) all=\(page.allCount) end=\(isEnd)"); fflush(stdout)
         } catch {
             errorMessage = "评论加载失败，检查网络后重试"
             print("COMMENTS load fail stage=\(stage) cursor=\(cursor): \(error)"); fflush(stdout)
