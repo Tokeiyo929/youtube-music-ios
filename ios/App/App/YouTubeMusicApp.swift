@@ -2917,10 +2917,15 @@ struct QueueView: View {
             // with no post-presentation state change.
             .onAppear {
                 if player.harnessScrollHistory {
-                    // The anchor row sits below the whole queue, so the
-                    // lazy List may not have materialized it on the first
-                    // frame — retry once after the layout settles, still
-                    // well before the capture marker.
+                    // A lazy List never materializes rows outside the
+                    // viewport, so an anchor ~64 rows down has no
+                    // registered value and proxy.scrollTo is a silent
+                    // no-op (run 47188078358: both attempts left the
+                    // capture at the queue top). Phase 1 hard-scrolls the
+                    // backing UIScrollView to the bottom through UIKit —
+                    // that materializes the history region — and the
+                    // delayed proxy call then refines onto the anchor.
+                    TestHarness.scrollFirstListToBottom()
                     proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                         proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)

@@ -119,6 +119,30 @@ enum TestHarness {
             waitForAck(name, retries: retries - 1, then: run)
         }
     }
+    /// Phase-1 of the smoke history scroll: hard-scrolls the first
+    /// UIScrollView found in the key window (the queue sheet's List) to its
+    /// bottom. SwiftUI's lazy List only registers `.id()` anchor values for
+    /// materialized rows, so ScrollViewProxy.scrollTo cannot reach a row
+    /// that never rendered; this UIKit nudge forces the region to exist,
+    /// and the delayed proxy call then lands on the anchor exactly.
+    static func scrollFirstListToBottom() {
+        let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
+        for window in scene?.windows ?? [] where !window.isHidden {
+            func findScroll(_ view: UIView) -> UIScrollView? {
+                if let scroll = view as? UIScrollView { return scroll }
+                for subview in view.subviews {
+                    if let found = findScroll(subview) { return found }
+                }
+                return nil
+            }
+            if let scroll = findScroll(window) {
+                let bottom = max(0, scroll.contentSize.height - scroll.bounds.height)
+                scroll.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+                print("HARNESS list bottom-nudge y=\(Int(bottom)) contentH=\(Int(scroll.contentSize.height))"); fflush(stdout)
+            }
+        }
+    }
+
     static func logPresentation(stage: String) {
         let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
         for window in scene?.windows ?? [] {
