@@ -236,8 +236,12 @@ final class MusicPlayerModel {
     /// observes this flag and scrolls through its own proxy.
     var harnessScrollHistory = false
 
-    /// Test-only entry driving the flag above from the smoke chain.
+    /// Test-only entry driving the flag above from the smoke chain. Seeds
+    /// the history store first (line 385's resume prefers a played bvid, and
+    /// the 04-queue capture needs the 最近播放 block non-empty), then flags
+    /// the scroll.
     func harnessScrollToHistory() {
+        harnessSeedHistory()
         note("history scroll requested")
         harnessScrollHistory = true
     }
@@ -293,6 +297,37 @@ final class MusicPlayerModel {
         }
         danmaku = seeded
         note("danmaku seeded n=\(seeded.count)")
+    }
+
+    /// Test-only seed for the smoke tour's queue capture: the 04-queue shot
+    /// opens on the 最近播放 block, but a fresh CI install has never played
+    /// anything, so LocalPlayHistory is empty and the section folds away —
+    /// leaving nothing for the convergent crawl to land on. Seeds every
+    /// queued bvid into the history store, spread across the four grouping
+    /// buckets (今天/昨天/本周/更早) with midnight-safe offsets so a run
+    /// started right after 00:00 cannot push a 今天 entry over into 昨天.
+    /// Refreshes the observed mirror so the sheet renders the rows at
+    /// presentation. No-ops outside -autoSmoke, so real installs keep their
+    /// real history.
+    func harnessSeedHistory() {
+        guard ProcessInfo.processInfo.arguments.contains("-autoSmoke") else { return }
+        let day: TimeInterval = 86400
+        let now = Date()
+        var seeded = 0
+        for (index, track) in queue.enumerated() {
+            let offset: TimeInterval
+            switch index % 4 {
+            case 0: offset = -(Double(index % 3) + 1)          // 今天: seconds back
+            case 1: offset = -day - Double(index % 5) * 60     // 昨天
+            case 2: offset = -3 * day - Double(index % 6) * 60 // 本周
+            default: offset = -(20 + Double(index % 8)) * day  // 更早
+            }
+            LocalPlayHistory.record(bvid: track.bvid, at: now.addingTimeInterval(offset))
+            seeded += 1
+        }
+        recentBvids = LocalPlayHistory.recentBvids()
+        note("history seeded n=\(seeded)")
+        print("HARNESS history seeded n=\(seeded)"); fflush(stdout)
     }
 
     private func watch(_ item: AVPlayerItem, label: String) {
