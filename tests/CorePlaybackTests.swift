@@ -1350,70 +1350,7 @@ struct CorePlaybackTests {
         let (_, junkResponse) = try await URLSession.shared.data(from: URL(string: "\(proxyBase.absoluteString)/stream")!)
         precondition((junkResponse as? HTTPURLResponse)?.statusCode == 400, "expected 400 for targetless request")
     }
-}
 
-/// Minimal HTTP origin for the proxy test: answers GET with a fixed body and
-/// echoes the header values the proxy was supposed to inject.
-final class EchoOriginServer {
-    let listener: NWListener
-    let queue = DispatchQueue(label: "core.test.origin")
-
-    var port: UInt16 { listener.port?.rawValue ?? 0 }
-
-    private init(listener: NWListener) { self.listener = listener }
-
-    static func start() async -> EchoOriginServer? {
-        guard let listener = try? NWListener(using: .tcp, on: .any) else { return nil }
-        let server = EchoOriginServer(listener: listener)
-        listener.newConnectionHandler = { server.serve($0) }
-        listener.start(queue: server.queue)
-        for _ in 0..<40 {
-            if server.port != 0 { return server }
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
-        return nil
-    }
-
-    private func serve(_ connection: NWConnection) {
-        connection.start(queue: queue)
-        receiveHead(connection, accumulated: Data())
-    }
-
-    private func receiveHead(_ connection: NWConnection, accumulated: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, isComplete, error in
-            guard let self, error == nil, !isComplete, let data else { connection.cancel(); return }
-            let buffer = accumulated + data
-            guard let headEnd = buffer.range(of: Data("\r\n\r\n".utf8)) else {
-                if buffer.count > 32 * 1024 { connection.cancel() } else { self.receiveHead(connection, accumulated: buffer) }
-                return
-            }
-            let head = String(decoding: buffer[..<headEnd.lowerBound], as: UTF8.self)
-            var headers: [String: String] = [:]
-            for line in head.components(separatedBy: "\r\n").dropFirst() {
-                guard let colon = line.firstIndex(of: ":") else { continue }
-                headers[String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()] =
-                    String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
-            }
-            let body = Data("HELLO-DASH-SEGMENT".utf8)
-            var response = "HTTP/1.1 200 OK\r\n"
-            response += "Content-Type: application/octet-stream\r\n"
-            response += "Content-Length: \(body.count)\r\n"
-            response += "Accept-Ranges: bytes\r\n"
-            response += "X-Echo-Referer: \(headers["referer"] ?? "MISSING")\r\n"
-            response += "X-Echo-User-Agent: \(headers["user-agent"] ?? "MISSING")\r\n"
-            response += "X-Echo-Range: \(headers["range"] ?? "MISSING")\r\n"
-            response += "Connection: close\r\n\r\n"
-            connection.send(content: Data(response.utf8) + body, completion: .contentProcessed { _ in
-                connection.cancel()
-            })
-        }
-    }
-
-    /// BiliDirect: the search/cid lane the app opens directly against
-    /// Bilibili after the worker-side route died on Cloudflare egress
-    /// gating. The signing must be byte-identical to the reference JS or
-    /// the API answers -412, so every vector below was computed once with
-    /// the reference implementation and pinned.
     static func biliDirectChecks() {
         // MD5 (RFC 1321 vectors + a CJK string, all precomputed).
         precondition(WbiSign.md5Hex("") == "d41d8cd98f00b204e9800998ecf8427e", "md5 empty string vector")
@@ -1498,4 +1435,64 @@ final class EchoOriginServer {
         precondition(BiliDirectClient.decodePagelistCID(Data(pageJSON.utf8)) == 279787336, "pagelist yields the first cid")
         precondition(BiliDirectClient.decodePagelistCID(Data("{}".utf8)) == nil, "empty pagelist yields nothing")
     }
+
+}
+
+/// Minimal HTTP origin for the proxy test: answers GET with a fixed body and
+/// echoes the header values the proxy was supposed to inject.
+final class EchoOriginServer {
+    let listener: NWListener
+    let queue = DispatchQueue(label: "core.test.origin")
+
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    private init(listener: NWListener) { self.listener = listener }
+
+    static func start() async -> EchoOriginServer? {
+        guard let listener = try? NWListener(using: .tcp, on: .any) else { return nil }
+        let server = EchoOriginServer(listener: listener)
+        listener.newConnectionHandler = { server.serve($0) }
+        listener.start(queue: server.queue)
+        for _ in 0..<40 {
+            if server.port != 0 { return server }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return nil
+    }
+
+    private func serve(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        receiveHead(connection, accumulated: Data())
+    }
+
+    private func receiveHead(_ connection: NWConnection, accumulated: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, isComplete, error in
+            guard let self, error == nil, !isComplete, let data else { connection.cancel(); return }
+            let buffer = accumulated + data
+            guard let headEnd = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+                if buffer.count > 32 * 1024 { connection.cancel() } else { self.receiveHead(connection, accumulated: buffer) }
+                return
+            }
+            let head = String(decoding: buffer[..<headEnd.lowerBound], as: UTF8.self)
+            var headers: [String: String] = [:]
+            for line in head.components(separatedBy: "\r\n").dropFirst() {
+                guard let colon = line.firstIndex(of: ":") else { continue }
+                headers[String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()] =
+                    String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            }
+            let body = Data("HELLO-DASH-SEGMENT".utf8)
+            var response = "HTTP/1.1 200 OK\r\n"
+            response += "Content-Type: application/octet-stream\r\n"
+            response += "Content-Length: \(body.count)\r\n"
+            response += "Accept-Ranges: bytes\r\n"
+            response += "X-Echo-Referer: \(headers["referer"] ?? "MISSING")\r\n"
+            response += "X-Echo-User-Agent: \(headers["user-agent"] ?? "MISSING")\r\n"
+            response += "X-Echo-Range: \(headers["range"] ?? "MISSING")\r\n"
+            response += "Connection: close\r\n\r\n"
+            connection.send(content: Data(response.utf8) + body, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+        }
+    }
+
 }
