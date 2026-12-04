@@ -2073,6 +2073,8 @@ struct MusicHomeView: View {
                         .padding(.top, 18)
                     playbackControls
                         .padding(.top, 16)
+                    upNextStrip
+                        .padding(.top, 14)
                     volumeRow
                         .padding(.top, 18)
                     HStack(spacing: 8) {
@@ -2449,6 +2451,42 @@ struct MusicHomeView: View {
                             .foregroundStyle(PlayerStyle.muted)
                     }
                 }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    /// YTM 播放页底部的 up-next 条：展示自动接续会播的那首（repeat 感知
+    /// 的 upcomingIndex），tap 打开队列。YTM 在进度条下也放了这条 NEXT
+    /// 提示；队列末尾且不循环时不出，与队列页的 接下来 徽记同源。
+    private var upNextStrip: some View {
+        Group {
+            if let next = player.upcomingIndex, next != player.queueIndex {
+                Button {
+                    player.isQueuePresented = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "list.bullet")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text("下一首")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text(player.queue[next].title)
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(PlayerStyle.surface, in: Capsule())
+                }
+                .accessibilityLabel("打开队列")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
