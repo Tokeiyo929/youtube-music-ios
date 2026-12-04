@@ -127,20 +127,24 @@ enum TestHarness {
     /// and the delayed proxy call then lands on the anchor exactly.
     static func scrollFirstListToBottom() {
         let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
+        var candidates: [UIScrollView] = []
         for window in scene?.windows ?? [] where !window.isHidden {
-            func findScroll(_ view: UIView) -> UIScrollView? {
-                if let scroll = view as? UIScrollView { return scroll }
-                for subview in view.subviews {
-                    if let found = findScroll(subview) { return found }
-                }
-                return nil
+            func collect(_ view: UIView) {
+                if let scroll = view as? UIScrollView { candidates.append(scroll) }
+                for subview in view.subviews { collect(subview) }
             }
-            if let scroll = findScroll(window) {
-                let bottom = max(0, scroll.contentSize.height - scroll.bounds.height)
-                scroll.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
-                print("HARNESS list bottom-nudge y=\(Int(bottom)) contentH=\(Int(scroll.contentSize.height))"); fflush(stdout)
-            }
+            collect(window)
         }
+        // The queue List dwarfs any root scroll view (64 rows plus the
+        // history/liked/daily sections), so the largest content wins — the
+        // player root could otherwise shadow it in traversal order.
+        guard let scroll = candidates.max(by: { $0.contentSize.height < $1.contentSize.height }) else {
+            print("HARNESS list bottom-nudge: no scroll view found"); fflush(stdout)
+            return
+        }
+        let bottom = max(0, scroll.contentSize.height - scroll.bounds.height)
+        scroll.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+        print("HARNESS list bottom-nudge y=\(Int(bottom)) contentH=\(Int(scroll.contentSize.height)) count=\(candidates.count)"); fflush(stdout)
     }
 
     static func logPresentation(stage: String) {
