@@ -306,6 +306,25 @@ final class MusicPlayerModel {
         }
     }
 
+    /// Test-only entry for the ninth capture: dismisses the search sheet
+    /// and plays the parked first hit through playSearchResult (the row-tap
+    /// semantics), reporting the playback verdict on stdout so the smoke
+    /// console and CI can correlate it with the 09-rowplay screenshot.
+    func harnessPlaySearchHit() {
+        note("search-hit play requested")
+        guard let hit = harnessSearchResults?.first else {
+            print("HARNESS rowplay: no search results parked"); fflush(stdout)
+            return
+        }
+        isSearchPresented = false
+        Task { [weak self] in
+            guard let self else { return }
+            await playSearchResult(hit)
+            print("HARNESS rowplay verdict: playing=\(track.bvid) index=\(queueIndex) duration=\(Int(track.duration))s"); fflush(stdout)
+            note("rowplay \(track.bvid)")
+        }
+    }
+
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
@@ -939,8 +958,37 @@ final class MusicPlayerModel {
             note("no cid for \(item.bvid)")
             return
         }
+        queue.append(Self.searchTrack(item, cid: cid))
+        if let toast = PlaybackState.appendedToast(count: 1) {
+            await showAppendToast(toast)
+        }
+    }
+
+    /// The search page's row tap (YouTube Music plays on row tap; the +
+    /// only queues): resolve the missing cid, reuse the queue entry when
+    /// the hit is already there, then start playback through the same
+    /// play(at:) path a queue row tap uses.
+    func playSearchResult(_ item: BiliSearchItem) async {
+        guard let cid = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid), cid != 0 else {
+            note("no cid for \(item.bvid)")
+            return
+        }
+        let index: Int
+        if let existing = queue.firstIndex(where: { $0.bvid == item.bvid }) {
+            index = existing
+        } else {
+            queue.append(Self.searchTrack(item, cid: cid))
+            index = queue.count - 1
+        }
+        await play(at: index)
+    }
+
+    /// The track shape shared by both search-page actions (row tap plays,
+    /// plus-button queues). Search hits come from bilibili, not the
+    /// classified catalog — no badge until a real one exists.
+    private static func searchTrack(_ item: BiliSearchItem, cid: UInt64) -> DemoTrack {
         let sample = DemoTrack.bilibiliSample
-        let track = DemoTrack(
+        return DemoTrack(
             title: item.title,
             artist: item.author,
             album: "搜索",
@@ -951,14 +999,8 @@ final class MusicPlayerModel {
             cid: cid,
             duration: Double(item.durationSeconds),
             playCount: 0,
-            // Search hits come from bilibili, not the classified catalog —
-            // no badge until a real one exists.
             version: ""
         )
-        queue.append(track)
-        if let toast = PlaybackState.appendedToast(count: 1) {
-            await showAppendToast(toast)
-        }
     }
 
     /// The album page's siblings (YTM's "more from the artist"): the hero
@@ -2160,6 +2202,9 @@ struct MusicHomeView: View {
             }, enqueueSearchHit: {
                 print("HARNESS enqueueSearchHit fired"); fflush(stdout)
                 model.harnessEnqueueSearchHit()
+            }, playSearchHit: {
+                print("HARNESS playSearchHit fired"); fflush(stdout)
+                model.harnessPlaySearchHit()
             })
         }
     }
@@ -2861,6 +2906,18 @@ struct MusicSearchView: View {
             .accessibilityLabel("加入队列")
         }
         .padding(.vertical, 2)
+        // Row tap plays now (YouTube Music's core interaction; the +
+        // button only queues). The pending set doubles as the double-tap
+        // guard, and the plus shows the same spinner while the cid
+        // resolves. An already-queued hit replays its existing entry.
+        .onTapGesture {
+            guard pendingBvids.insert(item.bvid).inserted else { return }
+            Task {
+                await player.playSearchResult(item)
+                pendingBvids.remove(item.bvid)
+                dismiss()
+            }
+        }
     }
 
     /// B 站播放数的紧凑中文记法（12345 → 1.2万），超万亿的量级不出现
