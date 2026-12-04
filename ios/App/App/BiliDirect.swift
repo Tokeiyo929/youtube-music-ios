@@ -153,12 +153,17 @@ enum BiliSearch {
         return out
     }
 
-    /// B 站返回 "4:30" 或 "1:02:03" 两种时长形状。
+    /// B 站返回 "4:30" 或 "1:02:03" 两种时长形状。任一组件解析失败
+    /// 即整体拒绝——compactMap 会静默丢掉 "x:30" 的 "x"，把垃圾时长
+    /// 当成 30 秒放进队列。
     static func durationSeconds(_ text: String) -> Int? {
-        let parts = text.split(separator: ":").compactMap { Int($0) }
-        guard !parts.isEmpty, parts.allSatisfy({ $0 >= 0 }) else { return nil }
+        let parts = text.split(separator: ":")
+        guard !parts.isEmpty else { return nil }
         var seconds = 0
-        for part in parts { seconds = seconds * 60 + part }
+        for part in parts {
+            guard let value = Int(part), value >= 0 else { return nil }
+            seconds = seconds * 60 + value
+        }
         return seconds
     }
 
