@@ -76,7 +76,12 @@ enum TestHarness {
                             // re-activation — the same contract as 03.
                             scrollHistory()
                             openQueue()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                            // The queue's onAppear starts the convergent
+                            // bottom crawl (up to ~6 passes × 0.4s before
+                            // the lazy List fully materializes), so the
+                            // capture marker waits 7s — well past a
+                            // converged crawl and its anchor refinement.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) {
                                 logPresentation(stage: "04-capture")
                                 writeMarker(mode: "smoke", name: "04-queue")
                                 // 05 must not start until 04 is actually on
@@ -131,7 +136,15 @@ enum TestHarness {
     /// materialized rows, so ScrollViewProxy.scrollTo cannot reach a row
     /// that never rendered; this UIKit nudge forces the region to exist,
     /// and the delayed proxy call then lands on the anchor exactly.
-    static func scrollFirstListToBottom(retries: Int = 8) {
+    /// Convergent bottom crawl for the smoke history scroll: a lazy List
+    /// reports a growing contentSize as rows materialize (run 47250088842:
+    /// 983pt on the first frame; run 47252746187 froze mid-list at 3999pt),
+    /// and an anchor below the materialized region stays unregistered, so
+    /// ScrollViewProxy.scrollTo cannot reach it in one shot. Each pass
+    /// hard-scrolls to the current bottom, which materializes the next
+    /// viewport; when the size stops changing the whole List exists and
+    /// `onConverged` may land on the anchor exactly.
+    static func scrollFirstListToBottom(onConverged: @escaping () -> Void = {}, lastSize: Int = 0, attempt: Int = 0) {
         let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
         var candidates: [UIScrollView] = []
         for window in scene?.windows ?? [] where !window.isHidden {
@@ -146,22 +159,26 @@ enum TestHarness {
         // player root could otherwise shadow it in traversal order.
         guard let scroll = candidates.max(by: { $0.contentSize.height < $1.contentSize.height }) else {
             print("HARNESS list bottom-nudge: no scroll view found"); fflush(stdout)
+            onConverged()
             return
         }
-        // A first-frame List reports a tiny contentSize before its rows
-        // materialize (run 47250088842: contentH=983 with 64 rows queued,
-        // so the nudge only moved 109pt). Poll until the size reflects the
-        // real content, then nudge.
-        if scroll.contentSize.height < 2000, retries > 0 {
-            print("HARNESS list bottom-nudge waiting: contentH=\(Int(scroll.contentSize.height)) retries=\(retries)"); fflush(stdout)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                scrollFirstListToBottom(retries: retries - 1)
-            }
-            return
-        }
+        let size = Int(scroll.contentSize.height)
         let bottom = max(0, scroll.contentSize.height - scroll.bounds.height)
         scroll.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
-        print("HARNESS list bottom-nudge y=\(Int(bottom)) contentH=\(Int(scroll.contentSize.height)) count=\(candidates.count)"); fflush(stdout)
+        if attempt > 0, size == lastSize {
+            print("HARNESS list bottom-nudge converged contentH=\(size) after \(attempt) passes"); fflush(stdout)
+            onConverged()
+            return
+        }
+        if attempt >= 15 {
+            print("HARNESS list bottom-nudge gave up contentH=\(size)"); fflush(stdout)
+            onConverged()
+            return
+        }
+        print("HARNESS list bottom-nudge pass \(attempt): contentH=\(size) y=\(Int(bottom))"); fflush(stdout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            scrollFirstListToBottom(onConverged: onConverged, lastSize: size, attempt: attempt + 1)
+        }
     }
 
     static func logPresentation(stage: String) {

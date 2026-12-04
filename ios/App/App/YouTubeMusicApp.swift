@@ -2925,15 +2925,15 @@ struct QueueView: View {
                     // backing UIScrollView to the bottom through UIKit —
                     // that materializes the history region — and the
                     // delayed proxy call then refines onto the anchor.
-                    TestHarness.scrollFirstListToBottom()
-                    proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)
-                    // Refinements run after the polled nudge has both
-                    // materialized the region and settled its offset; the
-                    // second pass absorbs any estimate drift. Both stay
-                    // ahead of the capture marker.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    TestHarness.scrollFirstListToBottom(onConverged: {
+                        // Only after the crawl converges is the anchor row
+                        // materialized and its value registered — this is
+                        // the first scrollTo that can actually land.
                         proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)
-                    }
+                    })
+                    // Fallback refinement in case the crawl exits without
+                    // converging (no scroll view, or a false stability
+                    // read); harmless when the anchor is already registered.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
                         proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)
                     }
