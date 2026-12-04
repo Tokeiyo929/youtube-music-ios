@@ -259,6 +259,75 @@ enum BiliSearch {
     }
 }
 
+/// 视频详情：view(bvid) 的 UP 主与播放/点赞/评论。搜索结果只带作者名，
+/// 详情卡要的是观看数——对齐 YouTube Music 播放页的频道行。字段全部
+/// 宽容解码（数字或字符串形状都收），缺一项只归零该项，不炸整体。
+struct BiliVideoDetail: Equatable {
+    let title: String
+    let pic: URL?
+    let ownerName: String
+    let view: Int
+    let like: Int
+    let reply: Int
+
+    /// B 站播放页的计数格式：万/亿缩放，不足一万原样。与
+    /// stripEmTags 同级纯函数，core 测试钉住边界。
+    static func countText(_ value: Int) -> String {
+        func scale(_ unit: String, divisor: Double) -> String {
+            let text = String(format: "%.1f", Double(value) / divisor)
+            return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + unit
+        }
+        if value >= 100_000_000 { return scale("亿", divisor: 100_000_000) }
+        if value >= 10_000 { return scale("万", divisor: 10_000) }
+        return String(value)
+    }
+
+    static func decode(_ data: Data) -> BiliVideoDetail? {
+        struct Payload: Decodable {
+            struct PayloadData: Decodable {
+                struct Owner: Decodable {
+                    let name: String?
+                }
+                struct Stats: Decodable {
+                    let view: Int?
+                    let like: Int?
+                    let reply: Int?
+                    enum CodingKeys: String, CodingKey { case view, like, reply }
+                    init(from decoder: Decoder) throws {
+                        let c = try decoder.container(keyedBy: CodingKeys.self)
+                        // stat 数值对未登录/风控态可能是字符串形状，宽容化
+                        // 同 BiliSearch.play。
+                        view = Self.flexibleInt(c, .view)
+                        like = Self.flexibleInt(c, .like)
+                        reply = Self.flexibleInt(c, .reply)
+                    }
+                    private static func flexibleInt(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int? {
+                        if let n = try? c.decodeIfPresent(Int.self, forKey: key) { return n }
+                        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s) }
+                        return nil
+                    }
+                }
+                let title: String?
+                let pic: String?
+                let owner: Owner?
+                let stat: Stats?
+            }
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let detail = payload.data,
+              let name = detail.owner?.name, !name.isEmpty else { return nil }
+        return BiliVideoDetail(
+            title: detail.title ?? "",
+            pic: detail.pic.flatMap(BiliSearch.httpsPic),
+            ownerName: name,
+            view: detail.stat?.view ?? 0,
+            like: detail.stat?.like ?? 0,
+            reply: detail.stat?.reply ?? 0
+        )
+    }
+}
+
 // MARK: - 直连客户端
 
 /// App 直连 B 站的搜索与 cid 解析客户端。worker 侧搜索路线已被
@@ -360,6 +429,18 @@ final class BiliDirectClient {
         return payload.pages.first?.cid
     }
 
+    /// view(bvid)：详情卡的 UP 主与统计。与 pagelist 同 referer 族；
+    /// 这条接口的风控放行与否本地 curl 探不到（Windows 出口直连被 WAF
+    /// 拦成 HTML 中间页，见 2026-12-04 探针），失败由调用方降级为不显示。
+    func view(bvid: String) async throws -> BiliVideoDetail {
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)")!
+        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        guard let detail = BiliVideoDetail.decode(data) else {
+            throw BiliDirectError.badViewResponse
+        }
+        return detail
+    }
+
     private func request(url: URL, referer: String) -> URLRequest {
         var r = URLRequest(url: url)
         // URLSession's default idle timeout is 60s; a hung risk-control leg
@@ -410,4 +491,5 @@ enum BiliDirectError: Error {
     case badNavResponse
     case badSearchResponse
     case badPageListResponse
+    case badViewResponse
 }

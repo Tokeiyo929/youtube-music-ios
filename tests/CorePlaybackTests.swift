@@ -1480,6 +1480,32 @@ struct CorePlaybackTests {
         """
         precondition(BiliDirectClient.decodePagelistCID(Data(pageJSON.utf8)) == 279787336, "pagelist yields the first cid")
         precondition(BiliDirectClient.decodePagelistCID(Data("{}".utf8)) == nil, "empty pagelist yields nothing")
+
+        // View decode: the detail card's owner and stats. Numeric and
+        // string stat shapes both decode; ownerless or rejected bodies
+        // decode nil so the card hides instead of lying.
+        let viewJSON = """
+        {"code":0,"data":{"bvid":"BV1d6Et6WE8E","title":"晴天","pic":"//i0.hdslb.com/bfs/archive/cover.jpg","owner":{"name":"周杰伦"},"stat":{"view":123456,"like":4321,"reply":999}}}
+        """
+        let detail = BiliVideoDetail.decode(Data(viewJSON.utf8))
+        precondition(detail?.ownerName == "周杰伦", "view decode yields the owner name")
+        precondition(detail?.view == 123456 && detail?.like == 4321 && detail?.reply == 999, "numeric stats decode")
+        precondition(detail?.pic?.absoluteString == "https://i0.hdslb.com/bfs/archive/cover.jpg", "pic gains the https scheme")
+
+        let stringStatsJSON = """
+        {"code":0,"data":{"title":"晴天","owner":{"name":"UP"},"stat":{"view":"1","like":"2","reply":"3"}}}
+        """
+        let stringStats = BiliVideoDetail.decode(Data(stringStatsJSON.utf8))
+        precondition(stringStats?.view == 1 && stringStats?.like == 2 && stringStats?.reply == 3, "string-shaped stats decode")
+
+        precondition(BiliVideoDetail.decode(Data("{\"code\":-412,\"message\":\"0\"}".utf8)) == nil, "a rejection body decodes nil")
+        precondition(BiliVideoDetail.decode(Data("{\"code\":0}".utf8)) == nil, "an ownerless body decodes nil")
+
+        // Count formatting: B站 万/亿 scaling, raw below the tier.
+        precondition(BiliVideoDetail.countText(9999) == "9999", "sub-万 counts stay raw")
+        precondition(BiliVideoDetail.countText(12345) == "1.2万", "万 counts scale to one decimal")
+        precondition(BiliVideoDetail.countText(20000) == "2万", "exact-tier counts drop the .0")
+        precondition(BiliVideoDetail.countText(150_000_000) == "1.5亿", "亿 counts scale")
     }
 
 }

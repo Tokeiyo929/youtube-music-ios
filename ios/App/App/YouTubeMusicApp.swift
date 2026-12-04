@@ -2053,6 +2053,7 @@ struct MusicHomeView: View {
                         .padding(.top, 16)
                     titleBlock
                         .padding(.top, 20)
+                    videoDetailCard
                     if player.isResolveFailed {
                         // Resolve failure surfaces as an actionable chip:
                         // the playurl gate 403s intermittently and one tap
@@ -2138,6 +2139,9 @@ struct MusicHomeView: View {
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
+            .task(id: player.track.bvid) {
+                await fetchArchiveDetail(for: player.track.bvid)
+            }
             .background(
                 // Thematic background: the artwork's tint once its average
                 // color lands, the brand red until then.
@@ -2451,6 +2455,54 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
+    /// 视频详情卡：view(bvid) 的 UP 主与播放/点赞/评论，对齐 YouTube
+    /// Music 播放页标题下的频道行。拉取失败或风控拒绝时整卡隐藏——详情
+    /// 是增强不是依赖（这条接口的 WAF 放行本地 curl 探不到，CI 是唯一裁决）。
+    private var videoDetailCard: some View {
+        Group {
+            if let detail = archiveDetail {
+                HStack(spacing: 10) {
+                    if let pic = detail.pic {
+                        AsyncImage(url: pic) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Rectangle().fill(Color.white.opacity(0.12))
+                        }
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(detail.ownerName)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text("\(BiliVideoDetail.countText(detail.view)) 播放 · \(BiliVideoDetail.countText(detail.like)) 点赞 · \(BiliVideoDetail.countText(detail.reply)) 评论")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.top, 14)
+    }
+
+    /// 随歌切换取详情；await 期间可能已切歌，旧 bvid 的结果不回填。
+    private func fetchArchiveDetail(for bvid: String) async {
+        guard let detail = try? await BiliDirectClient.shared.view(bvid: bvid) else {
+            archiveDetail = nil
+            return
+        }
+        guard player.track.bvid == bvid else { return }
+        archiveDetail = detail
+    }
+
+    @State private var archiveDetail: BiliVideoDetail?
     @State private var isPlaylistPromptPresented = false
     @State private var newPlaylistName = ""
     /// The artist page (YTM's artist page), opened from the title block.
