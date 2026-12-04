@@ -8,6 +8,12 @@ enum RepeatMode: String { case off, all, one }
 /// queue search matches under.
 enum SearchScope: String, CaseIterable { case all, title, artist }
 
+/// Version filter chips (the release-form extension of the queue search's
+/// filter row): narrow the search hits to one release form — 官方MV/翻唱/
+/// DJ版/现场 — or keep them all. The .mv/.cover/.live/.remix spellings are
+/// TrackVersion's, so filtering and badge rendering stay in lockstep.
+enum VersionFilter: String, CaseIterable { case all, mv, cover, live, remix }
+
 /// Playlist sort keys (YouTube Music's playlist page "Sort by" menu).
 enum PlaylistSortKey { case custom, title, artist, duration }
 
@@ -309,6 +315,28 @@ struct PlaybackState {
         case .artist:
             return artist.localizedCaseInsensitiveContains(trimmed)
         }
+    }
+
+    /// Chip text for one version filter: 全部 plus each TrackVersion's pill
+    /// label. Pure so the core test layer pins the spelling.
+    static func versionFilterLabel(_ filter: VersionFilter) -> String {
+        switch filter {
+        case .all: return "全部"
+        case .mv: return TrackVersion.mv.label
+        case .cover: return TrackVersion.cover.label
+        case .live: return TrackVersion.live.label
+        case .remix: return TrackVersion.remix.label
+        }
+    }
+
+    /// Queue search under a version chip: 全部 passes every row; a release
+    /// form keeps only rows classified as that form. An unclassified row
+    /// (empty/unknown version, radio additions) never matches a specific
+    /// form — it can only be surfaced by 全部. Pure so the core test layer
+    /// pins the semantics.
+    static func versionPasses(version: String, filter: VersionFilter) -> Bool {
+        guard filter != .all else { return true }
+        return TrackVersion(raw: version) == TrackVersion(rawValue: filter.rawValue)
     }
 
     /// 每日混合 (YTM's Daily Mix): a personal mix over the catalog built

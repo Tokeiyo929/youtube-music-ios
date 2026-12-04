@@ -2621,6 +2621,9 @@ struct QueueView: View {
     /// Search filter chips (YTM's 全部/歌曲/艺人 row): the scope the query
     /// matches under while searching.
     @State private var searchScope: SearchScope = .all
+    /// Version filter chips (the release-form row under the scope chips):
+    /// narrows the hits to one 发行形态 while searching.
+    @State private var versionFilter: VersionFilter = .all
     /// Recent search terms (YouTube Music's search history): suggestions
     /// under the field while it is empty, persisted across launches.
     @State private var searchHistory = LocalSearchHistory.all()
@@ -2655,14 +2658,17 @@ struct QueueView: View {
         LocalSearchHistory.save(updated)
     }
 
-    /// Indices surviving the search filter, in queue order; each stays an
-    /// original-queue index so tapping a row still plays the right track.
+    /// Indices surviving the search filter (scope + version chips), in
+    /// queue order; each stays an original-queue index so tapping a row
+    /// still plays the right track.
     private var visibleIndices: [Int] {
         player.queue.indices.filter {
             PlaybackState.searchPasses(scope: searchScope,
                                        title: player.queue[$0].title,
                                        artist: player.queue[$0].artist,
                                        query: query)
+                && PlaybackState.versionPasses(version: player.queue[$0].version,
+                                               filter: versionFilter)
         }
     }
 
@@ -2789,6 +2795,30 @@ struct QueueView: View {
                         Spacer()
                     }
                     .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.top, 6)
+                    // Version filter chips (the release-form row): five
+                    // pills overflow narrow phones with the scope row, so
+                    // this row scrolls horizontally instead of wrapping.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(VersionFilter.allCases, id: \.self) { filter in
+                                Button {
+                                    versionFilter = filter
+                                } label: {
+                                    Text(PlaybackState.versionFilterLabel(filter))
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(versionFilter == filter ? .white : PlayerStyle.muted)
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 32)
+                                        .background(versionFilter == filter ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
+                                        // Fixed size: squeezed CJK glyphs
+                                        // vanish (minimumScaleFactor lesson).
+                                        .fixedSize()
+                                }
+                            }
+                        }
+                        .padding(.horizontal, PlayerStyle.sidePadding)
+                    }
                     .padding(.top, 6)
                 }
                 List {
@@ -3895,10 +3925,25 @@ private struct PlaylistDetailRow: View {
                 Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
                     .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(index == player.queueIndex ? .body.bold() : .body)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
+                    // Version badge (the queue row's release-form pill):
+                    // playlist pages carry it too, so 翻唱/DJ版 stay visible
+                    // wherever the row lives. Fixed size — squeezed CJK
+                    // glyphs vanish (minimumScaleFactor lesson).
+                    HStack(spacing: 6) {
+                        Text(item.title)
+                            .font(index == player.queueIndex ? .body.bold() : .body)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if let badge = TrackVersion(raw: item.version) {
+                            Text(badge.label)
+                                .font(.caption2)
+                                .foregroundStyle(PlayerStyle.muted)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(PlayerStyle.muted.opacity(0.15)))
+                                .fixedSize()
+                        }
+                    }
                     Text(item.artist)
                         .font(.footnote)
                         .foregroundStyle(PlayerStyle.muted)

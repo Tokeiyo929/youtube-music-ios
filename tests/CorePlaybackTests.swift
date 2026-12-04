@@ -46,6 +46,7 @@ struct CorePlaybackTests {
         playlistOrderChecks()
         localPlaylistStoreChecks()
         searchScopeChecks()
+        versionFilterChecks()
         queueStoreChecks()
         dailyMixChecks()
         shareTextChecks()
@@ -982,6 +983,27 @@ struct CorePlaybackTests {
         precondition(PlaybackState.searchPasses(scope: .artist, title: "金玉良缘", artist: "守家老锤石", query: "守家") == true, "the artist scope matches the artist")
         precondition(PlaybackState.searchPasses(scope: .artist, title: "金玉良缘", artist: "守家老锤石", query: "良缘") == false, "the artist scope ignores the title")
         precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "良缘 锤石") == false, "a term spanning both fields matches nothing")
+    }
+
+    /// Version filter chips (PlaybackState.versionPasses + labels): 全部
+    /// passes every row including unclassified ones, each form chip keeps
+    /// only its own rows, an empty/unknown version matches no specific
+    /// chip, and the chip row spells every label the badges use.
+    static func versionFilterChecks() {
+        precondition(PlaybackState.versionFilterLabel(.all) == "全部", "the all chip is 全部")
+        precondition(PlaybackState.versionFilterLabel(.mv) == "官方MV"
+            && PlaybackState.versionFilterLabel(.cover) == "翻唱"
+            && PlaybackState.versionFilterLabel(.live) == "现场"
+            && PlaybackState.versionFilterLabel(.remix) == "DJ版", "the form chips reuse the badge labels")
+        precondition(PlaybackState.versionPasses(version: "mv", filter: .all), "全部 passes a classified row")
+        precondition(PlaybackState.versionPasses(version: "", filter: .all), "全部 passes an unclassified row")
+        precondition(PlaybackState.versionPasses(version: "mv", filter: .mv), "the MV chip keeps an MV row")
+        precondition(PlaybackState.versionPasses(version: "remix", filter: .mv) == false, "the MV chip drops a remix row")
+        precondition(PlaybackState.versionPasses(version: "cover", filter: .cover), "the cover chip keeps a cover row")
+        precondition(PlaybackState.versionPasses(version: "live", filter: .live), "the live chip keeps a live row")
+        precondition(PlaybackState.versionPasses(version: "remix", filter: .remix), "the remix chip keeps a remix row")
+        precondition(PlaybackState.versionPasses(version: "", filter: .cover) == false, "an empty version matches no form chip")
+        precondition(PlaybackState.versionPasses(version: "unknown", filter: .mv) == false, "an unknown spelling matches no form chip")
     }
 
     /// 每日混合 (PlaybackState.dailyMix): local signals score the catalog
