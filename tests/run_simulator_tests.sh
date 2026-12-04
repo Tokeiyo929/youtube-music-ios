@@ -3,7 +3,7 @@ set -euo pipefail
 udid=$1
 mode=$2
 case "$mode" in
-  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter" ;;
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search" ;;
   autotest) argument=-autoTest; names= ;;
   *) exit 1 ;;
 esac
@@ -32,8 +32,11 @@ for ((second=0; second<180; second++)); do
       # contract now covers 04 (queue presented after the lyrics dismissal):
       # re-activation post-presentation breaks the sheet, so 03, 04 and 05
       # (fullscreen cover, presented after the queue dismissal) capture
-      # immediately at the marker with no re-activation.
-      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ]; then
+      # immediately at the marker with no re-activation. The same contract
+      # covers 07 (search sheet, presented after the queue closes): its
+      # result list is fetched over the network right after onAppear, so a
+      # re-activation would also risk tearing the sheet's surface.
+      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ]; then
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi

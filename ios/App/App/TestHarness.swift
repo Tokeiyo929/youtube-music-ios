@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -14,7 +14,7 @@ enum TestHarness {
             // then captures the home screen instead of the app (the runner's
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
-            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue) }
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch) }
         }
         #endif
     }
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -118,9 +118,23 @@ enum TestHarness {
                                                 DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) {
                                                     logPresentation(stage: "06-capture")
                                                     writeMarker(mode: "smoke", name: "06-queue-filter")
-                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
-                                                        writeResult(mode: "smoke")
-                                                        finish()
+                                                    // Seventh capture: the direct Bilibili
+                                                    // search sheet. The queue closes first
+                                                    // (one presentation context), the sheet
+                                                    // presents ~1s later, and onAppear seeds
+                                                    // the real query — the marker waits 8s,
+                                                    // past the wbi nav fetch plus the search
+                                                    // roundtrip on a slow runner.
+                                                    waitForAck("06-queue-filter") {
+                                                        openSearch()
+                                                        DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) {
+                                                            logPresentation(stage: "07-capture")
+                                                            writeMarker(mode: "smoke", name: "07-search")
+                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+                                                                writeResult(mode: "smoke")
+                                                                finish()
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

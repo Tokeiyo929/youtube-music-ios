@@ -257,6 +257,31 @@ final class MusicPlayerModel {
         harnessOpenQueue()
     }
 
+    /// 搜索页 sheet（YTM top bar 的放大镜）。和队列一样挂在 model 上，
+    /// harness 才能从注入闭包驱动呈现。
+    var isSearchPresented = false
+
+    /// Test-only: the seventh capture seeds a real query, so the smoke
+    /// shot shows the wbi-signed result list rather than the empty state.
+    /// The search view reads this at onAppear (the same contract as
+    /// harnessQueueFilter: state exists before the sheet presents).
+    var harnessSearchQuery: String?
+
+    /// Test-only entry for the seventh capture: the queue sheet closes
+    /// first (one presentation context at the root), then the search sheet
+    /// presents with the seed waiting at onAppear.
+    func harnessOpenSearch() {
+        note("search sheet requested")
+        isQueuePresented = false
+        // Seed before the sheet presents: onAppear must see it (the
+        // harnessQueueFilter contract). A query this common keeps the
+        // capture deterministic on CI.
+        harnessSearchQuery = "周杰伦"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.isSearchPresented = true
+        }
+    }
+
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
@@ -1950,8 +1975,6 @@ private enum PlayerStyle {
 
 struct MusicHomeView: View {
     @Environment(MusicPlayerModel.self) private var player
-    /// 搜索页 sheet（YTM top bar 的放大镜）。
-    @State private var isSearchPresented = false
 
     var body: some View {
         @Bindable var player = player
@@ -2063,7 +2086,7 @@ struct MusicHomeView: View {
             LyricsView().environment(player)
         }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
-        .sheet(isPresented: $isSearchPresented) { MusicSearchView().environment(player) }
+        .sheet(isPresented: $player.isSearchPresented) { MusicSearchView().environment(player) }
         .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
         .sheet(isPresented: $isArtistPresented) {
             ArtistDetailView(name: artistDetailName)
@@ -2107,6 +2130,9 @@ struct MusicHomeView: View {
             }, openFilteredQueue: {
                 print("HARNESS openFilteredQueue fired"); fflush(stdout)
                 model.harnessOpenFilteredQueue()
+            }, openSearch: {
+                print("HARNESS openSearch fired"); fflush(stdout)
+                model.harnessOpenSearch()
             })
         }
     }
@@ -2116,7 +2142,7 @@ struct MusicHomeView: View {
             Button {} label: { Image(systemName: "chevron.down").font(.title3.weight(.medium)) }
                 .accessibilityLabel("关闭播放器")
             Spacer()
-            Button { isSearchPresented = true } label: { Image(systemName: "magnifyingglass").font(.body) }
+            Button { player.isSearchPresented = true } label: { Image(systemName: "magnifyingglass").font(.body) }
                 .accessibilityLabel("搜索")
             Button { player.isQueuePresented = true } label: { Image(systemName: "music.note.list").font(.body) }
                 .accessibilityLabel("播放队列")
@@ -2664,6 +2690,16 @@ struct MusicSearchView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            // Harness seed (the QueueView's harnessQueueFilter contract:
+            // state exists before presentation, consumed exactly once at
+            // onAppear), so the seventh smoke capture shows the real
+            // wbi-signed result list instead of the empty state.
+            if let seed = player.harnessSearchQuery {
+                player.harnessSearchQuery = nil
+                runSearch(seed)
+            }
+        }
     }
 
     private var searchField: some View {
