@@ -1501,6 +1501,20 @@ struct CorePlaybackTests {
         precondition(BiliVideoDetail.decode(Data("{\"code\":-412,\"message\":\"0\"}".utf8)) == nil, "a rejection body decodes nil")
         precondition(BiliVideoDetail.decode(Data("{\"code\":0}".utf8)) == nil, "an ownerless body decodes nil")
 
+        // archive/stat decode: the ladder's second leg — a bare stat triple
+        // with no owner, numeric or string shaped, nil on rejection.
+        let statJSON = """
+        {"code":0,"data":{"aid":114514,"view":64197633,"like":4321,"reply":999}}
+        """
+        let bare = BiliVideoDetail.decodeArchiveStat(Data(statJSON.utf8))
+        precondition(bare?.view == 64197633 && bare?.like == 4321 && bare?.reply == 999, "bare stat decode")
+        let bareStringJSON = """
+        {"code":0,"data":{"view":"7","like":"8","reply":"9"}}
+        """
+        let bareString = BiliVideoDetail.decodeArchiveStat(Data(bareStringJSON.utf8))
+        precondition(bareString?.view == 7 && bareString?.like == 8 && bareString?.reply == 9, "string-shaped bare stats decode")
+        precondition(BiliVideoDetail.decodeArchiveStat(Data("{\"code\":-412}".utf8)) == nil, "a stat rejection decodes nil")
+
         // Count formatting: B站 万/亿 scaling, raw below the tier.
         precondition(BiliVideoDetail.countText(9999) == "9999", "sub-万 counts stay raw")
         precondition(BiliVideoDetail.countText(12345) == "1.2万", "万 counts scale to one decimal")

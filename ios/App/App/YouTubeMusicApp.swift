@@ -2492,18 +2492,33 @@ struct MusicHomeView: View {
         .padding(.top, 14)
     }
 
-    /// 随歌切换取详情；await 期间可能已切歌，旧 bvid 的结果不回填。
-    /// 成败都打 stdout：02 的截图会抢先于 10s 超时，卡片缺席不能区分
-    /// "WAF 拒绝"和"截图太早"，控制台行才是裁决证据。
+    /// 随歌切换取详情，两腿梯子：view（带 UP 主）→ archive/stat（裸
+    /// 统计，作者名用搜索行的 artist 兜底）→ 整卡隐藏。run 47337938049
+    /// 证实 view 的 WAF 挑战按请求掷骰（同会话四拍全拦），所以第二条腿
+    /// 换端点画像而不是同端点重试。await 期间可能已切歌，旧 bvid 不回填；
+    /// 成败都打 stdout，控制台行是裁决证据（02 截图可能抢在超时前）。
     private func fetchArchiveDetail(for bvid: String) async {
-        guard let detail = try? await BiliDirectClient.shared.view(bvid: bvid) else {
-            print("VIEW detail unavailable for \(bvid)"); fflush(stdout)
-            archiveDetail = nil
+        if let detail = try? await BiliDirectClient.shared.view(bvid: bvid) {
+            guard player.track.bvid == bvid else { return }
+            archiveDetail = detail
+            print("VIEW detail ok \(bvid) owner=\(detail.ownerName) view=\(detail.view)"); fflush(stdout)
             return
         }
-        guard player.track.bvid == bvid else { return }
-        archiveDetail = detail
-        print("VIEW detail ok \(bvid) owner=\(detail.ownerName) view=\(detail.view)"); fflush(stdout)
+        if let stats = try? await BiliDirectClient.shared.archiveStat(bvid: bvid),
+           player.track.bvid == bvid {
+            archiveDetail = BiliVideoDetail(
+                title: player.track.title,
+                pic: player.track.artworkURL,
+                ownerName: player.track.artist,
+                view: stats.view,
+                like: stats.like,
+                reply: stats.reply
+            )
+            print("VIEW stat fallback ok \(bvid) artist=\(player.track.artist) view=\(stats.view)"); fflush(stdout)
+            return
+        }
+        print("VIEW detail unavailable for \(bvid)"); fflush(stdout)
+        archiveDetail = nil
     }
 
     @State private var archiveDetail: BiliVideoDetail?

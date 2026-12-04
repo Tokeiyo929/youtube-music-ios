@@ -296,15 +296,10 @@ struct BiliVideoDetail: Equatable {
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
                         // stat 数值对未登录/风控态可能是字符串形状，宽容化
-                        // 同 BiliSearch.play。
-                        view = Self.flexibleInt(c, .view)
-                        like = Self.flexibleInt(c, .like)
-                        reply = Self.flexibleInt(c, .reply)
-                    }
-                    private static func flexibleInt(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int? {
-                        if let n = try? c.decodeIfPresent(Int.self, forKey: key) { return n }
-                        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s) }
-                        return nil
+                        // 同 BiliSearch.play；共用外层的 flexibleInt。
+                        view = BiliVideoDetail.flexibleInt(c, .view)
+                        like = BiliVideoDetail.flexibleInt(c, .like)
+                        reply = BiliVideoDetail.flexibleInt(c, .reply)
                     }
                 }
                 let title: String?
@@ -325,6 +320,35 @@ struct BiliVideoDetail: Equatable {
             like: detail.stat?.like ?? 0,
             reply: detail.stat?.reply ?? 0
         )
+    }
+
+    /// archive/stat 的裸统计解码（core 测试用 fixture 走同一入口）。
+    /// 复用 Stats 的宽容整数解码，形状只有 code/data/{view,like,reply}。
+    static func decodeArchiveStat(_ data: Data) -> (view: Int, like: Int, reply: Int)? {
+        struct Payload: Decodable {
+            struct PayloadData: Decodable {
+                let view: Int?
+                let like: Int?
+                let reply: Int?
+                enum CodingKeys: String, CodingKey { case view, like, reply }
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    view = BiliVideoDetail.flexibleInt(c, .view)
+                    like = BiliVideoDetail.flexibleInt(c, .like)
+                    reply = BiliVideoDetail.flexibleInt(c, .reply)
+                }
+            }
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let stats = payload.data else { return nil }
+        return (view: stats.view ?? 0, like: stats.like ?? 0, reply: stats.reply ?? 0)
+    }
+
+    fileprivate static func flexibleInt<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> Int? {
+        if let n = try? c.decodeIfPresent(Int.self, forKey: key) { return n }
+        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s) }
+        return nil
     }
 }
 
@@ -433,18 +457,6 @@ final class BiliDirectClient {
     /// 这条接口的风控放行与否本地 curl 探不到（Windows 出口直连被 WAF
     /// 拦成 HTML 中间页，见 2026-12-04 探针），失败由调用方降级为不显示。
     func view(bvid: String) async throws -> BiliVideoDetail {
-        do {
-            return try await viewOnce(bvid: bvid)
-        } catch {
-            // run 47336345008 的控制台证实 WAF 只盯会话首拍：种子曲首拍
-            // 回 HTML 挑战，切歌后的再拍原样拿到 200。退半秒重拍一次，
-            // 让首屏的种子曲也有卡；两拍都拒才向上抛。
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            return try await viewOnce(bvid: bvid)
-        }
-    }
-
-    private func viewOnce(bvid: String) async throws -> BiliVideoDetail {
         let url = URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)")!
         let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
         guard let detail = BiliVideoDetail.decode(data) else {
@@ -454,6 +466,20 @@ final class BiliDirectClient {
             throw BiliDirectError.badViewResponse
         }
         return detail
+    }
+
+    /// archive/stat(bvid)：view 的老接口兄弟——没有 owner，统计裸出，
+    /// 与 unsigned search/type 同思路的降级腿。run 47337938049 证实 view
+    /// 的 WAF 挑战是按请求掷骰（同会话四拍全拦），不是首拍门槛，所以
+    /// 梯子的第二条腿换端点画像，而不是同端点重试。
+    func archiveStat(bvid: String) async throws -> (view: Int, like: Int, reply: Int) {
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/archive/stat?bvid=\(bvid)")!
+        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        guard let stats = BiliVideoDetail.decodeArchiveStat(data) else {
+            print("VIEW stat decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badStatResponse
+        }
+        return stats
     }
 
     private func request(url: URL, referer: String) -> URLRequest {
@@ -507,4 +533,5 @@ enum BiliDirectError: Error {
     case badSearchResponse
     case badPageListResponse
     case badViewResponse
+    case badStatResponse
 }
