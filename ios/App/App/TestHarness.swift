@@ -137,7 +137,12 @@ enum TestHarness {
                                                             // append), so 8s covers both round
                                                             // trips before the marker freezes
                                                             // the checkmark row.
-                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+                                                            // 6s (not 4): the signed leg can
+                                                            // stall up to its 10s timeout
+                                                            // before the unsigned fallback
+                                                            // lands, and the probe must not
+                                                            // race a slow park.
+                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
                                                                 enqueueSearchHit()
                                                                 // The ninth capture proves the
                                                                 // row-tap play: the parked hit

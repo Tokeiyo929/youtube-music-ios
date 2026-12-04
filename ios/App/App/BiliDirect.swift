@@ -290,17 +290,27 @@ final class BiliDirectClient {
     func search(keyword: String, page: Int = 1) async throws -> [BiliSearchItem] {
         let key = try await wbiKeyWithRefresh()
         let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key)
-        if let items = BiliSearch.decode(signedData) { return items }
+        if let items = BiliSearch.decode(signedData), !items.isEmpty { return items }
         let challenge = BiliSearch.isChallenge(signedData)
         // The response body is the only evidence of which shape broke the
         // decode — dump its head to stdout, where the smoke console and CI
-        // can correlate it with the failure state.
+        // can correlate it with the failure state. Run 47325052381 added a
+        // second degraded shape: code:0 with an empty result and no
+        // v_voucher — an "empty success" that decodes as zero rows, so the
+        // empty leg falls back to unsigned exactly like the challenge.
         print("SEARCH signed decode fail challenge=\(challenge): \(String(data: signedData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        guard challenge else { throw BiliDirectError.badSearchResponse }
         // gaia 挑战只认传输指纹，与签名无关：同一 headers 走 unsigned 老
         // 接口（runner 探针证实同网络放行），响应形状相同、decode 共用。
         let fallbackData = try await searchData(keyword: keyword, page: page, signed: false, key: nil)
-        if let items = BiliSearch.decode(fallbackData) { return items }
+        if let items = BiliSearch.decode(fallbackData) {
+            if items.isEmpty {
+                // A genuinely empty unsigned page is legitimate for an
+                // obscure keyword, but for the smoke seed it means risk
+                // control degraded both legs — dump the body for evidence.
+                print("SEARCH fallback empty: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            }
+            return items
+        }
         print("SEARCH fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         throw BiliDirectError.badSearchResponse
     }
@@ -352,6 +362,11 @@ final class BiliDirectClient {
 
     private func request(url: URL, referer: String) -> URLRequest {
         var r = URLRequest(url: url)
+        // URLSession's default idle timeout is 60s; a hung risk-control leg
+        // would stall the whole smoke chain (run 47325052381's 07 capture
+        // caught the spinner still up 8s in). Bound each leg so a hang
+        // surfaces as an error while the capture window is still open.
+        r.timeoutInterval = 10
         r.setValue(Self.browserUA, forHTTPHeaderField: "User-Agent")
         r.setValue(referer, forHTTPHeaderField: "Referer")
         r.setValue(buvidCookie, forHTTPHeaderField: "Cookie")

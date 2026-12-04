@@ -2734,6 +2734,9 @@ struct MusicSearchView: View {
             defer { isSearching = false }
             do {
                 results = try await BiliDirectClient.shared.search(keyword: keyword)
+                // Row count on stdout: the console can then tell a healthy
+                // signed leg from a silent empty-success without a body.
+                print("SEARCH ok rows=\(results.count)"); fflush(stdout)
                 // Test-only: park the hits so the eighth capture can drive
                 // the production enqueue path from the model.
                 player.harnessSearchResults = results
