@@ -33,6 +33,7 @@ struct CorePlaybackTests {
         playHistoryChecks()
         playHistoryGroupChecks()
         searchHistoryChecks()
+        biliDirectChecks()
         pendingPlaysChecks()
         catalogRefreshChecks()
         relatedRadioChecks()
@@ -1406,5 +1407,95 @@ final class EchoOriginServer {
                 connection.cancel()
             })
         }
+    }
+
+    /// BiliDirect: the search/cid lane the app opens directly against
+    /// Bilibili after the worker-side route died on Cloudflare egress
+    /// gating. The signing must be byte-identical to the reference JS or
+    /// the API answers -412, so every vector below was computed once with
+    /// the reference implementation and pinned.
+    static func biliDirectChecks() {
+        // MD5 (RFC 1321 vectors + a CJK string, all precomputed).
+        precondition(WbiSign.md5Hex("") == "d41d8cd98f00b204e9800998ecf8427e", "md5 empty string vector")
+        precondition(WbiSign.md5Hex("abc") == "900150983cd24fb0d6963f7d28e17f72", "md5 abc vector")
+        precondition(
+            WbiSign.md5Hex("The quick brown fox jumps over the lazy dog")
+                == "9e107d9d372bb6826bd81d3542a419d6",
+            "md5 fox vector"
+        )
+        precondition(WbiSign.md5Hex("晴天") == "cbbe546304037478ce0c36437d036711", "md5 CJK vector")
+
+        // mixinKey permutes raw[46], raw[47], raw[18], … and truncates to 32.
+        let imgKey = "0123456789abcdef0123456789abcdef"
+        let subKey = String(repeating: "F", count: 32)
+        let mixed = WbiSign.mixinKey(imgKey: imgKey, subKey: subKey)
+        precondition(mixed.count == 32, "mixin key truncates to 32 characters")
+        precondition(mixed.prefix(6) == "FF22F8", "mixin key follows the enc-tab order")
+
+        // jsEncode matches JS encodeURIComponent: keep -_.~, encode spaces
+        // and CJK, leave nothing else through.
+        precondition(WbiSign.jsEncode("晴天") == "%E6%99%B4%E5%A4%A9", "jsEncode CJK")
+        precondition(WbiSign.jsEncode("a b") == "a%20b", "jsEncode space")
+        precondition(WbiSign.jsEncode("abc-def_.~") == "abc-def_.~", "jsEncode keeps the safe set")
+
+        // Signed query: sorted keys, deterministic, rid matches the pinned
+        // reference digest for the same input.
+        let params = [
+            "search_type": "video",
+            "keyword": "周杰伦 晴天",
+            "page": "1",
+            "wts": "1760000000",
+        ]
+        let query = WbiSign.signedQuery(params, key: String(repeating: "a", count: 32))
+        precondition(
+            query
+                == "keyword=%E5%91%A8%E6%9D%B0%E4%BC%A6%20%E6%99%B4%E5%A4%A9&page=1&search_type=video&wts=1760000000&w_rid=b6f1175d5106a5e09c8f4519ffd4a582",
+            "signed query shape and rid are pinned"
+        )
+        precondition(WbiSign.signedQuery(params, key: String(repeating: "a", count: 32)) == query, "signing is deterministic")
+
+        // Title cleanup, duration parsing, protocol-relative art.
+        precondition(
+            BiliSearch.stripEmTags("《<em class=\"keyword\">晴天</em>》- <em class=\"keyword\">周杰伦</em>") == "《晴天》- 周杰伦",
+            "em highlight tags are stripped from titles"
+        )
+        precondition(BiliSearch.durationSeconds("4:30") == 270, "mm:ss parses to seconds")
+        precondition(BiliSearch.durationSeconds("1:02:03") == 3723, "h:mm:ss parses to seconds")
+        precondition(BiliSearch.durationSeconds("x:30") == nil, "garbage duration is rejected")
+        precondition(
+            BiliSearch.httpsPic("//i0.hdslb.com/bfs/archive/x.jpg")?.absoluteString
+                == "https://i0.hdslb.com/bfs/archive/x.jpg",
+            "protocol-relative art gains https:"
+        )
+
+        // Search decode against the real response shape: paid videos and
+        // items without a parsable duration drop, the rest survive.
+        let searchJSON = """
+        {"code":0,"data":{"numResults":1000,"result":[
+          {"type":"video","bvid":"BV1BZbSzZEGT","author":"VV音乐局",
+           "title":"《<em class=\\"keyword\\">晴天</em>》- <em class=\\"keyword\\">周杰伦</em>",
+           "duration":"4:30","pic":"//i0.hdslb.com/bfs/archive/abc.jpg","play":3655185,"is_pay":0},
+          {"type":"video","bvid":"BV1payVideo","author":"x","title":"付费","duration":"3:00",
+           "pic":"//i0.hdslb.com/p.jpg","play":10,"is_pay":1},
+          {"type":"video","bvid":"BV1noDuration","author":"y","title":"无时长","duration":"-",
+           "pic":"//i0.hdslb.com/n.jpg","play":5,"is_pay":0}
+        ]}}
+        """
+        let items = BiliSearch.decode(Data(searchJSON.utf8))
+        precondition(items?.count == 1, "paid and unparsable entries drop at decode time")
+        guard let first = items?.first else { preconditionFailure("one item survives decode") }
+        precondition(first.bvid == "BV1BZbSzZEGT", "bvid survives decode")
+        precondition(first.title == "《晴天》- 周杰伦", "titles arrive clean")
+        precondition(first.durationSeconds == 270, "duration arrives as seconds")
+        precondition(first.pic?.host == "i0.hdslb.com", "art arrives as an https URL")
+        precondition(first.play == 3655185, "play count survives decode")
+
+        // Pagelist decode: search items carry no cid, so this is the
+        // single source of it before enqueue.
+        let pageJSON = """
+        {"code":0,"message":"0","data":[{"cid":279787336,"part":"晴天","duration":269}]}
+        """
+        precondition(BiliDirectClient.decodePagelistCID(Data(pageJSON.utf8)) == 279787336, "pagelist yields the first cid")
+        precondition(BiliDirectClient.decodePagelistCID(Data("{}".utf8)) == nil, "empty pagelist yields nothing")
     }
 }

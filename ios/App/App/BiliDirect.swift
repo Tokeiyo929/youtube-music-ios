@@ -1,0 +1,317 @@
+import Foundation
+
+// MARK: - WBI 签名（wbi/search/type 门禁）
+
+/// B 站 web 端搜索接口的 wbi 参数签名。签名是纯函数所以 core 测试
+/// 能离线验证：mixinKey 置换、md5、以及最终 query 的字节形状都必须
+/// 与 bilibili-API-collect 的参考实现逐字节一致，否则接口回 -412。
+enum WbiSign {
+    /// 官方混淆表：把 img_key+sub_key 拼成的 64 字符串按下表重排后取前 32 位。
+    static let mixinEncTab: [Int] = [
+        46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43,
+        5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16,
+        24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59,
+        6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+    ]
+
+    static func mixinKey(imgKey: String, subKey: String) -> String {
+        let raw = Array(imgKey + subKey)
+        return String(mixinEncTab.compactMap { $0 < raw.count ? raw[$0] : nil }.prefix(32))
+    }
+
+    /// JS encodeURIComponent 的等价编码：仅保留 ASCII 字母数字与 -_.~，
+    /// 其余全按 UTF-8 百分号编码（含 !'()* 与 CJK）。注意不能用
+    /// CharacterSet.alphanumerics——它放行全部 Unicode 字母，CJK 会原样
+    /// 逃过编码，md5 输入就与 JS 端不一致了。
+    static func jsEncode(_ value: String) -> String {
+        let allowed = CharacterSet(charactersIn:
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    /// 参数按 key 字典序排序后拼接并附上 w_rid。返回的字符串已编码，
+    /// 可以直接追加到请求 URL。
+    static func signedQuery(_ params: [String: String], key: String) -> String {
+        let qs = params.keys.sorted()
+            .map { "\($0)=\(jsEncode(params[$0] ?? ""))" }
+            .joined(separator: "&")
+        let rid = md5Hex(qs + key)
+        return "\(qs)&w_rid=\(rid)"
+    }
+
+    // MARK: MD5（RFC 1321，手写避免引入 CryptoKit 依赖）
+
+    /// K 表：floor(|sin(i+1)| * 2^32) 的标准常量。硬编码而不是现算，
+    /// Double 的 sin 近似误差会让个别常量差 1，破坏与 JS 端的一致性。
+    private static let md5K: [UInt32] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
+        0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
+        0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
+        0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+        0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+        0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
+        0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+        0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+    ]
+
+    private static let md5Shifts: [UInt32] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ]
+
+    static func md5Hex(_ string: String) -> String {
+        var message = Array(string.utf8)
+        message.append(0x80)
+        while message.count % 64 != 56 { message.append(0) }
+        let bitCount = UInt64(string.utf8.count) &* 8
+        for shift in stride(from: UInt64(0), to: 64, by: 8) {
+            message.append(UInt8((bitCount >> shift) & 0xFF))
+        }
+
+        var a0: UInt32 = 0x67452301
+        var b0: UInt32 = 0xefcdab89
+        var c0: UInt32 = 0x98badcfe
+        var d0: UInt32 = 0x10325476
+
+        for chunk in stride(from: 0, to: message.count, by: 64) {
+            var m = [UInt32](repeating: 0, count: 16)
+            for j in 0..<16 {
+                let o = chunk + j * 4
+                m[j] = UInt32(message[o])
+                    | UInt32(message[o + 1]) << 8
+                    | UInt32(message[o + 2]) << 16
+                    | UInt32(message[o + 3]) << 24
+            }
+            var (a, b, c, d) = (a0, b0, c0, d0)
+            for i in 0..<64 {
+                var f: UInt32
+                var g: Int
+                switch i {
+                case 0..<16:
+                    f = (b & c) | (~b & d); g = i
+                case 16..<32:
+                    f = (d & b) | (~d & c); g = (5 * i + 1) % 16
+                case 32..<48:
+                    f = b ^ c ^ d; g = (3 * i + 5) % 16
+                default:
+                    f = c ^ (b | ~d); g = (7 * i) % 16
+                }
+                f = f &+ a &+ md5K[i] &+ m[g]
+                a = d
+                d = c
+                c = b
+                let shift = md5Shifts[i]
+                b = b &+ ((f << shift) | (f >> (32 - shift)))
+            }
+            a0 = a0 &+ a
+            b0 = b0 &+ b
+            c0 = c0 &+ c
+            d0 = d0 &+ d
+        }
+
+        var digest = [UInt8]()
+        for v in [a0, b0, c0, d0] {
+            for byte in 0..<4 {
+                digest.append(UInt8((v >> (byte * 8)) & 0xFF))
+            }
+        }
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - 搜索结果
+
+/// wbi/search/type 的单条视频结果。搜索项不带 cid —— 入队前必须先
+/// 用 bvid 调 pagelist 换 cid（见 BiliDirectClient.firstCID）。
+struct BiliSearchItem: Equatable {
+    let bvid: String
+    /// 剥掉 <em class="keyword"> 高亮标记后的标题。
+    let title: String
+    let author: String
+    let durationSeconds: Int
+    let pic: URL?
+    let play: Int
+}
+
+enum BiliSearch {
+    /// 高亮标记会污染 UI 与排序匹配（中文按码点比较），解析期剥净。
+    static func stripEmTags(_ text: String) -> String {
+        var out = text
+        for tag in ["<em class=\"keyword\">", "</em>"] {
+            out = out.replacingOccurrences(of: tag, with: "")
+        }
+        return out
+    }
+
+    /// B 站返回 "4:30" 或 "1:02:03" 两种时长形状。
+    static func durationSeconds(_ text: String) -> Int? {
+        let parts = text.split(separator: ":").compactMap { Int($0) }
+        guard !parts.isEmpty, parts.allSatisfy({ $0 >= 0 }) else { return nil }
+        var seconds = 0
+        for part in parts { seconds = seconds * 60 + part }
+        return seconds
+    }
+
+    /// pic 形如 "//i0.hdslb.com/..."，缺协议就补 https:。
+    static func httpsPic(_ text: String) -> URL? {
+        if text.hasPrefix("//") { return URL(string: "https:\(text)") }
+        if text.hasPrefix("http") { return URL(string: text) }
+        return nil
+    }
+
+    static func decode(_ data: Data) -> [BiliSearchItem]? {
+        struct Payload: Decodable {
+            struct Item: Decodable {
+                let bvid: String?
+                let title: String?
+                let author: String?
+                let duration: String?
+                let pic: String?
+                let play: Int?
+                let isPay: Int?
+            }
+            let result: [Item]?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        // is_pay=1 是大会员/付费视频，直接 resolve 会 403，解析期滤掉。
+        return payload.result?.compactMap { item in
+            guard let bvid = item.bvid, !bvid.isEmpty, item.isPay != 1,
+                  let seconds = item.duration.flatMap(durationSeconds) else { return nil }
+            return BiliSearchItem(
+                bvid: bvid,
+                title: item.title.map(stripEmTags) ?? "",
+                author: item.author ?? "",
+                durationSeconds: seconds,
+                pic: item.pic.flatMap(httpsPic),
+                play: item.play ?? 0
+            )
+        }
+    }
+}
+
+// MARK: - 直连客户端
+
+/// App 直连 B 站的搜索与 cid 解析客户端。worker 侧搜索路线已被
+/// Cloudflare 出口 IP 门禁判死（见 verify_playurl.sh 实验记录），所以
+/// 搜索/cid 只能端上直连；playurl 的流解析仍归 BilibiliStream。
+final class BiliDirectClient {
+    static let shared = BiliDirectClient()
+
+    /// 浏览器 UA 是所有 B 站 web 接口的门禁之一（未知 UA 回 781/412），
+    /// 与 StreamProxy 注入的 Safari UA 同理。
+    static let browserUA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    private let session: URLSession
+    /// 伪造 buvid3（大写 UUID + infoc 后缀）不必先调 spi 接口——本机探针
+    /// 证实它能过搜索门禁，一次请求省一次往返。实例级稳定避免风控
+    /// 看到每次刷新都换设备。
+    private let buvidCookie: String
+    /// wbi key 按天轮换，会话内缓存即可；nil 表示尚未从 nav 取到。
+    private var wbiKey: String?
+    private var wbiKeyFetchedAt = Date.distantPast
+
+    init(session: URLSession = .shared) {
+        self.session = session
+        let uuid = UUID().uuidString.uppercased()
+        buvidCookie = "buvid3=\(uuid)infoc"
+    }
+
+    func search(keyword: String, page: Int = 1) async throws -> [BiliSearchItem] {
+        let key = try await wbiKeyWithRefresh()
+        let params: [String: String] = [
+            "search_type": "video",
+            "keyword": keyword,
+            "page": String(page),
+            "wts": String(Int(Date().timeIntervalSince1970)),
+        ]
+        let query = WbiSign.signedQuery(params, key: key)
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/wbi/search/type?\(query)")!
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://search.bilibili.com/")
+        )
+        guard let items = BiliSearch.decode(data) else {
+            throw BiliDirectError.badSearchResponse
+        }
+        return items
+    }
+
+    /// pagelist(bvid) 取第一个分 P 的 cid。搜索结果不带 cid，这是
+    /// 入队播放前唯一缺的键。
+    func firstCID(bvid: String) async throws -> UInt64 {
+        let url = URL(string: "https://api.bilibili.com/x/player/pagelist?bvid=\(bvid)")!
+        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        guard let cid = Self.decodePagelistCID(data) else {
+            throw BiliDirectError.badPageListResponse
+        }
+        return cid
+    }
+
+    /// 解析 pagelist 响应（core 测试用 fixture 走同一入口）。
+    /// 内嵌类型避开 Foundation.Data 同名遮蔽。
+    static func decodePagelistCID(_ data: Data) -> UInt64? {
+        struct Payload: Decodable {
+            struct Page: Decodable { let cid: UInt64 }
+            let pages: [Page]
+            enum CodingKeys: String, CodingKey { case pages = "data" }
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        return payload.pages.first?.cid
+    }
+
+    private func request(url: URL, referer: String) -> URLRequest {
+        var r = URLRequest(url: url)
+        r.setValue(Self.browserUA, forHTTPHeaderField: "User-Agent")
+        r.setValue(referer, forHTTPHeaderField: "Referer")
+        r.setValue(buvidCookie, forHTTPHeaderField: "Cookie")
+        return r
+    }
+
+    /// nav 未登录回 -101 但仍带 wbi_img，key 是 URL 的文件名。
+    /// 缓存 12 小时（key 实际按天轮换，取一半保守值）。
+    private func wbiKeyWithRefresh() async throws -> String {
+        if let key = wbiKey, Date().timeIntervalSince(wbiKeyFetchedAt) < 12 * 3600 {
+            return key
+        }
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
+        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        struct Payload: Decodable {
+            struct NavData: Decodable {
+                let wbi_img: WbiImg
+            }
+            struct WbiImg: Decodable {
+                let img_url: String
+                let sub_url: String
+            }
+            let data: NavData
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let imgKey = payload.data.wbi_img.img_url.split(separator: "/").last,
+              let subKey = payload.data.wbi_img.sub_url.split(separator: "/").last else {
+            throw BiliDirectError.badNavResponse
+        }
+        let key = WbiSign.mixinKey(
+            imgKey: String(imgKey),
+            subKey: String(subKey)
+        )
+        wbiKey = key
+        wbiKeyFetchedAt = Date()
+        return key
+    }
+}
+
+enum BiliDirectError: Error {
+    case badNavResponse
+    case badSearchResponse
+    case badPageListResponse
+}
