@@ -878,6 +878,40 @@ final class MusicPlayerModel {
         }
     }
 
+    /// The search page's enqueue: a hit carries only bvid, so pagelist
+    /// supplies the missing cid before the row can play (the same gap the
+    /// related-radio lane fills with the view API).
+    func appendSearchResult(_ item: BiliSearchItem) async {
+        guard !queue.contains(where: { $0.bvid == item.bvid }) else {
+            note("already queued \(item.bvid)")
+            return
+        }
+        guard let cid = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid), cid != 0 else {
+            note("no cid for \(item.bvid)")
+            return
+        }
+        let sample = DemoTrack.bilibiliSample
+        let track = DemoTrack(
+            title: item.title,
+            artist: item.author,
+            album: "搜索",
+            artworkURL: item.pic ?? sample.artworkURL,
+            lyrics: [],
+            bilibiliURL: URL(string: "https://www.bilibili.com/video/\(item.bvid)")!,
+            bvid: item.bvid,
+            cid: cid,
+            duration: Double(item.durationSeconds),
+            playCount: 0,
+            // Search hits come from bilibili, not the classified catalog —
+            // no badge until a real one exists.
+            version: ""
+        )
+        queue.append(track)
+        if let toast = PlaybackState.appendedToast(count: 1) {
+            await showAppendToast(toast)
+        }
+    }
+
     /// The album page's siblings (YTM's "more from the artist"): the hero
     /// artist's other albums in first-seen order, the page's own album
     /// folded out by otherAlbumGroups.
@@ -1916,6 +1950,8 @@ private enum PlayerStyle {
 
 struct MusicHomeView: View {
     @Environment(MusicPlayerModel.self) private var player
+    /// 搜索页 sheet（YTM top bar 的放大镜）。
+    @State private var isSearchPresented = false
 
     var body: some View {
         @Bindable var player = player
@@ -2027,6 +2063,7 @@ struct MusicHomeView: View {
             LyricsView().environment(player)
         }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
+        .sheet(isPresented: $isSearchPresented) { MusicSearchView().environment(player) }
         .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
         .sheet(isPresented: $isArtistPresented) {
             ArtistDetailView(name: artistDetailName)
@@ -2079,6 +2116,8 @@ struct MusicHomeView: View {
             Button {} label: { Image(systemName: "chevron.down").font(.title3.weight(.medium)) }
                 .accessibilityLabel("关闭播放器")
             Spacer()
+            Button { isSearchPresented = true } label: { Image(systemName: "magnifyingglass").font(.body) }
+                .accessibilityLabel("搜索")
             Button { player.isQueuePresented = true } label: { Image(systemName: "music.note.list").font(.body) }
                 .accessibilityLabel("播放队列")
             Menu {
@@ -2557,6 +2596,203 @@ private struct HistorySection: Identifiable {
 /// tour's history capture. Kept off the row identity space above.
 private enum HistoryScrollAnchor {
     static let id = "history-block-top"
+}
+
+/// 搜索页（YTM 的 search 页）：App 直连 B 站搜索（BiliDirectClient），
+/// 结果行点加号入队。入队要过 pagelist 补 cid，所以行按钮是异步的，
+/// 进行中的 bvid 挂在 pendingBvids 上避免连点重复请求。
+struct MusicSearchView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var results: [BiliSearchItem] = []
+    @State private var isSearching = false
+    @State private var failure = false
+    @State private var pendingBvids: Set<String> = []
+    /// Recent terms: the same persisted store the queue search feeds.
+    @State private var searchHistory = LocalSearchHistory.all()
+    @FocusState private var fieldFocused: Bool
+
+    private var queuedBvids: Set<String> { Set(player.queue.map(\.bvid)) }
+
+    private func recordSearch() {
+        let updated = LocalSearchHistory.updated(searchHistory, with: query)
+        guard updated != searchHistory else { return }
+        searchHistory = updated
+        LocalSearchHistory.save(updated)
+    }
+
+    private func runSearch(_ term: String) {
+        let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        query = keyword
+        recordSearch()
+        fieldFocused = false
+        isSearching = true
+        failure = false
+        Task {
+            defer { isSearching = false }
+            do {
+                results = try await BiliDirectClient.shared.search(keyword: keyword)
+            } catch {
+                results = []
+                failure = true
+            }
+        }
+    }
+
+    private func enqueue(_ item: BiliSearchItem) {
+        guard pendingBvids.insert(item.bvid).inserted else { return }
+        Task {
+            await player.appendSearchResult(item)
+            pendingBvids.remove(item.bvid)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                searchField
+                resultsList
+            }
+            .navigationTitle("搜索")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(PlayerStyle.muted)
+            TextField("搜索歌曲或 UP 主", text: $query)
+                .focused($fieldFocused)
+                .submitLabel(.search)
+                .onSubmit { runSearch(query) }
+                .autocorrectionDisabled()
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    results = []
+                    failure = false
+                    fieldFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+                .accessibilityLabel("清空搜索")
+            }
+        }
+        .font(.body)
+        .frame(height: 40)
+        .background(PlayerStyle.surface, in: Capsule())
+        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder private var resultsList: some View {
+        if isSearching {
+            Spacer()
+            ProgressView()
+            Spacer()
+        } else if failure {
+            Spacer()
+            Label("搜索失败，稍后再试", systemImage: "wifi.exclamationmark")
+                .foregroundStyle(PlayerStyle.muted)
+            Spacer()
+        } else if query.isEmpty {
+            historyList
+        } else if results.isEmpty {
+            Spacer()
+            Label("无结果", systemImage: "magnifyingglass")
+                .foregroundStyle(PlayerStyle.muted)
+            Spacer()
+        } else {
+            List(results, id: \.bvid) { item in
+                searchRow(item)
+            }
+            .listStyle(.plain)
+        }
+    }
+
+    private var historyList: some View {
+        List {
+            if !searchHistory.isEmpty {
+                Section("最近搜索") {
+                    ForEach(searchHistory, id: \.self) { term in
+                        Button {
+                            runSearch(term)
+                        } label: {
+                            Label(term, systemImage: "clock.arrow.circlepath")
+                        }
+                    }
+                    Button("清除搜索记录", role: .destructive) {
+                        searchHistory = []
+                        LocalSearchHistory.clearAll()
+                    }
+                }
+            } else {
+                Text("搜一首歌试试")
+                    .foregroundStyle(PlayerStyle.muted)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    private func searchRow(_ item: BiliSearchItem) -> some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: item.pic) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Rectangle().fill(PlayerStyle.surface)
+            }
+            .frame(width: 56, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button {
+                enqueue(item)
+            } label: {
+                if queuedBvids.contains(item.bvid) {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(PlayerStyle.muted)
+                } else if pendingBvids.contains(item.bvid) {
+                    ProgressView()
+                } else {
+                    Image(systemName: "plus")
+                }
+            }
+            .disabled(queuedBvids.contains(item.bvid) || pendingBvids.contains(item.bvid))
+            .accessibilityLabel("加入队列")
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// B 站播放数的紧凑中文记法（12345 → 1.2万），超万亿的量级不出现
+    /// 在搜索首页，不做更高档位。
+    private func playCountLabel(_ count: Int) -> String {
+        if count >= 100_000_000 {
+            return String(format: "%.1f亿播放", Double(count) / 100_000_000)
+        }
+        if count >= 10_000 {
+            return String(format: "%.1f万播放", Double(count) / 10_000)
+        }
+        return "\(count)播放"
+    }
 }
 
 struct QueueView: View {
