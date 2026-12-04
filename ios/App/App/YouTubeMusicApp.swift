@@ -2205,6 +2205,9 @@ struct MusicHomeView: View {
             }, playSearchHit: {
                 print("HARNESS playSearchHit fired"); fflush(stdout)
                 model.harnessPlaySearchHit()
+            }, reopenSearch: {
+                print("HARNESS reopenSearch fired"); fflush(stdout)
+                model.harnessOpenSearch()
             })
         }
     }
@@ -2699,6 +2702,27 @@ private enum HistoryScrollAnchor {
 /// 搜索页（YTM 的 search 页）：App 直连 B 站搜索（BiliDirectClient），
 /// 结果行点加号入队。入队要过 pagelist 补 cid，所以行按钮是异步的，
 /// 进行中的 bvid 挂在 pendingBvids 上避免连点重复请求。
+/// YTM's now-playing mark on a search row: three white bars bouncing on a
+/// timeline (the app's accent in this theme is white). TimelineView keeps
+/// the motion frame-independent; a frozen screenshot still shows the bars,
+/// so CI evidence survives.
+struct PlayingBarsIndicator: View {
+    var body: some View {
+        TimelineView(.animation) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Color.white)
+                        .frame(width: 3, height: 6 + 6 * abs(sin(t * 3 + Double(i) * 0.9)))
+                }
+            }
+            .frame(height: 14, alignment: .bottom)
+        }
+        .accessibilityLabel("正在播放")
+    }
+}
+
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -2893,6 +2917,11 @@ struct MusicSearchView: View {
                     .lineLimit(1)
             }
             Spacer()
+            // The playing row carries YTM's equalizer mark; it coexists with
+            // the + (a playing hit can also be queued — checkmark then).
+            if player.track.bvid == item.bvid {
+                PlayingBarsIndicator()
+            }
             Button {
                 enqueue(item)
             } label: {
