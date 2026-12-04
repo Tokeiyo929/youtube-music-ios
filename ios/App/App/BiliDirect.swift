@@ -694,7 +694,7 @@ struct BiliCommentPage: Equatable {
                 like: reply.like,
                 nestedCount: reply.rcount,
                 nested: (reply.replies ?? []).map(comment(from:)),
-                timeText: relativeTime(from: reply.ctime, now: now)
+                timeText: BiliComment.relativeTime(from: reply.ctime, now: now)
             )
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
@@ -739,7 +739,7 @@ struct BiliThreadPage: Equatable {
                 like: reply.like,
                 nestedCount: 0,
                 nested: [],
-                timeText: relativeTime(from: reply.ctime, now: now)
+                timeText: BiliComment.relativeTime(from: reply.ctime, now: now)
             )
         }
         return BiliThreadPage(comments: comments, count: payload.page.count)
