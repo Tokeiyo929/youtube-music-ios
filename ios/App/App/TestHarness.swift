@@ -79,13 +79,19 @@ enum TestHarness {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                                 logPresentation(stage: "04-capture")
                                 writeMarker(mode: "smoke", name: "04-queue")
-                                // Fifth capture: the fullscreen cover, the
-                                // only surface the danmaku overlay renders
-                                // on. The queue dismissal and cover settle
-                                // inside the closure, so 05 captures
-                                // immediately at the marker with no
-                                // re-activation — the same contract as 03/04.
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                // 05 must not start until 04 is actually on
+                                // disk: run 47251429287's runner took ~7s
+                                // from marker to screenshot, losing the old
+                                // fixed 3s gap and capturing the fullscreen
+                                // cover in the 04 slot. Same ack handshake
+                                // as 01/02/03 — no re-activation involved.
+                                waitForAck("04-queue") {
+                                    // Fifth capture: the fullscreen cover,
+                                    // the only surface the danmaku overlay
+                                    // renders on. The queue dismissal and
+                                    // cover settle inside the closure, so
+                                    // 05 captures immediately at the marker
+                                    // — the same contract as 03/04.
                                     presentFullscreen()
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                                         logPresentation(stage: "05-capture")
