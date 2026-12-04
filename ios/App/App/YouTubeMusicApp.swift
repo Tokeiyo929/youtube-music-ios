@@ -282,6 +282,30 @@ final class MusicPlayerModel {
         }
     }
 
+    /// Test-only: the search view parks its decoded hits here so the eighth
+    /// capture can drive the production enqueue path from the model — the
+    /// view's own + button is unreachable from the harness.
+    var harnessSearchResults: [BiliSearchItem]?
+
+    /// Test-only entry for the eighth capture: enqueue the first search hit
+    /// through appendSearchResult (the real bvid→pagelist→cid→queue chain)
+    /// and report the queue verdict on stdout, where the smoke console and
+    /// CI can correlate it with the 08-enqueue screenshot's checkmark.
+    func harnessEnqueueSearchHit() {
+        note("search-hit enqueue requested")
+        guard let hit = harnessSearchResults?.first else {
+            print("HARNESS enqueue: no search results parked"); fflush(stdout)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await appendSearchResult(hit)
+            let queued = queue.contains(where: { $0.bvid == hit.bvid })
+            print("HARNESS enqueue verdict: queued=\(queued) bvid=\(hit.bvid) queueCount=\(queue.count)"); fflush(stdout)
+            note("search-hit \(queued ? "queued" : "missed") \(hit.bvid)")
+        }
+    }
+
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
@@ -2133,6 +2157,9 @@ struct MusicHomeView: View {
             }, openSearch: {
                 print("HARNESS openSearch fired"); fflush(stdout)
                 model.harnessOpenSearch()
+            }, enqueueSearchHit: {
+                print("HARNESS enqueueSearchHit fired"); fflush(stdout)
+                model.harnessEnqueueSearchHit()
             })
         }
     }
@@ -2662,6 +2689,9 @@ struct MusicSearchView: View {
             defer { isSearching = false }
             do {
                 results = try await BiliDirectClient.shared.search(keyword: keyword)
+                // Test-only: park the hits so the eighth capture can drive
+                // the production enqueue path from the model.
+                player.harnessSearchResults = results
             } catch {
                 // The failure state alone can't tell a dead route from a
                 // risk-control code or a decode miss — surface the concrete

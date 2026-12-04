@@ -3,7 +3,7 @@ set -euo pipefail
 udid=$1
 mode=$2
 case "$mode" in
-  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search" ;;
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue" ;;
   autotest) argument=-autoTest; names= ;;
   *) exit 1 ;;
 esac
@@ -15,7 +15,7 @@ rm -f "$directory"/done.txt "$directory"/result.txt "$directory"/now-* "$directo
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 xcrun simctl launch --console "$udid" "$bundle" "$argument" > "$mode-console.txt" 2>&1 &
 pid=$!
-for ((second=0; second<180; second++)); do
+for ((second=0; second<240; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
       # 46872177096 proved the app loses foreground within seconds of launch
@@ -35,8 +35,10 @@ for ((second=0; second<180; second++)); do
       # immediately at the marker with no re-activation. The same contract
       # covers 07 (search sheet, presented after the queue closes): its
       # result list is fetched over the network right after onAppear, so a
-      # re-activation would also risk tearing the sheet's surface.
-      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ]; then
+      # re-activation would also risk tearing the sheet's surface. The same
+      # contract covers 08: the enqueued checkmark row lives in that same
+      # live search sheet, captured right after the enqueue verdict probe.
+      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ]; then
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi
