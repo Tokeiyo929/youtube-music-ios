@@ -2927,7 +2927,14 @@ struct QueueView: View {
                     // delayed proxy call then refines onto the anchor.
                     TestHarness.scrollFirstListToBottom()
                     proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)
+                    // Refinements run after the polled nudge has both
+                    // materialized the region and settled its offset; the
+                    // second pass absorbs any estimate drift. Both stay
+                    // ahead of the capture marker.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
                         proxy.scrollTo(HistoryScrollAnchor.id, anchor: .top)
                     }
                 } else if player.queue.indices.contains(player.queueIndex) {
