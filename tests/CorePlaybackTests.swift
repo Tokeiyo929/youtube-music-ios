@@ -25,6 +25,7 @@ struct CorePlaybackTests {
         precacheOrderChecks()
         cachedBvidsChecks()
         catalogDecodeChecks()
+        trackVersionChecks()
         queueSearchChecks()
         localPlayCounterChecks()
         localLikeStoreChecks()
@@ -482,6 +483,45 @@ struct CorePlaybackTests {
         precondition(LocalPrecacheStore.wifiOnly(defaults: defaults) == false, "the policy starts off")
         LocalPrecacheStore.save(wifiOnly: true, defaults: defaults)
         precondition(LocalPrecacheStore.wifiOnly(defaults: defaults) == true, "the policy round-trips")
+    }
+
+    /// Track release form (TrackVersion): raw spelling → pill label, the
+    /// nil-for-unknown contract, the remote payload's version passthrough,
+    /// and the queue cache reading pre-badge snapshots as no badge.
+    static func trackVersionChecks() {
+        precondition(TrackVersion(raw: "mv")?.label == "官方MV", "mv labels itself")
+        precondition(TrackVersion(raw: "cover")?.label == "翻唱")
+        precondition(TrackVersion(raw: "live")?.label == "现场")
+        precondition(TrackVersion(raw: "remix")?.label == "DJ版")
+        precondition(TrackVersion(raw: "") == nil, "empty renders no badge")
+        precondition(TrackVersion(raw: "instrumental") == nil, "unknown spellings render no badge")
+        precondition(TrackVersion(raw: nil) == nil)
+
+        // The live worker payload shape: version rides the item; older
+        // deployments without the column omit the key and read empty.
+        let hdslb = "https://i0.hdslb.com/bfs/archive/867de4ade1db0354563a0177204fcf6080a283ae.jpg"
+        let withVersion = """
+        {"items":[{"title":"金玉良缘 DJ 降调版","artist":"守家老锤石","album":"国风大慢摇","bilibili_url":"https://www.bilibili.com/video/BV1d6Et6WE8E","bvid":"BV1d6Et6WE8E","page":1,"cid":"38935396652","cover_url":"\(hdslb)","audio_url":"","video_url":"","lyrics_url":"","subtitle_url":"","lyrics_text":"","duration_seconds":181,"play_count":3,"version":"remix"}]}
+        """
+        let remote = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(withVersion.utf8)).items[0]
+        precondition(remote.version == "remix", "the version column decodes from the live shape")
+        precondition(remote.demoTrack().version == "remix", "demoTrack carries the release form")
+        let withoutVersion = """
+        {"items":[{"title":"t","artist":"a","album":"al","bilibili_url":"u","bvid":"BV1","cover_url":"","audio_url":"","video_url":"","lyrics_url":"","subtitle_url":"","lyrics_text":"","duration_seconds":1,"cid":9}]}
+        """
+        let legacy = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(withoutVersion.utf8)).items[0]
+        precondition(legacy.version == "", "pre-version payloads decode to no badge")
+
+        // Queue cache round-trip: the badge survives a save/restore, and a
+        // snapshot written before the field existed restores without it —
+        // one missing key must not sink the restored queue into the sample.
+        let data = try! JSONEncoder().encode(DemoTrack.bilibiliSample)
+        let restored = try! JSONDecoder().decode(DemoTrack.self, from: data)
+        precondition(restored.version == "remix", "the cache round-trips the release form")
+        var blob = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        blob.removeValue(forKey: "version")
+        let oldCache = try! JSONDecoder().decode(DemoTrack.self, from: JSONSerialization.data(withJSONObject: blob))
+        precondition(oldCache.version == "", "pre-badge caches restore with no badge, not a crash")
     }
 
     /// Play history (LocalPlayHistory): re-recording a bvid bumps it back

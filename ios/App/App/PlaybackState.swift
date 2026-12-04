@@ -11,6 +11,34 @@ enum SearchScope: String, CaseIterable { case all, title, artist }
 /// Playlist sort keys (YouTube Music's playlist page "Sort by" menu).
 enum PlaylistSortKey { case custom, title, artist, duration }
 
+/// Track release form (YouTube Music's version badge): the catalog seed
+/// classifies each row server-side (tests/fetch_space_catalog.py) and the
+/// queue/history rows render it as a small pill after the title. The raw
+/// spelling is the DB column's, so the two layers stay in lockstep.
+enum TrackVersion: String {
+    case mv, cover, live, remix
+
+    /// Chinese pill label. mv still labels itself (官方MV) — the badge is
+    /// the only place the release form is visible; the plain title alone
+    /// doesn't carry it.
+    var label: String {
+        switch self {
+        case .mv: return "官方MV"
+        case .cover: return "翻唱"
+        case .live: return "现场"
+        case .remix: return "DJ版"
+        }
+    }
+
+    /// Nil for empty/unknown raw values so unclassified tracks (radio
+    /// additions, pre-badge caches) simply render no badge instead of a
+    /// wrong one.
+    init?(raw: String?) {
+        guard let raw, !raw.isEmpty, let value = TrackVersion(rawValue: raw) else { return nil }
+        self = value
+    }
+}
+
 /// Sleep timer mirrors YouTube Music's overflow-menu item: pick a duration
 /// or cancel, and the deadline pauses playback when it passes. Pure helpers
 /// so the core test layer can pin the choices and the countdown text.

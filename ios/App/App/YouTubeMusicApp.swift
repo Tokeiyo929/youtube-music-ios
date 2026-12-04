@@ -1305,7 +1305,10 @@ final class MusicPlayerModel {
                 bvid: candidate.bvid,
                 cid: cid,
                 duration: Double(candidate.duration),
-                playCount: 0
+                playCount: 0,
+                // Radio candidates come from bilibili's related list, not
+                // the classified catalog — no badge until a real one exists.
+                version: ""
             ))
         }
         guard !fresh.isEmpty else {
@@ -3947,9 +3950,23 @@ private struct QueueRow: View {
                 Image(systemName: isPlaying ? "speaker.wave.2.fill" : icon)
                     .foregroundStyle(isPlaying ? Color.white : PlayerStyle.muted)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(isPlaying ? .body.bold() : .body)
-                        .foregroundStyle(isPlaying ? Color.white : Color.primary)
+                    // Version badge (YTM's release-form pill) rides the
+                    // title line; fixed font and no scale-to-fit — squeezed
+                    // CJK glyphs vanish (minimumScaleFactor lesson).
+                    HStack(spacing: 6) {
+                        Text(item.title)
+                            .font(isPlaying ? .body.bold() : .body)
+                            .foregroundStyle(isPlaying ? Color.white : Color.primary)
+                        if let badge = TrackVersion(raw: item.version) {
+                            Text(badge.label)
+                                .font(.caption2)
+                                .foregroundStyle(PlayerStyle.muted)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(PlayerStyle.muted.opacity(0.15)))
+                                .fixedSize()
+                        }
+                    }
                     Text(item.artist)
                         .font(.footnote)
                         .foregroundStyle(PlayerStyle.muted)
