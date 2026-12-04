@@ -1427,6 +1427,26 @@ struct CorePlaybackTests {
         precondition(first.pic?.host == "i0.hdslb.com", "art arrives as an https URL")
         precondition(first.play == 3655185, "play count survives decode")
 
+        // Field-type drift across Bilibili's result types: CI's real
+        // response (run 47306882068) made decode fail wholesale on a
+        // shape the local keyword never produced — a non-video item with
+        // a string play and an integer duration. Every drifted field now
+        // decodes tolerantly instead of sinking the whole array.
+        let driftedJSON = """
+        {"code":0,"data":{"result":[
+          {"type":"video","bvid":"BV1driftOK","author":"z","title":"漂移项",
+           "duration":419,"pic":"//i0.hdslb.com/d.jpg","play":"64157644","is_pay":"0"},
+          {"type":"ketang","bvid":"","author":"z","title":"课堂项",
+           "duration":"","pic":"//i0.hdslb.com/k.jpg","play":2228}
+        ]}}
+        """
+        let drifted = BiliSearch.decode(Data(driftedJSON.utf8))
+        precondition(drifted?.count == 1, "drifted types decode instead of failing wholesale")
+        guard let driftedFirst = drifted?.first else { preconditionFailure("one drifted item survives") }
+        precondition(driftedFirst.bvid == "BV1driftOK", "the video item keeps its bvid")
+        precondition(driftedFirst.play == 64157644, "string play coerces to int")
+        precondition(driftedFirst.durationSeconds == 419, "integer duration becomes seconds")
+
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """

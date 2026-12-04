@@ -190,6 +190,32 @@ enum BiliSearch {
                         case bvid, title, author, duration, pic, play
                         case isPay = "is_pay"
                     }
+
+                    init(from decoder: Decoder) throws {
+                        let c = try decoder.container(keyedBy: CodingKeys.self)
+                        bvid = try c.decodeIfPresent(String.self, forKey: .bvid)
+                        title = try c.decodeIfPresent(String.self, forKey: .title)
+                        author = try c.decodeIfPresent(String.self, forKey: .author)
+                        pic = try c.decodeIfPresent(String.self, forKey: .pic)
+                        // B 站不同 type 的结果项字段类型漂移：play/duration/
+                        // isPay 可能以字符串或数字出现（live/ketang/special
+                        // 形状各异），任一形状都解成统一类型，坏值归 nil。
+                        // 一个硬类型断言失败会炸掉整个 result 数组的解码，
+                        // 把 17 条好结果陪葬——全部宽容化。
+                        play = Self.flexibleInt(c, .play)
+                        isPay = Self.flexibleInt(c, .isPay)
+                        if let seconds = Self.flexibleInt(c, .duration) {
+                            duration = String(seconds)
+                        } else {
+                            duration = try c.decodeIfPresent(String.self, forKey: .duration)
+                        }
+                    }
+
+                    private static func flexibleInt(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int? {
+                        if let n = try? c.decodeIfPresent(Int.self, forKey: key) { return n }
+                        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s) }
+                        return nil
+                    }
                 }
                 let result: [Item]?
             }
@@ -254,6 +280,10 @@ final class BiliDirectClient {
             for: request(url: url, referer: "https://search.bilibili.com/")
         )
         guard let items = BiliSearch.decode(data) else {
+            // The response body is the only evidence of which field shape
+            // broke the decode — dump its head to stdout, where the smoke
+            // console and CI can correlate it with the failure state.
+            print("SEARCH decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badSearchResponse
         }
         return items
