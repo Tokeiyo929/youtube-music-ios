@@ -5,3 +5,4 @@ autotest/
 .qa/
 .qa2/
 __pycache__/
+build/

@@ -2965,42 +2965,8 @@ struct CommentsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 ForEach(comments) { comment in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 10) {
-                            AsyncImage(url: comment.avatarURL) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: {
-                                Circle().fill(Color.white.opacity(0.12))
-                            }
-                            .frame(width: 32, height: 32)
-                            .clipShape(Circle())
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(comment.uname)
-                                    .font(.caption2)
-                                    .foregroundStyle(PlayerStyle.muted)
-                                    .lineLimit(1)
-                                Text(comment.timeText)
-                                    .font(.caption2)
-                                    .foregroundStyle(PlayerStyle.muted.opacity(0.7))
-                            }
-                            Spacer(minLength: 0)
-                            HStack(spacing: 4) {
-                                Image(systemName: "hand.thumbsup")
-                                Text(String(comment.like))
-                            }
-                            .font(.caption2)
-                            .foregroundStyle(PlayerStyle.muted)
-                        }
-                        Text(comment.message)
-                            .font(.subheadline)
-                            .foregroundStyle(.white)
-                        if comment.nestedCount > 0 {
-                            Label("\(comment.nestedCount) 条回复", systemImage: "arrowshape.turn.up.left")
-                                .font(.caption2)
-                                .foregroundStyle(PlayerStyle.muted)
-                        }
-                    }
-                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    CommentRow(bvid: bvid, comment: comment)
+                        .padding(.horizontal, PlayerStyle.sidePadding)
                     if comment.id != comments.last?.id { Divider().opacity(0.4) }
                 }
                 footer
@@ -3071,6 +3037,171 @@ struct CommentsView: View {
         } catch {
             errorMessage = "评论加载失败，检查网络后重试"
             print("COMMENTS load fail stage=\(stage) cursor=\(cursor): \(error)"); fflush(stdout)
+        }
+    }
+}
+
+/// 评论列表的一行：主楼 + 可展开的楼中楼。展开状态收在行 struct 的
+/// 本地 @State（队列 sheet 的教训：行级状态别往父视图搬）。首次展开时
+/// 若 rcount 超过 reply/main 内联的预览数（B 站固定最多 2 条），补拉
+/// x/v2/reply/reply 的全量线程，失败则保留预览并给重试按钮。
+struct CommentRow: View {
+    let bvid: String
+    let comment: BiliComment
+    @State private var isExpanded = false
+    @State private var thread: [BiliComment]?
+    @State private var threadFailed = false
+    @State private var isLoadingThread = false
+
+    /// 展开后展示的行：全量线程优先，否则用内联预览。
+    private var visibleReplies: [BiliComment] {
+        if let thread = thread { return thread }
+        return comment.nested
+    }
+
+    /// rcount 超过内联预览数才需要补拉全量线程。
+    private var needsThreadFetch: Bool {
+        comment.nested.count < comment.nestedCount
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                AsyncImage(url: comment.avatarURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Circle().fill(Color.white.opacity(0.12))
+                }
+                .frame(width: 32, height: 32)
+                .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(comment.uname)
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                    Text(comment.timeText)
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted.opacity(0.7))
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    Image(systemName: "hand.thumbsup")
+                    Text(String(comment.like))
+                }
+                .font(.caption2)
+                .foregroundStyle(PlayerStyle.muted)
+            }
+            Text(comment.message)
+                .font(.subheadline)
+                .foregroundStyle(.white)
+            if comment.nestedCount > 0 {
+                if isExpanded {
+                    ForEach(visibleReplies) { reply in
+                        replyBody(reply)
+                    }
+                    threadFooter
+                } else {
+                    Button {
+                        toggle()
+                    } label: {
+                        Label("\(comment.nestedCount) 条回复", systemImage: "arrowshape.turn.up.left")
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+                    .foregroundStyle(PlayerStyle.muted)
+                }
+            }
+        }
+    }
+
+    /// 内联楼中楼行：缩进、小头像、名字与正文同行（B 站网页风格）。
+    private func replyBody(_ reply: BiliComment) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            AsyncImage(url: reply.avatarURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Circle().fill(Color.white.opacity(0.12))
+            }
+            .frame(width: 20, height: 20)
+            .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(reply.uname)
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                    Text(reply.timeText)
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted.opacity(0.7))
+                    Spacer(minLength: 0)
+                    HStack(spacing: 3) {
+                        Image(systemName: "hand.thumbsup")
+                        Text(String(reply.like))
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(PlayerStyle.muted.opacity(0.7))
+                }
+                Text(reply.message)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+        }
+        .padding(.leading, 32)
+    }
+
+    @ViewBuilder private var threadFooter: some View {
+        if isLoadingThread {
+            HStack(spacing: 6) {
+                ProgressView().tint(.white)
+                Text("加载回复…")
+            }
+            .font(.caption2)
+            .foregroundStyle(PlayerStyle.muted)
+            .padding(.leading, 32)
+        } else if threadFailed && needsThreadFetch {
+            HStack(spacing: 8) {
+                Text("回复加载失败")
+                    .font(.caption2)
+                    .foregroundStyle(PlayerStyle.muted)
+                Button("重试") { Task { await ensureThread() } }
+                    .font(.caption2)
+                    .buttonStyle(.bordered)
+            }
+            .padding(.leading, 32)
+        } else {
+            Button {
+                isExpanded = false
+            } label: {
+                Label("收起", systemImage: "arrowshape.turn.up.left.fill")
+            }
+            .buttonStyle(.plain)
+            .font(.caption2)
+            .foregroundStyle(PlayerStyle.muted)
+            .padding(.leading, 32)
+        }
+    }
+
+    /// 折叠/展开的同步状态翻转；需要全量线程时把补拉丢进 Task，
+    /// Button action 里不能直接 await。
+    private func toggle() {
+        isExpanded.toggle()
+        if isExpanded {
+            Task { await ensureThread() }
+        }
+    }
+
+    private func ensureThread() async {
+        guard thread == nil, needsThreadFetch, !isLoadingThread else { return }
+        isLoadingThread = true
+        threadFailed = false
+        defer { isLoadingThread = false }
+        do {
+            let page = try await BiliDirectClient.shared.thread(bvid: bvid, rpid: comment.id)
+            thread = page.comments
+            print("THREAD loaded \(page.comments.count) rows root=\(comment.id) count=\(page.count)"); fflush(stdout)
+        } catch {
+            threadFailed = true
+            print("THREAD load fail root=\(comment.id): \(error)"); fflush(stdout)
         }
     }
 }

@@ -1537,7 +1537,7 @@ struct CorePlaybackTests {
         // comes from an injected now so the assertion is deterministic.
         let now = 1_800_000_000
         let commentsJSON = """
-        {"code":0,"data":{"replies":[{"rpid_str":"321","member":{"uname":"艾哥哥mix","avatar":"https://i1.hdslb.com/bfs/face/x.jpg"},"content":{"message":"补档6次了[打call]"},"like":3910,"rcount":56,"ctime":1799999345}],"cursor":{"next":2,"is_end":false,"all_count":7079}}}
+        {"code":0,"data":{"replies":[{"rpid_str":"321","member":{"uname":"艾哥哥mix","avatar":"https://i1.hdslb.com/bfs/face/x.jpg"},"content":{"message":"补档6次了[打call]"},"like":3910,"rcount":56,"ctime":1799999345,"replies":[{"rpid_str":"777","member":{"uname":"楼中楼","avatar":"https://i1.hdslb.com/bfs/face/y.jpg"},"content":{"message":"内联预览"},"like":7,"ctime":1799999400}]}],"cursor":{"next":2,"is_end":false,"all_count":7079}}}
         """
         let page = BiliCommentPage.decode(Data(commentsJSON.utf8), now: now)
         precondition(page?.comments.count == 1, "one reply decodes")
@@ -1546,12 +1546,24 @@ struct CorePlaybackTests {
         precondition(page?.comments[0].like == 3910 && page?.comments[0].nestedCount == 56, "like and nested counts decode")
         precondition(page?.comments[0].timeText == "10分钟前", "relative time uses the injected now")
         precondition(page?.nextCursor == 2 && page?.isEnd == false && page?.allCount == 7079, "cursor decodes for paging")
+        precondition(page?.comments[0].nested.count == 1, "the inline nested preview decodes")
+        precondition(page?.comments[0].nested[0].id == "777" && page?.comments[0].nested[0].message == "内联预览", "the nested reply body decodes")
+        precondition(page?.comments[0].nested[0].like == 7 && page?.comments[0].nested[0].timeText == "10分钟前", "nested like and relative time decode")
         let emptyJSON = """
         {"code":0,"data":{"replies":null,"cursor":{"next":0,"is_end":true,"all_count":0}}}
         """
         let empty = BiliCommentPage.decode(Data(emptyJSON.utf8), now: now)
         precondition(empty?.comments.isEmpty == true && empty?.isEnd == true, "a null replies list decodes as an empty page")
         precondition(BiliCommentPage.decode(Data("{\"code\":-412}".utf8)) == nil, "a rejection body decodes nil")
+        // 楼中楼全量：reply/reply 的 page.count 与行解码同构。
+        let threadJSON = """
+        {"code":0,"data":{"page":{"num":1,"size":20,"count":4},"replies":[{"rpid_str":"888","member":{"uname":"回复者","avatar":"https://i1.hdslb.com/bfs/face/z.jpg"},"content":{"message":"全量第一条"},"like":3,"ctime":1799999460},{"rpid_str":"889","member":{"uname":"回复者2","avatar":"https://i1.hdslb.com/bfs/face/w.jpg"},"content":{"message":"第二条"},"like":0,"ctime":1799999520}]}}
+        """
+        let thread = BiliThreadPage.decode(Data(threadJSON.utf8), now: now)
+        precondition(thread?.count == 4, "the thread page count decodes")
+        precondition(thread?.comments.count == 2 && thread?.comments[0].id == "888", "thread rows decode in order")
+        precondition(thread?.comments[1].message == "第二条", "the second thread row decodes")
+        precondition(BiliThreadPage.decode(Data("{\"code\":12006}".utf8)) == nil, "a thread rejection body decodes nil")
     }
 
 }

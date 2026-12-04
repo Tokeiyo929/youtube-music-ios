@@ -546,6 +546,22 @@ final class BiliDirectClient {
         }
         return page
     }
+
+    /// 楼中楼全量：x/v2/reply/reply 按 root rpid 取一页（免 wbi，
+    /// 参数名是 root 不是 rpid——rpid 会回 code 12006）。ps=20 覆盖
+    /// 绝大多数楼，更大楼层后续需要再翻 pn。
+    func thread(bvid: String, rpid: String) async throws -> BiliThreadPage {
+        guard let aid = BiliIDConverter.aid(from: bvid) else {
+            throw BiliDirectError.badBvid
+        }
+        let url = URL(string: "https://api.bilibili.com/x/v2/reply/reply?type=1&oid=\(aid)&root=\(rpid)&pn=1&ps=20")!
+        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        guard let page = BiliThreadPage.decode(data) else {
+            print("THREAD decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badCommentsResponse
+        }
+        return page
+    }
 }
 
 enum BiliDirectError: Error {
@@ -618,6 +634,9 @@ struct BiliComment: Identifiable, Equatable {
     let like: Int
     /// 楼中楼回复数（rcount），0 表示没有内层回复。
     let nestedCount: Int
+    /// reply/main 内联的楼中楼预览（最多 2 条，B 站固定只带前两条）。
+    /// rcount 超出预览数时全量要走 thread(bvid:rpid:)。
+    let nested: [BiliComment]
     let timeText: String
 
     /// ctime 是 Unix 秒，展示成 B 站风格的相对时间。now 可注入以便
@@ -654,6 +673,9 @@ struct BiliCommentPage: Equatable {
                 let rpid_str: String
                 let member: Member
                 let content: Content
+                // 楼中楼预览与顶层同构，自引用数组（Swift 数组自带间接
+                // 层，无需间接枚举）。主楼没有内联回复时是 null。
+                let replies: [Reply]?
             }
             struct Cursor: Decodable {
                 let next: Int?
@@ -663,6 +685,50 @@ struct BiliCommentPage: Equatable {
             let replies: [Reply]?
             let cursor: Cursor
         }
+        func comment(from reply: Payload.Reply) -> BiliComment {
+            BiliComment(
+                id: reply.rpid_str,
+                uname: reply.member.uname,
+                avatarURL: URL(string: reply.member.avatar),
+                message: reply.content.message,
+                like: reply.like,
+                nestedCount: reply.rcount,
+                nested: (reply.replies ?? []).map(comment(from:)),
+                timeText: relativeTime(from: reply.ctime, now: now)
+            )
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        let comments = (payload.replies ?? []).map(comment(from:))
+        return BiliCommentPage(
+            comments: comments,
+            nextCursor: payload.cursor.next,
+            isEnd: payload.cursor.is_end,
+            allCount: payload.cursor.all_count
+        )
+    }
+}
+
+/// x/v2/reply/reply 的一页楼中楼。reply/main 内联的 replies 只带前
+/// 两条预览（2026-12-05 探针：rcount=4 只回 2 条），展开全量走这里。
+struct BiliThreadPage: Equatable {
+    let comments: [BiliComment]
+    let count: Int
+
+    static func decode(_ data: Data, now: Int = Int(Date().timeIntervalSince1970)) -> BiliThreadPage? {
+        struct Payload: Decodable {
+            struct Reply: Decodable {
+                struct Member: Decodable { let uname: String; let avatar: String }
+                struct Content: Decodable { let message: String }
+                let like: Int
+                let ctime: Int
+                let rpid_str: String
+                let member: Member
+                let content: Content
+            }
+            struct Page: Decodable { let count: Int }
+            let replies: [Reply]?
+            let page: Page
+        }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
         let comments = (payload.replies ?? []).map { reply in
             BiliComment(
@@ -671,15 +737,11 @@ struct BiliCommentPage: Equatable {
                 avatarURL: URL(string: reply.member.avatar),
                 message: reply.content.message,
                 like: reply.like,
-                nestedCount: reply.rcount,
+                nestedCount: 0,
+                nested: [],
                 timeText: relativeTime(from: reply.ctime, now: now)
             )
         }
-        return BiliCommentPage(
-            comments: comments,
-            nextCursor: payload.cursor.next,
-            isEnd: payload.cursor.is_end,
-            allCount: payload.cursor.all_count
-        )
+        return BiliThreadPage(comments: comments, count: payload.page.count)
     }
 }
