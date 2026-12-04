@@ -31,6 +31,31 @@ jobs:
           curl -sS --max-time 15 -H "User-Agent: $UA" -H "Referer: https://www.bilibili.com/" -H "Cookie: buvid3=0A0B0C0D-1E2F-3A4B-5C6D-7E8F9A0B1C2Dinfoc" "https://api.bilibili.com/x/web-interface/nav" | head -c 400; echo
           echo "--- unsigned search (risk-control verdict) ---"
           curl -sS --max-time 15 -H "User-Agent: $UA" -H "Referer: https://search.bilibili.com/" -H "Cookie: buvid3=0A0B0C0D-1E2F-3A4B-5C6D-7E8F9A0B1C2Dinfoc" "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=%E5%91%A8%E6%9D%B0%E4%BC%A6" | head -c 400; echo
+          echo "--- signed wbi search (the app's exact algorithm) ---"
+          python3 - << 'PYEOF'
+          import hashlib, json, time, urllib.request
+          MIXIN = [46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52]
+          UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+          def get(url, referer):
+              req = urllib.request.Request(url, headers={
+                  "User-Agent": UA, "Referer": referer,
+                  "Cookie": "buvid3=0A0B0C0D-1E2F-3A4B-5C6D-7E8F9A0B1C2Dinfoc"})
+              return json.loads(urllib.request.urlopen(req, timeout=15).read().decode("utf-8"))
+          nav = get("https://api.bilibili.com/x/web-interface/nav", "https://www.bilibili.com/")
+          img = nav["data"]["wbi_img"]["img_url"].rsplit("/", 1)[1]
+          sub = nav["data"]["wbi_img"]["sub_url"].rsplit("/", 1)[1]
+          def js_encode(v):
+              keep = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~")
+              return "".join(chr(b) if chr(b) in keep else "%%%02X" % b for b in v.encode("utf-8"))
+          raw = (img + sub).replace(".png", "")
+          mixin_key = "".join(raw[i] for i in MIXIN)[:32]
+          params = {"search_type": "video", "keyword": "周杰伦", "page": "1", "wts": str(int(time.time()))}
+          qs = "&".join(f"{k}={js_encode(params[k])}" for k in sorted(params))
+          w_rid = hashlib.md5((qs + mixin_key).encode("utf-8")).hexdigest()
+          resp = get(f"https://api.bilibili.com/x/web-interface/wbi/search/type?{qs}&w_rid={w_rid}", "https://search.bilibili.com/")
+          result = (resp.get("data") or {}).get("result") or []
+          print("signed code:", resp.get("code"), "msg:", resp.get("message"), "results:", len(result))
+          PYEOF
       - name: Build device app
         working-directory: ios/App
         run: xcodebuild -project App.xcodeproj -scheme YouTubeMusic -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=""

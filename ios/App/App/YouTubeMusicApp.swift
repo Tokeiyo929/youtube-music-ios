@@ -2634,6 +2634,7 @@ struct MusicSearchView: View {
     @State private var results: [BiliSearchItem] = []
     @State private var isSearching = false
     @State private var failure = false
+    @State private var failureDetail: String?
     @State private var pendingBvids: Set<String> = []
     /// Recent terms: the same persisted store the queue search feeds.
     @State private var searchHistory = LocalSearchHistory.all()
@@ -2656,13 +2657,20 @@ struct MusicSearchView: View {
         fieldFocused = false
         isSearching = true
         failure = false
+        failureDetail = nil
         Task {
             defer { isSearching = false }
             do {
                 results = try await BiliDirectClient.shared.search(keyword: keyword)
             } catch {
+                // The failure state alone can't tell a dead route from a
+                // risk-control code or a decode miss — surface the concrete
+                // error on stdout (the smoke console captures it) and in the
+                // UI so a CI screenshot is self-describing.
                 results = []
                 failure = true
+                failureDetail = String(describing: error)
+                print("SEARCH error: \(failureDetail)"); fflush(stdout)
             }
         }
     }
@@ -2740,6 +2748,13 @@ struct MusicSearchView: View {
             Spacer()
             Label("搜索失败，稍后再试", systemImage: "wifi.exclamationmark")
                 .foregroundStyle(PlayerStyle.muted)
+            if let detail = failureDetail {
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .padding(.horizontal, 24)
+                    .multilineTextAlignment(.center)
+            }
             Spacer()
         } else if query.isEmpty {
             historyList
