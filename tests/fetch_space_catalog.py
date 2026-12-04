@@ -99,6 +99,20 @@ def sql_string(value):
     return "'" + value.replace("\\", "\\\\").replace("'", "''").replace("\n", "\\n") + "'"
 
 
+def classify_version(title):
+    """Release form for the version column: cover=翻唱, live=现场版,
+    remix=DJ/重制版, mv=官方MV (default). Cover outranks live so a
+    翻唱现场 still lands on cover."""
+    text = title.lower()
+    if "remix" in text or "dj" in text:
+        return "remix"
+    if "cover" in text or "翻唱" in title:
+        return "cover"
+    if any(k in text for k in ("live", "showcase", "performance", "concert", "gala")) or "现场" in title:
+        return "live"
+    return "mv"
+
+
 def lyric_lines(subtitle):
     lines = []
     for item in subtitle:
@@ -165,6 +179,7 @@ def main():
             "bvid": bvid, "cid": cid, "cover_url": cover,
             "subtitle_url": f"https://api.bilibili.com/x/player/v2?bvid={bvid}&cid={cid}",
             "lyrics_text": lyrics, "duration_seconds": duration,
+            "version": classify_version(title),
         })
         print(f"{bvid} {title[:40]} cid={cid} lyrics={len(lyric_lines_text)}行", flush=True)
 
@@ -174,15 +189,16 @@ def main():
             sql_string(row["bilibili_url"]), sql_string(row["bvid"]), str(row["cid"]),
             sql_string(row["cover_url"]), sql_string(row["subtitle_url"]),
             sql_string(row["lyrics_text"]), str(row["duration_seconds"]),
+            sql_string(row["version"]),
         ]) + ")"
         for row in rows
     )
     statement = (
         "INSERT INTO music_tracks (title, artist, album, bilibili_url, bvid, cid, cover_url, "
-        "subtitle_url, lyrics_text, duration_seconds) VALUES\n" + values +
+        "subtitle_url, lyrics_text, duration_seconds, version) VALUES\n" + values +
         " ON CONFLICT (bvid) DO UPDATE SET title = EXCLUDED.title, artist = EXCLUDED.artist, "
         "album = EXCLUDED.album, cover_url = EXCLUDED.cover_url, subtitle_url = EXCLUDED.subtitle_url, "
-        "lyrics_text = EXCLUDED.lyrics_text, duration_seconds = EXCLUDED.duration_seconds, updated_at = now();"
+        "lyrics_text = EXCLUDED.lyrics_text, duration_seconds = EXCLUDED.duration_seconds, version = EXCLUDED.version;"
     )
     with open(out_path, "w", encoding="utf-8", newline="\n") as out:
         out.write(statement + "\n")
