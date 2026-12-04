@@ -2596,7 +2596,7 @@ struct MusicHomeView: View {
     @State private var isVideoFullscreen = false
 
     private var actionRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             // Bare number: this chip shares the row with four others and
             // gets compressed, and CJK text under minimumScaleFactor +
             // lineLimit(1) lost its glyph entirely (CI 46895213889). The
@@ -2659,7 +2659,11 @@ struct MusicHomeView: View {
                     Label("从当前进度分享 (\(timeString))", systemImage: "clock")
                 }
             } label: {
-                HStack(spacing: 6) { Image(systemName: "arrowshape.turn.up.right.fill"); Text("90") }
+                // Icon only, YouTube Music's share chip: the share count is
+                // not public there, and the row's five chips overflowed the
+                // screen edge with the padded count (CI 02 captures showed
+                // the chip's right edge clipped since it landed).
+                Image(systemName: "arrowshape.turn.up.right.fill")
                     .padding(.horizontal, 14)
                     .frame(height: 40)
                     .background(PlayerStyle.surface, in: Capsule())
