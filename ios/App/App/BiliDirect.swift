@@ -436,6 +436,9 @@ final class BiliDirectClient {
         let url = URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)")!
         let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
         guard let detail = BiliVideoDetail.decode(data) else {
+            // 与 SEARCH 同款证据：解不开时把响应头 600 字节打到 stdout，
+            // WAF HTML 中间页、-412 拒绝体在 CI 控制台一眼可辨。
+            print("VIEW decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badViewResponse
         }
         return detail

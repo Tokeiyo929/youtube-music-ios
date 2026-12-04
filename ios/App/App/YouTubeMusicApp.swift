@@ -2493,13 +2493,17 @@ struct MusicHomeView: View {
     }
 
     /// 随歌切换取详情；await 期间可能已切歌，旧 bvid 的结果不回填。
+    /// 成败都打 stdout：02 的截图会抢先于 10s 超时，卡片缺席不能区分
+    /// "WAF 拒绝"和"截图太早"，控制台行才是裁决证据。
     private func fetchArchiveDetail(for bvid: String) async {
         guard let detail = try? await BiliDirectClient.shared.view(bvid: bvid) else {
+            print("VIEW detail unavailable for \(bvid)"); fflush(stdout)
             archiveDetail = nil
             return
         }
         guard player.track.bvid == bvid else { return }
         archiveDetail = detail
+        print("VIEW detail ok \(bvid) owner=\(detail.ownerName) view=\(detail.view)"); fflush(stdout)
     }
 
     @State private var archiveDetail: BiliVideoDetail?
