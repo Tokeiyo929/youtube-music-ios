@@ -5,10 +5,11 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    # macos-13 x64 pool：2026-12-04 晚 macos-latest (arm64) 池连续三次
+    # macos-15：2026-12-04 晚 macos-latest (arm64) 池连续三次
     # "not acquired by Runner of type hosted"（容量耗尽，一步都没跑），
-    # x64 池通常不挤。Xcode 15.2 自带 iOS 17.2 SDK，够部署目标 17.0。
-    runs-on: macos-13
+    # macos-13 x64 池排队 90 分钟也没放出机器。macos-15 是另一个新
+    # 硬件池，Xcode 16 自带 iOS 18 SDK，兼容部署目标 17.0。
+    runs-on: macos-15
     permissions:
       contents: write
     steps:
