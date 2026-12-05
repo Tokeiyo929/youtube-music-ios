@@ -22,10 +22,11 @@ struct PlayMusicIntent: AppIntent {
 }
 
 /// Siri 短语的声明面：applicationName 必须出现，短语才通过系统校验；
-/// 关键词留成可替换槽位，让"用 xx 播放 yy"直接带着参数起播。
+/// 关键词留成可替换槽位，让"用 xx 播放 yy"直接带着参数起播。协议要求
+/// appShortcuts 是静态属性，短语在安装时静态注册。
 struct MusicShortcuts: AppShortcutsProvider {
     @AppShortcutsBuilder
-    var appShortcuts: [AppShortcut] {
+    static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: PlayMusicIntent.self,
             phrases: [
