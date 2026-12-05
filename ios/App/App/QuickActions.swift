@@ -38,8 +38,11 @@ enum QuickActionRoute {
 }
 
 final class QuickActionSceneDelegate: NSObject, UISceneDelegate {
-    /// 冷启动: 快捷动作随 connectionOptions 到场, 不接就丢。
+    /// 冷启动: 快捷动作随 connectionOptions 到场, 不接就丢。无条件
+    /// print 是 delegateClass 换壳生效的 stdout 判据——没走到这里说明
+    /// configurationForConnecting 没把壳装上。
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        print("[quickAction] delegate installed (shortcut: \(connectionOptions.shortcutItem?.type ?? "none"))")
         if let item = connectionOptions.shortcutItem {
             print("[quickAction] cold route \(item.type)")
             QuickActionRoute.deliver(item.type)

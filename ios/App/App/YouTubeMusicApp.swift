@@ -2905,6 +2905,11 @@ struct MusicHomeView: View {
             }, presentComments: {
                 print("HARNESS presentComments fired"); fflush(stdout)
                 isCommentsPresented = true
+            }, quickActionProbe: {
+                // 13-quickaction: 进程内模拟一次主屏快捷动作投递, 与真机
+                // 长按图标同链 (deliver→notification→route→sheet)。
+                print("HARNESS quickActionProbe fired"); fflush(stdout)
+                QuickActionRoute.deliver("youtubemusic.search")
             }, dismissTop: { done in
                 print("HARNESS dismissTop fired"); fflush(stdout)
                 model.harnessDismissTop { done() }
