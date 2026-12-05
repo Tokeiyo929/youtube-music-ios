@@ -4166,6 +4166,181 @@ private struct PagesDetailView: View {
     }
 }
 
+/// UP主投稿列表（B站空间页的对应物）：sheet 自解析 UP主 mid（搜索
+/// 用户接口取名字精确匹配的第一条）再分页拉 x/space/wbi/arc/search，
+/// 同 CommentsView 的自取分页模式。mid 解析失败整页降级——详情是
+/// 增强不是依赖。投稿项不带 cid，行 tap 走 playSearchResult 的
+/// firstCID 兜底起播。
+private struct SpaceVideosView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    let artistName: String
+
+    @State private var mid: UInt64?
+    @State private var rows: [BiliSearchItem] = []
+    @State private var page = 1
+    @State private var hasMoreResults = true
+    @State private var isLoadingMore = false
+    @State private var isResolving = true
+    @State private var failure = false
+    @State private var failureDetail = ""
+    /// 入队转圈与双击去重（同搜索页的 pendingBvids 语义）。
+    @State private var pendingBvids: Set<String> = []
+
+    var body: some View {
+        Group {
+            if failure {
+                ContentUnavailableView {
+                    Label("无法加载UP主投稿", systemImage: "person.crop.square.badge.xmark")
+                } description: {
+                    Text(failureDetail)
+                }
+            } else if isResolving {
+                ProgressView()
+            } else if rows.isEmpty {
+                ContentUnavailableView("暂无投稿", systemImage: "person.crop.square",
+                                       description: Text("该 UP 主还没有公开投稿"))
+            } else {
+                List {
+                    Section {
+                        ForEach(rows, id: \.bvid) { item in
+                            spaceRow(item)
+                        }
+                        if hasMoreResults {
+                            HStack { Spacer(); if isLoadingMore { ProgressView() } }
+                                .frame(height: 44)
+                                .onAppear { loadMore() }
+                        }
+                    } header: {
+                        Text("投稿")
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .navigationTitle(artistName)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await resolveAndLoad() }
+        .preferredColorScheme(.dark)
+    }
+
+    private func resolveAndLoad() async {
+        defer { isResolving = false }
+        do {
+            let users = try await BiliDirectClient.shared.searchUsers(keyword: artistName)
+            // 名字完全一致的行优先——搜索会捞同名前缀的无关 UP主。
+            guard let resolved = (users.first { $0.name == artistName } ?? users.first)?.mid,
+                  resolved != 0 else {
+                failure = true
+                failureDetail = "没有找到「\(artistName)」的 UP 主空间"
+                print("SPACE no mid for \(artistName)"); fflush(stdout)
+                return
+            }
+            mid = resolved
+            let fetched = try await BiliDirectClient.shared.spaceVideos(mid: resolved, page: 1)
+            rows = fetched
+            hasMoreResults = !fetched.isEmpty
+            print("SPACE ok mid=\(resolved) rows=\(fetched.count)"); fflush(stdout)
+        } catch {
+            failure = true
+            failureDetail = String(describing: error)
+            print("SPACE error: \(failureDetail)"); fflush(stdout)
+        }
+    }
+
+    /// 滚到底时拉下一页投稿：按 bvid 去重后合并，去重后为空说明到头
+    /// 了；失败同样收尾——续页不该把已拿到的一页变成失败态（同搜索页）。
+    private func loadMore() {
+        guard hasMoreResults, !isLoadingMore, let mid, !failure else { return }
+        let nextPage = page + 1
+        isLoadingMore = true
+        Task {
+            defer { isLoadingMore = false }
+            do {
+                let fetched = try await BiliDirectClient.shared.spaceVideos(mid: mid, page: nextPage)
+                let known = Set(rows.map(\.bvid))
+                let fresh = fetched.filter { !known.contains($0.bvid) }
+                print("SPACE more p\(nextPage) rows=\(fetched.count) fresh=\(fresh.count)"); fflush(stdout)
+                if fresh.isEmpty {
+                    hasMoreResults = false
+                } else {
+                    page = nextPage
+                    rows += fresh
+                }
+            } catch {
+                hasMoreResults = false
+                print("SPACE more error: \(error)"); fflush(stdout)
+            }
+        }
+    }
+
+    /// B 站播放数的紧凑中文记法（同搜索页的 playCountLabel）。
+    private func playCountLabel(_ count: Int) -> String {
+        if count >= 100_000_000 {
+            return String(format: "%.1f亿播放", Double(count) / 100_000_000)
+        }
+        if count >= 10_000 {
+            return String(format: "%.1f万播放", Double(count) / 10_000)
+        }
+        return "\(count)播放"
+    }
+
+    private func spaceRow(_ item: BiliSearchItem) -> some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: item.pic) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Rectangle().fill(PlayerStyle.surface)
+            }
+            .frame(width: 56, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("\(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+            // 正播行带均衡器标记；投稿行 bvid 各自独立，直接按 bvid 匹配。
+            if player.track.bvid == item.bvid {
+                PlayingBarsIndicator()
+            }
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.appendSearchResult(item, knownCID: nil, album: artistName)
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                if player.queue.contains(where: { $0.bvid == item.bvid }) {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(PlayerStyle.muted)
+                } else if pendingBvids.contains(item.bvid) {
+                    ProgressView()
+                } else {
+                    Image(systemName: "plus")
+                }
+            }
+            .disabled(player.queue.contains(where: { $0.bvid == item.bvid }) || pendingBvids.contains(item.bvid))
+            .accessibilityLabel("加入队列")
+        }
+        .padding(.vertical, 2)
+        // 行 tap 即播（同分P行：+ 只入队，播完回艺人页）。cid 现场走
+        // firstCID 兜底，pending 集合兼作双击去重。
+        .onTapGesture {
+            guard pendingBvids.insert(item.bvid).inserted else { return }
+            Task {
+                await player.playSearchResult(item, knownCID: nil, album: artistName)
+                pendingBvids.remove(item.bvid)
+                dismiss()
+            }
+        }
+    }
+}
+
 struct QueueView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var query = ""
@@ -5165,6 +5340,10 @@ private struct ArtistDetailView: View {
     /// the album page as a sheet over this one.
     @State private var isAlbumDetailPresented = false
     @State private var albumDetailName = ""
+    /// UP主投稿入口（B站空间页的对应物）：sheet 自解析 UP主 mid 并拉
+    /// 投稿（同 CommentsView 自取分页）。四门禁客户端早已备好，失败
+    /// 整页降级——详情是增强不是依赖。
+    @State private var isSpaceVideosPresented = false
 
     var body: some View {
         let indices = player.artistIndices(name)
@@ -5274,11 +5453,38 @@ private struct ArtistDetailView: View {
                     }
                 }
             }
+            // UP主投稿（B站空间页的对应物）：sheet 自解析 UP主 mid 再拉
+            // 投稿列表（x/space/wbi/arc/search 四门禁客户端已备好）。
+            // 失败整页降级文案——详情是增强不是依赖。
+            Section {
+                Button {
+                    isSpaceVideosPresented = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.crop.square")
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+                        Text("UP主投稿")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isAlbumDetailPresented) {
             AlbumDetailView(name: albumDetailName)
+        }
+        .sheet(isPresented: $isSpaceVideosPresented) {
+            SpaceVideosView(artistName: name)
         }
         .preferredColorScheme(.dark)
     }
