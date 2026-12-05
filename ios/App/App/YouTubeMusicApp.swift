@@ -9,8 +9,21 @@ import CoreImage.CIFilterBuiltins
 import Network
 import UniformTypeIdentifiers
 
+/// Rotation gate for the whole app: only the video mode may turn sideways,
+/// matching YouTube Music where the player page rotates freely and every
+/// other page stays portrait. supportedInterfaceOrientationsFor is
+/// consulted on every rotation attempt, so flipping the static flag in
+/// updateNowPlaying is all it takes to lock or free the screen.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static var isLandscapeAllowed = false
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        AppDelegate.isLandscapeAllowed ? .allButUpsideDown : .portrait
+    }
+}
+
 @main
 struct YouTubeMusicApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var player = MusicPlayerModel()
 
     var body: some Scene {
@@ -2119,6 +2132,10 @@ extension MusicPlayerModel {
         // flag never outlives the state that wants it. Audio mode locks
         // freely — the lock screen is a control surface there.
         UIApplication.shared.isIdleTimerDisabled = mode == .video && isPlaying
+        // Landscape rides on the same contract: the video page rotates,
+        // everything else snaps back to portrait the moment the mode flips
+        // (toggleMode calls updateNowPlaying, so the flag never goes stale).
+        AppDelegate.isLandscapeAllowed = mode == .video
     }
 
     private func installLockScreenControls() {
