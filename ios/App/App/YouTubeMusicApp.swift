@@ -2316,7 +2316,7 @@ extension MusicPlayerModel {
             return stream
         }
         if let dash = BilibiliStreamResolver.requestURL(bvid: bvid, cid: cid),
-           let stream = await playurl(dash, preferredVideoID: preferredVideoID, note: note) {
+           let stream = await playurl(dash, preferredVideoID: preferredVideoID, preferredAudioID: preferredAudioID, note: note) {
             return stream
         }
         if !progressiveFirst,
@@ -2327,7 +2327,7 @@ extension MusicPlayerModel {
         return nil
     }
 
-    private func playurl(_ url: URL, preferredVideoID: Int? = nil, note: @escaping (String) -> Void) async -> BilibiliStream? {
+    private func playurl(_ url: URL, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil, note: @escaping (String) -> Void) async -> BilibiliStream? {
         var request = URLRequest(url: url)
         request.setValue("youtube-music-ios/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
