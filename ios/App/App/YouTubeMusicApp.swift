@@ -294,6 +294,7 @@ final class MusicPlayerModel {
         playlists = LocalPlaylistStore.playlists()
         isPrecacheWifiOnly = LocalPrecacheStore.wifiOnly()
         isDataSaverOn = LocalDataSaverStore.isOn()
+        isVideoPlaybackOn = LocalVideoPlaybackStore.isOn()
         startNetworkMonitor()
         // Session queue restore: an offline relaunch opens with the previous
         // Up Next instead of the lone sample; a healthy catalog refresh
@@ -763,7 +764,9 @@ final class MusicPlayerModel {
         // aborts exactly like the pre-saver code did.
         let audioQuality = preferredAudioQuality
         let saverAudio = PlaybackState.dataSaverAudioID(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: audioQuality, lowID: BilibiliStreamResolver.dataSaverLowAudioID)
-        let saverVideo = PlaybackState.dataSaverVideoSuppressed(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
+        // The mount gate folds both controls: the user's video toggle is
+        // the base and 数据节省 covers it on an expensive path.
+        let suppressVideo = PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
         await StreamProxyServer.shared.start()
         guard !Task.isCancelled, streamRequest == request else { return }
         let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, preferredVideoID: quality, preferredAudioID: saverAudio, note: note)
@@ -776,7 +779,7 @@ final class MusicPlayerModel {
 
         // The chip describes what is playing; a suppressed resolve plays
         // audio only, so the video tier label clears instead of lying.
-        qualityLabel = saverVideo ? nil : BilibiliStreamResolver.qualityLabel(for: stream.qualityID)
+        qualityLabel = suppressVideo ? nil : BilibiliStreamResolver.qualityLabel(for: stream.qualityID)
         selectedVideoQuality = stream.qualityID
         videoTiers = stream.videoTiers
         selectedAudioQuality = stream.audioQualityID
@@ -794,10 +797,11 @@ final class MusicPlayerModel {
             replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio")
             Task { await downloadAudio(for: target, resolvedURL: audio) }
         }
-        // 数据节省 on an expensive path never mounts the video stream, so
-        // its bytes are never fetched; the player returns to audio mode
-        // because a mode without a mounted video item cannot play.
-        if saverVideo {
+        // A suppressed gate (video toggle off, or 数据节省 on an expensive
+        // path) never mounts the video stream, so its bytes are never
+        // fetched; the player returns to audio mode because a mode without
+        // a mounted video item cannot play.
+        if suppressVideo {
             if mode == .video { mode = .audio }
         } else if let video = stream.videoURL {
             backups["video"] = stream.videoBackups.filter { $0 != video }
@@ -807,6 +811,15 @@ final class MusicPlayerModel {
         updateNowPlaying()
         note("items replaced")
         Task { [weak self] in await self?.warmNextTrack() }
+    }
+
+    /// Re-runs the mount gate on the current track: the video toggle (and
+    /// any future in-place policy change) swaps the stream right now — a
+    /// suppressed re-resolve unmounts the video and the player returns to
+    /// audio mode. The resolve's own snapshot guards drop a superseded
+    /// attempt if another resolve is already in flight.
+    func reapplyMountGate() async {
+        await refreshBilibiliStreams(force: true)
     }
 
     /// Warms the next queue row's audio so the transition plays instantly
@@ -2028,6 +2041,28 @@ final class MusicPlayerModel {
             note("data saver → \(isDataSaverOn ? "on" : "off")")
         }
     }
+    /// YTM's video toggle: off means the resolve plays audio only and the
+    /// video stream is never mounted, so its bytes are never fetched.
+    /// Unlike 数据节省 (a policy that re-applies at the next resolve), this
+    /// one re-applies immediately through setVideoPlayback — YTM's toggle
+    /// swaps the stream in place so the change lands on the current track.
+    var isVideoPlaybackOn = true {
+        didSet {
+            guard isVideoPlaybackOn != oldValue else { return }
+            LocalVideoPlaybackStore.save(on: isVideoPlaybackOn)
+            note("video playback → \(isVideoPlaybackOn ? "on" : "off")")
+        }
+    }
+
+    /// The toggle's user-facing setter: persists the pick and re-runs the
+    /// mount gate in place. The re-resolve rides the resolve's own snapshot
+    /// guards, so a pick change mid-flight still aborts exactly like the
+    /// pre-toggle code did.
+    func setVideoPlayback(_ on: Bool) {
+        guard isVideoPlaybackOn != on else { return }
+        isVideoPlaybackOn = on
+        Task { [weak self] in await self?.reapplyMountGate() }
+    }
     /// Live network posture for the precache gate, refreshed by
     /// NWPathMonitor; the default reads as "offline" until the first
     /// update lands.
@@ -3005,6 +3040,27 @@ struct MusicHomeView: View {
                 model.isLibraryPresented = false
                 model.seek(0.6)
                 model.restartTrack()
+            }, suppressVideo: {
+                // 17-videotoggle: 先确保视频挂载 (开→reapply), 再关开关
+                // (挂载门裁决视频流卸载), probe 打印前后硬数据——终态必须
+                // 是 videoOn=false + mode=.audio + qualityLabel=nil, 截图
+                // 显示音频态。
+                print("HARNESS suppressVideo fired"); fflush(stdout)
+                Task {
+                    // 直接赋值 + 显式 reapply (setVideoPlayback 会另起
+                    // Task, 与这里的 await 并发成两次 resolve): 状态变更
+                    // 与挂载裁决严格串行。
+                    model.isVideoPlaybackOn = true
+                    await model.reapplyMountGate()
+                    let before = "videoOn=\(model.isVideoPlaybackOn) mode=\(model.mode) qualityLabel=\(model.qualityLabel ?? "nil")"
+                    model.isVideoPlaybackOn = false
+                    await model.reapplyMountGate()
+                    print("HARNESS videotoggle probe: before[\(before)] after[videoOn=\(model.isVideoPlaybackOn) mode=\(model.mode) qualityLabel=\(model.qualityLabel ?? "nil")]"); fflush(stdout)
+                    // 还原持久化 (只写 UserDefaults, 不触发 resolve, 截图
+                    // 仍是音频态): 否则下轮 smoke init 读到 false, 02-video
+                    // 的视频画面被挂载门压成音频——smoke 必须跨轮幂等。
+                    model.isVideoPlaybackOn = true
+                }
             })
         }
     }
@@ -3068,6 +3124,12 @@ struct MusicHomeView: View {
                     Toggle("蜂窝网络仅播音频", isOn: Binding(
                         get: { player.isDataSaverOn },
                         set: { player.isDataSaverOn = $0 }
+                    ))
+                }
+                Section("视频") {
+                    Toggle("视频", isOn: Binding(
+                        get: { player.isVideoPlaybackOn },
+                        set: { player.setVideoPlayback($0) }
                     ))
                 }
                 Section("歌词字号") {

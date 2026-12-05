@@ -521,13 +521,15 @@ struct PlaybackState {
         }
     }
 
-    /// The 数据节省 gate (YTM's settings → Data saver): when the toggle is
-    /// on and the path is expensive (cellular/hotspot), the resolve keeps
-    /// audio-only — the video stream is never mounted, so its bytes are
-    /// never fetched. A Wi-Fi path returns false and playback is untouched.
-    /// Pure so the core test layer pins both gates.
-    static func dataSaverVideoSuppressed(dataSaverOn: Bool, isExpensive: Bool) -> Bool {
-        dataSaverOn && isExpensive
+    /// The video-mount gate shared by YTM's two suppression controls: the
+    /// user's 视频播放 toggle is the base — off never mounts the video
+    /// stream, so its bytes are never fetched — and 数据节省 covers it on
+    /// an expensive path (cellular/hotspot) regardless of the toggle. A
+    /// Wi-Fi path with both controls off returns false and playback is
+    /// untouched. Pure so the core test layer pins both gates' precedence.
+    static func videoSuppressed(videoOn: Bool, dataSaverOn: Bool, isExpensive: Bool) -> Bool {
+        if !videoOn { return true }
+        return dataSaverOn && isExpensive
     }
 
     /// The 数据节省 audio pick: on an expensive path the request biases to

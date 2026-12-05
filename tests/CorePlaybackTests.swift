@@ -311,15 +311,18 @@ struct CorePlaybackTests {
         precondition(bare == [2, 3, 1, 0], "empty tallies fall back to title order")
     }
 
-    /// 数据节省: the video gate fires only on toggle+expensive together, and
-    /// the audio pick biases to the ladder's cheapest tier on cellular
-    /// regardless of the user's remembered choice, while Wi-Fi (or an
-    /// unknown ladder) keeps whatever was requested.
+    /// 数据节省 + 视频开关: the video gate folds both controls — the user's
+    /// toggle is the base (off always suppresses), 数据节省 covers it only on
+    /// toggle+expensive together — and the audio pick biases to the ladder's
+    /// cheapest tier on cellular regardless of the user's remembered choice,
+    /// while Wi-Fi (or an unknown ladder) keeps whatever was requested.
     static func dataSaverChecks() {
-        precondition(PlaybackState.dataSaverVideoSuppressed(dataSaverOn: true, isExpensive: true), "an armed saver on a cellular path drops the video stream")
-        precondition(!PlaybackState.dataSaverVideoSuppressed(dataSaverOn: true, isExpensive: false), "Wi-Fi keeps the video stream even with the saver armed")
-        precondition(!PlaybackState.dataSaverVideoSuppressed(dataSaverOn: false, isExpensive: true), "cellular keeps the video stream until the saver is armed")
-        precondition(!PlaybackState.dataSaverVideoSuppressed(dataSaverOn: false, isExpensive: false), "both gates off leaves playback untouched")
+        precondition(PlaybackState.videoSuppressed(videoOn: true, dataSaverOn: true, isExpensive: true), "an armed saver on a cellular path drops the video stream")
+        precondition(!PlaybackState.videoSuppressed(videoOn: true, dataSaverOn: true, isExpensive: false), "Wi-Fi keeps the video stream even with the saver armed")
+        precondition(!PlaybackState.videoSuppressed(videoOn: true, dataSaverOn: false, isExpensive: true), "cellular keeps the video stream until the saver is armed")
+        precondition(!PlaybackState.videoSuppressed(videoOn: true, dataSaverOn: false, isExpensive: false), "both gates off leaves playback untouched")
+        precondition(PlaybackState.videoSuppressed(videoOn: false, dataSaverOn: false, isExpensive: false), "the video toggle's off wins even on Wi-Fi with the saver idle")
+        precondition(PlaybackState.videoSuppressed(videoOn: false, dataSaverOn: true, isExpensive: false), "the video toggle's off wins even when the saver wants video kept")
 
         precondition(PlaybackState.dataSaverAudioID(dataSaverOn: false, isExpensive: true, requested: 30280, lowID: 30216) == 30280, "cellular keeps the user's 音质 pick until the saver is armed")
         precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: false, requested: 30280, lowID: 30216) == 30280, "Wi-Fi keeps the user's 音质 pick even with the saver armed")

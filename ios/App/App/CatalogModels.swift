@@ -751,6 +751,23 @@ enum LocalDataSaverStore {
     }
 }
 
+/// YTM's video toggle (播放页的视频开关): off means the resolve never
+/// mounts the video stream — its bytes are never fetched — while the
+/// audio keeps playing exactly as before. The key is absent until the
+/// user turns video off, so absent reads as on and a fresh install gets
+/// video playback without a stored default.
+enum LocalVideoPlaybackStore {
+    static let storageKey = "local_video_playback_on"
+
+    static func isOn(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: storageKey) == nil ? true : defaults.bool(forKey: storageKey)
+    }
+
+    static func save(on: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: storageKey)
+    }
+}
+
 /// Per-track lyrics offset (the calibration nudges desynced LRC files
 /// need): bvid→seconds, so a calibrated timeline survives relaunches.
 /// Zero removes the entry — an uncalibrated track stores nothing.
