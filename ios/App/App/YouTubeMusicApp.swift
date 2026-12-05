@@ -1163,12 +1163,20 @@ final class MusicPlayerModel {
         } else {
             seed = Self.searchTrack(item, cid: cid, album: album)
         }
+        await seedRadio(from: seed)
+    }
+
+    /// The shared radio takeover: one track becomes the whole queue — the
+    /// old radio context ends with the old queue — and its related songs
+    /// line up behind it. Both the result-row menus (search hit) and the
+    /// queue's track menu (queued track, cid already in hand) land here.
+    /// Turning the toggle on seeds the tail itself; already-on radio
+    /// still extends for this new seed.
+    func seedRadio(from seed: DemoTrack) async {
         radioBvids.removeAll()
         queue = [seed]
         queueIndex = 0
         await play(at: 0)
-        // Turning the toggle on seeds the tail itself; already-on radio
-        // still extends for this new seed.
         if !isRadioOn {
             setRadio(on: true)
         } else {
@@ -6723,6 +6731,14 @@ private struct QueueRow: View {
             } label: {
                 Label(player.dislikedBvids.contains(item.bvid) ? "取消踩" : "踩",
                       systemImage: player.dislikedBvids.contains(item.bvid) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+            }
+            // 开始电台 (YTM's Start radio in the track menu): the queued
+            // track takes the queue over with its related songs queued
+            // behind; the row's cid rides along, so zero resolution.
+            Button {
+                Task { await player.seedRadio(from: item) }
+            } label: {
+                Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
             }
             // 加入歌单 (YTM's Save to playlist in the track menu): every
             // local list toggles this row's membership; ✓ marks current ones.
