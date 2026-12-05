@@ -5,6 +5,7 @@ import Foundation
 /// 桥存 UserDefaults；App 端 consumeShortcutQuery() 消费——队内命中跳播，
 /// 未命中拉搜索第一行直接开播。跨进程只有这一条 UserDefaults 桥，写入
 /// 即留痕、消费即清，同一个查询不会重放。
+@MainActor
 struct PlayMusicIntent: AppIntent {
     static var title: LocalizedStringResource = "播放歌曲"
     static var description = IntentDescription("按歌名或 UP 主关键词直接开播")
