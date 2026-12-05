@@ -457,8 +457,16 @@ enum BiliSpace {
                             bvid = try c.decodeIfPresent(String.self, forKey: .bvid)
                             title = try c.decodeIfPresent(String.self, forKey: .title)
                             author = try c.decodeIfPresent(String.self, forKey: .author)
-                            length = try c.decodeIfPresent(String.self, forKey: .length)
                             pic = try c.decodeIfPresent(String.self, forKey: .pic)
+                            // 与搜索行同款宽容化：length 可能漂移成数字秒数
+                            // （live 等形状各异），硬类型断言失败会炸掉整个
+                            // vlist 的解码；坏形状只丢自己，空串在
+                            // durationSeconds 处归 nil。
+                            if let seconds = BiliVideoDetail.flexibleInt(c, .length) {
+                                length = String(seconds)
+                            } else {
+                                length = try c.decodeIfPresent(String.self, forKey: .length)
+                            }
                             play = BiliVideoDetail.flexibleInt(c, .play)
                         }
                     }

@@ -1517,11 +1517,14 @@ struct CorePlaybackTests {
         ]},"page":{"count":3}}}
         """
         let spaceItems = BiliSpace.decodeVideos(Data(spaceJSON.utf8))
-        precondition(spaceItems?.count == 1, "rows without a parsable length drop")
+        precondition(spaceItems?.count == 2, "numeric length coerces to seconds; only the empty length drops")
         guard let spaceFirst = spaceItems?.first else { preconditionFailure("one space item survives") }
         precondition(spaceFirst.bvid == "BV1spaceOK", "space bvid survives decode")
         precondition(spaceFirst.durationSeconds == 270, "space length parses to seconds")
         precondition(spaceFirst.play == 556677, "string play coerces in space rows")
+        guard let spaceSecond = spaceItems?.last else { preconditionFailure("the numeric-length row survives") }
+        precondition(spaceSecond.bvid == "BV1spaceInt" && spaceSecond.durationSeconds == 419,
+                     "numeric length is already seconds")
 
         // finger/spi buvid pair: both halves must exist or the space leg
         // trips the -352 risk control that a fabricated buvid triggers.
