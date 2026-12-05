@@ -2482,6 +2482,22 @@ private enum PlayerStyle {
 
 struct MusicHomeView: View {
     @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// Stage size for the video/cover square. Portrait keeps the Apple
+    /// Music capped square; landscape video (the rotation round's payoff)
+    /// widens to a full-width 16:9 stage bounded by the height left under
+    /// the chrome, so the sideways screen becomes the player instead of a
+    /// letterboxed square with dead space. iPad stays regular-sized in
+    /// both orientations and keeps the cap.
+    private func stageSize(_ proxy: GeometryProxy) -> CGSize {
+        guard verticalSizeClass == .compact else {
+            let side = min(proxy.size.width - 48, 420)
+            return CGSize(width: side, height: side)
+        }
+        let width = min(proxy.size.width - 48, (proxy.size.height - 240) * 16 / 9)
+        return CGSize(width: width, height: width * 9 / 16)
+    }
 
     var body: some View {
         @Bindable var player = player
@@ -2882,15 +2898,15 @@ struct MusicHomeView: View {
         }
         // Apple Music keeps a ~24pt margin on each side and caps the square
         // on iPad instead of letting it swallow the whole screen.
-        .frame(width: min(proxy.size.width - 48, 420), height: min(proxy.size.width - 48, 420))
+        .frame(width: stageSize(proxy).width, height: stageSize(proxy).height)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         // Double-tap seek, YouTube Music's video gesture: the left half
         // rewinds 10 seconds, the right half jumps 10 seconds forward. The
-        // tap location is artwork-relative, so the split uses the capped
-        // frame width, not the reader's.
+        // tap location is artwork-relative, so the split uses the stage
+        // width, not the reader's.
         .gesture(
             SpatialTapGesture(count: 2).onEnded { value in
-                let halfWidth = min(proxy.size.width - 48, 420) / 2
+                let halfWidth = stageSize(proxy).width / 2
                 player.seekRelative(value.location.x < halfWidth ? -10 : 10)
             }
         )
