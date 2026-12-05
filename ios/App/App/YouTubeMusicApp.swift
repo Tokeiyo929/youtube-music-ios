@@ -2649,7 +2649,9 @@ extension MusicPlayerModel {
     }
 }
 
-private enum PlayerStyle {
+/// internal (not file-private): ShareCard.swift's card gradient reuses
+/// the same brand color source of truth as the player page.
+enum PlayerStyle {
     /// Brand background channels kept separate so thematicBackground can mix
     /// numerically — Color.red is the system named color, not a component.
     private static let brandChannels = (red: 0.16, green: 0.035, blue: 0.04)
