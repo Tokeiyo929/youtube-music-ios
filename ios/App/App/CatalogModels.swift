@@ -38,8 +38,15 @@ struct DemoTrack {
             LyricLine(time: "0:40", text: "抓紧你的手走过"),
             LyricLine(time: "0:48", text: "我的朝朝暮暮")
         ],
+        bilibiliURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
+        bvid: "BV1d6Et6WE8E",
+        cid: 38935396652,
+        duration: 181,
+        playCount: 0,
+        version: "remix",
         // 内置中→英样例翻译:歌词翻译功能的数据流演示,时间戳与原文逐行
         // 相同,让 LyricsView 的 seconds 对齐在 smoke 03-lyrics 里可见。
+        // 参数在 memberwise init 里按属性声明顺序排,跟在 version 之后。
         lyricsTranslation: [
             LyricLine(time: "0:00", text: "Even a match made in heaven"),
             LyricLine(time: "0:08", text: "brings its share of hardship"),
@@ -48,13 +55,7 @@ struct DemoTrack {
             LyricLine(time: "0:32", text: "Yielding for love is no defeat"),
             LyricLine(time: "0:40", text: "Grip your hand and walk through"),
             LyricLine(time: "0:48", text: "my every morning and night")
-        ],
-        bilibiliURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
-        bvid: "BV1d6Et6WE8E",
-        cid: 38935396652,
-        duration: 181,
-        playCount: 0,
-        version: "remix"
+        ]
     )
 
     static func preservingCurrent(_ current: DemoTrack, at position: Int, in tracks: [DemoTrack]) -> (tracks: [DemoTrack], index: Int) {
