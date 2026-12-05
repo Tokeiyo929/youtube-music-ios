@@ -334,6 +334,9 @@ struct BiliVideoDetail: Equatable {
     /// 视频所属合集（view 响应的 ugc_season）；无归属为 nil。
     /// 默认值让 archive/stat 降级腿的构造点零改动。
     var season: BiliSeason? = nil
+    /// 分P 列表（view 响应的 data.pages）。单 P 视频同样返回一行，
+    /// 入口判断 count > 1；默认值让降级腿构造点零改动。
+    var pages: [BiliPage] = []
 
     /// B 站播放页的计数格式：万/亿缩放，不足一万原样。与
     /// stripEmTags 同级纯函数，core 测试钉住边界。
@@ -373,9 +376,10 @@ struct BiliVideoDetail: Equatable {
                 let stat: Stats?
                 // var：空 items 的合集要在 init 里归 nil（let 二次赋值非法）
                 var season: BiliSeason?
+                var pages: [BiliPage]
 
                 enum CodingKeys: String, CodingKey {
-                    case title, pic, owner, stat
+                    case title, pic, owner, stat, pages
                     case season = "ugc_season"
                 }
 
@@ -391,6 +395,11 @@ struct BiliVideoDetail: Equatable {
                     // 无可播行的合集没有入口价值，归 nil——否则卡片会出现
                     // "0 集"按钮（同 BiliSeason.decode 的门槛）。
                     if season?.items.isEmpty == true { season = nil }
+                    // 分P 同合集解耦：pages 形状漂移只丢分P入口。行门卫
+                    // （cid≠0 + 时长>0）在这里过，缺键行的 BiliPage 全零
+                    // 值恰被滤掉——单 P 视频保留一行，入口判 count > 1。
+                    let rawPages = (try? c.decodeIfPresent([BiliPage].self, forKey: .pages)) ?? []
+                    pages = rawPages.filter { $0.cid != 0 && $0.seconds > 0 }
                 }
             }
             let data: PayloadData?
@@ -405,7 +414,8 @@ struct BiliVideoDetail: Equatable {
             view: detail.stat?.view ?? 0,
             like: detail.stat?.like ?? 0,
             reply: detail.stat?.reply ?? 0,
-            season: detail.season
+            season: detail.season,
+            pages: detail.pages
         )
     }
 
@@ -567,6 +577,38 @@ struct BiliSeason: Equatable, Decodable {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
               let season = payload.data?.ugc_season, !season.items.isEmpty else { return nil }
         return season
+    }
+}
+
+// MARK: - 分P
+
+/// view 响应 data.pages[] 的一行：同一 bvid 下的分P（YTM 碟片多音轨的
+/// 对应物，实测周杰伦演唱会实况 200 P）。单 P 视频同样带一行 pages，
+/// 入口由调用侧判 count > 1。行宽容化同合集剧集：字段全 try?，init
+/// 对任何元素形状都不抛——坏行落全零值，由 BiliVideoDetail 侧按
+/// cid/时长门卫丢弃而不是炸整个数组解码。
+struct BiliPage: Equatable, Decodable {
+    /// 页序号（view 的 page 字段），sheet 行 id 与 "P{n}" 兜底标题用。
+    let page: Int
+    let cid: UInt64
+    /// part 字段；缺失/坏形状归空串，显示侧兜底 "P\(page)"。
+    let title: String
+    let seconds: Int
+
+    enum CodingKeys: String, CodingKey { case page, cid, duration, part }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        page = BiliVideoDetail.flexibleInt(c, .page) ?? 0
+        // cid 形状漂移同合集剧集：数字或字符串都收
+        if let n = try? c.decodeIfPresent(UInt64.self, forKey: .cid) {
+            cid = n
+        } else {
+            cid = (try? c.decodeIfPresent(String.self, forKey: .cid))?.flatMap(UInt64.init) ?? 0
+        }
+        // part 走 stripEmTags：搜索词高亮的 <em> 标签同样会出现在分P标题里
+        title = (try? c.decodeIfPresent(String.self, forKey: .part)).map(BiliSearch.stripEmTags) ?? ""
+        seconds = BiliVideoDetail.flexibleInt(c, .duration) ?? 0
     }
 }
 

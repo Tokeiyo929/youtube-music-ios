@@ -1660,6 +1660,42 @@ struct CorePlaybackTests {
         precondition(BiliSeason.decode(Data(seasonJSON.utf8))?.cids["BV2b"] == 510795623,
                      "the static season entry shares the fixture")
 
+        // 分P（view 的 data.pages）decode：同一 bvid 下的页列表。真实
+        // 形状实证（BV1fx411N7bU 周杰伦演唱会 200 P）：每页顶层带
+        // cid/page/part/duration。漂移行（cid/duration 字符串形状）
+        // 宽容化；缺 cid 或时长为零的页丢弃；坏 pages 只丢分P入口，
+        // 详情卡照常解出（同合集解耦）。入口由 UI 判 count > 1。
+        let pagesJSON = """
+        {"code":0,"data":{"bvid":"BV1fx411N7bU","title":"<em>周</em>杰伦演唱会","pic":"//i0.hdslb.com/bfs/archive/p.jpg","owner":{"name":"现场之王"},"stat":{"view":99000,"like":800,"reply":7},
+        "pages":[
+        {"cid":111001,"page":1,"part":"开场","duration":302},
+        {"cid":"111002","page":2,"part":"<em>安</em>可","duration":"198"},
+        {"page":3,"part":"无cid页","duration":100},
+        {"cid":111003,"page":4,"part":"零时长页","duration":0}]}}
+        """
+        let pagesDetail = BiliVideoDetail.decode(Data(pagesJSON.utf8))
+        precondition(pagesDetail?.ownerName == "现场之王", "a pages-bearing body still decodes the card")
+        let pages = pagesDetail?.pages ?? []
+        precondition(pages.count == 2, "two playable pages survive; the no-cid and zero-duration pages drop")
+        precondition(pages[0].page == 1 && pages[0].cid == 111001 && pages[0].title == "开场" && pages[0].seconds == 302,
+                     "the plain-shaped page decodes whole")
+        precondition(pages[1].cid == 111002 && pages[1].title == "安可" && pages[1].seconds == 198,
+                     "string-drifted cid/duration decode and em tags strip")
+
+        // 单 P 视频同样保留一行（入口判 count > 1）；pages 形状漂移归空。
+        let singleJSON = """
+        {"code":0,"data":{"title":"单P","owner":{"name":"UP"},"stat":{"view":1,"like":2,"reply":3},
+        "pages":[{"cid":222001,"page":1,"part":"唯一一页","duration":120}]}}
+        """
+        let single = BiliVideoDetail.decode(Data(singleJSON.utf8))
+        precondition(single?.pages.count == 1 && single?.pages[0].cid == 222001,
+                     "a single-P archive keeps its one row for the >1 gate")
+        let brokenPagesJSON = """
+        {"code":0,"data":{"title":"卡片还在","owner":{"name":"UP"},"stat":{"view":1,"like":2,"reply":3},"pages":"flat"}}
+        """
+        precondition(BiliVideoDetail.decode(Data(brokenPagesJSON.utf8))?.pages == [],
+                     "a drifted pages shape drops the entry, not the card")
+
         // archive/stat decode: the ladder's second leg — a bare stat triple
         // with no owner, numeric or string shaped, nil on rejection.
         let statJSON = """

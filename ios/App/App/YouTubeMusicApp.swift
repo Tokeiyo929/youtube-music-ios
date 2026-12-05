@@ -2251,6 +2251,11 @@ struct MusicHomeView: View {
                 SeasonDetailView(season: seasonSheetData)
             }
         }
+        .sheet(isPresented: $isPagesPresented) {
+            if let pagesSheetData {
+                PagesDetailView(sheet: pagesSheetData)
+            }
+        }
         .sheet(isPresented: $isCommentsPresented) {
             CommentsView(bvid: player.track.bvid)
         }
@@ -2570,6 +2575,34 @@ struct MusicHomeView: View {
                     }
                 }
             }
+            // 分P入口（YTM 碟片多音轨的对应物）：视频带多 P 时才出现。
+            // bvid 取当前正播 track——详情卡本身就是随歌拉取的，tap 时
+            // 把快照拷进 sheet，切歌换详情不惊扰已打开的列表。
+            if let current = archiveDetail, current.pages.count > 1 {
+                Button {
+                    pagesSheetData = PagesSheetData(
+                        bvid: player.track.bvid,
+                        title: current.title.isEmpty ? player.track.title : current.title,
+                        author: current.ownerName,
+                        pic: current.pic,
+                        pages: current.pages
+                    )
+                    isPagesPresented = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.split.2x1")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text("分P · \(current.pages.count) P")
+                            .font(.caption)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlayerStyle.sidePadding)
@@ -2691,6 +2724,10 @@ struct MusicHomeView: View {
     /// 把当下快照拷进 sheet，切歌换详情不惊扰已打开的列表。
     @State private var isSeasonPresented = false
     @State private var seasonSheetData: BiliSeason?
+    /// 分P页（YTM 碟片多音轨的对应物）：view 响应里的 data.pages。
+    /// 快照语义同合集；bvid 在 tap 时从正播 track 取。
+    @State private var isPagesPresented = false
+    @State private var pagesSheetData: PagesSheetData?
     /// Fullscreen video (YTM's video expand), opened from the square's
     /// corner button and closed from the fullscreen overlay.
     @State private var isVideoFullscreen = false
@@ -4004,6 +4041,127 @@ private struct SeasonDetailView: View {
         Task {
             await player.appendSearchResult(item, knownCID: season.cids[item.bvid], album: season.title)
             pendingBvids.remove(item.bvid)
+        }
+    }
+}
+
+/// 分P sheet 的快照：tap 时从 archiveDetail 与正播 track 拷出，切歌换
+/// 详情不惊扰已打开的列表（同 seasonSheetData 语义）。
+struct PagesSheetData {
+    let bvid: String
+    let title: String
+    let author: String
+    let pic: URL?
+    let pages: [BiliPage]
+}
+
+/// 分P列表页（YTM 碟片多音轨的对应物）：同一 bvid 下的全部分P，行
+/// 形状镜像 SeasonDetailView，但身份按页序号——200 行共用一个 bvid，
+/// 按 bvid 做 ForEach id 或正播标记都会整列误亮。正播/已在队列按
+/// cid 匹配；cid 直通 knownCID，零请求起播。
+private struct PagesDetailView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    let sheet: PagesSheetData
+    /// 入队转圈与双击去重：pending 集合按页序号（行不可按 bvid 区分）。
+    @State private var pendingPages: Set<Int> = []
+
+    /// part 缺失/坏形状归空串，显示侧兜底 "P{n}"（同解码侧注释）。
+    private func displayTitle(_ page: BiliPage) -> String {
+        page.title.isEmpty ? "P\(page.page)" : page.title
+    }
+
+    /// 分P行落 BiliSearchItem 形状——入队/播放链路零适配（同一
+    /// playSearchResult/appendSearchResult）。pic 全行共用视频封面。
+    private func item(_ page: BiliPage) -> BiliSearchItem {
+        BiliSearchItem(
+            bvid: sheet.bvid,
+            title: displayTitle(page),
+            author: sheet.author,
+            durationSeconds: page.seconds,
+            pic: sheet.pic,
+            play: 0
+        )
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(sheet.pages, id: \.page) { page in
+                    pageRow(page)
+                }
+            } header: {
+                Text("\(sheet.pages.count) P")
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(sheet.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .preferredColorScheme(.dark)
+    }
+
+    private func pageRow(_ page: BiliPage) -> some View {
+        let item = item(page)
+        return HStack(spacing: 12) {
+            Group {
+                if let pic = item.pic {
+                    AsyncImage(url: pic) { image in
+                        image.resizable().aspectRatio(contentMode: .fill)
+                    } placeholder: {
+                        Rectangle().fill(PlayerStyle.surface)
+                    }
+                } else {
+                    Rectangle().fill(PlayerStyle.surface)
+                }
+            }
+            .frame(width: 56, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("P\(page.page)  \(displayTitle(page))")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("\(sheet.author) · \(PlaybackState.clockText(Double(page.seconds)))")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+            // 正播行带均衡器标记；分P共用 bvid，按 cid 匹配才能单行亮。
+            if player.track.cid == page.cid {
+                PlayingBarsIndicator()
+            }
+            Button {
+                enqueue(page)
+            } label: {
+                if player.queue.contains(where: { $0.cid == page.cid }) {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(PlayerStyle.muted)
+                } else if pendingPages.contains(page.page) {
+                    ProgressView()
+                } else {
+                    Image(systemName: "plus")
+                }
+            }
+            .disabled(player.queue.contains(where: { $0.cid == page.cid }) || pendingPages.contains(page.page))
+            .accessibilityLabel("加入队列")
+        }
+        .padding(.vertical, 2)
+        // 行 tap 即播（同搜索行：+ 只入队）。cid 直通，零请求起播。
+        .onTapGesture {
+            guard pendingPages.insert(page.page).inserted else { return }
+            Task {
+                await player.playSearchResult(item, knownCID: page.cid, album: sheet.title)
+                pendingPages.remove(page.page)
+                dismiss()
+            }
+        }
+    }
+
+    private func enqueue(_ page: BiliPage) {
+        guard pendingPages.insert(page.page).inserted else { return }
+        Task {
+            await player.appendSearchResult(item(page), knownCID: page.cid, album: sheet.title)
+            pendingPages.remove(page.page)
         }
     }
 }
