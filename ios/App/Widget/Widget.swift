@@ -84,10 +84,12 @@ struct QuickPlayWidget: Widget {
 }
 
 /// 一个 extension 只能有一个 @main 入口: bundle 把桌面小组件和
-/// Live Activity 注册进同一个进程。
+/// Live Activity 注册进同一个进程。body 的返回类型按 SDK 签名写
+/// some Widget——@WidgetBundleBuilder 在此生成 bundle 内容。
 @main
 struct QuickPlayWidgetBundle: WidgetBundle {
-    var body: some WidgetScene {
+    @WidgetBundleBuilder
+    var body: some Widget {
         QuickPlayWidget()
         PlaybackLiveActivity()
     }

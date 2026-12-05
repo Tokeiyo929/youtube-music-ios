@@ -11,7 +11,6 @@ struct PlaybackLiveActivity: Widget {
         ActivityConfiguration(for: PlaybackActivityAttributes.self) { context in
             LockScreenPlaybackView(state: context.state)
                 .activityBackgroundTint(Color(red: 0.08, green: 0.08, blue: 0.10))
-                .activitySystemLeadingIcon("waveform")
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
