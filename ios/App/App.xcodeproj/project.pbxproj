@@ -25,6 +25,7 @@
 		AA0000CC00000000000000CEB /* LiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CEA /* LiveActivity.swift */; };
 		AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */; };
 		AA0000CC00000000000000CEF /* PlaybackActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */; };
+		AA0000DD00000000000000DDB /* QuickActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000DD00000000000000DDA /* QuickActions.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -72,6 +73,7 @@
 		AA0000CC00000000000000CCD /* WidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000CC00000000000000CEA /* LiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivity.swift; sourceTree = "<group>"; };
 		AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackActivityAttributes.swift; sourceTree = "<group>"; };
+		AA0000DD00000000000000DDA /* QuickActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickActions.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -126,6 +128,7 @@
 				AA00007000000000000000AAA /* CatalogModels.swift */,
 				AA00008000000000000000AAA /* StreamCache.swift */,
 				AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */,
+				AA0000DD00000000000000DDA /* QuickActions.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -246,6 +249,7 @@
 				AA00007000000000000000AAB /* CatalogModels.swift in Sources */,
 				AA00008000000000000000AAB /* StreamCache.swift in Sources */,
 				AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */,
+				AA0000DD00000000000000DDB /* QuickActions.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

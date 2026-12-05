@@ -21,6 +21,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         AppDelegate.isLandscapeAllowed ? .allButUpsideDown : .portrait
     }
+    // 主屏快捷动作的投递壳: 只换 delegateClass, WindowGroup 的窗口
+    // 仍由 SwiftUI 自己管 (见 QuickActions.swift)。
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = QuickActionSceneDelegate.self
+        return configuration
+    }
 }
 
 /// Spotlight donation (YTM's system searchability): every played track
@@ -67,7 +74,17 @@ struct YouTubeMusicApp: App {
                 // scenePhase .active 补一刀——两个入口都即清即消费。
                 .task { await player.consumeShortcutQuery() }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await player.consumeShortcutQuery() } }
+                    if phase == .active {
+                        Task { await player.consumeShortcutQuery() }
+                        // 冷启动快捷动作的补刀: delegate 先醒, pending
+                        // 在这里被 SwiftUI 侧消费。
+                        QuickActionRoute.consumePending(into: player)
+                    }
+                }
+                // 主屏快捷动作 (YTM's quick actions): 热启动即时路,
+                // 冷启动走上面 scenePhase 的补刀。
+                .onReceive(NotificationCenter.default.publisher(for: QuickActionRoute.notification)) { note in
+                    QuickActionRoute.route(note.object as? String, into: player)
                 }
                 // 桌面小组件直达 (YTM's home-screen widget): widgetURL 的
                 // host 分流——queue/search 翻对应 sheet, 其余目标只前台化
