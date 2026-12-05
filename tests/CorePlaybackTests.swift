@@ -34,6 +34,7 @@ struct CorePlaybackTests {
         playHistoryGroupChecks()
         searchHistoryChecks()
         biliDirectChecks()
+        relatedDecodeChecks()
         pendingPlaysChecks()
         catalogRefreshChecks()
         relatedRadioChecks()
@@ -1759,6 +1760,38 @@ struct CorePlaybackTests {
         precondition(thread?.comments.count == 2 && thread?.comments[0].id == "888", "thread rows decode in order")
         precondition(thread?.comments[1].message == "第二条", "the second thread row decodes")
         precondition(BiliThreadPage.decode(Data("{\"code\":12006}".utf8)) == nil, "a thread rejection body decodes nil")
+    }
+
+    static func relatedDecodeChecks() {
+        // archive/related decode: one healthy row pins the full mapping
+        // (owner→author, stat.view→play, cid carried by the row so enqueue
+        // stays zero-request), and the probe-pinned cull rules drop every
+        // dead shape the live endpoint interleaves between hits.
+        let relatedJSON = """
+        {"code":0,"data":[
+        {"bvid":"BV1d6Et6WE8E","title":"晴天","cid":281732846,"duration":269,"pic":"//i0.hdslb.com/bfs/archive/rel.jpg","owner":{"name":"周杰伦"},"stat":{"view":123456}},
+        {"bvid":"BV1dead00001","title":"视频已失效","cid":111111111,"duration":240,"pic":"//i0.hdslb.com/bfs/archive/dead.jpg","owner":{"name":"未知UP"},"stat":{"view":999}},
+        {"bvid":"BV1zero0001","title":"零时长","cid":222222222,"duration":0,"pic":"//i0.hdslb.com/bfs/archive/z.jpg","owner":{"name":"某UP"},"stat":{"view":1}},
+        {"bvid":"","title":"空bvid","cid":333333333,"duration":180,"pic":"//i0.hdslb.com/bfs/archive/e.jpg","owner":{"name":"某UP"},"stat":{"view":2}},
+        {"bvid":"BV1nocid0001","title":"零cid","cid":0,"duration":180,"pic":"//i0.hdslb.com/bfs/archive/n.jpg","owner":{"name":"某UP"},"stat":{"view":3}}
+        ]}
+        """
+        let rows = BiliRelated.decodeRows(Data(relatedJSON.utf8))
+        precondition(rows?.count == 1, "exactly the healthy related row survives the cull")
+        precondition(rows?[0].item.bvid == "BV1d6Et6WE8E" && rows?[0].item.title == "晴天", "the healthy row keeps bvid and title")
+        precondition(rows?[0].item.author == "周杰伦" && rows?[0].item.play == 123456, "owner name and stat view map through")
+        precondition(rows?[0].item.durationSeconds == 269, "duration maps to seconds")
+        precondition(rows?[0].item.pic?.absoluteString == "https://i0.hdslb.com/bfs/archive/rel.jpg", "protocol-relative art is upgraded to https")
+        precondition(rows?[0].cid == 281732846, "the row carries its cid for zero-request enqueue")
+
+        // Data absent / null (risk-control empty-success shape) decode to nil
+        // so the UI can tell degradation from a genuinely empty list only by
+        // row count; a decode failure is nil, not a crash.
+        precondition(BiliRelated.decodeRows(Data("{\"code\":-412}".utf8)) == nil, "a rejection body decodes nil")
+        precondition(BiliRelated.decodeRows(Data("{\"code\":0,\"data\":null}".utf8)) == nil, "a null data decodes nil")
+        precondition(BiliRelated.decodeRows(Data("not json".utf8)) == nil, "garbage bytes decode nil")
+        let emptyRows = BiliRelated.decodeRows(Data("{\"code\":0,\"data\":[]}".utf8))
+        precondition(emptyRows?.isEmpty == true, "an empty data array decodes to zero rows")
     }
 
 }

@@ -612,6 +612,56 @@ struct BiliPage: Equatable, Decodable {
     }
 }
 
+// MARK: - 相关推荐
+
+/// archive/related 的单条相关视频：游客可达端点里唯一现成给 cid 的，
+/// 入队零请求直通（同分P行的 knownCID 路径）。cid 由行结构单独携带
+/// ——BiliSearchItem 形状保持与搜索/投稿同一入队链零适配。
+struct BiliRelatedRow {
+    let item: BiliSearchItem
+    let cid: UInt64
+}
+
+enum BiliRelated {
+    /// related 混"视频已失效"行（title 恒为该文案、其余字段看似正常
+    /// ——探针实证 view/duration 都非零），解析期按 title 精确剔除
+    /// 外加 duration<=0/bvid/cid 兜底。纯函数，core 测试用探针钉住的
+    /// 真实响应 fixture 验证剔除与形状映射。
+    static func decodeRows(_ data: Data) -> [BiliRelatedRow]? {
+        struct Owner: Decodable { let name: String }
+        struct Stat: Decodable { let view: Int }
+        struct Row: Decodable {
+            let bvid: String
+            let title: String
+            let cid: UInt64
+            let duration: Int
+            let pic: String?
+            let owner: Owner
+            let stat: Stat
+        }
+        struct Payload: Decodable { let data: [Row]? }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let rows = payload.data else { return nil }
+        return rows.compactMap { row in
+            guard row.title != "视频已失效",
+                  row.duration > 0,
+                  !row.bvid.isEmpty,
+                  row.cid != 0 else { return nil }
+            return BiliRelatedRow(
+                item: BiliSearchItem(
+                    bvid: row.bvid,
+                    title: row.title,
+                    author: row.owner.name,
+                    durationSeconds: row.duration,
+                    pic: row.pic.flatMap(BiliSearch.httpsPic),
+                    play: row.stat.view
+                ),
+                cid: row.cid
+            )
+        }
+    }
+}
+
 // MARK: - UP 主投稿
 
 /// space/wbi/arc/search 的风控指纹参数。space 搜索端点在缺这些 SPA
@@ -872,6 +922,22 @@ final class BiliDirectClient {
         return items
     }
 
+    /// 相关推荐：x/web-interface/archive/related。免签名游客可达，
+    /// 一次全量（pn 无效，探针实证 pn=2 回同一批），失效行解析期
+    /// 剔除。gaia 若拦只会给空载荷——行数 0 即降级信号，调用方按空
+    /// 态提示而非"没有相关"。
+    func relatedVideos(bvid: String) async throws -> [BiliRelatedRow] {
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/archive/related?bvid=\(bvid)&pn=1&ps=20")!
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://www.bilibili.com/video/\(bvid)/")
+        )
+        guard let rows = BiliRelated.decodeRows(data) else {
+            print("RELATED decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badRelatedResponse
+        }
+        return rows
+    }
+
     /// finger/spi 领真 buvid 对并缓存。返回 cookie 头串。
     private func realBuvidCookie() async throws -> String {
         if let realBuvid { return realBuvid }
@@ -1073,6 +1139,7 @@ enum BiliDirectError: Error {
     case badStatResponse
     case badCommentsResponse
     case badSpaceResponse
+    case badRelatedResponse
     case badBvid
 }
 

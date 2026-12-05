@@ -2259,6 +2259,9 @@ struct MusicHomeView: View {
         .sheet(isPresented: $isCommentsPresented) {
             CommentsView(bvid: player.track.bvid)
         }
+        .sheet(isPresented: $isRelatedPresented) {
+            RelatedVideosView(bvid: relatedBvid)
+        }
         .onChange(of: player.isLyricsPresented) { _, up in
             // Fires only if @Observable observation reaches this view; if this
             // prints but the sheet never appears, the fault is presentation-
@@ -2603,6 +2606,27 @@ struct MusicHomeView: View {
                     }
                 }
             }
+            // 相关推荐入口（YTM Radio 的对应物）：archive/related 游客
+            // 可达，行自带 cid 入队零请求。不依赖 archiveDetail——所有
+            // 歌都出。tap 时从正播 track 拷 bvid 快照，切歌不惊扰已打开
+            // 的列表（同分P快照语义）。
+            Button {
+                relatedBvid = player.track.bvid
+                isRelatedPresented = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted)
+                    Text("相关推荐 · Radio")
+                        .font(.caption)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlayerStyle.sidePadding)
@@ -2734,6 +2758,10 @@ struct MusicHomeView: View {
     /// Comment sheet (YTM's comment page), opened from the action row's
     /// comment chip; the view fetches its own pages.
     @State private var isCommentsPresented = false
+    /// 相关推荐页（YTM Radio 的对应物）：archive/related 游客可达，行
+    /// 自带 cid。bvid 在 tap 时从正播 track 快照。
+    @State private var isRelatedPresented = false
+    @State private var relatedBvid = ""
 
     private var actionRow: some View {
         HStack(spacing: 8) {
@@ -4334,6 +4362,135 @@ private struct SpaceVideosView: View {
             guard pendingBvids.insert(item.bvid).inserted else { return }
             Task {
                 await player.playSearchResult(item, knownCID: nil, album: artistName)
+                pendingBvids.remove(item.bvid)
+                dismiss()
+            }
+        }
+    }
+}
+
+/// 相关推荐列表（YTM Radio 的对应物）：archive/related 游客可达，行
+/// 自带 cid——tap 即播零请求、+ 直接入队（同分P行的 knownCID 路径）。
+/// 端点一次全量无分页；空载荷=风控降级信号，空态文案据此提示。
+private struct RelatedVideosView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    let bvid: String
+
+    @State private var rows: [BiliRelatedRow] = []
+    @State private var isResolving = true
+    @State private var failure = false
+    @State private var failureDetail = ""
+    /// 入队转圈与双击去重（同搜索/投稿页的 pendingBvids 语义）。
+    @State private var pendingBvids: Set<String> = []
+
+    var body: some View {
+        Group {
+            if failure {
+                ContentUnavailableView {
+                    Label("无法加载相关推荐", systemImage: "dot.radiowaves.left.and.right")
+                } description: {
+                    Text(failureDetail)
+                }
+            } else if isResolving {
+                ProgressView()
+            } else if rows.isEmpty {
+                // 行数 0 = gaia 空成功形状的降级信号（decode 非空才早退），
+                // 不是"真没有相关"——文案按风控提示。
+                ContentUnavailableView("暂无相关推荐", systemImage: "dot.radiowaves.left.and.right",
+                                       description: Text("风控可能拦下了这次请求，稍后再试"))
+            } else {
+                List {
+                    Section {
+                        ForEach(rows, id: \.item.bvid) { row in
+                            relatedRow(row)
+                        }
+                    } header: {
+                        Text("\(rows.count) 条")
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .navigationTitle("相关推荐")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .preferredColorScheme(.dark)
+    }
+
+    private func load() async {
+        defer { isResolving = false }
+        do {
+            rows = try await BiliDirectClient.shared.relatedVideos(bvid: bvid)
+            print("RELATED ok rows=\(rows.count)"); fflush(stdout)
+        } catch {
+            failure = true
+            failureDetail = String(describing: error)
+            print("RELATED error: \(failureDetail)"); fflush(stdout)
+        }
+    }
+
+    /// B 站播放数的紧凑中文记法（同搜索/投稿页的 playCountLabel）。
+    private func playCountLabel(_ count: Int) -> String {
+        if count >= 100_000_000 {
+            return String(format: "%.1f亿播放", Double(count) / 100_000_000)
+        }
+        if count >= 10_000 {
+            return String(format: "%.1f万播放", Double(count) / 10_000)
+        }
+        return "\(count)播放"
+    }
+
+    private func relatedRow(_ row: BiliRelatedRow) -> some View {
+        let item = row.item
+        return HStack(spacing: 12) {
+            AsyncImage(url: item.pic) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Rectangle().fill(PlayerStyle.surface)
+            }
+            .frame(width: 56, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+            // 正播行带均衡器标记；related 行 bvid 各自独立，按 bvid 匹配。
+            if player.track.bvid == item.bvid {
+                PlayingBarsIndicator()
+            }
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.appendSearchResult(item, knownCID: row.cid, album: "相关推荐")
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                if player.queue.contains(where: { $0.bvid == item.bvid }) {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(PlayerStyle.muted)
+                } else if pendingBvids.contains(item.bvid) {
+                    ProgressView()
+                } else {
+                    Image(systemName: "plus")
+                }
+            }
+            .disabled(player.queue.contains(where: { $0.bvid == item.bvid }) || pendingBvids.contains(item.bvid))
+            .accessibilityLabel("加入队列")
+        }
+        .padding(.vertical, 2)
+        // 行 tap 即播（同分P行：+ 只入队，播完回播放页）。cid 现成直通
+        // 零请求，pending 集合兼作双击去重。
+        .onTapGesture {
+            guard pendingBvids.insert(item.bvid).inserted else { return }
+            Task {
+                await player.playSearchResult(item, knownCID: row.cid, album: "相关推荐")
                 pendingBvids.remove(item.bvid)
                 dismiss()
             }
