@@ -31,8 +31,8 @@ struct MusicShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: PlayMusicIntent.self,
             phrases: [
-                "用 \(.applicationName) 播放 \(\.$query)",
-                "播放 \(\.$query) 在 \(.applicationName)",
+                "用 \(.applicationName) 播放歌曲",
+                "播放歌曲 在 \(.applicationName)",
             ],
             shortTitle: "播放歌曲",
             systemImageName: "play.circle.fill"
