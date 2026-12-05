@@ -1015,16 +1015,24 @@ final class MusicPlayerModel {
     /// The search page's enqueue: a hit carries only bvid, so pagelist
     /// supplies the missing cid before the row can play (the same gap the
     /// related-radio lane fills with the view API).
-    func appendSearchResult(_ item: BiliSearchItem) async {
+    func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
         guard !queue.contains(where: { $0.bvid == item.bvid }) else {
             note("already queued \(item.bvid)")
             return
         }
-        guard let cid = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid), cid != 0 else {
+        // 合集行的 cid 由 ugc_season 现成给出，直通跳过 pagelist；
+        // 搜索行仍要现解。
+        let resolved: UInt64?
+        if let knownCID {
+            resolved = knownCID
+        } else {
+            resolved = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid)
+        }
+        guard let cid = resolved, cid != 0 else {
             note("no cid for \(item.bvid)")
             return
         }
-        queue.append(Self.searchTrack(item, cid: cid))
+        queue.append(Self.searchTrack(item, cid: cid, album: album))
         if let toast = PlaybackState.appendedToast(count: 1) {
             await showAppendToast(toast)
         }
@@ -1034,8 +1042,14 @@ final class MusicPlayerModel {
     /// only queues): resolve the missing cid, reuse the queue entry when
     /// the hit is already there, then start playback through the same
     /// play(at:) path a queue row tap uses.
-    func playSearchResult(_ item: BiliSearchItem) async {
-        guard let cid = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid), cid != 0 else {
+    func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
+        let resolved: UInt64?
+        if let knownCID {
+            resolved = knownCID
+        } else {
+            resolved = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid)
+        }
+        guard let cid = resolved, cid != 0 else {
             note("no cid for \(item.bvid)")
             return
         }
@@ -1043,7 +1057,7 @@ final class MusicPlayerModel {
         if let existing = queue.firstIndex(where: { $0.bvid == item.bvid }) {
             index = existing
         } else {
-            queue.append(Self.searchTrack(item, cid: cid))
+            queue.append(Self.searchTrack(item, cid: cid, album: album))
             index = queue.count - 1
         }
         await play(at: index)
@@ -1052,12 +1066,12 @@ final class MusicPlayerModel {
     /// The track shape shared by both search-page actions (row tap plays,
     /// plus-button queues). Search hits come from bilibili, not the
     /// classified catalog — no badge until a real one exists.
-    private static func searchTrack(_ item: BiliSearchItem, cid: UInt64) -> DemoTrack {
+    private static func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String = "搜索") -> DemoTrack {
         let sample = DemoTrack.bilibiliSample
         return DemoTrack(
             title: item.title,
             artist: item.author,
-            album: "搜索",
+            album: album,
             artworkURL: item.pic ?? sample.artworkURL,
             lyrics: [],
             bilibiliURL: URL(string: "https://www.bilibili.com/video/\(item.bvid)")!,
@@ -2232,6 +2246,11 @@ struct MusicHomeView: View {
         .sheet(isPresented: $isAlbumPresented) {
             AlbumDetailView(name: albumDetailName)
         }
+        .sheet(isPresented: $isSeasonPresented) {
+            if let seasonSheetData {
+                SeasonDetailView(season: seasonSheetData)
+            }
+        }
         .sheet(isPresented: $isCommentsPresented) {
             CommentsView(bvid: player.track.bvid)
         }
@@ -2530,6 +2549,27 @@ struct MusicHomeView: View {
                     }
                 }
             }
+            // 合集入口（YTM 专辑页的对应物）：视频归属 ugc_season 时
+            // 才出现，一行打开整季列表。
+            if let current = archiveDetail?.season {
+                Button {
+                    seasonSheetData = current
+                    isSeasonPresented = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.stack.3d.up")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text("合集《\(current.title)》 · \(current.items.count) 集")
+                            .font(.caption)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlayerStyle.sidePadding)
@@ -2647,6 +2687,10 @@ struct MusicHomeView: View {
     /// album line.
     @State private var isAlbumPresented = false
     @State private var albumDetailName = ""
+    /// 合集页（YTM 专辑页的对应物）：view 响应里的 ugc_season。tap 时
+    /// 把当下快照拷进 sheet，切歌换详情不惊扰已打开的列表。
+    @State private var isSeasonPresented = false
+    @State private var seasonSheetData: BiliSeason?
     /// Fullscreen video (YTM's video expand), opened from the square's
     /// corner button and closed from the fullscreen overlay.
     @State private var isVideoFullscreen = false
@@ -3870,6 +3914,97 @@ struct MusicSearchView: View {
             return String(format: "%.1f万播放", Double(count) / 10_000)
         }
         return "\(count)播放"
+    }
+}
+
+/// 合集页（YTM 专辑页的对应物）：详情卡合集入口的整季列表。剧集行
+/// 形状同搜索行（+ 入队、tap 播放并关闭），但 cid 由 ugc_season 现成
+/// 给出——入队零请求直通，不落 pagelist。
+private struct SeasonDetailView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    let season: BiliSeason
+    /// 入队转圈与双击去重（同搜索行的 pending set 语义）。
+    @State private var pendingBvids: Set<String> = []
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(season.items, id: \.bvid) { item in
+                    episodeRow(item)
+                }
+            } header: {
+                Text("\(season.items.count) 集")
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(season.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .preferredColorScheme(.dark)
+    }
+
+    private func episodeRow(_ item: BiliSearchItem) -> some View {
+        HStack(spacing: 12) {
+            Group {
+                if let pic = item.pic {
+                    AsyncImage(url: pic) { image in
+                        image.resizable().aspectRatio(contentMode: .fill)
+                    } placeholder: {
+                        Rectangle().fill(PlayerStyle.surface)
+                    }
+                } else {
+                    Rectangle().fill(PlayerStyle.surface)
+                }
+            }
+            .frame(width: 56, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds)))")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+            // 正播行带均衡器标记；与 + 并存（正播也能再入队）。
+            if player.track.bvid == item.bvid {
+                PlayingBarsIndicator()
+            }
+            Button {
+                enqueue(item)
+            } label: {
+                if player.queue.contains(where: { $0.bvid == item.bvid }) {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(PlayerStyle.muted)
+                } else if pendingBvids.contains(item.bvid) {
+                    ProgressView()
+                } else {
+                    Image(systemName: "plus")
+                }
+            }
+            .disabled(player.queue.contains(where: { $0.bvid == item.bvid }) || pendingBvids.contains(item.bvid))
+            .accessibilityLabel("加入队列")
+        }
+        .padding(.vertical, 2)
+        // 行 tap 即播（同搜索行：+ 只入队）。cid 直通，零请求起播。
+        .onTapGesture {
+            guard pendingBvids.insert(item.bvid).inserted else { return }
+            Task {
+                await player.playSearchResult(item, knownCID: season.cids[item.bvid], album: season.title)
+                pendingBvids.remove(item.bvid)
+                dismiss()
+            }
+        }
+    }
+
+    private func enqueue(_ item: BiliSearchItem) {
+        guard pendingBvids.insert(item.bvid).inserted else { return }
+        Task {
+            await player.appendSearchResult(item, knownCID: season.cids[item.bvid], album: season.title)
+            pendingBvids.remove(item.bvid)
+        }
     }
 }
 

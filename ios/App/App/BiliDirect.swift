@@ -331,6 +331,9 @@ struct BiliVideoDetail: Equatable {
     let view: Int
     let like: Int
     let reply: Int
+    /// 视频所属合集（view 响应的 ugc_season）；无归属为 nil。
+    /// 默认值让 archive/stat 降级腿的构造点零改动。
+    var season: BiliSeason? = nil
 
     /// B 站播放页的计数格式：万/亿缩放，不足一万原样。与
     /// stripEmTags 同级纯函数，core 测试钉住边界。
@@ -368,6 +371,23 @@ struct BiliVideoDetail: Equatable {
                 let pic: String?
                 let owner: Owner?
                 let stat: Stats?
+                let season: BiliSeason?
+
+                enum CodingKeys: String, CodingKey {
+                    case title, pic, owner, stat
+                    case season = "ugc_season"
+                }
+
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    title = try? c.decodeIfPresent(String.self, forKey: .title)
+                    pic = try? c.decodeIfPresent(String.self, forKey: .pic)
+                    owner = try? c.decodeIfPresent(Owner.self, forKey: .owner)
+                    stat = try? c.decodeIfPresent(Stats.self, forKey: .stat)
+                    // 合集与正文解耦：ugc_season 形状漂移只丢合集入口，
+                    // 不陪葬整张详情卡（合成解码遇坏形状会让整包解码失败）。
+                    season = try? c.decodeIfPresent(BiliSeason.self, forKey: .season)
+                }
             }
             let data: PayloadData?
         }
@@ -380,7 +400,8 @@ struct BiliVideoDetail: Equatable {
             ownerName: name,
             view: detail.stat?.view ?? 0,
             like: detail.stat?.like ?? 0,
-            reply: detail.stat?.reply ?? 0
+            reply: detail.stat?.reply ?? 0,
+            season: detail.season
         )
     }
 
@@ -411,6 +432,134 @@ struct BiliVideoDetail: Equatable {
         if let n = try? c.decodeIfPresent(Int.self, forKey: key) { return n }
         if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s) }
         return nil
+    }
+}
+
+// MARK: - 合集
+
+/// view 响应 data.ugc_season：视频所属合集（YTM 专辑页的对应物）。
+/// 实测（BV147kWzTEkh 自制地图系列，528 集）单次 view 响应即全量
+/// 带出全部剧集挂在 sections[].episodes[] 下，无需翻页；每集自带
+/// bvid+cid，入队可跳过 pagelist。行宽容化同视频搜索行：嵌套
+/// init(from:) 无一处硬类型断言，缺 bvid/cid/时长的行丢弃而不是
+/// 炸整个数组解码。
+struct BiliSeason: Equatable, Decodable {
+    let id: Int64
+    let title: String
+    /// 合集行直接落 BiliSearchItem 形状——sheet 行视图与入队链路
+    /// 零适配（同一 searchRow、同一 appendSearchResult）。
+    let items: [BiliSearchItem]
+    /// bvid → 合集内 cid：入队时现成，跳过 firstCID 请求。
+    let cids: [String: UInt64]
+
+    private struct Episode: Decodable {
+        let bvid: String
+        let cid: UInt64
+        let title: String?
+        let pic: String?
+        let author: String?
+        let seconds: Int?
+        let view: Int?
+
+        enum CodingKeys: String, CodingKey { case bvid, cid, title, arc }
+        enum ArcKeys: String, CodingKey { case pic, duration, owner, stat }
+        enum OwnerKeys: String, CodingKey { case name }
+        enum StatKeys: String, CodingKey { case view }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            // bvid/cid 是播放链必需键；cid 形状漂移同 mid，字符串也收
+            bvid = (try? c.decodeIfPresent(String.self, forKey: .bvid)) ?? ""
+            if let n = try? c.decodeIfPresent(UInt64.self, forKey: .cid) {
+                cid = n ?? 0
+            } else {
+                cid = (try? c.decodeIfPresent(String.self, forKey: .cid))?.flatMap(UInt64.init) ?? 0
+            }
+            title = try? c.decodeIfPresent(String.self, forKey: .title)
+            // 封面/时长/UP主/播放数都在 arc 里（实测 ep 顶层只有
+            // aid/bvid/cid/title/page...），任一缺失只归空，不陪葬
+            if let arc = try? c.nestedContainer(keyedBy: ArcKeys.self, forKey: .arc) {
+                pic = try? arc.decodeIfPresent(String.self, forKey: .pic)
+                seconds = BiliVideoDetail.flexibleInt(arc, .duration)
+                if let stat = try? arc.nestedContainer(keyedBy: StatKeys.self, forKey: .stat) {
+                    view = BiliVideoDetail.flexibleInt(stat, .view)
+                } else {
+                    view = nil
+                }
+                if let owner = try? arc.nestedContainer(keyedBy: OwnerKeys.self, forKey: .owner) {
+                    author = try? owner.decodeIfPresent(String.self, forKey: .name)
+                } else {
+                    author = nil
+                }
+            } else {
+                pic = nil
+                seconds = nil
+                view = nil
+                author = nil
+            }
+        }
+    }
+
+    /// 占位解码器：空 init(from:) 对任何 JSON 元素都不抛错。unkeyed
+    /// 容器 decode 失败不前进游标，原地重试同一行会死循环——坏行
+    /// 用它垫一步跳过。
+    private struct AnyElement: Decodable { init(from decoder: Decoder) throws {} }
+
+    enum CodingKeys: String, CodingKey { case seasonId = "season_id", title, sections }
+    enum SectionKeys: String, CodingKey { case episodes }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let n = try? c.decodeIfPresent(Int64.self, forKey: .seasonId) {
+            id = n ?? 0
+        } else {
+            id = (try? c.decodeIfPresent(String.self, forKey: .seasonId))?.flatMap(Int64.init) ?? 0
+        }
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        // episodes 收拢自 sections[].episodes[]：形状异常的 section
+        // 跳过，单集解不出丢行（AnyElement 垫游标）
+        var rows: [Episode] = []
+        if var sections = try? c.nestedUnkeyedContainer(forKey: .sections) {
+            while !sections.isAtEnd {
+                if let section = try? sections.nestedContainer(keyedBy: SectionKeys.self, forKey: .episodes),
+                   var list = try? section.nestedUnkeyedContainer(forKey: .episodes) {
+                    while !list.isAtEnd {
+                        if let ep = try? list.decode(Episode.self) {
+                            rows.append(ep)
+                        } else {
+                            _ = try? list.decode(AnyElement.self)
+                        }
+                    }
+                }
+            }
+        }
+        let mapped = rows.compactMap { ep -> (BiliSearchItem, UInt64)? in
+            guard !ep.bvid.isEmpty, ep.cid != 0, let seconds = ep.seconds, seconds > 0 else { return nil }
+            let row = BiliSearchItem(
+                bvid: ep.bvid,
+                title: ep.title.map(BiliSearch.stripEmTags) ?? "",
+                author: ep.author ?? "",
+                durationSeconds: seconds,
+                pic: ep.pic.flatMap(BiliSearch.httpsPic),
+                play: ep.view ?? 0
+            )
+            return (row, ep.cid)
+        }
+        items = mapped.map(\.0)
+        // 同一视频可能在多个 section 重复出现，取首个
+        cids = Dictionary(mapped.map { ($0.0.bvid, $0.1) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// view 全响应的静态入口（core 测试用 fixture 走同一入口）。
+    /// 没有可播行的合集归 nil——没有行就没有入口价值。
+    static func decode(_ data: Data) -> BiliSeason? {
+        struct Payload: Decodable {
+            struct PayloadData: Decodable { let ugc_season: BiliSeason? }
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let season = payload.data?.ugc_season, !season.items.isEmpty else { return nil }
+        return season
     }
 }
 

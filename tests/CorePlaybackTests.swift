@@ -1615,6 +1615,51 @@ struct CorePlaybackTests {
         precondition(BiliVideoDetail.decode(Data("{\"code\":-412,\"message\":\"0\"}".utf8)) == nil, "a rejection body decodes nil")
         precondition(BiliVideoDetail.decode(Data("{\"code\":0}".utf8)) == nil, "an ownerless body decodes nil")
 
+        // 合集（view 的 ugc_season）decode：sections[].episodes[] 收拢成
+        // BiliSearchItem 形状 + bvid→cid 映射。真实形状实证（BV147kWzTEkh
+        // 自制地图系列）：每集顶层带 bvid/cid/title，封面/时长/UP主/播放
+        // 数藏在 arc 里。漂移行（cid/时长/播放数字符串形状）宽容化；缺
+        // 必需键或时长的行丢弃；形状异常的 ugc_season 只丢合集入口，
+        // 详情卡照常解出来（合成解码会让坏合集陪葬整卡）。
+        let seasonJSON = """
+        {"code":0,"data":{"bvid":"BV147kWzTEkh","title":"地图三","pic":"//i0.hdslb.com/bfs/archive/c.jpg","owner":{"name":"谜之声"},"stat":{"view":88,"like":7,"reply":6},
+        "ugc_season":{"season_id":308921,"title":"自制地图系列","total":3,
+        "sections":[{"section_id":1,"episodes":[
+        {"bvid":"BV1HS4y1r7Pn","cid":510795622,"title":"第一集","arc":{"pic":"//i0.hdslb.com/bfs/archive/a.jpg","duration":195,"owner":{"name":"作者甲"},"stat":{"view":12000}}},
+        {"bvid":"BV2b","cid":"510795623","title":"<em>第二</em>集","arc":{"pic":"//i0.hdslb.com/bfs/archive/b.jpg","duration":"321","owner":{"name":"作者乙"},"stat":{"view":"300"}}}]},
+        {"section_id":2,"episodes":[
+        {"bvid":"BV3c","cid":510795624,"title":"无时长集","arc":{"pic":"//i0.hdslb.com/bfs/archive/x.jpg"}}]}]}}}
+        """
+        let seasonDetail = BiliVideoDetail.decode(Data(seasonJSON.utf8))
+        precondition(seasonDetail?.ownerName == "谜之声", "a season-bearing body still decodes the card")
+        let season = seasonDetail?.season
+        precondition(season?.title == "自制地图系列" && season?.id == 308921, "season identity decodes")
+        precondition(season?.items.count == 2, "two playable rows survive; the no-duration row drops")
+        let seasonItems = season?.items ?? []
+        precondition(seasonItems[0].bvid == "BV1HS4y1r7Pn" && seasonItems[0].durationSeconds == 195
+                     && seasonItems[0].author == "作者甲" && seasonItems[0].play == 12000,
+                     "the plain-shaped row decodes whole")
+        precondition(seasonItems[1].title == "第二集" && seasonItems[1].durationSeconds == 321
+                     && seasonItems[1].play == 300,
+                     "string-drifted cid/duration/view decode and em tags strip")
+        let seasonCids = season?.cids ?? [:]
+        precondition(seasonCids["BV1HS4y1r7Pn"] == 510795622 && seasonCids["BV2b"] == 510795623,
+                     "bvid→cid map covers both sections; enqueue skips pagelist")
+        precondition(seasonCids.count == 2, "the dropped row contributes no map entry")
+
+        // 合集形状异常与详情卡解耦：坏 ugc_season 只丢入口。
+        let brokenSeasonJSON = """
+        {"code":0,"data":{"title":"卡片还在","owner":{"name":"UP"},"stat":{"view":1,"like":2,"reply":3},
+        "ugc_season":{"season_id":"not-a-number","sections":"flat"}}}
+        """
+        let broken = BiliVideoDetail.decode(Data(brokenSeasonJSON.utf8))
+        precondition(broken?.ownerName == "UP" && broken?.season == nil, "a drifted season drops the entry, not the card")
+        precondition(BiliSeason.decode(Data(brokenSeasonJSON.utf8)) == nil, "no playable rows — season decode is nil")
+
+        // 独立入口：season decode 直接吃 view 全响应，与详情卡共用 fixture。
+        precondition(BiliSeason.decode(Data(seasonJSON.utf8))?.cids["BV2b"] == 510795623,
+                     "the static season entry shares the fixture")
+
         // archive/stat decode: the ladder's second leg — a bare stat triple
         // with no owner, numeric or string shaped, nil on rejection.
         let statJSON = """
