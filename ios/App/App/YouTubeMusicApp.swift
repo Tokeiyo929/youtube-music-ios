@@ -3155,7 +3155,7 @@ struct MusicHomeView: View {
 
     private var playbackControls: some View {
         VStack(spacing: 12) {
-            Slider(value: Binding(get: { player.progress }, set: player.seek)).tint(.white).padding(.horizontal, PlayerStyle.sidePadding)
+            ScrubSlider(model: player).padding(.horizontal, PlayerStyle.sidePadding)
             HStack {
                 Text(timeString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
                 Spacer()
@@ -6145,6 +6145,47 @@ private struct LibraryGroupRow: View {
 /// order behind a 播放全部 header; 加入队列 lines the rows up without
 /// touching playback, and long-press removes a row from the list.
 /// Standalone view, same type-check-cliff rule as PlaylistRow.
+/// The progress bar (Apple Music's scrubber): dragging previews the target
+/// time without firing seeks — the old live binding hammered the CDN with a
+/// stream request per pixel — and the seek commits on release, with the
+/// preview time in a capsule under the thumb. Shared by the player page and
+/// the fullscreen video; the model arrives as a plain property because
+/// @Observable environment propagation into presentations has burned this
+/// app before (VideoFullscreenView injects the same way).
+private struct ScrubSlider: View {
+    let model: MusicPlayerModel
+    @State private var isScrubbing = false
+    @State private var preview: Double = 0
+    var body: some View {
+        Slider(
+            value: Binding(
+                get: { isScrubbing ? preview : model.progress },
+                set: { preview = $0; isScrubbing = true }
+            ),
+            onEditingChanged: { editing in
+                if !editing {
+                    isScrubbing = false
+                    player.seek(preview)
+                }
+            }
+        )
+        .tint(.white)
+        .overlay(alignment: .bottom) {
+            if isScrubbing {
+                Text(PlaybackState.clockText(preview * model.duration))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .offset(y: 16)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.15), value: isScrubbing)
+    }
+}
+
 private struct PlaylistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
@@ -7198,7 +7239,7 @@ private struct VideoFullscreenView: View {
             .padding(.horizontal, 16)
             Spacer()
             VStack(spacing: 8) {
-                Slider(value: Binding(get: { model.progress }, set: model.seek)).tint(.white)
+                ScrubSlider(model: model)
                 HStack(spacing: 12) {
                     Text(elapsed).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
                     Spacer()
