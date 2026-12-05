@@ -2260,10 +2260,10 @@ extension MusicPlayerModel {
             duration: duration
         )
         if let existing = Activity<PlaybackActivityAttributes>.activities.first {
-            Task { await existing.update(ActivityContent(state: state)) }
+            Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
         } else {
             _ = try? Activity<PlaybackActivityAttributes>.request(
-                attributes: PlaybackActivityAttributes(), content: ActivityContent(state: state)
+                attributes: PlaybackActivityAttributes(), content: ActivityContent(state: state, staleDate: nil)
             )
         }
     }
