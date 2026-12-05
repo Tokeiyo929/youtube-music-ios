@@ -8,6 +8,7 @@ import Combine
 import CoreImage.CIFilterBuiltins
 import Network
 import UniformTypeIdentifiers
+import CoreSpotlight
 
 /// Rotation gate for the whole app: only the video mode may turn sideways,
 /// matching YouTube Music where the player page rotates freely and every
@@ -18,6 +19,26 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     static var isLandscapeAllowed = false
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         AppDelegate.isLandscapeAllowed ? .allButUpsideDown : .portrait
+    }
+}
+
+/// Spotlight donation (YTM's system searchability): every played track
+/// becomes a CoreSpotlight item keyed by bvid, so a system-search hit can
+/// drop the recipient straight back into the track. Pure side effect —
+/// indexing failures stay silent because Spotlight is an affordance, not
+/// a surface.
+enum SpotlightIndexer {
+    static func donate(_ track: DemoTrack) {
+        let attributes = CSSearchableItemAttributeSet(contentType: UTType.audio)
+        attributes.title = track.title
+        attributes.creator = track.artist
+        attributes.contentDescription = track.album
+        let item = CSSearchableItem(
+            uniqueIdentifier: track.bvid,
+            domainIdentifier: "youtube-music-ios",
+            attributeSet: attributes
+        )
+        CSSearchableIndex.default().indexSearchableItems([item]) { _ in }
     }
 }
 
@@ -33,6 +54,12 @@ struct YouTubeMusicApp: App {
                 .preferredColorScheme(.dark)
                 .task { await player.loadCatalog() }
                 .task(id: player.track.cid) { await player.loadDanmakuIfNeeded() }
+                // Spotlight 续播 (YTM's search-entry continuity): tapping an
+                // indexed track in system search re-enters it here.
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    guard let bvid = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }
+                    Task { await player.acceptSpotlight(bvid: bvid, title: activity.title ?? "") }
+                }
                 // The append actions' one shared confirmation (YTM's
                 // add-to-queue snackbar): the root owns the single
                 // presentation site so every page's append lands here.
@@ -643,6 +670,7 @@ final class MusicPlayerModel {
         }
         loadArtworkIfNeeded()
         updateNowPlaying()
+        SpotlightIndexer.donate(target)
     }
 
     private func refreshBilibiliStreams(force: Bool = false) async {
@@ -1100,6 +1128,32 @@ final class MusicPlayerModel {
     /// The search page's enqueue: a hit carries only bvid, so pagelist
     /// supplies the missing cid before the row can play (the same gap the
     /// related-radio lane fills with the view API).
+    /// Spotlight continuation: a system-search hit on an indexed track
+    /// jumps straight to it in the queue, or appends through the shared
+    /// append path (dedupe + cid resolve + toast) and plays it when it was
+    /// never queued. A no-op when the track already plays.
+    func acceptSpotlight(bvid: String, title: String) async {
+        guard bvid != track.bvid else { return }
+        if let index = queue.firstIndex(where: { $0.bvid == bvid }) {
+            await play(at: index)
+            return
+        }
+        await appendSearchResult(
+            BiliSearchItem(
+                bvid: bvid,
+                title: title.isEmpty ? bvid : title,
+                author: "",
+                durationSeconds: 0,
+                pic: nil,
+                play: 0
+            ),
+            album: "Spotlight"
+        )
+        if let index = queue.firstIndex(where: { $0.bvid == bvid }) {
+            await play(at: index)
+        }
+    }
+
     func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
         guard !queue.contains(where: { $0.bvid == item.bvid }) else {
             note("already queued \(item.bvid)")
