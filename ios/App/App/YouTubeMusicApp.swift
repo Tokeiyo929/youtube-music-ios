@@ -46,6 +46,7 @@ enum SpotlightIndexer {
 struct YouTubeMusicApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var player = MusicPlayerModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -59,6 +60,13 @@ struct YouTubeMusicApp: App {
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let bvid = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }
                     Task { await player.acceptSpotlight(bvid: bvid, title: activity.title ?? "") }
+                }
+                // 快捷指令消费 (AppIntents 桥): 冷启动出现即吃一次; 已在
+                // 运行的 App 被 openAppWhenRun 前台化时 .task 不重跑, 由
+                // scenePhase .active 补一刀——两个入口都即清即消费。
+                .task { await player.consumeShortcutQuery() }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { Task { await player.consumeShortcutQuery() } }
                 }
                 // The append actions' one shared confirmation (YTM's
                 // add-to-queue snackbar): the root owns the single
@@ -1152,6 +1160,25 @@ final class MusicPlayerModel {
         if let index = queue.firstIndex(where: { $0.bvid == bvid }) {
             await play(at: index)
         }
+    }
+
+    /// 快捷指令的消费端：桥里的查询词先按队内标题命中直跳（Spotlight
+    /// 续播同一入口），未命中拉搜索第一行直接开播。消费即清，App 重启
+    /// 也不会重放同一个查询。
+    func consumeShortcutQuery() async {
+        guard let query = UserDefaults.standard.string(forKey: "shortcutPendingQuery"), !query.isEmpty else { return }
+        UserDefaults.standard.removeObject(forKey: "shortcutPendingQuery")
+        note("shortcut query: \(query)")
+        if let index = queue.firstIndex(where: { $0.title.localizedCaseInsensitiveContains(query) }) {
+            await play(at: index)
+            return
+        }
+        let rows = (try? await BiliDirectClient.shared.search(keyword: query)) ?? []
+        guard let row = rows.first else {
+            note("shortcut search empty: \(query)")
+            return
+        }
+        await playSearchResult(row, album: "快捷指令")
     }
 
     func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
