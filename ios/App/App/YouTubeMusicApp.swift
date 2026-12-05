@@ -22,8 +22,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         AppDelegate.isLandscapeAllowed ? .allButUpsideDown : .portrait
     }
     // 主屏快捷动作的投递壳: 只换 delegateClass, WindowGroup 的窗口
-    // 仍由 SwiftUI 自己管 (见 QuickActions.swift)。
+    // 仍由 SwiftUI 自己管 (见 QuickActions.swift)。冷启动快捷动作
+    // 不赌 delegateClass 换壳是否生效——connectionOptions.shortcutItem
+    // 就在 AppDelegate 这一层的 options 里, 直接读, 与 delegate 无关。
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        print("[quickAction] config requested (role: \(connectingSceneSession.role.rawValue))")
+        if let item = options.shortcutItem {
+            print("[quickAction] cold route via options \(item.type)")
+            QuickActionRoute.deliver(item.type)
+        }
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
         configuration.delegateClass = QuickActionSceneDelegate.self
         return configuration
