@@ -3,7 +3,7 @@ set -euo pipefail
 udid=$1
 mode=$2
 case "$mode" in
-  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library" ;;
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart" ;;
   autotest) argument=-autoTest; names= ;;
   *) exit 1 ;;
 esac
@@ -54,7 +54,10 @@ for ((second=0; second<240; second++)); do
       # 15 joins them: the Songs library sheet (topBar's books.vertical
       # button) slides in after the share-card sheet is dismissed — same
       # single-presented-layer contract.
-      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ]; then
+      # 16 joins them by plainness: the player is already foreground after
+      # 15's dismissal, so a re-activation would only delay the capture of
+      # the restarted playhead.
+      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ]; then
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi

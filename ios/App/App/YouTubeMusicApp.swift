@@ -1857,6 +1857,15 @@ final class MusicPlayerModel {
         updateNowPlaying()
     }
 
+    /// 从头播放 (YTM's Restart song in the track menu): the playing row
+    /// jumps back to zero. A paused player starts over audibly too — the
+    /// restart itself carries the intent to listen — while the queue,
+    /// mode and speed all stay untouched.
+    func restartTrack() {
+        seek(0)
+        if !isPlaying { togglePlayback() }
+    }
+
     /// Double-tap artwork seek (YouTube Music's video gesture): taps on the
     /// left half rewind 10 seconds, right half jump 10 seconds forward.
     /// Clamped at both ends; paused playback just moves the playhead.
@@ -2988,6 +2997,13 @@ struct MusicHomeView: View {
                 // LibraryView sheet)。
                 print("HARNESS presentLibrary fired"); fflush(stdout)
                 model.isLibraryPresented = true
+            }, restartTrack: {
+                // 16-restart: 播放头先拨到 60% 再从头播放 (从头播放与
+                // 行菜单同链是 restartTrack(), 这里进程内直调), 截图上
+                // 进度条归零肉眼可辨。
+                print("HARNESS restartTrack fired"); fflush(stdout)
+                model.seek(0.6)
+                model.restartTrack()
             })
         }
     }
@@ -7403,6 +7419,15 @@ private struct QueueRow: View {
         // YouTube Music's Up Next long-press menu; the playing
         // row and the already-next row are no-ops.
         .contextMenu {
+            // 从头播放 (YTM's Restart song): only the row that is actually
+            // playing has a playhead worth resetting.
+            if player.track.bvid == item.bvid {
+                Button {
+                    player.restartTrack()
+                } label: {
+                    Label("从头播放", systemImage: "arrow.counterclockwise")
+                }
+            }
             Button {
                 player.playNext(at: index)
             } label: {
