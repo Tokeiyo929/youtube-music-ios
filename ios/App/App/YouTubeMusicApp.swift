@@ -1140,6 +1140,43 @@ final class MusicPlayerModel {
         )
     }
 
+    /// The result rows' 开始电台 (YTM's Start radio from the row menu): the
+    /// tapped track takes the queue over — the old radio context ends with
+    /// the old queue — and its related songs line up behind it, with the
+    /// radio toggle turned on so later advances keep extending. An
+    /// unqueued hit resolves its missing cid through the same lane the
+    /// other row actions use.
+    func startSearchResultRadio(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "电台") async {
+        let resolved: UInt64?
+        if let knownCID {
+            resolved = knownCID
+        } else {
+            resolved = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid)
+        }
+        guard let cid = resolved, cid != 0 else {
+            note("no cid for \(item.bvid)")
+            return
+        }
+        let seed: DemoTrack
+        if let existing = queue.firstIndex(where: { $0.bvid == item.bvid }) {
+            seed = queue[existing]
+        } else {
+            seed = Self.searchTrack(item, cid: cid, album: album)
+        }
+        radioBvids.removeAll()
+        queue = [seed]
+        queueIndex = 0
+        await play(at: 0)
+        // Turning the toggle on seeds the tail itself; already-on radio
+        // still extends for this new seed.
+        if !isRadioOn {
+            setRadio(on: true)
+        } else {
+            await extendQueueWithRadio()
+        }
+        note("radio started from \(seed.bvid)")
+    }
+
     /// The album page's siblings (YTM's "more from the artist"): the hero
     /// artist's other albums in first-seen order, the page's own album
     /// folded out by otherAlbumGroups.
@@ -4134,6 +4171,15 @@ struct MusicSearchView: View {
             } label: {
                 Label("加入队列", systemImage: "plus.circle")
             }
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.startSearchResultRadio(item, knownCID: cid, album: album)
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
+            }
         }
     }
 
@@ -4289,6 +4335,15 @@ struct MusicSearchView: View {
                 enqueue(item)
             } label: {
                 Label("加入队列", systemImage: "plus.circle")
+            }
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.startSearchResultRadio(item)
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
             }
         }
     }
@@ -5092,6 +5147,15 @@ private struct RelatedVideosView: View {
                 }
             } label: {
                 Label("加入队列", systemImage: "plus.circle")
+            }
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.startSearchResultRadio(item, knownCID: row.cid, album: "相关推荐")
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
             }
         }
     }
