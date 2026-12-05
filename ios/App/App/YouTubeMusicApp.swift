@@ -1378,6 +1378,7 @@ final class MusicPlayerModel {
         // A fresh like jumps the track to the head of the Smart Downloads
         // worklist, so warm it right away instead of waiting for next launch.
         if liked { kickPrecache() }
+        syncFeedbackActive()
     }
 
     /// Like toggle from the queue row's long-press menu: flips any queue
@@ -1392,6 +1393,7 @@ final class MusicPlayerModel {
         likedBvids = LocalLikeStore.liked()
         note("like \(liked ? "on" : "off")")
         if liked { kickPrecache() }
+        syncFeedbackActive()
     }
 
     var isDisliked: Bool { dislikedBvids.contains(track.bvid) }
@@ -1409,6 +1411,7 @@ final class MusicPlayerModel {
     func toggleDislike(bvid: String) {
         let disliked = LocalDislikeStore.toggle(bvid)
         dislikedBvids = LocalDislikeStore.disliked()
+        syncFeedbackActive()
         if disliked {
             if likedBvids.contains(bvid) { toggleLike(bvid: bvid) }
             if bvid == track.bvid {
@@ -2056,6 +2059,7 @@ extension MusicPlayerModel {
         ]
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        syncFeedbackActive()
     }
 
     private func installLockScreenControls() {
@@ -2098,6 +2102,25 @@ extension MusicPlayerModel {
             Task { @MainActor in self?.seekRelative(-10) }
             return .success
         }
+        // Lock-screen and headphone thumbs (Apple Music's feedback row):
+        // like toggles the playing track, dislike carries the row's own
+        // semantics — pressing it skips past the track, YTM's gesture.
+        center.likeCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.toggleLike() }
+            return .success
+        }
+        center.dislikeCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.toggleDislike() }
+            return .success
+        }
+    }
+
+    /// Mirrors the thumbs into the remote commands' active flags so the
+    /// lock screen renders the like as lit, not just as a tappable button.
+    private func syncFeedbackActive() {
+        let center = MPRemoteCommandCenter.shared()
+        center.likeCommand.isActive = likedBvids.contains(track.bvid)
+        center.dislikeCommand.isActive = dislikedBvids.contains(track.bvid)
     }
 
     func remotePlay() {
