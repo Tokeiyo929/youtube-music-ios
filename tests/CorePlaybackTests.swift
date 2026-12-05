@@ -1573,6 +1573,20 @@ struct CorePlaybackTests {
             "the term percent-encodes CJK and spaces into the query"
         )
 
+        // Sort chips (YouTube Music's filter row): rawValue doubles as the
+        // search/type `order` API value, so both layers share one truth.
+        // Pin the three documented values — a typo here silently re-sorts
+        // nothing while the chip claims it did.
+        precondition(MusicSearchSort.allCases.count == 3, "three sort chips")
+        precondition(MusicSearchSort.comprehensive.rawValue == "" && MusicSearchSort.byPlay.rawValue == "click"
+                     && MusicSearchSort.byDate.rawValue == "pubdate",
+                     "rawValues match the search/type order param spellings")
+        precondition([MusicSearchSort.comprehensive.label, MusicSearchSort.byPlay.label, MusicSearchSort.byDate.label]
+                     .allSatisfy { !$0.isEmpty } && Set([MusicSearchSort.comprehensive.label,
+                                                        MusicSearchSort.byPlay.label,
+                                                        MusicSearchSort.byDate.label]).count == 3,
+                     "chip labels are non-empty and distinct")
+
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """

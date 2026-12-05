@@ -587,9 +587,9 @@ final class BiliDirectClient {
         buvidCookie = "buvid3=\(uuid)infoc"
     }
 
-    func search(keyword: String, page: Int = 1) async throws -> [BiliSearchItem] {
+    func search(keyword: String, page: Int = 1, order: String = "") async throws -> [BiliSearchItem] {
         let key = try await wbiKeyWithRefresh()
-        let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key)
+        let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key, order: order)
         if let items = BiliSearch.decode(signedData), !items.isEmpty { return items }
         let challenge = BiliSearch.isChallenge(signedData)
         // The response body is the only evidence of which shape broke the
@@ -601,7 +601,7 @@ final class BiliDirectClient {
         print("SEARCH signed decode fail challenge=\(challenge): \(String(data: signedData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         // gaia 挑战只认传输指纹，与签名无关：同一 headers 走 unsigned 老
         // 接口（runner 探针证实同网络放行），响应形状相同、decode 共用。
-        let fallbackData = try await searchData(keyword: keyword, page: page, signed: false, key: nil)
+        let fallbackData = try await searchData(keyword: keyword, page: page, signed: false, key: nil, order: order)
         if let items = BiliSearch.decode(fallbackData) {
             if items.isEmpty {
                 // A genuinely empty unsigned page is legitimate for an
@@ -707,12 +707,17 @@ final class BiliDirectClient {
 
     /// signed 走 wbi/search/type（query 自带 w_rid），unsigned 走老接口。
     /// searchType 缺省 video；用户搜索传 bili_user。
-    private func searchData(keyword: String, page: Int, signed: Bool, key: String?, searchType: String = "video") async throws -> Data {
+    private func searchData(keyword: String, page: Int, signed: Bool, key: String?, searchType: String = "video", order: String = "") async throws -> Data {
         var params: [String: String] = [
             "search_type": searchType,
             "keyword": keyword,
             "page": String(page),
         ]
+        // 排序筛选：综合排序是空串缺省，只有显式选了最多播放(click)或
+        // 最新发布(pubdate)才带 order 参数；签名腿与降级腿同享。
+        if !order.isEmpty {
+            params["order"] = order
+        }
         var path = "search/type"
         if signed {
             params["wts"] = String(Int(Date().timeIntervalSince1970))

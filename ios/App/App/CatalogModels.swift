@@ -684,6 +684,24 @@ enum LocalPlayHistory {
     }
 }
 
+/// 搜索排序筛选（YouTube Music's filter row）：综合排序是 B 站的空参数
+/// 缺省，最多播放/最新发布走 `order=click/pubdate`。rawValue 即 API 值，
+/// 让客户端层与 chip 层共用同一份真源；core 测试钉住这三组值，防手滑
+/// 改坏任一侧。
+enum MusicSearchSort: String, CaseIterable {
+    case comprehensive = ""
+    case byPlay = "click"
+    case byDate = "pubdate"
+
+    var label: String {
+        switch self {
+        case .comprehensive: return "综合排序"
+        case .byPlay: return "最多播放"
+        case .byDate: return "最新发布"
+        }
+    }
+}
+
 /// Recent search terms (YouTube Music's search history): the queries this
 /// install ran, most recent first, shown as tappable suggestions whenever
 /// the queue search field is empty. Pure helpers so the core test layer

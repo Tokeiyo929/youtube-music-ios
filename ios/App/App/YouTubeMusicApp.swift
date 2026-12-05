@@ -3268,6 +3268,9 @@ struct MusicSearchView: View {
     /// fetches. Chip tap re-runs the search — one request per explicit
     /// action keeps the risk-control exposure flat.
     @State private var kind: MusicSearchKind = .videos
+    /// 排序筛选（YTM 的 filter row）：仅视频域有此参数；换排序即重跑
+    /// 搜索（页码随 runSearch 归零），风控暴露维持一次显式动作一请求。
+    @State private var sort: MusicSearchSort = .comprehensive
     /// UP主 space sheet: tapping a user row pulls their upload list
     /// (space/wbi/arc/search) into a nested sheet that reuses the same
     /// search row and enqueue path.
@@ -3328,7 +3331,7 @@ struct MusicSearchView: View {
             switch kind {
             case .videos:
                 do {
-                    results = try await BiliDirectClient.shared.search(keyword: keyword)
+                    results = try await BiliDirectClient.shared.search(keyword: keyword, order: sort.rawValue)
                     hasMoreResults = !results.isEmpty
                     // Row count on stdout: the console can then tell a healthy
                     // signed leg from a silent empty-success without a body.
@@ -3372,7 +3375,7 @@ struct MusicSearchView: View {
             switch kind {
             case .videos:
                 do {
-                    let rows = try await BiliDirectClient.shared.search(keyword: keyword, page: nextPage)
+                    let rows = try await BiliDirectClient.shared.search(keyword: keyword, page: nextPage, order: sort.rawValue)
                     let known = Set(results.map(\.bvid))
                     let fresh = rows.filter { !known.contains($0.bvid) }
                     print("SEARCH more p\(nextPage) rows=\(rows.count) fresh=\(fresh.count)"); fflush(stdout)
@@ -3423,6 +3426,10 @@ struct MusicSearchView: View {
                 // kind rather than refetching both kinds up front.
                 if !query.isEmpty {
                     kindChips
+                    // 排序 chips 只属于视频域：用户搜索无 order 参数。
+                    if kind == .videos && suggestions.isEmpty {
+                        sortChips
+                    }
                 }
                 resultsList
             }
@@ -3681,6 +3688,33 @@ struct MusicSearchView: View {
                         .padding(.horizontal, 14)
                         .frame(height: 32)
                         .background(kind == candidate ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
+                        // Fixed size: squeezed CJK glyphs vanish.
+                        .fixedSize()
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.top, 6)
+    }
+
+    /// 排序 chips（YTM filter row 的第二行）：只有视频域挂——B 站的
+    /// bili_user 搜索没有 order 参数。点选即重跑搜索，与 kind chips
+    /// 同一 capsule 惯用法。
+    private var sortChips: some View {
+        HStack(spacing: 8) {
+            ForEach(MusicSearchSort.allCases, id: \.self) { candidate in
+                Button {
+                    guard candidate != sort else { return }
+                    sort = candidate
+                    runSearch(query)
+                } label: {
+                    Text(candidate.label)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(sort == candidate ? .white : PlayerStyle.muted)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(sort == candidate ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
                         // Fixed size: squeezed CJK glyphs vanish.
                         .fixedSize()
                 }
