@@ -1473,6 +1473,68 @@ struct CorePlaybackTests {
             "unsigned query shares the signed ordering without w_rid"
         )
 
+        // User search decode (search_type=bili_user): rows keep mid/uname,
+        // drop rows without either, and tolerate the number/string drift
+        // the video rows already exhibit.
+        let usersJSON = """
+        {"code":0,"data":{"numResults":2,"result":[
+          {"type":"bili_user","mid":546195,"uname":"老番茄","usign":"游戏区一哥",
+           "fans":10523456,"videos":2333,"upic":"//i0.hdslb.com/bfs/face/a.jpg","level":6},
+          {"type":"bili_user","mid":"987654","uname":"<em class=\\"keyword\\">周杰伦</em>","usign":"",
+           "fans":"12345","videos":87,"upic":"//i0.hdslb.com/bfs/face/b.jpg","level":5},
+          {"type":"bili_user","mid":111,"uname":"无粉丝数"},
+          {"type":"bili_user","uname":"无ID用户","fans":9,"videos":9},
+          {"type":"bili_user","mid":222,"uname":"","fans":1}
+        ]}}
+        """
+        let users = BiliSearch.decodeUsers(Data(usersJSON.utf8))
+        precondition(users?.count == 3, "rows without mid or non-empty uname drop; fans-less rows survive")
+        guard let user0 = users?.first else { preconditionFailure("one user survives decode") }
+        precondition(user0.mid == 546195 && user0.name == "老番茄", "numeric mid and clean name decode")
+        precondition(user0.fans == 10523456, "numeric fans survive decode")
+        guard let user1 = users?[1] else { preconditionFailure("the second user survives") }
+        precondition(user1.mid == 987654 && user1.fans == 12345, "string mid and fans coerce")
+        precondition(user1.name == "周杰伦", "highlight tags strip from user names")
+        guard let user2 = users?.last else { preconditionFailure("the fans-less user survives") }
+        precondition(user2.mid == 111 && user2.fans == 0, "missing fans zero the field, not the row")
+
+        // A gaia challenge body has data but no result — user decode must
+        // return nil (not an empty array) so the fallback leg still runs.
+        precondition(BiliSearch.decodeUsers(Data(challengeJSON.utf8)) == nil,
+                     "challenge bodies decode nil for users")
+
+        // Space uploads decode: vlist rows reuse the search item model so
+        // the queue path is identical; length-less rows drop like the
+        // search rows do.
+        let spaceJSON = """
+        {"code":0,"data":{"list":{"vlist":[
+          {"bvid":"BV1spaceOK","title":"投稿一","author":"老番茄","length":"4:30",
+           "pic":"//i0.hdslb.com/bfs/archive/s1.jpg","play":"556677"},
+          {"bvid":"BV1spaceInt","title":"投稿二","author":"老番茄","length":419,
+           "pic":"//i0.hdslb.com/bfs/archive/s2.jpg","play":12},
+          {"bvid":"BV1spaceNoLen","title":"无时长","author":"老番茄","length":"",
+           "pic":"//i0.hdslb.com/bfs/archive/s3.jpg","play":3}
+        ]},"page":{"count":3}}}
+        """
+        let spaceItems = BiliSpace.decodeVideos(Data(spaceJSON.utf8))
+        precondition(spaceItems?.count == 1, "rows without a parsable length drop")
+        guard let spaceFirst = spaceItems?.first else { preconditionFailure("one space item survives") }
+        precondition(spaceFirst.bvid == "BV1spaceOK", "space bvid survives decode")
+        precondition(spaceFirst.durationSeconds == 270, "space length parses to seconds")
+        precondition(spaceFirst.play == 556677, "string play coerces in space rows")
+
+        // finger/spi buvid pair: both halves must exist or the space leg
+        // trips the -352 risk control that a fabricated buvid triggers.
+        let buvidJSON = """
+        {"code":0,"data":{"b_3":"A1B2C3D4-E5F6-7890-ABCD-EF1234567890infoc","b_4":"xyz.98765"}}
+        """
+        precondition(BiliDirectClient.decodeFingerBuvid(Data(buvidJSON.utf8))
+            == "buvid3=A1B2C3D4-E5F6-7890-ABCD-EF1234567890infoc; buvid4=xyz.98765",
+            "the buvid pair becomes the cookie header")
+        precondition(BiliDirectClient.decodeFingerBuvid(
+            Data("{\"code\":0,\"data\":{\"b_3\":\"only-half\"}}".utf8)) == nil,
+            "a half pair is rejected")
+
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """

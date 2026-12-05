@@ -3248,11 +3248,34 @@ struct CommentRow: View {
     }
 }
 
+/// 搜索范围 chips 的两个档位：视频结果走 search_type=video，
+/// UP主 结果走 search_type=bili_user（响应形状不同构，解码分开）。
+private enum MusicSearchKind: Hashable, CaseIterable {
+    case videos
+    case users
+
+    var label: String { self == .videos ? "视频" : "UP主" }
+}
+
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var results: [BiliSearchItem] = []
+    /// UP主 hits: the user-shaped sibling of `results` (mid-keyed rows).
+    @State private var users: [BiliSearchUser] = []
+    /// Scope chips (YTM's 视频/UP主 row): which result kind the keyword
+    /// fetches. Chip tap re-runs the search — one request per explicit
+    /// action keeps the risk-control exposure flat.
+    @State private var kind: MusicSearchKind = .videos
+    /// UP主 space sheet: tapping a user row pulls their upload list
+    /// (space/wbi/arc/search) into a nested sheet that reuses the same
+    /// search row and enqueue path.
+    @State private var isSpacePresented = false
+    @State private var spaceUser: BiliSearchUser?
+    @State private var spaceItems: [BiliSearchItem] = []
+    @State private var isSpaceLoading = false
+    @State private var spaceFailure = false
     @State private var isSearching = false
     @State private var failure = false
     @State private var failureDetail: String?
@@ -3279,25 +3302,38 @@ struct MusicSearchView: View {
         isSearching = true
         failure = false
         failureDetail = nil
+        results = []
+        users = []
         Task {
             defer { isSearching = false }
-            do {
-                results = try await BiliDirectClient.shared.search(keyword: keyword)
-                // Row count on stdout: the console can then tell a healthy
-                // signed leg from a silent empty-success without a body.
-                print("SEARCH ok rows=\(results.count)"); fflush(stdout)
-                // Test-only: park the hits so the eighth capture can drive
-                // the production enqueue path from the model.
-                player.harnessSearchResults = results
-            } catch {
-                // The failure state alone can't tell a dead route from a
-                // risk-control code or a decode miss — surface the concrete
-                // error on stdout (the smoke console captures it) and in the
-                // UI so a CI screenshot is self-describing.
-                results = []
-                failure = true
-                failureDetail = String(describing: error)
-                print("SEARCH error: \(failureDetail)"); fflush(stdout)
+            switch kind {
+            case .videos:
+                do {
+                    results = try await BiliDirectClient.shared.search(keyword: keyword)
+                    // Row count on stdout: the console can then tell a healthy
+                    // signed leg from a silent empty-success without a body.
+                    print("SEARCH ok rows=\(results.count)"); fflush(stdout)
+                    // Test-only: park the hits so the eighth capture can drive
+                    // the production enqueue path from the model.
+                    player.harnessSearchResults = results
+                } catch {
+                    // The failure state alone can't tell a dead route from a
+                    // risk-control code or a decode miss — surface the concrete
+                    // error on stdout (the smoke console captures it) and in the
+                    // UI so a CI screenshot is self-describing.
+                    failure = true
+                    failureDetail = String(describing: error)
+                    print("SEARCH error: \(failureDetail)"); fflush(stdout)
+                }
+            case .users:
+                do {
+                    users = try await BiliDirectClient.shared.searchUsers(keyword: keyword)
+                    print("SEARCHU ok rows=\(users.count)"); fflush(stdout)
+                } catch {
+                    failure = true
+                    failureDetail = String(describing: error)
+                    print("SEARCHU error: \(failureDetail)"); fflush(stdout)
+                }
             }
         }
     }
@@ -3314,6 +3350,12 @@ struct MusicSearchView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 searchField
+                // Scope chips appear with the query, mirroring the QueueView
+                // filter row: they re-run the current keyword under the new
+                // kind rather than refetching both kinds up front.
+                if !query.isEmpty {
+                    kindChips
+                }
                 resultsList
             }
             .navigationTitle("搜索")
@@ -3325,6 +3367,9 @@ struct MusicSearchView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $isSpacePresented) {
+            spaceSheet
+        }
         .onAppear {
             // Harness seed (the QueueView's harnessQueueFilter contract:
             // state exists before presentation, consumed exactly once at
@@ -3350,6 +3395,7 @@ struct MusicSearchView: View {
                 Button {
                     query = ""
                     results = []
+                    users = []
                     failure = false
                     fieldFocused = true
                 } label: {
@@ -3385,6 +3431,11 @@ struct MusicSearchView: View {
             Spacer()
         } else if query.isEmpty {
             historyList
+        } else if kind == .users {
+            List(users, id: \.mid) { user in
+                userRow(user)
+            }
+            .listStyle(.plain)
         } else if results.isEmpty {
             Spacer()
             Label("无结果", systemImage: "magnifyingglass")
@@ -3475,6 +3526,120 @@ struct MusicSearchView: View {
                 dismiss()
             }
         }
+    }
+
+    /// Scope chips (YTM's results-page filter row): same capsule idiom as
+    /// the QueueView filter chips, but a tap re-runs the keyword under the
+    /// new kind instead of filtering locally.
+    private var kindChips: some View {
+        HStack(spacing: 8) {
+            ForEach(MusicSearchKind.allCases, id: \.self) { candidate in
+                Button {
+                    guard candidate != kind else { return }
+                    kind = candidate
+                    runSearch(query)
+                } label: {
+                    Text(candidate.label)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(kind == candidate ? .white : PlayerStyle.muted)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(kind == candidate ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
+                        // Fixed size: squeezed CJK glyphs vanish.
+                        .fixedSize()
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.top, 6)
+    }
+
+    /// UP主 row: avatar, name, 粉丝/投稿 counts. Tapping opens the
+    /// space sheet — user rows carry no playable content, so there is no
+    /// play-now gesture here (only videos play on tap).
+    private func userRow(_ user: BiliSearchUser) -> some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: user.pic) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Circle().fill(PlayerStyle.surface)
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(user.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("\(BiliVideoDetail.countText(user.fans))粉丝 · \(BiliVideoDetail.countText(user.videos))个视频")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(PlayerStyle.muted)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onTapGesture { openSpace(user) }
+        .accessibilityLabel("\(user.name)的投稿")
+    }
+
+    /// Pulls the UP主's first upload page and presents the space sheet.
+    /// The sheet shows its own loading/error states, so the fetch runs
+    /// after presentation starts rather than gating it.
+    private func openSpace(_ user: BiliSearchUser) {
+        guard !isSpaceLoading else { return }
+        spaceUser = user
+        spaceItems = []
+        spaceFailure = false
+        isSpaceLoading = true
+        isSpacePresented = true
+        Task {
+            defer { isSpaceLoading = false }
+            do {
+                spaceItems = try await BiliDirectClient.shared.spaceVideos(mid: user.mid)
+                print("SPACE ok rows=\(spaceItems.count) mid=\(user.mid)"); fflush(stdout)
+            } catch {
+                spaceFailure = true
+                print("SPACE error: \(error)"); fflush(stdout)
+            }
+        }
+    }
+
+    /// UP主投稿列表 sheet: same row view as the video results (plus
+    /// button enqueues, row tap plays and closes the whole search), so
+    /// everything from here into the queue rides the tested path.
+    private var spaceSheet: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if isSpaceLoading {
+                    Spacer()
+                    ProgressView()
+                    Spacer()
+                } else if spaceFailure {
+                    Spacer()
+                    Label("投稿加载失败，稍后再试", systemImage: "wifi.exclamationmark")
+                        .foregroundStyle(PlayerStyle.muted)
+                    Spacer()
+                } else if spaceItems.isEmpty {
+                    Spacer()
+                    Text("没有投稿")
+                        .foregroundStyle(PlayerStyle.muted)
+                    Spacer()
+                } else {
+                    List(spaceItems, id: \.bvid) { item in
+                        searchRow(item)
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle(spaceUser?.name ?? "投稿")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .preferredColorScheme(.dark)
     }
 
     /// B 站播放数的紧凑中文记法（12345 → 1.2万），超万亿的量级不出现

@@ -148,6 +148,18 @@ struct BiliSearchItem: Equatable {
     let play: Int
 }
 
+/// search_type=bili_user 的单条 UP 主结果。mid 是空间页主键
+/// （space.bilibili.com/<mid>）；用户行不带任何视频内容——点进
+/// UP 主要先经 space 接口拉投稿列表，再走视频搜索同一条入队链。
+struct BiliSearchUser: Equatable {
+    let mid: UInt64
+    let name: String
+    let signature: String
+    let fans: Int
+    let videos: Int
+    let pic: URL?
+}
+
 enum BiliSearch {
     /// 高亮标记会污染 UI 与排序匹配（中文按码点比较），解析期剥净。
     static func stripEmTags(_ text: String) -> String {
@@ -257,6 +269,56 @@ enum BiliSearch {
             )
         }
     }
+
+    /// search_type=bili_user 的行解码。用户行字段同样类型漂移：
+    /// mid/fans/videos 在不同响应里数字或字符串形状都有，任一形状
+    /// 都收（同视频行的宽容化）；缺 mid 或 uname 的行整行丢弃，
+    /// 缺粉丝/投稿数只归零该项，不陪葬整组结果。
+    static func decodeUsers(_ data: Data) -> [BiliSearchUser]? {
+        struct Payload: Decodable {
+            struct PayloadData: Decodable {
+                struct User: Decodable {
+                    let mid: UInt64?
+                    let uname: String?
+                    let usign: String?
+                    let fans: Int?
+                    let videos: Int?
+                    let upic: String?
+
+                    enum CodingKeys: String, CodingKey { case mid, uname, usign, fans, videos, upic }
+
+                    init(from decoder: Decoder) throws {
+                        let c = try decoder.container(keyedBy: CodingKeys.self)
+                        if let n = try? c.decodeIfPresent(UInt64.self, forKey: .mid) {
+                            mid = n
+                        } else {
+                            mid = (try? c.decodeIfPresent(String.self, forKey: .mid))?.flatMap(UInt64.init)
+                        }
+                        uname = try c.decodeIfPresent(String.self, forKey: .uname)
+                        usign = try c.decodeIfPresent(String.self, forKey: .usign)
+                        upic = try c.decodeIfPresent(String.self, forKey: .upic)
+                        fans = BiliVideoDetail.flexibleInt(c, .fans)
+                        videos = BiliVideoDetail.flexibleInt(c, .videos)
+                    }
+                }
+                let result: [User]?
+            }
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let rows = payload.data?.result else { return nil }
+        return rows.compactMap { user in
+            guard let mid = user.mid, let name = user.uname, !name.isEmpty else { return nil }
+            return BiliSearchUser(
+                mid: mid,
+                name: stripEmTags(name),
+                signature: stripEmTags(user.usign ?? ""),
+                fans: user.fans ?? 0,
+                videos: user.videos ?? 0,
+                pic: user.upic.flatMap(httpsPic)
+            )
+        }
+    }
 }
 
 /// 视频详情：view(bvid) 的 UP 主与播放/点赞/评论。搜索结果只带作者名，
@@ -352,6 +414,77 @@ struct BiliVideoDetail: Equatable {
     }
 }
 
+// MARK: - UP 主投稿
+
+/// space/wbi/arc/search 的风控指纹参数。space 搜索端点在缺这些 SPA
+/// 遥测字段时回 code -352（tests/fetch_space_catalog.py 用真实请求
+/// 逐一验证过）；值是一次页面访问截获的静态串，B 站目前不校验内容。
+enum BiliSpace {
+    static let fingerprint: [String: String] = [
+        "dm_cover_img_str":
+            "QU5HTEUgKE5WSURJQSwgTlZJRElBIEdlRm9yY2UgR1RYIDEwNTAgVGkgKDB4MDAwMDFDODIpIERpcmVjdDNEMTEgdnNfNV8wIHBzXzVfMCwgRDNEMTEpR29vZ2xlIEluYy4gKE5WSURJQS",
+        "dm_img_inter": "{\"ds\":[],\"wh\":[4246,4482,82],\"of\":[290,580,290]}",
+        "dm_img_list": "[]",
+        "dm_img_str": "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ",
+        "web_location": "333.1387",
+        "x-bili-device-req-json":
+            "{\"platform\":\"web\",\"device\":\"pc\",\"spmid\":\"333.1387\",\"mobi_app\":\"web_cn\"}",
+        "x-bili-locale-json":
+            "{\"c_locale\":{\"language\":\"zh\",\"script\":\"Hans\"},\"always_translate\":false}",
+    ]
+
+    /// vlist 行解码成 BiliSearchItem——投稿列表与搜索结果同一形状，
+    /// UI 的入队/详情路径整条复用，不需要第二套行模型。字段宽容化
+    /// 同视频搜索行；缺 bvid 或时长的行丢掉（播放链必需键）。
+    static func decodeVideos(_ data: Data) -> [BiliSearchItem]? {
+        struct Payload: Decodable {
+            struct PayloadData: Decodable {
+                struct List: Decodable {
+                    struct Video: Decodable {
+                        let bvid: String?
+                        let title: String?
+                        let author: String?
+                        let length: String?
+                        let pic: String?
+                        let play: Int?
+
+                        enum CodingKeys: String, CodingKey {
+                            case bvid, title, author, length, pic, play
+                        }
+
+                        init(from decoder: Decoder) throws {
+                            let c = try decoder.container(keyedBy: CodingKeys.self)
+                            bvid = try c.decodeIfPresent(String.self, forKey: .bvid)
+                            title = try c.decodeIfPresent(String.self, forKey: .title)
+                            author = try c.decodeIfPresent(String.self, forKey: .author)
+                            length = try c.decodeIfPresent(String.self, forKey: .length)
+                            pic = try c.decodeIfPresent(String.self, forKey: .pic)
+                            play = BiliVideoDetail.flexibleInt(c, .play)
+                        }
+                    }
+                    let vlist: [Video]?
+                }
+                let list: List?
+            }
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let rows = payload.data?.list?.vlist else { return nil }
+        return rows.compactMap { video in
+            guard let bvid = video.bvid, !bvid.isEmpty,
+                  let seconds = video.length.flatMap(BiliSearch.durationSeconds) else { return nil }
+            return BiliSearchItem(
+                bvid: bvid,
+                title: BiliSearch.stripEmTags(video.title ?? ""),
+                author: video.author ?? "",
+                durationSeconds: seconds,
+                pic: video.pic.flatMap(BiliSearch.httpsPic),
+                play: video.play ?? 0
+            )
+        }
+    }
+}
+
 // MARK: - 直连客户端
 
 /// App 直连 B 站的搜索与 cid 解析客户端。worker 侧搜索路线已被
@@ -370,6 +503,10 @@ final class BiliDirectClient {
     /// 证实它能过搜索门禁，一次请求省一次往返。实例级稳定避免风控
     /// 看到每次刷新都换设备。
     private let buvidCookie: String
+    /// 真实 buvid 对（finger/spi 免登录领取）——space 端点的风控对伪造
+    /// buvid 直接 -352（fetch_space_catalog.py 实证），搜索门禁则不挑。
+    /// 会话内缓存一次。
+    private var realBuvid: String?
     /// wbi key 按天轮换，会话内缓存即可；nil 表示尚未从 nav 取到。
     private var wbiKey: String?
     private var wbiKeyFetchedAt = Date.distantPast
@@ -408,10 +545,90 @@ final class BiliDirectClient {
         throw BiliDirectError.badSearchResponse
     }
 
-    /// signed 走 wbi/search/type（query 自带 w_rid），unsigned 走老接口。
-    private func searchData(keyword: String, page: Int, signed: Bool, key: String?) async throws -> Data {
+    /// 用户搜索：同一 search/type 端点换 search_type=bili_user，
+    /// 响应形状与视频搜索同构，降级腿也完全同构（gaia 挑战只认
+    /// 传输指纹，与 search_type 无关）。
+    func searchUsers(keyword: String, page: Int = 1) async throws -> [BiliSearchUser] {
+        let key = try await wbiKeyWithRefresh()
+        let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key, searchType: "bili_user")
+        if let users = BiliSearch.decodeUsers(signedData), !users.isEmpty { return users }
+        let challenge = BiliSearch.isChallenge(signedData)
+        print("SEARCHU signed decode fail challenge=\(challenge): \(String(data: signedData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        let fallbackData = try await searchData(keyword: keyword, page: page, signed: false, key: nil, searchType: "bili_user")
+        if let users = BiliSearch.decodeUsers(fallbackData) {
+            if users.isEmpty {
+                print("SEARCHU fallback empty: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            }
+            return users
+        }
+        print("SEARCHU fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        throw BiliDirectError.badSearchResponse
+    }
+
+    /// UP 主投稿列表：x/space/wbi/arc/search。四道门禁全要——wbi 签名
+    /// （unsigned 版本 2022 起回错误页）、SPA 指纹参数（缺了 -352）、
+    /// 真 buvid 对（伪造的 -352）、浏览器 UA。没有 unsigned 降级腿可换
+    /// （同端点画像只有这一条），失败交给调用方降级 UI；Python 探针
+    /// fetch_space_catalog.py 用真实请求验证过全部门禁。
+    func spaceVideos(mid: UInt64, page: Int = 1) async throws -> [BiliSearchItem] {
+        let key = try await wbiKeyWithRefresh()
+        let cookie = try await realBuvidCookie()
         var params: [String: String] = [
-            "search_type": "video",
+            "mid": String(mid),
+            "pn": String(page),
+            "ps": "30",
+            "order": "pubdate",
+        ]
+        for (name, value) in BiliSpace.fingerprint { params[name] = value }
+        params["wts"] = String(Int(Date().timeIntervalSince1970))
+        let query = WbiSign.signedQuery(params, key: key)
+        let url = URL(string: "https://api.bilibili.com/x/space/wbi/arc/search?\(query)")!
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://space.bilibili.com/\(mid)/", cookie: cookie)
+        )
+        guard let items = BiliSpace.decodeVideos(data) else {
+            print("SPACE decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badSpaceResponse
+        }
+        return items
+    }
+
+    /// finger/spi 领真 buvid 对并缓存。返回 cookie 头串。
+    private func realBuvidCookie() async throws -> String {
+        if let realBuvid { return realBuvid }
+        let url = URL(string: "https://api.bilibili.com/x/frontend/finger/spi")!
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://www.bilibili.com/")
+        )
+        guard let cookie = Self.decodeFingerBuvid(data) else {
+            print("BUVID decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badSpaceResponse
+        }
+        realBuvid = cookie
+        return cookie
+    }
+
+    /// 解析 finger/spi 的 data.b_3/b_4 成 cookie 串（core 测试用同一
+    /// 入口）。缺任一半对都算失败——space 风控要的是一对。
+    static func decodeFingerBuvid(_ data: Data) -> String? {
+        struct Payload: Decodable {
+            struct PayloadData: Decodable {
+                let b_3: String?
+                let b_4: String?
+            }
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let b3 = payload.data?.b_3, !b3.isEmpty,
+              let b4 = payload.data?.b_4, !b4.isEmpty else { return nil }
+        return "buvid3=\(b3); buvid4=\(b4)"
+    }
+
+    /// signed 走 wbi/search/type（query 自带 w_rid），unsigned 走老接口。
+    /// searchType 缺省 video；用户搜索传 bili_user。
+    private func searchData(keyword: String, page: Int, signed: Bool, key: String?, searchType: String = "video") async throws -> Data {
+        var params: [String: String] = [
+            "search_type": searchType,
             "keyword": keyword,
             "page": String(page),
         ]
@@ -482,7 +699,7 @@ final class BiliDirectClient {
         return stats
     }
 
-    private func request(url: URL, referer: String) -> URLRequest {
+    private func request(url: URL, referer: String, cookie: String? = nil) -> URLRequest {
         var r = URLRequest(url: url)
         // URLSession's default idle timeout is 60s; a hung risk-control leg
         // would stall the whole smoke chain (run 47325052381's 07 capture
@@ -491,7 +708,7 @@ final class BiliDirectClient {
         r.timeoutInterval = 10
         r.setValue(Self.browserUA, forHTTPHeaderField: "User-Agent")
         r.setValue(referer, forHTTPHeaderField: "Referer")
-        r.setValue(buvidCookie, forHTTPHeaderField: "Cookie")
+        r.setValue(cookie ?? buvidCookie, forHTTPHeaderField: "Cookie")
         return r
     }
 
@@ -571,6 +788,7 @@ enum BiliDirectError: Error {
     case badViewResponse
     case badStatResponse
     case badCommentsResponse
+    case badSpaceResponse
     case badBvid
 }
 
