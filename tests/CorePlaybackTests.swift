@@ -46,6 +46,7 @@ struct CorePlaybackTests {
         listenStatsChecks()
         playlistOrderChecks()
         localPlaylistStoreChecks()
+        playlistBackupChecks()
         searchScopeChecks()
         versionFilterChecks()
         queueStoreChecks()
@@ -920,6 +921,71 @@ struct CorePlaybackTests {
         LocalPlaylistStore.delete("通勤", defaults: defaults)
         LocalPlaylistStore.delete("晨骑", defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "delete removes the lists")
+    }
+
+    /// Playlist backup (PlaylistBackup): the export→wipe→import round
+    /// trip restores every list in store order, a merge-import unions
+    /// missing tracks without touching newer local ones, malformed or
+    /// wrong-version text is nil, empty stores export nil, and blank
+    /// names or empty lists are skipped on both sides.
+    static func playlistBackupChecks() {
+        let suite = "coretest.playlistbackup.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        precondition(PlaylistBackup.exportJSON(defaults: defaults) == nil, "an empty store has nothing to back up")
+
+        LocalPlaylistStore.create("夜跑", defaults: defaults)
+        LocalPlaylistStore.append(bvids: ["A", "B"], name: "夜跑", defaults: defaults)
+        LocalPlaylistStore.create("晨骑", defaults: defaults)
+        LocalPlaylistStore.append(bvids: ["C"], name: "晨骑", defaults: defaults)
+        LocalPlaylistStore.create("空壳", defaults: defaults)
+
+        let backup = PlaylistBackup.exportJSON(defaults: defaults)
+        precondition(backup != nil, "a filled store exports text")
+        precondition(backup!.contains("夜跑") && backup!.contains("晨骑"), "the backup carries both list names")
+        precondition(!backup!.contains("空壳"), "an empty list is skipped — no shells in the backup")
+        precondition(backup!.contains("\"version\":1"), "the backup is version-stamped")
+
+        // Round trip: wipe, import, expect the store order and tracks back.
+        LocalPlaylistStore.delete("夜跑", defaults: defaults)
+        LocalPlaylistStore.delete("晨骑", defaults: defaults)
+        LocalPlaylistStore.delete("空壳", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "the wipe cleared the store")
+        let restored = PlaylistBackup.importJSON(backup!, defaults: defaults)
+        precondition(restored != nil, "the export text imports back")
+        precondition(restored == .init(listsCreated: 2, listsMerged: 0, tracksAdded: 3), "the import reports both creations and every track")
+        let back = LocalPlaylistStore.playlists(defaults: defaults)
+        precondition(back.map { $0.name } == ["夜跑", "晨骑"], "the restore lands in store order (夜 U+591C sorts before 晨 U+6668)")
+        precondition(back[0].bvids == ["A", "B"] && back[1].bvids == ["C"], "the restore keeps every track in export order")
+
+        // Merge import: an existing list gains only what it lacks, and a
+        // stale backup never removes newer local tracks. A backup list
+        // whose tracks are all already present is inert.
+        LocalPlaylistStore.append(bvids: ["D"], name: "晨骑", defaults: defaults)
+        let mergeText = "{\"version\":1,\"playlists\":[{\"name\":\"夜跑\",\"bvids\":[\"A\",\"B\",\"Z\"]},{\"name\":\"晨骑\",\"bvids\":[\"C\"]}]}"
+        let secondImport = PlaylistBackup.importJSON(mergeText, defaults: defaults)
+        precondition(secondImport == .init(listsCreated: 0, listsMerged: 1, tracksAdded: 1), "the merge counts the one list that gained a newcomer")
+        let merged = LocalPlaylistStore.playlists(defaults: defaults)
+        precondition(merged[0].bvids == ["A", "B", "Z"], "the list with a newcomer unions it after its own tracks")
+        precondition(merged[1].bvids == ["C", "D"], "the fully present list is inert — the newer local track stays")
+
+        precondition(PlaylistBackup.importJSON("", defaults: defaults) == nil, "blank text is nil")
+        precondition(PlaylistBackup.importJSON("not json", defaults: defaults) == nil, "garbage text is nil")
+        precondition(PlaylistBackup.importJSON("{\"version\":2,\"playlists\":[]}", defaults: defaults) == nil, "a future version is nil, never partially imported")
+        // A version-1 payload whose entries are all blank is recognizable
+        // (not nil) — it just imports nothing: zero counts, zero shells.
+        let allBlank = PlaylistBackup.importJSON("{\"version\":1,\"playlists\":[{\"name\":\"  \",\"bvids\":[\"A\"]},{\"name\":\"空白\",\"bvids\":[\"\"]},{\"name\":\"只有空行\",\"bvids\":[]}]}", defaults: defaults)
+        precondition(allBlank == .init(listsCreated: 0, listsMerged: 0, tracksAdded: 0), "an all-blank payload is a valid empty import")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 2, "the blank-entry payload created no shells")
+
+        // A version-1 payload with one real list imports despite the blank
+        // siblings: blank entries are skipped, not fatal.
+        let mixed = PlaylistBackup.importJSON("{\"version\":1,\"playlists\":[{\"name\":\"  \",\"bvids\":[\"A\"]},{\"name\":\"通勤\",\"bvids\":[\"E\",\"\"]}]} ", defaults: defaults)
+        precondition(mixed == .init(listsCreated: 1, listsMerged: 0, tracksAdded: 1), "the mixed payload counts the one real list")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).contains(where: { $0.name == "通勤" && $0.bvids == ["E"] }), "the real list lands with blanks filtered")
     }
 
     /// Search filter chips (PlaybackState.searchPasses + labels): a blank

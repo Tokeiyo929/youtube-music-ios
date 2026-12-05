@@ -374,6 +374,81 @@ enum LocalPlaylistStore {
     }
 }
 
+/// Playlist backup (换机往返): JSON text both the export share sheet and
+/// the import file picker feed. Import merges — it never deletes or
+/// replaces an existing list, it unions the missing bvids in export
+/// order, so a stale backup cannot wipe newer local edits. Blank names
+/// and empty lists are skipped on both sides, and malformed or
+/// wrong-version text is a nil (the UI says unrecognized) rather than a
+/// partial import. Kept here so the Foundation-only core test layer can
+/// round-trip it with an isolated defaults suite, like LocalPlaylistStore
+/// itself.
+enum PlaylistBackup {
+    /// What an import actually changed, so the toast can say real numbers.
+    struct ImportOutcome: Equatable {
+        var listsCreated: Int
+        var listsMerged: Int
+        var tracksAdded: Int
+    }
+
+    private struct Payload: Codable {
+        var version: Int
+        var playlists: [Entry]
+        struct Entry: Codable {
+            var name: String
+            var bvids: [String]
+        }
+    }
+
+    private static let version = 1
+
+    /// Serializes every list (name-ascending, the store's read order);
+    /// nil on an empty store — the UI hides export when there is nothing
+    /// to back up.
+    static func exportJSON(defaults: UserDefaults = .standard) -> String? {
+        let lists = LocalPlaylistStore.playlists(defaults: defaults)
+            .filter { !$0.bvids.isEmpty }
+        guard !lists.isEmpty else { return nil }
+        let payload = Payload(
+            version: version,
+            playlists: lists.map { .init(name: $0.name, bvids: $0.bvids) }
+        )
+        guard let data = try? JSONEncoder().encode(payload),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return text
+    }
+
+    /// Parses backup text and merges it into the store: lists that do not
+    /// exist yet are created (created count), existing ones only gain
+    /// tracks they lack (merged count), and the added tally covers every
+    /// track that actually joined across both. Returns nil when the text
+    /// is not a recognizable version-1 backup.
+    static func importJSON(_ text: String, defaults: UserDefaults = .standard) -> ImportOutcome? {
+        guard let data = text.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              payload.version == version else { return nil }
+        var created = 0
+        var merged = 0
+        var added = 0
+        for entry in payload.playlists {
+            let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bvids = entry.bvids.filter { !$0.isEmpty }
+            guard !name.isEmpty, !bvids.isEmpty else { continue }
+            if LocalPlaylistStore.playlists(defaults: defaults).contains(where: { $0.name == name }) {
+                let joined = LocalPlaylistStore.append(bvids: bvids, name: name, defaults: defaults)
+                if joined > 0 { merged += 1 }
+                added += joined
+            } else {
+                LocalPlaylistStore.create(name, defaults: defaults)
+                let joined = LocalPlaylistStore.append(bvids: bvids, name: name, defaults: defaults)
+                if joined > 0 { created += 1 }
+                added += joined
+            }
+        }
+        return ImportOutcome(listsCreated: created, listsMerged: merged, tracksAdded: added)
+    }
+}
+
 /// Local resume positions: the seconds each track was last parked at, so
 /// reopening a long track continues where it left off (YouTube Music's
 /// resume behavior for podcasts and long videos). Stored as a bvid→seconds

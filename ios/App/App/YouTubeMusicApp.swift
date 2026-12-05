@@ -7,6 +7,7 @@ import AVKit
 import Combine
 import CoreImage.CIFilterBuiltins
 import Network
+import UniformTypeIdentifiers
 
 @main
 struct YouTubeMusicApp: App {
@@ -5333,6 +5334,9 @@ struct QueueView: View {
 private struct CacheView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var entries: [StreamCache.Entry] = []
+    @State private var backupURL: URL?
+    @State private var isImporting = false
+    @State private var importNote: String?
 
     private var summaries: [(bvid: String, bytes: Int)] {
         StreamCache.groupedSummaries(entries)
@@ -5341,6 +5345,27 @@ private struct CacheView: View {
     var body: some View {
         NavigationStack {
             List {
+                // 歌单备份 (换机往返): the export row is a ShareLink over a
+                // JSON file rebuilt on appear, the import row feeds the
+                // picked file through PlaylistBackup's merge, so a stale
+                // backup can never wipe newer local edits.
+                Section {
+                    if let backupURL {
+                        ShareLink(item: backupURL) {
+                            Label("导出歌单备份", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Button {
+                        isImporting = true
+                    } label: {
+                        Label("导入歌单备份", systemImage: "square.and.arrow.down")
+                    }
+                    if let importNote {
+                        Text(importNote)
+                            .font(.footnote)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
                 // Total usage (YTM's downloads page totals): count and byte
                 // sum over the same grouped rows.
                 if !summaries.isEmpty {
@@ -5388,9 +5413,22 @@ private struct CacheView: View {
                     Button("完成") { player.isCacheManagerPresented = false }
                 }
             }
+            .fileImporter(
+                isPresented: $isImporting,
+                allowedContentTypes: [.json, .data],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first { importBackup(from: url) }
+                case .failure(let error):
+                    importNote = "选择文件失败：\(error.localizedDescription)"
+                }
+            }
             .onAppear {
                 player.refreshCacheStats()
                 entries = StreamCache.directoryEntries()
+                rebuildBackupFile()
             }
         }
         .preferredColorScheme(.dark)
@@ -5398,6 +5436,39 @@ private struct CacheView: View {
 
     private func title(for bvid: String) -> String {
         player.queue.first(where: { $0.bvid == bvid })?.title ?? bvid
+    }
+
+    /// Writes the export JSON to a share-ready temp file; an empty store
+    /// (nil from exportJSON) hides the export row instead of sharing an
+    /// empty backup.
+    private func rebuildBackupFile() {
+        backupURL = nil
+        guard let text = PlaylistBackup.exportJSON() else { return }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bilibili-music-playlists.json")
+        guard let data = text.data(using: .utf8) else { return }
+        do {
+            try data.write(to: url, options: .atomic)
+            backupURL = url
+        } catch {
+            player.note("playlist backup write failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Feeds one picked file through the merge import; scoped access is
+    /// required because fileImporter hands out security-scoped URLs.
+    private func importBackup(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8),
+              let outcome = PlaylistBackup.importJSON(text) else {
+            importNote = "无法识别的备份文件"
+            player.note("playlist import unrecognized")
+            return
+        }
+        importNote = "导入完成：新建 \(outcome.listsCreated) 个歌单，并入 \(outcome.listsMerged) 个，新增 \(outcome.tracksAdded) 首歌"
+        player.note("playlist import +\(outcome.tracksAdded) tracks")
+        rebuildBackupFile()
     }
 
     private func removeTrack(_ bvid: String) {
