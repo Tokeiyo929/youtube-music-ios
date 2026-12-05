@@ -1669,6 +1669,10 @@ final class MusicPlayerModel {
         seek(progress)
         if wasPlaying, activePlayer.currentItem != nil { activePlayer.rate = Float(playbackSpeed) }
         if isResolveFailed { Task { await retryStreams() } }
+        // Mode flips change the idle-timer contract (video keeps the
+        // screen awake, audio doesn't), and nothing else in the flip
+        // pushes that state.
+        updateNowPlaying()
     }
 
     func seek(_ value: Double) {
@@ -2108,6 +2112,12 @@ extension MusicPlayerModel {
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         syncFeedbackActive()
+        // Screen stays awake while video is sounding (every player app's
+        // contract): a playing video with a locked screen is a black window.
+        // updateNowPlaying fires on every play/pause and mode flip, so the
+        // flag never outlives the state that wants it. Audio mode locks
+        // freely — the lock screen is a control surface there.
+        UIApplication.shared.isIdleTimerDisabled = mode == .video && isPlaying
     }
 
     private func installLockScreenControls() {
