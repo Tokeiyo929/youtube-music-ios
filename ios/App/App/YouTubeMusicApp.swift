@@ -2248,7 +2248,10 @@ extension MusicPlayerModel {
     /// pausing keeps the card visible as a control surface, matching how the
     /// lock screen itself treats paused audio.
     private func syncLiveActivity() {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            print("[liveActivity] areActivitiesEnabled=false — skip")
+            return
+        }
         let state = PlaybackActivityAttributes.ContentState(
             title: track.title,
             artist: track.artist,
@@ -2262,9 +2265,14 @@ extension MusicPlayerModel {
         if let existing = Activity<PlaybackActivityAttributes>.activities.first {
             Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
         } else {
-            _ = try? Activity<PlaybackActivityAttributes>.request(
-                attributes: PlaybackActivityAttributes(), content: ActivityContent(state: state, staleDate: nil)
-            )
+            do {
+                let activity = try Activity<PlaybackActivityAttributes>.request(
+                    attributes: PlaybackActivityAttributes(), content: ActivityContent(state: state, staleDate: nil)
+                )
+                print("[liveActivity] started id=\(activity.id.prefix(8)) title=\(track.title) rate=\(state.rate)")
+            } catch {
+                print("[liveActivity] request error: \(error)")
+            }
         }
     }
 
