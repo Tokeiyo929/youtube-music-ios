@@ -45,6 +45,7 @@ struct CorePlaybackTests {
         playbackModeChecks()
         volumeChecks()
         lyricScaleChecks()
+        lyricsTranslationChecks()
         bilibiliLinkChecks()
         listenStatsChecks()
         playlistOrderChecks()
@@ -865,6 +866,47 @@ struct CorePlaybackTests {
         LocalLyricOffsetStore.save(offset: 0, bvid: "BV1", defaults: offsetDefaults)
         precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: offsetDefaults) == 0, "zero drops the entry")
         precondition(LocalLyricOffsetStore.offset(bvid: "BV2", defaults: offsetDefaults) == -1, "a zero write spares the sibling")
+    }
+
+    /// Lyrics translation (YTM's lyrics translation): the sample's
+    /// translated lines align with the original lines by shared seconds,
+    /// a pre-translation cache without the key still decodes, and the
+    /// on/off preference defaults to on and persists.
+    static func lyricsTranslationChecks() {
+        let sample = DemoTrack.bilibiliSample
+        precondition(!sample.lyricsTranslation.isEmpty, "the sample ships translation data")
+        precondition(sample.lyricsTranslation.count == sample.lyrics.count, "the sample translates every line")
+        let originalSeconds = sample.lyrics.map(\.seconds)
+        for translated in sample.lyricsTranslation {
+            precondition(originalSeconds.contains(translated.seconds),
+                         "each translated line lands on an original timestamp")
+        }
+        // The rendered lookup (LyricsView builds the same dictionary): a
+        // seconds key resolves to exactly one translated text.
+        let bySeconds = Dictionary(sample.lyricsTranslation.map { ($0.seconds, $0.text) },
+                                   uniquingKeysWith: { first, _ in first })
+        precondition(bySeconds[0] == "Even a match made in heaven", "the first line translates")
+        precondition(bySeconds.count == sample.lyricsTranslation.count, "no timestamp collides")
+
+        // A queue snapshot written before this feature lacks the key; the
+        // decode must yield an empty translation, not a fallback.
+        let legacyJSON = #"{"title":"T","artist":"A","album":"B","artworkURL":"https://example.com/a.jpg","lyrics":[{"time":"0:05","text":"嗨"}],"bilibiliURL":"https://www.bilibili.com/video/BV1x","bvid":"BV1x","cid":1,"duration":100,"playCount":0,"version":""}"#
+        let legacy = try! JSONDecoder().decode(DemoTrack.self, from: Data(legacyJSON.utf8))
+        precondition(legacy.lyricsTranslation.isEmpty, "a pre-translation snapshot decodes without the key")
+        let roundTrip = try! JSONDecoder().decode(DemoTrack.self, from: try! JSONEncoder().encode(sample))
+        precondition(roundTrip.lyricsTranslation.map(\.text) == sample.lyricsTranslation.map(\.text),
+                     "translation lines survive the queue round-trip")
+
+        let suite = "coretest.lyricstranslation.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LyricsTranslationPreference.isOn(defaults: defaults), "an untouched install reads on")
+        LyricsTranslationPreference.set(false, defaults: defaults)
+        precondition(!LyricsTranslationPreference.isOn(defaults: defaults), "an explicit off persists")
+        LyricsTranslationPreference.set(true, defaults: defaults)
+        precondition(LyricsTranslationPreference.isOn(defaults: defaults), "switching back on persists")
     }
 
     /// Share-link time stamps (BilibiliLink.timeStamped): the ?t= query

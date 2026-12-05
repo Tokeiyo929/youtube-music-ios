@@ -20,6 +20,9 @@ struct DemoTrack {
     /// Release form (TrackVersion's raw spelling) from the catalog seed;
     /// empty when unclassified, which renders no badge.
     let version: String
+    /// 翻译歌词行 (YTM 的 lyrics translation),与 `lyrics` 逐行同 seconds
+    /// 对齐;空数组 = 本曲无翻译,歌词页不渲染译文也不显示开关。
+    let lyricsTranslation: [LyricLine]
 
     static let bilibiliSample = DemoTrack(
         title: "金玉良缘 DJ 降调版",
@@ -34,6 +37,17 @@ struct DemoTrack {
             LyricLine(time: "0:32", text: "为爱退让并不是输"),
             LyricLine(time: "0:40", text: "抓紧你的手走过"),
             LyricLine(time: "0:48", text: "我的朝朝暮暮")
+        ],
+        // 内置中→英样例翻译:歌词翻译功能的数据流演示,时间戳与原文逐行
+        // 相同,让 LyricsView 的 seconds 对齐在 smoke 03-lyrics 里可见。
+        lyricsTranslation: [
+            LyricLine(time: "0:00", text: "Even a match made in heaven"),
+            LyricLine(time: "0:08", text: "brings its share of hardship"),
+            LyricLine(time: "0:16", text: "and mistakes"),
+            LyricLine(time: "0:24", text: "not worth fretting over"),
+            LyricLine(time: "0:32", text: "Yielding for love is no defeat"),
+            LyricLine(time: "0:40", text: "Grip your hand and walk through"),
+            LyricLine(time: "0:48", text: "my every morning and night")
         ],
         bilibiliURL: URL(string: "https://www.bilibili.com/video/BV1d6Et6WE8E")!,
         bvid: "BV1d6Et6WE8E",
@@ -55,7 +69,7 @@ struct DemoTrack {
 /// Old queue snapshots can still carry the prototype's media URLs. Codable
 /// ignores those keys because streams now resolve from bvid and cid.
 extension DemoTrack: Codable {
-    private enum CodingKeys: String, CodingKey { case title, artist, album, artworkURL, lyrics, bilibiliURL, bvid, cid, duration, playCount, version }
+    private enum CodingKeys: String, CodingKey { case title, artist, album, artworkURL, lyrics, lyricsTranslation, bilibiliURL, bvid, cid, duration, playCount, version }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,6 +78,9 @@ extension DemoTrack: Codable {
         album = try c.decode(String.self, forKey: .album)
         artworkURL = try c.decode(URL.self, forKey: .artworkURL)
         lyrics = try c.decode([LyricLine].self, forKey: .lyrics)
+        // Pre-translation caches lack the key; decodeIfPresent keeps them
+        // loading (one missing key must not sink the restored queue).
+        lyricsTranslation = try c.decodeIfPresent([LyricLine].self, forKey: .lyricsTranslation) ?? []
         bilibiliURL = try c.decode(URL.self, forKey: .bilibiliURL)
         bvid = try c.decode(String.self, forKey: .bvid)
         cid = try c.decode(UInt64.self, forKey: .cid)
@@ -129,6 +146,9 @@ struct RemoteTrack: Decodable {
             album: album.isEmpty ? base.album : album,
             artworkURL: cover ?? base.artworkURL,
             lyrics: lines,
+            // No translation column in the worker's catalog yet — remote
+            // tracks render no translated lines until the seed ships one.
+            lyricsTranslation: [],
             bilibiliURL: link ?? videoPage,
             bvid: bvid,
             cid: cid ?? (bvid == base.bvid ? base.cid : 0),
@@ -990,5 +1010,20 @@ enum LocalBuvidStore {
         let fresh = UUID().uuidString + "infoc"
         defaults.set(fresh, forKey: storageKey)
         return fresh
+    }
+}
+
+/// 歌词翻译显隐开关,持久 UserDefaults:默认开(有翻译数据即显示),用户
+/// 显式关闭后才为 false——与 LocalBuvidStore 同款 isolated-suite 可测
+/// 模式。无值的旧安装读作 true,行为与功能上线前"看到原文"的期望一致。
+enum LyricsTranslationPreference {
+    static let storageKey = "local_lyrics_translation_on"
+
+    static func isOn(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: storageKey) as? Bool ?? true
+    }
+
+    static func set(_ on: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: storageKey)
     }
 }

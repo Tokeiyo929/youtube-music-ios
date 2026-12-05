@@ -1343,6 +1343,7 @@ final class MusicPlayerModel {
             album: album,
             artworkURL: item.pic ?? sample.artworkURL,
             lyrics: [],
+            lyricsTranslation: [],
             bilibiliURL: URL(string: "https://www.bilibili.com/video/\(item.bvid)")!,
             bvid: item.bvid,
             cid: cid,
@@ -1778,6 +1779,7 @@ final class MusicPlayerModel {
                 album: "自动连播",
                 artworkURL: URL(string: candidate.coverURL) ?? sample.artworkURL,
                 lyrics: [],
+                lyricsTranslation: [],
                 bilibiliURL: URL(string: "https://www.bilibili.com/video/\(candidate.bvid)")!,
                 bvid: candidate.bvid,
                 cid: cid,
@@ -3602,6 +3604,10 @@ struct LyricsView: View {
     /// yanked back to the active line.
     @State private var lastUserScroll = Date.distantPast
 
+    /// 翻译显隐,初值读持久开关;切换时先写 UserDefaults 再同步内存,
+    /// 重启后偏好不丢。
+    @State private var translationOn = LyricsTranslationPreference.isOn()
+
     /// Lyrics calibration (the 提前/延后 nudges): steps the persisted
     /// per-track offset in half-second increments. ASCII step labels keep
     /// the row readable at small sizes; a zeroed offset reads as 校准 and
@@ -3623,8 +3629,33 @@ struct LyricsView: View {
         .accessibilityLabel("歌词校准")
     }
 
+    /// 翻译开关 (YTM 的 lyrics translation toggle): 本曲无翻译数据时整颗
+    /// 不渲染。样式沿用校准行的 bordered 胶囊,active 态同 controlButton
+    /// (实白 vs 42% 白)。
+    private var translationToggle: some View {
+        Button {
+            let next = !translationOn
+            LyricsTranslationPreference.set(next)
+            translationOn = next
+        } label: {
+            Label("翻译", systemImage: translationOn ? "character.book.closed.fill" : "character.book.closed")
+                .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(translationOn ? .white : Color.white.opacity(0.42))
+        .accessibilityLabel(translationOn ? "关闭歌词翻译" : "开启歌词翻译")
+    }
+
+    /// 译文按原文行的时间戳索引:渲染时逐行查表,某行没有对应译文
+    /// (远端曲目/部分行缺译)就只渲染原文。
+    private var translationBySeconds: [Double: String] {
+        Dictionary(player.track.lyricsTranslation.map { ($0.seconds, $0.text) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
     var body: some View {
-        ZStack { (player.themeColor ?? PlayerStyle.background).ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); lyricCalibrationRow; if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); Text(line.text).font(index == player.currentLyricIndex ? .system(size: CGFloat(LyricScale.activeSize(for: player.lyricScale)), weight: .bold) : .system(size: CGFloat(LyricScale.restSize(for: player.lyricScale)), weight: .medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted) }
+        ZStack { (player.themeColor ?? PlayerStyle.background).ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); HStack { lyricCalibrationRow; Spacer(); if !player.track.lyricsTranslation.isEmpty { translationToggle } }; if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(alignment: .firstTextBaseline, spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); VStack(alignment: .leading, spacing: 3) { Text(line.text).font(index == player.currentLyricIndex ? .system(size: CGFloat(LyricScale.activeSize(for: player.lyricScale)), weight: .bold) : .system(size: CGFloat(LyricScale.restSize(for: player.lyricScale)), weight: .medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted); if translationOn, let translated = translationBySeconds[line.seconds] { Text(translated).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.55)) } } }
                             // Tap a line to jump there (YTM lyrics); the
                             // currentLyricIndex change drives the auto-scroll.
                             // Long-press opens YTM's line share card: the
