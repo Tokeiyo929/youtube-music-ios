@@ -97,8 +97,8 @@ extension DemoTrack: Codable {
 
 struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
 struct RemoteTrack: Decodable {
-    private enum Keys: String, CodingKey { case title, artist, album, bilibili_url, bvid, cover_url, lyrics_text, duration_seconds, cid, play_count, version }
-    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let lyrics_text: String; let duration_seconds: Int?; let cid: UInt64?; let play_count: Int; let version: String
+    private enum Keys: String, CodingKey { case title, artist, album, bilibili_url, bvid, cover_url, lyrics_text, lyrics_translation_text, duration_seconds, cid, play_count, version }
+    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let lyrics_text: String; let lyrics_translation_text: String; let duration_seconds: Int?; let cid: UInt64?; let play_count: Int; let version: String
 
     /// The worker serializes Postgres int8 columns (id, cid, …) as JSON
     /// strings — strict decoding of `cid: UInt64` failed the whole payload
@@ -114,6 +114,9 @@ struct RemoteTrack: Decodable {
         bvid = try c.decodeIfPresent(String.self, forKey: .bvid) ?? ""
         cover_url = try c.decodeIfPresent(String.self, forKey: .cover_url) ?? ""
         lyrics_text = try c.decodeIfPresent(String.self, forKey: .lyrics_text) ?? ""
+        // Parallel LRC text shipped by seeds that carry a translation;
+        // workers older than the column omit the key entirely.
+        lyrics_translation_text = try c.decodeIfPresent(String.self, forKey: .lyrics_translation_text) ?? ""
         cid = Self.number(c, .cid)
         duration_seconds = Self.number(c, .duration_seconds)
         // INTEGER (not int8) so Supabase sends a JSON number, but accept the
@@ -153,9 +156,13 @@ struct RemoteTrack: Decodable {
             duration: Double(duration_seconds ?? Int(base.duration)),
             playCount: play_count,
             version: version,
-            // No translation column in the worker's catalog yet — remote
-            // tracks render no translated lines until the seed ships one.
-            lyricsTranslation: []
+            // Same shape as `lines`, same no-substitution rule: an
+            // unparsable translation shows nothing rather than another
+            // song's text; empty column keeps the toggle hidden.
+            lyricsTranslation: lyrics_translation_text
+                .split(separator: "\n")
+                .flatMap { LyricLine.parse($0) }
+                .sorted { $0.seconds < $1.seconds }
         )
     }
 }

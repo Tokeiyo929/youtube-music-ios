@@ -691,6 +691,14 @@ struct CorePlaybackTests {
         precondition(remapped.index == 1 && remapped.tracks.count == 2)
         let missing = DemoTrack.preservingCurrent(current, at: 7, in: [other])
         precondition(missing.index == 1 && missing.tracks.map(\.bvid) == [other.bvid, current.bvid])
+        // The translation column decodes in the same LRC shape as
+        // lyrics_text, pairing each original with one translated line;
+        // workers older than the column leave the list empty so the toggle
+        // stays hidden.
+        let lyricPayload = Data(#"{"bvid":"BVtrans","lyrics_text":"[00:01.00]原文","lyrics_translation_text":"[00:01.00]translated"}"#.utf8)
+        let translated = try! JSONDecoder().decode(RemoteTrack.self, from: lyricPayload).demoTrack()
+        precondition(translated.lyrics.count == 1 && translated.lyricsTranslation.count == 1, "translation lines parse in parallel with originals")
+        precondition(translated.lyricsTranslation[0].text == "translated", "the translated line carries its own text")
     }
 
     /// 自动连播 (BilibiliRelated + the radio/buvid stores): the related rail's
