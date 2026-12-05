@@ -18,6 +18,7 @@ import CoreSpotlight
 /// updateNowPlaying is all it takes to lock or free the screen.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var isLandscapeAllowed = false
+    static var delegateIdentified = false
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         AppDelegate.isLandscapeAllowed ? .allButUpsideDown : .portrait
     }
@@ -34,6 +35,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
         configuration.delegateClass = QuickActionSceneDelegate.self
         return configuration
+    }
+    // 旧式快捷动作入口 (iOS 12 时代, scene 化后官方说不再投递)。零成本
+    // 保险: 若 UIKit 对未实现 scene 版 performActionFor 的 app 有 fallback,
+    // 这里就是热启动的唯一活路; print 是判据, 没走到就是死刑确认。
+    func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        print("[quickAction] legacy app-delegate route \(shortcutItem.type)")
+        QuickActionRoute.deliver(shortcutItem.type)
+        completionHandler(true)
     }
 }
 
@@ -86,6 +95,15 @@ struct YouTubeMusicApp: App {
                         // 冷启动快捷动作的补刀: delegate 先醒, pending
                         // 在这里被 SwiftUI 侧消费。
                         QuickActionRoute.consumePending(into: player)
+                        // 一次性 delegate 身份直捕: configurationForConnecting
+                        // 被调 (有 print) 但 willConnectTo 不执行 (无 print),
+                        // 这里直接读 scene.delegate 的真实类型, 分辨
+                        // "换壳没装上" 还是 "print 丢失"。
+                        if !AppDelegate.delegateIdentified {
+                            AppDelegate.delegateIdentified = true
+                            let scene = UIApplication.shared.connectedScenes.first
+                            print("[quickAction] scene delegate = \(type(of: scene?.delegate))")
+                        }
                     }
                 }
                 // 主屏快捷动作 (YTM's quick actions): 热启动即时路,
