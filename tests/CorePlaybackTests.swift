@@ -286,8 +286,9 @@ struct CorePlaybackTests {
         let recent = ["d", "a"]
         let liked: Set<String> = ["c"]
 
-        // Title sort: ASCII titles lead, CJK titles trail.
-        precondition(PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "", likedOnly: false, sort: .title) == [1, 2, 3, 0], "title sort is case-insensitive with CJK trailing")
+        // Title sort: ASCII titles lead (Anaconda < Bridge), CJK titles
+        // trail (七里香 < 晴天) — both locale and code-point order agree.
+        precondition(PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "", likedOnly: false, sort: .title) == [2, 3, 1, 0], "title sort is case-insensitive with CJK trailing")
 
         // Recent sort: played rows lead in most-recent order, never-played
         // rows trail in title order.
@@ -306,7 +307,7 @@ struct CorePlaybackTests {
 
         // Empty tallies make every sort fall back to title order.
         let bare = PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: [], query: "", likedOnly: false, sort: .plays)
-        precondition(bare == [1, 2, 3, 0], "empty tallies fall back to title order")
+        precondition(bare == [2, 3, 1, 0], "empty tallies fall back to title order")
     }
 
     static func queueReorderChecks() {
