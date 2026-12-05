@@ -26,6 +26,7 @@
 		AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */; };
 		AA0000CC00000000000000CEF /* PlaybackActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */; };
 		AA0000DD00000000000000DDB /* QuickActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000DD00000000000000DDA /* QuickActions.swift */; };
+		AA0000EE00000000000000EEB /* ShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000EE00000000000000EEA /* ShareCard.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -74,6 +75,7 @@
 		AA0000CC00000000000000CEA /* LiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivity.swift; sourceTree = "<group>"; };
 		AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackActivityAttributes.swift; sourceTree = "<group>"; };
 		AA0000DD00000000000000DDA /* QuickActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickActions.swift; sourceTree = "<group>"; };
+		AA0000EE00000000000000EEA /* ShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCard.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -129,6 +131,7 @@
 				AA00008000000000000000AAA /* StreamCache.swift */,
 				AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */,
 				AA0000DD00000000000000DDA /* QuickActions.swift */,
+				AA0000EE00000000000000EEA /* ShareCard.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -250,6 +253,7 @@
 				AA00008000000000000000AAB /* StreamCache.swift in Sources */,
 				AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */,
 				AA0000DD00000000000000DDB /* QuickActions.swift in Sources */,
+				AA0000EE00000000000000EEB /* ShareCard.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

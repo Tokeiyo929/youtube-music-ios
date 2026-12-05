@@ -208,6 +208,9 @@ final class MusicPlayerModel {
     /// Downloads management (YouTube Music's downloads page): one sheet
     /// listing every cached track with per-row removal.
     var isCacheManagerPresented = false
+    /// 歌曲分享卡片 (Apple Music 风格的封面图卡): 菜单入口置位, sheet
+    /// 预览 ImageRenderer 渲好的卡再 ShareLink 出去。
+    var isShareCardPresented = false
     /// Playback modes the transport row drives: shuffle picks a random
     /// neighbor, repeat cycles off → all → one like Apple Music.
     var repeatMode: RepeatMode = .all
@@ -2859,6 +2862,7 @@ struct MusicHomeView: View {
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
         .sheet(isPresented: $player.isSearchPresented) { MusicSearchView().environment(player) }
         .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
+        .sheet(isPresented: $player.isShareCardPresented) { ShareCardSheet(player: player) }
         .sheet(isPresented: $isArtistPresented) {
             ArtistDetailView(name: artistDetailName)
         }
@@ -2943,6 +2947,11 @@ struct MusicHomeView: View {
             }, dismissTop: { done in
                 print("HARNESS dismissTop fired"); fflush(stdout)
                 model.harnessDismissTop { done() }
+            }, presentShareCard: {
+                // 14-sharecard: 与菜单入口同链 (isShareCardPresented →
+                // sheet → ImageRenderer 渲染 → 预览)。
+                print("HARNESS presentShareCard fired"); fflush(stdout)
+                model.isShareCardPresented = true
             })
         }
     }
@@ -2957,6 +2966,9 @@ struct MusicHomeView: View {
             Button { player.isQueuePresented = true } label: { Image(systemName: "music.note.list").font(.body) }
                 .accessibilityLabel("播放队列")
             Menu {
+                Section("分享") {
+                    Button("分享歌曲卡片") { player.isShareCardPresented = true }
+                }
                 Section("离线缓存") {
                     Text("已缓存 \(StreamCache.formattedSize(player.cacheBytesUsed))")
                     Button("管理缓存") { player.isCacheManagerPresented = true }
