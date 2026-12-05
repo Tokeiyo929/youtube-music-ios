@@ -2830,7 +2830,7 @@ struct MusicHomeView: View {
             return
         }
         let historyAt = LocalPlayHistory.all()[bvid]
-        print("HARNESS radioStartProbe probe: before[bvid=\(bvid) seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map(String.init) ?? "nil")]"); fflush(stdout)
+        print("HARNESS radioStartProbe probe: before[bvid=\(bvid) seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map { String($0) } ?? "nil")]"); fflush(stdout)
         player.toggleRadioSeed(bvid: bvid, title: track.title)
         player.note("radio start probe \(bvid)")
         await player.startSearchResultRadio(
