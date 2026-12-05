@@ -3159,7 +3159,9 @@ struct MusicHomeView: View {
                 // (play(at:) 刷新时间戳), radio 开关关回 (惰性, 队列不还原,
                 // 队列非持久化)。playCounts +1 是真实计数不还原。
                 print("HARNESS radioStartProbe fired"); fflush(stdout)
-                Task {
+                // 显式 Success/Failure：体内 await 的 Task 在 () -> Void 闭包
+                // 上下文里 init(priority:operation:) 重载歧义（CI 47562399975）。
+                Task<Void, Never> {
                     guard let bvid = model.recentBvids.first,
                           let track = model.queue.first(where: { $0.bvid == bvid }) else {
                         print("HARNESS radioStartProbe probe: no recent queue match, skip"); fflush(stdout)
