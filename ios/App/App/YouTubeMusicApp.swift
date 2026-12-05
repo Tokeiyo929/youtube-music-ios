@@ -3483,7 +3483,39 @@ struct MusicSearchView: View {
     @State private var chartShowsLatest = false
     @State private var latestRows: [BiliSearchItem] = []
     @State private var latestLoaded = false
+    /// 最新投稿的子分区（YTM New releases 的风格分档）：tids 全部来自
+    /// 探针实测——235/198 老分区表已漂到运动区，硬编码旧表会混进篮球。
+    @State private var latestTids: UInt64 = 28
+    @State private var isSwitchingLatestZone = false
     @FocusState private var fieldFocused: Bool
+
+    /// 最新投稿子分区（YTM New releases 的风格分档）。tids 探针实测
+    /// （kw=音乐+pubdate，typename 与标签吻合才收录）：28 全部/31 翻
+    /// 唱/59 演奏/29 音乐现场/30 VOCALOID；235/198/199 在 2026 分区
+    /// 改版后返回篮球/街舞/明星舞蹈，不照旧分区表硬编码。
+    private enum LatestZone: CaseIterable {
+        case all, cover, perform, live, vocaloid
+
+        var tids: UInt64 {
+            switch self {
+            case .all: return 28
+            case .cover: return 31
+            case .perform: return 59
+            case .live: return 29
+            case .vocaloid: return 30
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .all: return "全部"
+            case .cover: return "翻唱"
+            case .perform: return "演奏"
+            case .live: return "现场"
+            case .vocaloid: return "VOCALOID"
+            }
+        }
+    }
 
     private var queuedBvids: Set<String> { Set(player.queue.map(\.bvid)) }
 
@@ -3778,16 +3810,30 @@ struct MusicSearchView: View {
                         guard !chartShowsLatest else { return }
                         chartShowsLatest = true
                         guard !latestLoaded else { return }
-                        Task { await loadLatest() }
+                        Task { await loadLatest(tids: latestTids) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .listRowBackground(Color.clear)
 
                 if chartShowsLatest {
+                    // 子分区横滚排：全部(28)/翻唱/演奏/现场/VOCALOID，
+                    // 切换即重拉（失败回退 previous 行，同 switchOrder）。
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(LatestZone.allCases, id: \.tids) { zone in
+                                chartChip(zone.label, selected: latestTids == zone.tids) {
+                                    switchLatestZone(zone)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listRowBackground(Color.clear)
+
                     if latestRows.isEmpty {
                         if latestLoaded {
-                            Text("暂时拉不到最新投稿")
+                            Text(isSwitchingLatestZone ? "换分区重拉中…" : "暂时拉不到最新投稿")
                                 .font(.subheadline)
                                 .foregroundStyle(PlayerStyle.muted)
                                 .frame(maxWidth: .infinity)
@@ -3903,14 +3949,53 @@ struct MusicSearchView: View {
     }
 
     /// 最新投稿一次加载：失败也置位——空态不再反复打端点（同榜单的
-    /// 降级信号语义，失败证据走 stdout）。
-    private func loadLatest() async {
+    /// 降级信号语义，失败证据走 stdout）。等待期间若用户又点了别的
+    /// 子分区，丢弃旧结果（stale guard），避免慢腿覆盖新分区。
+    private func loadLatest(tids: UInt64) async {
         latestLoaded = true
         do {
-            latestRows = try await BiliDirectClient.shared.latestZone()
-            print("LATEST ok rows=\(latestRows.count)"); fflush(stdout)
+            let fetched = try await BiliDirectClient.shared.latestZone(tids: tids)
+            guard tids == latestTids else {
+                print("LATEST stale tids=\(tids) vs \(latestTids), discard \(fetched.count) rows"); fflush(stdout)
+                return
+            }
+            latestRows = fetched
+            print("LATEST ok tids=\(tids) rows=\(fetched.count)"); fflush(stdout)
         } catch {
-            print("LATEST fail: \(error)"); fflush(stdout)
+            guard tids == latestTids else {
+                print("LATEST fail stale tids=\(tids): \(error)"); fflush(stdout)
+                return
+            }
+            print("LATEST fail tids=\(tids): \(error)"); fflush(stdout)
+        }
+    }
+
+    /// 切子分区：同 switchOrder 的失败回退——换分区先把行清空进加载
+    /// 态，失败恢复 previous 行而不是把旧分区变成空态。
+    private func switchLatestZone(_ zone: LatestZone) {
+        guard zone.tids != latestTids else { return }
+        let previous = latestRows
+        latestTids = zone.tids
+        latestRows = []
+        isSwitchingLatestZone = true
+        Task {
+            defer { isSwitchingLatestZone = false }
+            do {
+                let fetched = try await BiliDirectClient.shared.latestZone(tids: zone.tids)
+                guard zone.tids == latestTids else {
+                    print("LATEST stale switch tids=\(zone.tids) vs \(latestTids), discard \(fetched.count) rows"); fflush(stdout)
+                    return
+                }
+                latestRows = fetched
+                print("LATEST switch ok tids=\(zone.tids) rows=\(fetched.count)"); fflush(stdout)
+            } catch {
+                guard zone.tids == latestTids else {
+                    print("LATEST switch fail stale tids=\(zone.tids): \(error)"); fflush(stdout)
+                    return
+                }
+                latestRows = previous
+                print("LATEST switch fail tids=\(zone.tids), restore previous: \(error)"); fflush(stdout)
+            }
         }
     }
 

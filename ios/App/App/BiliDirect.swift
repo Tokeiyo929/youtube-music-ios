@@ -910,17 +910,19 @@ final class BiliDirectClient {
     }
 
     /// 音乐区最新投稿（YTM Explore 的 New releases 对齐物）：
-    /// search/type keyword=音乐 + tids=28 + order=pubdate。探针实证
-    /// 空关键词 -400、"音乐" 兜底后 tids 过滤生效（typename 全音乐
-    /// 类）且 pubdate 严格降序；行形状与普通搜索一致，decode 共用。
+    /// search/type keyword=音乐 + tids + order=pubdate。探针实证空
+    /// 关键词 -400、"音乐" 兜底后 tids 过滤生效（typename 全音乐类）
+    /// 且 pubdate 严格降序；行形状与普通搜索一致，decode 共用。子分
+    /// 区 tids 由 UI 传入（翻唱31/演奏59/现场29/VOCALOID30 探针实测
+    /// typename 吻合；235/198 现已是运动区，不要照旧分区表硬编码）。
     /// 入队走 firstCID 补齐（行不带 cid），双击降级模式同 search()。
-    func latestZone(page: Int = 1) async throws -> [BiliSearchItem] {
+    func latestZone(page: Int = 1, tids: UInt64 = 28) async throws -> [BiliSearchItem] {
         let key = try await wbiKeyWithRefresh()
-        let signedData = try await searchData(keyword: "音乐", page: page, signed: true, key: key, order: "pubdate", tids: 28)
+        let signedData = try await searchData(keyword: "音乐", page: page, signed: true, key: key, order: "pubdate", tids: tids)
         if let items = BiliSearch.decode(signedData), !items.isEmpty { return items }
         let challenge = BiliSearch.isChallenge(signedData)
         print("LATEST signed decode fail challenge=\(challenge): \(String(data: signedData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        let fallbackData = try await searchData(keyword: "音乐", page: page, signed: false, key: nil, order: "pubdate", tids: 28)
+        let fallbackData = try await searchData(keyword: "音乐", page: page, signed: false, key: nil, order: "pubdate", tids: tids)
         if let items = BiliSearch.decode(fallbackData) {
             if items.isEmpty {
                 print("LATEST fallback empty: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
