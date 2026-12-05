@@ -1,4 +1,5 @@
 import SwiftUI
+import ObjectiveC
 import AVFoundation
 import ActivityKit
 import MediaPlayer
@@ -97,12 +98,16 @@ struct YouTubeMusicApp: App {
                         QuickActionRoute.consumePending(into: player)
                         // 一次性 delegate 身份直捕: configurationForConnecting
                         // 被调 (有 print) 但 willConnectTo 不执行 (无 print),
-                        // 这里直接读 scene.delegate 的真实类型, 分辨
-                        // "换壳没装上" 还是 "print 丢失"。
+                        // 这里直接读 scene.delegate 的运行时类名分辨
+                        // "换壳没装上" 还是 "print 丢失"。object_getClassName
+                        // 绕开 Optional/存在类型的静态包装 (上一版 type(of:)
+                        // 打出了 Optional<UISceneDelegate>, 无信息量)。
                         if !AppDelegate.delegateIdentified {
                             AppDelegate.delegateIdentified = true
-                            let scene = UIApplication.shared.connectedScenes.first
-                            print("[quickAction] scene delegate = \(type(of: scene?.delegate))")
+                            if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                               let delegate = scene.delegate {
+                                print("[quickAction] scene delegate class = \(String(cString: object_getClassName(delegate)))")
+                            }
                         }
                     }
                 }
