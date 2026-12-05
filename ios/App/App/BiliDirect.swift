@@ -387,6 +387,9 @@ struct BiliVideoDetail: Equatable {
                     // 合集与正文解耦：ugc_season 形状漂移只丢合集入口，
                     // 不陪葬整张详情卡（合成解码遇坏形状会让整包解码失败）。
                     season = try? c.decodeIfPresent(BiliSeason.self, forKey: .season)
+                    // 无可播行的合集没有入口价值，归 nil——否则卡片会出现
+                    // "0 集"按钮（同 BiliSeason.decode 的门槛）。
+                    if season?.items.isEmpty == true { season = nil }
                 }
             }
             let data: PayloadData?
@@ -521,7 +524,7 @@ struct BiliSeason: Equatable, Decodable {
         var rows: [Episode] = []
         if var sections = try? c.nestedUnkeyedContainer(forKey: .sections) {
             while !sections.isAtEnd {
-                if let section = try? sections.nestedContainer(keyedBy: SectionKeys.self, forKey: .episodes),
+                if let section = try? sections.nestedContainer(keyedBy: SectionKeys.self),
                    var list = try? section.nestedUnkeyedContainer(forKey: .episodes) {
                     while !list.isAtEnd {
                         if let ep = try? list.decode(Episode.self) {
@@ -530,6 +533,9 @@ struct BiliSeason: Equatable, Decodable {
                             _ = try? list.decode(AnyElement.self)
                         }
                     }
+                } else {
+                    // 坏 section 不前进游标，垫一行跳过，否则死循环
+                    _ = try? sections.decode(AnyElement.self)
                 }
             }
         }
