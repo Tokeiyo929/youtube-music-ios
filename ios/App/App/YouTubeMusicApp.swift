@@ -3151,6 +3151,39 @@ struct MusicHomeView: View {
                     let after = LocalRadioSeeds.all()
                     print("HARNESS radioSeedProbe probe: afterRemove[seeded=\(after.keys.contains(bvid)) count=\(after.count)]"); fflush(stdout)
                 }
+            }, radioStartProbe: {
+                // 20-radio-start: 曲库电台行的「开始电台」同链——种子上池
+                // (note "radio seed on"), startSearchResultRadio 接管队列
+                // (seed 在首 + related 入队 + radio on, note "radio started
+                // from"), 取证后净零还原: 种子移出、该条历史按原时间戳回写
+                // (play(at:) 刷新时间戳), radio 开关关回 (惰性, 队列不还原,
+                // 队列非持久化)。playCounts +1 是真实计数不还原。
+                print("HARNESS radioStartProbe fired"); fflush(stdout)
+                Task {
+                    guard let bvid = model.recentBvids.first,
+                          let track = model.queue.first(where: { $0.bvid == bvid }) else {
+                        print("HARNESS radioStartProbe probe: no recent queue match, skip"); fflush(stdout)
+                        return
+                    }
+                    let historyAt = LocalPlayHistory.all()[bvid]
+                    print("HARNESS radioStartProbe probe: before[bvid=\(bvid) seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map(String.init) ?? "nil")]"); fflush(stdout)
+                    model.toggleRadioSeed(bvid: bvid, title: track.title)
+                    model.note("radio start probe \(bvid)")
+                    await model.startSearchResultRadio(
+                        BiliSearchItem(bvid: bvid, title: track.title, author: "",
+                                       durationSeconds: 0, pic: nil, play: 0),
+                        album: "电台")
+                    print("HARNESS radioStartProbe probe: afterStart[queue=\(model.queue.count) radioOn=\(model.isRadioOn) head=\(model.queue.first?.bvid ?? "nil")]"); fflush(stdout)
+                    model.note("radio started q=\(model.queue.count) on=\(model.isRadioOn)")
+                    model.removeRadioSeed(bvid: bvid)
+                    model.removePlayHistory(bvid: bvid)
+                    if let historyAt {
+                        model.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt))
+                    }
+                    model.setRadio(on: false)
+                    print("HARNESS radioStartProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyCount=\(LocalPlayHistory.all().count) radioOn=\(model.isRadioOn)]"); fflush(stdout)
+                    model.note("radio probe restored seeded=\(LocalRadioSeeds.isSeeded(bvid))")
+                }
             })
         }
     }
@@ -5975,6 +6008,23 @@ struct LibraryView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .contextMenu {
+                                        // 开始电台 (YTM's Start radio): the
+                                        // seed rides startSearchResultRadio —
+                                        // the bvid-only shape resolves its cid
+                                        // through the same firstCID lane the
+                                        // row tap uses, then seedRadio takes
+                                        // the queue over with related songs
+                                        // behind it and the radio toggle on.
+                                        Button {
+                                            Task {
+                                                await player.startSearchResultRadio(
+                                                    BiliSearchItem(bvid: bvid, title: seed.title, author: "",
+                                                                   durationSeconds: 0, pic: nil, play: 0),
+                                                    album: "电台")
+                                            }
+                                        } label: {
+                                            Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
+                                        }
                                         Button {
                                             player.removeRadioSeed(bvid: bvid)
                                         } label: {
