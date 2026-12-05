@@ -36,6 +36,8 @@ struct CorePlaybackTests {
         playHistoryChecks()
         playHistoryRemoveChecks()
         playHistoryGroupChecks()
+        radioSeedToggleChecks()
+        radioSeedRemoveChecks()
         watchHistoryPauseChecks()
         failureAdvanceChecks()
         searchHistoryChecks()
@@ -648,6 +650,66 @@ struct CorePlaybackTests {
         LocalPlayHistory.setPaused(false, defaults: defaults)
         LocalPlayHistory.remove(bvid: "BV1absent", defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removing an absent key changes nothing")
+    }
+
+    /// Single-entry seed removal (the radio's per-row 移出): the pure form
+    /// drops only the named seed and is a no-op on an absent key, the store
+    /// form skips the write entirely when the key is already gone, and a
+    /// surviving seed's clock stays untouched so the 电台's newest-first
+    /// ordering holds — the same contract the history removal pins.
+    static func radioSeedRemoveChecks() {
+        // Pure form: exact drop, absent-key no-op.
+        let entries = ["BV1d6Et6WE8E": LocalRadioSeeds.Entry(title: "a", at: 300.0),
+                       "BV11113zgENH": LocalRadioSeeds.Entry(title: "b", at: 200.0),
+                       "BV1GtW7pLDs2": LocalRadioSeeds.Entry(title: "c", at: 100.0)]
+        let dropped = LocalRadioSeeds.removingOne("BV11113zgENH", from: entries)
+        precondition(dropped.count == 2 && dropped["BV11113zgENH"] == nil, "the named seed leaves the pool")
+        precondition(dropped["BV1d6Et6WE8E"] == entries["BV1d6Et6WE8E"], "a surviving seed keeps its title and clock")
+        precondition(LocalRadioSeeds.removingOne("BV1absent", from: entries).count == 3, "an absent key returns the pool unchanged")
+        // Store form: toggle three in, remove one, absent key writes nothing.
+        let suite = "coretest.radioseeds.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalRadioSeeds.toggle(bvid: "BV1d6Et6WE8E", title: "a", at: Date(timeIntervalSince1970: 300), defaults: defaults)
+        LocalRadioSeeds.toggle(bvid: "BV11113zgENH", title: "b", at: Date(timeIntervalSince1970: 200), defaults: defaults)
+        LocalRadioSeeds.toggle(bvid: "BV1GtW7pLDs2", title: "c", at: Date(timeIntervalSince1970: 100), defaults: defaults)
+        LocalRadioSeeds.removeOne(bvid: "BV11113zgENH", defaults: defaults)
+        let after = LocalRadioSeeds.all(defaults: defaults)
+        precondition(after.count == 2 && after["BV11113zgENH"] == nil, "the store drops exactly the named seed")
+        precondition(after["BV1GtW7pLDs2"]?.at == 100.0, "a surviving seed keeps its original clock")
+        LocalRadioSeeds.removeOne(bvid: "BV11113zgENH", defaults: defaults)
+        precondition(LocalRadioSeeds.all(defaults: defaults).count == 2, "removing again is a store no-op")
+    }
+
+    /// The seed toggle (YouTube Music's 加入电台): a present key drops out,
+    /// an absent key enters with its title/clock snapshot, and re-toggling
+    /// the same bvid restores the pool — the pure form pins all three arms,
+    /// the store form pins the round trip through the tolerant-decode
+    /// channel (the plist flatten/unflatten in dictionary()).
+    static func radioSeedToggleChecks() {
+        // Pure form: absent key enters, present key drops, re-toggle restores.
+        var pool: [String: LocalRadioSeeds.Entry] = ["BV1GtW7pLDs2": LocalRadioSeeds.Entry(title: "c", at: 100.0)]
+        pool = LocalRadioSeeds.toggling("BV1d6Et6WE8E", title: "a", at: 300.0, in: pool)
+        precondition(pool["BV1d6Et6WE8E"] == LocalRadioSeeds.Entry(title: "a", at: 300.0), "an absent key enters with its snapshot")
+        precondition(pool["BV1GtW7pLDs2"] == LocalRadioSeeds.Entry(title: "c", at: 100.0), "the existing seed is untouched")
+        pool = LocalRadioSeeds.toggling("BV1d6Et6WE8E", title: "a", at: 300.0, in: pool)
+        precondition(pool.count == 1 && pool["BV1d6Et6WE8E"] == nil, "a present key drops out")
+        pool = LocalRadioSeeds.toggling("BV1d6Et6WE8E", title: "a", at: 300.0, in: pool)
+        precondition(pool.count == 2, "re-toggling the same bvid re-enters it")
+        // Store form: round trip through the plist flatten/unflatten channel.
+        let suite = "coretest.radioseeds.toggle.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalRadioSeeds.toggle(bvid: "BV1d6Et6WE8E", title: "a", at: Date(timeIntervalSince1970: 300), defaults: defaults)
+        LocalRadioSeeds.toggle(bvid: "BV11113zgENH", title: "b", at: Date(timeIntervalSince1970: 200), defaults: defaults)
+        precondition(LocalRadioSeeds.all(defaults: defaults).count == 2, "two toggles land two seeds")
+        precondition(LocalRadioSeeds.isSeeded("BV11113zgENH", defaults: defaults), "isSeeded sees the stored key")
+        LocalRadioSeeds.toggle(bvid: "BV11113zgENH", title: "b", at: Date(timeIntervalSince1970: 200), defaults: defaults)
+        precondition(!LocalRadioSeeds.isSeeded("BV11113zgENH", defaults: defaults) && LocalRadioSeeds.isSeeded("BV1d6Et6WE8E", defaults: defaults), "the store toggle drops only the named key")
     }
 
     /// The pause switch (YouTube Music's pause watch history): while armed,

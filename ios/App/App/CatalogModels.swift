@@ -959,6 +959,80 @@ enum LocalPlayHistory {
     }
 }
 
+/// 收藏电台种子（YTM 对电台的持久化缺口在 B 站侧的一等化）：一个种子
+/// = 一个 bvid + 重建电台所需的标题快照。标题落存储是因为重播入口
+/// startSearchResultRadio 只吃最小 item（firstCID 兜底拉 cid），不回查
+/// archive 就能起播；时间戳只管曲库的新到旧排序。
+enum LocalRadioSeeds {
+    struct Entry: Codable, Equatable {
+        var title: String
+        var at: Double
+    }
+
+    static let storageKey = "radio_seeds"
+
+    /// The toggle as a pure function: a present key drops out, an absent
+    /// key enters with the given snapshot. Core test layer pins both arms
+    /// plus the idempotent re-toggle.
+    static func toggling(_ bvid: String, title: String, at: Double, in entries: [String: Entry]) -> [String: Entry] {
+        var entries = entries
+        if entries[bvid] != nil {
+            entries[bvid] = nil
+        } else {
+            entries[bvid] = Entry(title: title, at: at)
+        }
+        return entries
+    }
+
+    static func toggle(bvid: String, title: String, at date: Date = Date(), defaults: UserDefaults = .standard) {
+        let updated = toggling(bvid, title: title, at: date.timeIntervalSince1970, in: all(defaults: defaults))
+        defaults.set(dictionary(updated), forKey: storageKey)
+    }
+
+    static func isSeeded(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
+        all(defaults: defaults)[bvid] != nil
+    }
+
+    /// Seeds newest-first, so the 曲库's 电台 section reads like the
+    /// 最近播放 timeline.
+    static func all(defaults: UserDefaults = .standard) -> [String: Entry] {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        var tally: [String: Entry] = [:]
+        for (bvid, value) in raw {
+            // Swift 严格解码遇 JSON 形状漂移会整体抛错——逐条手解，坏行
+            // 丢弃不连坐（tolerant-decode 铁律）。
+            if let dict = value as? [String: Any],
+               let title = dict["title"] as? String,
+               let at = dict["at"] as? Double ?? (dict["at"] as? NSNumber)?.doubleValue {
+                tally[bvid] = Entry(title: title, at: at)
+            }
+        }
+        return tally
+    }
+
+    /// Single-entry removal, same contract as LocalPlayHistory.remove:
+    /// absent key is a silent no-op that skips the write.
+    static func removingOne(_ bvid: String, from entries: [String: Entry]) -> [String: Entry] {
+        guard entries[bvid] != nil else { return entries }
+        var entries = entries
+        entries[bvid] = nil
+        return entries
+    }
+
+    static func removeOne(bvid: String, defaults: UserDefaults = .standard) {
+        let entries = all(defaults: defaults)
+        let updated = removingOne(bvid, from: entries)
+        guard updated.count != entries.count else { return }
+        defaults.set(dictionary(updated), forKey: storageKey)
+    }
+
+    /// UserDefaults 只收 plist 兼容类型——Codable 结构体直接 set 会在运行
+    /// 时炸,落盘前摊平成 [String: [String: Any]];读侧 all() 逐条宽容手解。
+    private static func dictionary(_ entries: [String: Entry]) -> [String: Any] {
+        entries.mapValues { ["title": $0.title, "at": $0.at] }
+    }
+}
+
 /// 搜索排序筛选（YouTube Music's filter row）：综合排序是 B 站的空参数
 /// 缺省，最多播放/最新发布走 `order=click/pubdate`。rawValue 即 API 值，
 /// 让客户端层与 chip 层共用同一份真源；core 测试钉住这三组值，防手滑

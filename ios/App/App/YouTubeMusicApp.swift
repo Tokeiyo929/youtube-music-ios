@@ -283,6 +283,7 @@ final class MusicPlayerModel {
         dislikedBvids = LocalDislikeStore.disliked()
         recentBvids = LocalPlayHistory.recentBvids()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
+        reloadRadioSeeds()
         preferredVideoQuality = LocalQualityStore.quality()
         preferredAudioQuality = LocalAudioQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
@@ -992,6 +993,36 @@ final class MusicPlayerModel {
         LocalPlayHistory.record(bvid: bvid, at: date)
         recentBvids = LocalPlayHistory.recentBvids()
         note("history restored \(bvid)")
+    }
+
+    /// Mirrors LocalRadioSeeds so SwiftUI observes changes; radioSeedBvids
+    /// keeps the 曲库's 电台 section newest-first without re-sorting per
+    /// render. Store stays the truth — every mutation re-reads it.
+    private(set) var radioSeeds: [String: LocalRadioSeeds.Entry] = [:]
+    private(set) var radioSeedBvids: [String] = []
+
+    func isSeededRadio(_ bvid: String) -> Bool { radioSeeds[bvid] != nil }
+
+    /// 电台种子 toggle (YTM's 加入电台 from the library row menu): flips
+    /// one bvid's membership and keeps the mirror current.
+    func toggleRadioSeed(bvid: String, title: String) {
+        LocalRadioSeeds.toggle(bvid: bvid, title: title)
+        reloadRadioSeeds()
+        note("radio seed \(isSeededRadio(bvid) ? "on" : "off") \(bvid)")
+    }
+
+    /// Single-entry seed removal (the 曲库电台 row menu): same contract as
+    /// history removal — an absent key is a silent no-op.
+    func removeRadioSeed(bvid: String) {
+        LocalRadioSeeds.removeOne(bvid: bvid)
+        reloadRadioSeeds()
+        note("radio seed removed \(bvid)")
+    }
+
+    private func reloadRadioSeeds() {
+        let all = LocalRadioSeeds.all()
+        radioSeeds = all
+        radioSeedBvids = all.sorted { $0.value.at > $1.value.at }.map(\.key)
     }
 
     /// Mirrors LocalPlayHistory's pause flag so the settings toggle and the
@@ -3098,6 +3129,27 @@ struct MusicHomeView: View {
                     print("HARNESS removeHistory probe: afterRemove[count=\(mid.count) hasBvid=\(mid.keys.contains(newest.key))]"); fflush(stdout)
                     model.restorePlayHistory(bvid: newest.key, at: Date(timeIntervalSince1970: newest.value))
                     print("HARNESS removeHistory probe: restored[count=\(LocalPlayHistory.all().count)]"); fflush(stdout)
+                }
+            }, radioSeedProbe: {
+                // 19-radio-seeds: 曲库行菜单同链——toggle 上一个探测种子
+                // (电台 section 多一行, note "radio seed on"), 再移出
+                // (note "radio seed removed")。净变化为 0, 天然跨轮幂等,
+                // 无需 restore。种子 bvid 取最近播放最新一条的 queue 行
+                // (真实 title 让 section 行可辨)。
+                print("HARNESS radioSeedProbe fired"); fflush(stdout)
+                Task {
+                    guard let bvid = model.recentBvids.first,
+                          let track = model.queue.first(where: { $0.bvid == bvid }) else {
+                        print("HARNESS radioSeedProbe probe: no recent queue match, skip"); fflush(stdout)
+                        return
+                    }
+                    print("HARNESS radioSeedProbe probe: before[seeded=\(LocalRadioSeeds.isSeeded(bvid)) bvid=\(bvid)]"); fflush(stdout)
+                    model.toggleRadioSeed(bvid: bvid, title: track.title)
+                    let mid = LocalRadioSeeds.all()
+                    print("HARNESS radioSeedProbe probe: afterToggle[seeded=\(mid.keys.contains(bvid)) count=\(mid.count)]"); fflush(stdout)
+                    model.removeRadioSeed(bvid: bvid)
+                    let after = LocalRadioSeeds.all()
+                    print("HARNESS radioSeedProbe probe: afterRemove[seeded=\(after.keys.contains(bvid)) count=\(after.count)]"); fflush(stdout)
                 }
             })
         }
@@ -5893,6 +5945,46 @@ struct LibraryView: View {
                 }
                 .padding(.top, 6)
                 List {
+                    // 电台 (YTM's Library → radio seeds): the tracks 加入
+                    // 电台-ed from the row menus, newest first. A seed row
+                    // taps through the same playSearchResult lane the search
+                    // sheet uses — firstCID resolution covers the bvid-only
+                    // shape, and a seed already queued plays in place.
+                    if !player.radioSeedBvids.isEmpty {
+                        Section("电台 · \(player.radioSeedBvids.count)") {
+                            ForEach(player.radioSeedBvids, id: \.self) { bvid in
+                                if let seed = player.radioSeeds[bvid] {
+                                    Button {
+                                        Task {
+                                            await player.playSearchResult(
+                                                BiliSearchItem(bvid: bvid, title: seed.title, author: "",
+                                                               durationSeconds: 0, pic: nil, play: 0),
+                                                album: "电台")
+                                        }
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(seed.title)
+                                                .font(.body)
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                            Text(Date(timeIntervalSince1970: seed.at), style: .relative)
+                                                .font(.footnote)
+                                                .foregroundStyle(PlayerStyle.muted)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button {
+                                            player.removeRadioSeed(bvid: bvid)
+                                        } label: {
+                                            Label("从电台移出", systemImage: "dot.radiowaves.left.and.right.slash")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     ForEach(visible, id: \.self) { index in
                         Button {
                             Task { await player.play(at: index) }
@@ -5909,6 +6001,17 @@ struct LibraryView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        // 加入电台 (YTM's radio membership in the row menu):
+                        // flips the bvid's seed membership; ✓ marks the ones
+                        // already in the pool.
+                        .contextMenu {
+                            Button {
+                                player.toggleRadioSeed(bvid: player.queue[index].bvid, title: player.queue[index].title)
+                            } label: {
+                                Label(player.isSeededRadio(player.queue[index].bvid) ? "从电台移出" : "加入电台",
+                                      systemImage: player.isSeededRadio(player.queue[index].bvid) ? "dot.radiowaves.left.and.right.slash" : "dot.radiowaves.left.and.right")
+                            }
+                        }
                     }
                 }
                 .listStyle(.plain)
