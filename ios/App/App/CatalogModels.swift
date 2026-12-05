@@ -612,6 +612,27 @@ enum LocalQualityStore {
     }
 }
 
+/// Persisted audio-quality preference (the 音质 selector): the DASH audio
+/// id survives relaunches the way the video qn does. Kept beside
+/// LocalQualityStore so the core test layer can exercise both with an
+/// isolated defaults suite.
+enum LocalAudioQualityStore {
+    static let storageKey = "local_audio_quality_id"
+
+    static func quality(defaults: UserDefaults = .standard) -> Int? {
+        let value = defaults.integer(forKey: storageKey)
+        return value > 0 ? value : nil
+    }
+
+    static func save(_ quality: Int, defaults: UserDefaults = .standard) {
+        defaults.set(quality, forKey: storageKey)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// Persisted playback-mode preference: the repeat mode and shuffle state
 /// survive relaunches the way YouTube Music remembers them. The repeat mode
 /// is stored under its raw spelling so a corrupted entry falls back to

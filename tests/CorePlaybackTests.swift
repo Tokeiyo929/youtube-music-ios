@@ -213,6 +213,16 @@ struct CorePlaybackTests {
         precondition(LocalQualityStore.quality(defaults: defaults) == 80, "a new tier overwrites")
         LocalQualityStore.clear(defaults: defaults)
         precondition(LocalQualityStore.quality(defaults: defaults) == nil, "clearing returns to the default choice")
+
+        // LocalAudioQualityStore mirrors the video tier store with its own
+        // key: the DASH audio id persists and clears the same way.
+        precondition(LocalAudioQualityStore.quality(defaults: defaults) == nil, "a fresh install has no audio quality preference")
+        LocalAudioQualityStore.save(30280, defaults: defaults)
+        precondition(LocalAudioQualityStore.quality(defaults: defaults) == 30280, "the audio id persists")
+        LocalAudioQualityStore.save(30216, defaults: defaults)
+        precondition(LocalAudioQualityStore.quality(defaults: defaults) == 30216, "a new audio id overwrites")
+        LocalAudioQualityStore.clear(defaults: defaults)
+        precondition(LocalAudioQualityStore.quality(defaults: defaults) == nil, "clearing returns to the default audio choice")
     }
 
     /// Playlist "Sort by" (PlaybackState.playlistSorted): custom passes the
@@ -1488,6 +1498,29 @@ struct CorePlaybackTests {
         precondition(twoTiers?.videoURL?.absoluteString == "https://v.360")
         precondition(twoTiers?.qualityID == 16)
         precondition(twoTiers?.videoTiers.map(\.id) == [32, 16])
+
+        // 音质: the payload's kbps ladder surfaces as audio tiers with the
+        // chosen id, the preferred audio id wins the same pickTier way, and
+        // an id-less fixture payload still resolves through the fallback.
+        let audioLadder = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://a.320","id":30280},{"baseUrl":"https://a.192","id":30232},{"baseUrl":"https://a.64","id":30216}],"video":[{"base_url":"https://v.primary"}]}}}"#.utf8))
+        precondition(audioLadder?.audioTiers.map(\.id) == [30280, 30232, 30216])
+        precondition(audioLadder?.audioURL?.absoluteString == "https://a.320")
+        precondition(audioLadder?.audioQualityID == 30280)
+        let audioPreferred = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://a.320","id":30280},{"baseUrl":"https://a.64","id":30216}],"video":[{"base_url":"https://v.primary"}]}}}"#.utf8), preferredAudioID: 30216)
+        precondition(audioPreferred?.audioURL?.absoluteString == "https://a.64")
+        precondition(audioPreferred?.audioQualityID == 30216)
+        let audioMissing = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://a.320","id":30280}],"video":[{"base_url":"https://v.primary"}]}}}"#.utf8), preferredAudioID: 30216)
+        precondition(audioMissing?.audioURL?.absoluteString == "https://a.320")
+        precondition(audioMissing?.audioQualityID == 30280)
+        let audioFixture = BilibiliStreamResolver.resolve(Data(dash.utf8))
+        precondition(audioFixture?.audioTiers.isEmpty == true)
+        precondition(audioFixture?.audioQualityID == nil)
+        precondition(audioFixture?.audioURL?.absoluteString == "https://upos.example/audio.m4s")
+        precondition(BilibiliStreamResolver.audioLabel(for: nil) == nil)
+        precondition(BilibiliStreamResolver.audioLabel(for: 30280) == "320K")
+        precondition(BilibiliStreamResolver.audioLabel(for: 30232) == "192K")
+        precondition(BilibiliStreamResolver.audioLabel(for: 30216) == "64K")
+        precondition(BilibiliStreamResolver.audioLabel(for: 999) == "999")
     }
 
     /// End-to-end check of the loopback proxy: an echo origin echoes back the

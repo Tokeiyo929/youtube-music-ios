@@ -172,6 +172,7 @@ final class MusicPlayerModel {
         recentBvids = LocalPlayHistory.recentBvids()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
         preferredVideoQuality = LocalQualityStore.quality()
+        preferredAudioQuality = LocalAudioQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
         repeatMode = LocalPlaybackModeStore.repeatMode()
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
@@ -642,10 +643,11 @@ final class MusicPlayerModel {
         streamRequest = request
         defer { if streamRequest == request { streamRequest = nil } }
         let quality = preferredVideoQuality
+        let audioQuality = preferredAudioQuality
         await StreamProxyServer.shared.start()
         guard !Task.isCancelled, streamRequest == request else { return }
-        let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, preferredVideoID: quality, note: note)
-        guard !Task.isCancelled, streamRequest == request, preferredVideoQuality == quality else { return }
+        let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, preferredVideoID: quality, preferredAudioID: audioQuality, note: note)
+        guard !Task.isCancelled, streamRequest == request, preferredVideoQuality == quality, preferredAudioQuality == audioQuality else { return }
         guard let stream else {
             isResolveFailed = true
             note("stream resolution failed")
@@ -655,8 +657,17 @@ final class MusicPlayerModel {
         qualityLabel = BilibiliStreamResolver.qualityLabel(for: stream.qualityID)
         selectedVideoQuality = stream.qualityID
         videoTiers = stream.videoTiers
-        if let audio = stream.audioURL,
-           audioPlayer.currentItem == nil || audioPlayer.currentItem?.status == .failed {
+        selectedAudioQuality = stream.audioQualityID
+        audioTiers = stream.audioTiers
+        // The 音质 pick re-resolves while a healthy audio item is playing;
+        // without the pending flag the guard below would keep the old kbps
+        // tier because "the item exists" is normally the warm-transition
+        // optimization. The flag is spent on the first swap after it.
+        let audioMustSwap = audioPlayer.currentItem == nil
+            || audioPlayer.currentItem?.status == .failed
+            || isPendingAudioSwap
+        if let audio = stream.audioURL, audioMustSwap {
+            isPendingAudioSwap = false
             backups["audio"] = stream.audioBackups.filter { $0 != audio }
             replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio")
             Task { await downloadAudio(for: target, resolvedURL: audio) }
@@ -1720,6 +1731,14 @@ final class MusicPlayerModel {
     /// progressive payloads offer one fixed choice, so they leave it empty.
     private(set) var videoTiers: [BilibiliStream.Tier] = []
 
+    /// The 音质 pick (the 音质 selector's DASH audio id): the audio
+    /// selection mirrors preferredVideoQuality — persisted, and applied by
+    /// re-resolving. The loaded tier surfaces through audioLabel so the
+    /// chip describes what actually plays.
+    private(set) var preferredAudioQuality: Int?
+    private(set) var selectedAudioQuality: Int?
+    private(set) var audioTiers: [BilibiliStream.Tier] = []
+
     /// The user's remembered tier (YouTube Music remembers your quality);
     /// nil means no preference and keeps the progressive-first default.
     private(set) var preferredVideoQuality: Int?
@@ -1750,6 +1769,21 @@ final class MusicPlayerModel {
         preferredVideoQuality = id
         if let id { LocalQualityStore.save(id) } else { LocalQualityStore.clear() }
         note("quality → \(id.map(String.init) ?? "default")")
+        Task { await refreshBilibiliStreams(force: true) }
+    }
+
+    /// 音质 menu action: same re-resolve contract as setVideoQuality — the
+    /// persisted DASH audio id picks the kbps ladder tier, and nil returns
+    /// to the payload's own first (highest) entry. The pending flag forces
+    /// the audio item swap even though a healthy item is sounding; video
+    /// needs no such flag because its replacement is unconditional.
+    private var isPendingAudioSwap = false
+    func setAudioQuality(_ id: Int?) {
+        guard id != preferredAudioQuality else { return }
+        preferredAudioQuality = id
+        isPendingAudioSwap = true
+        if let id { LocalAudioQualityStore.save(id) } else { LocalAudioQualityStore.clear() }
+        note("audio quality → \(id.map(String.init) ?? "default")")
         Task { await refreshBilibiliStreams(force: true) }
     }
 
@@ -2242,7 +2276,7 @@ extension MusicPlayerModel {
     /// it far more reliably than fMP4 DASH segments; DASH stays as fallback.
     /// `note` reports each attempt's outcome so a failing build can be
     /// diagnosed straight from the screen.
-    func resolveStream(bvid: String, cid: UInt64, preferredVideoID: Int? = nil, note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
+    func resolveStream(bvid: String, cid: UInt64, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil, note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
         // A remembered quality choice can only come from the DASH payload's
         // tier list (the progressive request always serves 720P), so a
         // preference flips the order to DASH-first with progressive as the
@@ -2274,7 +2308,7 @@ extension MusicPlayerModel {
             return nil
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 200, let stream = BilibiliStreamResolver.resolve(data, preferredVideoID: preferredVideoID) {
+        if status == 200, let stream = BilibiliStreamResolver.resolve(data, preferredVideoID: preferredVideoID, preferredAudioID: preferredAudioID) {
             note("playurl http=200 code=0 bytes=\(data.count)")
             return stream
         }
@@ -2468,6 +2502,38 @@ struct MusicHomeView: View {
                         .accessibilityLabel("播放倍速")
                     }
                     .padding(.top, 14)
+                    // The 音质 chip (YTM's audio quality setting): with
+                    // several DASH audio tiers it opens the kbps menu with a
+                    // checkmark on the loaded tier and the default escape
+                    // hatch; a single-tier payload stays display-only.
+                    if player.audioTiers.count > 1 {
+                        Menu {
+                            ForEach(player.audioTiers, id: \.id) { tier in
+                                Button {
+                                    player.setAudioQuality(tier.id)
+                                } label: {
+                                    let name = BilibiliStreamResolver.audioLabel(for: tier.id) ?? "\(tier.id)"
+                                    if tier.id == player.selectedAudioQuality {
+                                        Label(name, systemImage: "checkmark")
+                                    } else {
+                                        Text(name)
+                                    }
+                                }
+                            }
+                            if player.preferredAudioQuality != nil {
+                                Button("默认音质") { player.setAudioQuality(nil) }
+                            }
+                        } label: {
+                            Text(BilibiliStreamResolver.audioLabel(for: player.selectedAudioQuality) ?? "音质")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                                .foregroundStyle(.white.opacity(0.82))
+                        }
+                        .accessibilityLabel("音质")
+                        .padding(.top, 8)
+                    }
                     Text(player.track.album.uppercased())
                         .font(.callout.weight(.semibold))
                         .tracking(1.5)

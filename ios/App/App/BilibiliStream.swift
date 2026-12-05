@@ -34,6 +34,13 @@ struct BilibiliStream {
     /// quality menu can list what this session can actually load. Progressive
     /// payloads offer exactly one choice, so they leave this empty.
     var videoTiers: [Tier] = []
+    /// The DASH audio id actually loaded: the chosen 音质 entry's id. nil
+    /// when the payload carries no id (fixture payloads), so the chip hides.
+    var audioQualityID: Int?
+    /// DASH audio entries (30216/30232/30280 kbps ladder), same menu fuel as
+    /// videoTiers. Payload order is quality-descending, so the first entry
+    /// is the best the payload carries.
+    var audioTiers: [Tier] = []
 
     struct Tier {
         let id: Int
@@ -76,13 +83,13 @@ enum BilibiliStreamResolver {
     }
 
     /// `preferredVideoID` biases the DASH video choice toward the tier the
-    /// user picked before (quality selector); a tier the payload does not
-    /// offer falls back to the payload's own first entry.
-    static func resolve(_ data: Data, preferredVideoID: Int? = nil) -> BilibiliStream? {
+    /// user picked before (quality selector); `preferredAudioID` does the
+    /// same for the 音质 selector. A tier the payload does not offer falls
+    /// back to the payload's own first entry.
+    static func resolve(_ data: Data, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil) -> BilibiliStream? {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data), payload.code == 0 else { return nil }
         let body = payload.data
         if let dash = body?.dash {
-            let audio = dash.audio?.first
             // Only id-carrying entries become menu tiers; real DASH payloads
             // always spell the qn id, but hand-rolled fixtures may not.
             let tiers = (dash.video ?? []).compactMap { media -> BilibiliStream.Tier? in
@@ -90,27 +97,48 @@ enum BilibiliStreamResolver {
                 return BilibiliStream.Tier(id: id, url: primaryURL(media), backups: backupURLs(from: media))
             }
             let chosen = pickTier(tiers, preferred: preferredVideoID)
+            let audioTiers = (dash.audio ?? []).compactMap { media -> BilibiliStream.Tier? in
+                guard let id = media.id, id > 0 else { return nil }
+                return BilibiliStream.Tier(id: id, url: primaryURL(media), backups: backupURLs(from: media))
+            }
+            let chosenAudio = pickTier(audioTiers, preferred: preferredAudioID)
 
             // An id-less first entry (fixture payloads) still resolves as
-            // video, it just stays out of the tier menu.
+            // video/audio, it just stays out of the tier menus.
             let fallbackVideo = dash.video?.first
             let videoURL = chosen?.url ?? fallbackVideo.flatMap(primaryURL)
             let videoBackups = chosen?.backups ?? backupURLs(from: fallbackVideo)
-            let audioURL = audio.flatMap(primaryURL)
+            let fallbackAudio = dash.audio?.first
+            let audioURL = chosenAudio?.url ?? fallbackAudio.flatMap(primaryURL)
             if audioURL != nil || videoURL != nil {
                 return BilibiliStream(
                     audioURL: audioURL,
                     videoURL: videoURL,
-                    audioBackups: backupURLs(from: audio),
+                    audioBackups: chosenAudio?.backups ?? backupURLs(from: fallbackAudio),
                     videoBackups: videoBackups,
                     qualityID: chosen?.id,
-                    videoTiers: tiers
+                    videoTiers: tiers,
+                    audioQualityID: chosenAudio?.id,
+                    audioTiers: audioTiers
                 )
             }
         }
         guard let entry = body?.durl?.first, let url = entry.url.flatMap(URL.init(string:)) else { return nil }
         let backups = (entry.backup_url ?? []).compactMap(URL.init(string:))
         return BilibiliStream(audioURL: url, videoURL: url, audioBackups: backups, videoBackups: backups, qualityID: body?.quality)
+    }
+
+    /// Bilibili DASH audio ids to the bitrate labels the site shows; unknown
+    /// ids surface as their number so the chip never lies silently. Pure so
+    /// the core test layer pins the ladder and the fallback.
+    static func audioLabel(for id: Int?) -> String? {
+        guard let id else { return nil }
+        switch id {
+        case 30280: return "320K"
+        case 30232: return "192K"
+        case 30216: return "64K"
+        default: return "\(id)"
+        }
     }
 
     /// The quality selector's decision rule: the preferred tier when the
