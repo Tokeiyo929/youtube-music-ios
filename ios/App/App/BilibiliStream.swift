@@ -128,6 +128,11 @@ enum BilibiliStreamResolver {
         return BilibiliStream(audioURL: url, videoURL: url, audioBackups: backups, videoBackups: backups, qualityID: body?.quality)
     }
 
+    /// The 数据节省 audio bias: the cheapest tier in the label ladder.
+    /// Real DASH payloads offer it; pickTier falls back to the payload's
+    /// own first entry when a payload (or fixture) does not.
+    static let dataSaverLowAudioID = 30216
+
     /// Bilibili DASH audio ids to the bitrate labels the site shows; unknown
     /// ids surface as their number so the chip never lies silently. Pure so
     /// the core test layer pins the ladder and the fallback.

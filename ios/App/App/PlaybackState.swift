@@ -520,4 +520,23 @@ struct PlaybackState {
             $0.name.localizedCaseInsensitiveCompare(name) != .orderedSame
         }
     }
+
+    /// The 数据节省 gate (YTM's settings → Data saver): when the toggle is
+    /// on and the path is expensive (cellular/hotspot), the resolve keeps
+    /// audio-only — the video stream is never mounted, so its bytes are
+    /// never fetched. A Wi-Fi path returns false and playback is untouched.
+    /// Pure so the core test layer pins both gates.
+    static func dataSaverVideoSuppressed(dataSaverOn: Bool, isExpensive: Bool) -> Bool {
+        dataSaverOn && isExpensive
+    }
+
+    /// The 数据节省 audio pick: on an expensive path the request biases to
+    /// the ladder's cheapest tier regardless of the user's remembered 音质
+    /// choice (YTM forces low audio quality on mobile networks); Wi-Fi
+    /// keeps the user's pick. A nil lowID (unknown ladder) keeps whatever
+    /// was requested. Pure so the core test layer pins the override.
+    static func dataSaverAudioID(dataSaverOn: Bool, isExpensive: Bool, requested: Int?, lowID: Int?) -> Int? {
+        guard dataSaverOn, isExpensive else { return requested }
+        return lowID ?? requested
+    }
 }

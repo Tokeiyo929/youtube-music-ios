@@ -293,6 +293,7 @@ final class MusicPlayerModel {
         lyricScale = LocalLyricScaleStore.scale() ?? 1.0
         playlists = LocalPlaylistStore.playlists()
         isPrecacheWifiOnly = LocalPrecacheStore.wifiOnly()
+        isDataSaverOn = LocalDataSaverStore.isOn()
         startNetworkMonitor()
         // Session queue restore: an offline relaunch opens with the previous
         // Up Next instead of the lone sample; a healthy catalog refresh
@@ -756,10 +757,16 @@ final class MusicPlayerModel {
         streamRequest = request
         defer { if streamRequest == request { streamRequest = nil } }
         let quality = preferredVideoQuality
+        // The change guard compares the user's remembered 音质 pick against
+        // its own snapshot; the 数据节省 plan biases only the id sent to the
+        // resolver (dataSaverAudioID), so a pick change mid-resolve still
+        // aborts exactly like the pre-saver code did.
         let audioQuality = preferredAudioQuality
+        let saverAudio = PlaybackState.dataSaverAudioID(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: audioQuality, lowID: BilibiliStream.dataSaverLowAudioID)
+        let saverVideo = PlaybackState.dataSaverVideoSuppressed(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
         await StreamProxyServer.shared.start()
         guard !Task.isCancelled, streamRequest == request else { return }
-        let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, preferredVideoID: quality, preferredAudioID: audioQuality, note: note)
+        let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, preferredVideoID: quality, preferredAudioID: saverAudio, note: note)
         guard !Task.isCancelled, streamRequest == request, preferredVideoQuality == quality, preferredAudioQuality == audioQuality else { return }
         guard let stream else {
             isResolveFailed = true
@@ -767,7 +774,9 @@ final class MusicPlayerModel {
             return
         }
 
-        qualityLabel = BilibiliStreamResolver.qualityLabel(for: stream.qualityID)
+        // The chip describes what is playing; a suppressed resolve plays
+        // audio only, so the video tier label clears instead of lying.
+        qualityLabel = saverVideo ? nil : BilibiliStreamResolver.qualityLabel(for: stream.qualityID)
         selectedVideoQuality = stream.qualityID
         videoTiers = stream.videoTiers
         selectedAudioQuality = stream.audioQualityID
@@ -785,7 +794,12 @@ final class MusicPlayerModel {
             replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio")
             Task { await downloadAudio(for: target, resolvedURL: audio) }
         }
-        if let video = stream.videoURL {
+        // 数据节省 on an expensive path never mounts the video stream, so
+        // its bytes are never fetched; the player returns to audio mode
+        // because a mode without a mounted video item cannot play.
+        if saverVideo {
+            if mode == .video { mode = .audio }
+        } else if let video = stream.videoURL {
             backups["video"] = stream.videoBackups.filter { $0 != video }
             replaceItem(mediaItem(for: video), on: videoPlayer, label: "video")
         }
@@ -1995,6 +2009,16 @@ final class MusicPlayerModel {
             LocalPrecacheStore.save(wifiOnly: isPrecacheWifiOnly)
         }
     }
+    /// The 数据节省 toggle (YTM's Data saver). Arming mid-playback does not
+    /// interrupt the current track — the plan re-applies at the next stream
+    /// resolve, and the precache wifi-only gate already holds the warmup.
+    var isDataSaverOn = false {
+        didSet {
+            guard isDataSaverOn != oldValue else { return }
+            LocalDataSaverStore.save(on: isDataSaverOn)
+            note("data saver → \(isDataSaverOn ? "on" : "off")")
+        }
+    }
     /// Live network posture for the precache gate, refreshed by
     /// NWPathMonitor; the default reads as "offline" until the first
     /// update lands.
@@ -3021,6 +3045,12 @@ struct MusicHomeView: View {
                     Toggle("相关视频接续播放", isOn: Binding(
                         get: { player.isRadioOn },
                         set: { player.setRadio(on: $0) }
+                    ))
+                }
+                Section("数据节省") {
+                    Toggle("蜂窝网络仅播音频", isOn: Binding(
+                        get: { player.isDataSaverOn },
+                        set: { player.isDataSaverOn = $0 }
                     ))
                 }
                 Section("歌词字号") {

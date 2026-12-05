@@ -16,6 +16,7 @@ struct CorePlaybackTests {
         playlistSortChecks()
         playlistSearchChecks()
         libraryRowsChecks()
+        dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
         sleepFadeChecks()
@@ -308,6 +309,26 @@ struct CorePlaybackTests {
         // Empty tallies make every sort fall back to title order.
         let bare = PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: [], query: "", likedOnly: false, sort: .plays)
         precondition(bare == [2, 3, 1, 0], "empty tallies fall back to title order")
+    }
+
+    /// 数据节省: the video gate fires only on toggle+expensive together, and
+    /// the audio pick biases to the ladder's cheapest tier on cellular
+    /// regardless of the user's remembered choice, while Wi-Fi (or an
+    /// unknown ladder) keeps whatever was requested.
+    static func dataSaverChecks() {
+        precondition(PlaybackState.dataSaverVideoSuppressed(dataSaverOn: true, isExpensive: true), "an armed saver on a cellular path drops the video stream")
+        precondition(!PlaybackState.dataSaverVideoSuppressed(dataSaverOn: true, isExpensive: false), "Wi-Fi keeps the video stream even with the saver armed")
+        precondition(!PlaybackState.dataSaverVideoSuppressed(dataSaverOn: false, isExpensive: true), "cellular keeps the video stream until the saver is armed")
+        precondition(!PlaybackState.dataSaverVideoSuppressed(dataSaverOn: false, isExpensive: false), "both gates off leaves playback untouched")
+
+        precondition(PlaybackState.dataSaverAudioID(dataSaverOn: false, isExpensive: true, requested: 30280, lowID: 30216) == 30280, "cellular keeps the user's 音质 pick until the saver is armed")
+        precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: false, requested: 30280, lowID: 30216) == 30280, "Wi-Fi keeps the user's 音质 pick even with the saver armed")
+        precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: 30280, lowID: 30216) == 30216, "an armed saver on cellular forces the low tier over the user's pick")
+        precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: nil, lowID: 30216) == 30216, "the saver arms the low tier even with no remembered pick")
+        precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: 30280, lowID: nil) == 30280, "an unknown ladder keeps the requested pick")
+
+        precondition(BilibiliStream.dataSaverLowAudioID == 30216, "the saver biases to the ladder's 64K tier")
+        precondition(BilibiliStream.audioLabel(for: BilibiliStream.dataSaverLowAudioID) == "64K", "the low tier maps to the ladder's cheapest label")
     }
 
     static func queueReorderChecks() {

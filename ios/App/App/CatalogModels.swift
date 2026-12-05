@@ -737,6 +737,20 @@ enum LocalPrecacheStore {
     }
 }
 
+/// The 数据节省 toggle (YTM's Data saver), persisted like the other
+/// playback preferences so a relaunch keeps the policy armed.
+enum LocalDataSaverStore {
+    static let storageKey = "local_data_saver_on"
+
+    static func isOn(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: storageKey)
+    }
+
+    static func save(on: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: storageKey)
+    }
+}
+
 /// Per-track lyrics offset (the calibration nudges desynced LRC files
 /// need): bvid→seconds, so a calibrated timeline survives relaunches.
 /// Zero removes the entry — an uncalibrated track stores nothing.
