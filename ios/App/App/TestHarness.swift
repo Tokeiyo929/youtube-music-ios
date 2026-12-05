@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}, presentComments: @escaping () -> Void = {}, dismissTop: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}, presentComments: @escaping () -> Void = {}, dismissTop: @escaping (@escaping () -> Void) -> Void = { _ in }) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void, presentShare: @escaping () -> Void, presentComments: @escaping () -> Void, dismissTop: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void, presentShare: @escaping () -> Void, presentComments: @escaping () -> Void, dismissTop: @escaping (@escaping () -> Void) -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -192,7 +192,11 @@ enum TestHarness {
                                                                                         presentShare()
                                                                                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                                                                             writeMarker(mode: "smoke", name: "11-share")
-                                                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                                                                            // The runner owns this timing now: ack-11-share
+                                                                                            // appears only after 11-share.png is written, so
+                                                                                            // the dismissal cannot outpace a slow capture the
+                                                                                            // way the fixed 1.0s sleep did (run 47484157154).
+                                                                                            waitForAck("11-share") {
                                                                                                 // The twelfth capture proves
                                                                                                 // the comment entry: the chip
                                                                                                 // is a Button, so the sheet
@@ -217,15 +221,20 @@ enum TestHarness {
                                                                                                 // as the detail card. No
                                                                                                 // re-activation, same
                                                                                                 // 03+ contract as 11.
-                                                                                                dismissTop()
-                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                                                                                                    logPresentation(stage: "12-capture")
-                                                                                                    presentComments()
-                                                                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                                                                                                        writeMarker(mode: "smoke", name: "12-comments")
-                                                                                                        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
-                                                                                                            writeResult(mode: "smoke")
-                                                                                                            finish()
+                                                                                                dismissTop {
+                                                                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                                                                                        logPresentation(stage: "12-capture")
+                                                                                                        presentComments()
+                                                                                                        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                                                                                            writeMarker(mode: "smoke", name: "12-comments")
+                                                                                                            // Same contract: hold the result gate
+                                                                                                            // until 12-comments.png is captured.
+                                                                                                            waitForAck("12-comments") {
+                                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                                                                                                    writeResult(mode: "smoke")
+                                                                                                                    finish()
+                                                                                                                }
+                                                                                                            }
                                                                                                         }
                                                                                                     }
                                                                                                 }

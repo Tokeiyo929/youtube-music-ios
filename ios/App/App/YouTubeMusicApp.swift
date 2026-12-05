@@ -363,8 +363,11 @@ final class MusicPlayerModel {
     /// Test-only close for the smoke tour: after 11-share the system share
     /// sheet is still up, and the tour's next step (12-comments) presents
     /// the SwiftUI comment sheet — a present over a presented activity
-    /// sheet fails silently, so dismiss the topmost controller first.
-    func harnessDismissTop() {
+    /// sheet fails silently, so dismiss the topmost controller first. The
+    /// completion fires only after the animated dismissal lands, so the
+    /// harness's next present cannot race it (run 47484157154: the fixed
+    /// 0.5s sleep did, and the comment sheet never appeared).
+    func harnessDismissTop(completion: (() -> Void)? = nil) {
         var topVC = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
             .rootViewController
@@ -372,6 +375,7 @@ final class MusicPlayerModel {
         print("HARNESS dismiss: top=\(String(describing: type(of: topVC)))"); fflush(stdout)
         topVC?.dismiss(animated: true) {
             print("HARNESS dismiss top done"); fflush(stdout)
+            completion?()
         }
     }
 
@@ -2257,9 +2261,9 @@ struct MusicHomeView: View {
             }, presentComments: {
                 print("HARNESS presentComments fired"); fflush(stdout)
                 isCommentsPresented = true
-            }, dismissTop: {
+            }, dismissTop: { done in
                 print("HARNESS dismissTop fired"); fflush(stdout)
-                model.harnessDismissTop()
+                model.harnessDismissTop { done() }
             })
         }
     }
