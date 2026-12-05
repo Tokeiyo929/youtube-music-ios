@@ -662,6 +662,52 @@ enum BiliRelated {
     }
 }
 
+// MARK: - 热门榜
+
+/// ranking/v2 音乐区榜单行。行字段与 archive/related 同名同形
+/// （bvid/title/cid/duration/pic/owner/stat），cid 内联所以入队零请求
+/// 直通——直接复用 BiliRelatedRow 的 (item, cid) 对，UI 行链零适配。
+enum BiliRanking {
+    /// data.list 是 data 下嵌一层的数组（related 是 data 直接数组）。
+    /// 榜单行都是当日活跃视频不混失效行，只做 bvid/cid/duration 兜底
+    /// 剔除。纯函数，core 测试用最小 fixture 验证嵌层与形状映射。
+    static func decodeRows(_ data: Data) -> [BiliRelatedRow]? {
+        struct Owner: Decodable { let name: String }
+        struct Stat: Decodable { let view: Int }
+        struct Row: Decodable {
+            let bvid: String
+            let title: String
+            let cid: UInt64
+            let duration: Int
+            let pic: String?
+            let owner: Owner
+            let stat: Stat
+        }
+        struct Payload: Decodable {
+            struct PayloadData: Decodable { let list: [Row]? }
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let rows = payload.data?.list else { return nil }
+        return rows.compactMap { row in
+            guard row.duration > 0,
+                  !row.bvid.isEmpty,
+                  row.cid != 0 else { return nil }
+            return BiliRelatedRow(
+                item: BiliSearchItem(
+                    bvid: row.bvid,
+                    title: row.title,
+                    author: row.owner.name,
+                    durationSeconds: row.duration,
+                    pic: row.pic.flatMap(BiliSearch.httpsPic),
+                    play: row.stat.view
+                ),
+                cid: row.cid
+            )
+        }
+    }
+}
+
 // MARK: - UP 主投稿
 
 /// space/wbi/arc/search 的风控指纹参数。space 搜索端点在缺这些 SPA
@@ -939,6 +985,21 @@ final class BiliDirectClient {
         return rows
     }
 
+    /// 热门榜：ranking/v2 音乐区（rid=3）免签可达（2026-12-05 探针 97
+    /// 行，cid 内联）。榜单与 related 的 decode 契约同款：行数 0 即降级
+    /// 信号，调用方按空态提示而非"真没有热门"。
+    func rankingChart() async throws -> [BiliRelatedRow] {
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all")!
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://www.bilibili.com/v/popular/rank/all")
+        )
+        guard let rows = BiliRanking.decodeRows(data), !rows.isEmpty else {
+            print("RANK decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badRankingResponse
+        }
+        return rows
+    }
+
     /// finger/spi 领真 buvid 对并缓存。返回 cookie 头串。
     private func realBuvidCookie() async throws -> String {
         if let realBuvid { return realBuvid }
@@ -1143,6 +1204,7 @@ enum BiliDirectError: Error {
     case badCommentsResponse
     case badSpaceResponse
     case badRelatedResponse
+    case badRankingResponse
     case badBvid
 }
 

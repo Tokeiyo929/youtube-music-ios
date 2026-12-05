@@ -35,6 +35,7 @@ struct CorePlaybackTests {
         searchHistoryChecks()
         biliDirectChecks()
         relatedDecodeChecks()
+        rankingDecodeChecks()
         pendingPlaysChecks()
         catalogRefreshChecks()
         relatedRadioChecks()
@@ -1792,6 +1793,35 @@ struct CorePlaybackTests {
         precondition(BiliRelated.decodeRows(Data("not json".utf8)) == nil, "garbage bytes decode nil")
         let emptyRows = BiliRelated.decodeRows(Data("{\"code\":0,\"data\":[]}".utf8))
         precondition(emptyRows?.isEmpty == true, "an empty data array decodes to zero rows")
+    }
+
+    static func rankingDecodeChecks() {
+        // ranking/v2 decode: rows sit one level deeper than related
+        // (data.list vs data), field-for-field the same archive shape, so
+        // the mapping reuses the (item, cid) pair and enqueue stays
+        // zero-request. Cull rules keep only playable rows.
+        let rankingJSON = """
+        {"code":0,"data":{"list":[
+        {"bvid":"BV1rank0001","title":"给我们的组合起个名！","cid":29167322421,"duration":15,"pic":"//i0.hdslb.com/bfs/archive/rank.jpg","owner":{"name":"田一名sir"},"stat":{"view":17908820}},
+        {"bvid":"BV1zero0002","title":"零时长","cid":222222223,"duration":0,"pic":null,"owner":{"name":"某UP"},"stat":{"view":1}},
+        {"bvid":"","title":"空bvid","cid":333333334,"duration":180,"pic":null,"owner":{"name":"某UP"},"stat":{"view":2}},
+        {"bvid":"BV1nocid0002","title":"零cid","cid":0,"duration":180,"pic":null,"owner":{"name":"某UP"},"stat":{"view":3}}
+        ]}}
+        """
+        let rows = BiliRanking.decodeRows(Data(rankingJSON.utf8))
+        precondition(rows?.count == 1, "exactly the healthy ranking row survives the cull")
+        precondition(rows?[0].item.bvid == "BV1rank0001" && rows?[0].item.title == "给我们的组合起个名！", "the healthy row keeps bvid and title")
+        precondition(rows?[0].item.author == "田一名sir" && rows?[0].item.play == 17908820, "owner name and stat view map through")
+        precondition(rows?[0].cid == 29167322421, "the row carries its cid for zero-request enqueue")
+
+        // Same degradation contract as related: null/garbage decode nil,
+        // a missing list is nil, an empty list is a real zero-row answer.
+        precondition(BiliRanking.decodeRows(Data("{\"code\":-412}".utf8)) == nil, "a rejection body decodes nil")
+        precondition(BiliRanking.decodeRows(Data("{\"code\":0,\"data\":null}".utf8)) == nil, "a null data decodes nil")
+        precondition(BiliRanking.decodeRows(Data("{\"code\":0,\"data\":{\"list\":null}}".utf8)) == nil, "a null list decodes nil")
+        precondition(BiliRanking.decodeRows(Data("not json".utf8)) == nil, "garbage bytes decode nil")
+        let emptyRankRows = BiliRanking.decodeRows(Data("{\"code\":0,\"data\":{\"list\":[]}}".utf8))
+        precondition(emptyRankRows?.isEmpty == true, "an empty list decodes to zero rows")
     }
 
 }

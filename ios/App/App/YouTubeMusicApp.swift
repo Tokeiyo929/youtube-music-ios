@@ -3474,6 +3474,10 @@ struct MusicSearchView: View {
     /// suggest 端点；提交后清空，让位给结果列表。
     @State private var suggestions: [String] = []
     @State private var suggestTask: Task<Void, Never>?
+    /// 热门榜行（YTM browse 位）：搜索页空态的音乐区榜单，cid 内联
+    /// 零请求入队。失败静默——榜单缺席不值得打扰搜索主流程。
+    @State private var chartRows: [BiliRelatedRow] = []
+    @State private var chartLoaded = false
     @FocusState private var fieldFocused: Bool
 
     private var queuedBvids: Set<String> { Set(player.queue.map(\.bvid)) }
@@ -3756,6 +3760,83 @@ struct MusicSearchView: View {
                     .foregroundStyle(PlayerStyle.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .listRowBackground(Color.clear)
+            }
+            Section("热门榜") {
+                if chartRows.isEmpty {
+                    HStack { Spacer(); ProgressView() }
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                } else {
+                    ForEach(Array(chartRows.prefix(20)), id: \.item.bvid) { row in
+                        chartRow(row)
+                    }
+                }
+            }
+        }
+        .task { await loadChart() }
+    }
+
+    /// 榜单一次加载：失败也置位——空态不再反复打端点（同 related 的
+    /// 降级信号语义，失败证据走 stdout）。
+    private func loadChart() async {
+        guard !chartLoaded else { return }
+        chartLoaded = true
+        do {
+            chartRows = try await BiliDirectClient.shared.rankingChart()
+            print("CHART ok rows=\(chartRows.count)"); fflush(stdout)
+        } catch {
+            print("CHART fail: \(error)"); fflush(stdout)
+        }
+    }
+
+    /// 榜单行：样式与相关推荐行同款（封面/标题/作者·时长·播放数），
+    /// 行 tap 即播、+ 只入队，cid 内联零请求直通，pendingBvids 兼作
+    /// 双击去重（同搜索行语义）。
+    private func chartRow(_ row: BiliRelatedRow) -> some View {
+        let item = row.item
+        return HStack(spacing: 12) {
+            AsyncImage(url: item.pic) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Rectangle().fill(PlayerStyle.surface)
+            }
+            .frame(width: 56, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.appendSearchResult(item, knownCID: row.cid, album: "热门榜")
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                if player.queue.contains(where: { $0.bvid == item.bvid }) {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(PlayerStyle.muted)
+                } else if pendingBvids.contains(item.bvid) {
+                    ProgressView()
+                } else {
+                    Image(systemName: "plus")
+                }
+            }
+            .disabled(player.queue.contains(where: { $0.bvid == item.bvid }) || pendingBvids.contains(item.bvid))
+            .accessibilityLabel("加入队列")
+        }
+        .padding(.vertical, 2)
+        .onTapGesture {
+            guard pendingBvids.insert(item.bvid).inserted else { return }
+            Task {
+                await player.playSearchResult(item, knownCID: row.cid, album: "热门榜")
+                pendingBvids.remove(item.bvid)
             }
         }
     }
