@@ -161,6 +161,8 @@ final class MusicPlayerModel {
     var currentLyricIndex: Int { playbackState.lyricIndex }
     var isLyricsPresented = false
     var isQueuePresented = false
+    /// The Songs library sheet (YTM's Library → Songs) presenting flag.
+    var isLibraryPresented = false
     /// The append actions' transient confirmation (YTM's add-to-queue
     /// snackbar): the root view renders it, and the player retires it
     /// itself so no page owns a dismissal timer.
@@ -2864,6 +2866,7 @@ struct MusicHomeView: View {
             LyricsView().environment(player)
         }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
+        .sheet(isPresented: $player.isLibraryPresented) { LibraryView().environment(player) }
         .sheet(isPresented: $player.isSearchPresented) { MusicSearchView().environment(player) }
         .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
         .sheet(isPresented: $player.isShareCardPresented) { ShareCardSheet(player: player) }
@@ -2956,6 +2959,11 @@ struct MusicHomeView: View {
                 // sheet → ImageRenderer 渲染 → 预览)。
                 print("HARNESS presentShareCard fired"); fflush(stdout)
                 model.isShareCardPresented = true
+            }, presentLibrary: {
+                // 15-library: 与曲库按钮同链 (isLibraryPresented →
+                // LibraryView sheet)。
+                print("HARNESS presentLibrary fired"); fflush(stdout)
+                model.isLibraryPresented = true
             })
         }
     }
@@ -2969,6 +2977,8 @@ struct MusicHomeView: View {
                 .accessibilityLabel("搜索")
             Button { player.isQueuePresented = true } label: { Image(systemName: "music.note.list").font(.body) }
                 .accessibilityLabel("播放队列")
+            Button { player.isLibraryPresented = true } label: { Image(systemName: "books.vertical").font(.body) }
+                .accessibilityLabel("曲库")
             Menu {
                 Section("分享") {
                     Button("分享歌曲卡片") { player.isShareCardPresented = true }
@@ -5647,6 +5657,120 @@ private struct RelatedVideosView: View {
                 }
             } label: {
                 Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
+            }
+        }
+    }
+}
+
+/// The Songs library sheet (YTM's Library → Songs): every queue track
+/// under search, liked-only, and one of three sort orders. The ordering
+/// lives in the pure `PlaybackState.libraryRows` so the core test layer
+/// pins it.
+struct LibraryView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @State private var query = ""
+    @State private var likedOnly = false
+    @State private var sort: PlaybackState.LibrarySort = .title
+
+    /// Queue indices surviving the query + liked filters under the chosen
+    /// sort. The pure helper consumes raw tuples so no view state leaks in.
+    private var visibleIndices: [Int] {
+        PlaybackState.libraryRows(rows: player.queue.enumerated().map { row in
+            (index: row.offset,
+             title: row.element.title,
+             artist: row.element.artist,
+             duration: row.element.duration)
+        },
+        bvids: player.queue.map(\.bvid),
+        counts: player.playCounts,
+        recentBvids: player.recentBvids,
+        likedBvids: player.likedBvids,
+        query: query,
+        likedOnly: likedOnly,
+        sort: sort)
+    }
+
+    var body: some View {
+        let visible = visibleIndices
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(PlayerStyle.muted)
+                    TextField("搜索曲库", text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(PlayerStyle.muted)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(PlayerStyle.surface, in: Capsule())
+                .padding(.horizontal, PlayerStyle.sidePadding)
+                .padding(.top, 8)
+                // Sort chips (YTM's 排序依据 row) plus the liked-only
+                // toggle. Fixed size: squeezed CJK glyphs vanish.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(PlaybackState.LibrarySort.allCases, id: \.self) { candidate in
+                            Button {
+                                sort = candidate
+                            } label: {
+                                Text(candidate.label)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(sort == candidate ? .white : PlayerStyle.muted)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 32)
+                                    .background(sort == candidate ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
+                                    .fixedSize()
+                            }
+                        }
+                        Button {
+                            likedOnly.toggle()
+                        } label: {
+                            Text(likedOnly ? "仅收藏 ✓" : "仅收藏")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(likedOnly ? .white : PlayerStyle.muted)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(likedOnly ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
+                                .fixedSize()
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                }
+                .padding(.top, 6)
+                List {
+                    ForEach(visible, id: \.self) { index in
+                        Button {
+                            Task { await player.play(at: index) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(player.queue[index].title)
+                                    .font(.body)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text("\(player.queue[index].artist) · \(PlaybackState.clockText(player.queue[index].duration)) · \(player.playCount(for: player.queue[index].bvid)) 次")
+                                    .font(.footnote)
+                                    .foregroundStyle(PlayerStyle.muted)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle("曲库")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isLibraryPresented = false } }
             }
         }
     }

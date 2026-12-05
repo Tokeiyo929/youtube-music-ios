@@ -15,6 +15,7 @@ struct CorePlaybackTests {
         qualityStoreChecks()
         playlistSortChecks()
         playlistSearchChecks()
+        libraryRowsChecks()
         queueReorderChecks()
         sleepTimerChecks()
         sleepFadeChecks()
@@ -267,6 +268,45 @@ struct CorePlaybackTests {
         precondition(shared.count == 2 && shared[0].index == 0 && shared[1].index == 1, "an artist match keeps both rows in order")
         precondition(PlaybackState.playlistFiltered(rows, query: "  晴天  ").count == 1, "whitespace around the query is trimmed")
         precondition(PlaybackState.playlistFiltered(rows, query: "不存在的歌").count == 0, "no match yields no rows")
+    }
+
+    /// The Songs library sheet (Library → Songs): the same query filter as
+    /// the playlist page plus a liked-only toggle, under three sort orders
+    /// — title, most-recent play (never-played trails in title order), and
+    /// play count (title ties). Field-by-field assertions.
+    static func libraryRowsChecks() {
+        let rows: [(index: Int, title: String, artist: String, duration: Double)] = [
+            (index: 0, title: "晴天", artist: "周杰倫", duration: 269),
+            (index: 1, title: "七里香", artist: "周杰倫", duration: 300),
+            (index: 2, title: "Anaconda", artist: "nicki", duration: 260),
+            (index: 3, title: "Bridge Over Troubled Water", artist: "Simon & Garfunkel", duration: 296)
+        ]
+        let bvids = ["a", "b", "c", "d"]
+        let counts = ["a": 1, "c": 3]
+        let recent = ["d", "a"]
+        let liked: Set<String> = ["c"]
+
+        // Title sort: ASCII titles lead, CJK titles trail.
+        precondition(PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "", likedOnly: false, sort: .title) == [1, 2, 3, 0], "title sort is case-insensitive with CJK trailing")
+
+        // Recent sort: played rows lead in most-recent order, never-played
+        // rows trail in title order.
+        precondition(PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "", likedOnly: false, sort: .recent) == [3, 0, 2, 1], "recent sort leads with the newest play and trails unplayed rows by title")
+
+        // Plays sort: count-descending, zero-count rows tie in title order.
+        precondition(PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "", likedOnly: false, sort: .plays) == [2, 0, 3, 1], "plays sort is count-descending with title ties")
+
+        // Liked-only keeps only the starred row.
+        precondition(PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "", likedOnly: true, sort: .title) == [2], "liked-only narrows to starred rows")
+
+        // The query filter composes: only the 周杰倫 rows survive, still
+        // in the chosen sort's order.
+        let filtered = PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "周杰倫", likedOnly: false, sort: .title)
+        precondition(filtered == [1, 0], "the query filter composes with the sort")
+
+        // Empty tallies make every sort fall back to title order.
+        let bare = PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: [], query: "", likedOnly: false, sort: .plays)
+        precondition(bare == [1, 2, 3, 0], "empty tallies fall back to title order")
     }
 
     static func queueReorderChecks() {

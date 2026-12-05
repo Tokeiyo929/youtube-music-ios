@@ -383,6 +383,60 @@ struct PlaybackState {
         }
     }
 
+    /// The Songs library sheet's sort orders (YTM's Library → Songs):
+    /// title, most-recent play, or play count.
+    enum LibrarySort: String, CaseIterable {
+        case title, recent, plays
+
+        var label: String {
+            switch self {
+            case .title: return "按标题"
+            case .recent: return "按最近播放"
+            case .plays: return "按播放次数"
+            }
+        }
+    }
+
+    /// The Songs library sheet (YTM's Library → Songs): queue indices that
+    /// survive the same query filter as the playlist page plus the
+    /// liked-only toggle, then ordered by the pick. Title sorts like the
+    /// playlist page; recent puts the most-recent play first and trails
+    /// never-played rows in title order; plays ranks count-descending with
+    /// title ties. Pure so the core test layer pins every order and both
+    /// filters.
+    static func libraryRows(rows: [(index: Int, title: String, artist: String, duration: Double)],
+                            bvids: [String],
+                            counts: [String: Int],
+                            recentBvids: [String],
+                            likedBvids: Set<String>,
+                            query: String,
+                            likedOnly: Bool,
+                            sort: LibrarySort) -> [Int] {
+        var candidates = playlistFiltered(rows, query: query).map(\.index)
+        if likedOnly {
+            candidates = candidates.filter { likedBvids.contains(bvids[$0]) }
+        }
+        switch sort {
+        case .title:
+            return candidates.sorted { rows[$0].title.localizedCaseInsensitiveCompare(rows[$1].title) == .orderedAscending }
+        case .recent:
+            let rank = Dictionary(uniqueKeysWithValues: recentBvids.enumerated().map { ($1, $0) })
+            return candidates.sorted { left, right in
+                let l = rank[bvids[left]], r = rank[bvids[right]]
+                if let a = l, let b = r, a != b { return a < b }
+                if l != nil && r == nil { return true }
+                if l == nil && r != nil { return false }
+                return rows[left].title.localizedCaseInsensitiveCompare(rows[right].title) == .orderedAscending
+            }
+        case .plays:
+            return candidates.sorted { left, right in
+                let l = counts[bvids[left]] ?? 0, r = counts[bvids[right]] ?? 0
+                if l != r { return l > r }
+                return rows[left].title.localizedCaseInsensitiveCompare(rows[right].title) == .orderedAscending
+            }
+        }
+    }
+
     /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows
     /// whose title or artist contains the query, case-insensitively, keeping
     /// the sort's order. Whitespace around the query is trimmed and an empty
