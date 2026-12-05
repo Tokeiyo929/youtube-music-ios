@@ -115,12 +115,13 @@ struct ShareCardSheet: View {
     }
 
     private func render() {
-        let total = Int(player.track.duration)
         let card = ShareCardView(
             title: player.track.title,
             artist: player.track.artist,
             album: player.track.album,
-            duration: "\(total / 60):\(String(format: "%02d", total % 60))",
+            // PlaybackState.clockText rolls ≥1h into h:mm:ss — the app's own
+            // clock contract (6:59:02), not total minutes (419:02).
+            duration: PlaybackState.clockText(player.track.duration),
             artwork: player.ambientArtwork,
             theme: player.themeColor ?? PlayerStyle.background
         )
