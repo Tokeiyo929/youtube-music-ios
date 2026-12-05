@@ -1039,6 +1039,47 @@ final class MusicPlayerModel {
         }
     }
 
+    /// The catalog rows' 下一首播放 (YTM's Play next from a result row): a
+    /// hit already in the queue jumps to directly after the playing row
+    /// (the same Up Next move the queue menu uses), an unqueued one
+    /// resolves its missing cid then slots in without disturbing playback.
+    /// An empty queue falls back to the plain append — there is no "next"
+    /// to speak of yet.
+    func playSearchResultNext(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
+        if let existing = queue.firstIndex(where: { $0.bvid == item.bvid }) {
+            if existing == queueIndex {
+                note("already playing \(item.bvid)")
+                return
+            }
+            playNext(at: existing)
+            if queue.indices.contains(queueIndex + 1) {
+                await showAppendToast(PlaybackState.nextUpToast(title: queue[queueIndex + 1].title))
+            }
+            return
+        }
+        let resolved: UInt64?
+        if let knownCID {
+            resolved = knownCID
+        } else {
+            resolved = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid)
+        }
+        guard let cid = resolved, cid != 0 else {
+            note("no cid for \(item.bvid)")
+            return
+        }
+        let track = Self.searchTrack(item, cid: cid, album: album)
+        guard let position = PlaybackState.insertNextPosition(count: queue.count, playing: queueIndex) else {
+            queue.append(track)
+            if let toast = PlaybackState.appendedToast(count: 1) {
+                await showAppendToast(toast)
+            }
+            return
+        }
+        queue.insert(track, at: position)
+        note("play next \(track.title)")
+        await showAppendToast(PlaybackState.nextUpToast(title: track.title))
+    }
+
     /// The search page's row tap (YouTube Music plays on row tap; the +
     /// only queues): resolve the missing cid, reuse the queue entry when
     /// the hit is already there, then start playback through the same
@@ -4046,6 +4087,28 @@ struct MusicSearchView: View {
                 pendingBvids.remove(item.bvid)
             }
         }
+        // 榜单行同款菜单（YTM's result-row overflow）：下一首播放骑
+        // playNext/插入路径，加入队列走原 append；cid 内联直通零请求。
+        .contextMenu {
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.playSearchResultNext(item, knownCID: cid, album: album)
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.appendSearchResult(item, knownCID: cid, album: album)
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                Label("加入队列", systemImage: "plus.circle")
+            }
+        }
     }
 
     /// 最新投稿一次加载：失败也置位——空态不再反复打端点（同榜单的
@@ -4181,6 +4244,25 @@ struct MusicSearchView: View {
                 await player.playSearchResult(item)
                 pendingBvids.remove(item.bvid)
                 dismiss()
+            }
+        }
+        // YTM's result-row overflow: both queue placements live here —
+        // next (directly after the sounding row) and append. An
+        // already-queued hit rides the move path, so the entry stays live.
+        .contextMenu {
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.playSearchResultNext(item)
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button {
+                enqueue(item)
+            } label: {
+                Label("加入队列", systemImage: "plus.circle")
             }
         }
     }
@@ -4962,6 +5044,28 @@ private struct RelatedVideosView: View {
                 await player.playSearchResult(item, knownCID: row.cid, album: "相关推荐")
                 pendingBvids.remove(item.bvid)
                 dismiss()
+            }
+        }
+        // 相关行同款菜单（YTM's result-row overflow）：下一首播放骑
+        // playNext/插入路径，加入队列走原 append；cid 现成直通零请求。
+        .contextMenu {
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.playSearchResultNext(item, knownCID: row.cid, album: "相关推荐")
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button {
+                guard pendingBvids.insert(item.bvid).inserted else { return }
+                Task {
+                    await player.appendSearchResult(item, knownCID: row.cid, album: "相关推荐")
+                    pendingBvids.remove(item.bvid)
+                }
+            } label: {
+                Label("加入队列", systemImage: "plus.circle")
             }
         }
     }

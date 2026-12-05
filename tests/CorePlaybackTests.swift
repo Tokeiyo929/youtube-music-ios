@@ -20,6 +20,7 @@ struct CorePlaybackTests {
         sleepFadeChecks()
         popularTracksChecks()
         playNextChecks()
+        insertNextChecks()
         removeQueueChecks()
         streamCacheChecks()
         precacheOrderChecks()
@@ -331,6 +332,21 @@ struct CorePlaybackTests {
         // Invalid input is inert.
         precondition(PlaybackState.playedNext(count: 5, playing: 9, target: 1) == nil)
         precondition(PlaybackState.playedNext(count: 1, playing: 0, target: 0) == nil, "a one-track queue has nothing to move")
+    }
+
+    /// Play next from a catalog row (PlaybackState.insertNextPosition):
+    /// the resolved track slots directly after the playing row — even when
+    /// the playing row is last — and an empty queue (no playing row)
+    /// refuses so the model falls back to a plain append. nextUpToast pins
+    /// the snackbar wording.
+    static func insertNextChecks() {
+        precondition(PlaybackState.insertNextPosition(count: 3, playing: 0) == 1, "the new track slots right after the playing row")
+        precondition(PlaybackState.insertNextPosition(count: 5, playing: 2) == 3, "a mid-queue playing row keeps the same rule")
+        precondition(PlaybackState.insertNextPosition(count: 3, playing: 2) == 3, "the last row's next lands at the queue tail")
+        precondition(PlaybackState.insertNextPosition(count: 1, playing: 0) == 1, "a one-track queue still takes a next row")
+        precondition(PlaybackState.insertNextPosition(count: 0, playing: 0) == nil, "an empty queue has no playing row to sit behind")
+        precondition(PlaybackState.insertNextPosition(count: 3, playing: 9) == nil, "an out-of-range playing row is refused")
+        precondition(PlaybackState.nextUpToast(title: "晴天") == "下一首播放：晴天", "the snackbar names the track that sounds next")
     }
 
     /// Remove from queue (PlaybackState.removed): the target drops and the

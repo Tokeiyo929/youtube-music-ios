@@ -140,6 +140,23 @@ struct PlaybackState {
         return order
     }
 
+    /// YouTube Music's "Play next" from a catalog row (search/chart/
+    /// related): where a brand-new track slots. It lands directly after the
+    /// playing row so it becomes the 接下来 row; nil when there is no
+    /// playing row (an empty queue) and the caller falls back to a plain
+    /// append. Pure so the core test layer can pin the position.
+    static func insertNextPosition(count: Int, playing: Int) -> Int? {
+        guard count > 0, (0..<count).contains(playing) else { return nil }
+        return playing + 1
+    }
+
+    /// The play-next confirmation (YTM's play-next snackbar): names the
+    /// track that now sounds next. Pure so the core test layer pins the
+    /// wording.
+    static func nextUpToast(title: String) -> String {
+        "下一首播放：\(title)"
+    }
+
     /// YouTube Music's remove-from-queue: an index permutation dropping
     /// `target` while the playing row keeps its identity by position, like
     /// playedNext. nil when the removal is disallowed (the playing row) or
