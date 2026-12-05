@@ -723,6 +723,16 @@ struct CorePlaybackTests {
         precondition(extras == ["BVR1", "BVR2"], "radio rows outlive the refresh in order")
         precondition(PlaybackState.radioExtras(currentBvids: current, catalogBvids: ["BV1", "BVR1"], radioBvids: ["BVR1", "BVR2"]) == ["BVR2"], "a catalog-adopted radio row doesn't duplicate")
         precondition(PlaybackState.radioExtras(currentBvids: current, catalogBvids: ["BV1"], radioBvids: []).isEmpty, "no radio rows, no extras")
+
+        // The admission gate (YTM's dislike feedback): queued and disliked
+        // candidates both drop out in order, the clean ones keep their
+        // related-list ranking, and overlapping exclusions don't resurrect.
+        let related = ["BVR1", "BVQ", "BVR2", "BVD", "BVR3"]
+        let admissions = PlaybackState.radioAdmissions(
+            bvids: related, queued: ["BVQ"], disliked: ["BVD", "BVR2"])
+        precondition(admissions == ["BVR1", "BVR3"], "disliked and queued candidates never queue, order survives")
+        precondition(PlaybackState.radioAdmissions(bvids: related, queued: [], disliked: []).count == 5, "nothing excluded, everything admits")
+        precondition(PlaybackState.radioAdmissions(bvids: ["BVD"], queued: ["BVD"], disliked: ["BVD"]) == [], "a bvid in both lists still drops out")
     }
 
     /// Playback-mode persistence (LocalPlaybackModeStore): the repeat mode

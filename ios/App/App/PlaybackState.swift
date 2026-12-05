@@ -189,6 +189,15 @@ struct PlaybackState {
         return currentBvids.filter { radioBvids.contains($0) && !catalogSet.contains($0) }
     }
 
+    /// The admission gate for radio candidates (YouTube Music's dislike
+    /// feedback): a related track joins the queue tail only when it is
+    /// neither already queued nor disliked. Order-preserving so the related
+    /// list's recommendation ranking survives the filter. Pure so the core
+    /// test layer pins it.
+    static func radioAdmissions(bvids: [String], queued: Set<String>, disliked: Set<String>) -> [String] {
+        bvids.filter { !queued.contains($0) && !disliked.contains($0) }
+    }
+
     /// YouTube Music's playlist duration line ("12 首 · 47 分钟"): the
     /// queue's aggregate length, hours split out once the total passes an
     /// hour and dropped entirely when the queue is shorter than a minute.

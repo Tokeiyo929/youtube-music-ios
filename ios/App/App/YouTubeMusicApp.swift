@@ -1498,7 +1498,13 @@ final class MusicPlayerModel {
             return
         }
         let queued = Set(queue.map(\.bvid))
-        let candidates = BilibiliRelated.parse(data).filter { !queued.contains($0.bvid) }
+        // The dislike gate (YTM's feedback on radios): disliked related
+        // tracks never queue — the pure filter also pins the exclusion in
+        // the core test layer.
+        let parsed = BilibiliRelated.parse(data)
+        let admitted = Set(PlaybackState.radioAdmissions(
+            bvids: parsed.map(\.bvid), queued: queued, disliked: dislikedBvids))
+        let candidates = parsed.filter { admitted.contains($0.bvid) }
         var fresh: [DemoTrack] = []
         for candidate in candidates.prefix(5) {
             guard let viewURL = BilibiliRelated.viewRequestURL(bvid: candidate.bvid),
@@ -1524,7 +1530,9 @@ final class MusicPlayerModel {
         }
         guard isRadioOn, queue.last?.bvid == source.bvid else { return }
         let existing = Set(queue.map(\.bvid))
-        fresh.removeAll { existing.contains($0.bvid) }
+        // Recheck both gates at landing: the queue and the dislike list can
+        // both move while the fetch was in flight.
+        fresh.removeAll { existing.contains($0.bvid) || dislikedBvids.contains($0.bvid) }
         guard !fresh.isEmpty else {
             note("radio found nothing new")
             return
