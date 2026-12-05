@@ -1099,12 +1099,14 @@ final class BiliDirectClient {
     /// 现在只回热评 3 条且 pn/ps 翻页全空（2026-12-05 探针），main 是
     /// 现行端点且免 wbi 签名。oid 只认 aid，而端上全链路只携带 bvid，
     /// 所以先走 BiliIDConverter 的纯数学转换——零网络，绕开 view 家族
-    /// 的按请求掷骰 WAF。mode=3 热门序（接口 support_mode [2,3]）。
-    func comments(bvid: String, cursor: Int) async throws -> BiliCommentPage {
+    /// 的按请求掷骰 WAF。mode=3 热门序，mode=2 按时间最新在前
+    /// （2026-12-05 探针：两模式免签可达，mode=2 首页 ctime 严格降序，
+    /// cursor 接口 support_mode [2,3]）。
+    func comments(bvid: String, cursor: Int, mode: Int = 3) async throws -> BiliCommentPage {
         guard let aid = BiliIDConverter.aid(from: bvid) else {
             throw BiliDirectError.badBvid
         }
-        let url = URL(string: "https://api.bilibili.com/x/v2/reply/main?jsonp=jsonp&type=1&oid=\(aid)&mode=3&next=\(cursor)")!
+        let url = URL(string: "https://api.bilibili.com/x/v2/reply/main?jsonp=jsonp&type=1&oid=\(aid)&mode=\(mode)&next=\(cursor)")!
         let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
         guard let page = BiliCommentPage.decode(data) else {
             // 与 SEARCH/VIEW 同款证据：解不开时把响应头 600 字节打到

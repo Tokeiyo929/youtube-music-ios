@@ -3058,8 +3058,23 @@ struct CommentsView: View {
     @State private var allCount = 0
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var sortMode = CommentSort.hot
 
     private enum FetchStage { case first, more }
+
+    /// mode=3 热门序（端点缺省）、mode=2 时间序（2026-12-05 探针：
+    /// mode=2 首页 ctime 严格降序，两模式免签可达）。
+    private enum CommentSort: Int, CaseIterable {
+        case hot = 3
+        case newest = 2
+
+        var label: String {
+            switch self {
+            case .hot: return "热门优先"
+            case .newest: return "最新优先"
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -3108,6 +3123,7 @@ struct CommentsView: View {
     private var listState: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
+                sortChips
                 ForEach(comments) { comment in
                     CommentRow(bvid: bvid, comment: comment)
                         .padding(.horizontal, PlayerStyle.sidePadding)
@@ -3156,6 +3172,56 @@ struct CommentsView: View {
         }
     }
 
+    /// 排序 chips（同 UP 投稿页 orderChips 的惯用法）：点选即重拉首页。
+    /// 换序失败回退旧列表——排序切换不该把已有内容变成失败态。
+    private var sortChips: some View {
+        HStack(spacing: 8) {
+            ForEach(CommentSort.allCases, id: \.self) { candidate in
+                Button {
+                    switchSort(candidate)
+                } label: {
+                    Text(candidate.label)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(sortMode == candidate ? .white : PlayerStyle.muted)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(sortMode == candidate ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
+                        // Fixed size: squeezed CJK glyphs vanish.
+                        .fixedSize()
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    private func switchSort(_ candidate: CommentSort) {
+        guard candidate != sortMode else { return }
+        sortMode = candidate
+        let previous = comments
+        comments = []
+        nextCursor = nil
+        isEnd = false
+        allCount = 0
+        Task {
+            isLoading = true
+            errorMessage = nil
+            defer { isLoading = false }
+            do {
+                let page = try await BiliDirectClient.shared.comments(bvid: bvid, cursor: 0, mode: candidate.rawValue)
+                comments = page.comments
+                nextCursor = page.nextCursor
+                isEnd = page.isEnd
+                allCount = page.allCount
+                if comments.isEmpty && !isEnd { isEnd = true }
+                print("COMMENTS sort=\(candidate.rawValue) rows=\(page.comments.count) all=\(page.allCount) end=\(isEnd)"); fflush(stdout)
+            } catch {
+                comments = previous
+                print("COMMENTS sort switch fail mode=\(candidate.rawValue): \(error)"); fflush(stdout)
+            }
+        }
+    }
+
     /// 翻页加载。first 复位全部状态；more 追加。失败时保留已加载内容
     /// （more 在列表底部换错误行，first 在空态换重试按钮），错误文案
     /// 打 stdout 留证据，与 SEARCH/VIEW/COMMENTS 客户端行同一裁决链。
@@ -3172,7 +3238,7 @@ struct CommentsView: View {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let page = try await BiliDirectClient.shared.comments(bvid: bvid, cursor: cursor)
+            let page = try await BiliDirectClient.shared.comments(bvid: bvid, cursor: cursor, mode: sortMode.rawValue)
             if stage == .first {
                 comments = page.comments
             } else {
