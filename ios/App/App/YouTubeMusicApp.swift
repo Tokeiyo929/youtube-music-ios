@@ -2257,6 +2257,9 @@ struct MusicHomeView: View {
             }, presentComments: {
                 print("HARNESS presentComments fired"); fflush(stdout)
                 isCommentsPresented = true
+            }, dismissTop: {
+                print("HARNESS dismissTop fired"); fflush(stdout)
+                model.harnessDismissTop()
             })
         }
     }
