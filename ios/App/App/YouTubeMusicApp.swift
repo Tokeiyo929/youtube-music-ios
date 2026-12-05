@@ -975,6 +975,25 @@ final class MusicPlayerModel {
         note("history cleared")
     }
 
+    /// YouTube Music's per-row history 删除: drops one bvid from the
+    /// recent-play record without touching its neighbours' clocks, so the
+    /// bucket boundaries in the 最近播放 sections hold. Re-reads
+    /// recentBvids so the queue sheet re-derives its history groups.
+    func removePlayHistory(bvid: String) {
+        LocalPlayHistory.remove(bvid: bvid)
+        recentBvids = LocalPlayHistory.recentBvids()
+        note("history removed \(bvid)")
+    }
+
+    /// Harness-only idempotency: writes a removed entry back at its original
+    /// timestamp (recordPlay would bump the play counter) and re-derives
+    /// recentBvids so the next smoke round sees the seeded history.
+    func restorePlayHistory(bvid: String, at date: Date) {
+        LocalPlayHistory.record(bvid: bvid, at: date)
+        recentBvids = LocalPlayHistory.recentBvids()
+        note("history restored \(bvid)")
+    }
+
     /// Mirrors LocalPlayHistory's pause flag so the settings toggle and the
     /// queue-sheet banner observe it — SwiftUI re-renders on this property,
     /// not on the UserDefaults write behind it.
@@ -3060,6 +3079,25 @@ struct MusicHomeView: View {
                     // 仍是音频态): 否则下轮 smoke init 读到 false, 02-video
                     // 的视频画面被挂载门压成音频——smoke 必须跨轮幂等。
                     model.isVideoPlaybackOn = true
+                }
+            }, removeHistory: {
+                // 18-history-remove: 取时间戳最新一条历史 → removePlay
+                // History 删单条 → probe 打印删后计数与是否还在 → 原时间戳
+                // 回写还原 (recordPlay 会顺手 +1 播放计数, 走专用 restore),
+                // 跨轮幂等。
+                print("HARNESS removeHistory fired"); fflush(stdout)
+                Task {
+                    let all = LocalPlayHistory.all()
+                    guard let newest = all.max(by: { $0.value < $1.value }) else {
+                        print("HARNESS removeHistory probe: empty history, skip"); fflush(stdout)
+                        return
+                    }
+                    print("HARNESS removeHistory probe: before[bvid=\(newest.key) ts=\(newest.value) count=\(all.count)]"); fflush(stdout)
+                    model.removePlayHistory(bvid: newest.key)
+                    let mid = LocalPlayHistory.all()
+                    print("HARNESS removeHistory probe: afterRemove[count=\(mid.count) hasBvid=\(mid.keys.contains(newest.key))]"); fflush(stdout)
+                    model.restorePlayHistory(bvid: newest.key, at: Date(timeIntervalSince1970: newest.value))
+                    print("HARNESS removeHistory probe: restored[count=\(LocalPlayHistory.all().count)]"); fflush(stdout)
                 }
             })
         }
@@ -6138,7 +6176,13 @@ struct QueueView: View {
                         ForEach(history) { group in
                             Section("最近播放 · \(group.label)") {
                                 ForEach(group.identifiableIndices, id: \.id) { row in
-                                    QueueRow(index: row.index, icon: "clock.arrow.circlepath", highlightsPlaying: false)
+                                    // 删除 (YTM's History-page row removal):
+                                    // only this host adds the entry; the row's
+                                    // bvid drops from the record, the queue and
+                                    // tallies stay.
+                                    QueueRow(index: row.index, icon: "clock.arrow.circlepath", highlightsPlaying: false, removeFromHistory: {
+                                        player.removePlayHistory(bvid: player.queue[row.index].bvid)
+                                    })
                                 }
                             }
                         }
@@ -7418,6 +7462,9 @@ private struct QueueRow: View {
     let index: Int
     let icon: String
     let highlightsPlaying: Bool
+    // The 最近播放 host's per-row 删除 (YouTube Music's History page row
+    // menu): nil for every other host, so the menu stays identical there.
+    var removeFromHistory: (() -> Void)? = nil
     // The row's own save-to-playlist prompt (YTM's track menu): creating a
     // new list from a queue row drops that row's track in, not the playing
     // one.
@@ -7552,6 +7599,16 @@ private struct QueueRow: View {
             }
             ShareLink(item: item.bilibiliURL) {
                 Label("分享", systemImage: "square.and.arrow.up")
+            }
+            // 删除 (YouTube Music's History-page row removal): only the
+            // 最近播放 host passes this in — the row drops out of the
+            // history record while the queue and its own play tally stay.
+            if let removeFromHistory {
+                Button(role: .destructive) {
+                    removeFromHistory()
+                } label: {
+                    Label("从历史移除", systemImage: "clock.badge.xmark")
+                }
             }
         }
         // YouTube Music's Up Next swipe: flick a row away to drop it from

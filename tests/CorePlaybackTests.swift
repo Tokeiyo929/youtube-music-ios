@@ -34,6 +34,7 @@ struct CorePlaybackTests {
         localDislikeStoreChecks()
         resumePositionChecks()
         playHistoryChecks()
+        playHistoryRemoveChecks()
         playHistoryGroupChecks()
         watchHistoryPauseChecks()
         failureAdvanceChecks()
@@ -614,6 +615,39 @@ struct CorePlaybackTests {
         // Clearing leaves the storage sane: a fresh record starts over.
         LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 500), defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E"], "history records again after a clear")
+    }
+
+    /// Single-entry history removal (YouTube Music's per-row 删除): the
+    /// pure form drops only the named bvid and is a no-op on an absent
+    /// key, the store form writes back through the same channel and skips
+    /// the write entirely when the key is already gone, and the surviving
+    /// entries' timestamps stay untouched so bucket boundaries hold.
+    static func playHistoryRemoveChecks() {
+        // Pure form: exact drop, absent-key no-op, and the surviving clock.
+        let entries = ["BV1d6Et6WE8E": 300.0, "BV11113zgENH": 200.0, "BV1GtW7pLDs2": 100.0]
+        let dropped = LocalPlayHistory.removing("BV11113zgENH", from: entries)
+        precondition(dropped == ["BV1d6Et6WE8E": 300.0, "BV1GtW7pLDs2": 100.0], "the named entry leaves and the others keep their clock")
+        precondition(LocalPlayHistory.removing("BV1absent", from: entries) == entries, "an absent key returns the map unchanged")
+        precondition(dropped["BV11113zgENH"] == nil, "the dropped key is really gone")
+        // Store form: remove one of three, order survives, absent key writes nothing.
+        let suite = "coretest.historyremove.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 300), defaults: defaults)
+        LocalPlayHistory.record(bvid: "BV11113zgENH", at: Date(timeIntervalSince1970: 200), defaults: defaults)
+        LocalPlayHistory.record(bvid: "BV1GtW7pLDs2", at: Date(timeIntervalSince1970: 100), defaults: defaults)
+        LocalPlayHistory.remove(bvid: "BV11113zgENH", defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E", "BV1GtW7pLDs2"], "the store keeps most-recent-first after a single removal")
+        // An absent key is a pure no-op at the store too — and the pause
+        // never blocks removals the way it blocks records.
+        LocalPlayHistory.setPaused(true, defaults: defaults)
+        LocalPlayHistory.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removal ignores the pause flag")
+        LocalPlayHistory.setPaused(false, defaults: defaults)
+        LocalPlayHistory.remove(bvid: "BV1absent", defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removing an absent key changes nothing")
     }
 
     /// The pause switch (YouTube Music's pause watch history): while armed,

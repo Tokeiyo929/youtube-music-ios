@@ -895,6 +895,30 @@ enum LocalPlayHistory {
         defaults.removeObject(forKey: storageKey)
     }
 
+    /// Single-entry history removal (YouTube Music's per-row 删除 from the
+    /// History page): drops just this bvid's timestamp, leaving every other
+    /// entry's clock untouched so bucket boundaries stay put. Pure so the
+    /// core test layer pins the no-op contract on an absent key — the UI
+    /// replaying a removal for an already-gone entry must neither crash nor
+    /// touch unrelated entries. Unlike record, removal ignores the pause:
+    /// the pause freezes new plays in, it never blocks history edits.
+    static func removing(_ bvid: String, from entries: [String: Double]) -> [String: Double] {
+        guard entries[bvid] != nil else { return entries }
+        var entries = entries
+        entries[bvid] = nil
+        return entries
+    }
+
+    /// The store-backed single-entry removal: reads the whole map, drops
+    /// the one key, writes the rest back through the same channel record
+    /// and clearAll use. An absent key skips the write entirely.
+    static func remove(bvid: String, defaults: UserDefaults = .standard) {
+        let entries = all(defaults: defaults)
+        let updated = removing(bvid, from: entries)
+        guard updated.count != entries.count else { return }
+        defaults.set(updated, forKey: storageKey)
+    }
+
     /// Reads the whole map defensively: entries written outside this type
     /// (or an older app version) must not sink unrelated keys.
     static func all(defaults: UserDefaults = .standard) -> [String: Double] {
