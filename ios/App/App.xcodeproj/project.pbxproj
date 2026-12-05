@@ -14,6 +14,7 @@
 		AA00004000000000000000AAF /* BiliDirect.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00004000000000000000AAE /* BiliDirect.swift */; };
 		AA00004000000000000000AAD /* BilibiliRelated.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00004000000000000000AAC /* BilibiliRelated.swift */; };
 		AA00005000000000000000AAB /* StreamProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00005000000000000000AAA /* StreamProxy.swift */; };
+		AA00006000000000000000AAB /* Lyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00006000000000000000AAA /* Lyrics.swift */; };
 		AA00009000000000000000AAH /* PlayMusicIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00009000000000000000AAG /* PlayMusicIntents.swift */; };
 		AA00007000000000000000AAB /* CatalogModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00007000000000000000AAA /* CatalogModels.swift */; };
 		AA00008000000000000000AAB /* StreamCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00008000000000000000AAA /* StreamCache.swift */; };
@@ -29,6 +30,7 @@
 		AA00004000000000000000AAE /* BiliDirect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiliDirect.swift; sourceTree = "<group>"; };
 		AA00004000000000000000AAC /* BilibiliRelated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliRelated.swift; sourceTree = "<group>"; };
 		AA00005000000000000000AAA /* StreamProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamProxy.swift; sourceTree = "<group>"; };
+		AA00006000000000000000AAA /* Lyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lyrics.swift; sourceTree = "<group>"; };
 		AA00009000000000000000AAG /* PlayMusicIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayMusicIntents.swift; sourceTree = "<group>"; };
 		AA00007000000000000000AAA /* CatalogModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogModels.swift; sourceTree = "<group>"; };
 		AA00008000000000000000AAA /* StreamCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamCache.swift; sourceTree = "<group>"; };
