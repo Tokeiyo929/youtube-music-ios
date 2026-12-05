@@ -1343,13 +1343,13 @@ final class MusicPlayerModel {
             album: album,
             artworkURL: item.pic ?? sample.artworkURL,
             lyrics: [],
-            lyricsTranslation: [],
             bilibiliURL: URL(string: "https://www.bilibili.com/video/\(item.bvid)")!,
             bvid: item.bvid,
             cid: cid,
             duration: Double(item.durationSeconds),
             playCount: 0,
-            version: ""
+            version: "",
+            lyricsTranslation: []
         )
     }
 
@@ -1779,7 +1779,6 @@ final class MusicPlayerModel {
                 album: "自动连播",
                 artworkURL: URL(string: candidate.coverURL) ?? sample.artworkURL,
                 lyrics: [],
-                lyricsTranslation: [],
                 bilibiliURL: URL(string: "https://www.bilibili.com/video/\(candidate.bvid)")!,
                 bvid: candidate.bvid,
                 cid: cid,
@@ -1787,7 +1786,8 @@ final class MusicPlayerModel {
                 playCount: 0,
                 // Radio candidates come from bilibili's related list, not
                 // the classified catalog — no badge until a real one exists.
-                version: ""
+                version: "",
+                lyricsTranslation: []
             ))
         }
         guard isRadioOn, queue.last?.bvid == source.bvid else { return }

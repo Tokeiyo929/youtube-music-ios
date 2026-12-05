@@ -147,15 +147,15 @@ struct RemoteTrack: Decodable {
             album: album.isEmpty ? base.album : album,
             artworkURL: cover ?? base.artworkURL,
             lyrics: lines,
-            // No translation column in the worker's catalog yet — remote
-            // tracks render no translated lines until the seed ships one.
-            lyricsTranslation: [],
             bilibiliURL: link ?? videoPage,
             bvid: bvid,
             cid: cid ?? (bvid == base.bvid ? base.cid : 0),
             duration: Double(duration_seconds ?? Int(base.duration)),
             playCount: play_count,
-            version: version
+            version: version,
+            // No translation column in the worker's catalog yet — remote
+            // tracks render no translated lines until the seed ships one.
+            lyricsTranslation: []
         )
     }
 }
