@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import ActivityKit
 import MediaPlayer
 import UIKit
 import Observation
@@ -2197,7 +2198,7 @@ final class MusicPlayerModel {
         guard isPlaying, activePlayer.timeControlStatus == .playing else { return }
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
         saveResumePosition()
-        updateNowPlaying()
+        updateNowPlaying(fromTick: true)
     }
 }
 
@@ -2212,7 +2213,10 @@ final class MusicPlayerModel {
 extension MusicPlayerModel {
     /// Lock-screen elapsed time has to stay fresh: iOS renders its progress
     /// from the last published elapsed + rate, so an unrenewed value drifts.
-    private func updateNowPlaying() {
+    /// fromTick marks the 0.5 s player-clock sync — lock-screen metadata and
+    /// the Live Activity only need play/pause/seek/track-change pushes, not
+    /// every tick.
+    private func updateNowPlaying(fromTick: Bool = false) {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
@@ -2223,6 +2227,7 @@ extension MusicPlayerModel {
         ]
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        if !fromTick { syncLiveActivity() }
         syncFeedbackActive()
         // Screen stays awake while video is sounding (every player app's
         // contract): a playing video with a locked screen is a black window.
@@ -2234,6 +2239,33 @@ extension MusicPlayerModel {
         // everything else snaps back to portrait the moment the mode flips
         // (toggleMode calls updateNowPlaying, so the flag never goes stale).
         AppDelegate.isLandscapeAllowed = mode == .video
+    }
+
+    /// Mirrors the playing track into the Lock Screen / Dynamic Island via
+    /// ActivityKit. One activity for the session: a track change updates the
+    /// existing card instead of churning a new one (the system rate-limits
+    /// starts), and ending is left to the user or the system's 8-hour cap —
+    /// pausing keeps the card visible as a control surface, matching how the
+    /// lock screen itself treats paused audio.
+    private func syncLiveActivity() {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = PlaybackActivityAttributes.ContentState(
+            title: track.title,
+            artist: track.artist,
+            artworkURL: track.artworkURL,
+            isVideo: mode == .video,
+            rateStart: Date(),
+            elapsed: playbackState.progress * duration,
+            rate: isPlaying && !isBuffering && activePlayer.currentItem != nil ? playbackSpeed : 0,
+            duration: duration
+        )
+        if let existing = Activity<PlaybackActivityAttributes>.activities.first {
+            Task { await existing.update(ActivityContent(state: state)) }
+        } else {
+            _ = try? Activity<PlaybackActivityAttributes>.request(
+                attributes: PlaybackActivityAttributes(), content: ActivityContent(state: state)
+            )
+        }
     }
 
     private func installLockScreenControls() {

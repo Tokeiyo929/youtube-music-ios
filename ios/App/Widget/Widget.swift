@@ -72,7 +72,6 @@ struct WidgetRootView: View {
     }
 }
 
-@main
 struct QuickPlayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "QuickPlayWidget", provider: WidgetProvider()) { entry in
@@ -81,5 +80,15 @@ struct QuickPlayWidget: Widget {
         .configurationDisplayName("快捷播放")
         .description("直达正在播放、播放队列与搜索")
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+/// 一个 extension 只能有一个 @main 入口: bundle 把桌面小组件和
+/// Live Activity 注册进同一个进程。
+@main
+struct QuickPlayWidgetBundle: WidgetBundle {
+    var body: some WidgetScene {
+        QuickPlayWidget()
+        PlaybackLiveActivity()
     }
 }

@@ -22,6 +22,9 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		AA0000CC00000000000000CCB /* Widget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CCA /* Widget.swift */; };
 		AA0000CC00000000000000CCE /* WidgetExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CCD /* WidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AA0000CC00000000000000CEB /* LiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CEA /* LiveActivity.swift */; };
+		AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */; };
+		AA0000CC00000000000000CEF /* PlaybackActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -67,6 +70,8 @@
 		AA0000CC00000000000000CCA /* Widget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Widget.swift; sourceTree = "<group>"; };
 		AA0000CC00000000000000CCC /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA0000CC00000000000000CCD /* WidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000CC00000000000000CEA /* LiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivity.swift; sourceTree = "<group>"; };
+		AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackActivityAttributes.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -120,6 +125,7 @@
 				AA00009000000000000000AAG /* PlayMusicIntents.swift */,
 				AA00007000000000000000AAA /* CatalogModels.swift */,
 				AA00008000000000000000AAA /* StreamCache.swift */,
+				AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -129,6 +135,7 @@
 			children = (
 				AA0000CC00000000000000CCA /* Widget.swift */,
 				AA0000CC00000000000000CCC /* Info.plist */,
+				AA0000CC00000000000000CEA /* LiveActivity.swift */,
 			);
 			path = Widget;
 			sourceTree = "<group>";
@@ -238,6 +245,7 @@
 				AA00009000000000000000AAH /* PlayMusicIntents.swift in Sources */,
 				AA00007000000000000000AAB /* CatalogModels.swift in Sources */,
 				AA00008000000000000000AAB /* StreamCache.swift in Sources */,
+				AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -246,6 +254,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000CC00000000000000CCB /* Widget.swift in Sources */,
+				AA0000CC00000000000000CEB /* LiveActivity.swift in Sources */,
+				AA0000CC00000000000000CEF /* PlaybackActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
