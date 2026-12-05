@@ -2998,10 +2998,11 @@ struct MusicHomeView: View {
                 print("HARNESS presentLibrary fired"); fflush(stdout)
                 model.isLibraryPresented = true
             }, restartTrack: {
-                // 16-restart: 播放头先拨到 60% 再从头播放 (从头播放与
-                // 行菜单同链是 restartTrack(), 这里进程内直调), 截图上
-                // 进度条归零肉眼可辨。
+                // 16-restart: 先关掉 15 留下的曲库 sheet (不然进度条被盖
+                // 住), 播放头拨到 60% 再从头播放 (与行菜单同链是
+                // restartTrack(), 这里进程内直调), 截图上进度条归零。
                 print("HARNESS restartTrack fired"); fflush(stdout)
+                model.isLibraryPresented = false
                 model.seek(0.6)
                 model.restartTrack()
             })
