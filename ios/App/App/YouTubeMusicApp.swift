@@ -762,7 +762,7 @@ final class MusicPlayerModel {
         // resolver (dataSaverAudioID), so a pick change mid-resolve still
         // aborts exactly like the pre-saver code did.
         let audioQuality = preferredAudioQuality
-        let saverAudio = PlaybackState.dataSaverAudioID(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: audioQuality, lowID: BilibiliStream.dataSaverLowAudioID)
+        let saverAudio = PlaybackState.dataSaverAudioID(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: audioQuality, lowID: BilibiliStreamResolver.dataSaverLowAudioID)
         let saverVideo = PlaybackState.dataSaverVideoSuppressed(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
         await StreamProxyServer.shared.start()
         guard !Task.isCancelled, streamRequest == request else { return }

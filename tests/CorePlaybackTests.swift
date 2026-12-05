@@ -327,8 +327,8 @@ struct CorePlaybackTests {
         precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: nil, lowID: 30216) == 30216, "the saver arms the low tier even with no remembered pick")
         precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: 30280, lowID: nil) == 30280, "an unknown ladder keeps the requested pick")
 
-        precondition(BilibiliStream.dataSaverLowAudioID == 30216, "the saver biases to the ladder's 64K tier")
-        precondition(BilibiliStream.audioLabel(for: BilibiliStream.dataSaverLowAudioID) == "64K", "the low tier maps to the ladder's cheapest label")
+        precondition(BilibiliStreamResolver.dataSaverLowAudioID == 30216, "the saver biases to the ladder's 64K tier")
+        precondition(BilibiliStreamResolver.audioLabel(for: BilibiliStreamResolver.dataSaverLowAudioID) == "64K", "the low tier maps to the ladder's cheapest label")
     }
 
     static func queueReorderChecks() {
