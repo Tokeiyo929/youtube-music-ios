@@ -3276,9 +3276,19 @@ struct MusicSearchView: View {
     @State private var spaceItems: [BiliSearchItem] = []
     @State private var isSpaceLoading = false
     @State private var spaceFailure = false
+    /// 投稿列表的无限滚动游标，语义同搜索侧（spaceVideos ps=30）。
+    @State private var spacePage = 1
+    @State private var hasMoreSpace = false
+    @State private var isLoadingMoreSpace = false
     @State private var isSearching = false
     @State private var failure = false
     @State private var failureDetail: String?
+    /// 无限滚动（YTM 的结果列表滚到底自动续页）：页码与"还有没有下一页"
+    /// 的游标。满页才续——"最后一页返回行数"为 0 或去重后为空就收尾；
+    /// 续页失败同样收尾，不打断已有结果。
+    @State private var searchPage = 1
+    @State private var hasMoreResults = false
+    @State private var isLoadingMore = false
     @State private var pendingBvids: Set<String> = []
     /// Recent terms: the same persisted store the queue search feeds.
     @State private var searchHistory = LocalSearchHistory.all()
@@ -3308,6 +3318,9 @@ struct MusicSearchView: View {
         failureDetail = nil
         results = []
         users = []
+        searchPage = 1
+        hasMoreResults = false
+        isLoadingMore = false
         suggestTask?.cancel()
         suggestions = []
         Task {
@@ -3316,6 +3329,7 @@ struct MusicSearchView: View {
             case .videos:
                 do {
                     results = try await BiliDirectClient.shared.search(keyword: keyword)
+                    hasMoreResults = !results.isEmpty
                     // Row count on stdout: the console can then tell a healthy
                     // signed leg from a silent empty-success without a body.
                     print("SEARCH ok rows=\(results.count)"); fflush(stdout)
@@ -3334,11 +3348,59 @@ struct MusicSearchView: View {
             case .users:
                 do {
                     users = try await BiliDirectClient.shared.searchUsers(keyword: keyword)
+                    hasMoreResults = !users.isEmpty
                     print("SEARCHU ok rows=\(users.count)"); fflush(stdout)
                 } catch {
                     failure = true
                     failureDetail = String(describing: error)
                     print("SEARCHU error: \(failureDetail)"); fflush(stdout)
+                }
+            }
+        }
+    }
+
+    /// 滚到底时拉下一页结果：按 bvid/mid 去重后合并，去重后为空说明
+    /// 到头了（空页、风控重复页或 gaia 空成功形状），把 footer 收起来。
+    /// 失败同样收尾——续页不该把已经拿到的一页结果变成失败态。
+    private func loadMoreResults() {
+        guard hasMoreResults, !isLoadingMore, !isSearching, !failure else { return }
+        let keyword = query
+        let nextPage = searchPage + 1
+        isLoadingMore = true
+        Task {
+            defer { isLoadingMore = false }
+            switch kind {
+            case .videos:
+                do {
+                    let rows = try await BiliDirectClient.shared.search(keyword: keyword, page: nextPage)
+                    let known = Set(results.map(\.bvid))
+                    let fresh = rows.filter { !known.contains($0.bvid) }
+                    print("SEARCH more p\(nextPage) rows=\(rows.count) fresh=\(fresh.count)"); fflush(stdout)
+                    if fresh.isEmpty {
+                        hasMoreResults = false
+                    } else {
+                        searchPage = nextPage
+                        results += fresh
+                    }
+                } catch {
+                    hasMoreResults = false
+                    print("SEARCH more error: \(error)"); fflush(stdout)
+                }
+            case .users:
+                do {
+                    let rows = try await BiliDirectClient.shared.searchUsers(keyword: keyword, page: nextPage)
+                    let known = Set(users.map(\.mid))
+                    let fresh = rows.filter { !known.contains($0.mid) }
+                    print("SEARCHU more p\(nextPage) rows=\(rows.count) fresh=\(fresh.count)"); fflush(stdout)
+                    if fresh.isEmpty {
+                        hasMoreResults = false
+                    } else {
+                        searchPage = nextPage
+                        users += fresh
+                    }
+                } catch {
+                    hasMoreResults = false
+                    print("SEARCHU more error: \(error)"); fflush(stdout)
                 }
             }
         }
@@ -3447,8 +3509,11 @@ struct MusicSearchView: View {
         } else if query.isEmpty {
             historyList
         } else if kind == .users {
-            List(users, id: \.mid) { user in
-                userRow(user)
+            List {
+                ForEach(users, id: \.mid) { user in
+                    userRow(user)
+                }
+                moreFooter
             }
             .listStyle(.plain)
         } else if results.isEmpty {
@@ -3457,10 +3522,34 @@ struct MusicSearchView: View {
                 .foregroundStyle(PlayerStyle.muted)
             Spacer()
         } else {
-            List(results, id: \.bvid) { item in
-                searchRow(item)
+            List {
+                ForEach(results, id: \.bvid) { item in
+                    searchRow(item)
+                }
+                moreFooter
             }
             .listStyle(.plain)
+        }
+    }
+
+    /// 无限滚动的列表尾部：滚入视口即触发续页，加载中转圈。
+    /// 收起时机由 loadMoreResults 决定（空页/去重空/失败都收）。
+    @ViewBuilder private var moreFooter: some View {
+        if hasMoreResults {
+            HStack {
+                Spacer()
+                if isLoadingMore {
+                    ProgressView()
+                } else {
+                    Text("上拉加载更多")
+                        .font(.caption)
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+            .onAppear { loadMoreResults() }
         }
     }
 
@@ -3642,16 +3731,46 @@ struct MusicSearchView: View {
         spaceUser = user
         spaceItems = []
         spaceFailure = false
+        spacePage = 1
+        hasMoreSpace = false
+        isLoadingMoreSpace = false
         isSpaceLoading = true
         isSpacePresented = true
         Task {
             defer { isSpaceLoading = false }
             do {
                 spaceItems = try await BiliDirectClient.shared.spaceVideos(mid: user.mid)
+                hasMoreSpace = !spaceItems.isEmpty
                 print("SPACE ok rows=\(spaceItems.count) mid=\(user.mid)"); fflush(stdout)
             } catch {
                 spaceFailure = true
                 print("SPACE error: \(error)"); fflush(stdout)
+            }
+        }
+    }
+
+    /// 投稿续页：与 loadMoreResults 同款终止条件（去重空/失败即收）。
+    private func loadMoreSpace() {
+        guard hasMoreSpace, !isLoadingMoreSpace, !isSpaceLoading,
+              let user = spaceUser else { return }
+        let nextPage = spacePage + 1
+        isLoadingMoreSpace = true
+        Task {
+            defer { isLoadingMoreSpace = false }
+            do {
+                let rows = try await BiliDirectClient.shared.spaceVideos(mid: user.mid, page: nextPage)
+                let known = Set(spaceItems.map(\.bvid))
+                let fresh = rows.filter { !known.contains($0.bvid) }
+                print("SPACE more p\(nextPage) rows=\(rows.count) fresh=\(fresh.count)"); fflush(stdout)
+                if fresh.isEmpty {
+                    hasMoreSpace = false
+                } else {
+                    spacePage = nextPage
+                    spaceItems += fresh
+                }
+            } catch {
+                hasMoreSpace = false
+                print("SPACE more error: \(error)"); fflush(stdout)
             }
         }
     }
@@ -3677,8 +3796,26 @@ struct MusicSearchView: View {
                         .foregroundStyle(PlayerStyle.muted)
                     Spacer()
                 } else {
-                    List(spaceItems, id: \.bvid) { item in
-                        searchRow(item)
+                    List {
+                        ForEach(spaceItems, id: \.bvid) { item in
+                            searchRow(item)
+                        }
+                        if hasMoreSpace {
+                            HStack {
+                                Spacer()
+                                if isLoadingMoreSpace {
+                                    ProgressView()
+                                } else {
+                                    Text("上拉加载更多")
+                                        .font(.caption)
+                                        .foregroundStyle(PlayerStyle.muted)
+                                }
+                                Spacer()
+                            }
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                            .onAppear { loadMoreSpace() }
+                        }
                     }
                     .listStyle(.plain)
                 }
