@@ -126,6 +126,18 @@ struct PlaybackState {
         }
     }
 
+    /// 播放失败的自动跳过（YTM's auto-skip on playback failure）：失败曲不
+    /// 重播，直接队列下一首；到队尾或连续失败达熔断线返回 nil 停住。
+    /// 熔断（bailout）防的是系统性故障——风控全拦或断网时把整队空烧，
+    /// 连续三首失败就亮横幅交给用户，而不是静默吞掉一队。
+    static let failureBailoutLimit = 3
+
+    static func failureAdvance(index: Int, count: Int, consecutiveFailures: Int) -> Int? {
+        guard consecutiveFailures < failureBailoutLimit else { return nil }
+        let next = index + 1
+        return next < count ? next : nil
+    }
+
     /// YouTube Music's "Play next": an index permutation moving `target` to
     /// directly after `playing`. Returns nil when the move is a no-op (the
     /// target already sits next, or it is the playing row) or invalid.

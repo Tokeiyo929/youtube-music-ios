@@ -34,6 +34,7 @@ struct CorePlaybackTests {
         playHistoryChecks()
         playHistoryGroupChecks()
         watchHistoryPauseChecks()
+        failureAdvanceChecks()
         searchHistoryChecks()
         biliDirectChecks()
         relatedDecodeChecks()
@@ -543,6 +544,20 @@ struct CorePlaybackTests {
     /// record() is a no-op and older entries stay untouched; lifting the
     /// pause lets recording resume, and clearing history leaves the flag
     /// alone since it rides its own key.
+    /// 播放失败的自动跳过（YTM's auto-skip on playback failure）：失败曲
+    /// 不重播直接下一首，到队尾停；连续失败达熔断线不再跳——横幅接管。
+    /// 熔断线本身也是被钉住的契约，改数值必须有意为之。
+    static func failureAdvanceChecks() {
+        precondition(PlaybackState.failureBailoutLimit == 3, "the bailout limit stays at three")
+        precondition(PlaybackState.failureAdvance(index: 0, count: 5, consecutiveFailures: 0) == 1, "a fresh failure skips to the next row")
+        precondition(PlaybackState.failureAdvance(index: 2, count: 5, consecutiveFailures: 1) == 3, "one prior failure still skips")
+        precondition(PlaybackState.failureAdvance(index: 2, count: 5, consecutiveFailures: 2) == 3, "two prior failures still skip")
+        precondition(PlaybackState.failureAdvance(index: 2, count: 5, consecutiveFailures: 3) == nil, "the third consecutive failure trips the bailout")
+        precondition(PlaybackState.failureAdvance(index: 4, count: 5, consecutiveFailures: 0) == nil, "the queue tail stops instead of wrapping")
+        precondition(PlaybackState.failureAdvance(index: 0, count: 1, consecutiveFailures: 0) == nil, "a one-row queue has nowhere to skip")
+        precondition(PlaybackState.failureAdvance(index: 0, count: 0, consecutiveFailures: 0) == nil, "an empty queue never advances")
+    }
+
     static func watchHistoryPauseChecks() {
         let suite = "coretest.historypause.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {

@@ -489,13 +489,31 @@ final class MusicPlayerModel {
         item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak player, weak item] status in
             guard let self, let player, let item, item === player.currentItem else { return }
             self.note("\(label) status=\(Self.itemStatusName(status)) err=\(item.error?.localizedDescription ?? "none")")
-            guard status == .failed else { return }
+            // A ready item means this track survived the CDN gauntlet —
+            // the consecutive-failure tally resets, so a later run of
+            // dead tracks starts counting from zero again.
+            guard status == .failed else {
+                if status == .readyToPlay { self.consecutiveResolveFailures = 0 }
+                return
+            }
             if let next = self.backups[label]?.first {
                 self.backups[label]?.removeFirst()
                 self.note("\(label) switching to backup CDN")
                 self.replaceItem(self.mediaItem(for: next), on: player, label: label)
             } else if player === self.activePlayer {
-                self.isResolveFailed = true
+                // Every backup exhausted (YTM's auto-skip on failure): the
+                // dead track does not replay — the queue moves on, until
+                // the bailout limit stops the burn with the banner.
+                self.consecutiveResolveFailures += 1
+                let next = PlaybackState.failureAdvance(
+                    index: self.queueIndex, count: self.queue.count,
+                    consecutiveFailures: self.consecutiveResolveFailures)
+                if let next {
+                    self.note("resolve failed \(self.consecutiveResolveFailures)x, skipping to next")
+                    Task { await self.play(at: next) }
+                } else {
+                    self.isResolveFailed = true
+                }
             }
         }.store(in: &subscriptions)
         item.publisher(for: \.loadedTimeRanges)
@@ -1653,6 +1671,11 @@ final class MusicPlayerModel {
     /// True when the last playurl resolve failed, so the player can surface
     /// a retry chip instead of leaving the user with a silent dead stream.
     private(set) var isResolveFailed = false
+
+    /// How many tracks in a row exhausted every backup CDN before the auto
+    /// skip kicked in. A ready item zeroes it; reaching the bailout limit
+    /// parks the player on the banner instead of burning the whole queue.
+    private(set) var consecutiveResolveFailures = 0
 
     /// The tier the currently loaded stream carries ("1080P"), straight from
     /// the playurl payload. Stays on the previous value when a refresh fails
