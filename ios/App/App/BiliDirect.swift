@@ -371,7 +371,8 @@ struct BiliVideoDetail: Equatable {
                 let pic: String?
                 let owner: Owner?
                 let stat: Stats?
-                let season: BiliSeason?
+                // var：空 items 的合集要在 init 里归 nil（let 二次赋值非法）
+                var season: BiliSeason?
 
                 enum CodingKeys: String, CodingKey {
                     case title, pic, owner, stat
