@@ -589,7 +589,7 @@ enum BiliIDConverter {
     private static let base: UInt64 = 58
     /// 官方 58 字符表（bilibili-api-python 同源），顺序即 base-58 的 0..57。
     private static let alphabet = Array(
-        "FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy1mUSDQX9RdoZf"
+        "FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf"
     )
 
     /// BV 号转 AV 号。格式不符或含表外字符返回 nil。
