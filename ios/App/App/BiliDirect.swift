@@ -668,7 +668,8 @@ struct BiliCommentPage: Equatable {
                 struct Member: Decodable { let uname: String; let avatar: String }
                 struct Content: Decodable { let message: String }
                 let like: Int
-                let rcount: Int
+                // 只有主楼带 rcount，楼中楼预览条目没有这个键。
+                let rcount: Int?
                 let ctime: Int
                 let rpid_str: String
                 let member: Member
@@ -697,7 +698,7 @@ struct BiliCommentPage: Equatable {
                 avatarURL: URL(string: reply.member.avatar),
                 message: reply.content.message,
                 like: reply.like,
-                nestedCount: reply.rcount,
+                nestedCount: reply.rcount ?? 0,
                 nested: (reply.replies ?? []).map(comment(from:)),
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now)
             )
