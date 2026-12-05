@@ -164,7 +164,7 @@ enum BiliSearch {
     /// 高亮标记会污染 UI 与排序匹配（中文按码点比较），解析期剥净。
     static func stripEmTags(_ text: String) -> String {
         var out = text
-        for tag in ["<em class=\"keyword\">", "</em>"] {
+        for tag in ["<em class=\"keyword\">", "<em>", "</em>"] {
             out = out.replacingOccurrences(of: tag, with: "")
         }
         return out
@@ -475,7 +475,7 @@ struct BiliSeason: Equatable, Decodable {
             // bvid/cid 是播放链必需键；cid 形状漂移同 mid，字符串也收
             bvid = (try? c.decodeIfPresent(String.self, forKey: .bvid)) ?? ""
             if let n = try? c.decodeIfPresent(UInt64.self, forKey: .cid) {
-                cid = n ?? 0
+                cid = n
             } else {
                 cid = (try? c.decodeIfPresent(String.self, forKey: .cid))?.flatMap(UInt64.init) ?? 0
             }
@@ -515,7 +515,7 @@ struct BiliSeason: Equatable, Decodable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         if let n = try? c.decodeIfPresent(Int64.self, forKey: .seasonId) {
-            id = n ?? 0
+            id = n
         } else {
             id = (try? c.decodeIfPresent(String.self, forKey: .seasonId))?.flatMap(Int64.init) ?? 0
         }
