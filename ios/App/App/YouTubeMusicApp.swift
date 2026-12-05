@@ -353,30 +353,58 @@ final class MusicPlayerModel {
             .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
             .rootViewController
         while let presented = topVC?.presentedViewController { topVC = presented }
-        print("HARNESS share: top=\(String(describing: type(of: topVC))) url=\(track.bilibiliURL.absoluteString)"); fflush(stdout)
+        // Every hop: run 47484157154 found a bare UIViewController above the
+        // search sheet that the first-level probe never showed; the full chain
+        // names it if the share capture fails again.
+        var chain: [String] = []
+        var hop = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
+            .rootViewController
+        while let next = hop?.presentedViewController {
+            chain.append(String(describing: type(of: next)))
+            hop = next
+        }
+        print("HARNESS share: chain=\(chain.joined(separator: " -> ")) top=\(String(describing: type(of: topVC))) url=\(track.bilibiliURL.absoluteString)"); fflush(stdout)
         let sheet = UIActivityViewController(activityItems: [track.bilibiliURL], applicationActivities: nil)
         topVC?.present(sheet, animated: true) {
             print("HARNESS share sheet presented"); fflush(stdout)
         }
     }
 
-    /// Test-only close for the smoke tour: after 11-share the system share
-    /// sheet is still up, and the tour's next step (12-comments) presents
-    /// the SwiftUI comment sheet — a present over a presented activity
-    /// sheet fails silently, so dismiss the topmost controller first. The
-    /// completion fires only after the animated dismissal lands, so the
-    /// harness's next present cannot race it (run 47484157154: the fixed
-    /// 0.5s sleep did, and the comment sheet never appeared).
+    /// Test-only close for the smoke tour: after 11-share the presentation
+    /// stack is root → search sheet → bare controller → share sheet, and
+    /// 12-comments presents the SwiftUI comment sheet whose binding lives
+    /// on the player content — it cannot present while ANY sheet is up, so
+    /// one dismissal is not enough (run 47486005576: dismissing the top
+    /// removed the share sheet and left the search sheet holding the
+    /// window, and the present was silently refused). Drains the whole
+    /// stack instead, one animated dismissal per layer; each completion
+    /// gates the next, so no layer can race or shadow the drain, and the
+    /// harness's present only fires once root has nothing presented.
     func harnessDismissTop(completion: (() -> Void)? = nil) {
-        var topVC = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
-            .rootViewController
-        while let presented = topVC?.presentedViewController { topVC = presented }
-        print("HARNESS dismiss: top=\(String(describing: type(of: topVC)))"); fflush(stdout)
-        topVC?.dismiss(animated: true) {
-            print("HARNESS dismiss top done"); fflush(stdout)
-            completion?()
+        func walk() -> UIViewController? {
+            var topVC = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
+                .rootViewController
+            while let presented = topVC?.presentedViewController { topVC = presented }
+            return topVC
         }
+        func drain(_ remaining: Int) {
+            guard remaining > 0, let root = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
+                .rootViewController, root.presentedViewController != nil else {
+                print("HARNESS dismiss drained"); fflush(stdout)
+                completion?()
+                return
+            }
+            let topVC = walk()
+            print("HARNESS dismiss: top=\(String(describing: type(of: topVC)))"); fflush(stdout)
+            topVC?.dismiss(animated: true) {
+                print("HARNESS dismiss top done"); fflush(stdout)
+                drain(remaining - 1)
+            }
+        }
+        drain(4)
     }
 
     /// Test-only seed for the smoke tour's fullscreen capture: the adopted

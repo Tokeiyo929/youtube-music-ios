@@ -202,11 +202,19 @@ enum TestHarness {
                                                                                                 // is a Button, so the sheet
                                                                                                 // opens programmatically —
                                                                                                 // no UIKit shim needed. The
-                                                                                                // share sheet must close
-                                                                                                // first (a present over a
-                                                                                                // presented activity sheet
-                                                                                                // fails silently), then the
-                                                                                                // SwiftUI comment sheet
+                                                                                                // whole presentation stack
+                                                                                                // must drain first: the
+                                                                                                // comment sheet's binding
+                                                                                                // lives on the player
+                                                                                                // content, which cannot
+                                                                                                // present while the search
+                                                                                                // sheet still holds the
+                                                                                                // window (run 47486005576:
+                                                                                                // dismissing the share top
+                                                                                                // left the search sheet up
+                                                                                                // and the present was
+                                                                                                // silently refused), then
+                                                                                                // the SwiftUI comment sheet
                                                                                                 // slides in and its first
                                                                                                 // reply/main page fetches
                                                                                                 // over the network. 3s covers
