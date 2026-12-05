@@ -779,8 +779,26 @@ struct PlayHistoryGroup: Hashable {
 
 enum LocalPlayHistory {
     static let storageKey = "local_play_history"
+    // YouTube Music's pause-watch-history flag: its own key so arming or
+    // lifting the pause never touches the timeline, and clearAll leaves
+    // the setting alone.
+    static let pausedKey = "local_play_history_paused"
+
+    /// While paused, new plays stop entering the store — existing entries
+    /// stay put and the 最近播放 timeline freezes; lifting the pause
+    /// resumes recording where it left off.
+    static func isPaused(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: pausedKey)
+    }
+
+    static func setPaused(_ paused: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(paused, forKey: pausedKey)
+    }
 
     static func record(bvid: String, at date: Date = Date(), defaults: UserDefaults = .standard) {
+        // The pause is enforced here so every caller obeys it, not just
+        // the one the player remembers to guard.
+        guard !isPaused(defaults: defaults) else { return }
         var tally = all(defaults: defaults)
         tally[bvid] = date.timeIntervalSince1970
         defaults.set(tally, forKey: storageKey)

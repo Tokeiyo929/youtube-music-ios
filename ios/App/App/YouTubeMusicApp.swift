@@ -156,6 +156,7 @@ final class MusicPlayerModel {
         likedBvids = LocalLikeStore.liked()
         dislikedBvids = LocalDislikeStore.disliked()
         recentBvids = LocalPlayHistory.recentBvids()
+        isWatchHistoryPaused = LocalPlayHistory.isPaused()
         preferredVideoQuality = LocalQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
         repeatMode = LocalPlaybackModeStore.repeatMode()
@@ -776,6 +777,20 @@ final class MusicPlayerModel {
         LocalPlayHistory.clearAll()
         recentBvids = LocalPlayHistory.recentBvids()
         note("history cleared")
+    }
+
+    /// Mirrors LocalPlayHistory's pause flag so the settings toggle and the
+    /// queue-sheet banner observe it — SwiftUI re-renders on this property,
+    /// not on the UserDefaults write behind it.
+    private(set) var isWatchHistoryPaused = false
+
+    /// YouTube Music's pause watch history: arms or lifts the store-level
+    /// pause. Existing entries survive both ways; arming only freezes new
+    /// plays out of the timeline.
+    func setWatchHistoryPaused(_ paused: Bool) {
+        LocalPlayHistory.setPaused(paused)
+        isWatchHistoryPaused = paused
+        note(paused ? "watch history paused" : "watch history resumed")
     }
 
     /// The raw when-did-I-play-this map, read live for the queue sheet's
@@ -2486,6 +2501,9 @@ struct MusicHomeView: View {
                     Button("清除缓存", role: .destructive) { player.clearStreamCache() }
                 }
                 Section("播放历史") {
+                    Button(player.isWatchHistoryPaused ? "暂停记录最近播放 ✓" : "暂停记录最近播放") {
+                        player.setWatchHistoryPaused(!player.isWatchHistoryPaused)
+                    }
                     Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
                 }
                 Section("听歌统计") {
@@ -5301,6 +5319,18 @@ struct QueueView: View {
                     .onMove(perform: isReordering && query.isEmpty ? { source, destination in
                         player.moveQueue(from: source, to: destination)
                     } : nil)
+                    // 历史暂停 (YTM's "History is paused" notice): the pause
+                    // freezes the timeline without wiping it, so the notice
+                    // rides above the section whether or not old rows render.
+                    if player.isWatchHistoryPaused {
+                        Section {
+                            Label("历史记录已暂停，新播放不会保存", systemImage: "pause.circle")
+                                .font(.footnote)
+                                .foregroundStyle(PlayerStyle.muted)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .listRowBackground(Color.clear)
+                        }
+                    }
                     // 最近播放 (YouTube Music History): the tracks this
                     // queue served, bucketed 今天/昨天/本周/更早 like the
                     // site's History page, each bucket most recent first.

@@ -33,6 +33,7 @@ struct CorePlaybackTests {
         resumePositionChecks()
         playHistoryChecks()
         playHistoryGroupChecks()
+        watchHistoryPauseChecks()
         searchHistoryChecks()
         biliDirectChecks()
         relatedDecodeChecks()
@@ -536,6 +537,29 @@ struct CorePlaybackTests {
         // Clearing leaves the storage sane: a fresh record starts over.
         LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 500), defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E"], "history records again after a clear")
+    }
+
+    /// The pause switch (YouTube Music's pause watch history): while armed,
+    /// record() is a no-op and older entries stay untouched; lifting the
+    /// pause lets recording resume, and clearing history leaves the flag
+    /// alone since it rides its own key.
+    static func watchHistoryPauseChecks() {
+        let suite = "coretest.historypause.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalPlayHistory.isPaused(defaults: defaults), "the pause starts off")
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 100), defaults: defaults)
+        LocalPlayHistory.setPaused(true, defaults: defaults)
+        precondition(LocalPlayHistory.isPaused(defaults: defaults), "the pause arms")
+        LocalPlayHistory.record(bvid: "BV11113zgENH", at: Date(timeIntervalSince1970: 200), defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E"], "paused plays never enter the timeline")
+        LocalPlayHistory.setPaused(false, defaults: defaults)
+        LocalPlayHistory.record(bvid: "BV11113zgENH", at: Date(timeIntervalSince1970: 300), defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV11113zgENH", "BV1d6Et6WE8E"], "lifting the pause resumes recording")
+        LocalPlayHistory.clearAll(defaults: defaults)
+        precondition(!LocalPlayHistory.isPaused(defaults: defaults), "clearing history leaves the pause flag alone")
     }
 
     /// The History page's bucketing (YouTube Music's 今天/昨天/本周/更早):
