@@ -84,6 +84,20 @@ final class MusicPlayerModel {
         note("speed \(PlaybackState.playbackSpeedLabel(speed))")
     }
 
+    /// Press-and-hold 2x (YouTube Music's hold gesture): a temporary rate
+    /// while the thumb is down. Release restores the persisted pick, so a
+    /// hold never rewrites the 倍速 menu's choice. No rate change while
+    /// paused — applying would have no sound to speed up anyway.
+    private(set) var isHoldSpeedActive = false
+    func setHoldSpeed(on: Bool) {
+        guard on != isHoldSpeedActive, activePlayer.currentItem != nil else { return }
+        isHoldSpeedActive = on
+        let rate = on ? 2.0 : playbackSpeed
+        if isPlaying { activePlayer.rate = Float(rate) }
+        updateNowPlaying()
+        note("hold speed \(on ? "on" : "off")")
+    }
+
     /// Downloads management (YouTube Music's downloads page): one sheet
     /// listing every cached track with per-row removal.
     var isCacheManagerPresented = false
@@ -2781,6 +2795,17 @@ struct MusicHomeView: View {
                     Task { dx < 0 ? await player.skipForward() : await player.skipBackward() }
                 }
         )
+        // Press-and-hold 2x, YouTube Music's hold gesture: pressing the
+        // artwork doubles the rate and releasing restores the persisted
+        // pick. The pressing callback fires on touch-down, so the speed-up
+        // starts without waiting for a duration threshold; a large
+        // minimumDuration keeps the perform closure (which fires only
+        // after it) out of the way, and a 44pt maximumDistance lets the
+        // swipe-to-skip drag cancel the hold on its way out.
+        .onLongPressGesture(minimumDuration: 10, maximumDistance: 44) {
+        } onPressingChanged: { pressing in
+            player.setHoldSpeed(on: pressing)
+        }
         .overlay(alignment: .bottomTrailing) {
             if player.mode == .audio {
                 Image(systemName: "music.note")
