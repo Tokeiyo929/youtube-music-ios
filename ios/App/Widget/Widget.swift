@@ -1,0 +1,85 @@
+import SwiftUI
+import WidgetKit
+
+/// 桌面小组件 (YTM's home-screen widget): 三个静态入口——点封面回主
+/// 界面, 队列/搜索直达对应 sheet。没有 App Group 可用, 跨进程只有
+/// widgetURL 一条路, 所以做成入口组而不是正在播放卡片; 路由由主 App
+/// 的 onOpenURL 解析 host 分流。
+struct WidgetEntry: TimelineEntry {
+    let date: Date
+}
+
+struct WidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> WidgetEntry { WidgetEntry(date: Date()) }
+
+    func getSnapshot(in context: Context, completion: @escaping (WidgetEntry) -> Void) {
+        completion(WidgetEntry(date: Date()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<WidgetEntry>) -> Void) {
+        completion(Timeline(entries: [WidgetEntry(date: Date())], policy: .never))
+    }
+}
+
+/// Entry rows share one pill style: full-width tappable, semibold label
+/// plus its system glyph, translucent card on the dark tile.
+private struct WidgetLink: View {
+    let title: String
+    let icon: String
+    let destination: String
+
+    var body: some View {
+        Link(destination: URL(string: destination)!) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.12)))
+        }
+    }
+}
+
+struct WidgetRootView: View {
+    @Environment(\.widgetFamily) private var family
+    var entry: WidgetProvider.Entry
+
+    var body: some View {
+        if family == .systemSmall {
+            // Small tiles get one big entry: the widget's whole face
+            // returns to the now-playing home.
+            Link(destination: URL(string: "youtubemusic://open")!) {
+                Label("正在播放", systemImage: "play.circle.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 60)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.80, green: 0.11, blue: 0.15)))
+            }
+            .containerBackground(for: .widget) { Color(red: 0.08, green: 0.08, blue: 0.10) }
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                Link(destination: URL(string: "youtubemusic://open")!) {
+                    Label("正在播放", systemImage: "play.circle.fill")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.80, green: 0.11, blue: 0.15)))
+                }
+                WidgetLink(title: "播放队列", icon: "list.bullet", destination: "youtubemusic://queue")
+                WidgetLink(title: "搜索", icon: "magnifyingglass", destination: "youtubemusic://search")
+            }
+            .containerBackground(for: .widget) { Color(red: 0.08, green: 0.08, blue: 0.10) }
+        }
+    }
+}
+
+@main
+struct QuickPlayWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "QuickPlayWidget", provider: WidgetProvider()) { entry in
+            WidgetRootView(entry: entry)
+        }
+        .configurationDisplayName("快捷播放")
+        .description("直达正在播放、播放队列与搜索")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}

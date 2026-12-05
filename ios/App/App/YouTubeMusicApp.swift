@@ -68,6 +68,17 @@ struct YouTubeMusicApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await player.consumeShortcutQuery() } }
                 }
+                // 桌面小组件直达 (YTM's home-screen widget): widgetURL 的
+                // host 分流——queue/search 翻对应 sheet, 其余目标只前台化
+                // 回主界面 (App 本体就是正在播放页)。
+                .onOpenURL { url in
+                    guard url.scheme == "youtubemusic" else { return }
+                    switch url.host?.lowercased() {
+                    case "queue": player.isQueuePresented = true
+                    case "search": player.isSearchPresented = true
+                    default: break
+                    }
+                }
                 // The append actions' one shared confirmation (YTM's
                 // add-to-queue snackbar): the root owns the single
                 // presentation site so every page's append lands here.
