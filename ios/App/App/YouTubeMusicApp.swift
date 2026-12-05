@@ -2820,6 +2820,35 @@ struct MusicHomeView: View {
         return CGSize(width: width, height: width * 9 / 16)
     }
 
+    /// 20-radio-start 的 probe 本体：从 body 的 harness 闭包里抽出来，
+    /// 否则整条 async 推断链压进 body 会让 type-checker 爆炸
+    /// （2823 failed to produce diagnostic, CI 47562661459）。
+    private func runRadioStartProbe() async {
+        guard let bvid = player.recentBvids.first,
+              let track = player.queue.first(where: { $0.bvid == bvid }) else {
+            print("HARNESS radioStartProbe probe: no recent queue match, skip"); fflush(stdout)
+            return
+        }
+        let historyAt = LocalPlayHistory.all()[bvid]
+        print("HARNESS radioStartProbe probe: before[bvid=\(bvid) seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map(String.init) ?? "nil")]"); fflush(stdout)
+        player.toggleRadioSeed(bvid: bvid, title: track.title)
+        player.note("radio start probe \(bvid)")
+        await player.startSearchResultRadio(
+            BiliSearchItem(bvid: bvid, title: track.title, author: "",
+                           durationSeconds: 0, pic: nil, play: 0),
+            album: "电台")
+        print("HARNESS radioStartProbe probe: afterStart[queue=\(player.queue.count) radioOn=\(player.isRadioOn) head=\(player.queue.first?.bvid ?? "nil")]"); fflush(stdout)
+        player.note("radio started q=\(player.queue.count) on=\(player.isRadioOn)")
+        player.removeRadioSeed(bvid: bvid)
+        player.removePlayHistory(bvid: bvid)
+        if let historyAt {
+            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt))
+        }
+        player.setRadio(on: false)
+        print("HARNESS radioStartProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyCount=\(LocalPlayHistory.all().count) radioOn=\(player.isRadioOn)]"); fflush(stdout)
+        player.note("radio probe restored seeded=\(LocalRadioSeeds.isSeeded(bvid))")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3159,33 +3188,9 @@ struct MusicHomeView: View {
                 // (play(at:) 刷新时间戳), radio 开关关回 (惰性, 队列不还原,
                 // 队列非持久化)。playCounts +1 是真实计数不还原。
                 print("HARNESS radioStartProbe fired"); fflush(stdout)
-                // 显式 Success/Failure：体内 await 的 Task 在 () -> Void 闭包
-                // 上下文里 init(priority:operation:) 重载歧义（CI 47562399975）。
-                Task<Void, Never> {
-                    guard let bvid = model.recentBvids.first,
-                          let track = model.queue.first(where: { $0.bvid == bvid }) else {
-                        print("HARNESS radioStartProbe probe: no recent queue match, skip"); fflush(stdout)
-                        return
-                    }
-                    let historyAt = LocalPlayHistory.all()[bvid]
-                    print("HARNESS radioStartProbe probe: before[bvid=\(bvid) seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map(String.init) ?? "nil")]"); fflush(stdout)
-                    model.toggleRadioSeed(bvid: bvid, title: track.title)
-                    model.note("radio start probe \(bvid)")
-                    await model.startSearchResultRadio(
-                        BiliSearchItem(bvid: bvid, title: track.title, author: "",
-                                       durationSeconds: 0, pic: nil, play: 0),
-                        album: "电台")
-                    print("HARNESS radioStartProbe probe: afterStart[queue=\(model.queue.count) radioOn=\(model.isRadioOn) head=\(model.queue.first?.bvid ?? "nil")]"); fflush(stdout)
-                    model.note("radio started q=\(model.queue.count) on=\(model.isRadioOn)")
-                    model.removeRadioSeed(bvid: bvid)
-                    model.removePlayHistory(bvid: bvid)
-                    if let historyAt {
-                        model.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt))
-                    }
-                    model.setRadio(on: false)
-                    print("HARNESS radioStartProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyCount=\(LocalPlayHistory.all().count) radioOn=\(model.isRadioOn)]"); fflush(stdout)
-                    model.note("radio probe restored seeded=\(LocalRadioSeeds.isSeeded(bvid))")
-                }
+                // probe 本体在 runRadioStartProbe()：巨型 async 闭包留在
+                // body 会把 type-checker 推过悬崖（CI 47562399975/47562661459）。
+                Task<Void, Never> { await self.runRadioStartProbe() }
             })
         }
     }
