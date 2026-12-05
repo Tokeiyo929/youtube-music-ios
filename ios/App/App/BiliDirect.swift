@@ -493,6 +493,68 @@ enum BiliSpace {
     }
 }
 
+// MARK: - 搜索联想
+
+/// 搜索联想（s.search.bilibili.com/main/suggest）：免签名、免 wbi、
+/// 免 buvid，与搜索列表同一套浏览器 UA + Referer 门禁。返回形状
+/// `{code:0,result:{tag:[{term,value,name,...}]}}`，无建议时
+/// `code:3` 且 tag 为空——两种码都是合法形状，decode 统一归空数组。
+/// 只取 `term`（纯文本）；`name` 里的 `<em class="suggest_high_light">`
+/// 高亮标记留给网页渲染，不进 UI。
+enum BiliSuggest {
+    /// 联想上限：YTM 的建议行也就一屏；API 本身一拍最多 10 条。
+    static let cap = 8
+
+    /// term 走 URLComponents 百分号编码（CJK 与空格安全）。
+    static func requestURL(term: String) -> URL? {
+        var components = URLComponents(string: "https://s.search.bilibili.com/main/suggest")
+        components?.queryItems = [
+            URLQueryItem(name: "main_ver", value: "v1"),
+            URLQueryItem(name: "term", value: term),
+        ]
+        return components?.url
+    }
+
+    /// 全宽容解码：一行坏形状只丢自己，不陪葬整个 tag 数组。所以
+    /// Row 的 init(from:) 里没有一处会抛错的硬类型断言——term 漂移成
+    /// 数字时降级成字符串而不是把 typeMismatch 抛给 JSONDecoder。
+    static func decode(_ data: Data) -> [String] {
+        struct Payload: Decodable {
+            struct Result: Decodable { let tag: [Row]? }
+            struct Row: Decodable {
+                let term: String?
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    // try? 包住 decodeIfPresent：字符串原样，数字漂移
+                    // 降级成字符串，其余归 nil——坏形状只丢自己（宽容
+                    // 化铁律），不把 typeMismatch 抛给 JSONDecoder。
+                    if let s = try? c.decodeIfPresent(String.self, forKey: .term) {
+                        term = s
+                    } else if let i = try? c.decodeIfPresent(Int.self, forKey: .term) {
+                        term = String(i)
+                    } else {
+                        term = nil
+                    }
+                }
+                private enum CodingKeys: String, CodingKey { case term }
+            }
+            let code: Int?
+            let result: Result?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let rows = payload.result?.tag else { return [] }
+        var seen = Set<String>()
+        var terms: [String] = []
+        for row in rows {
+            guard let term = row.term?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !term.isEmpty, seen.insert(term).inserted else { continue }
+            terms.append(term)
+            if terms.count == cap { break }
+        }
+        return terms
+    }
+}
+
 // MARK: - 直连客户端
 
 /// App 直连 B 站的搜索与 cid 解析客户端。worker 侧搜索路线已被
@@ -571,6 +633,17 @@ final class BiliDirectClient {
         }
         print("SEARCHU fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         throw BiliDirectError.badSearchResponse
+    }
+
+    /// 搜索联想：suggest 端点免签名免 buvid，浏览器 UA + Referer 即过。
+    /// 解码层不抛错（坏载荷归空数组），传输错误才向上抛，由 UI 静默
+    /// 吞掉——联想是锦上添花，不值得打断搜索主流程。
+    func suggestions(term: String) async throws -> [String] {
+        guard let url = BiliSuggest.requestURL(term: term) else { return [] }
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://www.bilibili.com/")
+        )
+        return BiliSuggest.decode(data)
     }
 
     /// UP 主投稿列表：x/space/wbi/arc/search。四道门禁全要——wbi 签名

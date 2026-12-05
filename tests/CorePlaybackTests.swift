@@ -1538,6 +1538,41 @@ struct CorePlaybackTests {
             Data("{\"code\":0,\"data\":{\"b_3\":\"only-half\"}}".utf8)) == nil,
             "a half pair is rejected")
 
+        // Suggest decode (s.search.bilibili.com/main/suggest): term rows
+        // feed the typing suggestions. One poisoned row must only drop
+        // itself — the numeric-drift row is the exact shape that a hard
+        // type assertion would turn into a whole-array decode failure.
+        let suggestJSON = """
+        {"code":0,"result":{"tag":[
+          {"term":"周深","value":"周深","ref":0,"name":"<em class=\\"suggest_high_light\\">周深</em>","spid":5},
+          {"term":"周深歌曲合集","value":"周深歌曲合集","ref":0,"name":"x","spid":5},
+          {"term":"  周深  ","value":"  周深  ","ref":0,"name":"x","spid":5},
+          {"term":123,"value":"123","ref":0,"name":"x","spid":5},
+          {"value":"没有term","ref":0,"name":"x","spid":5},
+          {"term":"","value":"","ref":0,"name":"x","spid":5},
+          {"term":"周深","value":"周深","ref":0,"name":"x","spid":5},
+          {"term":null,"value":null,"ref":0,"name":"x","spid":5}
+        ]}}
+        """
+        let suggestions = BiliSuggest.decode(Data(suggestJSON.utf8))
+        precondition(suggestions == ["周深", "周深歌曲合集", "123"],
+                     "trimmed non-empty terms survive; missing/empty/duplicate/null rows drop; numeric term coerces")
+        precondition(BiliSuggest.decode(Data("{\"code\":3,\"result\":{\"tag\":[]}}".utf8)) == [],
+                     "the no-suggestion code 3 body decodes empty")
+        precondition(BiliSuggest.decode(Data("{\"code\":0}".utf8)) == [], "a result-less body decodes empty")
+        precondition(BiliSuggest.decode(Data("not-json".utf8)) == [], "garbage bytes decode empty")
+
+        let capJSON = "{\"code\":0,\"result\":{\"tag\":[" +
+            (0..<12).map { "{\"term\":\"t\($0)\"}" }.joined(separator: ",") + "]}}"
+        let capped = BiliSuggest.decode(Data(capJSON.utf8))
+        precondition(capped.count == BiliSuggest.cap && capped.last == "t7",
+                     "decode caps the list at \(BiliSuggest.cap) suggestions")
+
+        precondition(
+            BiliSuggest.requestURL(term: "周 深")?.query == "main_ver=v1&term=%E5%91%A8%20%E6%B7%B1",
+            "the term percent-encodes CJK and spaces into the query"
+        )
+
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """

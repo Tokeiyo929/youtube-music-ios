@@ -3282,6 +3282,10 @@ struct MusicSearchView: View {
     @State private var pendingBvids: Set<String> = []
     /// Recent terms: the same persisted store the queue search feeds.
     @State private var searchHistory = LocalSearchHistory.all()
+    /// 打字中的实时联想（YTM 的 suggestions row）：防抖 250ms 拉一次
+    /// suggest 端点；提交后清空，让位给结果列表。
+    @State private var suggestions: [String] = []
+    @State private var suggestTask: Task<Void, Never>?
     @FocusState private var fieldFocused: Bool
 
     private var queuedBvids: Set<String> { Set(player.queue.map(\.bvid)) }
@@ -3304,6 +3308,8 @@ struct MusicSearchView: View {
         failureDetail = nil
         results = []
         users = []
+        suggestTask?.cancel()
+        suggestions = []
         Task {
             defer { isSearching = false }
             switch kind {
@@ -3370,6 +3376,9 @@ struct MusicSearchView: View {
         .sheet(isPresented: $isSpacePresented) {
             spaceSheet
         }
+        .onChange(of: query) { _, newValue in
+            refreshSuggestions(newValue)
+        }
         .onAppear {
             // Harness seed (the QueueView's harnessQueueFilter contract:
             // state exists before presentation, consumed exactly once at
@@ -3396,6 +3405,7 @@ struct MusicSearchView: View {
                     query = ""
                     results = []
                     users = []
+                    suggestions = []
                     failure = false
                     fieldFocused = true
                 } label: {
@@ -3429,6 +3439,11 @@ struct MusicSearchView: View {
                     .multilineTextAlignment(.center)
             }
             Spacer()
+        } else if !suggestions.isEmpty {
+            // YTM's typing suggestions: live rows replace stale results
+            // while the field holds an unsubmitted query. Submit clears
+            // the list so the result set takes over again.
+            suggestionList
         } else if query.isEmpty {
             historyList
         } else if kind == .users {
@@ -3471,6 +3486,38 @@ struct MusicSearchView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .listRowBackground(Color.clear)
             }
+        }
+    }
+
+    private var suggestionList: some View {
+        List {
+            Section("搜索联想") {
+                ForEach(suggestions, id: \.self) { term in
+                    Button {
+                        runSearch(term)
+                    } label: {
+                        Label(term, systemImage: "magnifyingglass")
+                    }
+                }
+            }
+        }
+    }
+
+    /// 防抖拉联想：每次键入取消上一次的拉取，静默 250ms 后再打
+    /// suggest 端点；传输失败静默吞掉——联想失败不值得打扰搜索主流程。
+    private func refreshSuggestions(_ term: String) {
+        suggestTask?.cancel()
+        let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else {
+            suggestions = []
+            return
+        }
+        suggestTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            let fetched = (try? await BiliDirectClient.shared.suggestions(term: keyword)) ?? []
+            guard !Task.isCancelled else { return }
+            suggestions = fetched
         }
     }
 
