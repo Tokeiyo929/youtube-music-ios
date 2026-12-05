@@ -682,8 +682,13 @@ struct BiliCommentPage: Equatable {
                 let is_end: Bool
                 let all_count: Int
             }
-            let replies: [Reply]?
-            let cursor: Cursor
+            // 完整 body 走同一入口（生产与 core 测试同构），信封里剥
+            // data 节；code != 0 的拒绝体没有 data，自然解出 nil。
+            struct PayloadData: Decodable {
+                let replies: [Reply]?
+                let cursor: Cursor
+            }
+            let data: PayloadData?
         }
         func comment(from reply: Payload.Reply) -> BiliComment {
             BiliComment(
@@ -697,13 +702,14 @@ struct BiliCommentPage: Equatable {
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now)
             )
         }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
-        let comments = (payload.replies ?? []).map(comment(from:))
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let body = payload.data else { return nil }
+        let comments = (body.replies ?? []).map(comment(from:))
         return BiliCommentPage(
             comments: comments,
-            nextCursor: payload.cursor.next,
-            isEnd: payload.cursor.is_end,
-            allCount: payload.cursor.all_count
+            nextCursor: body.cursor.next,
+            isEnd: body.cursor.is_end,
+            allCount: body.cursor.all_count
         )
     }
 }
@@ -726,11 +732,16 @@ struct BiliThreadPage: Equatable {
                 let content: Content
             }
             struct Page: Decodable { let count: Int }
-            let replies: [Reply]?
-            let page: Page
+            // 与 BiliCommentPage 同款信封剥壳。
+            struct PayloadData: Decodable {
+                let replies: [Reply]?
+                let page: Page
+            }
+            let data: PayloadData?
         }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
-        let comments = (payload.replies ?? []).map { reply in
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let body = payload.data else { return nil }
+        let comments = (body.replies ?? []).map { reply in
             BiliComment(
                 id: reply.rpid_str,
                 uname: reply.member.uname,
@@ -742,6 +753,6 @@ struct BiliThreadPage: Equatable {
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now)
             )
         }
-        return BiliThreadPage(comments: comments, count: payload.page.count)
+        return BiliThreadPage(comments: comments, count: body.page.count)
     }
 }
