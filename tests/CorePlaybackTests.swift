@@ -47,6 +47,7 @@ struct CorePlaybackTests {
         playlistOrderChecks()
         localPlaylistStoreChecks()
         playlistBackupChecks()
+        cloudBackupChecks()
         searchScopeChecks()
         versionFilterChecks()
         queueStoreChecks()
@@ -986,6 +987,39 @@ struct CorePlaybackTests {
         let mixed = PlaylistBackup.importJSON("{\"version\":1,\"playlists\":[{\"name\":\"  \",\"bvids\":[\"A\"]},{\"name\":\"通勤\",\"bvids\":[\"E\",\"\"]}]} ", defaults: defaults)
         precondition(mixed == .init(listsCreated: 1, listsMerged: 0, tracksAdded: 1), "the mixed payload counts the one real list")
         precondition(LocalPlaylistStore.playlists(defaults: defaults).contains(where: { $0.name == "通勤" && $0.bvids == ["E"] }), "the real list lands with blanks filtered")
+    }
+
+    /// Cloud playlist backup (CloudBackupKey + PlaylistCloudBackup wire
+    /// helpers): the token reads and saves trim with a blank save erasing
+    /// the key, the upload body carries the text under "payload", both
+    /// wire decoders pin the snake_case updated_at spelling, and garbage
+    /// bytes decode nil.
+    static func cloudBackupChecks() {
+        let suite = "coretest.cloudbackup.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        precondition(CloudBackupKey.token(defaults: defaults) == nil, "an unset token reads nil")
+        CloudBackupKey.save("  pass 123  ", defaults: defaults)
+        precondition(CloudBackupKey.token(defaults: defaults) == "pass 123", "the save trims whitespace off both ends")
+        CloudBackupKey.save("   ", defaults: defaults)
+        precondition(CloudBackupKey.token(defaults: defaults) == nil, "a blank save erases the key — a mistyped token never lingers")
+
+        let body = PlaylistCloudBackup.uploadBody(payload: "备份文本")
+        precondition(body != nil, "the upload body serializes")
+        let bodyJSON = try! JSONSerialization.jsonObject(with: body!) as? [String: String]
+        precondition(bodyJSON?["payload"] == "备份文本", "the body carries the text under the payload key")
+
+        let upload = PlaylistCloudBackup.uploadResult(from: Data("{\"size\":42,\"lists\":3,\"tracks\":11,\"updated_at\":\"2026-12-05\"}".utf8))
+        precondition(upload == .init(size: 42, lists: 3, tracks: 11, updatedAt: "2026-12-05"), "the upload wire decodes with the snake_case timestamp")
+
+        let stored = PlaylistCloudBackup.storedBackup(from: Data("{\"payload\":\"备份文本\",\"updated_at\":\"2026-12-05\"}".utf8))
+        precondition(stored == .init(payload: "备份文本", updatedAt: "2026-12-05"), "the restore wire hands back the original text")
+
+        precondition(PlaylistCloudBackup.uploadResult(from: Data("not json".utf8)) == nil, "garbage upload bytes are nil")
+        precondition(PlaylistCloudBackup.storedBackup(from: Data("{\"size\":1}".utf8)) == nil, "a wire shape without payload is nil")
     }
 
     /// Search filter chips (PlaybackState.searchPasses + labels): a blank

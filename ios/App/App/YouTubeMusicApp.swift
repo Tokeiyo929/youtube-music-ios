@@ -1727,6 +1727,46 @@ final class MusicPlayerModel {
         Task { await precacheAudio() }
     }
 
+    // MARK: 歌单云备份 (myfood-worker 的 /api/music/playlists/backup)
+
+    /// Uploads the current store's export text under the saved cloud
+    /// token; the worker keeps one latest backup per token. Returns a
+    /// one-line outcome for the CacheView row (nil = nothing to upload,
+    /// no token, or transport failure — all noted).
+    @discardableResult
+    func uploadCloudBackup() async -> String? {
+        guard let token = CloudBackupKey.token() else {
+            note("cloud backup no token")
+            return nil
+        }
+        guard let payload = PlaylistBackup.exportJSON() else { return nil }
+        guard let result = await catalog.uploadBackup(token: token, payload: payload, note: note) else { return nil }
+        return "云端已更新：\(result.lists) 个歌单，\(result.tracks) 首歌"
+    }
+
+    /// Fetches the stored backup text and runs the same merge import as
+    /// the file path, so a stale cloud copy can never wipe newer local
+    /// edits either. Returns a one-line outcome.
+    @discardableResult
+    func restoreCloudBackup() async -> String? {
+        guard let token = CloudBackupKey.token() else {
+            note("cloud restore no token")
+            return nil
+        }
+        switch await catalog.restoreBackup(token: token, note: note) {
+        case .notFound:
+            return "云端还没有备份，先在别的设备上传"
+        case .failed:
+            return nil
+        case .stored(let stored):
+            guard let outcome = PlaylistBackup.importJSON(stored.payload) else {
+                note("cloud restore unrecognized")
+                return "云端备份无法识别"
+            }
+            return "恢复完成：新建 \(outcome.listsCreated) 个歌单，并入 \(outcome.listsMerged) 个，新增 \(outcome.tracksAdded) 首歌"
+        }
+    }
+
     // MARK: Sleep timer (YouTube Music's overflow menu)
 
     private(set) var sleepDeadline: Date?
@@ -1993,6 +2033,7 @@ extension MusicPlayerModel {
 @MainActor final class MusicCatalog {
     static let playsEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/plays")!
     private let endpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/tracks")!
+    static let playlistsBackupEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/playlists/backup")!
     func load(note: @escaping (String) -> Void = { _ in }) async -> [DemoTrack] {
         var request = URLRequest(url: endpoint)
         request.timeoutInterval = 8
@@ -2089,6 +2130,64 @@ extension MusicPlayerModel {
         danmakuCache[cid] = parsed
         note("danmaku http=\(status) count=\(parsed.count)")
         return parsed
+    }
+
+    /// Uploads one backup text to the worker's playlist backup route (the
+    /// token rides the x-backup-token header, the payload as JSON body).
+    /// Same failure doctrine as load: nil on any transport/status/decode
+    /// problem with `note` carrying the distinction for the screen.
+    func uploadBackup(token: String, payload: String, note: @escaping (String) -> Void = { _ in }) async -> PlaylistCloudBackup.UploadResult? {
+        guard let body = PlaylistCloudBackup.uploadBody(payload: payload) else {
+            note("backup upload body failed")
+            return nil
+        }
+        var request = URLRequest(url: MusicCatalog.playlistsBackupEndpoint)
+        request.timeoutInterval = 8
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(token, forHTTPHeaderField: "x-backup-token")
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+            note("backup upload transport failed")
+            return nil
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200, let result = PlaylistCloudBackup.uploadResult(from: data) else {
+            note("backup upload http=\(status) bytes=\(data.count)")
+            return nil
+        }
+        note("backup uploaded lists=\(result.lists) tracks=\(result.tracks)")
+        return result
+    }
+
+    /// Fetches the stored backup text. notFound is the worker's 404 — the
+    /// token has no cloud copy yet, a legitimate first-run state the UI
+    /// words differently from a transport failure.
+    enum BackupRestoreOutcome {
+        case stored(PlaylistCloudBackup.StoredBackup)
+        case notFound
+        case failed
+    }
+
+    func restoreBackup(token: String, note: @escaping (String) -> Void = { _ in }) async -> BackupRestoreOutcome {
+        var request = URLRequest(url: MusicCatalog.playlistsBackupEndpoint)
+        request.timeoutInterval = 8
+        request.setValue(token, forHTTPHeaderField: "x-backup-token")
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+            note("backup restore transport failed")
+            return .failed
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        if status == 404 {
+            note("backup restore: 云端还没有备份")
+            return .notFound
+        }
+        guard status == 200, let stored = PlaylistCloudBackup.storedBackup(from: data) else {
+            note("backup restore http=\(status)")
+            return .failed
+        }
+        note("backup restore http=200 bytes=\(data.count)")
+        return .stored(stored)
     }
 }
 
@@ -5337,6 +5436,8 @@ private struct CacheView: View {
     @State private var backupURL: URL?
     @State private var isImporting = false
     @State private var importNote: String?
+    @State private var cloudToken = ""
+    @State private var cloudNote: String?
 
     private var summaries: [(bvid: String, bytes: Int)] {
         StreamCache.groupedSummaries(entries)
@@ -5362,6 +5463,36 @@ private struct CacheView: View {
                     }
                     if let importNote {
                         Text(importNote)
+                            .font(.footnote)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+                // 歌单云备份 (myfood-worker 的 backup 路由): one passcode
+                // per device gates it — the token rides the x-backup-token
+                // header. Upload stores the current export text; restore
+                // runs the same merge import as the file path. The field
+                // saves on either button press, so editing and acting is
+                // one tap.
+                Section("云端备份") {
+                    TextField("云端口令", text: $cloudToken)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        guard saveCloudToken() else { return }
+                        cloudNote = "上传中…"
+                        Task { cloudNote = await player.uploadCloudBackup() ?? "上传失败" }
+                    } label: {
+                        Label("上传到云端", systemImage: "icloud.and.arrow.up")
+                    }
+                    Button {
+                        guard saveCloudToken() else { return }
+                        cloudNote = "恢复中…"
+                        Task { cloudNote = await player.restoreCloudBackup() ?? "恢复失败" }
+                    } label: {
+                        Label("从云端恢复", systemImage: "icloud.and.arrow.down")
+                    }
+                    if let cloudNote {
+                        Text(cloudNote)
                             .font(.footnote)
                             .foregroundStyle(PlayerStyle.muted)
                     }
@@ -5429,6 +5560,7 @@ private struct CacheView: View {
                 player.refreshCacheStats()
                 entries = StreamCache.directoryEntries()
                 rebuildBackupFile()
+                cloudToken = CloudBackupKey.token() ?? ""
             }
         }
         .preferredColorScheme(.dark)
@@ -5436,6 +5568,18 @@ private struct CacheView: View {
 
     private func title(for bvid: String) -> String {
         player.queue.first(where: { $0.bvid == bvid })?.title ?? bvid
+    }
+
+    /// Persists the field's trimmed value before a cloud action; false when
+    /// it is blank, which steers the note instead of a silent request.
+    private func saveCloudToken() -> Bool {
+        let trimmed = cloudToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            cloudNote = "先填云端口令"
+            return false
+        }
+        CloudBackupKey.save(trimmed)
+        return true
     }
 
     /// Writes the export JSON to a share-ready temp file; an empty store
