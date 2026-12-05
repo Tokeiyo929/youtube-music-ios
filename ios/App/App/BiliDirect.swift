@@ -898,15 +898,16 @@ final class BiliDirectClient {
     /// （unsigned 版本 2022 起回错误页）、SPA 指纹参数（缺了 -352）、
     /// 真 buvid 对（伪造的 -352）、浏览器 UA。没有 unsigned 降级腿可换
     /// （同端点画像只有这一条），失败交给调用方降级 UI；Python 探针
-    /// fetch_space_catalog.py 用真实请求验证过全部门禁。
-    func spaceVideos(mid: UInt64, page: Int = 1) async throws -> [BiliSearchItem] {
+    /// fetch_space_catalog.py 用真实请求验证过全部门禁。order 同搜索侧：
+    /// pubdate=最新发布（缺省）、click=最多播放，随签名一起进门禁。
+    func spaceVideos(mid: UInt64, page: Int = 1, order: String = "pubdate") async throws -> [BiliSearchItem] {
         let key = try await wbiKeyWithRefresh()
         let cookie = try await realBuvidCookie()
         var params: [String: String] = [
             "mid": String(mid),
             "pn": String(page),
             "ps": "30",
-            "order": "pubdate",
+            "order": order,
         ]
         for (name, value) in BiliSpace.fingerprint { params[name] = value }
         params["wts"] = String(Int(Date().timeIntervalSince1970))

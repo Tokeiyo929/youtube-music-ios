@@ -4214,6 +4214,21 @@ private struct SpaceVideosView: View {
     @State private var failureDetail = ""
     /// 入队转圈与双击去重（同搜索页的 pendingBvids 语义）。
     @State private var pendingBvids: Set<String> = []
+    /// 投稿排序（YTM filter row 的对应物）：space arc/search 只有
+    /// pubdate（端点缺省=最新发布）与 click（最多播放）两个 order。
+    @State private var order: SpaceVideoSort = .pubdate
+
+    private enum SpaceVideoSort: String, CaseIterable {
+        case pubdate
+        case click
+
+        var label: String {
+            switch self {
+            case .pubdate: return "最新发布"
+            case .click: return "最多播放"
+            }
+        }
+    }
 
     var body: some View {
         Group {
@@ -4229,21 +4244,24 @@ private struct SpaceVideosView: View {
                 ContentUnavailableView("暂无投稿", systemImage: "person.crop.square",
                                        description: Text("该 UP 主还没有公开投稿"))
             } else {
-                List {
-                    Section {
-                        ForEach(rows, id: \.bvid) { item in
-                            spaceRow(item)
+                VStack(spacing: 0) {
+                    orderChips
+                    List {
+                        Section {
+                            ForEach(rows, id: \.bvid) { item in
+                                spaceRow(item)
+                            }
+                            if hasMoreResults {
+                                HStack { Spacer(); if isLoadingMore { ProgressView() } }
+                                    .frame(height: 44)
+                                    .onAppear { loadMore() }
+                            }
+                        } header: {
+                            Text("投稿")
                         }
-                        if hasMoreResults {
-                            HStack { Spacer(); if isLoadingMore { ProgressView() } }
-                                .frame(height: 44)
-                                .onAppear { loadMore() }
-                        }
-                    } header: {
-                        Text("投稿")
                     }
+                    .listStyle(.plain)
                 }
-                .listStyle(.plain)
             }
         }
         .navigationTitle(artistName)
@@ -4276,6 +4294,52 @@ private struct SpaceVideosView: View {
         }
     }
 
+    /// 排序 chips（同搜索页 sortChips 的惯用法）：点选即重拉首页。
+    /// 换序失败回退旧列表——排序切换不该把已有内容变成失败态。
+    private var orderChips: some View {
+        HStack(spacing: 8) {
+            ForEach(SpaceVideoSort.allCases, id: \.self) { candidate in
+                Button {
+                    switchOrder(candidate)
+                } label: {
+                    Text(candidate.label)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(order == candidate ? .white : PlayerStyle.muted)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(order == candidate ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
+                        // Fixed size: squeezed CJK glyphs vanish.
+                        .fixedSize()
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.top, 6)
+    }
+
+    private func switchOrder(_ candidate: SpaceVideoSort) {
+        guard candidate != order, let mid else { return }
+        order = candidate
+        let previous = rows
+        rows = []
+        hasMoreResults = false
+        isResolving = true
+        Task {
+            defer { isResolving = false }
+            do {
+                let fetched = try await BiliDirectClient.shared.spaceVideos(mid: mid, page: 1, order: candidate.rawValue)
+                rows = fetched
+                hasMoreResults = !fetched.isEmpty
+                print("SPACE order=\(candidate.rawValue) rows=\(fetched.count)"); fflush(stdout)
+            } catch {
+                rows = previous
+                hasMoreResults = !previous.isEmpty
+                print("SPACE order error: \(error)"); fflush(stdout)
+            }
+        }
+    }
+
     /// 滚到底时拉下一页投稿：按 bvid 去重后合并，去重后为空说明到头
     /// 了；失败同样收尾——续页不该把已拿到的一页变成失败态（同搜索页）。
     private func loadMore() {
@@ -4285,7 +4349,7 @@ private struct SpaceVideosView: View {
         Task {
             defer { isLoadingMore = false }
             do {
-                let fetched = try await BiliDirectClient.shared.spaceVideos(mid: mid, page: nextPage)
+                let fetched = try await BiliDirectClient.shared.spaceVideos(mid: mid, page: nextPage, order: order.rawValue)
                 let known = Set(rows.map(\.bvid))
                 let fresh = fetched.filter { !known.contains($0.bvid) }
                 print("SPACE more p\(nextPage) rows=\(fetched.count) fresh=\(fresh.count)"); fflush(stdout)
