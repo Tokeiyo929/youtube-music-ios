@@ -1863,6 +1863,12 @@ final class MusicPlayerModel {
     /// art). nil keeps the fixed brand background when the art never loads.
     private(set) var themeColor: Color?
 
+    /// Ambient backdrop source: the artwork downsampled for the blurred
+    /// full-bleed layer behind the player (YTM's ambient mode). Kept as a
+    /// small raster so the 56pt blur rasterizes a ~480px bitmap instead of
+    /// the CDN original.
+    private(set) var ambientArtwork: UIImage?
+
     /// Retry chip action: re-resolve streams for the current track. The
     /// playurl gate 403s signed URLs intermittently, so one tap usually
     /// brings the stream back without a relaunch.
@@ -2338,6 +2344,7 @@ extension MusicPlayerModel {
         guard artworkSource != track.artworkURL else { return }
         artworkSource = track.artworkURL
         cachedArtwork = nil
+        ambientArtwork = nil
         themeColor = nil
         updateNowPlaying()
         let source = track.artworkURL
@@ -2347,9 +2354,17 @@ extension MusicPlayerModel {
                   let image = UIImage(data: data) else { return }
             let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             let average = Self.artworkAverageColor(image)
+            // Downsample once so the ambient backdrop's blur rasterizes a
+            // small bitmap; the full-res original only feeds the color probe.
+            let ratio = min(1, 480 / max(image.size.width, 1))
+            let downscaled = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
+            let small = UIGraphicsImageRenderer(size: downscaled).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: downscaled))
+            }
             await MainActor.run {
                 guard artworkSource == source else { return }
                 cachedArtwork = artwork
+                ambientArtwork = small
                 themeColor = average.map { PlayerStyle.thematicBackground(from: $0) }
                 updateNowPlaying()
             }
@@ -2725,13 +2740,29 @@ struct MusicHomeView: View {
             .task(id: player.track.bvid) {
                 await fetchArchiveDetail(for: player.track.bvid)
             }
-            .background(
-                // Thematic background: the artwork's tint once its average
-                // color lands, the brand red until then.
-                (player.themeColor ?? PlayerStyle.background)
-                    .ignoresSafeArea()
-                    .animation(.easeInOut(duration: 0.5), value: player.themeColor)
-            )
+            .background {
+                // Ambient mode: the artwork blown up, heavily blurred and
+                // pushed behind the thematic tint — the player backdrop
+                // paints from the album art the way YTM's does. The tint
+                // relaxes to a veil once the art decodes; until then (and
+                // on failure) it stays the solid brand background.
+                ZStack {
+                    if let ambient = player.ambientArtwork {
+                        Image(uiImage: ambient)
+                            .resizable()
+                            .scaledToFill()
+                            .clipped()
+                            .blur(radius: 56)
+                            .scaleEffect(1.35)
+                            .ignoresSafeArea()
+                            .transition(.opacity)
+                    }
+                    (player.themeColor ?? PlayerStyle.background)
+                        .opacity(player.ambientArtwork == nil ? 1 : 0.62)
+                        .ignoresSafeArea()
+                }
+                .animation(.easeInOut(duration: 0.5), value: player.themeColor)
+            }
         }
         .sheet(isPresented: $player.isLyricsPresented) {
             let _ = print("HARNESS lyrics sheet content built")
