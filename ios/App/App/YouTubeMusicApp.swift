@@ -6165,7 +6165,7 @@ private struct ScrubSlider: View {
             onEditingChanged: { editing in
                 if !editing {
                     isScrubbing = false
-                    player.seek(preview)
+                    model.seek(preview)
                 }
             }
         )
