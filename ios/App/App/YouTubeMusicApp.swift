@@ -3478,6 +3478,11 @@ struct MusicSearchView: View {
     /// 零请求入队。失败静默——榜单缺席不值得打扰搜索主流程。
     @State private var chartRows: [BiliRelatedRow] = []
     @State private var chartLoaded = false
+    /// 榜单区排序切换（热门榜 ranking/v2 ↔ 音乐区最新投稿）。「最新」
+    /// 行不带内联 cid，走搜索行同款 firstCID 补齐路径。
+    @State private var chartShowsLatest = false
+    @State private var latestRows: [BiliSearchItem] = []
+    @State private var latestLoaded = false
     @FocusState private var fieldFocused: Bool
 
     private var queuedBvids: Set<String> { Set(player.queue.map(\.bvid)) }
@@ -3761,19 +3766,74 @@ struct MusicSearchView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .listRowBackground(Color.clear)
             }
-            Section("热门榜") {
-                if chartRows.isEmpty {
-                    HStack { Spacer(); ProgressView() }
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
+            Section {
+                // 排序 chip：与 UP 投稿页 orderChips 同款 Capsule 样式
+                // （fixedSize 防 CJK 字形在压缩 chip 里消失）。
+                HStack(spacing: 8) {
+                    chartChip("热门榜", selected: !chartShowsLatest) {
+                        guard chartShowsLatest else { return }
+                        chartShowsLatest = false
+                    }
+                    chartChip("最新投稿", selected: chartShowsLatest) {
+                        guard !chartShowsLatest else { return }
+                        chartShowsLatest = true
+                        guard !latestLoaded else { return }
+                        Task { await loadLatest() }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .listRowBackground(Color.clear)
+
+                if chartShowsLatest {
+                    if latestRows.isEmpty {
+                        if latestLoaded {
+                            Text("暂时拉不到最新投稿")
+                                .font(.subheadline)
+                                .foregroundStyle(PlayerStyle.muted)
+                                .frame(maxWidth: .infinity)
+                                .listRowBackground(Color.clear)
+                        } else {
+                            HStack { Spacer(); ProgressView() }
+                                .frame(maxWidth: .infinity)
+                                .listRowBackground(Color.clear)
+                        }
+                    } else {
+                        ForEach(Array(latestRows.prefix(20)), id: \.bvid) { item in
+                            chartRow(item, cid: nil)
+                        }
+                    }
                 } else {
-                    ForEach(Array(chartRows.prefix(20)), id: \.item.bvid) { row in
-                        chartRow(row)
+                    if chartRows.isEmpty {
+                        HStack { Spacer(); ProgressView() }
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                    } else {
+                        ForEach(Array(chartRows.prefix(20)), id: \.item.bvid) { row in
+                            chartRow(row.item, cid: row.cid)
+                        }
                     }
                 }
             }
         }
         .task { await loadChart() }
+    }
+
+    /// 榜单区排序 chip：同 orderChips 的 Capsule 语言（白字白底选中态、
+    /// fixedSize 防压缩 chip 里 CJK 字形消失），tap 即切模式；「最新」
+    /// 首切触发懒加载。
+    private func chartChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(selected ? Color.white : PlayerStyle.muted)
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(selected ? Color.white.opacity(0.22) : PlayerStyle.surface, in: Capsule())
+                // Fixed size: squeezed CJK glyphs vanish.
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(selected ? "\(title)（当前）" : title)
     }
 
     /// 榜单一次加载：失败也置位——空态不再反复打端点（同 related 的
@@ -3790,10 +3850,11 @@ struct MusicSearchView: View {
     }
 
     /// 榜单行：样式与相关推荐行同款（封面/标题/作者·时长·播放数），
-    /// 行 tap 即播、+ 只入队，cid 内联零请求直通，pendingBvids 兼作
-    /// 双击去重（同搜索行语义）。
-    private func chartRow(_ row: BiliRelatedRow) -> some View {
-        let item = row.item
+    /// 行 tap 即播、+ 只入队，pendingBvids 兼作双击去重（同搜索行语
+    /// 义）。热门榜行 cid 内联零请求直通；最新投稿行 cid 为 nil，走
+    /// 搜索行同款 firstCID 补齐。
+    private func chartRow(_ item: BiliSearchItem, cid: UInt64?) -> some View {
+        let album = chartShowsLatest ? "最新投稿" : "热门榜"
         return HStack(spacing: 12) {
             AsyncImage(url: item.pic) { image in
                 image.resizable().scaledToFill()
@@ -3815,7 +3876,7 @@ struct MusicSearchView: View {
             Button {
                 guard pendingBvids.insert(item.bvid).inserted else { return }
                 Task {
-                    await player.appendSearchResult(item, knownCID: row.cid, album: "热门榜")
+                    await player.appendSearchResult(item, knownCID: cid, album: album)
                     pendingBvids.remove(item.bvid)
                 }
             } label: {
@@ -3835,9 +3896,21 @@ struct MusicSearchView: View {
         .onTapGesture {
             guard pendingBvids.insert(item.bvid).inserted else { return }
             Task {
-                await player.playSearchResult(item, knownCID: row.cid, album: "热门榜")
+                await player.playSearchResult(item, knownCID: cid, album: album)
                 pendingBvids.remove(item.bvid)
             }
+        }
+    }
+
+    /// 最新投稿一次加载：失败也置位——空态不再反复打端点（同榜单的
+    /// 降级信号语义，失败证据走 stdout）。
+    private func loadLatest() async {
+        latestLoaded = true
+        do {
+            latestRows = try await BiliDirectClient.shared.latestZone()
+            print("LATEST ok rows=\(latestRows.count)"); fflush(stdout)
+        } catch {
+            print("LATEST fail: \(error)"); fflush(stdout)
         }
     }
 

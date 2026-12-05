@@ -1398,6 +1398,25 @@ struct CorePlaybackTests {
         )
         precondition(WbiSign.signedQuery(params, key: String(repeating: "a", count: 32)) == query, "signing is deterministic")
 
+        // Zone filter (latest posts) rides the same sorted-query contract:
+        // tids sorts between search_type and wts, so the md5 input the
+        // server rebuilds stays identical — a misordered key would fail
+        // the signature silently as an "empty success".
+        let zoneQuery = WbiSign.signedQuery([
+            "search_type": "video",
+            "keyword": "音乐",
+            "page": "1",
+            "order": "pubdate",
+            "tids": "28",
+            "wts": "1760000000",
+        ], key: String(repeating: "a", count: 32))
+        precondition(
+            zoneQuery.hasPrefix(
+                "keyword=%E9%9F%B3%E4%B9%90&order=pubdate&page=1&search_type=video&tids=28&wts=1760000000&w_rid="
+            ),
+            "tids participates in the sorted signed query before w_rid"
+        )
+
         // Title cleanup, duration parsing, protocol-relative art.
         precondition(
             BiliSearch.stripEmTags("《<em class=\"keyword\">晴天</em>》- <em class=\"keyword\">周杰伦</em>") == "《晴天》- 周杰伦",

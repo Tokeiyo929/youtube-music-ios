@@ -909,6 +909,28 @@ final class BiliDirectClient {
         throw BiliDirectError.badSearchResponse
     }
 
+    /// 音乐区最新投稿（YTM Explore 的 New releases 对齐物）：
+    /// search/type keyword=音乐 + tids=28 + order=pubdate。探针实证
+    /// 空关键词 -400、"音乐" 兜底后 tids 过滤生效（typename 全音乐
+    /// 类）且 pubdate 严格降序；行形状与普通搜索一致，decode 共用。
+    /// 入队走 firstCID 补齐（行不带 cid），双击降级模式同 search()。
+    func latestZone(page: Int = 1) async throws -> [BiliSearchItem] {
+        let key = try await wbiKeyWithRefresh()
+        let signedData = try await searchData(keyword: "音乐", page: page, signed: true, key: key, order: "pubdate", tids: 28)
+        if let items = BiliSearch.decode(signedData), !items.isEmpty { return items }
+        let challenge = BiliSearch.isChallenge(signedData)
+        print("LATEST signed decode fail challenge=\(challenge): \(String(data: signedData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        let fallbackData = try await searchData(keyword: "音乐", page: page, signed: false, key: nil, order: "pubdate", tids: 28)
+        if let items = BiliSearch.decode(fallbackData) {
+            if items.isEmpty {
+                print("LATEST fallback empty: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            }
+            return items
+        }
+        print("LATEST fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        throw BiliDirectError.badSearchResponse
+    }
+
     /// 用户搜索：同一 search/type 端点换 search_type=bili_user，
     /// 响应形状与视频搜索同构，降级腿也完全同构（gaia 挑战只认
     /// 传输指纹，与 search_type 无关）。
@@ -1033,7 +1055,7 @@ final class BiliDirectClient {
 
     /// signed 走 wbi/search/type（query 自带 w_rid），unsigned 走老接口。
     /// searchType 缺省 video；用户搜索传 bili_user。
-    private func searchData(keyword: String, page: Int, signed: Bool, key: String?, searchType: String = "video", order: String = "") async throws -> Data {
+    private func searchData(keyword: String, page: Int, signed: Bool, key: String?, searchType: String = "video", order: String = "", tids: UInt64? = nil) async throws -> Data {
         var params: [String: String] = [
             "search_type": searchType,
             "keyword": keyword,
@@ -1043,6 +1065,12 @@ final class BiliDirectClient {
         // 最新发布(pubdate)才带 order 参数；签名腿与降级腿同享。
         if !order.isEmpty {
             params["order"] = order
+        }
+        // 分区过滤：非空时限定 tids（探针实证 tids=28 + order=pubdate
+        // 返回严格降序的音乐类投稿；空 keyword 本身 -400，分区最新
+        // 依赖下面的检索词兜底）。
+        if let tids {
+            params["tids"] = String(tids)
         }
         var path = "search/type"
         if signed {
