@@ -746,6 +746,19 @@ final class MusicPlayerModel {
         note("queue reordered ->\(destination)")
     }
 
+    /// Up Next's 清除: drops every row after the playing one so a radio or
+    /// 连播 session ends at the current track. Rows belonging to a 歌单 or
+    /// 我喜欢的音乐 stay — those pages map onto the queue by bvid, so
+    /// removing them would fold the playlist out of its own page until the
+    /// catalog refresh rebuilds the queue.
+    func clearUpNext() {
+        guard queue.indices.contains(queueIndex), queueIndex + 1 < queue.count else { return }
+        let keep = likedBvids.union(playlists.flatMap { $0.bvids })
+        let tail = queue[(queueIndex + 1)...].filter { keep.contains($0.bvid) }
+        queue = Array(queue[...queueIndex]) + tail
+        note("up next cleared, \(tail.count) kept")
+    }
+
     func cycleRepeatMode() {
         repeatMode = switch repeatMode {
         case .off: .all
@@ -5633,6 +5646,18 @@ struct QueueView: View {
                     }
                     .accessibilityLabel("保存为歌单")
                     .disabled(player.queue.isEmpty)
+                }
+                // 清除 Up Next (YTM's queue overflow clear): one tap ends
+                // the pending session at the playing row; 歌单/喜欢 rows in
+                // the tail survive so their pages keep their content.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) {
+                        player.clearUpNext()
+                    } label: {
+                        Image(systemName: "arrow.up.to.line")
+                    }
+                    .accessibilityLabel("清除接下来播放")
+                    .disabled(player.queueIndex + 1 >= player.queue.count)
                 }
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } }
             }
