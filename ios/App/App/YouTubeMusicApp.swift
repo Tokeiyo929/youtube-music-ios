@@ -2769,6 +2769,18 @@ struct MusicHomeView: View {
                 player.seekRelative(value.location.x < halfWidth ? -10 : 10)
             }
         )
+        // Horizontal swipe to skip, YouTube Music's track gesture: left
+        // advances, right goes back. Horizontal must win over vertical or a
+        // lazy vertical drag half-triggers a skip on release.
+        .gesture(
+            DragGesture(minimumDistance: 42)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy), abs(dx) > 42 else { return }
+                    Task { dx < 0 ? await player.skipForward() : await player.skipBackward() }
+                }
+        )
         .overlay(alignment: .bottomTrailing) {
             if player.mode == .audio {
                 Image(systemName: "music.note")
