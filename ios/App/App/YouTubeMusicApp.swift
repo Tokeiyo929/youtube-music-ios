@@ -2076,6 +2076,7 @@ final class MusicPlayerModel {
     private var syncTimer: Timer?
     // Lock-screen integration state; behavior lives in the extension below.
     private var interruptionToken: NSObjectProtocol?
+    private var routeChangeToken: NSObjectProtocol?
     private var cachedArtwork: MPMediaItemArtwork?
     private var artworkSource: URL?
 
@@ -2203,6 +2204,23 @@ extension MusicPlayerModel {
                 guard let self, self.playbackState.isPlaying else { return }
                 self.note("audio session interrupted")
                 self.togglePlayback()
+            }
+        }
+        // Unplugged headphones / a dropped Bluetooth link must pause (every
+        // player app's contract) instead of blasting the built-in speaker.
+        // oldDeviceUnavailable is exactly that reason: the old output route
+        // went away. Plugging in keeps playing, so only this reason pauses.
+        routeChangeToken = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            guard raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+            Task { @MainActor in
+                guard let self, self.playbackState.isPlaying else { return }
+                self.note("audio route lost, pausing")
+                self.remotePause()
             }
         }
     }
