@@ -7384,7 +7384,10 @@ private struct HistoryPage: View {
                     }
                 }
                 ForEach(historyGroups, id: \.label) { group in
-                    Section("最近播放 · \(group.label)") {
+                    // The dedicated page speaks YTM's own header language
+                    // (今天 / 昨天 / 周六 / 10月15日) — no 最近播放 prefix,
+                    // that qualifier belongs to the queue sheet's block.
+                    Section(group.label) {
                         ForEach(group.bvids, id: \.self) { bvid in
                             historyRow(bvid)
                         }
@@ -7394,6 +7397,18 @@ private struct HistoryPage: View {
             .navigationTitle("播放历史")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // YTM's History overflow: pause and clear live right on
+                    // the page, same actions as the queue sheet's menu.
+                    Menu {
+                        Button(player.isWatchHistoryPaused ? "暂停记录最近播放 ✓" : "暂停记录最近播放") {
+                            player.setWatchHistoryPaused(!player.isWatchHistoryPaused)
+                        }
+                        Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { player.isHistoryPresented = false }
                 }
