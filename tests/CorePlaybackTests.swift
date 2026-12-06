@@ -36,6 +36,7 @@ struct CorePlaybackTests {
         danmakuFontScaleChecks()
         danmakuPersistChecks()
         danmakuOffsetChecks()
+        videoGravityChecks()
         lyricCardChecks()
         streamCacheChecks()
         precacheOrderChecks()
@@ -852,6 +853,29 @@ struct CorePlaybackTests {
         precondition(DanmakuSettings.shiftedClock(3, offset: 3) == 0, "a +3s delay samples a t=0 comment at clock 3")
         precondition(DanmakuSettings.shiftedClock(0, offset: -3) == 3, "a -3s advance samples 3s ahead at clock 0")
         precondition(DanmakuSettings.shiftedClock(10.5, offset: 3) == 7.5, "the shift is linear in seconds")
+    }
+
+    /// feat 49 画面比例 (PlaybackState video gravity): the two-step cycle
+    /// alternates fit and fill, the label names each mode in Chinese, the
+    /// sanitizer admits only the cycle's own steps (foreign or empty falls
+    /// back to fit so a mangled persisted value can neither wedge the
+    /// cycle nor hold an unknown gravity), and every cycle output
+    /// re-sanitizes to itself so the persisted write re-seeds cleanly.
+    static func videoGravityChecks() {
+        precondition(PlaybackState.nextVideoGravity(after: "fit") == "fill", "the cycle steps from fit to fill")
+        precondition(PlaybackState.nextVideoGravity(after: "fill") == "fit", "the cycle wraps fill back to fit")
+        precondition(PlaybackState.nextVideoGravity(after: "stretch") == "fit", "a foreign current restarts the cycle at fit")
+
+        precondition(PlaybackState.videoGravityLabel(for: "fit") == "画面 适应全屏", "fit labels 适应全屏")
+        precondition(PlaybackState.videoGravityLabel(for: "fill") == "画面 裁切填充", "fill labels 裁切填充")
+
+        precondition(PlaybackState.sanitizedVideoGravity("fit") == "fit", "fit survives verbatim")
+        precondition(PlaybackState.sanitizedVideoGravity("fill") == "fill", "fill survives verbatim")
+        precondition(PlaybackState.sanitizedVideoGravity("stretch") == "fit", "a foreign mode falls back to fit")
+        precondition(PlaybackState.sanitizedVideoGravity("") == "fit", "an empty value falls back to fit")
+        for mode in PlaybackState.videoGravityModes {
+            precondition(PlaybackState.sanitizedVideoGravity(mode) == mode, "gravity mode \(mode) round-trips")
+        }
     }
 
     /// Lyric share card (LyricShareCard): the window math keeps the active

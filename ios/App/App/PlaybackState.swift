@@ -225,6 +225,27 @@ struct PlaybackState {
         return reordered
     }
 
+    /// feat 49 画面比例 (B站's fullscreen video fit/fill): the AVPlayerLayer
+    /// gravity cycles 适应全屏 (fit, black bars) → 裁切填充 (fill, edge crop)
+    /// and back. Pure so the core test layer pins the cycle, the labels and
+    /// the sanitizer's foreign-value fallback.
+    static let videoGravityModes: [String] = ["fit", "fill"]
+
+    static func nextVideoGravity(after current: String) -> String {
+        if let index = videoGravityModes.firstIndex(of: current) {
+            return videoGravityModes[(index + 1) % videoGravityModes.count]
+        }
+        return videoGravityModes[0]
+    }
+
+    static func videoGravityLabel(for mode: String) -> String {
+        mode == "fill" ? "画面 裁切填充" : "画面 适应全屏"
+    }
+
+    static func sanitizedVideoGravity(_ raw: String) -> String {
+        videoGravityModes.contains(raw) ? raw : videoGravityModes[0]
+    }
+
     /// 自动连播 rows that outlive a catalog refresh: the related tracks
     /// aren't catalog rows, so the whole-queue replacement would evaporate
     /// them — these re-attach after the fresh queue in their original
