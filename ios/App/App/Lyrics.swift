@@ -375,7 +375,12 @@ enum DanmakuSettings {
     }
 
     static func nextDensityCap(after current: Int) -> Int {
-        cycle(current, through: densityCaps)
+        // Int-native walk: the opacity/speed cycle above is Double-typed,
+        // so reusing it would force the cap through Double round-trips.
+        if let index = densityCaps.firstIndex(where: { $0 == current }) {
+            return densityCaps[(index + 1) % densityCaps.count]
+        }
+        return densityCaps[0]
     }
 
     static func densityLabel(for cap: Int) -> String {
