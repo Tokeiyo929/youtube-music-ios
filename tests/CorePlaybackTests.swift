@@ -1124,6 +1124,15 @@ struct CorePlaybackTests {
         precondition(ListenStats.totalPlays(tally) == 8, "the total sums every tally entry")
         precondition(ListenStats.totalPlays([:]) == 0, "an empty tally totals zero")
 
+        // The recap's listening-minutes estimate: only known durations
+        // contribute, zero/negative/missing durations are skipped, and the
+        // total floors to whole minutes at the end.
+        let durations = ["a": 180.0, "b": 30.0, "c": 0.0, "d": -5.0]
+        precondition(ListenStats.totalMinutes(tally, durations: durations) == 4, "known durations sum and floor to minutes (a 180s + b 3×30s = 270s)")
+        precondition(ListenStats.totalMinutes(tally, durations: [:]) == 0, "no durations means no minutes")
+        precondition(ListenStats.totalMinutes([:], durations: durations) == 0, "no plays means no minutes")
+        precondition(ListenStats.totalMinutes(tally, durations: ["z": 60.0]) == 0, "unknown tracks contribute nothing")
+
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 12))!

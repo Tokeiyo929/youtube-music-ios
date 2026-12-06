@@ -220,6 +220,19 @@ enum ListenStats {
         tally.values.reduce(0, +)
     }
 
+    /// Estimated listening minutes (YTM Recap's total-listening card):
+    /// every play contributes its track's known duration, floored to whole
+    /// minutes at the end so short tracks still add up. Tracks without a
+    /// resolvable duration (never queued this session) contribute nothing
+    /// rather than a guess, so the estimate never overstates.
+    static func totalMinutes(_ tally: [String: Int], durations: [String: Double]) -> Int {
+        let seconds = tally.reduce(0.0) { sum, entry in
+            guard let duration = durations[entry.key], duration > 0, entry.value > 0 else { return sum }
+            return sum + duration * Double(entry.value)
+        }
+        return Int(seconds / 60)
+    }
+
     /// Distinct local calendar days with at least one play inside the
     /// trailing `window` days ending at `now`. History timestamps are
     /// epoch seconds; the calendar is injectable so tests pin exact days.

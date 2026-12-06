@@ -213,6 +213,9 @@ final class MusicPlayerModel {
     /// 歌曲分享卡片 (Apple Music 风格的封面图卡): 菜单入口置位, sheet
     /// 预览 ImageRenderer 渲好的卡再 ShareLink 出去。
     var isShareCardPresented = false
+    /// 我的回顾 (YouTube Music's Recap): 菜单入口置位, sheet 读纯
+    /// ListenStats 聚合渲染三张数字卡与 Top 曲目。
+    var isRecapPresented = false
     /// Playback modes the transport row drives: shuffle picks a random
     /// neighbor, repeat cycles off → all → one like Apple Music.
     var repeatMode: RepeatMode = .all
@@ -1080,6 +1083,28 @@ final class MusicPlayerModel {
     var listenStatsTop: [(bvid: String, count: Int)] { ListenStats.topTracks(playCounts, limit: 3) }
     func listenStatsActiveDays(window: Int) -> Int {
         ListenStats.activeDays(history: LocalPlayHistory.all(), now: Date(), window: window)
+    }
+    /// The recap sheet's listening-minutes card: durations resolve from the
+    /// queue (every track this device has queued this session), so only
+    /// those plays contribute — an unknown-duration entry would be a guess.
+    var listenStatsDurations: [String: Double] {
+        Dictionary(queue.map { ($0.bvid, Double($0.duration)) }, uniquingKeysWith: { first, _ in first })
+    }
+    var listenStatsMinutes: Int {
+        ListenStats.totalMinutes(playCounts, durations: listenStatsDurations)
+    }
+    /// Top tracks expanded into renderable rows: the queue supplies title/
+    /// artist/duration; a bvid that never queued renders as the raw id with
+    /// no duration rather than an empty row, so the recap still counts it.
+    var listenStatsTopRows: [(bvid: String, count: Int, title: String, artist: String, duration: Int?)] {
+        let durations = listenStatsDurations
+        return listenStatsTop.map { entry in
+            let match = queue.first { $0.bvid == entry.bvid }
+            return (entry.bvid, entry.count,
+                    match?.title ?? String(entry.bvid.prefix(12)),
+                    match?.artist ?? "",
+                    durations[entry.bvid].map(Int.init))
+        }
     }
 
     /// Local playlists (YouTube Music's Save to playlist): the observed
@@ -2942,6 +2967,73 @@ struct MusicHomeView: View {
         player.note("lyrics immersive probe restored")
     }
 
+    /// 23-recap: self-driven probe on the recap sheet (YouTube Music's
+    /// Recap). Seeds the play tally and history with queue-resolvable
+    /// bvids (so the rows render real titles, artists and durations, and
+    /// the minutes card counts up), presents the sheet, writes its own
+    /// marker so the capture freezes the seeded sheet, polls the ack, then
+    /// restores both stores net-zero. Same no-reactivation sheet contract
+    /// as 03/14/15: presenting after an in-flight re-activation would tear
+    /// the sheet's composited surface (865df98), so the runner never
+    /// re-launches for this round and the probe owns its marker window.
+    func runRecapProbe() async {
+        print("HARNESS recapProbe probe: seeding tally + history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        // Explicit restore instead of a defer: the refresh statements
+        // below must run after the stores are reset, and a defer would
+        // execute only at scope exit — after them.
+        // Seed the tally from the live queue: 12/5/2 plays across up to
+        // three distinct queued bvids. Queue-resolvable ids keep every
+        // card meaningful — titles resolve, durations count into the
+        // minutes estimate (12*duration + 5*duration + 2*duration > 0),
+        // and nothing here depends on which tracks the runner's network
+        // legs left in the queue.
+        let seedBvids = Array(Dictionary(queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(3)
+        guard !seedBvids.isEmpty else {
+            print("HARNESS recapProbe probe: empty queue, aborting seed"); fflush(stdout)
+            return
+        }
+        let seedCounts: [Int] = [12, 5, 2]
+        var tally: [String: Int] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            tally[bvid] = seedCounts[index]
+        }
+        defaults.set(tally, forKey: LocalPlayCounter.storageKey)
+        playCounts = LocalPlayCounter.counts()
+        localPlayCounts = playCounts
+        // History stamps: today, yesterday, three days back — three
+        // distinct calendar days inside the 7-day activity window.
+        let now = Date()
+        var history: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            history[bvid] = now.addingTimeInterval(Double(index) * -86400).timeIntervalSince1970
+        }
+        defaults.set(history, forKey: LocalPlayHistory.storageKey)
+        print("HARNESS recapProbe probe: seeded \(tally.count) tracks total=\(ListenStats.totalPlays(playCounts))"); fflush(stdout)
+        // Present over the foreground player and freeze the seeded sheet.
+        isRecapPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        print("HARNESS recapProbe probe: sheet settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "23-recap")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("23-recap") { cont.resume() }
+        }
+        isRecapPresented = false
+        // Net-zero restore of both stores, then refresh the in-memory
+        // mirrors so the probe leaves zero residue on the player.
+        if let oldTally { defaults.set(oldTally, forKey: LocalPlayCounter.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayCounter.storageKey) }
+        if let oldHistory { defaults.set(oldHistory, forKey: LocalPlayHistory.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
+        playCounts = LocalPlayCounter.counts()
+        localPlayCounts = playCounts
+        recentBvids = LocalPlayHistory.recentBvids()
+        print("HARNESS recapProbe probe: restored tally exists=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
+        note("recap probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3110,6 +3202,7 @@ struct MusicHomeView: View {
         .sheet(isPresented: $player.isSearchPresented) { MusicSearchView().environment(player) }
         .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
         .sheet(isPresented: $player.isShareCardPresented) { ShareCardSheet(player: player) }
+        .sheet(isPresented: $player.isRecapPresented) { RecapSheet().environment(player) }
         .sheet(isPresented: $isArtistPresented) {
             ArtistDetailView(name: artistDetailName)
         }
@@ -3298,6 +3391,13 @@ struct MusicHomeView: View {
                 // 在 runLyricsImmersiveProbe()（同悬崖契约）。
                 print("HARNESS lyricsImmersiveProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runLyricsImmersiveProbe() }
+            }, recapProbe: {
+                // 23-recap: 回顾 sheet 的净零探测——播放计数/历史种入
+                // （bvid 从活队列解析，标题/时长随行渲染）→ 回顾 sheet
+                // 呈现 → probe 内自驱 marker，ack 后两存储还原；本体在
+                // runRecapProbe()（同悬崖契约）。
+                print("HARNESS recapProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runRecapProbe() }
             })
         }
     }
@@ -3335,6 +3435,7 @@ struct MusicHomeView: View {
                     Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
                 }
                 Section("听歌统计") {
+                    Button("查看我的回顾") { player.isRecapPresented = true }
                     Text("累计 \(player.listenStatsTotal) 次播放")
                     Text("最近 7 天 \(player.listenStatsActiveDays(window: 7)) 天在听")
                     ForEach(player.listenStatsTop, id: \.bvid) { entry in
@@ -4159,19 +4260,121 @@ struct LyricsView: View {
                 // 打开键不存在读到 false——产品语义仍是会话态（重开退回
                 // 普通模式），smoke 层唯一的受控入口。
                 immersive = LyricScale.LyricsImmersiveSeed.consume()
-                print("HARNESS lyrics onAppear"); fflush(stdout)
-                // The sheet state is up and this view mounted, yet the smoke
-                // capture still showed the player: record which window the
-                // view landed in and whether UIKit actually presented it.
-                if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-                    for window in scene.windows {
-                        let presented = window.rootViewController?.presentedViewController
-                        print("HARNESS window key=\(window.isKeyWindow) hidden=\(window.isHidden) frame=\(window.frame) presented=\(presented != nil ? String(describing: type(of: presented!)) : "nil")"); fflush(stdout)
-                    }
-                }
                 player.note("lyrics view appeared")
             } }
         }
+    }
+}
+
+/// The recap sheet (YouTube Music's Recap): the three stat cards (total
+/// plays, estimated listening minutes, active days inside the trailing
+/// week) over the top-played tracks resolved to titles. Extracted as its
+/// own struct so the settings List and this body stay outside each
+/// other's type-check cliff; all the numbers come from the pure
+/// `ListenStats` layer the core tests pin.
+struct RecapSheet: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    HStack(spacing: 14) {
+                        recapCard(value: player.listenStatsTotal, label: "累计播放")
+                        recapCard(value: player.listenStatsMinutes, label: "收听分钟")
+                        recapCard(value: player.listenStatsActiveDays(window: 7), label: "7 天活跃")
+                    }
+                    let top = player.listenStatsTopRows
+                    if top.isEmpty {
+                        Text("还没有收听记录")
+                            .foregroundStyle(PlayerStyle.muted)
+                            .padding(.top, 32)
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(Array(top.enumerated()), id: \.element.bvid) { rank, row in
+                                RecapRow(rank: rank + 1, row: row)
+                                if rank < top.count - 1 {
+                                    Divider().padding(.leading, 44)
+                                }
+                            }
+                        }
+                        .background(PlayerStyle.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    }
+                }
+                .padding(18)
+            }
+            .background(PlayerStyle.background.ignoresSafeArea())
+            .navigationTitle("我的回顾")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    /// One stat card: the number speaks, the caption labels it. `.gauge`
+    /// keeps the three cards visually distinct from rows.
+    private func recapCard(value: Int, label: String) -> some View {
+        VStack(spacing: 6) {
+            Text("\(value)")
+                .font(.system(size: 30, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(PlayerStyle.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .background(PlayerStyle.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// One recap rank row: the rank chip, the resolved title/artist (a bvid
+/// that never queued renders as its raw id), and the play-count badge.
+private struct RecapRow: View {
+    let rank: Int
+    let row: (bvid: String, count: Int, title: String, artist: String, duration: Int?)
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("\(rank)")
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(rank <= 3 ? .white : PlayerStyle.muted)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if !row.artist.isEmpty {
+                    Text(row.artist)
+                        .font(.caption)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if let duration = row.duration {
+                Text("\(duration / 60):\(String(format: "%02d", duration % 60))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+            Text("\(row.count) 次")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(PlayerStyle.surface)
+                .clipShape(Capsule())
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 }
 

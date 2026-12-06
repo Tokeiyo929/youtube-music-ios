@@ -3,7 +3,7 @@ set -euo pipefail
 udid=$1
 mode=$2
 case "$mode" in
-  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 19-radio-seeds 20-radio-start 21-radio-ui 22-lyrics-immersive" ;;
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 19-radio-seeds 20-radio-start 21-radio-ui 22-lyrics-immersive 23-recap" ;;
   autotest) argument=-autoTest; names= ;;
   *) exit 1 ;;
 esac
@@ -15,20 +15,23 @@ rm -f "$directory"/done.txt "$directory"/result.txt "$directory"/now-* "$directo
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 xcrun simctl launch --console "$udid" "$bundle" "$argument" > "$mode-console.txt" 2>&1 &
 pid=$!
-for ((second=0; second<240; second++)); do
+for ((second=0; second<300; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
-      # 46872177096 proved the app loses foreground within seconds of launch
-      # on this runner: with the per-marker activation removed, ALL three
-      # captures showed SpringBoard. And 46869700868 showed why 1s was never
-      # enough: the sheet animated in while the app was backgrounded, so the
-      # capture grabbed the stale pre-sheet surface. Re-activate with a 3s
-      # settle before 01/02 — but NOT 03: run 865df98 proved a re-activation
-      # after the lyrics sheet is presented breaks its composited surface
-      # (the in-process probe still reported the sheet while the pixels
-      # showed the pre-sheet player). The app now presents the sheet only
-      # after ack-02, so 03 captures immediately at the marker while the
-      # foregrounded app is still compositing the live sheet. The same
+# 46872177096 proved the app loses foreground within seconds of launch
+# on this runner: with the per-marker activation removed, ALL three
+# captures showed SpringBoard. And 46869700868 showed why 1s was never
+# enough: the sheet animated in while the app was backgrounded, so the
+# capture grabbed the stale pre-sheet surface. Re-activate with a 3s
+# settle before 01/02 — but NOT 03: run 865df98 proved a re-activation
+# after the lyrics sheet is presented breaks its composited surface
+# (the in-process probe still reported the sheet while the pixels
+# showed the pre-sheet player). The app now presents the sheet only
+# after ack-02, so 03 captures immediately at the marker while the
+# foregrounded app is still compositing the live sheet. The 240s ceiling
+# grew to 300s when the chain's tail gained two 20s probe windows
+# (22-lyrics-immersive, 23-recap); the loop breaks on done.txt, so the
+# extra ceiling only costs nothing on fast runs. The same
       # contract now covers 04 (queue presented after the lyrics dismissal):
       # re-activation post-presentation breaks the sheet, so 03, 04 and 05
       # (fullscreen cover, presented after the queue dismissal) capture
@@ -79,7 +82,11 @@ for ((second=0; second<240; second++)); do
       # (consumed by onAppear), the probe writes its own marker so the
       # capture freezes the immersive surface, and re-activation would
       # tear the sheet's composited surface (865df98) exactly as for 03.
-      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "19-radio-seeds" ] && [ "$name" != "20-radio-start" ] && [ "$name" != "21-radio-ui" ] && [ "$name" != "22-lyrics-immersive" ]; then
+      # 23 joins both too: the recap sheet is presented over the
+      # foreground player after the probe seeds the tally/history, the
+      # probe writes its own marker so the capture freezes the seeded
+      # sheet, and re-activation would tear the sheet exactly as for 03.
+      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "19-radio-seeds" ] && [ "$name" != "20-radio-start" ] && [ "$name" != "21-radio-ui" ] && [ "$name" != "22-lyrics-immersive" ] && [ "$name" != "23-recap" ]; then
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi
