@@ -387,16 +387,19 @@ enum TestHarness {
                                                                                                             radioUIProbe()
                                                                                                             DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
                                                                                                                 // 22-lyrics-immersive: probe self-driven —
-                                                                                                                // plants the drill key, presents the lyrics
-                                                                                                                // sheet (onAppear consumes it into the
-                                                                                                                // immersive mode), writes the now- marker
-                                                                                                                // itself so the capture freezes the
-                                                                                                                // immersive surface, polls the ack, then
-                                                                                                                // clears the key inside the probe. No
-                                                                                                                // network legs, so 10s is the outer
-                                                                                                                // deadline before the result write.
+                                                                                                                // plants the drill key, plays the head
+                                                                                                                // sample track back (the radio drill left
+                                                                                                                // a lyrics-less radio candidate current),
+                                                                                                                // presents the lyrics sheet (onAppear
+                                                                                                                // consumes it into the immersive mode),
+                                                                                                                // writes the now- marker itself so the
+                                                                                                                // capture freezes the immersive surface,
+                                                                                                                // polls the ack, then clears the key
+                                                                                                                // inside the probe. The head-track play
+                                                                                                                // carries a stream leg, so 20s is the
+                                                                                                                // outer deadline before the result write.
                                                                                                                 lyricsImmersiveProbe()
-                                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
                                                                                                                     writeResult(mode: "smoke")
                                                                                                                     finish()
                                                                                                                 }

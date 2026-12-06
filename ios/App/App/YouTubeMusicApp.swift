@@ -2885,15 +2885,20 @@ struct MusicHomeView: View {
         player.note("radio ui restored")
     }
 
-    /// 22-lyrics-immersive 的 probe 本体：种入演练键 → presentLyrics 呈现
-    /// sheet（onAppear 消费键进入沉浸态）→ 自驱 marker（沉浸表面必须跨过
-    /// 截图窗口——键还原后 onAppear 已消费、重开退回普通模式，还原-后截图
-    /// 拍不到）→ ack → 净零还原（键移出，覆盖呈现失败不消费的跨轮泄漏；
-    /// sheet 留至 finish 进程终止，链尾无后续呈现）。无网络腿，时序沿用
-    /// 03 的 2.5s 呈现 settle。本体抽离 body 同 20/21 的悬崖契约。
+    /// 22-lyrics-immersive 的 probe 本体：种入演练键 → 切回队列头样例曲
+    /// （21 的 radio 演练把当前播放留在电台候选上，而电台/搜索 track 都是
+    /// lyrics: []——沉浸行视图只在自带 LRC 的样例曲上可见）→ presentLyrics
+    /// 呈现 sheet（onAppear 消费键进入沉浸态）→ 自驱 marker（沉浸表面必须
+    /// 跨过截图窗口——键还原后 onAppear 已消费、重开退回普通模式，还原-后
+    /// 截图拍不到）→ ack → 净零还原（键移出，覆盖呈现失败不消费的跨轮泄
+    /// 漏；sheet 留至 finish 进程终止，链尾无后续呈现）。时序沿用 03 的
+    /// 2.5s 呈现 settle；play(at:) 的流加载在后台，歌词是 track 上的同步
+    /// 属性，呈现即有词。本体抽离 body 同 20/21 的悬崖契约。
     private func runLyricsImmersiveProbe() async {
         LyricScale.LyricsImmersiveSeed.plant(true)
         print("HARNESS lyricsImmersiveProbe probe: planted"); fflush(stdout)
+        await player.play(at: 0)
+        print("HARNESS lyricsImmersiveProbe probe: reset head track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
         player.harnessPresentLyrics()
         try? await Task.sleep(nanoseconds: 2_500_000_000)
         print("HARNESS lyricsImmersiveProbe probe: sheet settle elapsed, seeding consumed by onAppear"); fflush(stdout)
