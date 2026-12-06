@@ -1977,6 +1977,27 @@ final class MusicPlayerModel {
         note("danmaku keyword remove \(word)")
     }
 
+    /// feat 46 弹幕设置持久化: the drawer's 透明度/滚动速度 chips write
+    /// through here — the same setters a harness probe drives — so every
+    /// tap lands in UserDefaults and the next launch opens at the same
+    /// step. Sanitized on the way in, so a value outside the stepped cycle
+    /// can never wedge the walk or leak into the persisted key.
+    func setDanmakuOpacity(_ value: Double) {
+        let sanitized = DanmakuSettings.sanitizedOpacity(value)
+        guard sanitized != danmakuOpacity else { return }
+        danmakuOpacity = sanitized
+        UserDefaults.standard.set(sanitized, forKey: "danmaku_opacity")
+        note("danmaku opacity \(DanmakuSettings.opacityLabel(for: sanitized))")
+    }
+
+    func setDanmakuSpeed(_ value: Double) {
+        let sanitized = DanmakuSettings.sanitizedSpeed(value)
+        guard sanitized != danmakuSpeed else { return }
+        danmakuSpeed = sanitized
+        UserDefaults.standard.set(sanitized, forKey: "danmaku_speed")
+        note("danmaku speed \(DanmakuSettings.speedLabel(for: sanitized))")
+    }
+
     /// 41's removal undo (YTM's remove-from-queue snackbar): the one armed
     /// snapshot. Value-type `row` holds the dropped track; `postCount` is
     /// queue.count right after the removal, so any later mutation that
@@ -2046,6 +2067,15 @@ final class MusicPlayerModel {
     /// observes changes; the overlay filters any comment whose text
     /// contains one of these keywords.
     private(set) var danmakuKeywords: [String] = []
+    /// feat 46 弹幕设置持久化: the drawer's opacity/speed ride the model
+    /// (like the keyword block) so SwiftUI observes the drawer's taps and a
+    /// harness probe can drive the same write path. Seeds sanitize whatever
+    /// UserDefaults holds, so a mangled stored value opens at the B站
+    /// default instead of wedging the cycle walk.
+    private(set) var danmakuOpacity = DanmakuSettings.sanitizedOpacity(
+        UserDefaults.standard.double(forKey: "danmaku_opacity"))
+    private(set) var danmakuSpeed = DanmakuSettings.sanitizedSpeed(
+        UserDefaults.standard.double(forKey: "danmaku_speed"))
     /// 每日混合's personal signal: local tallies only. The playCounts dict
     /// mixes in server play_count seeds, and popularity is not "you played
     /// this" — the mix must stay personal.
@@ -4085,6 +4115,45 @@ struct MusicHomeView: View {
         player.note("danmaku size probe restored")
     }
 
+    /// 37-danmaku-persist: the drawer's opacity/speed persistence, probed
+    /// with the same net-zero contract as 35/36. Unlike those channel-only
+    /// probes, the arm here walks the model's own persisted setters (the
+    /// feature under test): opacity 0.5 (淡) and speed 0.75 (慢速) land in
+    /// UserDefaults, then the "danmaku_drawer_open" drill key makes the
+    /// fullscreen onAppear present the drawer, so the capture freezes the
+    /// highlighted 淡/慢速 chips. Restore walks the same setters back to
+    /// 1.0/1.0, proving the round-trip ends net-zero.
+    func runDanmakuPersistProbe() async {
+        // Same serialization contract as 36: the +3s dispatch fires while
+        // 36 still holds its ack, so the probe waits for 36's ack before
+        // touching the model's values or fullscreen state.
+        print("HARNESS danmakuPersistProbe probe: waiting for 36 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("36-danmaku-size") { cont.resume() }
+        }
+        print("HARNESS danmakuPersistProbe probe: arming opacity=0.5 speed=0.75, opening drawer via drill"); fflush(stdout)
+        player.setDanmakuOpacity(0.5)
+        player.setDanmakuSpeed(0.75)
+        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuPersistProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "37-danmaku-persist")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("37-danmaku-persist") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.setDanmakuOpacity(1.0)
+        player.setDanmakuSpeed(1.0)
+        // Belt-and-suspenders: onAppear already consumes the drill key,
+        // but clearing it here keeps a failed arm from leaking into the
+        // next smoke run's first fullscreen presentation.
+        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuPersistProbe probe: restored opacity=\(UserDefaults.standard.double(forKey: "danmaku_opacity")) speed=\(UserDefaults.standard.double(forKey: "danmaku_speed")) expected=1.0/1.0"); fflush(stdout)
+        player.note("danmaku persist probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4423,6 +4492,16 @@ struct MusicHomeView: View {
                 // runDanmakuSizeProbe()，同悬崖契约，无网络腿）。
                 print("HARNESS danmakuSizeProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runDanmakuSizeProbe() }
+            }, persistProbe: {
+                // 37-danmaku-persist: 弹幕透明度/速度持久化的净零探测——先等
+                // 36 的 ack 串行化，走 model 的持久化 setter（本特性本体）把
+                // opacity 0.5 (淡) + speed 0.75 (慢速) 写进 UserDefaults，再
+                // 用 danmaku_drawer_open 钻键让全屏 onAppear 直接拉起设置抽
+                // 屉（截图冻结高亮 chip），ack 后走同一对 setter 回 1.0/1.0
+                // 关全屏还原（本体在 runDanmakuPersistProbe()，同悬崖契约，
+                // 无网络腿）。
+                print("HARNESS danmakuPersistProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runDanmakuPersistProbe() }
             })
         }
     }
@@ -10429,10 +10508,10 @@ private struct VideoFullscreenView: View {
     /// who wants a clean picture can silence the overlay without touching
     /// the archive fetch.
     @State private var showsDanmaku = true
-    /// The settings drawer's live values (all session-local, B站 defaults):
-    /// the drawer writes, the overlay reads through the mount below.
-    @State private var danmakuOpacity = 1.0
-    @State private var danmakuSpeed = 1.0
+    /// The settings drawer's live values: opacity/speed live on the model
+    /// (feat 46 — persisted, probe-reachable), the mode switches stay
+    /// session-local, and the overlay reads everything through the mount
+    /// below.
     @State private var allowScrolling = true
     @State private var allowTop = true
     @State private var allowBottom = true
@@ -10463,8 +10542,8 @@ private struct VideoFullscreenView: View {
             // edge-to-edge, so the lanes now start below the notch.
             if !model.danmaku.isEmpty, showsDanmaku {
                 DanmakuOverlayView(player: model.videoPlayer, danmaku: model.danmaku,
-                                   opacity: danmakuOpacity,
-                                   window: DanmakuSettings.travelWindow(speedScale: danmakuSpeed),
+                                   opacity: model.danmakuOpacity,
+                                   window: DanmakuSettings.travelWindow(speedScale: model.danmakuSpeed),
                                    allowScrolling: allowScrolling,
                                    allowTop: allowTop,
                                    allowBottom: allowBottom,
@@ -10478,8 +10557,14 @@ private struct VideoFullscreenView: View {
             }
             if showsDanmakuSettings {
                 DanmakuSettingsDrawer(showsDanmaku: $showsDanmaku,
-                                      opacity: $danmakuOpacity,
-                                      speed: $danmakuSpeed,
+                                      // feat 46: opacity/speed round-trip
+                                      // through the model's persisted setters,
+                                      // so every chip tap lands in
+                                      // UserDefaults and survives relaunch.
+                                      opacity: Binding(get: { model.danmakuOpacity },
+                                                       set: { model.setDanmakuOpacity($0) }),
+                                      speed: Binding(get: { model.danmakuSpeed },
+                                                     set: { model.setDanmakuSpeed($0) }),
                                       allowScrolling: $allowScrolling,
                                       allowTop: $allowTop,
                                       allowBottom: $allowBottom,
@@ -10507,6 +10592,21 @@ private struct VideoFullscreenView: View {
             guard showsControls else { return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             withAnimation(.easeInOut(duration: 0.2)) { showsControls = false }
+        }
+        .onAppear {
+            // feat 46's drill: 37-danmaku-persist arms the persisted
+            // opacity/speed through the model's setters, then sets this
+            // channel before the fullscreen view presents, so onAppear
+            // lands with the drawer already up — the capture freezes the
+            // highlighted 半/慢速 chips without UI automation (the same
+            // onAppear-consumes-the-key pattern as the playlist drill).
+            // The key is cleared here so a user-driven re-presentation
+            // never opens the drawer on its own.
+            if UserDefaults.standard.bool(forKey: "danmaku_drawer_open") {
+                UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+                withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = true }
+                model.note("drawer drill armed")
+            }
         }
     }
 

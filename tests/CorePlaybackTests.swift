@@ -33,6 +33,7 @@ struct CorePlaybackTests {
         danmakuKeywordStoreChecks()
         danmakuDensityChecks()
         danmakuFontScaleChecks()
+        danmakuPersistChecks()
         streamCacheChecks()
         precacheOrderChecks()
         cachedAudioCidsChecks()
@@ -755,6 +756,37 @@ struct CorePlaybackTests {
         precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 0.8) == 12, "小 multiplies the base to 12pt")
         precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 0) == 15, "a zero scale is inert and renders at base")
         precondition(DanmakuSettings.fontScaledSize(base: 15, scale: -2) == 15, "a negative scale is inert and renders at base")
+    }
+
+    /// Danmaku persisted settings (DanmakuSettings.sanitizedOpacity /
+    /// sanitizedSpeed): a stored value inside the stepped cycle survives
+    /// verbatim, and anything else — foreign values, NaN, infinities —
+    /// falls back to the B站 default so the drawer's cycle walk never
+    /// wedges on an unrecognized current step.
+    static func danmakuPersistChecks() {
+        precondition(DanmakuSettings.sanitizedOpacity(1.0) == 1.0, "the default opacity survives verbatim")
+        precondition(DanmakuSettings.sanitizedOpacity(0.8) == 0.8, "step 半 survives verbatim")
+        precondition(DanmakuSettings.sanitizedOpacity(0.5) == 0.5, "step 淡 survives verbatim")
+        precondition(DanmakuSettings.sanitizedOpacity(0.42) == 1.0, "a foreign opacity falls back to the default")
+        precondition(DanmakuSettings.sanitizedOpacity(-1) == 1.0, "a negative opacity falls back to the default")
+        precondition(DanmakuSettings.sanitizedOpacity(Double.nan) == 1.0, "NaN fails the tolerance walk and falls back")
+        precondition(DanmakuSettings.sanitizedOpacity(Double.infinity) == 1.0, "an infinity falls back to the default")
+
+        precondition(DanmakuSettings.sanitizedSpeed(0.75) == 0.75, "step 慢速 survives verbatim")
+        precondition(DanmakuSettings.sanitizedSpeed(1.0) == 1.0, "the default speed survives verbatim")
+        precondition(DanmakuSettings.sanitizedSpeed(1.5) == 1.5, "step 快速 survives verbatim")
+        precondition(DanmakuSettings.sanitizedSpeed(2.0) == 1.0, "a foreign speed falls back to the default")
+        precondition(DanmakuSettings.sanitizedSpeed(Double.nan) == 1.0, "NaN fails the tolerance walk and falls back")
+
+        // The sanitizer and the cycle walk agree on what "current" means:
+        // every cycle output re-sanitizes to itself, so a tap's persisted
+        // write always re-seeds to the same step on the next launch.
+        for step in DanmakuSettings.opacities {
+            precondition(DanmakuSettings.sanitizedOpacity(step) == step, "opacity step \(step) round-trips")
+        }
+        for step in DanmakuSettings.speeds {
+            precondition(DanmakuSettings.sanitizedSpeed(step) == step, "speed step \(step) round-trips")
+        }
     }
 
     /// Stream cache eviction (StreamCache.evictionPlan): oldest files go

@@ -277,9 +277,10 @@ enum DanmakuLayout {
 /// Bilibili's danmaku settings drawer, kept pure so the core test layer
 /// pins it: a stepped opacity cycle, a speed multiplier that derives the
 /// travel window from the base one, and per-display-mode switches that
-/// mirror the site's 滚动/顶部/底部 toggles. Session-local by design —
-/// the site persists these per account, but this app has no accounts, so
-/// the settings reset with the process.
+/// mirror the site's 滚动/顶部/底部 toggles. The site persists these per
+/// account; this app has no accounts, so feat 46 stands UserDefaults in —
+/// opacity/speed ride the model with a persisted write per tap, while the
+/// mode switches stay session-local.
 enum DanmakuSettings {
     /// Stepped values instead of sliders: the three steps label cleanly
     /// and the core cycle test can pin both ends, matching how the app's
@@ -420,5 +421,24 @@ enum DanmakuSettings {
         // than blanking or exploding the glyphs.
         guard scale > 0 else { return base }
         return base * scale
+    }
+
+    /// feat 46 弹幕设置持久化: opacity/speed survive launches through
+    /// UserDefaults, so a mangled stored value must fall back to the B站
+    /// default instead of wedging the cycle walk — the walk only recognizes
+    /// its own steps, so a foreign value would silently send every tap to
+    /// the first step forever. The tolerance mirrors the cycle's walk, so a
+    /// value the cycle accepts as current is exactly a value the sanitizer
+    /// accepts as stored.
+    static func sanitizedOpacity(_ raw: Double) -> Double {
+        knownStep(raw, in: opacities, fallback: 1.0)
+    }
+
+    static func sanitizedSpeed(_ raw: Double) -> Double {
+        knownStep(raw, in: speeds, fallback: 1.0)
+    }
+
+    private static func knownStep(_ raw: Double, in values: [Double], fallback: Double) -> Double {
+        values.contains { abs($0 - raw) < 0.001 } ? raw : fallback
     }
 }
