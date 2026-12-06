@@ -37,6 +37,7 @@ struct CorePlaybackTests {
         playHistoryRemoveChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
+        playHistoryPicChecks()
         radioSeedToggleChecks()
         radioSeedRemoveChecks()
         watchHistoryPauseChecks()
@@ -831,6 +832,40 @@ struct CorePlaybackTests {
         precondition(LocalPlayHistory.title(for: "BV1GtW7pLDs2", defaults: defaults) == nil, "a record without a title saves no snapshot")
         LocalPlayHistory.clearAll(defaults: defaults)
         precondition(LocalPlayHistory.title(for: "BV11113zgENH", defaults: defaults) == nil, "clearing history takes the snapshot table too")
+    }
+
+    /// The record-time cover snapshot rides the same channel as the title
+    /// one (feature 30): record() saves the pic string beside the tally
+    /// entry, the single-entry removal strips both tables independently
+    /// (a record without a title still loses its pic), and clearing
+    /// history takes the pic table too. The pic is stored as a raw URL
+    /// string — plist-native, no hand-decode.
+    static func playHistoryPicChecks() {
+        let suite = "coretest.historypic.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlayHistory.pic(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "an absent pic reads nil")
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 100), title: "周深 大鱼", pic: "https://i0.hdslb.com/bfs/archive/cover.jpg", defaults: defaults)
+        precondition(LocalPlayHistory.pic(for: "BV1d6Et6WE8E", defaults: defaults) == "https://i0.hdslb.com/bfs/archive/cover.jpg", "record saves the pic beside the tally entry")
+        precondition(LocalPlayHistory.title(for: "BV1d6Et6WE8E", defaults: defaults) == "周深 大鱼", "the pic path leaves the title untouched")
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 200), title: "重播", pic: "https://i0.hdslb.com/bfs/archive/new.jpg", defaults: defaults)
+        precondition(LocalPlayHistory.pic(for: "BV1d6Et6WE8E", defaults: defaults) == "https://i0.hdslb.com/bfs/archive/new.jpg", "a replay overwrites the pic")
+        LocalPlayHistory.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalPlayHistory.pic(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "the removal strips the pic with the tally entry")
+        LocalPlayHistory.record(bvid: "BV1xkAyfLwwv", at: Date(timeIntervalSince1970: 300), pic: "https://i0.hdslb.com/bfs/archive/orphan.jpg", defaults: defaults)
+        precondition(LocalPlayHistory.pic(for: "BV1xkAyfLwwv", defaults: defaults) == "https://i0.hdslb.com/bfs/archive/orphan.jpg", "a pic-only record saves the snapshot")
+        precondition(LocalPlayHistory.title(for: "BV1xkAyfLwwv", defaults: defaults) == nil, "a pic-only record saves no title")
+        LocalPlayHistory.remove(bvid: "BV1xkAyfLwwv", defaults: defaults)
+        precondition(LocalPlayHistory.pic(for: "BV1xkAyfLwwv", defaults: defaults) == nil, "removing strips the pic even without a title")
+        LocalPlayHistory.savePic("孤儿封面", for: "BV11113zgENH", defaults: defaults)
+        LocalPlayHistory.remove(bvid: "BV11113zgENH", defaults: defaults)
+        precondition(LocalPlayHistory.pic(for: "BV11113zgENH", defaults: defaults) == "孤儿封面", "removing an absent tally key skips the pic strip")
+        LocalPlayHistory.record(bvid: "BV1GtW7pLDs2", at: Date(timeIntervalSince1970: 400), defaults: defaults)
+        precondition(LocalPlayHistory.pic(for: "BV1GtW7pLDs2", defaults: defaults) == nil, "a record without a pic saves no snapshot")
+        LocalPlayHistory.clearAll(defaults: defaults)
+        precondition(LocalPlayHistory.pic(for: "BV11113zgENH", defaults: defaults) == nil, "clearing history takes the pic table too")
     }
 
     /// Search history (LocalSearchHistory): a repeat term moves to the

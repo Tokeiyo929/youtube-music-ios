@@ -544,10 +544,14 @@ final class MusicPlayerModel {
         recentBvids = LocalPlayHistory.recentBvids()
     }
 
-    func harnessRestoreHistoryPage(storedHistory: Any?, mirrorRecent: [String]) {
+    func harnessRestoreHistoryPage(storedHistory: Any?, storedPics: Any? = nil, mirrorRecent: [String]) {
         let defaults = UserDefaults.standard
         if let storedHistory { defaults.set(storedHistory, forKey: LocalPlayHistory.storageKey) }
         else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
+        // The cover snapshot table rides the same restore (feature 30's
+        // seeded orphan row writes picsKey) — absent pre-state clears it.
+        if let storedPics { defaults.set(storedPics, forKey: LocalPlayHistory.picsKey) }
+        else { defaults.removeObject(forKey: LocalPlayHistory.picsKey) }
         recentBvids = mirrorRecent
     }
 
@@ -708,7 +712,7 @@ final class MusicPlayerModel {
             case 2: offset = -3 * day - Double(index % 6) * 60 // 7天内 → 周X
             default: offset = -(20 + Double(index % 8)) * day  // 7天外 → 日期
             }
-            LocalPlayHistory.record(bvid: track.bvid, at: now.addingTimeInterval(offset), title: track.title)
+            LocalPlayHistory.record(bvid: track.bvid, at: now.addingTimeInterval(offset), title: track.title, pic: track.artworkURL.absoluteString)
             seeded += 1
         }
         recentBvids = LocalPlayHistory.recentBvids()
@@ -1098,10 +1102,10 @@ final class MusicPlayerModel {
     /// Harness-only idempotency: writes a removed entry back at its original
     /// timestamp (recordPlay would bump the play counter) and re-derives
     /// recentBvids so the next smoke round sees the seeded history. The
-    /// title snapshot rides along — remove strips it, so restore must
-    /// reinstate it for the net-zero contract to hold.
-    func restorePlayHistory(bvid: String, at date: Date, title: String? = nil) {
-        LocalPlayHistory.record(bvid: bvid, at: date, title: title)
+    /// title and cover snapshots ride along — remove strips both, so
+    /// restore must reinstate them for the net-zero contract to hold.
+    func restorePlayHistory(bvid: String, at date: Date, title: String? = nil, pic: String? = nil) {
+        LocalPlayHistory.record(bvid: bvid, at: date, title: title, pic: pic)
         recentBvids = LocalPlayHistory.recentBvids()
         note("history restored \(bvid)")
     }
@@ -1873,10 +1877,13 @@ final class MusicPlayerModel {
         let local = LocalPlayCounter.increment(bvid: bvid)
         playCounts[bvid] = local
         localPlayCounts[bvid] = local
-        // The title snapshot is captured at record time (the radio seeds'
-        // 标题落存储 pattern) so a later History row whose track left the
-        // queue still shows its song, not a raw BV id.
-        LocalPlayHistory.record(bvid: bvid, title: queue.first(where: { $0.bvid == bvid })?.title)
+        // The title and cover snapshots are captured at record time (the
+        // radio seeds' 标题落存储 pattern) so a later History row whose
+        // track left the queue still shows its song and artwork, not a
+        // raw BV id with a note icon.
+        LocalPlayHistory.record(bvid: bvid,
+                                title: queue.first(where: { $0.bvid == bvid })?.title,
+                                pic: queue.first(where: { $0.bvid == bvid })?.artworkURL.absoluteString)
         recentBvids = LocalPlayHistory.recentBvids()
         note("play-count \(local) \(bvid)")
         Task {
@@ -3007,6 +3014,7 @@ struct MusicHomeView: View {
         }
         let historyAt = LocalPlayHistory.all()[bvid]
         let historyTitle = LocalPlayHistory.title(for: bvid)
+        let historyPic = LocalPlayHistory.pic(for: bvid)
         print("HARNESS radioStartProbe probe: before[bvid=\(bvid) seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map { String($0) } ?? "nil")]"); fflush(stdout)
         player.toggleRadioSeed(bvid: bvid, title: track.title)
         player.note("radio start probe \(bvid)")
@@ -3019,7 +3027,7 @@ struct MusicHomeView: View {
         player.removeRadioSeed(bvid: bvid)
         player.removePlayHistory(bvid: bvid)
         if let historyAt {
-            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt), title: historyTitle)
+            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt), title: historyTitle, pic: historyPic)
         }
         player.setRadio(on: false)
         print("HARNESS radioStartProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyCount=\(LocalPlayHistory.all().count) radioOn=\(player.isRadioOn)]"); fflush(stdout)
@@ -3041,6 +3049,7 @@ struct MusicHomeView: View {
         }
         let historyAt = LocalPlayHistory.all()[bvid]
         let historyTitle = LocalPlayHistory.title(for: bvid)
+        let historyPic = LocalPlayHistory.pic(for: bvid)
         print("HARNESS radioUIProbe probe: before[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map { String($0) } ?? "nil")]"); fflush(stdout)
         player.toggleRadioSeed(bvid: bvid, title: track.title)
         player.note("radio ui on \(bvid)")
@@ -3056,7 +3065,7 @@ struct MusicHomeView: View {
         player.removeRadioSeed(bvid: bvid)
         player.removePlayHistory(bvid: bvid)
         if let historyAt {
-            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt), title: historyTitle)
+            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt), title: historyTitle, pic: historyPic)
         }
         player.setRadio(on: false)
         print("HARNESS radioUIProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) radioOn=\(player.isRadioOn)]"); fflush(stdout)
@@ -3280,6 +3289,7 @@ struct MusicHomeView: View {
         print("HARNESS historyPageProbe probe: seeding history from queue"); fflush(stdout)
         let defaults = UserDefaults.standard
         let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
         let oldRecent = player.recentBvids
         let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
         guard seedBvids.count >= 2 else {
@@ -3297,6 +3307,7 @@ struct MusicHomeView: View {
         // title a track keeps after leaving the queue (feature 28/29).
         entries["BV1d6Et6WE8E"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
         LocalPlayHistory.saveTitle("历史快照样例", for: "BV1d6Et6WE8E")
+        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1d6Et6WE8E")
         player.harnessSeedHistoryPage(entries: entries)
         let buckets = LocalPlayHistory.groups(from: player.historyTally())
         print("HARNESS historyPageProbe probe: seeded \(entries.count) entries buckets=\(buckets.map(\.label))"); fflush(stdout)
@@ -3314,7 +3325,7 @@ struct MusicHomeView: View {
         player.isHistoryPresented = false
         player.isLibraryPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessRestoreHistoryPage(storedHistory: oldHistory, mirrorRecent: oldRecent)
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
         print("HARNESS historyPageProbe probe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) recent=\(player.recentBvids.count)"); fflush(stdout)
         player.note("history page probe restored")
     }
@@ -3624,11 +3635,12 @@ struct MusicHomeView: View {
                         return
                     }
                     let newestTitle = LocalPlayHistory.title(for: newest.key)
+                    let newestPic = LocalPlayHistory.pic(for: newest.key)
                     print("HARNESS removeHistory probe: before[bvid=\(newest.key) ts=\(newest.value) count=\(all.count)]"); fflush(stdout)
                     model.removePlayHistory(bvid: newest.key)
                     let mid = LocalPlayHistory.all()
                     print("HARNESS removeHistory probe: afterRemove[count=\(mid.count) hasBvid=\(mid.keys.contains(newest.key))]"); fflush(stdout)
-                    model.restorePlayHistory(bvid: newest.key, at: Date(timeIntervalSince1970: newest.value), title: newestTitle)
+                    model.restorePlayHistory(bvid: newest.key, at: Date(timeIntervalSince1970: newest.value), title: newestTitle, pic: newestPic)
                     print("HARNESS removeHistory probe: restored[count=\(LocalPlayHistory.all().count)]"); fflush(stdout)
                 }
             }, radioSeedProbe: {
@@ -7470,9 +7482,25 @@ private struct HistoryPage: View {
             Button {
                 Task { await player.acceptSpotlight(bvid: bvid, title: snapshot) }
             } label: {
-                HStack {
-                    Image(systemName: "music.note")
-                        .foregroundStyle(PlayerStyle.muted)
+                HStack(spacing: 10) {
+                    if let picURL = LocalPlayHistory.pic(for: bvid).flatMap(URL.init(string:)) {
+                        // The record-time cover snapshot makes the orphan
+                        // row a real thumbnail row like YTM's history (and
+                        // like the search/chart rows): placeholder keeps
+                        // the old note icon when the URL is dead or
+                        // offline.
+                        AsyncImage(url: picURL) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Image(systemName: "music.note")
+                                .foregroundStyle(PlayerStyle.muted)
+                        }
+                        .frame(width: 32, height: 32)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    } else {
+                        Image(systemName: "music.note")
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
                     Text(snapshot)
                         .font(.footnote)
                         .foregroundStyle(PlayerStyle.muted)

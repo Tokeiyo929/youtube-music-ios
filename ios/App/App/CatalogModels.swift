@@ -888,7 +888,7 @@ enum LocalPlayHistory {
         defaults.set(paused, forKey: pausedKey)
     }
 
-    static func record(bvid: String, at date: Date = Date(), title: String? = nil, defaults: UserDefaults = .standard) {
+    static func record(bvid: String, at date: Date = Date(), title: String? = nil, pic: String? = nil, defaults: UserDefaults = .standard) {
         // The pause is enforced here so every caller obeys it, not just
         // the one the player remembers to guard.
         guard !isPaused(defaults: defaults) else { return }
@@ -896,6 +896,7 @@ enum LocalPlayHistory {
         tally[bvid] = date.timeIntervalSince1970
         defaults.set(tally, forKey: storageKey)
         if let title { saveTitle(title, for: bvid, defaults: defaults) }
+        if let pic { savePic(pic, for: bvid, defaults: defaults) }
     }
 
     /// Title snapshots (the radio seeds' 标题落存储 pattern): the bvid's
@@ -914,17 +915,36 @@ enum LocalPlayHistory {
         defaults.set(table, forKey: titlesKey)
     }
 
+    /// Cover snapshots ride the same record-time channel (feature 30): the
+    /// queue row's thumbnail URL persists for orphaned bvids so a History
+    /// row still shows artwork after its track leaves the queue — YouTube
+    /// Music's history rows all carry one. A parallel [String: String]
+    /// table keyed like titlesKey keeps both reads plist-native with no
+    /// hand-decode and every write through the same channel.
+    static let picsKey = "local_play_history_pics"
+
+    static func pic(for bvid: String, defaults: UserDefaults = .standard) -> String? {
+        (defaults.object(forKey: picsKey) as? [String: Any])?[bvid] as? String
+    }
+
+    static func savePic(_ pic: String, for bvid: String, defaults: UserDefaults = .standard) {
+        var table = defaults.object(forKey: picsKey) as? [String: String] ?? [:]
+        table[bvid] = pic
+        defaults.set(table, forKey: picsKey)
+    }
+
     /// Bvids ordered most-recent play first.
     static func recentBvids(defaults: UserDefaults = .standard) -> [String] {
         all(defaults: defaults).sorted { $0.value > $1.value }.map(\.key)
     }
 
     /// History management (YouTube Music's 清除观看记录): empties the whole
-    /// store so the 最近播放 section folds away. Title snapshots are part
-    /// of the rows' data and go with it; the pause flag stays.
+    /// store so the 最近播放 section folds away. Title and cover snapshots
+    /// are part of the rows' data and go with it; the pause flag stays.
     static func clearAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
         defaults.removeObject(forKey: titlesKey)
+        defaults.removeObject(forKey: picsKey)
     }
 
     /// Single-entry history removal (YouTube Music's per-row 删除 from the
@@ -950,10 +970,19 @@ enum LocalPlayHistory {
         let updated = removing(bvid, from: entries)
         guard updated.count != entries.count else { return }
         defaults.set(updated, forKey: storageKey)
+        // Each snapshot strip is independent: an entry can carry one
+        // table without the other, so a missing title must not swallow
+        // the cover strip (and vice versa).
         var titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
-        guard titles[bvid] != nil else { return }
-        titles[bvid] = nil
-        defaults.set(titles, forKey: titlesKey)
+        if titles[bvid] != nil {
+            titles[bvid] = nil
+            defaults.set(titles, forKey: titlesKey)
+        }
+        var pics = defaults.object(forKey: picsKey) as? [String: String] ?? [:]
+        if pics[bvid] != nil {
+            pics[bvid] = nil
+            defaults.set(pics, forKey: picsKey)
+        }
     }
 
     /// Reads the whole map defensively: entries written outside this type
