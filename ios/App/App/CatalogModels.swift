@@ -302,6 +302,33 @@ enum LocalDislikeStore {
     }
 }
 
+/// 屏蔽歌手（YouTube Music 的队列行长按 → 屏蔽歌手）：an artist-name
+/// set — 自动推进跳过他们的队列行（手动切歌不受影响）。Kept here so
+/// the Foundation-only core test layer can exercise it with an isolated
+/// defaults suite, exactly like LocalDislikeStore.
+enum LocalBlockedArtistStore {
+    static let storageKey = "local_blocked_artists"
+
+    static func isBlocked(_ name: String, defaults: UserDefaults = .standard) -> Bool {
+        blockedArtists(defaults: defaults).contains(name)
+    }
+
+    /// Flips the block and reports the new state. Entries written outside
+    /// this type must not sink the rest, so the read is defensive too —
+    /// same shape as the dislike store.
+    @discardableResult
+    static func toggle(_ name: String, defaults: UserDefaults = .standard) -> Bool {
+        var set = blockedArtists(defaults: defaults)
+        if set.contains(name) { set.remove(name) } else { set.insert(name) }
+        defaults.set(Array(set), forKey: storageKey)
+        return set.contains(name)
+    }
+
+    static func blockedArtists(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: storageKey) ?? [])
+    }
+}
+
 /// Local playlists (YouTube Music's Save to playlist): named bvid lists in
 /// UserDefaults — the device-side stand-in for a playlists service this
 /// client doesn't have yet. Kept here so the Foundation-only core test

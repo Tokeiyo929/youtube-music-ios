@@ -27,6 +27,8 @@ struct CorePlaybackTests {
         removeQueueChecks()
         undoRemovalChecks()
         removalToastChecks()
+        blockedAdvanceChecks()
+        localBlockedArtistStoreChecks()
         streamCacheChecks()
         precacheOrderChecks()
         cachedAudioCidsChecks()
@@ -527,6 +529,82 @@ struct CorePlaybackTests {
     /// row that left.
     static func removalToastChecks() {
         precondition(PlaybackState.removalToast(title: "样例接续 2") == "已从队列中移出：样例接续 2", "the toast names the removed row")
+    }
+
+    /// Blocked artists (PlaybackState.blockedAdvance): the auto-advance
+    /// skips blocked rows, an unblocked candidate passes untouched, the
+    /// scan wraps once for .all, a fully blocked queue hands nil back, and
+    /// the guard rails (nil candidate, zero count, negative start, a short
+    /// artists table, exact-name matching) all stay inert.
+    static func blockedAdvanceChecks() {
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: 2, count: 5, artists: ["a", "b", "c", "d", "e"], blocked: [])
+                == 2,
+            "an empty block set keeps the candidate"
+        )
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: 0, count: 5, artists: ["y", "z", "x", "q", "a"], blocked: ["y"])
+                == 1,
+            "a blocked first candidate skips to the next row"
+        )
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: 0, count: 5, artists: ["y", "y", "y", "z", "q"], blocked: ["y"])
+                == 3,
+            "consecutive blocked rows are all skipped"
+        )
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: 4, count: 5, artists: ["a", "b", "c", "d", "y"], blocked: ["y"])
+                == 0,
+            "a blocked tail wraps once to the unblocked head (.all)"
+        )
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: 4, count: 5, artists: ["y", "y", "y", "y", "y"], blocked: ["y"])
+                == nil,
+            "a fully blocked queue hands nil to the stop logic"
+        )
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: nil, count: 5, artists: ["a"], blocked: ["a"]) == nil,
+            "a nil candidate stays nil"
+        )
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: 0, count: 0, artists: [], blocked: ["y"]) == nil,
+            "an empty queue has nothing to advance to"
+        )
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: -1, count: 5, artists: ["a", "b", "c", "d", "e"], blocked: [])
+                == 4,
+            "a negative start normalizes into range"
+        )
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: 0, count: 3, artists: ["y"], blocked: ["y"]) == 1,
+            "rows beyond the artists table are treated as unblocked"
+        )
+        precondition(
+            PlaybackState.blockedAdvance(startingAt: 0, count: 4, artists: ["y", "y2", "y", "z"], blocked: ["y"])
+                == 1,
+            "the block matches the artist name exactly"
+        )
+    }
+
+    /// Blocked artist store (LocalBlockedArtistStore): a fresh artist
+    /// starts unblocked, the toggle blocks and persists in the injected
+    /// defaults suite, a second toggle un-blocks, and the other stores'
+    /// keys stay untouched.
+    static func localBlockedArtistStoreChecks() {
+        let suite = "coretest.blockedart.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults), "a fresh artist starts unblocked")
+        precondition(LocalBlockedArtistStore.toggle("歌手甲", defaults: defaults), "the first toggle blocks the artist")
+        precondition(LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults), "the block persists in the store")
+        precondition(!LocalBlockedArtistStore.toggle("歌手甲", defaults: defaults), "a second toggle un-blocks")
+        precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults))
+        LocalBlockedArtistStore.toggle("歌手乙", defaults: defaults)
+        precondition(LocalBlockedArtistStore.isBlocked("歌手乙", defaults: defaults), "blocks are per-artist")
+        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
+        precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like store stays untouched")
     }
 
     /// Stream cache eviction (StreamCache.evictionPlan): oldest files go

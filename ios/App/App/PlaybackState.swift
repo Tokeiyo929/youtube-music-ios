@@ -228,6 +228,24 @@ struct PlaybackState {
         bvids.filter { !queued.contains($0) && !disliked.contains($0) }
     }
 
+    /// YTM 的屏蔽歌手（队列行长按 → 屏蔽歌手）：自动推进跳过被屏蔽歌
+    /// 手的行。以 repeatAdvance 的首候选为起点向后扫一整圈（.all 的绕回
+    /// 由取模归位，不引入二次 wrap），第一个未屏蔽行胜出；整队全屏蔽
+    /// 返回 nil，交给原有的队尾停住逻辑。手动切歌不走这里——用户显式
+    /// 的下一首不该被拦截。行号超出 artists 的行按未屏蔽处理，旧目录
+    /// 的短歌手表不误杀。Pure so the core test layer pins it.
+    static func blockedAdvance(startingAt: Int?, count: Int, artists: [String], blocked: Set<String>) -> Int? {
+        guard let first = startingAt, count > 0 else { return nil }
+        let lower = ((first % count) + count) % count
+        for step in 0..<count {
+            let raw = lower + step
+            let index = raw >= count ? raw - count : raw
+            let artist = index < artists.count ? artists[index] : ""
+            if !blocked.contains(artist) { return index }
+        }
+        return nil
+    }
+
     /// YouTube Music's playlist duration line ("12 首 · 47 分钟"): the
     /// queue's aggregate length, hours split out once the total passes an
     /// hour and dropped entirely when the queue is shorter than a minute.

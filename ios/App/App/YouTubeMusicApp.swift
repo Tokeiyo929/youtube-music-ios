@@ -335,6 +335,7 @@ final class MusicPlayerModel {
         localPlayCounts = playCounts
         likedBvids = LocalLikeStore.liked()
         dislikedBvids = LocalDislikeStore.disliked()
+        blockedArtists = LocalBlockedArtistStore.blockedArtists()
         recentBvids = LocalPlayHistory.recentBvids()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
         reloadRadioSeeds()
@@ -563,7 +564,9 @@ final class MusicPlayerModel {
             guard i > 0 else { return base }
             return DemoTrack(
                 title: "样例接续 \(i)",
-                artist: base.artist,
+                // 33-block-artist needs two distinct artist names to skip;
+                // every other harness probe only pins titles and counts.
+                artist: i == 1 ? "接续歌手甲" : (i == 2 ? "接续歌手乙" : base.artist),
                 album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
@@ -1942,6 +1945,19 @@ final class MusicPlayerModel {
         note("removed \(title)")
     }
 
+    /// YouTube Music's blocked artist (the queue row's long-press menu):
+    /// flips an artist's block and reports the new state. Mirrors
+    /// LocalBlockedArtistStore so SwiftUI observes changes; the auto-advance
+    /// consults `blockedArtists` through blockedAdvance, while a manual
+    /// skip is never intercepted.
+    @discardableResult
+    func toggleBlockedArtist(_ name: String) -> Bool {
+        let blocked = LocalBlockedArtistStore.toggle(name)
+        blockedArtists = LocalBlockedArtistStore.blockedArtists()
+        note("blocked \(blocked ? "on" : "off") \(name)")
+        return blocked
+    }
+
     /// 41's removal undo (YTM's remove-from-queue snackbar): the one armed
     /// snapshot. Value-type `row` holds the dropped track; `postCount` is
     /// queue.count right after the removal, so any later mutation that
@@ -2003,6 +2019,10 @@ final class MusicPlayerModel {
     /// LocalDislikeStore so SwiftUI observes changes. A dislike unlikes
     /// and hides the track from the daily mix.
     private(set) var dislikedBvids: Set<String> = []
+    /// Blocked artists (YouTube Music's queue-row 屏蔽歌手): mirrors
+    /// LocalBlockedArtistStore so SwiftUI observes changes. The auto-advance
+    /// drops their queue rows; a manual skip is never intercepted.
+    private(set) var blockedArtists: Set<String> = []
     /// 每日混合's personal signal: local tallies only. The playCounts dict
     /// mixes in server play_count seeds, and popularity is not "you played
     /// this" — the mix must stay personal.
@@ -2171,9 +2191,17 @@ final class MusicPlayerModel {
         }
         // Shuffle keeps jumping to a random neighbor on auto-advance; the pure
         // decision covers the deterministic orders (all sequential, off).
-        let next = (repeatMode == .all && isShuffle)
+        // Blocked artists filter the outcome — the auto path skips their
+        // rows, a fully blocked queue hands nil to the stop logic.
+        let advanceStart = (repeatMode == .all && isShuffle)
             ? nextIndex(wrapping: true)
             : PlaybackState.repeatAdvance(mode: repeatMode, index: queueIndex, count: queue.count)
+        let next = PlaybackState.blockedAdvance(
+            startingAt: advanceStart,
+            count: queue.count,
+            artists: queue.map(\.artist),
+            blocked: blockedArtists
+        )
         let selection = trackSelection
         Task {
             guard trackSelection == selection, !isPlaying else { return }
@@ -2182,7 +2210,12 @@ final class MusicPlayerModel {
             } else if isRadioOn {
                 await extendQueueWithRadio()
                 guard trackSelection == selection, !isPlaying, isRadioOn, repeatMode == .off else { return }
-                if let next = PlaybackState.repeatAdvance(mode: .off, index: queueIndex, count: queue.count) {
+                if let next = PlaybackState.blockedAdvance(
+                    startingAt: PlaybackState.repeatAdvance(mode: .off, index: queueIndex, count: queue.count),
+                    count: queue.count,
+                    artists: queue.map(\.artist),
+                    blocked: blockedArtists
+                ) {
                     await play(at: next)
                 }
             } else {
@@ -3857,6 +3890,16 @@ struct MusicHomeView: View {
     // ack 后 undoLastQueueRemoval 把行插回原位 (playing 游标不动), 队列
     // 回到 5 行, note 链报 count/index/armed 三元判据; 本体无网络腿。
     func runQueueUndoProbe() async {
+        // Serializes with 31's probe: the +3s dispatch fires while 31 still
+        // holds its ack, and seeding a fresh queue under 31's live drill
+        // sheet left 31's restore leg fighting a rewritten queue (CI
+        // 47671551568: 31 captured, then silence to the 440s ceiling — 32's
+        // marker never surfaced). Waiting for 31's ack before touching any
+        // model state makes the tail probes strictly sequential.
+        print("HARNESS queueUndoProbe probe: waiting for 31 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("31-playlist-select") { cont.resume() }
+        }
         print("HARNESS queueUndoProbe probe: seeding 5-row queue"); fflush(stdout)
         player.harnessSeedIpadPane()
         try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -3875,6 +3918,50 @@ struct MusicHomeView: View {
         player.isQueuePresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.note("undo probe restored")
+    }
+
+    /// 33-block-artist (feat 42 屏蔽歌手): the harness seeds the same 5-row
+    /// free-stream queue, blocks rows 1 and 2's two distinct artists, and
+    /// captures the queue sheet with both rows wearing the person.slash
+    /// badge. The probe then runs the pure blockedAdvance from row 1 (the
+    /// auto-advance's first candidate) and reports the landing row through
+    /// the note chain, un-blocks both artists, and reports the restored
+    /// empty set. 本体无网络腿 (31/32 的免挂流契约)。
+    func runBlockArtistProbe() async {
+        // Same serialization contract as 32: the +3s dispatch fires while 32
+        // still holds its ack, so the probe waits for 32's ack before any
+        // seed or block toggle touches the model.
+        print("HARNESS blockArtistProbe probe: waiting for 32 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("32-queue-undo") { cont.resume() }
+        }
+        print("HARNESS blockArtistProbe probe: seeding 5-row queue"); fflush(stdout)
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let blockedNames = [player.queue[1].artist, player.queue[2].artist]
+        for name in blockedNames where !player.blockedArtists.contains(name) {
+            player.toggleBlockedArtist(name)
+        }
+        print("HARNESS blockArtistProbe probe: blocked count=\(player.blockedArtists.count) expected=2, presenting sheet"); fflush(stdout)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let advance = PlaybackState.blockedAdvance(
+            startingAt: 1,
+            count: player.queue.count,
+            artists: player.queue.map(\.artist),
+            blocked: player.blockedArtists
+        )
+        print("HARNESS blockArtistProbe probe: advance from 1 = \(advance ?? -1) expected=3, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "33-block-artist")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("33-block-artist") { cont.resume() }
+        }
+        for name in blockedNames { player.toggleBlockedArtist(name) }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS blockArtistProbe probe: restored blocked=\(player.blockedArtists.count) expected=0"); fflush(stdout)
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.note("block artist probe restored")
     }
 
     var body: some View {
@@ -4186,6 +4273,14 @@ struct MusicHomeView: View {
                 // 覆盖 marker→截图→ack→撤销整段）。
                 print("HARNESS queueUndoProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runQueueUndoProbe() }
+            }, blockedProbe: {
+                // 33-block-artist: 屏蔽歌手的净零探测——ipadPaneSeed 种
+                // 5 行免挂流队列（1/2 行是两个独立歌手）+ toggleBlockedArtist
+                // ×2 + 队列 sheet 带 person.slash 徽标 + blockedAdvance 纯函数
+                // 报点，ack 后双取消还原空集（本体在 runBlockArtistProbe()，
+                // 同悬崖契约，无网络腿，20s 外窗覆盖整段）。
+                print("HARNESS blockedProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runBlockArtistProbe() }
             })
         }
     }
@@ -9723,6 +9818,13 @@ private struct QueueRow: View {
                         .foregroundStyle(Color.secondary)
                 }
                 Spacer()
+                if player.blockedArtists.contains(item.artist) {
+                    // Blocked artist badge (YTM's 屏蔽歌手): the auto-advance
+                    // skips this row; the icon states the queue-wide mute.
+                    Image(systemName: "person.slash")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                }
                 if player.isAudioCached(item) {
                     // Smart Downloads badge: this row plays
                     // from disk even with no network.
@@ -9793,6 +9895,14 @@ private struct QueueRow: View {
                 isRowArtistPresented = true
             } label: {
                 Label("查看艺人", systemImage: "music.person")
+            }
+            // 屏蔽歌手 (YTM's track menu block): the auto-advance skips
+            // every row of this artist; a manual skip is never intercepted.
+            Button {
+                player.toggleBlockedArtist(item.artist)
+            } label: {
+                Label(player.blockedArtists.contains(item.artist) ? "取消屏蔽歌手" : "屏蔽歌手",
+                      systemImage: player.blockedArtists.contains(item.artist) ? "person.slash.fill" : "person.slash")
             }
             if !item.album.isEmpty {
                 Button {
