@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}, presentComments: @escaping () -> Void = {}, quickActionProbe: @escaping () -> Void = {}, dismissTop: @escaping (@escaping () -> Void) -> Void = { _ in }, presentShareCard: @escaping () -> Void = {}, presentLibrary: @escaping () -> Void = {}, restartTrack: @escaping () -> Void = {}, suppressVideo: @escaping () -> Void = {}, removeHistory: @escaping () -> Void = {}, radioSeedProbe: @escaping () -> Void = {}, radioStartProbe: @escaping () -> Void = {}, radioUIProbe: @escaping () -> Void = {}, lyricsImmersiveProbe: @escaping () -> Void = {}, recapProbe: @escaping () -> Void = {}, recapShareProbe: @escaping () -> Void = {}, supermixProbe: @escaping () -> Void = {}, historyPageProbe: @escaping () -> Void = {}, searchHistoryProbe: @escaping () -> Void = {}, historySearchProbe: @escaping () -> Void = {}, historyArtistProbe: @escaping () -> Void = {}, colorSchemeProbe: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}, presentComments: @escaping () -> Void = {}, quickActionProbe: @escaping () -> Void = {}, dismissTop: @escaping (@escaping () -> Void) -> Void = { _ in }, presentShareCard: @escaping () -> Void = {}, presentLibrary: @escaping () -> Void = {}, restartTrack: @escaping () -> Void = {}, suppressVideo: @escaping () -> Void = {}, removeHistory: @escaping () -> Void = {}, radioSeedProbe: @escaping () -> Void = {}, radioStartProbe: @escaping () -> Void = {}, radioUIProbe: @escaping () -> Void = {}, lyricsImmersiveProbe: @escaping () -> Void = {}, recapProbe: @escaping () -> Void = {}, recapShareProbe: @escaping () -> Void = {}, supermixProbe: @escaping () -> Void = {}, historyPageProbe: @escaping () -> Void = {}, searchHistoryProbe: @escaping () -> Void = {}, historySearchProbe: @escaping () -> Void = {}, historyArtistProbe: @escaping () -> Void = {}, colorSchemeProbe: @escaping () -> Void = {}, ipadPaneSeed: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -23,6 +23,11 @@ enum TestHarness {
             // just one marker → capture → ack cycle exactly like every
             // smoke step, then the runner's done/result contract closes.
             waitForForeground {
+                // The pane's rows must exist before the marker: the seed is
+                // synchronous state mutation on this same main queue, so the
+                // SwiftUI re-render is committed by the time the runner
+                // polls the marker and captures.
+                ipadPaneSeed()
                 writeMarker(mode: "ipad31", name: "31-ipad-split")
                 let device = UIDevice.current
                 print("HARNESS ipad31 idiom=\(device.userInterfaceIdiom == .pad ? "pad" : "phone") width=\(Int(UIScreen.main.bounds.width))"); fflush(stdout)

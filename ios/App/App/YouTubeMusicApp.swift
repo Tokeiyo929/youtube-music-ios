@@ -535,6 +535,39 @@ final class MusicPlayerModel {
         print("HARNESS showSampleHead: track=\(track.title) lyrics=\(track.lyrics.count) index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// feat 38 evidence lane (-autoIpadShot): the pane's List only renders
+    /// the rows after the playing one, and a fresh launch holds a
+    /// single-row queue, so 47644795990's 31-ipad-split capture showed a
+    /// blank body under the pane header. Seed a multi-row queue through the
+    /// same no-stream contract as harnessShowSampleHead — copies of the
+    /// sample with distinct titles and bumped cids (the pane's List ids on
+    /// element.cid need distinct values) — mounted paused, so the capture
+    /// shows four tappable rows beside the player column.
+    func harnessSeedIpadPane() {
+        let base = DemoTrack.bilibiliSample
+        queue = (0..<5).map { i -> DemoTrack in
+            guard i > 0 else { return base }
+            return DemoTrack(
+                title: "样例接续 \(i)",
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid + UInt64(i),
+                duration: base.duration,
+                playCount: base.playCount,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        queueIndex = 0
+        track = base
+        resetTimeline(for: base)
+        print("HARNESS ipad pane seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
@@ -3860,6 +3893,9 @@ struct MusicHomeView: View {
                 // runColorSchemeProbe()（无网络腿无导航，20s 外窗足够）。
                 print("HARNESS colorSchemeProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runColorSchemeProbe() }
+            }, ipadPaneSeed: {
+                print("HARNESS ipad pane seed fired"); fflush(stdout)
+                model.harnessSeedIpadPane()
             })
         }
     }
