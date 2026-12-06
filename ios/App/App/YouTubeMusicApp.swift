@@ -11010,6 +11010,11 @@ private struct VideoFullscreenView: View {
                                                        set: { model.setDanmakuOpacity($0) }),
                                       speed: Binding(get: { model.danmakuSpeed },
                                                      set: { model.setDanmakuSpeed($0) }),
+                                      allowScrolling: $allowScrolling,
+                                      allowTop: $allowTop,
+                                      allowBottom: $allowBottom,
+                                      densityCap: $danmakuDensityCap,
+                                      fontScale: $danmakuFontScale,
                                       // feat 48: 校时 rides the same
                                       // persisted setters as opacity/speed,
                                       // so the drawer's chip tap lands in
@@ -11017,11 +11022,6 @@ private struct VideoFullscreenView: View {
                                       // on the next sample frame.
                                       offset: Binding(get: { model.danmakuTimelineOffset },
                                                       set: { model.setDanmakuTimelineOffset($0) }),
-                                      allowScrolling: $allowScrolling,
-                                      allowTop: $allowTop,
-                                      allowBottom: $allowBottom,
-                                      densityCap: $danmakuDensityCap,
-                                      fontScale: $danmakuFontScale,
                                       keywords: model.danmakuKeywords,
                                       onAddKeyword: { model.addDanmakuKeyword($0) },
                                       onRemoveKeyword: { model.removeDanmakuKeyword($0) })
