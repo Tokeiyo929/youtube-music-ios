@@ -8775,6 +8775,12 @@ private struct PlaylistDetailView: View {
             key: isReordering ? .custom : sortKey
         )
         let covers = indices.prefix(4).map { player.queue[$0].artworkURL }
+        // NavigationStack host: the sheet presents this view bare, and
+        // .toolbar needs a navigation context — without the stack the
+        // 已选 N/完成 and 编辑/排序/分享 items never rendered (both call
+        // sites present the view directly; CI 47665606429's capture froze
+        // no bar at all).
+        NavigationStack {
         List {
             // Hero header (YTM's playlist page top): the big collage cover
             // beside the name and track count.
@@ -8969,6 +8975,7 @@ private struct PlaylistDetailView: View {
                         .frame(maxWidth: .infinity)
                 }
             }
+        }
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
