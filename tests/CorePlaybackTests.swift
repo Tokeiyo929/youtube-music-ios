@@ -926,7 +926,8 @@ struct CorePlaybackTests {
         precondition(PlaybackState.abLoopEndpoint(current: 0.799999, start: 0.2, end: 0.8) == nil, "just under the end stays free")
         precondition(PlaybackState.abLoopEndpoint(current: 0.8, start: 0.2, end: 0.8) == 0.2, "the end point itself fires the rewind")
         precondition(PlaybackState.abLoopEndpoint(current: 0.95, start: 0.2, end: 0.8) == 0.2, "past the end rewinds to the start")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.0, start: 0.0, end: 0.5) == 0.0, "a zero start rewinds to the head")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.9, start: 0.0, end: 0.5) == 0.0, "a zero start rewinds to the head")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.0, start: 0.0, end: 0.5) == nil, "the head itself inside the window stays free")
         precondition(PlaybackState.abLoopEndpoint(current: 0.6, start: 0.8, end: 0.2) == nil, "an inverted pair never rewinds")
         // Sanitize: clamping, lone points, degenerate collapse, NaN.
         precondition(PlaybackState.sanitizedABLoop(start: nil, end: nil) == (nil, nil), "an empty pair stays unarmed")
