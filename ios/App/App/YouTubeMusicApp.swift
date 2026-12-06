@@ -248,11 +248,6 @@ final class MusicPlayerModel {
     }
     private(set) var queueIndex = 0 {
         didSet {
-            // 47607694504 probe: the smoke 22 head-track jump (index 0→2 with
-            // the sample planted at 0) had no stdout trace — every mutation
-            // route funnels through this didSet, so a line here triangulates
-            // which caller moved the playhead.
-            print("HARNESS queueIndex: \(oldValue)→\(queueIndex)"); fflush(stdout)
             LocalQueueStore.saveIndex(queueIndex)
         }
     }
@@ -972,7 +967,6 @@ final class MusicPlayerModel {
 
     func play(at index: Int) async {
         guard queue.indices.contains(index) else { return }
-        print("HARNESS play: index=\(index) track=\(queue[index].bvid)"); fflush(stdout)
         // Park the outgoing track's position before leaving it; resume stores
         // survive relaunches so reopening a long track continues where it left.
         saveResumePosition()
@@ -1792,10 +1786,6 @@ final class MusicPlayerModel {
     /// own end is a no-op, so the explicit seek is what makes it actually loop.
     /// Other modes follow the pure repeatAdvance decision, nil meaning stop.
     private func handleTrackEnd() {
-        // 47607694504 probe: whether the smoke 22 jump routes through here is
-        // the first fork in the triangulation — a line with no matching
-        // queueIndex play print means a direct assignment elsewhere.
-        print("HARNESS trackEnd: track=\(track.bvid) index=\(queueIndex) repeat=\(repeatMode) armed=\(isStopAfterTrackArmed)"); fflush(stdout)
         stopSyncTimer()
         playbackState.seek(progress: 1)
         playbackState.pause()
