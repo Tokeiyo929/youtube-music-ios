@@ -2897,6 +2897,11 @@ struct MusicHomeView: View {
     private func runLyricsImmersiveProbe() async {
         LyricScale.LyricsImmersiveSeed.plant(true)
         print("HARNESS lyricsImmersiveProbe probe: planted"); fflush(stdout)
+        // 队列头也不可靠：前面的搜索/电台演练让 index 0 停在 lyrics:[] 的
+        // 搜索结果上（47603161461 铁证 TRÍ KHÔN lyrics=0）。直接把自带 LRC
+        // 的样例曲塞回队列头再播——22 是链尾，进程随后终止，队列无需净零
+        // 还原。
+        player.queue.insert(DemoTrack.bilibiliSample, at: 0)
         await player.play(at: 0)
         print("HARNESS lyricsImmersiveProbe probe: reset head track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
         player.harnessPresentLyrics()
