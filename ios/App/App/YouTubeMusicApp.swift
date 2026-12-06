@@ -3292,6 +3292,11 @@ struct MusicHomeView: View {
         for (index, bvid) in seedBvids.enumerated() {
             entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
         }
+        // One queue-orphan entry with a record-time snapshot title, so the
+        // capture freezes the 快照 branch of historyRow too — the stored
+        // title a track keeps after leaving the queue (feature 28/29).
+        entries["BV1d6Et6WE8E"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
+        LocalPlayHistory.saveTitle("历史快照样例", for: "BV1d6Et6WE8E")
         player.harnessSeedHistoryPage(entries: entries)
         let buckets = LocalPlayHistory.groups(from: player.historyTally())
         print("HARNESS historyPageProbe probe: seeded \(entries.count) entries buckets=\(buckets.map(\.label))"); fflush(stdout)
@@ -7443,12 +7448,15 @@ private struct HistoryPage: View {
     }
 
     /// One history row: a queue-resolved bvid reuses QueueRow verbatim
-    /// (tap plays it; the icon marks it as history), while an orphaned
-    /// bvid shows its record-time title snapshot (record 落的存储, the
-    /// radio seeds' pattern) with a note icon, falling back to the raw id
-    /// plus a question mark only when neither the queue nor the snapshot
-    /// knows it. Both keep the 删除 swipe so either path can clear the
-    /// entry.
+    /// (tap plays it; the icon marks it as history). An orphaned bvid is
+    /// still tappable (YouTube Music's history rows all play): the tap
+    /// goes through acceptSpotlight, whose queue-miss path resolves the
+    /// bvid over the pagelist chain and plays it — the row then re-renders
+    /// queue-resolved. The orphan shows its record-time title snapshot
+    /// (record 落的存储, the radio seeds' pattern) with a note icon,
+    /// falling back to the raw id plus a question mark only when neither
+    /// the queue nor the snapshot knows it. Both keep the 删除 swipe so
+    /// either path can clear the entry.
     @ViewBuilder
     private func historyRow(_ bvid: String) -> some View {
         if let index = player.queue.firstIndex(where: { $0.bvid == bvid }) {
@@ -7459,13 +7467,17 @@ private struct HistoryPage: View {
                 removeFromHistory: { player.removePlayHistory(bvid: bvid) }
             )
         } else if let snapshot = LocalPlayHistory.title(for: bvid) {
-            HStack {
-                Image(systemName: "music.note")
-                    .foregroundStyle(PlayerStyle.muted)
-                Text(snapshot)
-                    .font(.footnote)
-                    .foregroundStyle(PlayerStyle.muted)
-                    .lineLimit(1)
+            Button {
+                Task { await player.acceptSpotlight(bvid: bvid, title: snapshot) }
+            } label: {
+                HStack {
+                    Image(systemName: "music.note")
+                        .foregroundStyle(PlayerStyle.muted)
+                    Text(snapshot)
+                        .font(.footnote)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                }
             }
             .swipeActions(edge: .trailing) {
                 Button(role: .destructive) {
@@ -7475,13 +7487,17 @@ private struct HistoryPage: View {
                 }
             }
         } else {
-            HStack {
-                Image(systemName: "questionmark.circle")
-                    .foregroundStyle(PlayerStyle.muted)
-                Text(bvid)
-                    .font(.footnote)
-                    .foregroundStyle(PlayerStyle.muted)
-                    .lineLimit(1)
+            Button {
+                Task { await player.acceptSpotlight(bvid: bvid, title: "") }
+            } label: {
+                HStack {
+                    Image(systemName: "questionmark.circle")
+                        .foregroundStyle(PlayerStyle.muted)
+                    Text(bvid)
+                        .font(.footnote)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                }
             }
             .swipeActions(edge: .trailing) {
                 Button(role: .destructive) {
