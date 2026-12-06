@@ -1045,14 +1045,18 @@ enum LocalPlayHistory {
     /// recency order unchanged — the caller composes effective titles
     /// the same way historyRow resolves them (queue title first, record
     /// snapshot, raw id fallback) so orphan rows filter on what they
-    /// render. Pure: the caller owns recency order, the helper never
-    /// re-sorts.
-    static func filtering(bvids: [String], titles: [String: String], query: String) -> [String] {
+    /// render. The artist arm is the search-as-singer extension (搜歌手
+    /// 名也能翻出听过的歌): the caller maps one artist per bvid for
+    /// queue-resolved rows; an absent entry simply never matches, which
+    /// keeps orphan rows (the snapshot carries only a title) title-only.
+    /// Pure: the caller owns recency order, the helper never re-sorts.
+    static func filtering(bvids: [String], titles: [String: String], artists: [String: String] = [:], query: String) -> [String] {
         let folded = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !folded.isEmpty else { return bvids }
         return bvids.filter { bvid in
             (titles[bvid] ?? "").lowercased().contains(folded)
                 || bvid.lowercased().contains(folded)
+                || (artists[bvid] ?? "").lowercased().contains(folded)
         }
     }
 }

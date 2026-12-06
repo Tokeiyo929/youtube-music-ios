@@ -45,6 +45,7 @@ struct CorePlaybackTests {
         searchHistoryChecks()
         playSearchHistoryRemoveChecks()
         playHistorySearchChecks()
+        playHistoryArtistChecks()
         biliDirectChecks()
         relatedDecodeChecks()
         rankingDecodeChecks()
@@ -928,6 +929,24 @@ struct CorePlaybackTests {
         precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, query: "   ") == bvids, "a blank query hands back the recency order untouched")
         precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, query: "缺席词") == [], "no match filters to empty")
         precondition(LocalPlayHistory.filtering(bvids: ["BV1dd"], titles: [:], query: "任意") == [], "a row without a title never matches a text query")
+    }
+
+    /// The artist arm of the History search (feat 33: 搜歌手名翻出听过的
+    /// 歌): a queue-resolved artist maps its row in, the match folds case
+    /// like the title arm, a row without an artist entry stays title-only,
+    /// and the legacy two-argument call keeps the artist arm inert.
+    static func playHistoryArtistChecks() {
+        let bvids = ["BV1aa", "BV1bb", "BV1cc"]
+        let titles = ["BV1aa": "晴天", "BV1bb": "Lofi Beats", "BV1cc": "历史快照样例"]
+        let artists = ["BV1aa": "周杰伦", "BV1bb": "Lofi Girl"]
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, artists: artists, query: "周杰伦") == ["BV1aa"], "a CJK artist query matches the queue-resolved row")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, artists: artists, query: "lofi girl") == ["BV1bb"], "an ASCII artist query folds case")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, artists: artists, query: "lofi") == ["BV1bb"], "a query matching both a title and an artist keeps the single row")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, artists: artists, query: "历史快照") == ["BV1cc"], "an orphan row without an artist entry still matches its title")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, artists: artists, query: "缺席歌手") == [], "an artist-only miss filters to empty")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, artists: ["BV1aa": "周杰伦"], query: "lofi girl") == [], "a row outside the artist map never matches")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, query: "周杰伦") == [], "the legacy call keeps the artist arm inert")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, artists: artists, query: "  ") == bvids, "a blank query still hands back the recency order untouched")
     }
 
     /// Play-report outbox (LocalPendingPlays): one entry per unreported

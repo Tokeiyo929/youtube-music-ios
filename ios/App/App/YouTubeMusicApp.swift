@@ -3421,6 +3421,62 @@ struct MusicHomeView: View {
         player.note("history search probe restored")
     }
 
+    /// 29-history-artist: probe self-driven — the artist arm of the
+    /// History search (feature 33). Seeds the same bucketed history as 28
+    /// (queue rows + the orphan snapshot row), but arms the query with one
+    /// seeded queue row's artist, so the capture freezes the flat 结果
+    /// list holding exactly that row: the artist matched it, while the
+    /// orphan (whose snapshot carries no artist) stays hidden. Polls the
+    /// ack, then restores net-zero and clears the query flag. No network
+    /// legs, 20s outer window.
+    func runHistoryArtistProbe() async {
+        print("HARNESS historyArtistProbe probe: seeding history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldRecent = player.recentBvids
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
+        guard seedBvids.count >= 2 else {
+            print("HARNESS historyArtistProbe probe: queue too small, aborting seed"); fflush(stdout)
+            return
+        }
+        let seedArtist = player.queue.first { $0.bvid == seedBvids.first }?.artist ?? ""
+        guard !seedArtist.isEmpty else {
+            print("HARNESS historyArtistProbe probe: seed artist empty, aborting"); fflush(stdout)
+            return
+        }
+        let now = Date()
+        let offsets: [TimeInterval] = [0, -3600, -86400 - 3600, -3 * 86400]
+        var entries: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
+        }
+        entries["BV1FT30Orphan0"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
+        LocalPlayHistory.saveTitle("历史快照样例", for: "BV1FT30Orphan0")
+        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
+        player.harnessSeedHistoryPage(entries: entries)
+        player.harnessHistorySearchQuery = seedArtist
+        print("HARNESS historyArtistProbe probe: seeded \(entries.count) entries, query armed to artist=\(seedArtist)"); fflush(stdout)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS historyArtistProbe probe: history page settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "29-history-artist")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("29-history-artist") { cont.resume() }
+        }
+        // Dismiss in presentation order (history over library) before the
+        // restore, so the seeded page is never up while its store reverts.
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        player.harnessHistorySearchQuery = nil
+        print("HARNESS historyArtistProbe probe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) query=\(player.harnessHistorySearchQuery ?? "nil")"); fflush(stdout)
+        player.note("history artist probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3830,6 +3886,16 @@ struct MusicHomeView: View {
                 // 外窗足够）。
                 print("HARNESS historySearchProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runHistorySearchProbe() }
+            }, historyArtistProbe: {
+                // 29-history-artist: 历史搜索按歌手匹配的净零探测——种子
+                // 同 28（队列行 + 孤儿快照行），但 onAppear 预置的 query
+                // 是队列内一行的歌手名（feature 33 的 artist 臂）：扁平
+                // 结果 只剩那行（孤儿行的快照没有歌手，保持只匹配标题）
+                // → probe 内自驱 marker，ack 后按呈现顺序关两层 + 存储
+                // 净零还原 + query 清位；本体在 runHistoryArtistProbe()
+                // （同悬崖契约，无网络腿，20s 外窗足够）。
+                print("HARNESS historyArtistProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runHistoryArtistProbe() }
             })
         }
     }
@@ -7665,7 +7731,13 @@ private struct HistoryPage: View {
         let titles = Dictionary(uniqueKeysWithValues: ordered.map { bvid in
             (bvid, effectiveTitle(bvid))
         })
-        return LocalPlayHistory.filtering(bvids: ordered, titles: titles, query: query)
+        // The artist arm: queue-resolved rows match on their queue item's
+        // artist (搜歌手名翻出听过的歌); orphans have no artist anywhere
+        // (the snapshot only stores a title), so they stay title-only.
+        let artists = Dictionary(uniqueKeysWithValues: ordered.compactMap { bvid in
+            player.queue.first { $0.bvid == bvid }.map { (bvid, $0.artist) }
+        })
+        return LocalPlayHistory.filtering(bvids: ordered, titles: titles, artists: artists, query: query)
     }
 
     /// The title a history row renders: queue-resolved bvids show the
