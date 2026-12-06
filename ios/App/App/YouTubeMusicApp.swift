@@ -530,6 +530,21 @@ final class MusicPlayerModel {
         recentBvids = mirrorRecent
     }
 
+    /// Test-only supermix seeding: writes the like store and the play
+    /// tally through the same paths the UI uses, then refreshes every
+    /// mirror supermixBvids reads (likes, counts, recency). Restoring is
+    /// the caller's job via the saved pre-state (a like is its own
+    /// inverse: toggle twice).
+    func harnessSeedSupermix(likedBvid: String, tallyBvid: String, tallyCount: Int) {
+        if !likedBvids.contains(likedBvid) { LocalLikeStore.toggle(likedBvid) }
+        likedBvids = LocalLikeStore.liked()
+        var tally = LocalPlayCounter.counts()
+        tally[tallyBvid] = tallyCount
+        UserDefaults.standard.set(tally, forKey: LocalPlayCounter.storageKey)
+        playCounts = LocalPlayCounter.counts()
+        localPlayCounts = playCounts
+    }
+
     /// Test-only entry for the smoke tour's share capture: the share chip is
     /// a SwiftUI Menu holding ShareLink, and a Menu cannot be opened
     /// programmatically — so the tour presents the same system share sheet
@@ -1608,6 +1623,46 @@ final class MusicPlayerModel {
         queue = indices.map { queue[$0] }
         queueIndex = 0
         await play(at: 0)
+    }
+
+    /// 超级混音's roll counter: every tap advances the seed, so the next
+    /// observation is a fresh order — YTM's Supermix re-rolls per start,
+    /// unlike the daily mix's once-per-day rotation.
+    var supermixRolls = 0
+
+    /// 超级混音's pool: the dice roll over liked + counted + recent + the
+    /// radio's related material. The seed folds the roll counter into the
+    /// epoch second so consecutive taps within the same second still land
+    /// different orders.
+    var supermixBvids: [String] {
+        PlaybackState.supermix(
+            counts: localPlayCounts, liked: likedBvids, disliked: dislikedBvids, recent: recentBvids,
+            related: Array(radioBvids), catalogBvids: queue.map(\.bvid),
+            shuffleSeed: UInt64(bitPattern: Int64(Date().timeIntervalSince1970)) &+ UInt64(supermixRolls), limit: 30
+        )
+    }
+
+    /// 换一批's action (YTM's Supermix refresh): bump the roll counter; the
+    /// recomputed mix lands in a fresh order on the next observation.
+    func rerollSupermix() {
+        supermixRolls += 1
+        note("supermix roll \(supermixRolls)")
+    }
+
+    /// 超级混音's play action: the same queue takeover as the daily mix —
+    /// the roll becomes Up Next in shuffled order, and the counter bump
+    /// before computing guarantees each tap is a genuinely new roll.
+    func playSupermix() async {
+        supermixRolls += 1
+        let indices = PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: supermixBvids)
+        guard !indices.isEmpty else {
+            note("no supermix yet — like, play or run the radio first")
+            return
+        }
+        queue = indices.map { queue[$0] }
+        queueIndex = 0
+        await play(at: 0)
+        note("supermix started q=\(queue.count) roll=\(supermixRolls)")
     }
 
     /// 热门 50's rows: the pure chart over this queue's play counts.
@@ -3119,6 +3174,57 @@ struct MusicHomeView: View {
         player.note("recap share probe restored")
     }
 
+    /// 25-supermix: probe self-driven — seeds a like and a play tally
+    /// from the live queue through the same stores the UI reads, opens
+    /// the search sheet whose empty-query head shows the SupermixRow,
+    /// writes the now- marker itself so the capture freezes the seeded
+    /// row, polls the ack, then closes the sheet and restores the like
+    /// + tally net-zero inside the probe (a like is its own inverse —
+    /// toggle only if the seed added it; the tally reverts from the
+    /// saved pre-state). No network legs run here, so 20s is the outer
+    /// deadline before the result write.
+    func runSupermixProbe() async {
+        let defaults = UserDefaults.standard
+        let likedBvid = player.queue.first?.bvid ?? ""
+        let tallyBvid = player.queue.count > 1 ? player.queue[1].bvid : likedBvid
+        guard !likedBvid.isEmpty else {
+            print("HARNESS supermixProbe probe: empty queue, aborting seed"); fflush(stdout)
+            return
+        }
+        let wasLiked = player.likedBvids.contains(likedBvid)
+        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
+        let oldCounts = player.playCounts
+        let oldLocal = player.localPlayCounts
+        print("HARNESS supermixProbe probe: pre-state wasLiked=\(wasLiked) tally key=\(oldTally != nil) queue=\(player.queue.count)"); fflush(stdout)
+        player.harnessSeedSupermix(likedBvid: likedBvid, tallyBvid: tallyBvid, tallyCount: 7)
+        print("HARNESS supermixProbe probe: seeded liked=\(likedBvid) tally=\(tallyBvid)x7 pool=\(player.supermixBvids.count) rolls=\(player.supermixRolls)"); fflush(stdout)
+        // 换一批 without UI: the roll counter bumps and the pool stays
+        // non-empty — the model path SupermixRow's context menu drives.
+        player.rerollSupermix()
+        print("HARNESS supermixProbe probe: rerolled rolls=\(player.supermixRolls) pool=\(player.supermixBvids.count)"); fflush(stdout)
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS supermixProbe probe: search sheet settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "25-supermix")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("25-supermix") { cont.resume() }
+        }
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Net-zero restore: the like un-toggles only if the seed added
+        // it, the tally reverts from the saved pre-state, and both
+        // mirrors refresh through the same paths the UI reads.
+        if !wasLiked { LocalLikeStore.toggle(likedBvid) }
+        player.likedBvids = LocalLikeStore.liked()
+        if let oldTally { defaults.set(oldTally, forKey: LocalPlayCounter.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayCounter.storageKey) }
+        player.playCounts = oldCounts
+        player.localPlayCounts = oldLocal
+        player.supermixRolls = 0
+        print("HARNESS supermixProbe probe: restored liked contains=\(player.likedBvids.contains(likedBvid)) tally key=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) rolls=\(player.supermixRolls)"); fflush(stdout)
+        player.note("supermix probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3486,6 +3592,14 @@ struct MusicHomeView: View {
             }, recapShareProbe: {
                 print("HARNESS recapShareProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runRecapShareProbe() }
+            }, supermixProbe: {
+                // 25-supermix: 超级混音的净零探测——like + 播放计数种入
+                // (bvid 从活队列解析) → search sheet 呈现 (空 query 头部
+                // 即 SupermixRow) → probe 内自驱 marker，ack 后 sheet 关
+                // + like/计数还原；本体在 runSupermixProbe()（同悬崖
+                // 契约）。
+                print("HARNESS supermixProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runSupermixProbe() }
             })
         }
     }
@@ -6733,6 +6847,7 @@ struct QueueView: View {
         let artists = query.isEmpty ? artistGroups : []
         let albums = query.isEmpty ? albumGroups : []
         let dailyMixCount = query.isEmpty ? player.dailyMixBvids.count : 0
+        let supermixCount = query.isEmpty ? player.supermixBvids.count : 0
         NavigationStack {
             ScrollViewReader { proxy in
                 VStack(spacing: 0) {
@@ -6913,6 +7028,14 @@ struct QueueView: View {
                     if dailyMixCount > 0 {
                         Section("每日混合") {
                             DailyMixRow(count: dailyMixCount)
+                        }
+                    }
+                    // 超级混音 (YTM's Supermix): the dice roll over liked +
+                    // related — tap plays a fresh shuffled takeover, 换一批
+                    // re-rolls without playing.
+                    if supermixCount > 0 {
+                        Section("超级混音") {
+                            SupermixRow(count: supermixCount)
                         }
                     }
                     // 热门 50 (YTM's Explore charts): the catalog's
@@ -7458,6 +7581,49 @@ private struct DailyMixRow: View {
         .contextMenu {
             Button {
                 player.reshuffleDailyMix()
+            } label: {
+                Label("换一批", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(count == 0)
+        }
+    }
+}
+
+/// 超级混音's single row (YTM's Supermix card): the pool's count and a
+/// play action that takes the queue over in shuffled order — every tap
+/// is a new roll. Standalone view, same type-check-cliff rule as
+/// PlaylistRow.
+private struct SupermixRow: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let count: Int
+
+    var body: some View {
+        Button {
+            Task { await player.playSupermix() }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "die.face.5")
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("超级混音")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(count) 首 · 每次都不同")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
+        // 换一批 (YTM's Supermix refresh): a long-press re-rolls the mix
+        // without playing it.
+        .contextMenu {
+            Button {
+                player.rerollSupermix()
             } label: {
                 Label("换一批", systemImage: "arrow.triangle.2.circlepath")
             }

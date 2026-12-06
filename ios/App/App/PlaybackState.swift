@@ -365,6 +365,38 @@ struct PlaybackState {
         return Array(picked[shift...] + picked[..<shift])
     }
 
+    /// 超级混音 (YTM's Supermix): a per-tap dice roll over the personal
+    /// pool — liked tracks, played counts, listening recency and the
+    /// radio's related material, dislike-filtered. Unlike dailyMix's
+    /// ranked-then-daily-rotated list, the order here is a seeded shuffle:
+    /// the same seed replays the same order (testable), a fresh seed is a
+    /// fresh roll (YTM's every-tap-is-different). Related-only tracks
+    /// with no local signal still enter the pool — the discovery half of
+    /// the blend that dailyMix scores out. Pure so the core test layer
+    /// pins the pool, the exclusions, the determinism and the cap.
+    static func supermix(counts: [String: Int], liked: Set<String>, disliked: Set<String>, recent: [String], related: [String], catalogBvids: [String], shuffleSeed: UInt64, limit: Int) -> [String] {
+        guard limit > 0 else { return [] }
+        var pool = catalogBvids.filter { bvid in
+            if disliked.contains(bvid) { return false }
+            return liked.contains(bvid)
+                || (counts[bvid] ?? 0) > 0
+                || recent.contains(bvid)
+                || related.contains(bvid)
+        }
+        guard !pool.isEmpty else { return [] }
+        // SplitMix64 Fisher-Yates: two rounds of mixing per draw keep the
+        // low bits usable even for adjacent seeds, so consecutive taps
+        // really do land different orders.
+        var state = shuffleSeed &* 0x9E3779B97F4A7C15
+        for index in stride(from: pool.count - 1, to: 0, by: -1) {
+            state = (state ^ (state >> 30)) &* 0xBF58476D1CE4E5B9
+            state = (state ^ (state >> 27)) &* 0x94D049BB133111EB
+            state ^= state >> 31
+            pool.swapAt(index, Int(state % UInt64(index + 1)))
+        }
+        return Array(pool.prefix(limit))
+    }
+
     /// YouTube Music's playlist "Sort by": display-only reordering of the
     /// playlist's catalog indices. Custom keeps the stored order untouched;
     /// title and artist sort case-insensitively ascending, duration sorts

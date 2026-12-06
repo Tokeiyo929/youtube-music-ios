@@ -61,6 +61,7 @@ struct CorePlaybackTests {
         versionFilterChecks()
         queueStoreChecks()
         dailyMixChecks()
+        supermixChecks()
         shareTextChecks()
         hotChartChecks()
         artistGroupChecks()
@@ -1390,6 +1391,36 @@ struct CorePlaybackTests {
         // still drops it from the mix entirely.
         precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: ["B"], recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25) == ["A", "C", "D"], "a disliked track stays out however strong its signals")
         precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: ["B", "C", "D"], recent: recent, catalogBvids: catalog, daySeed: 3, limit: 25) == ["A"], "disliking all but one leaves that one")
+    }
+
+    /// Supermix (PlaybackState.supermix): the pool is liked ∪ counted ∪
+    /// recent ∪ related minus dislikes (related-only material with no
+    /// local signal enters — dailyMix would score it out), the same seed
+    /// replays the same order, fresh seeds re-roll it, and the cap and
+    /// the empty cases hold.
+    static func supermixChecks() {
+        let catalog = ["A", "B", "C", "D", "E", "F"]
+        precondition(PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: [], catalogBvids: catalog, shuffleSeed: 7, limit: 30).isEmpty, "no signals and no related material leave the mix empty")
+        precondition(PlaybackState.supermix(counts: [:], liked: ["A"], disliked: [], recent: [], related: [], catalogBvids: catalog, shuffleSeed: 7, limit: 0).isEmpty, "a non-positive limit plays nothing")
+        let inputs: (UInt64) -> [String] = { seed in
+            PlaybackState.supermix(
+                counts: ["B": 3], liked: ["A"], disliked: ["D"], recent: ["C"],
+                related: ["E"], catalogBvids: catalog, shuffleSeed: seed, limit: 30
+            )
+        }
+        let pool = inputs(42)
+        precondition(Set(pool) == ["A", "B", "C", "E"], "the pool is liked ∪ counted ∪ recent ∪ related, minus dislikes; untouched F and disliked D stay out")
+        precondition(inputs(42) == pool, "the same seed replays the same order")
+        // Re-roll: among 16 fresh seeds at least two distinct orders land —
+        // a bounded, deterministic pin for "each tap is a new roll".
+        let orders = Set((1...16).map { inputs(UInt64($0)) })
+        precondition(orders.count > 1, "fresh seeds re-roll the order")
+        precondition(PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: ["A", "B", "C"], catalogBvids: catalog, shuffleSeed: 9, limit: 2).count == 2, "the cap trims the shuffled pool")
+        // Related-only discovery: never played, never liked, but surfaced
+        // by the radio — exactly what dailyMix scores out.
+        let discovery = PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: ["E"], catalogBvids: catalog, shuffleSeed: 3, limit: 30)
+        precondition(discovery == ["E"], "a related-only track enters the mix without any local signal")
+        precondition(PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: [], catalogBvids: [], shuffleSeed: 5, limit: 30).isEmpty, "an empty catalog rolls nothing")
     }
 
     /// Playlist share text (PlaybackState.playlistShareText): a header
