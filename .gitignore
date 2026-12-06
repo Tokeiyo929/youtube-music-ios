@@ -6,3 +6,4 @@ autotest/
 .qa2/
 __pycache__/
 build/
+ci3[0-9]*/
