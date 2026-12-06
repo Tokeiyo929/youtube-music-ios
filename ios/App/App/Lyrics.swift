@@ -355,4 +355,35 @@ enum DanmakuSettings {
     static func renderedOpacity(base: Double, setting: Double) -> Double {
         min(max(base * setting, 0.1), 1.0)
     }
+
+    /// The site's 密度 stepper: the four steps cap how many comments may be
+    /// on screen at once (0 = 不限, otherwise fractions of a 24-entry busy
+    /// room: ¼屏/½屏/¾屏). Applied after the keyword filter so blocked
+    /// comments never count toward the cap, and after the mode filter for
+    /// the same reason — the cap only spends its budget on comments the
+    /// drawer actually shows.
+    static let densityCaps: [Int] = [0, 6, 12, 18]
+
+    /// Entries arrive in list (time) order, so the kept prefix is the
+    /// earliest-arriving comments and later ones drop off the right edge —
+    /// the site's own behavior when the room floods. A cap of 0 or less is
+    /// unlimited and a cap at or above the count changes nothing, so a
+    /// mangled persisted value can never silently blank the screen.
+    static func densityCapped(_ entries: [DanmakuEntry], cap: Int) -> [DanmakuEntry] {
+        guard cap > 0, entries.count > cap else { return entries }
+        return Array(entries.prefix(cap))
+    }
+
+    static func nextDensityCap(after current: Int) -> Int {
+        cycle(current, through: densityCaps)
+    }
+
+    static func densityLabel(for cap: Int) -> String {
+        switch cap {
+        case 0: return "不限"
+        case ...6: return "¼屏"
+        case ...12: return "½屏"
+        default: return "¾屏"
+        }
+    }
 }
