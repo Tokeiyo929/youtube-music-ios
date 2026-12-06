@@ -9898,16 +9898,32 @@ private struct PlaylistDetailRow: View {
     let onToggle: () -> Void
 
     var body: some View {
+        // Stale-input hardening: index is a queue subscript handed down by
+        // the parent's render pass. A queue rewrite between parent renders
+        // (harness probe 32 seeds a 5-row queue under the still-live drill
+        // sheet — CI 47675115703's ContiguousArrayBuffer.swift:690 fatal,
+        // reproduced across the 44UI/45/46/47 runs) left this row's next
+        // body pass subscripting past the new count. Render nothing; the
+        // parent drops the row on its own next pass.
+        if index < player.queue.count {
+            rowContent
+        } else {
+            EmptyView()
+        }
+    }
+
+    private var rowContent: some View {
         // View.body is implicitly @ViewBuilder, so the icon/tint picks must
         // be declarative lets with ternaries — bare if/else assignment
-        // statements fail buildExpression (CI 47665339883).
+        // statements fail buildExpression (CI 47665339883). rowContent is a
+        // plain computed view: single return, no builder needed.
         let item = player.queue[index]
         let isCurrent = index == player.queueIndex
         let leadingIcon = isSelecting
             ? (isChecked ? "checkmark.circle.fill" : "circle")
             : (isCurrent ? "speaker.wave.2.fill" : "music.note")
         let leadingTint: Color = (isSelecting || isCurrent) ? .primary : .secondary
-        Button {
+        return Button {
             if isSelecting {
                 onToggle()
             } else {
@@ -10068,9 +10084,21 @@ private struct QueueRow: View {
     @State private var isRowAlbumPresented = false
 
     var body: some View {
+        // Same stale-input hardening as PlaylistDetailRow: a parent-supplied
+        // queue subscript goes stale when the queue is rewritten between
+        // parent renders (queue sheet up during a probe seed or a removal
+        // race). Render nothing for one pass; the parent drops the row next.
+        if index < player.queue.count {
+            rowContent
+        } else {
+            EmptyView()
+        }
+    }
+
+    private var rowContent: some View {
         let item = player.queue[index]
         let isPlaying = highlightsPlaying && index == player.queueIndex
-        Button {
+        return Button {
             player.isQueuePresented = false
             Task { await player.play(at: index) }
         } label: {
