@@ -32,6 +32,7 @@ struct CorePlaybackTests {
         danmakuKeywordChecks()
         danmakuKeywordStoreChecks()
         danmakuDensityChecks()
+        danmakuFontScaleChecks()
         streamCacheChecks()
         precacheOrderChecks()
         cachedAudioCidsChecks()
@@ -732,6 +733,28 @@ struct CorePlaybackTests {
         let composed = DanmakuSettings.densityCapped(blockedOut, cap: 3)
         precondition(blockedOut.count == 7, "the keyword filter runs before the cap")
         precondition(composed.map { $0.comment.text } == ["DM00", "DM02", "DM03"], "blocked words never spend the density budget")
+    }
+
+    /// Danmaku font scale (DanmakuSettings.fontScaledSize): the drawer's
+    /// three-step size multiplier, its cycle, labels, and the inert guard
+    /// that renders a mangled persisted scale at the base size.
+    static func danmakuFontScaleChecks() {
+        precondition(DanmakuSettings.fontScales == [1.0, 1.4, 0.8], "the drawer's three size steps are fixed 标准→大→小")
+
+        precondition(DanmakuSettings.nextFontScale(after: 1.0) == 1.4, "the cycle steps 标准 → 大")
+        precondition(DanmakuSettings.nextFontScale(after: 1.4) == 0.8, "the cycle steps 大 → 小")
+        precondition(DanmakuSettings.nextFontScale(after: 0.8) == 1.0, "the cycle wraps back to 标准")
+        precondition(DanmakuSettings.nextFontScale(after: 2.5) == 1.0, "a foreign value re-enters the cycle at 标准")
+
+        precondition(DanmakuSettings.fontScaleLabel(for: 1.0) == "标准", "scale 1.0 labels as 标准")
+        precondition(DanmakuSettings.fontScaleLabel(for: 1.4) == "大", "scale 1.4 labels as 大")
+        precondition(DanmakuSettings.fontScaleLabel(for: 0.8) == "小", "scale 0.8 labels as 小")
+
+        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 1.0) == 15, "标准 renders at the base size")
+        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 1.4) == 21, "大 multiplies the base to 21pt")
+        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 0.8) == 12, "小 multiplies the base to 12pt")
+        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 0) == 15, "a zero scale is inert and renders at base")
+        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: -2) == 15, "a negative scale is inert and renders at base")
     }
 
     /// Stream cache eviction (StreamCache.evictionPlan): oldest files go

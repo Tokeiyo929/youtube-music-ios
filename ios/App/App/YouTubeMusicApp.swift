@@ -4054,6 +4054,37 @@ struct MusicHomeView: View {
         player.note("danmaku density probe restored")
     }
 
+    /// 36-danmaku-size: the drawer's 字号 scale, probed with the same
+    /// net-zero contract as 35. The scale arms through the persisted probe
+    /// channel ("danmaku_font_scale") that VideoFullscreenView's state
+    /// seeds from, so the freshly presented fullscreen view renders the
+    /// comment glyphs at 大 (15pt → 21pt) in the capture. Restore
+    /// rewrites the channel to 1.0 so the next open re-reads 标准.
+    func runDanmakuSizeProbe() async {
+        // Same serialization contract as 35: the +3s dispatch fires while
+        // 35 still holds its ack, so the probe waits for 35's ack before
+        // touching the scale channel or fullscreen state.
+        print("HARNESS danmakuSizeProbe probe: waiting for 35 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("35-danmaku-density") { cont.resume() }
+        }
+        print("HARNESS danmakuSizeProbe probe: arming scale=1.4, seeding danmaku, presenting fullscreen"); fflush(stdout)
+        UserDefaults.standard.set(1.4, forKey: "danmaku_font_scale")
+        player.harnessSeedDanmaku()
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuSizeProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "36-danmaku-size")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("36-danmaku-size") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        UserDefaults.standard.set(1.0, forKey: "danmaku_font_scale")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuSizeProbe probe: restored scale=\(UserDefaults.standard.double(forKey: "danmaku_font_scale")) expected=1.0"); fflush(stdout)
+        player.note("danmaku size probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4385,6 +4416,13 @@ struct MusicHomeView: View {
                 // runDanmakuDensityProbe()，同悬崖契约，无网络腿）。
                 print("HARNESS danmakuDensityProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runDanmakuDensityProbe() }
+            }, sizeProbe: {
+                // 36-danmaku-size: 弹幕字号的净零探测——先等 35 的 ack 串行化，
+                // 字号通道写 1.4（种子六条 t=0，commentLabel 渲染 21pt 大字）+
+                // 全屏视频，ack 后通道写 1.0 关全屏还原（本体在
+                // runDanmakuSizeProbe()，同悬崖契约，无网络腿）。
+                print("HARNESS danmakuSizeProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runDanmakuSizeProbe() }
             })
         }
     }
@@ -10141,6 +10179,9 @@ private struct DanmakuOverlayView: View {
     /// the mode and keyword filters, only the earliest-arriving entries up
     /// to this count render. 0 = 不限.
     var densityCap: Int = 0
+    /// The drawer's 字号 scale, passed down like the other settings: the
+    /// comment glyph renders at fontScaledSize(base 15pt, scale).
+    var fontScale: Double = 1.0
     /// The lane grid: 15pt text plus breathing room. The view itself sits
     /// inside the safe area, so lane 0 clears the notch and the bottom
     /// fixed lane clears the home indicator without extra math; edgeInset
@@ -10176,7 +10217,7 @@ private struct DanmakuOverlayView: View {
     private func commentLabel(for comment: Danmaku) -> some View {
         let channels = DanmakuLayout.colorChannels(for: comment.color)
         return Text(comment.text)
-            .font(.system(size: 15, weight: .medium))
+            .font(.system(size: DanmakuSettings.fontScaledSize(base: 15, scale: fontScale), weight: .medium))
             .foregroundStyle(Color(red: channels.red, green: channels.green, blue: channels.blue))
             .opacity(DanmakuSettings.renderedOpacity(base: 1.0, setting: opacity))
             .lineLimit(1)
@@ -10216,6 +10257,10 @@ private struct DanmakuSettingsDrawer: View {
     /// The 密度 cap, same session-local family as opacity/speed: tapping
     /// the chip steps 不限 → ¼屏 → ½屏 → ¾屏 and back.
     @Binding var densityCap: Int
+    /// The 字号 scale, same session-local family as density: tapping the
+    /// chip cycles 标准 → 大 → 小 → 标准, and the overlay renders at the
+    /// scaled size.
+    @Binding var fontScale: Double
     /// The 屏蔽词 list lives on the model (persisted), so the drawer reads a
     /// snapshot and hands add/remove back through closures — same shape as
     /// the queue sheet's model handoffs.
@@ -10251,6 +10296,9 @@ private struct DanmakuSettingsDrawer: View {
             }
             chipRow(title: "弹幕密度", label: DanmakuSettings.densityLabel(for: densityCap)) {
                 densityCap = DanmakuSettings.nextDensityCap(after: densityCap)
+            }
+            chipRow(title: "弹幕字号", label: DanmakuSettings.fontScaleLabel(for: fontScale)) {
+                fontScale = DanmakuSettings.nextFontScale(after: fontScale)
             }
             HStack(spacing: 10) {
                 modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
@@ -10394,6 +10442,14 @@ private struct VideoFullscreenView: View {
     /// stay session-local, same family as opacity/speed). Re-presenting
     /// recreates this state, so the next open re-reads the key.
     @State private var danmakuDensityCap = UserDefaults.standard.integer(forKey: "danmaku_density_cap")
+    /// The 字号 scale seeds from the persisted probe channel like the
+    /// density cap: a probe can arm it before the first presentation, and a
+    /// missing or foreign value falls back to 标准 so the label and the
+    /// rendered glyph never disagree.
+    @State private var danmakuFontScale = {
+        let stored = UserDefaults.standard.double(forKey: "danmaku_font_scale")
+        return DanmakuSettings.fontScales.contains(stored) ? stored : 1.0
+    }()
 
     var body: some View {
         ZStack {
@@ -10413,7 +10469,8 @@ private struct VideoFullscreenView: View {
                                    allowTop: allowTop,
                                    allowBottom: allowBottom,
                                    blockedKeywords: model.danmakuKeywords,
-                                   densityCap: danmakuDensityCap)
+                                   densityCap: danmakuDensityCap,
+                                   fontScale: danmakuFontScale)
             }
             if showsControls {
                 controls
@@ -10427,6 +10484,7 @@ private struct VideoFullscreenView: View {
                                       allowTop: $allowTop,
                                       allowBottom: $allowBottom,
                                       densityCap: $danmakuDensityCap,
+                                      fontScale: $danmakuFontScale,
                                       keywords: model.danmakuKeywords,
                                       onAddKeyword: { model.addDanmakuKeyword($0) },
                                       onRemoveKeyword: { model.removeDanmakuKeyword($0) })

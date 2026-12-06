@@ -391,4 +391,34 @@ enum DanmakuSettings {
         default: return "¾屏"
         }
     }
+
+    /// feat 45 弹幕字号: the comment glyph's size multiplier, cycled in the
+    /// drawer (标准 → 大 → 小). The overlay's base 15pt is pinned by
+    /// fontScaledSize so the drawer label and the rendered glyph never
+    /// drift apart.
+    static let fontScales: [Double] = [1.0, 1.4, 0.8]
+
+    static func nextFontScale(after current: Double) -> Double {
+        // Same firstIndex walk as the density cap; the values ride
+        // UserDefaults' exact Double round-trip, so equality holds.
+        if let index = fontScales.firstIndex(where: { $0 == current }) {
+            return fontScales[(index + 1) % fontScales.count]
+        }
+        return fontScales[0]
+    }
+
+    static func fontScaleLabel(for scale: Double) -> String {
+        switch scale {
+        case ...0.9: return "小"
+        case ...1.2: return "标准"
+        default: return "大"
+        }
+    }
+
+    static func fontScaledSize(base: Double, scale: Double) -> Double {
+        // A mangled or zero persisted scale renders at the base size rather
+        // than blanking or exploding the glyphs.
+        guard scale > 0 else { return base }
+        return base * scale
+    }
 }
