@@ -68,19 +68,26 @@ enum SpotlightIndexer {
 }
 
 /// Replaces the hardcoded `.preferredColorScheme(.dark)` on every surface
-/// root with the persisted 外观 choice. @AppStorage re-renders each mounted
-/// root the moment the 外观 menu flips the store, so presented sheets re-tint
-/// live just like YouTube Music's appearance switch. The tag→ColorScheme
-/// mapping lives here because CatalogModels stays Foundation-only.
+/// root with the persisted 外观 choice, read through the @Observable model:
+/// the 外观 menu flips `player.appearance`, and every root whose body read
+/// that property re-renders and re-declares its scheme live, just like
+/// YouTube Music's appearance switch. The first @AppStorage-in-ViewModifier
+/// version stayed inert on the already-mounted player surface (34's
+/// 30-scheme screenshot froze dark with the store already light), so the
+/// model read is the invalidation contract. The tag→ColorScheme mapping
+/// lives here because CatalogModels stays Foundation-only.
 struct AppColorSchemeModifier: ViewModifier {
-    @AppStorage(LocalColorSchemeStore.storageKey) private var tag = ""
+    @Environment(MusicPlayerModel.self) private var player
 
     func body(content: Content) -> some View {
-        content.preferredColorScheme(schemeValue(for: LocalColorSchemeStore.option(fromTag: tag)))
+        content.preferredColorScheme(player.appearance.colorSchemeValue)
     }
+}
 
-    private func schemeValue(for option: LocalColorSchemeStore.Option) -> ColorScheme? {
-        switch option {
+extension LocalColorSchemeStore.Option {
+    /// The SwiftUI mapping for the modifier above.
+    var colorSchemeValue: ColorScheme? {
+        switch self {
         case .system: return nil
         case .light: return .light
         case .dark: return .dark
@@ -259,6 +266,9 @@ final class MusicPlayerModel {
     private var radioBvids: Set<String> = []
     /// Lyrics font scale (LyricScale.steps), persisted like the quality.
     var lyricScale: Double = 1.0
+    /// 外观 choice (LocalColorSchemeStore.Option), loaded with the other
+    /// persisted prefs; the home root maps it to a live ColorScheme.
+    var appearance: LocalColorSchemeStore.Option = .dark
     /// App-level loudness (0...1) applied to both players, styled like the
     /// volume slider YouTube Music sits under the transport controls. The
     /// choice persists across launches (YouTube Music remembers it too).
@@ -328,6 +338,7 @@ final class MusicPlayerModel {
         playbackSpeed = LocalPlaybackModeStore.playbackSpeed()
         if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
         lyricScale = LocalLyricScaleStore.scale() ?? 1.0
+        appearance = LocalColorSchemeStore.option()
         playlists = LocalPlaylistStore.playlists()
         isPrecacheWifiOnly = LocalPrecacheStore.wifiOnly()
         isDataSaverOn = LocalDataSaverStore.isOn()
@@ -2039,6 +2050,18 @@ final class MusicPlayerModel {
         note("lyric scale \(scale)")
     }
 
+    /// The 外观 choice (YouTube Music's appearance setting): persisted, and
+    /// the home root reads it live per render — the @Observable model is
+    /// what re-tints the mounted player surface the moment it flips (the
+    /// @AppStorage-in-ViewModifier route proved inert: 30-scheme froze the
+    /// dark surface with the store already on light).
+    func setAppearance(_ option: LocalColorSchemeStore.Option) {
+        guard appearance != option else { return }
+        appearance = option
+        LocalColorSchemeStore.save(option)
+        note("appearance \(option.label)")
+    }
+
     /// Fetches related videos for the queue tail, resolves their cids, and
     /// appends them as playable queue entries. Already-queued bvids and
     /// cid-less rows drop out; a failed fetch is inert (radio off at the
@@ -3018,9 +3041,10 @@ enum PlayerStyle {
 struct MusicHomeView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    // 外观 menu row: the @AppStorage mirror of LocalColorSchemeStore keeps
-    // the ✓ marker and the store write in sync with the scheme modifiers.
-    @AppStorage(LocalColorSchemeStore.storageKey) private var colorSchemeTag = ""
+    // 外观 menu row: the ✓ marker mirrors player.appearance, and taps go
+    // through setAppearance (persist + re-tint) like every other setting.
+    // (The first @AppStorage mirror version kept the ✓ honest but couldn't
+    // re-tint the mounted player surface — see AppColorSchemeModifier.)
 
     /// Stage size for the video/cover square. Portrait keeps the Apple
     /// Music capped square; landscape video (the rotation round's payoff)
@@ -3505,16 +3529,17 @@ struct MusicHomeView: View {
         player.note("history artist probe restored")
     }
 
-    // 30-scheme: 外观切换的净零探测——读旧 tag, 存浅色, AppColorSchemeModifier
-    // 的 @AppStorage 让全部已挂载根实时重着色（30 截图冻结浅色播放器面）→
-    // probe 内自驱 marker, ack 后把 tag 原样写回（nil 即移除, 存储净零,
-    // 后续快照保持 dark 基线）; 本体无网络腿无导航, 20s 外窗足够。
+    // 30-scheme: 外观切换的净零探测——setAppearance 存浅色（模型驱动重着色,
+    // 34 的 @AppStorage 版在已挂载面上失活, 30 截图冻在深色）→ probe 内自驱
+    // marker, ack 后把 tag 原样写回并把 player.appearance 拨回同款（nil 即
+    // 移除, 存储净零, 后续快照保持 dark 基线）; 本体无网络腿无导航, 20s 外窗
+    // 足够。浅色是否真的落到像素上由截图目检裁决, 这里先钉模型态。
     func runColorSchemeProbe() async {
         print("HARNESS colorSchemeProbe probe: saving old tag, flipping to light"); fflush(stdout)
         let oldTag = UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey)
-        LocalColorSchemeStore.save(.light)
+        player.setAppearance(.light)
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        print("HARNESS colorSchemeProbe probe: light settle elapsed, writing marker"); fflush(stdout)
+        print("HARNESS colorSchemeProbe probe: light settle elapsed model=\(player.appearance.label) tag=\(UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey) ?? "nil"), writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "30-scheme")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("30-scheme") { cont.resume() }
@@ -3524,8 +3549,9 @@ struct MusicHomeView: View {
         } else {
             UserDefaults.standard.removeObject(forKey: LocalColorSchemeStore.storageKey)
         }
+        player.appearance = LocalColorSchemeStore.option(fromTag: oldTag ?? "")
         try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS colorSchemeProbe probe: restored tag=\(UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey) ?? "nil")"); fflush(stdout)
+        print("HARNESS colorSchemeProbe probe: restored tag=\(UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey) ?? "nil") model=\(player.appearance.label)"); fflush(stdout)
         player.note("scheme probe restored")
     }
 
@@ -4037,14 +4063,15 @@ struct MusicHomeView: View {
                     }
                 }
                 // 外观 (YTM's appearance settings row): the selected option
-                // carries ✓, tapping writes the store and every mounted
-                // root re-tints through AppColorSchemeModifier's @AppStorage.
+                // carries ✓, tapping goes through the model (setAppearance
+                // persists) and every mounted root re-tints the moment the
+                // @Observable read invalidates.
                 Section("外观") {
                     ForEach(LocalColorSchemeStore.Option.allCases, id: \.self) { option in
-                        if LocalColorSchemeStore.option(fromTag: colorSchemeTag) == option {
-                            Button("\(option.label) ✓") { LocalColorSchemeStore.save(option) }
+                        if player.appearance == option {
+                            Button("\(option.label) ✓") { player.setAppearance(option) }
                         } else {
-                            Button(option.label) { LocalColorSchemeStore.save(option) }
+                            Button(option.label) { player.setAppearance(option) }
                         }
                     }
                 }
