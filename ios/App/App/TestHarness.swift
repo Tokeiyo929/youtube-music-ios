@@ -15,6 +15,22 @@ enum TestHarness {
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
             waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch, enqueueSearchHit: enqueueSearchHit, playSearchHit: playSearchHit, reopenSearch: reopenSearch, presentShare: presentShare, presentComments: presentComments, quickActionProbe: quickActionProbe, dismissTop: dismissTop, presentShareCard: presentShareCard, presentLibrary: presentLibrary, restartTrack: restartTrack, suppressVideo: suppressVideo, removeHistory: removeHistory, radioSeedProbe: radioSeedProbe, radioStartProbe: radioStartProbe, radioUIProbe: radioUIProbe, lyricsImmersiveProbe: lyricsImmersiveProbe, recapProbe: recapProbe, recapShareProbe: recapShareProbe, supermixProbe: supermixProbe, historyPageProbe: historyPageProbe, searchHistoryProbe: searchHistoryProbe, historySearchProbe: historySearchProbe, historyArtistProbe: historyArtistProbe, colorSchemeProbe: colorSchemeProbe) }
+        } else if arguments.contains("-autoIpadShot") {
+            // feat 38: the 31-ipad-split evidence lane. The iPad simulator
+            // run gates through this dedicated argument so the 30-step
+            // iPhone chain is not re-run; the pane renders purely from the
+            // regular size class (no presentation to stage), so the lane is
+            // just one marker → capture → ack cycle exactly like every
+            // smoke step, then the runner's done/result contract closes.
+            waitForForeground {
+                writeMarker(mode: "ipad31", name: "31-ipad-split")
+                let device = UIDevice.current
+                print("HARNESS ipad31 idiom=\(device.userInterfaceIdiom == .pad ? "pad" : "phone") width=\(Int(UIScreen.main.bounds.width))"); fflush(stdout)
+                waitForAck("31-ipad-split", mode: "ipad31") {
+                    writeResult(mode: "ipad31")
+                    finish()
+                }
+            }
         }
         #endif
     }
@@ -577,8 +593,8 @@ enum TestHarness {
     /// marker→ack→restore window from inside the probe body, so it needs
     /// these two primitives without threading a second closure through the
     /// whole injection chain.
-    static func waitForAck(_ name: String, retries: Int = 240, then run: @escaping () -> Void) {
-        let path = directory(mode: "smoke").appendingPathComponent("ack-\(name)").path
+    static func waitForAck(_ name: String, mode: String = "smoke", retries: Int = 240, then run: @escaping () -> Void) {
+        let path = directory(mode: mode).appendingPathComponent("ack-\(name)").path
         if FileManager.default.fileExists(atPath: path) || retries <= 0 {
             if retries <= 0 {
                 print("HARNESS ack[\(name)] timed out, proceeding"); fflush(stdout)

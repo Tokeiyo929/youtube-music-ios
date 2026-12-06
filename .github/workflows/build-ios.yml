@@ -102,6 +102,25 @@ jobs:
           bash tests/test_simulator_runner.sh
           bash tests/run_simulator_tests.sh "$UDID" smoke
           bash tests/run_simulator_tests.sh "$UDID" autotest
+      - name: iPad split evidence (31-ipad-split)
+        working-directory: .
+        run: |
+          IPAD=$(xcrun simctl list devices available | grep -m1 'iPad' | sed -E 's/.*\(([A-F0-9-]{36})\).*/\1/')
+          if [ -z "$IPAD" ]; then
+            echo "no iPad simulator on this runner; skipping the split-layout lane"
+            exit 0
+          fi
+          # feat 38: the pane renders purely from the regular size class
+          # (no presentation to stage), so one marker → screenshot → ack
+          # cycle on an iPad device is the whole lane; the iPhone smoke
+          # chain is not re-run. TARGETED_DEVICE_FAMILY is "1,2", so the
+          # Debug-iphonesimulator product built for the iPhone above runs
+          # unchanged on the iPad.
+          xcrun simctl boot "$IPAD" || true
+          xcrun simctl bootstatus "$IPAD" -b
+          sleep 20
+          xcrun simctl install "$IPAD" ios/App/build/Build/Products/Debug-iphonesimulator/YouTubeMusic.app
+          bash tests/run_simulator_tests.sh "$IPAD" ipad31
       - name: Upload simulator evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -110,8 +129,10 @@ jobs:
           path: |
             smoke/
             autotest/
+            ipad31/
             smoke-console.txt
             autotest-console.txt
+            ipad31-console.txt
           if-no-files-found: ignore
       - name: Publish IPA release
         if: github.ref == 'refs/heads/master'
