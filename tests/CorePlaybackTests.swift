@@ -31,6 +31,7 @@ struct CorePlaybackTests {
         localBlockedArtistStoreChecks()
         danmakuKeywordChecks()
         danmakuKeywordStoreChecks()
+        danmakuDensityChecks()
         streamCacheChecks()
         precacheOrderChecks()
         cachedAudioCidsChecks()
@@ -675,12 +676,62 @@ struct CorePlaybackTests {
         precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults) == ["gk"], "removal takes exactly the one word")
         LocalDanmakuKeywordStore.remove("缺失词", defaults: defaults)
         precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults) == ["gk"], "removing a missing word is a no-op")
-        for index in 0..<49 { LocalDanmakuKeywordStore.add("词\(index)", defaults: defaults) }
+        for index in 0..<50 { LocalDanmakuKeywordStore.add("词\(index)", defaults: defaults) }
         precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).count == 50, "the list caps at 50 words")
         precondition(!LocalDanmakuKeywordStore.keywords(defaults: defaults).contains("gk"), "the cap drops the oldest word")
         precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults), "the artist store stays untouched")
         precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like store stays untouched")
+    }
+
+    /// Danmaku density cap (DanmakuSettings.densityCapped): the earliest
+    /// comments keep the screen when the room floods, unlimited and
+    /// oversized and negative caps are inert, and the stepped cycle and
+    /// labels pin the drawer's four chips.
+    static func danmakuDensityChecks() {
+        func entry(_ index: Int, _ text: String) -> DanmakuEntry {
+            DanmakuEntry(
+                id: index,
+                comment: Danmaku(seconds: Double(index), mode: 1, color: 0xFFFFFF, text: text),
+                lane: index % 6,
+                elapsed: 0
+            )
+        }
+        let flood = (0..<8).map { entry($0, "DM0\($0)") }
+        let ids = { (entries: [DanmakuEntry]) in entries.map { $0.id } }
+
+        precondition(DanmakuSettings.densityCaps == [0, 6, 12, 18], "the drawer's four density steps are fixed")
+
+        precondition(ids(DanmakuSettings.densityCapped(flood, cap: 0)) == ids(flood), "cap 0 is unlimited and keeps every entry")
+        precondition(ids(DanmakuSettings.densityCapped(flood, cap: 8)) == ids(flood), "a cap at the count changes nothing")
+        precondition(ids(DanmakuSettings.densityCapped(flood, cap: 99)) == ids(flood), "an oversized cap changes nothing")
+        precondition(ids(DanmakuSettings.densityCapped(flood, cap: -3)) == ids(flood), "a negative cap is inert")
+
+        let capped = DanmakuSettings.densityCapped(flood, cap: 3)
+        precondition(capped.count == 3, "a smaller cap truncates to exactly the cap")
+        precondition(ids(capped) == [0, 1, 2], "the kept prefix is the earliest-arriving entries")
+        precondition(capped[2].comment.text == "DM02", "kept entries carry their own comment")
+        precondition(ids(DanmakuSettings.densityCapped(flood, cap: 7)) == [0, 1, 2, 3, 4, 5, 6], "cap count-1 drops exactly the last entry")
+        precondition(DanmakuSettings.densityCapped([], cap: 3).isEmpty, "an empty stream stays empty under any cap")
+
+        precondition(DanmakuSettings.nextDensityCap(after: 0) == 6, "the cycle steps 不限 → ¼屏")
+        precondition(DanmakuSettings.nextDensityCap(after: 6) == 12, "the cycle steps ¼屏 → ½屏")
+        precondition(DanmakuSettings.nextDensityCap(after: 12) == 18, "the cycle steps ½屏 → ¾屏")
+        precondition(DanmakuSettings.nextDensityCap(after: 18) == 0, "the cycle wraps back to 不限")
+        precondition(DanmakuSettings.nextDensityCap(after: 99) == 0, "a foreign value re-enters the cycle at 不限")
+
+        precondition(DanmakuSettings.densityLabel(for: 0) == "不限", "cap 0 labels as 不限")
+        precondition(DanmakuSettings.densityLabel(for: 6) == "¼屏", "cap 6 labels as ¼屏")
+        precondition(DanmakuSettings.densityLabel(for: 12) == "½屏", "cap 12 labels as ½屏")
+        precondition(DanmakuSettings.densityLabel(for: 18) == "¾屏", "cap 18 labels as ¾屏")
+        precondition(DanmakuSettings.densityLabel(for: 24) == "¾屏", "any cap beyond 18 still labels ¾屏")
+
+        // Composition order: the keyword filter runs first, so blocked
+        // comments never spend the density budget.
+        let blockedOut = flood.filter { DanmakuSettings.survivesKeywords($0.comment.text, blocked: ["DM01"]) }
+        let composed = DanmakuSettings.densityCapped(blockedOut, cap: 3)
+        precondition(blockedOut.count == 7, "the keyword filter runs before the cap")
+        precondition(composed.map { $0.comment.text } == ["DM00", "DM02", "DM03"], "blocked words never spend the density budget")
     }
 
     /// Stream cache eviction (StreamCache.evictionPlan): oldest files go
