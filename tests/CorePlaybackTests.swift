@@ -907,7 +907,7 @@ struct CorePlaybackTests {
         precondition(LocalSearchHistory.removing("周深", from: ["周深"]) == [], "removing the last term empties the list")
         var updated = LocalSearchHistory.removing("陈奕迅", from: history)
         updated = LocalSearchHistory.updated(updated, with: "陈奕迅")
-        precondition(updated == ["陈奕迅", "周深"], "a removed term re-records at the front")
+        precondition(updated == ["陈奕迅", "周深", "lofi"], "a removed term re-records at the front")
     }
 
     /// Play-report outbox (LocalPendingPlays): one entry per unreported
