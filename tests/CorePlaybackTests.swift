@@ -20,6 +20,7 @@ struct CorePlaybackTests {
         queueReorderChecks()
         sleepTimerChecks()
         sleepFadeChecks()
+        crossfadeChecks()
         popularTracksChecks()
         playNextChecks()
         insertNextChecks()
@@ -381,6 +382,27 @@ struct CorePlaybackTests {
         precondition(PlaybackState.fadeVolume(secondsRemaining: 0, fadeSpan: span) == 0, "the deadline itself is silent")
         precondition(PlaybackState.fadeVolume(secondsRemaining: -5, fadeSpan: span) == 0, "a past deadline stays silent")
         precondition(PlaybackState.fadeVolume(secondsRemaining: 5, fadeSpan: 0) == 1, "a zero span never fades")
+    }
+
+    /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary
+    /// (inside the span while play runs, never at zero remaining, never
+    /// when off), the fade-out reusing the linear sleep curve, and the
+    /// fade-in ramping up from the track head and saturating past the span.
+    static func crossfadeChecks() {
+        precondition(PlaybackState.crossfadeSpans == [0, 3, 6], "the ladder offers YouTube Music's off/3s/6s choices")
+        precondition(PlaybackState.crossfadeLabel(0) == "关", "the off span reads 关")
+        precondition(PlaybackState.crossfadeLabel(3) == "3 秒", "a 3-second span reads its seconds")
+        precondition(PlaybackState.crossfadeLabel(6) == "6 秒", "a 6-second span reads its seconds")
+        precondition(!PlaybackState.shouldStartCrossfade(secondsRemaining: 10, span: 6), "outside the span the ramp stays disarmed")
+        precondition(PlaybackState.shouldStartCrossfade(secondsRemaining: 5.5, span: 6), "dipping inside the span arms the ramp")
+        precondition(PlaybackState.shouldStartCrossfade(secondsRemaining: 0.01, span: 6), "a hair of remaining track still arms")
+        precondition(!PlaybackState.shouldStartCrossfade(secondsRemaining: 0, span: 6), "a finished track never arms the ramp")
+        precondition(!PlaybackState.shouldStartCrossfade(secondsRemaining: 4, span: 0), "the off span never arms")
+        precondition(abs(PlaybackState.fadeVolume(secondsRemaining: 3, fadeSpan: 6) - 0.5) < 0.001, "the fade-out rides the linear sleep curve")
+        precondition(abs(PlaybackState.crossfadeInVolume(secondsElapsed: 0, span: 6)) < 0.001, "the next track opens silent")
+        precondition(abs(PlaybackState.crossfadeInVolume(secondsElapsed: 3, span: 6) - 0.5) < 0.001, "halfway through the span means half loudness")
+        precondition(PlaybackState.crossfadeInVolume(secondsElapsed: 7, span: 6) == 1, "past the span loudness saturates full")
+        precondition(PlaybackState.crossfadeInVolume(secondsElapsed: 4, span: 0) == 1, "an off span plays at full loudness")
     }
 
     /// Artist-page 热门: never-played rows stay out, plays rank descending,

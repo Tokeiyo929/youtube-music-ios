@@ -750,6 +750,24 @@ enum LocalPrecacheStore {
     }
 }
 
+/// 曲间过渡 (YTM's crossfade) span choice, persisted like the other
+/// playback preferences so a relaunch keeps the ramp armed. Zero means
+/// off; the key is absent until the user first picks a span, so a fresh
+/// install starts off — and a stored value outside the ladder reads as
+/// off rather than a broken ramp.
+enum LocalCrossfadeStore {
+    static let storageKey = "local_crossfade_seconds"
+
+    static func seconds(defaults: UserDefaults = .standard) -> Double {
+        let stored = defaults.double(forKey: storageKey)
+        return PlaybackState.crossfadeSpans.contains(stored) ? stored : 0
+    }
+
+    static func save(seconds: Double, defaults: UserDefaults = .standard) {
+        defaults.set(seconds, forKey: storageKey)
+    }
+}
+
 /// The 数据节省 toggle (YTM's Data saver), persisted like the other
 /// playback preferences so a relaunch keeps the policy armed.
 enum LocalDataSaverStore {

@@ -346,6 +346,7 @@ final class MusicPlayerModel {
         isPrecacheWifiOnly = LocalPrecacheStore.wifiOnly()
         isDataSaverOn = LocalDataSaverStore.isOn()
         isVideoPlaybackOn = LocalVideoPlaybackStore.isOn()
+        crossfadeSeconds = LocalCrossfadeStore.seconds()
         startNetworkMonitor()
         // Session queue restore: an offline relaunch opens with the previous
         // Up Next instead of the lone sample; a healthy catalog refresh
@@ -834,6 +835,11 @@ final class MusicPlayerModel {
                     Task { await self.play(at: next) }
                 } else {
                     self.isResolveFailed = true
+                    // The queue stalls here with nothing playing: end any
+                    // live ramp so the banner's retry opens full loudness.
+                    self.isCrossfadeFadingOut = false
+                    self.isCrossfadeFadingIn = false
+                    self.restoreCrossfadeLoudness()
                 }
             }
         }.store(in: &subscriptions)
@@ -1040,6 +1046,12 @@ final class MusicPlayerModel {
             audioPlayer.pause()
             videoPlayer.pause()
             stopSyncTimer()
+            // Pausing mid-ramp is user intent: the resume plays full loudness
+            // and the tick re-arms a fade-out only if the timeline still sits
+            // inside the span.
+            isCrossfadeFadingOut = false
+            isCrossfadeFadingIn = false
+            restoreCrossfadeLoudness()
         } else {
             if progress >= 1 { seek(0) }
             applyStoredResumeIfNeeded()
@@ -1134,6 +1146,19 @@ final class MusicPlayerModel {
 
     func play(at index: Int) async {
         guard queue.indices.contains(index) else { return }
+        // The handoff consumes a running fade-out and, when one was live (a
+        // natural end), opens the incoming track with the fade-in ramp
+        // pinned at silence; a plain pick mid-track hard-cuts at full
+        // loudness, like YTM's crossfade.
+        let wasFadingOut = isCrossfadeFadingOut
+        isCrossfadeFadingOut = false
+        isCrossfadeFadingIn = wasFadingOut
+        if wasFadingOut {
+            audioPlayer.volume = 0
+            videoPlayer.volume = 0
+        } else {
+            restoreCrossfadeLoudness()
+        }
         // Park the outgoing track's position before leaving it; resume stores
         // survive relaunches so reopening a long track continues where it left.
         saveResumePosition()
@@ -2058,6 +2083,12 @@ final class MusicPlayerModel {
                 if let next = PlaybackState.repeatAdvance(mode: .off, index: queueIndex, count: queue.count) {
                     await play(at: next)
                 }
+            } else {
+                // The queue truly ended in the ramp's silence: hand the
+                // players their full loudness back for the next session.
+                isCrossfadeFadingOut = false
+                isCrossfadeFadingIn = false
+                restoreCrossfadeLoudness()
             }
         }
     }
@@ -2190,6 +2221,11 @@ final class MusicPlayerModel {
         let time = CMTime(seconds: playbackState.progress * duration, preferredTimescale: 600)
         audioPlayer.seek(to: time)
         videoPlayer.seek(to: time)
+        // A manual seek is user-intent loudness: any live ramp ends here and
+        // the timeline re-evaluates from the new position on the next tick.
+        isCrossfadeFadingOut = false
+        isCrossfadeFadingIn = false
+        restoreCrossfadeLoudness()
         updateNowPlaying()
     }
 
@@ -2374,6 +2410,22 @@ final class MusicPlayerModel {
             guard isVideoPlaybackOn != oldValue else { return }
             LocalVideoPlaybackStore.save(on: isVideoPlaybackOn)
             note("video playback → \(isVideoPlaybackOn ? "on" : "off")")
+        }
+    }
+    /// 曲间过渡 (YTM's crossfade): the span the automatic track handoff
+    /// ramps across — the outgoing track fades to silence over its last
+    /// span seconds, the next one opens silent and ramps up. Manual picks,
+    /// seeks and pauses stay full-loudness hard cuts, like YTM's toggle.
+    var crossfadeSeconds: Double = 0 {
+        didSet {
+            guard crossfadeSeconds != oldValue else { return }
+            LocalCrossfadeStore.save(seconds: crossfadeSeconds)
+            // A span change ends any live ramp cleanly at full loudness;
+            // the next natural end picks the new span up.
+            isCrossfadeFadingOut = false
+            isCrossfadeFadingIn = false
+            restoreCrossfadeLoudness()
+            note("crossfade → \(PlaybackState.crossfadeLabel(crossfadeSeconds))")
         }
     }
 
@@ -2621,6 +2673,11 @@ final class MusicPlayerModel {
             audioPlayer.pause()
             videoPlayer.pause()
             stopSyncTimer()
+            // The scheduled pause is also a manual stop for the ramp's
+            // purposes: the next session opens at full loudness.
+            isCrossfadeFadingOut = false
+            isCrossfadeFadingIn = false
+            restoreCrossfadeLoudness()
             updateNowPlaying()
         }
         note("sleep timer fired")
@@ -2631,6 +2688,13 @@ final class MusicPlayerModel {
     var isSleepTimerArmed: Bool { sleepDeadline != nil || isStopAfterTrackArmed }
 
     private var syncTimer: Timer?
+    // 曲间过渡 one-shot arms: the fade-out arms once the remaining timeline
+    // dips inside the span (the 0.5 s sync tick drives both ramps from
+    // there), and the advance that consumes it arms the fade-in. Manual
+    // paths restore full loudness and drop both arms — a ramp is an
+    // automatic-handoff artifact, not a loudness the user picked.
+    private var isCrossfadeFadingOut = false
+    private var isCrossfadeFadingIn = false
     // Lock-screen integration state; behavior lives in the extension below.
     private var interruptionToken: NSObjectProtocol?
     private var routeChangeToken: NSObjectProtocol?
@@ -2642,8 +2706,51 @@ final class MusicPlayerModel {
     private func syncFromPlayer() {
         guard isPlaying, activePlayer.timeControlStatus == .playing else { return }
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
+        applyCrossfadeRamp()
         saveResumePosition()
         updateNowPlaying(fromTick: true)
+    }
+
+    /// The 0.5 s sync tick drives both 曲间过渡 ramps: the fade-out arms once
+    /// the remaining timeline dips inside the span and steps down every tick
+    /// (the same linear curve as the sleep-timer fade), while a consumed
+    /// natural end leaves the fade-in armed and the next track's ticks step
+    /// it back to full. Both ramps write the players' loudness directly and
+    /// never touch the persisted volume — the sleep-fade contract. The
+    /// tick's isPlaying guard means a buffering fade-in simply waits until
+    /// audio actually runs, and a resume position already past the span
+    /// saturates to full on the first tick.
+    private func applyCrossfadeRamp() {
+        guard crossfadeSeconds > 0 else { return }
+        if isCrossfadeFadingIn {
+            let elapsed = playbackState.progress * duration
+            let step = PlaybackState.crossfadeInVolume(secondsElapsed: elapsed, span: crossfadeSeconds)
+            if step >= 1 {
+                isCrossfadeFadingIn = false
+                restoreCrossfadeLoudness()
+            } else {
+                audioPlayer.volume = Float(Double(volume) * step)
+                videoPlayer.volume = Float(Double(volume) * step)
+            }
+            return
+        }
+        let remaining = (1 - playbackState.progress) * duration
+        if isCrossfadeFadingOut {
+            let step = PlaybackState.fadeVolume(secondsRemaining: remaining, fadeSpan: crossfadeSeconds)
+            audioPlayer.volume = Float(Double(volume) * step)
+            videoPlayer.volume = Float(Double(volume) * step)
+            return
+        }
+        guard PlaybackState.shouldStartCrossfade(secondsRemaining: remaining, span: crossfadeSeconds) else { return }
+        isCrossfadeFadingOut = true
+        note("crossfade out (\(PlaybackState.crossfadeLabel(crossfadeSeconds)))")
+    }
+
+    /// Hands both players their persisted loudness back after any ramp or
+    /// manual path — the same both-player write the volume didSet does.
+    private func restoreCrossfadeLoudness() {
+        audioPlayer.volume = volume
+        videoPlayer.volume = volume
     }
 }
 
@@ -3938,6 +4045,15 @@ struct MusicHomeView: View {
                     Text("最近 7 天 \(player.listenStatsActiveDays(window: 7)) 天在听")
                     ForEach(player.listenStatsTop, id: \.bvid) { entry in
                         Text("\(entry.bvid) · \(entry.count) 次")
+                    }
+                }
+                Section("曲间过渡") {
+                    ForEach(PlaybackState.crossfadeSpans, id: \.self) { span in
+                        if player.crossfadeSeconds == span {
+                            Button("\(PlaybackState.crossfadeLabel(span)) ✓") { player.crossfadeSeconds = span }
+                        } else {
+                            Button(PlaybackState.crossfadeLabel(span)) { player.crossfadeSeconds = span }
+                        }
                     }
                 }
                 Section("睡眠定时器") {

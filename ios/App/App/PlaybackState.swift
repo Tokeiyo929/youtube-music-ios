@@ -258,6 +258,36 @@ struct PlaybackState {
         return min(max(secondsRemaining, 0), fadeSpan) / fadeSpan
     }
 
+    /// 曲间过渡 (YTM's crossfade) span choices: off, 3 s, 6 s — the same
+    /// ladder the YTM settings sheet offers. Pure so the core test layer
+    /// pins the set.
+    static let crossfadeSpans: [Double] = [0, 3, 6]
+
+    /// The 曲间过渡 chip's spelling ("关" when off, whole seconds otherwise).
+    /// %g keeps fractional spans exact if the ladder ever grows. Pure so the
+    /// core test layer pins the label.
+    static func crossfadeLabel(_ span: Double) -> String {
+        span <= 0 ? "关" : "\(String(format: "%g", span)) 秒"
+    }
+
+    /// Whether the fade-out ramp may arm: only with a span on and a
+    /// remaining timeline that has dipped inside it while play is still
+    /// running — a finished (or not-yet-started) track never arms. Pure so
+    /// the core test layer pins the arming boundary.
+    static func shouldStartCrossfade(secondsRemaining: Double, span: Double) -> Bool {
+        guard span > 0 else { return false }
+        return secondsRemaining > 0 && secondsRemaining <= span
+    }
+
+    /// Crossfade fade-in curve: silence at the head of the next track, a
+    /// linear ramp up over the span, and full loudness from then on — a
+    /// resume position already past the span lands at 1 immediately. Pure
+    /// so the core test layer pins the curve.
+    static func crossfadeInVolume(secondsElapsed: Double, span: Double) -> Double {
+        guard span > 0 else { return 1 }
+        return min(max(secondsElapsed, 0), span) / span
+    }
+
     /// The artist page's 热门 rows (YTM's artist-page popular tracks): rows
     /// with at least one play, ranked by play count descending, ties keeping
     /// the catalog order (Swift's sort is stable), capped at `limit`. Pure
