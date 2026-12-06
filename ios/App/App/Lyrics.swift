@@ -339,6 +339,17 @@ enum DanmakuSettings {
         }
     }
 
+    /// The site's 屏蔽词 keyword block: a comment survives the overlay only
+    /// when none of the saved keywords appears inside its text (substring
+    /// match, same semantics as the drawer's word list). Empty keywords are
+    /// skipped so a blank field entry can never silently nuke every
+    /// comment, and the check is any-of — one hit is enough to filter.
+    static func survivesKeywords(_ text: String, blocked: [String]) -> Bool {
+        blocked.allSatisfy { keyword in
+            keyword.isEmpty || !text.contains(keyword)
+        }
+    }
+
     /// One comment's opacity: the drawer's setting fades every comment,
     /// on top of the color the dm attribute carries.
     static func renderedOpacity(base: Double, setting: Double) -> Double {

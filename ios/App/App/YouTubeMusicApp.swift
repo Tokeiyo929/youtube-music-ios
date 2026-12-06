@@ -336,6 +336,7 @@ final class MusicPlayerModel {
         likedBvids = LocalLikeStore.liked()
         dislikedBvids = LocalDislikeStore.disliked()
         blockedArtists = LocalBlockedArtistStore.blockedArtists()
+        danmakuKeywords = LocalDanmakuKeywordStore.keywords()
         recentBvids = LocalPlayHistory.recentBvids()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
         reloadRadioSeeds()
@@ -1958,6 +1959,24 @@ final class MusicPlayerModel {
         return blocked
     }
 
+    /// B站's danmaku keyword block (the settings drawer's 屏蔽词): adds one
+    /// trimmed, deduplicated word at the front of the persisted list and
+    /// mirrors it for SwiftUI. The overlay's filter reads the mirror
+    /// directly, so the very next comment already obeys.
+    @discardableResult
+    func addDanmakuKeyword(_ word: String) -> Bool {
+        let added = LocalDanmakuKeywordStore.add(word)
+        danmakuKeywords = LocalDanmakuKeywordStore.keywords()
+        note("danmaku keyword add \(added) \(word)")
+        return added
+    }
+
+    func removeDanmakuKeyword(_ word: String) {
+        LocalDanmakuKeywordStore.remove(word)
+        danmakuKeywords = LocalDanmakuKeywordStore.keywords()
+        note("danmaku keyword remove \(word)")
+    }
+
     /// 41's removal undo (YTM's remove-from-queue snackbar): the one armed
     /// snapshot. Value-type `row` holds the dropped track; `postCount` is
     /// queue.count right after the removal, so any later mutation that
@@ -2023,6 +2042,10 @@ final class MusicPlayerModel {
     /// LocalBlockedArtistStore so SwiftUI observes changes. The auto-advance
     /// drops their queue rows; a manual skip is never intercepted.
     private(set) var blockedArtists: Set<String> = []
+    /// B站's danmaku 屏蔽词: mirrors LocalDanmakuKeywordStore so SwiftUI
+    /// observes changes; the overlay filters any comment whose text
+    /// contains one of these keywords.
+    private(set) var danmakuKeywords: [String] = []
     /// 每日混合's personal signal: local tallies only. The playCounts dict
     /// mixes in server play_count seeds, and popularity is not "you played
     /// this" — the mix must stay personal.
@@ -3964,6 +3987,41 @@ struct MusicHomeView: View {
         player.note("block artist probe restored")
     }
 
+    /// 34-danmaku-block (feat 43 弹幕关键词屏蔽): the harness blocks the
+    /// DM01/DM02 keywords while the seeded danmaku's t=0 row fills all six
+    /// lanes, then presents the fullscreen video so the capture freezes the
+    /// overlay with the two blocked lanes gone (DM00..DM05 minus DM01/02 —
+    /// 4 of 6 lanes). Un-blocks and closes fullscreen net-zero. 本体无网络腿
+    /// (31-33 的免挂流契约; harnessSeedDanmaku 整体替换幂等, 重调安全)。
+    func runDanmakuBlockProbe() async {
+        // Same serialization contract as 33: the +3s dispatch fires while 33
+        // still holds its ack, so the probe waits for 33's ack before any
+        // keyword or fullscreen state changes.
+        print("HARNESS danmakuBlockProbe probe: waiting for 33 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("33-block-artist") { cont.resume() }
+        }
+        print("HARNESS danmakuBlockProbe probe: blocking DM01/DM02"); fflush(stdout)
+        player.addDanmakuKeyword("DM01")
+        player.addDanmakuKeyword("DM02")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        print("HARNESS danmakuBlockProbe probe: keywords=\(player.danmakuKeywords), seeding danmaku, presenting fullscreen"); fflush(stdout)
+        player.harnessSeedDanmaku()
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuBlockProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "34-danmaku-block")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("34-danmaku-block") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.removeDanmakuKeyword("DM01")
+        player.removeDanmakuKeyword("DM02")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuBlockProbe probe: restored keywords=\(player.danmakuKeywords.count) expected=0"); fflush(stdout)
+        player.note("danmaku block probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4281,6 +4339,13 @@ struct MusicHomeView: View {
                 // 同悬崖契约，无网络腿，20s 外窗覆盖整段）。
                 print("HARNESS blockedProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runBlockArtistProbe() }
+            }, danmakuBlockProbe: {
+                // 34-danmaku-block: 弹幕关键词屏蔽的净零探测——addDanmakuKeyword
+                // 屏 DM01/DM02（种子 t=0 六条 DM00-05 各占一 lane）+ 全屏视频
+                // overlay 少两 lane，ack 后双解屏蔽关全屏还原（本体在
+                // runDanmakuBlockProbe()，同悬崖契约，无网络腿）。
+                print("HARNESS danmakuBlockProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runDanmakuBlockProbe() }
             })
         }
     }
@@ -10029,6 +10094,10 @@ private struct DanmakuOverlayView: View {
     var allowScrolling = true
     var allowTop = true
     var allowBottom = true
+    /// The drawer's 屏蔽词 list, passed down like the other settings so the
+    /// overlay stays a pure renderer: entries whose text contains any of
+    /// these keywords never reach the lane grid.
+    var blockedKeywords: [String] = []
     /// The lane grid: 15pt text plus breathing room. The view itself sits
     /// inside the safe area, so lane 0 clears the notch and the bottom
     /// fixed lane clears the home indicator without extra math; edgeInset
@@ -10047,6 +10116,7 @@ private struct DanmakuOverlayView: View {
                 GeometryReader { proxy in
                     let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: window)
                         .filter { DanmakuSettings.allows(mode: $0.comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom) }
+                        .filter { DanmakuSettings.survivesKeywords($0.comment.text, blocked: blockedKeywords) }
                     ZStack {
                         ForEach(entries, id: \.id) { entry in
                             commentLabel(for: entry.comment)
@@ -10099,6 +10169,13 @@ private struct DanmakuSettingsDrawer: View {
     @Binding var allowScrolling: Bool
     @Binding var allowTop: Bool
     @Binding var allowBottom: Bool
+    /// The 屏蔽词 list lives on the model (persisted), so the drawer reads a
+    /// snapshot and hands add/remove back through closures — same shape as
+    /// the queue sheet's model handoffs.
+    let keywords: [String]
+    let onAddKeyword: (String) -> Void
+    let onRemoveKeyword: (String) -> Void
+    @State private var keywordDraft = ""
 
     var body: some View {
         VStack(spacing: 18) {
@@ -10131,11 +10208,81 @@ private struct DanmakuSettingsDrawer: View {
                 modeChip("底部", isOn: allowBottom) { allowBottom.toggle() }
                 Spacer()
             }
+            keywordSection
         }
         .padding(20)
         .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
+    }
+
+    /// B站's 屏蔽词 block: an input row committing on return or the plus
+    /// button, then the newest-first chips with per-chip ✕. Chips carry
+    /// lineLimit(1) without minimumScaleFactor — that combo evaporates CJK
+    /// glyphs (run 4714…), and a keyword shorter than its capsule never
+    /// needs scaling.
+    private var keywordSection: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("屏蔽词")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer()
+                if !keywords.isEmpty {
+                    Text("\(keywords.count)/\(LocalDanmakuKeywordStore.limit)")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+            }
+            HStack(spacing: 8) {
+                TextField("添加屏蔽词", text: $keywordDraft)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit(commitKeyword)
+                Button(action: commitKeyword) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel("添加屏蔽词")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            if !keywords.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(keywords, id: \.self) { word in
+                        HStack(spacing: 4) {
+                            Text(word)
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Button {
+                                onRemoveKeyword(word)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.6))
+                            }
+                            .accessibilityLabel("移除屏蔽词 \(word)")
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.15), in: Capsule())
+                    }
+                }
+            }
+        }
+    }
+
+    private func commitKeyword() {
+        let word = keywordDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return }
+        onAddKeyword(word)
+        keywordDraft = ""
     }
 
     /// One stepped row: the title, then the chip carrying the current
@@ -10209,7 +10356,8 @@ private struct VideoFullscreenView: View {
                                    window: DanmakuSettings.travelWindow(speedScale: danmakuSpeed),
                                    allowScrolling: allowScrolling,
                                    allowTop: allowTop,
-                                   allowBottom: allowBottom)
+                                   allowBottom: allowBottom,
+                                   blockedKeywords: model.danmakuKeywords)
             }
             if showsControls {
                 controls
@@ -10221,7 +10369,10 @@ private struct VideoFullscreenView: View {
                                       speed: $danmakuSpeed,
                                       allowScrolling: $allowScrolling,
                                       allowTop: $allowTop,
-                                      allowBottom: $allowBottom)
+                                      allowBottom: $allowBottom,
+                                      keywords: model.danmakuKeywords,
+                                      onAddKeyword: { model.addDanmakuKeyword($0) },
+                                      onRemoveKeyword: { model.removeDanmakuKeyword($0) })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }

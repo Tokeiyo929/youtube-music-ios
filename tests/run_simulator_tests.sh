@@ -3,7 +3,7 @@ set -euo pipefail
 udid=$1
 mode=$2
 case "$mode" in
-  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 19-radio-seeds 20-radio-start 21-radio-ui 22-lyrics-immersive 23-recap 24-recap-share 25-supermix 26-history-page 27-search-history 28-history-search 29-history-artist 30-scheme 31-playlist-select 32-queue-undo 33-block-artist" ;;
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 19-radio-seeds 20-radio-start 21-radio-ui 22-lyrics-immersive 23-recap 24-recap-share 25-supermix 26-history-page 27-search-history 28-history-search 29-history-artist 30-scheme 31-playlist-select 32-queue-undo 33-block-artist 34-danmaku-block" ;;
   autotest) argument=-autoTest; names= ;;
   # feat 38: iPad-only single-marker lane for 31-ipad-split. The pane
   # renders from the regular size class with no presentation to stage,
@@ -21,7 +21,7 @@ rm -f "$directory"/done.txt "$directory"/result.txt "$directory"/now-* "$directo
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 xcrun simctl launch --console "$udid" "$bundle" "$argument" > "$mode-console.txt" 2>&1 &
 pid=$!
-for ((second=0; second<500; second++)); do
+for ((second=0; second<520; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
 # 46872177096 proved the app loses foreground within seconds of launch
@@ -47,7 +47,9 @@ for ((second=0; second<500; second++)); do
 # write) that pushes the total again — 440s, and 33-block-artist rides
 # a fourth tail window (3s after 32's probe starts, +20s result write)
 # pushing it to 460s, and the serialized tail (32 waits for 31's ack,
-# 33 for 32's) grows the end-to-end window again — 500s, the loop still
+# 33 for 32's) grows the end-to-end window again — 500s, and
+# 34-danmaku-block rides a fifth tail window (3s after 33's probe
+# starts, +45s result write) — 520s, the loop still
 # breaks on
 # done.txt, so the
 # extra ceiling only costs nothing on fast runs. The same
@@ -142,7 +144,7 @@ for ((second=0; second<500; second++)); do
       # the probe writes its own marker so the capture freezes the
       # checkmarks + batch pills, and re-activation would tear the
       # stacked sheet exactly as for 03.
-      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "19-radio-seeds" ] && [ "$name" != "20-radio-start" ] && [ "$name" != "21-radio-ui" ] && [ "$name" != "22-lyrics-immersive" ] && [ "$name" != "23-recap" ] && [ "$name" != "24-recap-share" ] && [ "$name" != "25-supermix" ] && [ "$name" != "26-history-page" ] && [ "$name" != "27-search-history" ] && [ "$name" != "28-history-search" ] && [ "$name" != "29-history-artist" ] && [ "$name" != "30-scheme" ] && [ "$name" != "31-playlist-select" ] && [ "$name" != "31-ipad-split" ] && [ "$name" != "32-queue-undo" ] && [ "$name" != "33-block-artist" ]; then
+      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "19-radio-seeds" ] && [ "$name" != "20-radio-start" ] && [ "$name" != "21-radio-ui" ] && [ "$name" != "22-lyrics-immersive" ] && [ "$name" != "23-recap" ] && [ "$name" != "24-recap-share" ] && [ "$name" != "25-supermix" ] && [ "$name" != "26-history-page" ] && [ "$name" != "27-search-history" ] && [ "$name" != "28-history-search" ] && [ "$name" != "29-history-artist" ] && [ "$name" != "30-scheme" ] && [ "$name" != "31-playlist-select" ] && [ "$name" != "31-ipad-split" ] && [ "$name" != "32-queue-undo" ] && [ "$name" != "33-block-artist" ] && [ "$name" != "34-danmaku-block" ]; then
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi

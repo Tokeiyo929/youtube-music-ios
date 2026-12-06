@@ -29,6 +29,8 @@ struct CorePlaybackTests {
         removalToastChecks()
         blockedAdvanceChecks()
         localBlockedArtistStoreChecks()
+        danmakuKeywordChecks()
+        danmakuKeywordStoreChecks()
         streamCacheChecks()
         precacheOrderChecks()
         cachedAudioCidsChecks()
@@ -603,6 +605,80 @@ struct CorePlaybackTests {
         precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults))
         LocalBlockedArtistStore.toggle("歌手乙", defaults: defaults)
         precondition(LocalBlockedArtistStore.isBlocked("歌手乙", defaults: defaults), "blocks are per-artist")
+        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
+        precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like store stays untouched")
+    }
+
+    /// Danmaku keyword block (DanmakuSettings.survivesKeywords): the
+    /// substring any-of semantics the drawer's 屏蔽词 list runs on — a
+    /// comment survives only when no saved keyword appears inside its
+    /// text, and blank keywords can never silently nuke every comment.
+    static func danmakuKeywordChecks() {
+        precondition(
+            DanmakuSettings.survivesKeywords("前排", blocked: []),
+            "no keywords means every comment survives"
+        )
+        precondition(
+            !DanmakuSettings.survivesKeywords("前方高能", blocked: ["高能"]),
+            "a single keyword hit filters the comment"
+        )
+        precondition(
+            DanmakuSettings.survivesKeywords("前排围观", blocked: ["高能"]),
+            "a comment without any keyword survives"
+        )
+        precondition(
+            !DanmakuSettings.survivesKeywords("这集剧透太多了", blocked: ["233", "剧透", "awsl"]),
+            "one hit among several keywords is enough to filter"
+        )
+        precondition(
+            DanmakuSettings.survivesKeywords("233333", blocked: ["剧透", "awsl"]),
+            "zero hits among several keywords survives"
+        )
+        precondition(
+            DanmakuSettings.survivesKeywords("DM01 高能预警", blocked: ["DM01"]),
+            "ASCII keywords match by substring too"
+        )
+        precondition(
+            DanmakuSettings.survivesKeywords("前排", blocked: [""]),
+            "a blank keyword never filters anything"
+        )
+        precondition(
+            DanmakuSettings.survivesKeywords("前排", blocked: ["", "  "]),
+            "an all-blank keyword list never filters anything"
+        )
+        precondition(
+            DanmakuSettings.survivesKeywords("", blocked: ["高能"]),
+            "an empty comment contains no keyword and survives"
+        )
+    }
+
+    /// Danmaku keyword store (LocalDanmakuKeywordStore): newest-first
+    /// ordering, trim/dedupe/blank-entry guardrails, persistence in the
+    /// injected defaults suite, removal, the 50-word cap, and the other
+    /// stores' keys stay untouched.
+    static func danmakuKeywordStoreChecks() {
+        let suite = "coretest.danmakukw.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).isEmpty, "a fresh store starts empty")
+        precondition(LocalDanmakuKeywordStore.add("haha", defaults: defaults), "the first add succeeds")
+        precondition(LocalDanmakuKeywordStore.add("  gk  ", defaults: defaults), "a padded add succeeds")
+        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults) == ["gk", "haha"], "adds trim and insert newest-first")
+        precondition(!LocalDanmakuKeywordStore.add("haha", defaults: defaults), "a repeat add is refused")
+        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).count == 2, "a repeat add changes nothing")
+        precondition(!LocalDanmakuKeywordStore.add("", defaults: defaults), "a blank add is refused")
+        precondition(!LocalDanmakuKeywordStore.add("   ", defaults: defaults), "a whitespace add is refused")
+        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).count == 2, "refused adds change nothing")
+        LocalDanmakuKeywordStore.remove("haha", defaults: defaults)
+        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults) == ["gk"], "removal takes exactly the one word")
+        LocalDanmakuKeywordStore.remove("缺失词", defaults: defaults)
+        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults) == ["gk"], "removing a missing word is a no-op")
+        for index in 0..<49 { LocalDanmakuKeywordStore.add("词\(index)", defaults: defaults) }
+        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).count == 50, "the list caps at 50 words")
+        precondition(!LocalDanmakuKeywordStore.keywords(defaults: defaults).contains("gk"), "the cap drops the oldest word")
+        precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults), "the artist store stays untouched")
         precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like store stays untouched")
     }

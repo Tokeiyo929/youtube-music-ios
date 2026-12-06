@@ -329,6 +329,38 @@ enum LocalBlockedArtistStore {
     }
 }
 
+/// 弹幕关键词屏蔽（Bilibili 弹幕设置抽屉的屏蔽词列表）：UserDefaults 里的
+/// 有序词表，模型上镜像一份让 SwiftUI 可观察。顺序有意义——抽屉按最新
+/// 在前展示 chip，与站上一致；列表设上限防失控增长。
+enum LocalDanmakuKeywordStore {
+    static let storageKey = "local_danmaku_keywords"
+    static let limit = 50
+
+    static func keywords(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: storageKey) ?? []
+    }
+
+    /// 头插一个 trim 过、去重的词。空白词忽略（既不匹配任何弹幕，也会
+    /// 渲染成死 chip）；重复添加幂等而不是出第二个 chip。
+    @discardableResult
+    static func add(_ word: String, defaults: UserDefaults = .standard) -> Bool {
+        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        var words = keywords(defaults: defaults)
+        guard !words.contains(trimmed) else { return false }
+        words.insert(trimmed, at: 0)
+        if words.count > limit { words = Array(words.prefix(limit)) }
+        defaults.set(words, forKey: storageKey)
+        return true
+    }
+
+    static func remove(_ word: String, defaults: UserDefaults = .standard) {
+        var words = keywords(defaults: defaults)
+        words.removeAll { $0 == word }
+        defaults.set(words, forKey: storageKey)
+    }
+}
+
 /// Local playlists (YouTube Music's Save to playlist): named bvid lists in
 /// UserDefaults — the device-side stand-in for a playlists service this
 /// client doesn't have yet. Kept here so the Foundation-only core test
