@@ -4022,6 +4022,38 @@ struct MusicHomeView: View {
         player.note("danmaku block probe restored")
     }
 
+    /// 35-danmaku-density: the drawer's 密度 cap, probed with the same
+    /// net-zero contract as 34. The cap arms through the persisted probe
+    /// channel ("danmaku_density_cap") that VideoFullscreenView's state
+    /// seeds from, so the freshly presented fullscreen view renders with
+    /// cap 3 — the t=0 seed has six comments across the lane grid, and
+    /// only the earliest three survive the cap in the capture. Restore
+    /// rewrites the channel to 0 so the next open re-reads 不限.
+    func runDanmakuDensityProbe() async {
+        // Same serialization contract as 34: the +3s dispatch fires while
+        // 34 still holds its ack, so the probe waits for 34's ack before
+        // touching the density channel or fullscreen state.
+        print("HARNESS danmakuDensityProbe probe: waiting for 34 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("34-danmaku-block") { cont.resume() }
+        }
+        print("HARNESS danmakuDensityProbe probe: arming cap=3, seeding danmaku, presenting fullscreen"); fflush(stdout)
+        UserDefaults.standard.set(3, forKey: "danmaku_density_cap")
+        player.harnessSeedDanmaku()
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuDensityProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "35-danmaku-density")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("35-danmaku-density") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        UserDefaults.standard.set(0, forKey: "danmaku_density_cap")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuDensityProbe probe: restored cap=\(UserDefaults.standard.integer(forKey: "danmaku_density_cap")) expected=0"); fflush(stdout)
+        player.note("danmaku density probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4346,6 +4378,13 @@ struct MusicHomeView: View {
                 // runDanmakuBlockProbe()，同悬崖契约，无网络腿）。
                 print("HARNESS danmakuBlockProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runDanmakuBlockProbe() }
+            }, densityProbe: {
+                // 35-danmaku-density: 弹幕密度帽的净零探测——先等 34 的 ack
+                // 串行化，密度通道写 3（种子六条 t=0，帽后只剩最早三条）+
+                // 全屏视频，ack 后通道写 0 关全屏还原（本体在
+                // runDanmakuDensityProbe()，同悬崖契约，无网络腿）。
+                print("HARNESS danmakuDensityProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runDanmakuDensityProbe() }
             })
         }
     }
@@ -10098,6 +10137,10 @@ private struct DanmakuOverlayView: View {
     /// overlay stays a pure renderer: entries whose text contains any of
     /// these keywords never reach the lane grid.
     var blockedKeywords: [String] = []
+    /// The drawer's 密度 cap, passed down like the other settings: after
+    /// the mode and keyword filters, only the earliest-arriving entries up
+    /// to this count render. 0 = 不限.
+    var densityCap: Int = 0
     /// The lane grid: 15pt text plus breathing room. The view itself sits
     /// inside the safe area, so lane 0 clears the notch and the bottom
     /// fixed lane clears the home indicator without extra math; edgeInset
@@ -10117,8 +10160,9 @@ private struct DanmakuOverlayView: View {
                     let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: window)
                         .filter { DanmakuSettings.allows(mode: $0.comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom) }
                         .filter { DanmakuSettings.survivesKeywords($0.comment.text, blocked: blockedKeywords) }
+                    let visible = DanmakuSettings.densityCapped(entries, cap: densityCap)
                     ZStack {
-                        ForEach(entries, id: \.id) { entry in
+                        ForEach(visible, id: \.id) { entry in
                             commentLabel(for: entry.comment)
                                 .position(position(for: entry, size: proxy.size))
                         }
@@ -10169,6 +10213,9 @@ private struct DanmakuSettingsDrawer: View {
     @Binding var allowScrolling: Bool
     @Binding var allowTop: Bool
     @Binding var allowBottom: Bool
+    /// The 密度 cap, same session-local family as opacity/speed: tapping
+    /// the chip steps 不限 → ¼屏 → ½屏 → ¾屏 and back.
+    @Binding var densityCap: Int
     /// The 屏蔽词 list lives on the model (persisted), so the drawer reads a
     /// snapshot and hands add/remove back through closures — same shape as
     /// the queue sheet's model handoffs.
@@ -10201,6 +10248,9 @@ private struct DanmakuSettingsDrawer: View {
             }
             chipRow(title: "滚动速度", label: DanmakuSettings.speedLabel(for: speed)) {
                 speed = DanmakuSettings.nextSpeed(after: speed)
+            }
+            chipRow(title: "弹幕密度", label: DanmakuSettings.densityLabel(for: densityCap)) {
+                densityCap = DanmakuSettings.nextDensityCap(after: densityCap)
             }
             HStack(spacing: 10) {
                 modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
@@ -10339,6 +10389,11 @@ private struct VideoFullscreenView: View {
     @State private var allowTop = true
     @State private var allowBottom = true
     @State private var showsDanmakuSettings = false
+    /// The 密度 cap seeds from the persisted probe channel so a probe can
+    /// arm it before this view is first presented (the drawer's own taps
+    /// stay session-local, same family as opacity/speed). Re-presenting
+    /// recreates this state, so the next open re-reads the key.
+    @State private var danmakuDensityCap = UserDefaults.standard.integer(forKey: "danmaku_density_cap")
 
     var body: some View {
         ZStack {
@@ -10357,7 +10412,8 @@ private struct VideoFullscreenView: View {
                                    allowScrolling: allowScrolling,
                                    allowTop: allowTop,
                                    allowBottom: allowBottom,
-                                   blockedKeywords: model.danmakuKeywords)
+                                   blockedKeywords: model.danmakuKeywords,
+                                   densityCap: danmakuDensityCap)
             }
             if showsControls {
                 controls
@@ -10370,6 +10426,7 @@ private struct VideoFullscreenView: View {
                                       allowScrolling: $allowScrolling,
                                       allowTop: $allowTop,
                                       allowBottom: $allowBottom,
+                                      densityCap: $danmakuDensityCap,
                                       keywords: model.danmakuKeywords,
                                       onAddKeyword: { model.addDanmakuKeyword($0) },
                                       onRemoveKeyword: { model.removeDanmakuKeyword($0) })
