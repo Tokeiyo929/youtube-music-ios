@@ -2025,6 +2025,43 @@ final class MusicPlayerModel {
         note("video gravity \(PlaybackState.videoGravityLabel(for: sanitized))")
     }
 
+    /// feat 50 封面主色渐变: the cover sampler writes through here — the
+    /// same setter a harness probe drives — so the tint lands in
+    /// UserDefaults and the gradient layers re-derive their Color on the
+    /// next render. A mangled stored value falls back to the neutral seed.
+    func setDominantBackdrop(_ value: String) {
+        let sanitized = PlaybackState.sanitizedBackdrop(value)
+        guard sanitized != dominantBackdrop else { return }
+        dominantBackdrop = sanitized
+        UserDefaults.standard.set(sanitized, forKey: "dominant_backdrop")
+        note("dominant backdrop \(PlaybackState.backdropLabel(for: sanitized))")
+    }
+
+    /// feat 50 封面主色渐变's sampler: the fresh cover votes in a 16×16
+    /// RGBA raster through the pinned saturation-weighted average, and a
+    /// well-formed hex lands in the persisted setter. Runs on the same
+    /// MainActor turn as the artwork write, so the gradient and the cover
+    /// never disagree about which track they paint.
+    private func sampleDominantBackdrop(from image: UIImage) {
+        guard let cgImage = image.cgImage else { return }
+        let width = 16, height = 16
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let hex = PlaybackState.averagePixelColor(pixels)
+        guard !hex.isEmpty else { return }
+        setDominantBackdrop(hex)
+    }
+
     /// 41's removal undo (YTM's remove-from-queue snackbar): the one armed
     /// snapshot. Value-type `row` holds the dropped track; `postCount` is
     /// queue.count right after the removal, so any later mutation that
@@ -2176,6 +2213,12 @@ final class MusicPlayerModel {
     /// danmaku knobs, so a mangled stored value opens at the fit default.
     private(set) var videoGravity = PlaybackState.sanitizedVideoGravity(
         UserDefaults.standard.string(forKey: "video_gravity") ?? "")
+    /// feat 50 封面主色渐变: the player column's and fullscreen cover's
+    /// gradient tint, sampled from the cover art. Seeds sanitize whatever
+    /// UserDefaults holds like the danmaku knobs, so a mangled stored value
+    /// opens at the neutral default.
+    private(set) var dominantBackdrop = PlaybackState.sanitizedBackdrop(
+        UserDefaults.standard.string(forKey: "dominant_backdrop") ?? "")
     /// 每日混合's personal signal: local tallies only. The playCounts dict
     /// mixes in server play_count seeds, and popularity is not "you played
     /// this" — the mix must stay personal.
@@ -3246,6 +3289,7 @@ extension MusicPlayerModel {
                 cachedArtwork = artwork
                 ambientArtwork = small
                 themeColor = average.map { PlayerStyle.thematicBackground(from: $0) }
+                sampleDominantBackdrop(from: image)
                 updateNowPlaying()
             }
         }
@@ -3471,6 +3515,21 @@ enum PlayerStyle {
             red: blend(red, brand: brandChannels.red),
             green: blend(green, brand: brandChannels.green),
             blue: blend(blue, brand: brandChannels.blue)
+        )
+    }
+
+    /// feat 50 封面主色渐变: the sampled hex turns into the gradient's top
+    /// stop. A mangled hex falls back to the brand background so the gradient
+    /// never renders from a garbage channel.
+    static func dominantColor(_ hex: String) -> Color {
+        guard hex.count == 7, hex.hasPrefix("#"),
+              let value = UInt32(hex.dropFirst(), radix: 16) else {
+            return background
+        }
+        return Color(
+            red: Double((value >> 16) & 0xff) / 255,
+            green: Double((value >> 8) & 0xff) / 255,
+            blue: Double(value & 0xff) / 255
         )
     }
 }
@@ -4351,6 +4410,33 @@ struct MusicHomeView: View {
         player.note("video gravity probe restored")
     }
 
+    func runBackdropProbe() async {
+        // Same serialization contract as 49: the +3s dispatch fires while
+        // 49 still holds its ack, so the probe waits before touching the
+        // model's persisted backdrop. No fullscreen presentation here — the
+        // feature's body is the player column's own backdrop, so the
+        // capture freezes it in place (the plain-foreground contract the
+        // 16-18 family already rides). A saturated orange (#ff6633) sits
+        // far from the brand maroon, so the gradient's pixel verdict is
+        // unambiguous, and the restore writes the neutral seed back.
+        print("HARNESS backdropProbe probe: waiting for 49 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("49-video-gravity") { cont.resume() }
+        }
+        print("HARNESS backdropProbe probe: arming backdrop=#ff6633"); fflush(stdout)
+        player.setDominantBackdrop("#ff6633")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS backdropProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "50-backdrop")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("50-backdrop") { cont.resume() }
+        }
+        player.setDominantBackdrop("")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS backdropProbe probe: restored backdrop=\(UserDefaults.standard.string(forKey: "dominant_backdrop") ?? "") expected=empty"); fflush(stdout)
+        player.note("dominant backdrop probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4726,6 +4812,16 @@ struct MusicHomeView: View {
                 // runVideoGravityProbe()，同悬崖契约，无网络腿）。
                 print("HARNESS videoGravityProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runVideoGravityProbe() }
+            }, backdropProbe: {
+                // 50-backdrop: 封面主色渐变的净零探测——先等 49 的 ack
+                // 串行化，走 model 的持久化 setter（本特性本体）把饱和橙
+                // #ff6633 写进 UserDefaults 驱动 player column 的背景
+                // 渐变层（截图冻结整列铺满主色，与品牌栗色的默认形态成
+                // 像素对照；无演示栈改动，落在 16-18 同族的裸前景契约
+                // 上），ack 后同 setter 回空串还原种子（本体在
+                // runBackdropProbe()，同悬崖契约，无网络腿）。
+                print("HARNESS backdropProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runBackdropProbe() }
             })
         }
     }
@@ -5276,20 +5372,36 @@ struct MusicHomeView: View {
                 // paints from the album art the way YTM's does. The tint
                 // relaxes to a veil once the art decodes; until then (and
                 // on failure) it stays the solid brand background.
+                // feat 50 封面主色渐变: once the sampler lands a dominant
+                // hex the backdrop becomes the cover's own gradient (the
+                // dominant tint darkening toward the bottom) and replaces
+                // the blur-and-veil pair entirely — one backdrop authority
+                // at a time, so the blur never muddies the dominant hue.
                 ZStack {
-                    if let ambient = player.ambientArtwork {
-                        Image(uiImage: ambient)
-                            .resizable()
-                            .scaledToFill()
-                            .clipped()
-                            .blur(radius: 56)
-                            .scaleEffect(1.35)
+                    if player.dominantBackdrop.isEmpty {
+                        if let ambient = player.ambientArtwork {
+                            Image(uiImage: ambient)
+                                .resizable()
+                                .scaledToFill()
+                                .clipped()
+                                .blur(radius: 56)
+                                .scaleEffect(1.35)
+                                .ignoresSafeArea()
+                                .transition(.opacity)
+                        }
+                        (player.themeColor ?? PlayerStyle.background)
+                            .opacity(player.ambientArtwork == nil ? 1 : 0.62)
                             .ignoresSafeArea()
-                            .transition(.opacity)
-                    }
-                    (player.themeColor ?? PlayerStyle.background)
-                        .opacity(player.ambientArtwork == nil ? 1 : 0.62)
+                    } else {
+                        PlayerStyle.dominantColor(player.dominantBackdrop)
+                            .ignoresSafeArea()
+                        LinearGradient(
+                            colors: [.black.opacity(0), .black.opacity(0.45)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                         .ignoresSafeArea()
+                    }
                 }
                 .animation(.easeInOut(duration: 0.5), value: player.themeColor)
             }

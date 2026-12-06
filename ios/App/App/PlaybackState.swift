@@ -246,6 +246,47 @@ struct PlaybackState {
         videoGravityModes.contains(raw) ? raw : videoGravityModes[0]
     }
 
+    /// feat 50 封面主色渐变's saturation-weighted average: each RGBA pixel
+    /// votes with its channel spread (max − min), so a thumb's dominant hue
+    /// drowns out the letterbox grays — a full-red sample lands exactly on
+    /// #ff0000 while all-gray samples still average honestly. Pure so the
+    /// core test layer pins the aggregation.
+    static func averagePixelColor(_ pixels: [UInt8]) -> String {
+        guard pixels.count >= 4 else { return "" }
+        var sumR = 0.0, sumG = 0.0, sumB = 0.0, sumWeight = 0.0
+        for offset in stride(from: 0, to: pixels.count - 3, by: 4) {
+            let r = Double(pixels[offset])
+            let g = Double(pixels[offset + 1])
+            let b = Double(pixels[offset + 2])
+            let weight = max(max(r, g, b) - min(r, g, b), 1)
+            sumR += r * weight
+            sumG += g * weight
+            sumB += b * weight
+            sumWeight += weight
+        }
+        guard sumWeight > 0 else { return "" }
+        let r = Int(min((sumR / sumWeight).rounded(), 255))
+        let g = Int(min((sumG / sumWeight).rounded(), 255))
+        let b = Int(min((sumB / sumWeight).rounded(), 255))
+        return String(format: "#%02x%02x%02x", r, g, b)
+    }
+
+    /// The backdrop's sanitize: only well-formed #rrggbb hex survives; a
+    /// mangled stored value (or a seed "" from UserDefaults) falls back to
+    /// the neutral default instead of wedging the gradient. Pure so the
+    /// core test layer pins the filter.
+    static func sanitizedBackdrop(_ raw: String) -> String {
+        let pattern = "^#[0-9a-fA-F]{6}$"
+        guard raw.count == 7 else { return "" }
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return "" }
+        let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+        return regex.firstMatch(in: raw, range: range) != nil ? raw.lowercased() : ""
+    }
+
+    static func backdropLabel(for hex: String) -> String {
+        hex.isEmpty ? "背景 默认" : "背景 主色"
+    }
+
     /// 自动连播 rows that outlive a catalog refresh: the related tracks
     /// aren't catalog rows, so the whole-queue replacement would evaporate
     /// them — these re-attach after the fresh queue in their original
