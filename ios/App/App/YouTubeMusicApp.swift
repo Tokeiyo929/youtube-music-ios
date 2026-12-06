@@ -2892,7 +2892,7 @@ struct MusicHomeView: View {
     /// sheet 留至 finish 进程终止，链尾无后续呈现）。无网络腿，时序沿用
     /// 03 的 2.5s 呈现 settle。本体抽离 body 同 20/21 的悬崖契约。
     private func runLyricsImmersiveProbe() async {
-        LyricsImmersiveSeed.plant(true)
+        LyricScale.LyricsImmersiveSeed.plant(true)
         print("HARNESS lyricsImmersiveProbe probe: planted"); fflush(stdout)
         player.harnessPresentLyrics()
         try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -2901,8 +2901,8 @@ struct MusicHomeView: View {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("22-lyrics-immersive") { cont.resume() }
         }
-        LyricsImmersiveSeed.clear()
-        print("HARNESS lyricsImmersiveProbe probe: restored seed exists=\(UserDefaults.standard.object(forKey: LyricsImmersiveSeed.key) != nil)"); fflush(stdout)
+        LyricScale.LyricsImmersiveSeed.clear()
+        print("HARNESS lyricsImmersiveProbe probe: restored seed exists=\(UserDefaults.standard.object(forKey: LyricScale.LyricsImmersiveSeed.key) != nil)"); fflush(stdout)
         player.note("lyrics immersive probe restored")
     }
 
@@ -4122,7 +4122,7 @@ struct LyricsView: View {
                 // 22 的演练键在此消费即清：smoke probe 呈现前种入，正常
                 // 打开键不存在读到 false——产品语义仍是会话态（重开退回
                 // 普通模式），smoke 层唯一的受控入口。
-                immersive = LyricsImmersiveSeed.consume()
+                immersive = LyricScale.LyricsImmersiveSeed.consume()
                 print("HARNESS lyrics onAppear"); fflush(stdout)
                 // The sheet state is up and this view mounted, yet the smoke
                 // capture still showed the player: record which window the
