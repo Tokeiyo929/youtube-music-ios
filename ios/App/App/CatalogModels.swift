@@ -955,8 +955,8 @@ enum LocalPlayHistory {
     /// local date.
     static func groups(from tally: [String: Double], now: Date = Date(), calendar: Calendar = .current) -> [PlayHistoryGroup] {
         let day: TimeInterval = 86400
-        var dayOrder: [TimeInterval] = []
-        var byDay: [TimeInterval: (label: String, bvids: [String])] = [:]
+        var dayOrder: [Date] = []
+        var byDay: [Date: (label: String, bvids: [String])] = [:]
         for (bvid, epoch) in tally.sorted(by: { $0.value > $1.value }) {
             let played = Date(timeIntervalSince1970: epoch)
             let dayStart = calendar.startOfDay(for: played)
@@ -974,7 +974,7 @@ enum LocalPlayHistory {
                 label = "\(parts.month ?? 0)月\(parts.day ?? 0)日"
             }
             if byDay[dayStart] == nil {
-                dayOrder.append(dayStart.timeIntervalSince1970)
+                dayOrder.append(dayStart)
                 byDay[dayStart] = (label, [])
             }
             byDay[dayStart]!.bvids.append(bvid)
