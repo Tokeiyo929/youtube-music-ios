@@ -465,6 +465,13 @@ final class MusicPlayerModel {
     func harnessPlaySampleHead() async {
         let id = ObjectIdentifier(self)
         queue.insert(.bilibiliSample, at: 0)
+        // 47604784667 + 47606640354: the sample's resume store held a tail-
+        // bucket offset from earlier smoke rounds, so applyStoredResumeIfNeeded
+        // seeked straight to the end, the item fired DidPlayToEndTime within
+        // the play await, and handleTrackEnd chain-advanced past the sample
+        // (after track=始终不渝 index=2). Clear the stored offset so the
+        // probe's play starts from the top and stays on the sample.
+        LocalResumePosition.remove(bvid: DemoTrack.bilibiliSample.bvid)
         print("HARNESS sampleHead: self=\(id) head=\(queue.first?.bvid ?? "nil") count=\(queue.count) index=\(queueIndex)"); fflush(stdout)
         await play(at: 0)
         print("HARNESS sampleHead: after track=\(track.title) lyrics=\(track.lyrics.count) index=\(queueIndex)"); fflush(stdout)
