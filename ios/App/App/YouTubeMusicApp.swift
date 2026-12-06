@@ -467,21 +467,23 @@ final class MusicPlayerModel {
     /// Test-only entry for smoke 22: the search/radio drills leave the queue
     /// head on a lyrics-less search track (47603161461: TRÍ KHÔN lyrics=0),
     /// so the immersive capture plants the LRC-carrying sample track at
-    /// index 0 and plays it. Runs inside the model because the queue setter
-    /// is private(set) — the probe only sees the published reads.
-    func harnessPlaySampleHead() async {
-        let id = ObjectIdentifier(self)
+    /// index 0. Runs inside the model because the queue setter is
+    /// private(set) — the probe only sees the published reads.
+    func harnessShowSampleHead() {
         queue.insert(.bilibiliSample, at: 0)
-        // 47604784667 + 47606640354: the sample's resume store held a tail-
-        // bucket offset from earlier smoke rounds, so applyStoredResumeIfNeeded
-        // seeked straight to the end, the item fired DidPlayToEndTime within
-        // the play await, and handleTrackEnd chain-advanced past the sample
-        // (after track=始终不渝 index=2). Clear the stored offset so the
-        // probe's play starts from the top and stays on the sample.
-        LocalResumePosition.remove(bvid: DemoTrack.bilibiliSample.bvid)
-        print("HARNESS sampleHead: self=\(id) head=\(queue.first?.bvid ?? "nil") count=\(queue.count) index=\(queueIndex)"); fflush(stdout)
-        await play(at: 0)
-        print("HARNESS sampleHead: after track=\(track.title) lyrics=\(track.lyrics.count) index=\(queueIndex)"); fflush(stdout)
+        // 47609266479 铁证: play(at:0) mounts the sample's item, and under
+        // the CI CDN gauntlet it resolved to a dead stream — watchItem's
+        // status subscriber burned through the backup CDNs and
+        // failureAdvance auto-skipped to the first playable row (index 2),
+        // with zero trackEnd prints (handleTrackEnd never ran). Any play
+        // path is a gamble on the runner's WAF dice; the immersive render
+        // only reads track.lyrics (LyricsView has no isPlaying dependency),
+        // so mirror play's synchronous side — track + resetTimeline, no
+        // stream mount, no item — and let the paused sample show its lines.
+        queueIndex = 0
+        track = .bilibiliSample
+        resetTimeline(for: .bilibiliSample)
+        print("HARNESS showSampleHead: track=\(track.title) lyrics=\(track.lyrics.count) index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
@@ -2924,8 +2926,10 @@ struct MusicHomeView: View {
     /// 跨过截图窗口——键还原后 onAppear 已消费、重开退回普通模式，还原-后
     /// 截图拍不到）→ ack → 净零还原（键移出，覆盖呈现失败不消费的跨轮泄
     /// 漏；sheet 留至 finish 进程终止，链尾无后续呈现）。时序沿用 03 的
-    /// 2.5s 呈现 settle；play(at:) 的流加载在后台，歌词是 track 上的同步
-    /// 属性，呈现即有词。本体抽离 body 同 20/21 的悬崖契约。
+    /// 2.5s 呈现 settle；切头走 harnessShowSampleHead 的纯同步侧（47609266479
+    /// 铁证: play 的流 mount 在 CI 门禁下 item failed → failureAdvance 连跳
+    /// 出样例曲），歌词是 track 上的同步属性，呈现即有词。本体抽离 body 同
+    /// 20/21 的悬崖契约。
     private func runLyricsImmersiveProbe() async {
         LyricScale.LyricsImmersiveSeed.plant(true)
         print("HARNESS lyricsImmersiveProbe probe: planted"); fflush(stdout)
@@ -2934,7 +2938,7 @@ struct MusicHomeView: View {
         // 的样例曲塞回队列头再播——22 是链尾，进程随后终止，队列无需净零
         // 还原。
         print("HARNESS lyricsImmersiveProbe probe: player=\(ObjectIdentifier(player))"); fflush(stdout)
-        await player.harnessPlaySampleHead()
+        player.harnessShowSampleHead()
         print("HARNESS lyricsImmersiveProbe probe: reset head track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
         player.harnessPresentLyrics()
         try? await Task.sleep(nanoseconds: 2_500_000_000)
