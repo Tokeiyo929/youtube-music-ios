@@ -163,6 +163,9 @@ final class MusicPlayerModel {
     var isQueuePresented = false
     /// The Songs library sheet (YTM's Library → Songs) presenting flag.
     var isLibraryPresented = false
+    /// The History page (YTM's History) presenting flag: a sheet over the
+    /// library, entered from the library's 播放历史 row.
+    var isHistoryPresented = false
     /// The append actions' transient confirmation (YTM's add-to-queue
     /// snackbar): the root view renders it, and the player retires it
     /// itself so no page owns a dismissal timer.
@@ -527,6 +530,24 @@ final class MusicPlayerModel {
         else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
         playCounts = mirrorCounts
         localPlayCounts = mirrorLocal
+        recentBvids = mirrorRecent
+    }
+
+    /// Test-only entries for the 26-history-page probe: seeds the
+    /// play-history store with caller-forged timestamps (the bucketing
+    /// needs 昨天/本周/更早 entries a fresh CI install never has) and
+    /// refreshes the recentBvids mirror the page's sections derive from;
+    /// restore writes the captured store object back untouched and
+    /// reinstates the mirror.
+    func harnessSeedHistoryPage(entries: [String: Double]) {
+        UserDefaults.standard.set(entries, forKey: LocalPlayHistory.storageKey)
+        recentBvids = LocalPlayHistory.recentBvids()
+    }
+
+    func harnessRestoreHistoryPage(storedHistory: Any?, mirrorRecent: [String]) {
+        let defaults = UserDefaults.standard
+        if let storedHistory { defaults.set(storedHistory, forKey: LocalPlayHistory.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
         recentBvids = mirrorRecent
     }
 
@@ -3239,6 +3260,53 @@ struct MusicHomeView: View {
         player.note("supermix probe restored")
     }
 
+    /// 26-history-page: probe self-driven — seeds the play-history store
+    /// with forged timestamps across the 今天/昨天/本周 buckets (from the
+    /// live queue so titles resolve), opens the library sheet then the
+    /// History page over it (the user path the library's 播放历史 row
+    /// drives), writes the now- marker itself so the capture freezes the
+    /// seeded page, polls the ack, then dismisses in presentation order
+    /// and restores the store net-zero through the model's harness method.
+    /// No network legs run here, so 20s is the outer deadline before the
+    /// result write.
+    func runHistoryPageProbe() async {
+        print("HARNESS historyPageProbe probe: seeding history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldRecent = player.recentBvids
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
+        guard seedBvids.count >= 2 else {
+            print("HARNESS historyPageProbe probe: queue too small, aborting seed"); fflush(stdout)
+            return
+        }
+        let now = Date()
+        let offsets: [TimeInterval] = [0, -3600, -86400 - 3600, -3 * 86400]
+        var entries: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
+        }
+        player.harnessSeedHistoryPage(entries: entries)
+        let buckets = LocalPlayHistory.groups(from: player.historyTally())
+        print("HARNESS historyPageProbe probe: seeded \(entries.count) entries buckets=\(buckets.map(\.label))"); fflush(stdout)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS historyPageProbe probe: history page settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "26-history-page")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("26-history-page") { cont.resume() }
+        }
+        // Dismiss in presentation order (history over library) before the
+        // restore, so the seeded page is never up while its store reverts.
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, mirrorRecent: oldRecent)
+        print("HARNESS historyPageProbe probe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) recent=\(player.recentBvids.count)"); fflush(stdout)
+        player.note("history page probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3614,6 +3682,16 @@ struct MusicHomeView: View {
                 // 契约）。
                 print("HARNESS supermixProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runSupermixProbe() }
+            }, historyPageProbe: {
+                // 26-history-page: 播放历史页的净零探测——按 今天/昨天/
+                // 本周 分桶伪造播放时间戳（bvid 从活队列解析出标题）→
+                // 曲库 sheet 呈现 → 其上的 History 页呈现（库内「播放
+                // 历史」行驱动的用户路径）→ probe 内自驱 marker（种子
+                // 页面跨过截图窗口），ack 后按呈现顺序关两层 + 存储净
+                // 零还原；本体在 runHistoryPageProbe()（同悬崖契约，
+                // 无网络腿，20s 外窗足够）。
+                print("HARNESS historyPageProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runHistoryPageProbe() }
             })
         }
     }
@@ -6596,6 +6674,7 @@ struct LibraryView: View {
 
     var body: some View {
         let visible = visibleIndices
+        @Bindable var player = player
         NavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -6650,6 +6729,17 @@ struct LibraryView: View {
                 }
                 .padding(.top, 6)
                 List {
+                    // 播放历史 entry (YTM's History page lives in the
+                    // library): opens the History sheet over this sheet,
+                    // every store entry bucketed by day.
+                    Section {
+                        Button {
+                            player.isHistoryPresented = true
+                        } label: {
+                            Label("播放历史", systemImage: "clock.arrow.circlepath")
+                                .foregroundStyle(.white)
+                        }
+                    }
                     // 电台 (YTM's Library → radio seeds): the tracks 加入
                     // 电台-ed from the row menus, newest first. A seed row
                     // taps through the same playSearchResult lane the search
@@ -7250,7 +7340,112 @@ struct QueueView: View {
                 if !newValue.isEmpty { isReordering = false }
             }
         }
+        .sheet(isPresented: $player.isHistoryPresented) {
+            HistoryPage().environment(player)
+        }
         .preferredColorScheme(.dark)
+    }
+}
+
+/// The full History page (YouTube Music's History): every play-history
+/// entry bucketed 今天/昨天/本周/更早 through the same `LocalPlayHistory
+/// .groups` the queue sheet's 最近播放 block reads. Unlike those
+/// queue-backed sections, entries whose bvid left the queue still render —
+/// the page records plays, not queue state — falling back to the raw bvid,
+/// and a row still in the queue reuses QueueRow (tap plays it, 删除 swipe
+/// shares the queue sheet's LocalPlayHistory.remove path). The paused
+/// banner explains a frozen timeline, mirroring YTM's paused-history note.
+private struct HistoryPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        @Bindable var player = player
+        let historyGroups = groups
+        NavigationStack {
+            List {
+                if player.isWatchHistoryPaused {
+                    Section {
+                        Label("历史记录已暂停，新播放不会保存", systemImage: "pause.circle")
+                            .font(.footnote)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                if historyGroups.isEmpty {
+                    Section {
+                        Label("还没有播放记录", systemImage: "clock")
+                            .foregroundStyle(PlayerStyle.muted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                ForEach(historyGroups, id: \.label) { group in
+                    Section("最近播放 · \(group.label)") {
+                        ForEach(group.bvids, id: \.self) { bvid in
+                            historyRow(bvid)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("播放历史")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { player.isHistoryPresented = false }
+                }
+            }
+        }
+    }
+
+    /// The section model, derived per body pass — but the body must touch
+    /// the observable `recentBvids` mirror for a swipe-delete's write to
+    /// invalidate this page: the store itself lives in defaults (not
+    /// @Observable), so unlike the queue sheet (re-rendered constantly by
+    /// playback ticks) this standalone page would freeze after a deletion
+    /// unless the mirror drives it. The mirror's keys stay in sync with
+    /// the store (record/remove/seed all refresh it), so intersecting the
+    /// store's timestamps with the mirror's key set both buckets the same
+    /// entries and gives the re-render a reason.
+    private var groups: [PlayHistoryGroup] {
+        let mirror = player.recentBvids
+        let tally = player.historyTally()
+        let synced = Dictionary(uniqueKeysWithValues: mirror.compactMap { bvid in
+            tally[bvid].map { (bvid, $0) }
+        })
+        return LocalPlayHistory.groups(from: synced)
+    }
+
+    /// One history row: a queue-resolved bvid reuses QueueRow verbatim
+    /// (tap plays it; the icon marks it as history), while an orphaned
+    /// bvid renders its raw id with a fallback marker — both keep the
+    /// 删除 swipe so either path can clear the entry.
+    @ViewBuilder
+    private func historyRow(_ bvid: String) -> some View {
+        if let index = player.queue.firstIndex(where: { $0.bvid == bvid }) {
+            QueueRow(
+                index: index,
+                icon: "clock.arrow.circlepath",
+                highlightsPlaying: false,
+                removeFromHistory: { player.removePlayHistory(bvid: bvid) }
+            )
+        } else {
+            HStack {
+                Image(systemName: "questionmark.circle")
+                    .foregroundStyle(PlayerStyle.muted)
+                Text(bvid)
+                    .font(.footnote)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1)
+            }
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                    player.removePlayHistory(bvid: bvid)
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+            }
+        }
     }
 }
 
