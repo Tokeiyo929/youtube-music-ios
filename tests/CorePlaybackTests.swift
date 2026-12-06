@@ -635,7 +635,7 @@ struct CorePlaybackTests {
             "zero hits among several keywords survives"
         )
         precondition(
-            DanmakuSettings.survivesKeywords("DM01 高能预警", blocked: ["DM01"]),
+            !DanmakuSettings.survivesKeywords("DM01 高能预警", blocked: ["DM01"]),
             "ASCII keywords match by substring too"
         )
         precondition(
