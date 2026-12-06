@@ -5192,7 +5192,7 @@ struct CommentsView: View {
                         .foregroundStyle(sortMode == candidate ? .primary : .secondary)
                         .padding(.horizontal, 14)
                         .frame(height: 32)
-                        .background(sortMode == candidate ? Color.primary.opacity(0.15) : .quaternary, in: Capsule())
+                        .background(sortMode == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                         // Fixed size: squeezed CJK glyphs vanish.
                         .fixedSize()
                 }
@@ -5898,7 +5898,7 @@ struct MusicSearchView: View {
                 .foregroundStyle(selected ? .primary : .secondary)
                 .padding(.horizontal, 14)
                 .frame(height: 32)
-                .background(selected ? Color.primary.opacity(0.15) : .quaternary, in: Capsule())
+                .background(selected ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                 // Fixed size: squeezed CJK glyphs vanish.
                 .fixedSize()
         }
@@ -6184,7 +6184,7 @@ struct MusicSearchView: View {
                         .foregroundStyle(kind == candidate ? .primary : .secondary)
                         .padding(.horizontal, 14)
                         .frame(height: 32)
-                        .background(kind == candidate ? Color.primary.opacity(0.15) : .quaternary, in: Capsule())
+                        .background(kind == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                         // Fixed size: squeezed CJK glyphs vanish.
                         .fixedSize()
                 }
@@ -6211,7 +6211,7 @@ struct MusicSearchView: View {
                         .foregroundStyle(sort == candidate ? .primary : .secondary)
                         .padding(.horizontal, 14)
                         .frame(height: 32)
-                        .background(sort == candidate ? Color.primary.opacity(0.15) : .quaternary, in: Capsule())
+                        .background(sort == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                         // Fixed size: squeezed CJK glyphs vanish.
                         .fixedSize()
                 }
@@ -6695,7 +6695,7 @@ private struct SpaceVideosView: View {
                         .foregroundStyle(order == candidate ? .primary : .secondary)
                         .padding(.horizontal, 14)
                         .frame(height: 32)
-                        .background(order == candidate ? Color.primary.opacity(0.15) : .quaternary, in: Capsule())
+                        .background(order == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                         // Fixed size: squeezed CJK glyphs vanish.
                         .fixedSize()
                 }
@@ -7045,7 +7045,7 @@ struct LibraryView: View {
                                     .foregroundStyle(sort == candidate ? .primary : .secondary)
                                     .padding(.horizontal, 14)
                                     .frame(height: 32)
-                                    .background(sort == candidate ? Color.primary.opacity(0.15) : .quaternary, in: Capsule())
+                                    .background(sort == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                                     .fixedSize()
                             }
                         }
@@ -7057,7 +7057,7 @@ struct LibraryView: View {
                                 .foregroundStyle(likedOnly ? .primary : .secondary)
                                 .padding(.horizontal, 14)
                                 .frame(height: 32)
-                                .background(likedOnly ? Color.primary.opacity(0.15) : .quaternary, in: Capsule())
+                                .background(likedOnly ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                                 .fixedSize()
                         }
                         Spacer()
@@ -7343,7 +7343,7 @@ struct QueueView: View {
                                     .foregroundStyle(searchScope == scope ? .primary : .secondary)
                                     .padding(.horizontal, 14)
                                     .frame(height: 32)
-                                    .background(searchScope == scope ? Color.primary.opacity(0.15) : .quaternary, in: Capsule())
+                                    .background(searchScope == scope ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                             }
                         }
                         Spacer()
@@ -7364,7 +7364,7 @@ struct QueueView: View {
                                         .foregroundStyle(versionFilter == filter ? .primary : .secondary)
                                         .padding(.horizontal, 14)
                                         .frame(height: 32)
-                                        .background(versionFilter == filter ? Color.primary.opacity(0.15) : .quaternary, in: Capsule())
+                                        .background(versionFilter == filter ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                                         // Fixed size: squeezed CJK glyphs
                                         // vanish (minimumScaleFactor lesson).
                                         .fixedSize()
@@ -8242,7 +8242,7 @@ private struct PlaylistCover: View {
                         AsyncImage(url: slots[index]) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
-                            .tertiary
+                            Color(uiColor: .tertiarySystemFill)
                         }
                     }
                 }
