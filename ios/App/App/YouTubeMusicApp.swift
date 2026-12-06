@@ -4420,7 +4420,7 @@ struct MusicHomeView: View {
             }
     }
 
-    private var upNextStrip: some View {
+    @ViewBuilder private var upNextStrip: some View {
         if horizontalSizeClass != .regular {
             upNextStripContent
         }
