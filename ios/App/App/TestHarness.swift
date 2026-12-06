@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}, presentComments: @escaping () -> Void = {}, quickActionProbe: @escaping () -> Void = {}, dismissTop: @escaping (@escaping () -> Void) -> Void = { _ in }, presentShareCard: @escaping () -> Void = {}, presentLibrary: @escaping () -> Void = {}, restartTrack: @escaping () -> Void = {}, suppressVideo: @escaping () -> Void = {}, removeHistory: @escaping () -> Void = {}, radioSeedProbe: @escaping () -> Void = {}, radioStartProbe: @escaping () -> Void = {}, radioUIProbe: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}, presentComments: @escaping () -> Void = {}, quickActionProbe: @escaping () -> Void = {}, dismissTop: @escaping (@escaping () -> Void) -> Void = { _ in }, presentShareCard: @escaping () -> Void = {}, presentLibrary: @escaping () -> Void = {}, restartTrack: @escaping () -> Void = {}, suppressVideo: @escaping () -> Void = {}, removeHistory: @escaping () -> Void = {}, radioSeedProbe: @escaping () -> Void = {}, radioStartProbe: @escaping () -> Void = {}, radioUIProbe: @escaping () -> Void = {}, lyricsImmersiveProbe: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -14,7 +14,7 @@ enum TestHarness {
             // then captures the home screen instead of the app (the runner's
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
-            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch, enqueueSearchHit: enqueueSearchHit, playSearchHit: playSearchHit, reopenSearch: reopenSearch, presentShare: presentShare, presentComments: presentComments, quickActionProbe: quickActionProbe, dismissTop: dismissTop, presentShareCard: presentShareCard, presentLibrary: presentLibrary, restartTrack: restartTrack, suppressVideo: suppressVideo, removeHistory: removeHistory, radioSeedProbe: radioSeedProbe, radioStartProbe: radioStartProbe, radioUIProbe: radioUIProbe) }
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch, enqueueSearchHit: enqueueSearchHit, playSearchHit: playSearchHit, reopenSearch: reopenSearch, presentShare: presentShare, presentComments: presentComments, quickActionProbe: quickActionProbe, dismissTop: dismissTop, presentShareCard: presentShareCard, presentLibrary: presentLibrary, restartTrack: restartTrack, suppressVideo: suppressVideo, removeHistory: removeHistory, radioSeedProbe: radioSeedProbe, radioStartProbe: radioStartProbe, radioUIProbe: radioUIProbe, lyricsImmersiveProbe: lyricsImmersiveProbe) }
         }
         #endif
     }
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void, presentShare: @escaping () -> Void, presentComments: @escaping () -> Void, quickActionProbe: @escaping () -> Void, dismissTop: @escaping (@escaping () -> Void) -> Void, presentShareCard: @escaping () -> Void, presentLibrary: @escaping () -> Void, restartTrack: @escaping () -> Void, suppressVideo: @escaping () -> Void, removeHistory: @escaping () -> Void, radioSeedProbe: @escaping () -> Void, radioStartProbe: @escaping () -> Void, radioUIProbe: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void, presentShare: @escaping () -> Void, presentComments: @escaping () -> Void, quickActionProbe: @escaping () -> Void, dismissTop: @escaping (@escaping () -> Void) -> Void, presentShareCard: @escaping () -> Void, presentLibrary: @escaping () -> Void, restartTrack: @escaping () -> Void, suppressVideo: @escaping () -> Void, removeHistory: @escaping () -> Void, radioSeedProbe: @escaping () -> Void, radioStartProbe: @escaping () -> Void, radioUIProbe: @escaping () -> Void, lyricsImmersiveProbe: @escaping () -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -386,8 +386,20 @@ enum TestHarness {
                                                                                                             // the result write.
                                                                                                             radioUIProbe()
                                                                                                             DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
-                                                                                                                writeResult(mode: "smoke")
-                                                                                                                finish()
+                                                                                                                // 22-lyrics-immersive: probe self-driven —
+                                                                                                                // plants the drill key, presents the lyrics
+                                                                                                                // sheet (onAppear consumes it into the
+                                                                                                                // immersive mode), writes the now- marker
+                                                                                                                // itself so the capture freezes the
+                                                                                                                // immersive surface, polls the ack, then
+                                                                                                                // clears the key inside the probe. No
+                                                                                                                // network legs, so 10s is the outer
+                                                                                                                // deadline before the result write.
+                                                                                                                lyricsImmersiveProbe()
+                                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                                                                                                                    writeResult(mode: "smoke")
+                                                                                                                    finish()
+                                                                                                                }
                                                                                                             }
                                                                                                         }
                                                                                                     }

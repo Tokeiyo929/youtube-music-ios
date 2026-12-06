@@ -994,6 +994,17 @@ struct CorePlaybackTests {
         precondition(LyricScale.label(for: 1.0) == "标准")
         precondition(LyricScale.label(for: 1.5) == "大")
 
+        // Immersive lyrics (LyricScale.immersive*): the lift keeps the
+        // three-step preference meaningful and the fade rests at its floor.
+        precondition(LyricScale.immersiveActiveSize(for: 1.0) == 31.9, "the immersive lift reads at standard")
+        precondition(LyricScale.immersiveActiveSize(for: 1.25) == 39.875, "the lift is multiplicative on the scaled size")
+        precondition(LyricScale.immersiveRestSize(for: 1.0) == 29.0)
+        precondition(LyricScale.immersiveOpacity(distance: 0) == 1.0, "the active line is full")
+        precondition(LyricScale.immersiveOpacity(distance: 1) == 0.7, "the first neighbor steps down")
+        precondition(LyricScale.immersiveOpacity(distance: 2) == 0.45, "the second neighbor steps further")
+        precondition(LyricScale.immersiveOpacity(distance: 9) == 0.25, "far lines rest at the floor")
+        precondition(LyricScale.immersiveOpacity(distance: -3) == 0.25, "negative distance clamps to the floor")
+
         let suite = "coretest.lyricscale.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             preconditionFailure("isolated defaults suite missing")

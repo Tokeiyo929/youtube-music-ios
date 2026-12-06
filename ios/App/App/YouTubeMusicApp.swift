@@ -2885,6 +2885,27 @@ struct MusicHomeView: View {
         player.note("radio ui restored")
     }
 
+    /// 22-lyrics-immersive 的 probe 本体：种入演练键 → presentLyrics 呈现
+    /// sheet（onAppear 消费键进入沉浸态）→ 自驱 marker（沉浸表面必须跨过
+    /// 截图窗口——键还原后 onAppear 已消费、重开退回普通模式，还原-后截图
+    /// 拍不到）→ ack → 净零还原（键移出，覆盖呈现失败不消费的跨轮泄漏；
+    /// sheet 留至 finish 进程终止，链尾无后续呈现）。无网络腿，时序沿用
+    /// 03 的 2.5s 呈现 settle。本体抽离 body 同 20/21 的悬崖契约。
+    private func runLyricsImmersiveProbe() async {
+        LyricsImmersiveSeed.plant(true)
+        print("HARNESS lyricsImmersiveProbe probe: planted"); fflush(stdout)
+        player.harnessPresentLyrics()
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        print("HARNESS lyricsImmersiveProbe probe: sheet settle elapsed, seeding consumed by onAppear"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "22-lyrics-immersive")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("22-lyrics-immersive") { cont.resume() }
+        }
+        LyricsImmersiveSeed.clear()
+        print("HARNESS lyricsImmersiveProbe probe: restored seed exists=\(UserDefaults.standard.object(forKey: LyricsImmersiveSeed.key) != nil)"); fflush(stdout)
+        player.note("lyrics immersive probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3234,6 +3255,13 @@ struct MusicHomeView: View {
                 // 契约）。
                 print("HARNESS radioUIProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runRadioUIProbe() }
+            }, lyricsImmersiveProbe: {
+                // 22-lyrics-immersive: 沉浸歌词的净零探测——演练键种入 →
+                // 歌词 sheet 呈现（onAppear 消费进沉浸态）→ probe 内自驱
+                // marker（沉浸表面跨过截图窗口），ack 后键移出还原；本体
+                // 在 runLyricsImmersiveProbe()（同悬崖契约）。
+                print("HARNESS lyricsImmersiveProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runLyricsImmersiveProbe() }
             })
         }
     }
@@ -3915,6 +3943,61 @@ struct MusicHomeView: View {
     }
 }
 
+/// One lyric line's full render for both modes: the plain sheet keeps the
+/// timestamp column at the sheet's base sizes; the immersive mode (YTM's
+/// immersive lyrics) drops the timestamp, lifts the active line past the
+/// largest font step, and fades lines by their distance from the playhead.
+/// Extracted as its own struct so neither the sheet body nor the ForEach
+/// closure carries inline conditional view logic (the type-check cliff
+/// contract).
+private struct LyricLineRow: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let line: LyricLine
+    let isActive: Bool
+    let distance: Int
+    let immersive: Bool
+    let scale: Double
+    let translated: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: immersive ? 0 : 16) {
+            if !immersive {
+                Text(line.time)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(PlayerStyle.muted)
+                    .frame(width: 38, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                let size = immersive
+                    ? (isActive ? LyricScale.immersiveActiveSize(for: scale) : LyricScale.immersiveRestSize(for: scale))
+                    : (isActive ? LyricScale.activeSize(for: scale) : LyricScale.restSize(for: scale))
+                Text(line.text)
+                    .font(.system(size: CGFloat(size), weight: isActive ? .bold : .medium))
+                    .foregroundStyle(immersive ? .white : (isActive ? .white : PlayerStyle.muted))
+                    .opacity(immersive ? LyricScale.immersiveOpacity(distance: distance) : 1)
+                if let translated {
+                    Text(translated)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+        }
+        // Tap a line to jump there (YTM lyrics); the currentLyricIndex
+        // change drives the auto-scroll. Long-press opens YTM's line share
+        // card: the quoted line plus where in the song it lands.
+        .contentShape(Rectangle())
+        .onTapGesture { player.seekToLyric(seconds: line.seconds) }
+        .contextMenu {
+            ShareLink(item: PlaybackState.lyricShareText(line: line.text, track: player.track.title, artist: player.track.artist, at: line.seconds)) {
+                Label("分享歌词", systemImage: "square.and.arrow.up")
+            }
+            Button { UIPasteboard.general.string = line.text } label: {
+                Label("复制歌词", systemImage: "doc.on.doc")
+            }
+        }
+    }
+}
+
 struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
     /// YTMD's pause-on-manual-scroll (docs/player-architecture.md): a drag
@@ -3925,6 +4008,27 @@ struct LyricsView: View {
     /// 翻译显隐,初值读持久开关;切换时先写 UserDefaults 再同步内存,
     /// 重启后偏好不丢。
     @State private var translationOn = LyricsTranslationPreference.isOn()
+
+    /// 沉浸歌词 (YouTube Music's immersive lyrics): 会话态开关,不持久化——
+    /// 和 YTM 一样进入下一曲/重开会退回普通模式。chrome 隐去、活动行放大、
+    /// 远行渐隐 (LyricScale.immersive* 的纯函数消费方)。
+    @State private var immersive = false
+
+    /// 沉浸开关,样式沿用校准/翻译行的 bordered 胶囊;沉浸中实白以保证在
+    /// 纯歌词画面上仍可见可按。
+    private var immersiveToggle: some View {
+        Button {
+            withAnimation { immersive.toggle() }
+        } label: {
+            Label(immersive ? "退出沉浸" : "沉浸",
+                  systemImage: immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(immersive ? .white : Color.white.opacity(0.42))
+        .accessibilityLabel(immersive ? "退出沉浸歌词" : "沉浸歌词")
+    }
 
     /// Lyrics calibration (the 提前/延后 nudges): steps the persisted
     /// per-track offset in half-second increments. ASCII step labels keep
@@ -3973,30 +4077,52 @@ struct LyricsView: View {
     }
 
     var body: some View {
-        ZStack { (player.themeColor ?? PlayerStyle.background).ignoresSafeArea(); ScrollViewReader { proxy in ScrollView { VStack(alignment: .leading, spacing: 22) { Text("歌词").font(.title2.bold()); HStack { lyricCalibrationRow; Spacer(); if !player.track.lyricsTranslation.isEmpty { translationToggle } }; if player.track.lyrics.isEmpty { Text("暂无歌词").foregroundStyle(PlayerStyle.muted) }; ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in HStack(alignment: .firstTextBaseline, spacing: 16) { Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted).frame(width: 38, alignment: .leading); VStack(alignment: .leading, spacing: 3) { Text(line.text).font(index == player.currentLyricIndex ? .system(size: CGFloat(LyricScale.activeSize(for: player.lyricScale)), weight: .bold) : .system(size: CGFloat(LyricScale.restSize(for: player.lyricScale)), weight: .medium)).foregroundStyle(index == player.currentLyricIndex ? .white : PlayerStyle.muted); if translationOn, let translated = translationBySeconds[line.seconds] { Text(translated).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.55)) } } }
-                            // Tap a line to jump there (YTM lyrics); the
-                            // currentLyricIndex change drives the auto-scroll.
-                            // Long-press opens YTM's line share card: the
-                            // quoted line plus where in the song it lands.
-                            .contentShape(Rectangle())
-                            .onTapGesture { player.seekToLyric(seconds: line.seconds) }
-                            .contextMenu {
-                                ShareLink(item: PlaybackState.lyricShareText(line: line.text, track: player.track.title, artist: player.track.artist, at: line.seconds)) {
-                                    Label("分享歌词", systemImage: "square.and.arrow.up")
-                                }
-                                Button { UIPasteboard.general.string = line.text } label: {
-                                    Label("复制歌词", systemImage: "doc.on.doc")
-                                }
+        ZStack {
+            (player.themeColor ?? PlayerStyle.background).ignoresSafeArea()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if immersive {
+                            // 沉浸态的顶行只留退出钮 (右上角);标题与校准/
+                            // 翻译行全部隐去 (YTM 的 immersive lyrics)。
+                            HStack { Spacer(); immersiveToggle }
+                        } else {
+                            Text("歌词").font(.title2.bold())
+                            HStack {
+                                lyricCalibrationRow
+                                Spacer()
+                                if !player.track.lyricsTranslation.isEmpty { translationToggle }
+                                immersiveToggle
                             }
-                            .id(line.id) } }.padding(28) }
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 8).onChanged { _ in lastUserScroll = Date() }
-                    )
+                        }
+                        if player.track.lyrics.isEmpty {
+                            Text("暂无歌词").foregroundStyle(PlayerStyle.muted)
+                        }
+                        ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in
+                            LyricLineRow(
+                                line: line,
+                                isActive: index == player.currentLyricIndex,
+                                distance: abs(index - player.currentLyricIndex),
+                                immersive: immersive,
+                                scale: player.lyricScale,
+                                translated: translationOn ? translationBySeconds[line.seconds] : nil)
+                                .id(line.id)
+                        }
+                    }
+                    .padding(28)
+                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 8).onChanged { _ in lastUserScroll = Date() }
+                )
                 .onChange(of: player.currentLyricIndex) { _, index in
                     guard player.track.lyrics.indices.contains(index) else { return }
                     guard Date().timeIntervalSince(lastUserScroll) > 3 else { return }
                     withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) }
                 }.onAppear {
+                // 22 的演练键在此消费即清：smoke probe 呈现前种入，正常
+                // 打开键不存在读到 false——产品语义仍是会话态（重开退回
+                // 普通模式），smoke 层唯一的受控入口。
+                immersive = LyricsImmersiveSeed.consume()
                 print("HARNESS lyrics onAppear"); fflush(stdout)
                 // The sheet state is up and this view mounted, yet the smoke
                 // capture still showed the player: record which window the
@@ -4008,7 +4134,8 @@ struct LyricsView: View {
                     }
                 }
                 player.note("lyrics view appeared")
-            } } }
+            } }
+        }
     }
 }
 

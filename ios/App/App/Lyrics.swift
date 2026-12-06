@@ -91,6 +91,62 @@ enum LyricScale {
     }
 }
 
+/// The immersive lyrics mode (YouTube Music's immersive lyrics): the
+/// chrome hides and the active line grows past even the largest font
+/// step while lines away from the playhead fade. Pure helpers so the
+/// core test layer pins the lift and the fade curve.
+extension LyricScale {
+    /// The immersive sizes lift the scaled ones multiplicatively, so the
+    /// three-step font-scale preference keeps meaning in this mode too.
+    static func immersiveActiveSize(for scale: Double) -> Double { activeSize(for: scale) * 1.45 }
+    static func immersiveRestSize(for scale: Double) -> Double { restSize(for: scale) * 1.45 }
+
+    /// One-shot drill seed for smoke 22: the probe plants the flag before
+    /// presenting the lyrics sheet and the sheet's onAppear consumes (and
+    /// clears) it. The view keeps `immersive` as session-local @State — the
+    /// product semantics stay "reopening returns to the plain mode", and
+    /// @State cannot be driven from outside the view, so this UserDefaults
+    /// key is the only reachable entry point for the smoke layer.
+    enum LyricsImmersiveSeed {
+        static let key = "lyricsImmersiveSeed"
+
+        static func plant(_ value: Bool) {
+            UserDefaults.standard.set(value, forKey: key)
+        }
+
+        /// Read-and-clear: the seed is one-shot by design, so a stale key can
+        /// never leak the immersive mode into a later normal launch.
+        static func consume() -> Bool {
+            let value = UserDefaults.standard.bool(forKey: key)
+            if value { UserDefaults.standard.removeObject(forKey: key) }
+            return value
+        }
+
+        /// The probe's net-zero restore. `consume` already clears on a
+        /// successful presentation; this covers the failed-presentation case
+        /// (46869700868) where onAppear never ran and the key would otherwise
+        /// leak across smoke rounds.
+        static func clear() {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    /// The fade by line distance from the playhead: the active line is
+    /// full, neighbors step down, and everything past the second neighbor
+    /// rests at the floor. Negative distances are caller bugs (the view
+    /// passes absolute index gaps) and fall to the floor — never rendered
+    /// as the active line's full brightness.
+    static func immersiveOpacity(distance: Int) -> Double {
+        switch distance {
+        case ..<0: return 0.25
+        case 0: return 1.0
+        case 1: return 0.7
+        case 2: return 0.45
+        default: return 0.25
+        }
+    }
+}
+
 /// One danmaku comment (Bilibili's signature scrolling overlay): the
 /// second it appears, its display mode (1-3 scroll, 4 bottom-fixed, 5
 /// top-fixed), its packed RGB color, and the text.
