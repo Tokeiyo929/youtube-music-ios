@@ -5107,21 +5107,21 @@ struct CommentsView: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             if isLoading && comments.isEmpty {
-                ProgressView().tint(.primary)
+                ProgressView().tint(Color.primary)
             } else if let message = errorMessage {
                 Text(message)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .multilineTextAlignment(.center)
                 Button("重试") { Task { await load(.first) } }
                     .buttonStyle(.borderedProminent)
             } else {
                 Image(systemName: "bubble.left")
                     .font(.title2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 Text("还没有评论")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -5148,21 +5148,21 @@ struct CommentsView: View {
         if isEnd {
             Text("没有更多评论了 · 共 \(allCount) 条")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
         } else if isLoading {
             HStack(spacing: 8) {
-                ProgressView().tint(.primary)
+                ProgressView().tint(Color.primary)
                 Text("加载中…")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .center)
         } else if let message = errorMessage {
             VStack(spacing: 8) {
                 Text(message)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 Button("重试") { Task { await load(.more) } }
                     .font(.caption)
                     .buttonStyle(.bordered)
@@ -5189,7 +5189,7 @@ struct CommentsView: View {
                 } label: {
                     Text(candidate.label)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(sortMode == candidate ? .primary : .secondary)
+                        .foregroundStyle(sortMode == candidate ? Color.primary : Color.secondary)
                         .padding(.horizontal, 14)
                         .frame(height: 32)
                         .background(sortMode == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
@@ -5301,11 +5301,11 @@ struct CommentRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(comment.uname)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                     Text(comment.timeText)
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.tertiary)
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
@@ -5313,11 +5313,11 @@ struct CommentRow: View {
                     Text(String(comment.like))
                 }
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
             }
             Text(comment.message)
                 .font(.subheadline)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
             if comment.nestedCount > 0 {
                 if isExpanded {
                     ForEach(visibleReplies) { reply in
@@ -5332,7 +5332,7 @@ struct CommentRow: View {
                     }
                     .buttonStyle(.plain)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 }
             }
         }
@@ -5352,22 +5352,22 @@ struct CommentRow: View {
                 HStack(spacing: 8) {
                     Text(reply.uname)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                     Text(reply.timeText)
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.tertiary)
                     Spacer(minLength: 0)
                     HStack(spacing: 3) {
                         Image(systemName: "hand.thumbsup")
                         Text(String(reply.like))
                     }
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Color.tertiary)
                 }
                 Text(reply.message)
                     .font(.caption)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
             }
         }
         .padding(.leading, 32)
@@ -5376,17 +5376,17 @@ struct CommentRow: View {
     @ViewBuilder private var threadFooter: some View {
         if isLoadingThread {
             HStack(spacing: 6) {
-                ProgressView().tint(.primary)
+                ProgressView().tint(Color.primary)
                 Text("加载回复…")
             }
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.secondary)
             .padding(.leading, 32)
         } else if threadFailed && needsThreadFetch {
             HStack(spacing: 8) {
                 Text("回复加载失败")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 Button("重试") { Task { await ensureThread() } }
                     .font(.caption2)
                     .buttonStyle(.bordered)
@@ -5400,7 +5400,7 @@ struct CommentRow: View {
             }
             .buttonStyle(.plain)
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.secondary)
             .padding(.leading, 32)
         }
     }
@@ -5686,7 +5686,7 @@ struct MusicSearchView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
             TextField("搜索歌曲或 UP 主", text: $query)
                 .focused($fieldFocused)
                 .submitLabel(.search)
@@ -5702,7 +5702,7 @@ struct MusicSearchView: View {
                     fieldFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .accessibilityLabel("清空搜索")
             }
@@ -5722,11 +5722,11 @@ struct MusicSearchView: View {
         } else if failure {
             Spacer()
             Label("搜索失败，稍后再试", systemImage: "wifi.exclamationmark")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
             if let detail = failureDetail {
                 Text(detail)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .padding(.horizontal, 24)
                     .multilineTextAlignment(.center)
             }
@@ -5749,7 +5749,7 @@ struct MusicSearchView: View {
         } else if results.isEmpty {
             Spacer()
             Label("无结果", systemImage: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
             Spacer()
         } else {
             List {
@@ -5773,7 +5773,7 @@ struct MusicSearchView: View {
                 } else {
                     Text("上拉加载更多")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
             }
@@ -5804,7 +5804,7 @@ struct MusicSearchView: View {
                                     LocalSearchHistory.save(updated)
                                 } label: {
                                     Image(systemName: "xmark.circle")
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.secondary)
                                 }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("删除搜索记录\(term)")
@@ -5818,7 +5818,7 @@ struct MusicSearchView: View {
                 }
             } else {
                 Text("搜一首歌试试")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .listRowBackground(Color.clear)
             }
@@ -5859,7 +5859,7 @@ struct MusicSearchView: View {
                         if latestLoaded {
                             Text(isSwitchingLatestZone ? "换分区重拉中…" : "暂时拉不到最新投稿")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .frame(maxWidth: .infinity)
                                 .listRowBackground(Color.clear)
                         } else {
@@ -5895,7 +5895,7 @@ struct MusicSearchView: View {
         Button(action: action) {
             Text(title)
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(selected ? .primary : .secondary)
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
                 .padding(.horizontal, 14)
                 .frame(height: 32)
                 .background(selected ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
@@ -5939,7 +5939,7 @@ struct MusicSearchView: View {
                     .lineLimit(1)
                 Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
             Spacer()
@@ -5952,7 +5952,7 @@ struct MusicSearchView: View {
             } label: {
                 if player.queue.contains(where: { $0.bvid == item.bvid }) {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else if pendingBvids.contains(item.bvid) {
                     ProgressView()
                 } else {
@@ -6101,7 +6101,7 @@ struct MusicSearchView: View {
                     .lineLimit(1)
                 Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
             Spacer()
@@ -6115,7 +6115,7 @@ struct MusicSearchView: View {
             } label: {
                 if queuedBvids.contains(item.bvid) {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else if pendingBvids.contains(item.bvid) {
                     ProgressView()
                 } else {
@@ -6181,7 +6181,7 @@ struct MusicSearchView: View {
                 } label: {
                     Text(candidate.label)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(kind == candidate ? .primary : .secondary)
+                        .foregroundStyle(kind == candidate ? Color.primary : Color.secondary)
                         .padding(.horizontal, 14)
                         .frame(height: 32)
                         .background(kind == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
@@ -6208,7 +6208,7 @@ struct MusicSearchView: View {
                 } label: {
                     Text(candidate.label)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(sort == candidate ? .primary : .secondary)
+                        .foregroundStyle(sort == candidate ? Color.primary : Color.secondary)
                         .padding(.horizontal, 14)
                         .frame(height: 32)
                         .background(sort == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
@@ -6240,13 +6240,13 @@ struct MusicSearchView: View {
                     .lineLimit(1)
                 Text("\(BiliVideoDetail.countText(user.fans))粉丝 · \(BiliVideoDetail.countText(user.videos))个视频")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
             Spacer()
             Image(systemName: "chevron.right")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
@@ -6319,12 +6319,12 @@ struct MusicSearchView: View {
                 } else if spaceFailure {
                     Spacer()
                     Label("投稿加载失败，稍后再试", systemImage: "wifi.exclamationmark")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                     Spacer()
                 } else if spaceItems.isEmpty {
                     Spacer()
                     Text("没有投稿")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                     Spacer()
                 } else {
                     List {
@@ -6339,7 +6339,7 @@ struct MusicSearchView: View {
                                 } else {
                                     Text("上拉加载更多")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.secondary)
                                 }
                                 Spacer()
                             }
@@ -6417,7 +6417,7 @@ private struct SeasonDetailView: View {
                     .lineLimit(1)
                 Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds)))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
             Spacer()
@@ -6430,7 +6430,7 @@ private struct SeasonDetailView: View {
             } label: {
                 if player.queue.contains(where: { $0.bvid == item.bvid }) {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else if pendingBvids.contains(item.bvid) {
                     ProgressView()
                 } else {
@@ -6538,7 +6538,7 @@ private struct PagesDetailView: View {
                     .lineLimit(1)
                 Text("\(sheet.author) · \(PlaybackState.clockText(Double(page.seconds)))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
             Spacer()
@@ -6551,7 +6551,7 @@ private struct PagesDetailView: View {
             } label: {
                 if player.queue.contains(where: { $0.cid == page.cid }) {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else if pendingPages.contains(page.page) {
                     ProgressView()
                 } else {
@@ -6692,7 +6692,7 @@ private struct SpaceVideosView: View {
                 } label: {
                     Text(candidate.label)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(order == candidate ? .primary : .secondary)
+                        .foregroundStyle(order == candidate ? Color.primary : Color.secondary)
                         .padding(.horizontal, 14)
                         .frame(height: 32)
                         .background(order == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
@@ -6780,7 +6780,7 @@ private struct SpaceVideosView: View {
                     .lineLimit(1)
                 Text("\(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
             Spacer()
@@ -6797,7 +6797,7 @@ private struct SpaceVideosView: View {
             } label: {
                 if player.queue.contains(where: { $0.bvid == item.bvid }) {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else if pendingBvids.contains(item.bvid) {
                     ProgressView()
                 } else {
@@ -6909,7 +6909,7 @@ private struct RelatedVideosView: View {
                     .lineLimit(1)
                 Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
             Spacer()
@@ -6926,7 +6926,7 @@ private struct RelatedVideosView: View {
             } label: {
                 if player.queue.contains(where: { $0.bvid == item.bvid }) {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 } else if pendingBvids.contains(item.bvid) {
                     ProgressView()
                 } else {
@@ -7016,14 +7016,14 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                     TextField("搜索曲库", text: $query)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     if !query.isEmpty {
                         Button { query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                     }
                 }
@@ -7042,7 +7042,7 @@ struct LibraryView: View {
                             } label: {
                                 Text(candidate.label)
                                     .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(sort == candidate ? .primary : .secondary)
+                                    .foregroundStyle(sort == candidate ? Color.primary : Color.secondary)
                                     .padding(.horizontal, 14)
                                     .frame(height: 32)
                                     .background(sort == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
@@ -7054,7 +7054,7 @@ struct LibraryView: View {
                         } label: {
                             Text(likedOnly ? "仅收藏 ✓" : "仅收藏")
                                 .font(.footnote.weight(.semibold))
-                                .foregroundStyle(likedOnly ? .primary : .secondary)
+                                .foregroundStyle(likedOnly ? Color.primary : Color.secondary)
                                 .padding(.horizontal, 14)
                                 .frame(height: 32)
                                 .background(likedOnly ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
@@ -7074,7 +7074,7 @@ struct LibraryView: View {
                             player.isHistoryPresented = true
                         } label: {
                             Label("播放历史", systemImage: "clock.arrow.circlepath")
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                         }
                     }
                     // 电台 (YTM's Library → radio seeds): the tracks 加入
@@ -7097,11 +7097,11 @@ struct LibraryView: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(seed.title)
                                                 .font(.body)
-                                                .foregroundStyle(.primary)
+                                                .foregroundStyle(Color.primary)
                                                 .lineLimit(1)
                                             Text(Date(timeIntervalSince1970: seed.at), style: .relative)
                                                 .font(.footnote)
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(Color.secondary)
                                                 .lineLimit(1)
                                             // 播放中标记：radio on 且队列头就是
                                             // 这颗种子时点亮（与 titleBlock 的
@@ -7110,10 +7110,10 @@ struct LibraryView: View {
                                                 HStack(spacing: 4) {
                                                     Image(systemName: "dot.radiowaves.left.and.right")
                                                         .font(.caption2)
-                                                        .foregroundStyle(.secondary)
+                                                        .foregroundStyle(Color.secondary)
                                                     Text("播放中")
                                                         .font(.footnote)
-                                                        .foregroundStyle(.secondary)
+                                                        .foregroundStyle(Color.secondary)
                                                 }
                                             }
                                         }
@@ -7154,11 +7154,11 @@ struct LibraryView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(player.queue[index].title)
                                     .font(.body)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color.primary)
                                     .lineLimit(1)
                                 Text("\(player.queue[index].artist) · \(PlaybackState.clockText(player.queue[index].duration)) · \(player.playCount(for: player.queue[index].bvid)) 次")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                                     .lineLimit(1)
                             }
                         }
@@ -7300,7 +7300,7 @@ struct QueueView: View {
                 VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                     TextField("搜索队列", text: $query)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -7308,7 +7308,7 @@ struct QueueView: View {
                     if !query.isEmpty {
                         Button { query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                     }
                 }
@@ -7325,7 +7325,7 @@ struct QueueView: View {
                         totalSeconds: player.queue.reduce(0) { $0 + $1.duration }
                     ))
                     .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, PlayerStyle.sidePadding)
                     .padding(.top, 6)
@@ -7340,7 +7340,7 @@ struct QueueView: View {
                             } label: {
                                 Text(PlaybackState.searchScopeLabel(scope))
                                     .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(searchScope == scope ? .primary : .secondary)
+                                    .foregroundStyle(searchScope == scope ? Color.primary : Color.secondary)
                                     .padding(.horizontal, 14)
                                     .frame(height: 32)
                                     .background(searchScope == scope ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
@@ -7361,7 +7361,7 @@ struct QueueView: View {
                                 } label: {
                                     Text(PlaybackState.versionFilterLabel(filter))
                                         .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(versionFilter == filter ? .primary : .secondary)
+                                        .foregroundStyle(versionFilter == filter ? Color.primary : Color.secondary)
                                         .padding(.horizontal, 14)
                                         .frame(height: 32)
                                         .background(versionFilter == filter ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
@@ -7400,7 +7400,7 @@ struct QueueView: View {
                                             LocalSearchHistory.save(updated)
                                         } label: {
                                             Image(systemName: "xmark.circle")
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(Color.secondary)
                                         }
                                         .buttonStyle(.borderless)
                                         .accessibilityLabel("删除搜索记录\(term)")
@@ -7417,13 +7417,13 @@ struct QueueView: View {
                     // to nothing, would otherwise render a blank sheet.
                     if !query.isEmpty, visible.isEmpty {
                         Label("无匹配曲目", systemImage: "magnifyingglass")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, 24)
                             .listRowBackground(Color.clear)
                     } else if query.isEmpty, player.queue.isEmpty {
                         Label("队列为空", systemImage: "music.note.list")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, 24)
                             .listRowBackground(Color.clear)
@@ -7449,7 +7449,7 @@ struct QueueView: View {
                         Section {
                             Label("历史记录已暂停，新播放不会保存", systemImage: "pause.circle")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .listRowBackground(Color.clear)
                         }
@@ -7725,14 +7725,14 @@ private struct HistoryPage: View {
                 Section {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         TextField("搜索播放历史", text: $query)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         if !query.isEmpty {
                             Button { query = "" } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                         }
                     }
@@ -7742,7 +7742,7 @@ private struct HistoryPage: View {
                     Section {
                         Label("历史记录已暂停，新播放不会保存", systemImage: "pause.circle")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .listRowBackground(Color.clear)
                     }
@@ -7750,7 +7750,7 @@ private struct HistoryPage: View {
                 if historyGroups.isEmpty {
                     Section {
                         Label("还没有播放记录", systemImage: "clock")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .listRowBackground(Color.clear)
                     }
@@ -7773,7 +7773,7 @@ private struct HistoryPage: View {
                     if filteredBvids.isEmpty {
                         Section {
                             Label("无匹配的播放记录", systemImage: "questionmark.circle")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .listRowBackground(Color.clear)
                         }
@@ -7901,17 +7901,17 @@ private struct HistoryPage: View {
                             image.resizable().scaledToFill()
                         } placeholder: {
                             Image(systemName: "music.note")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         .frame(width: 32, height: 32)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                     } else {
                         Image(systemName: "music.note")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     Text(snapshot)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                 }
             }
@@ -7928,10 +7928,10 @@ private struct HistoryPage: View {
             } label: {
                 HStack {
                     Image(systemName: "questionmark.circle")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                     Text(bvid)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                 }
             }
@@ -7989,7 +7989,7 @@ private struct CacheView: View {
                     if let importNote {
                         Text(importNote)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
                 // 歌单云备份 (myfood-worker 的 backup 路由): one passcode
@@ -8019,7 +8019,7 @@ private struct CacheView: View {
                     if let cloudNote {
                         Text(cloudNote)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
                 // Total usage (YTM's downloads page totals): count and byte
@@ -8032,11 +8032,11 @@ private struct CacheView: View {
                             .font(.footnote.monospacedDigit())
                     }
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 }
                 if summaries.isEmpty {
                     Label("还没有缓存", systemImage: "arrow.down.circle")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 24)
                         .listRowBackground(Color.clear)
@@ -8047,12 +8047,12 @@ private struct CacheView: View {
                             Text(title(for: summary.bvid)).lineLimit(1)
                             Text(summary.bvid)
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Spacer()
                         Text(StreamCache.formattedSize(summary.bytes))
                             .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .swipeActions {
                         Button(role: .destructive) {
@@ -8190,11 +8190,11 @@ private struct PlaylistRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Text("\(count) 首")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
             }
@@ -8234,7 +8234,7 @@ private struct PlaylistCover: View {
             if covers.isEmpty {
                 Image(systemName: "music.note.list")
                     .font(size >= 64 ? .largeTitle : .body)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
             } else {
                 let slots = (0..<4).map { covers[$0 % covers.count] }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 1), GridItem(.flexible(), spacing: 1)], spacing: 1) {
@@ -8267,17 +8267,17 @@ private struct DailyMixRow: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "sparkles")
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
                     .frame(width: 44, height: 44)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("每日混合")
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Text("\(count) 首")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
             }
@@ -8309,17 +8309,17 @@ private struct SupermixRow: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "die.face.5")
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
                     .frame(width: 44, height: 44)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("超级混音")
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Text("\(count) 首 · 每次都不同")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
             }
@@ -8350,17 +8350,17 @@ private struct HotChartHeader: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "flame.fill")
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
                     .frame(width: 44, height: 44)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("热门 50")
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Text("\(player.hotChartBvids.count) 首")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
             }
@@ -8381,7 +8381,7 @@ private struct HotChartRow: View {
         HStack(spacing: 8) {
             Text("\(rank)")
                 .font(.footnote.monospacedDigit().weight(.bold))
-                .foregroundStyle(rank <= 3 ? .primary : .secondary)
+                .foregroundStyle(rank <= 3 ? Color.primary : Color.secondary)
                 .frame(width: 24)
             QueueRow(index: index, icon: "flame", highlightsPlaying: true)
         }
@@ -8402,22 +8402,22 @@ private struct LibraryGroupRow: View {
         Button(action: onOpen) {
             HStack(spacing: 10) {
                 Image(systemName: icon)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
                     .frame(width: 44, height: 44)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Text("\(count) 首")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
             .padding(.vertical, 4)
         }
@@ -8510,11 +8510,11 @@ private struct PlaylistDetailView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(name)
                             .font(.title3.bold())
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .lineLimit(3)
                         Text(player.runtimeSummary(indices))
                             .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     Spacer()
                 }
@@ -8527,7 +8527,7 @@ private struct PlaylistDetailView: View {
                 Section {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         TextField("搜索此歌单", text: $query)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -8535,7 +8535,7 @@ private struct PlaylistDetailView: View {
                         if !query.isEmpty {
                             Button { query = "" } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                         }
                     }
@@ -8558,7 +8558,7 @@ private struct PlaylistDetailView: View {
                             Text("播放全部")
                         }
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .padding(.horizontal, 18)
                         .frame(height: 42)
                         .background(.quaternary, in: Capsule())
@@ -8574,7 +8574,7 @@ private struct PlaylistDetailView: View {
                             Text("随机播放")
                         }
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .padding(.horizontal, 18)
                         .frame(height: 42)
                         .background(.quaternary, in: Capsule())
@@ -8590,7 +8590,7 @@ private struct PlaylistDetailView: View {
                             Text("加入队列")
                         }
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .padding(.horizontal, 18)
                         .frame(height: 42)
                         .background(.quaternary, in: Capsule())
@@ -8610,7 +8610,7 @@ private struct PlaylistDetailView: View {
                             Text("缓存全部")
                         }
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .padding(.horizontal, 18)
                         .frame(height: 42)
                         .background(.quaternary, in: Capsule())
@@ -8630,7 +8630,7 @@ private struct PlaylistDetailView: View {
                 if !query.isEmpty, visible.isEmpty {
                     Text("没有匹配的歌曲")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -8706,20 +8706,20 @@ private struct ArtistDetailView: View {
                 HStack(spacing: 16) {
                     Image(systemName: "music.person")
                         .font(.system(size: 44))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .frame(width: 92, height: 92)
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
                     VStack(alignment: .leading, spacing: 6) {
                         Text("艺人")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         Text(name)
                             .font(.title3.bold())
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .lineLimit(3)
                         Text(player.runtimeSummary(indices))
                             .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     Spacer()
                 }
@@ -8738,7 +8738,7 @@ private struct ArtistDetailView: View {
                                 Text("播放全部")
                             }
                             .font(.callout.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .padding(.horizontal, 18)
                             .frame(height: 42)
                             .background(.quaternary, in: Capsule())
@@ -8752,7 +8752,7 @@ private struct ArtistDetailView: View {
                                 Text("随机播放")
                             }
                             .font(.callout.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .padding(.horizontal, 18)
                             .frame(height: 42)
                             .background(.quaternary, in: Capsule())
@@ -8766,7 +8766,7 @@ private struct ArtistDetailView: View {
                                 Text("加入队列")
                             }
                             .font(.callout.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .padding(.horizontal, 18)
                             .frame(height: 42)
                             .background(.quaternary, in: Capsule())
@@ -8812,17 +8812,17 @@ private struct ArtistDetailView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "person.crop.square")
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .frame(width: 44, height: 44)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                         Text("UP主投稿")
                             .font(.callout.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .lineLimit(1)
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .padding(.vertical, 4)
                 }
@@ -8865,20 +8865,20 @@ private struct AlbumDetailView: View {
                 HStack(spacing: 16) {
                     Image(systemName: "music.note.list")
                         .font(.system(size: 40))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .frame(width: 92, height: 92)
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
                     VStack(alignment: .leading, spacing: 6) {
                         Text("专辑")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         Text(name)
                             .font(.title3.bold())
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .lineLimit(3)
                         Text(player.runtimeSummary(indices))
                             .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                         if let artist = albumArtist {
                             // YTM's album-page artist link: the page's one
                             // way out to the artist side.
@@ -8888,7 +8888,7 @@ private struct AlbumDetailView: View {
                             } label: {
                                 Text(artist)
                                     .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                         }
                     }
@@ -8909,7 +8909,7 @@ private struct AlbumDetailView: View {
                                 Text("播放全部")
                             }
                             .font(.callout.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .padding(.horizontal, 18)
                             .frame(height: 42)
                             .background(.quaternary, in: Capsule())
@@ -8923,7 +8923,7 @@ private struct AlbumDetailView: View {
                                 Text("随机播放")
                             }
                             .font(.callout.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .padding(.horizontal, 18)
                             .frame(height: 42)
                             .background(.quaternary, in: Capsule())
@@ -8937,7 +8937,7 @@ private struct AlbumDetailView: View {
                                 Text("加入队列")
                             }
                             .font(.callout.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .padding(.horizontal, 18)
                             .frame(height: 42)
                             .background(.quaternary, in: Capsule())
@@ -8994,7 +8994,7 @@ private struct PlaylistDetailRow: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
-                    .foregroundStyle(index == player.queueIndex ? .primary : .secondary)
+                    .foregroundStyle(index == player.queueIndex ? Color.primary : Color.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     // Version badge (the queue row's release-form pill):
                     // playlist pages carry it too, so 翻唱/DJ版 stay visible
@@ -9003,12 +9003,12 @@ private struct PlaylistDetailRow: View {
                     HStack(spacing: 6) {
                         Text(item.title)
                             .font(index == player.queueIndex ? .body.bold() : .body)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                             .lineLimit(1)
                         if let badge = TrackVersion(raw: item.version) {
                             Text(badge.label)
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(Capsule().fill(Color.primary.opacity(0.15)))
@@ -9017,14 +9017,14 @@ private struct PlaylistDetailRow: View {
                     }
                     Text(item.artist)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 if player.isAudioCached(item) {
                     // Smart Downloads badge, same one the queue rows show:
                     // this row plays from disk even with no network.
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
             }
@@ -9067,7 +9067,7 @@ private struct QueueRow: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: isPlaying ? "speaker.wave.2.fill" : icon)
-                    .foregroundStyle(isPlaying ? .primary : .secondary)
+                    .foregroundStyle(isPlaying ? Color.primary : Color.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     // Version badge (YTM's release-form pill) rides the
                     // title line; fixed font and no scale-to-fit — squeezed
@@ -9079,7 +9079,7 @@ private struct QueueRow: View {
                         if let badge = TrackVersion(raw: item.version) {
                             Text(badge.label)
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(Capsule().fill(Color.primary.opacity(0.15)))
@@ -9088,12 +9088,12 @@ private struct QueueRow: View {
                     }
                     Text(item.artist)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 if index == player.upcomingIndex, index != player.queueIndex {
                     Text("接下来")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Spacer()
                 if player.isAudioCached(item) {
@@ -9101,11 +9101,11 @@ private struct QueueRow: View {
                     // from disk even with no network.
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 Text("\(player.playCount(for: item.bvid))\u{00A0}次")
                     .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
         }
         // YouTube Music's Up Next long-press menu; the playing
