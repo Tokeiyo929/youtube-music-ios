@@ -44,6 +44,7 @@ struct CorePlaybackTests {
         failureAdvanceChecks()
         searchHistoryChecks()
         playSearchHistoryRemoveChecks()
+        playHistorySearchChecks()
         biliDirectChecks()
         relatedDecodeChecks()
         rankingDecodeChecks()
@@ -908,6 +909,25 @@ struct CorePlaybackTests {
         var updated = LocalSearchHistory.removing("陈奕迅", from: history)
         updated = LocalSearchHistory.updated(updated, with: "陈奕迅")
         precondition(updated == ["陈奕迅", "周深", "lofi"], "a removed term re-records at the front")
+    }
+
+    /// The History page's search field (LocalPlayHistory.filtering): a
+    /// CJK substring matches the rendered title, ASCII folds case, a
+    /// bvid query matches the raw id, a blank query hands back the
+    /// caller's recency order untouched, and nothing matches to empty.
+    static func playHistorySearchChecks() {
+        let bvids = ["BV1aa", "BV1bb", "BV1cc"]
+        let titles = [
+            "BV1aa": "周杰伦 晴天",
+            "BV1bb": "Lofi Beats",
+            "BV1cc": "历史快照样例",
+        ]
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, query: "晴天") == ["BV1aa"], "a CJK substring matches the rendered title")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, query: "LOFI") == ["BV1bb"], "an ASCII query folds case against the title")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, query: "bv1cc") == ["BV1cc"], "a bvid query matches the raw id case-folded")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, query: "   ") == bvids, "a blank query hands back the recency order untouched")
+        precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, query: "缺席词") == [], "no match filters to empty")
+        precondition(LocalPlayHistory.filtering(bvids: ["BV1dd"], titles: [:], query: "任意") == [], "a row without a title never matches a text query")
     }
 
     /// Play-report outbox (LocalPendingPlays): one entry per unreported

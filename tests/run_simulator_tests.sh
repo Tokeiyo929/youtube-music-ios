@@ -3,7 +3,7 @@ set -euo pipefail
 udid=$1
 mode=$2
 case "$mode" in
-  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 19-radio-seeds 20-radio-start 21-radio-ui 22-lyrics-immersive 23-recap 24-recap-share 25-supermix 26-history-page 27-search-history" ;;
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 19-radio-seeds 20-radio-start 21-radio-ui 22-lyrics-immersive 23-recap 24-recap-share 25-supermix 26-history-page 27-search-history 28-history-search" ;;
   autotest) argument=-autoTest; names= ;;
   *) exit 1 ;;
 esac
@@ -15,7 +15,7 @@ rm -f "$directory"/done.txt "$directory"/result.txt "$directory"/now-* "$directo
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 xcrun simctl launch --console "$udid" "$bundle" "$argument" > "$mode-console.txt" 2>&1 &
 pid=$!
-for ((second=0; second<340; second++)); do
+for ((second=0; second<360; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
 # 46872177096 proved the app loses foreground within seconds of launch
@@ -32,6 +32,7 @@ for ((second=0; second<340; second++)); do
 # grew to 300s when the chain's tail gained two 20s probe windows
 # (22-lyrics-immersive, 23-recap) and to 320s when 26-history-page
 # became the third, and to 340s when 27-search-history joined the
+# tail, and to 360s when 28-history-search joined the
 # tail; the loop breaks on done.txt, so the
 # extra ceiling only costs nothing on fast runs. The same
       # contract now covers 04 (queue presented after the lyrics dismissal):
@@ -107,7 +108,12 @@ for ((second=0; second<340; second++)); do
       # into the store, the probe writes its own marker so the capture
       # freezes the 最近搜索 rows with their per-row ✕, and
       # re-activation would tear the sheet exactly as for 03.
-      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "19-radio-seeds" ] && [ "$name" != "20-radio-start" ] && [ "$name" != "21-radio-ui" ] && [ "$name" != "22-lyrics-immersive" ] && [ "$name" != "23-recap" ] && [ "$name" != "24-recap-share" ] && [ "$name" != "25-supermix" ] && [ "$name" != "26-history-page" ] && [ "$name" != "27-search-history" ]; then
+      # 28 joins them the same way: the History page is presented over
+      # the live library sheet (the probe seeds bucketed history like 26
+      # and arms the query the page's onAppear reads), the probe writes
+      # its own marker so the capture freezes the flat 结果 list, and
+      # re-activation would tear the stacked sheet exactly as for 03.
+      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "19-radio-seeds" ] && [ "$name" != "20-radio-start" ] && [ "$name" != "21-radio-ui" ] && [ "$name" != "22-lyrics-immersive" ] && [ "$name" != "23-recap" ] && [ "$name" != "24-recap-share" ] && [ "$name" != "25-supermix" ] && [ "$name" != "26-history-page" ] && [ "$name" != "27-search-history" ] && [ "$name" != "28-history-search" ]; then
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi

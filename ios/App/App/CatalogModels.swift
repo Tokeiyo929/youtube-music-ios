@@ -1037,6 +1037,24 @@ enum LocalPlayHistory {
             return PlayHistoryGroup(bucket.label, bucket.bvids)
         }
     }
+
+    /// The History page's search field (YouTube Music's 播放历史搜索框):
+    /// keeps every row whose effective title or bvid contains the query
+    /// (ASCII case-folded, CJK substring is a plain contains). A blank
+    /// query is the page's bucketed mode, so the helper hands back the
+    /// recency order unchanged — the caller composes effective titles
+    /// the same way historyRow resolves them (queue title first, record
+    /// snapshot, raw id fallback) so orphan rows filter on what they
+    /// render. Pure: the caller owns recency order, the helper never
+    /// re-sorts.
+    static func filtering(bvids: [String], titles: [String: String], query: String) -> [String] {
+        let folded = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !folded.isEmpty else { return bvids }
+        return bvids.filter { bvid in
+            (titles[bvid] ?? "").lowercased().contains(folded)
+                || bvid.lowercased().contains(folded)
+        }
+    }
 }
 
 /// 收藏电台种子（YTM 对电台的持久化缺口在 B 站侧的一等化）：一个种子

@@ -430,6 +430,12 @@ final class MusicPlayerModel {
     /// view's own + button is unreachable from the harness.
     var harnessSearchResults: [BiliSearchItem]?
 
+    /// Test-only: the History page's onAppear reads this into its local
+    /// search query (the 06-queue-filter pattern — the probe can't type
+    /// into the presented sheet, so it arms the flag before presenting).
+    /// The history-search probe clears it during the net-zero restore.
+    var harnessHistorySearchQuery: String?
+
     /// Test-only entry for the eighth capture: enqueue the first search hit
     /// through appendSearchResult (the real bvid→pagelist→cid→queue chain)
     /// and report the queue verdict on stdout, where the smoke console and
@@ -3362,6 +3368,59 @@ struct MusicHomeView: View {
         player.note("search history probe restored")
     }
 
+    /// 28-history-search: probe self-driven — arms the query string the
+    /// History page's onAppear reads into its local search field (the
+    /// 06-queue-filter pattern — the probe can't type into the presented
+    /// sheet), so the capture freezes YTM's flat 结果 list instead of the
+    /// bucketed mode: the search field holding the query, the matching
+    /// rows, the bucket headers gone. Seeding mirrors 26 (bucketed
+    /// history from the queue + the orphan snapshot row, so the filter
+    /// must see the stored snapshot title too — the query 快照 matches
+    /// only that row), polls the ack, then restores net-zero and clears
+    /// the query flag. No network legs, 20s outer window.
+    func runHistorySearchProbe() async {
+        print("HARNESS historySearchProbe probe: seeding history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldRecent = player.recentBvids
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
+        guard seedBvids.count >= 2 else {
+            print("HARNESS historySearchProbe probe: queue too small, aborting seed"); fflush(stdout)
+            return
+        }
+        let now = Date()
+        let offsets: [TimeInterval] = [0, -3600, -86400 - 3600, -3 * 86400]
+        var entries: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
+        }
+        entries["BV1FT30Orphan0"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
+        LocalPlayHistory.saveTitle("历史快照样例", for: "BV1FT30Orphan0")
+        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
+        player.harnessSeedHistoryPage(entries: entries)
+        player.harnessHistorySearchQuery = "快照"
+        print("HARNESS historySearchProbe probe: seeded \(entries.count) entries, query armed"); fflush(stdout)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS historySearchProbe probe: history page settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "28-history-search")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("28-history-search") { cont.resume() }
+        }
+        // Dismiss in presentation order (history over library) before the
+        // restore, so the seeded page is never up while its store reverts.
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        player.harnessHistorySearchQuery = nil
+        print("HARNESS historySearchProbe probe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) query=\(player.harnessHistorySearchQuery ?? "nil")"); fflush(stdout)
+        player.note("history search probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3759,6 +3818,18 @@ struct MusicHomeView: View {
                 // 外窗足够）。
                 print("HARNESS searchHistoryProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runSearchHistoryProbe() }
+            }, historySearchProbe: {
+                // 28-history-search: 播放历史页内搜索过滤的净零探测——先
+                // 按 26 同款种子铺历史（队列分桶 + 队列外孤儿快照行），
+                // 再把 onAppear 就读的 query 预置上（06-queue-filter 模
+                // 式，探针无法对已呈现 sheet 打字）→ 库 sheet 上叠历史页
+                // （搜索框含查询词 + 扁平 结果 列表 + 分桶头消失，快照
+                // 词只命中孤儿行）→ probe 内自驱 marker，ack 后按呈现顺
+                // 序关两层 + 存储净零还原 + query 清位；本体在
+                // runHistorySearchProbe()（同悬崖契约，无网络腿，20s
+                // 外窗足够）。
+                print("HARNESS historySearchProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runHistorySearchProbe() }
             })
         }
     }
@@ -7461,12 +7532,30 @@ struct QueueView: View {
 /// banner explains a frozen timeline, mirroring YTM's paused-history note.
 private struct HistoryPage: View {
     @Environment(MusicPlayerModel.self) private var player
+    @State private var query = ""
 
     var body: some View {
         @Bindable var player = player
         let historyGroups = groups
+        let queryIsBlank = query.trimmingCharacters(in: .whitespaces).isEmpty
         NavigationStack {
             List {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(PlayerStyle.muted)
+                        TextField("搜索播放历史", text: $query)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(PlayerStyle.muted)
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                }
                 if player.isWatchHistoryPaused {
                     Section {
                         Label("历史记录已暂停，新播放不会保存", systemImage: "pause.circle")
@@ -7488,15 +7577,41 @@ private struct HistoryPage: View {
                     // The dedicated page speaks YTM's own header language
                     // (今天 / 昨天 / 周六 / 10月15日) — no 最近播放 prefix,
                     // that qualifier belongs to the queue sheet's block.
-                    Section(group.label) {
-                        ForEach(group.bvids, id: \.self) { bvid in
-                            historyRow(bvid)
+                    // The blank-query bucketed mode only: a typed query
+                    // swaps the buckets for YTM's flat 结果 list.
+                    if queryIsBlank {
+                        Section(group.label) {
+                            ForEach(group.bvids, id: \.self) { bvid in
+                                historyRow(bvid)
+                            }
+                        }
+                    }
+                }
+                if !queryIsBlank {
+                    if filteredBvids.isEmpty {
+                        Section {
+                            Label("无匹配的播放记录", systemImage: "questionmark.circle")
+                                .foregroundStyle(PlayerStyle.muted)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .listRowBackground(Color.clear)
+                        }
+                    } else {
+                        Section("结果") {
+                            ForEach(filteredBvids, id: \.self) { bvid in
+                                historyRow(bvid)
+                            }
                         }
                     }
                 }
             }
             .navigationTitle("播放历史")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                // The harness seeds the query before presenting (the
+                // 06-queue-filter pattern); production users type into
+                // the field above instead.
+                if let seeded = player.harnessHistorySearchQuery { query = seeded }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     // YTM's History overflow: pause and clear live right on
@@ -7533,6 +7648,35 @@ private struct HistoryPage: View {
             tally[bvid].map { (bvid, $0) }
         })
         return LocalPlayHistory.groups(from: synced)
+    }
+
+    /// The flat 结果 list for a typed query: rows in recency order (the
+    /// buckets' within-day order is per-day, so the flat list re-sorts the
+    /// synced store newest-first), matched through the same effective
+    /// titles historyRow renders. Pure-local — filtering never touches
+    /// the store or the mirror.
+    private var filteredBvids: [String] {
+        let mirror = player.recentBvids
+        let tally = player.historyTally()
+        let synced = Dictionary(uniqueKeysWithValues: mirror.compactMap { bvid in
+            tally[bvid].map { (bvid, $0) }
+        })
+        let ordered = synced.sorted { $0.value > $1.value }.map { $0.key }
+        let titles = Dictionary(uniqueKeysWithValues: ordered.map { bvid in
+            (bvid, effectiveTitle(bvid))
+        })
+        return LocalPlayHistory.filtering(bvids: ordered, titles: titles, query: query)
+    }
+
+    /// The title a history row renders: queue-resolved bvids show the
+    /// queue item's title, orphans fall back to the record-time snapshot
+    /// and then the raw id — the filter must see exactly what the row
+    /// shows, so a query that matches the visible text matches the row.
+    private func effectiveTitle(_ bvid: String) -> String {
+        if let index = player.queue.firstIndex(where: { $0.bvid == bvid }) {
+            return player.queue[index].title
+        }
+        return LocalPlayHistory.title(for: bvid) ?? bvid
     }
 
     /// One history row: a queue-resolved bvid reuses QueueRow verbatim
