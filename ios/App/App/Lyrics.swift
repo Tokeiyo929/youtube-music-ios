@@ -495,7 +495,7 @@ enum DanmakuSettings {
 
     static func offsetLabel(for offset: Double) -> String {
         switch offset {
-        case ..<(-0.001): return "校时 -\(Int(offset))s"
+        case ..<(-0.001): return "校时 \(Int(offset))s"
         case 0.001...: return "校时 +\(Int(offset))s"
         default: return "校时 0s"
         }
