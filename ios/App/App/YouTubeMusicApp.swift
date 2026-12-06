@@ -545,6 +545,22 @@ final class MusicPlayerModel {
         localPlayCounts = playCounts
     }
 
+    /// Test-only supermix restore: the view cannot write the private(set)
+    /// mirrors (CI 47618376981 — probe-side raw assignment is a compile
+    /// error, the same class as 7ef11eb), so the model owns the revert.
+    /// The caller passes the captured pre-state: the like un-toggles only
+    /// if the seed added it (a like is its own inverse), both count
+    /// mirrors reinstate the saved snapshot, and the roll counter returns
+    /// to zero.
+    func harnessRestoreSupermix(likedBvid: String, wasLiked: Bool,
+                                mirrorCounts: [String: Int], mirrorLocal: [String: Int]) {
+        if !wasLiked && likedBvids.contains(likedBvid) { LocalLikeStore.toggle(likedBvid) }
+        likedBvids = LocalLikeStore.liked()
+        playCounts = mirrorCounts
+        localPlayCounts = mirrorLocal
+        supermixRolls = 0
+    }
+
     /// Test-only entry for the smoke tour's share capture: the share chip is
     /// a SwiftUI Menu holding ShareLink, and a Menu cannot be opened
     /// programmatically — so the tour presents the same system share sheet
@@ -3211,16 +3227,14 @@ struct MusicHomeView: View {
         }
         player.isSearchPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
-        // Net-zero restore: the like un-toggles only if the seed added
-        // it, the tally reverts from the saved pre-state, and both
-        // mirrors refresh through the same paths the UI reads.
-        if !wasLiked { LocalLikeStore.toggle(likedBvid) }
-        player.likedBvids = LocalLikeStore.liked()
+        // Net-zero restore: the tally reverts from the saved pre-state in
+        // the store first, then the mirrors revert through the model's
+        // harness method — the view cannot write the private(set) mirrors
+        // directly (CI 47618376981).
         if let oldTally { defaults.set(oldTally, forKey: LocalPlayCounter.storageKey) }
         else { defaults.removeObject(forKey: LocalPlayCounter.storageKey) }
-        player.playCounts = oldCounts
-        player.localPlayCounts = oldLocal
-        player.supermixRolls = 0
+        player.harnessRestoreSupermix(likedBvid: likedBvid, wasLiked: wasLiked,
+                                      mirrorCounts: oldCounts, mirrorLocal: oldLocal)
         print("HARNESS supermixProbe probe: restored liked contains=\(player.likedBvids.contains(likedBvid)) tally key=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) rolls=\(player.supermixRolls)"); fflush(stdout)
         player.note("supermix probe restored")
     }
