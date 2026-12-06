@@ -3,7 +3,7 @@ set -euo pipefail
 udid=$1
 mode=$2
 case "$mode" in
-  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 19-radio-seeds 20-radio-start 21-radio-ui 22-lyrics-immersive 23-recap" ;;
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 19-radio-seeds 20-radio-start 21-radio-ui 22-lyrics-immersive 23-recap 24-recap-share" ;;
   autotest) argument=-autoTest; names= ;;
   *) exit 1 ;;
 esac
@@ -86,7 +86,11 @@ for ((second=0; second<300; second++)); do
       # foreground player after the probe seeds the tally/history, the
       # probe writes its own marker so the capture freezes the seeded
       # sheet, and re-activation would tear the sheet exactly as for 03.
-      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "19-radio-seeds" ] && [ "$name" != "20-radio-start" ] && [ "$name" != "21-radio-ui" ] && [ "$name" != "22-lyrics-immersive" ] && [ "$name" != "23-recap" ]; then
+      # 24 joins them too: the recap share card is presented over the live
+      # recap sheet (share flag flips inside the probe), the probe writes
+      # its own marker so the capture freezes the rendered card, and
+      # re-activation would tear the stacked sheet exactly as for 03.
+      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "19-radio-seeds" ] && [ "$name" != "20-radio-start" ] && [ "$name" != "21-radio-ui" ] && [ "$name" != "22-lyrics-immersive" ] && [ "$name" != "23-recap" ] && [ "$name" != "24-recap-share" ]; then
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi

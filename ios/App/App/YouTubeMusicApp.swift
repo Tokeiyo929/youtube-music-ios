@@ -216,6 +216,9 @@ final class MusicPlayerModel {
     /// 我的回顾 (YouTube Music's Recap): 菜单入口置位, sheet 读纯
     /// ListenStats 聚合渲染三张数字卡与 Top 曲目。
     var isRecapPresented = false
+    /// 回顾分享卡片: RecapSheet 内的分享入口置位, sheet 把同一组
+    /// ListenStats 聚合渲成 390×520 分享图再 ShareLink 出去。
+    var isRecapSharePresented = false
     /// Playback modes the transport row drives: shuffle picks a random
     /// neighbor, repeat cycles off → all → one like Apple Music.
     var repeatMode: RepeatMode = .all
@@ -3061,6 +3064,61 @@ struct MusicHomeView: View {
         player.note("recap probe restored")
     }
 
+    /// 24-recap-share: probe self-driven — re-seeds the same recap data,
+    /// presents the recap sheet, then flips the share-card flag so the
+    /// RecapSheet's own share entry presents the rendered card over it,
+    /// writes the now- marker itself (the capture freezes the share-card
+    /// surface), polls the ack, then dismisses the share sheet, the recap
+    /// sheet, and restores both stores net-zero. The seed reuses
+    /// runRecapProbe's queue-resolved ids so titles/durations resolve; no
+    /// network legs run here (rendering reads local mirrors only), so 20s
+    /// is the outer deadline before the result write.
+    func runRecapShareProbe() async {
+        print("HARNESS recapShareProbe probe: seeding tally + history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldCounts = player.playCounts
+        let oldLocal = player.localPlayCounts
+        let oldRecent = player.recentBvids
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(3)
+        guard !seedBvids.isEmpty else {
+            print("HARNESS recapShareProbe probe: empty queue, aborting seed"); fflush(stdout)
+            return
+        }
+        let seedCounts: [Int] = [12, 5, 2]
+        var tally: [String: Int] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            tally[bvid] = seedCounts[index]
+        }
+        let now = Date()
+        var history: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            history[bvid] = now.addingTimeInterval(Double(index) * -86400).timeIntervalSince1970
+        }
+        player.harnessSeedRecap(tally: tally, history: history)
+        print("HARNESS recapShareProbe probe: seeded \(tally.count) tracks total=\(player.listenStatsTotal) minutes=\(player.listenStatsMinutes) top=\(player.listenStatsTopRows.count)"); fflush(stdout)
+        // Present the recap sheet first, then its own share entry over it
+        // — the user path the toolbar button drives (isRecapSharePresented).
+        player.isRecapPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isRecapSharePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS recapShareProbe probe: share sheet settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "24-recap-share")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("24-recap-share") { cont.resume() }
+        }
+        // Dismiss in presentation order (share over recap) before the
+        // restore, so the seeded sheet is never up while its data reverts.
+        player.isRecapSharePresented = false
+        player.isRecapPresented = false
+        player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
+                                   mirrorCounts: oldCounts, mirrorLocal: oldLocal, mirrorRecent: oldRecent)
+        print("HARNESS recapShareProbe probe: restored tally exists=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
+        player.note("recap share probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3425,6 +3483,9 @@ struct MusicHomeView: View {
                 // runRecapProbe()（同悬崖契约）。
                 print("HARNESS recapProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runRecapProbe() }
+            }, recapShareProbe: {
+                print("HARNESS recapShareProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runRecapShareProbe() }
             })
         }
     }
@@ -4304,6 +4365,7 @@ struct RecapSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        @Bindable var player = player
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
@@ -4337,8 +4399,21 @@ struct RecapSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        player.isRecapSharePresented = true
+                    } label: {
+                        Label("分享回顾卡片", systemImage: "square.and.arrow.up")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
+            }
+            // 回顾分享卡片锚在本 sheet 内部: 项目呈现契约里 sheet 叠
+            // sheet 必须挂在被呈现层上 (跨上下文唤起会静默失效), 挂载
+            // 在播放器节点的话还要赌与 recap sheet 的呈现次序。
+            .sheet(isPresented: $player.isRecapSharePresented) {
+                RecapShareCardSheet(player: player)
             }
         }
         .preferredColorScheme(.dark)

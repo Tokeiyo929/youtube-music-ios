@@ -72,6 +72,164 @@ struct ShareCardView: View {
     }
 }
 
+/// 回顾分享卡片 (YTM Recap 的 share-your-recap): 与歌曲卡片同一渲染契约
+/// —— 纯静态布局 + ImageRenderer 离屏渲图, 数据在渲染时刻从 player 的
+/// listenStats 派生读出 (本地镜像, 零网络), 所以同步渲染一拍就能拿到
+/// 完整图。Top 行沿用 listenStatsTopRows 的降级约定: 未入队 bvid 显示
+/// 原始 id 而非空行。
+struct RecapShareCardView: View {
+    let total: Int
+    let minutes: Int
+    let activeDays: Int
+    let top: [(title: String, count: Int)]
+    let theme: Color
+
+    /// 390×520 pt, 与 ShareCardView 同尺寸; scale 3 出 1170×1560 分享图。
+    static let size = CGSize(width: 390, height: 520)
+
+    private func statCard(value: Int, label: String) -> some View {
+        VStack(spacing: 6) {
+            Text("\(value)")
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.65))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.1)))
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [theme, PlayerStyle.background],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 8) {
+                    Image(systemName: "chart.bar.xaxis")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                    Text("我的回顾")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                HStack(spacing: 10) {
+                    statCard(value: total, label: "累计播放")
+                    statCard(value: minutes, label: "收听分钟")
+                    statCard(value: activeDays, label: "7 天活跃")
+                }
+                VStack(spacing: 12) {
+                    if top.isEmpty {
+                        Text("还没有收听记录")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    ForEach(Array(top.enumerated()), id: \.offset) { index, row in
+                        HStack(spacing: 12) {
+                            Text("\(index + 1)")
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.55))
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.title)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Text("\(row.count) 次")
+                                .font(.system(size: 13, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.6))
+                        }
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 14)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.08)))
+                    }
+                }
+                Spacer(minLength: 0)
+                HStack {
+                    Text("YTM iOS")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    Text("我的收听回顾")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+            }
+            .padding(.top, 44)
+            .padding(.bottom, 30)
+            .padding(.horizontal, 32)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .clipped()
+    }
+}
+
+/// 回顾卡片预览 + 系统分享: 与 ShareCardSheet 同一条 ImageRenderer →
+/// ShareLink 链路, 渲染数据全部来自本地镜像 (无网络、无环境依赖)。
+struct RecapShareCardSheet: View {
+    let player: MusicPlayerModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var rendered: UIImage?
+
+    var body: some View {
+        VStack(spacing: 24) {
+            if let rendered {
+                Image(uiImage: rendered)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxHeight: 420)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+                ShareLink(
+                    item: Image(uiImage: rendered),
+                    preview: SharePreview("我的收听回顾", image: Image(uiImage: rendered))
+                ) {
+                    Label("分享回顾卡片", systemImage: "square.and.arrow.up")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Capsule().fill(.white.opacity(0.14)))
+                }
+                .padding(.horizontal, 40)
+            } else {
+                // 渲染失败 (理论不达) 也给得出可判读的空态。
+                ProgressView()
+                    .frame(maxHeight: 420)
+                Text("卡片生成中")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        .onAppear(perform: render)
+    }
+
+    private func render() {
+        let card = RecapShareCardView(
+            total: player.listenStatsTotal,
+            minutes: player.listenStatsMinutes,
+            activeDays: player.listenStatsActiveDays(window: 7),
+            top: player.listenStatsTopRows.map { ($0.title, $0.count) },
+            theme: player.themeColor ?? PlayerStyle.background
+        )
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 3
+        let image = renderer.uiImage
+        print("[recapShareCard] rendered: \(image == nil ? "nil" : "\(Int(image!.size.width * 3))x\(Int(image!.size.height * 3))")")
+        fflush(stdout)
+        rendered = image
+    }
+}
+
 /// 卡片预览 + 系统分享: sheet 出现时主线程渲染一次 (封面在此刻早已由
 /// 播放页的 loadArtworkIfNeeded 拉好), ShareLink 把渲好的 UIImage 交
 /// UIActivityViewController, 与现有 11-share 的分享链路同源。
