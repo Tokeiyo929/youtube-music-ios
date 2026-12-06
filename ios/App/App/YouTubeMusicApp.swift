@@ -2037,6 +2037,30 @@ final class MusicPlayerModel {
         note("dominant backdrop \(PlaybackState.backdropLabel(for: sanitized))")
     }
 
+    /// feat 51 A-B 段落循环: the chip drives the whole pair through here —
+    /// the same setter a harness probe drives — so the window survives the
+    /// sanitize as one atomic write and an inverted pair collapses to
+    /// unarmed instead of firing the rewind every tick. A lone point
+    /// survives as the armed waiting state. Not persisted: see the
+    /// property comment.
+    func setABLoop(start: Double?, end: Double?) {
+        let pair = PlaybackState.sanitizedABLoop(start: start, end: end)
+        guard pair.0 != abLoopStart || pair.1 != abLoopEnd else { return }
+        abLoopStart = pair.0
+        abLoopEnd = pair.1
+        note("a-b loop \(PlaybackState.abLoopLabel(start: abLoopStart, end: abLoopEnd))")
+    }
+
+    /// feat 51's disarm: the chip's third state and the probe's net-zero
+    /// restore both land here, so the label falls back to the plain name
+    /// and the tick gate drops out of the clock.
+    func clearABLoop() {
+        guard abLoopStart != nil || abLoopEnd != nil else { return }
+        abLoopStart = nil
+        abLoopEnd = nil
+        note("a-b loop cleared")
+    }
+
     /// feat 50 封面主色渐变's sampler: the fresh cover votes in a 16×16
     /// RGBA raster through the pinned saturation-weighted average, and a
     /// well-formed hex lands in the persisted setter. Runs on the same
@@ -2219,6 +2243,13 @@ final class MusicPlayerModel {
     /// opens at the neutral default.
     private(set) var dominantBackdrop = PlaybackState.sanitizedBackdrop(
         UserDefaults.standard.string(forKey: "dominant_backdrop") ?? "")
+    /// feat 51 A-B 段落循环: the loop window in playhead ratios. Session
+    /// state on purpose — not persisted like the danmaku/gravity knobs,
+    /// because a loop window only makes sense against one track's clock,
+    /// and a fresh track instance opens unarmed. Either point may hold
+    /// alone (the armed-A waiting state); the setter sanitizes the pair.
+    private(set) var abLoopStart: Double?
+    private(set) var abLoopEnd: Double?
     /// 每日混合's personal signal: local tallies only. The playCounts dict
     /// mixes in server play_count seeds, and popularity is not "you played
     /// this" — the mix must stay personal.
@@ -3037,6 +3068,15 @@ final class MusicPlayerModel {
     private func syncFromPlayer() {
         guard isPlaying, activePlayer.timeControlStatus == .playing else { return }
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
+        // feat 51 A-B 段落循环's tick gate: a crossed armed end rewinds the
+        // playhead to the loop start on this very tick. Early return — the
+        // crossfade ramp and resume save below belong to the old position's
+        // math, and seek already lands the new one. The rewound start sits
+        // below the gate, so the next tick reads it as free play again.
+        if let rewind = PlaybackState.abLoopEndpoint(current: playbackState.progress, start: abLoopStart, end: abLoopEnd) {
+            seek(rewind)
+            return
+        }
         applyCrossfadeRamp()
         saveResumePosition()
         updateNowPlaying(fromTick: true)
@@ -4437,6 +4477,37 @@ struct MusicHomeView: View {
         player.note("dominant backdrop probe restored")
     }
 
+    func runABLoopProbe() async {
+        // Same serialization contract as 50: the +3s dispatch fires while
+        // 50 still holds its ack, so the probe waits before touching the
+        // model's loop window. The arming walks the chip's real two-step
+        // path (A first, then B) through the same setter the chip drives,
+        // then the fullscreen cover freezes the armed chip — filled white
+        // reading A-B 25-75% next to the 画面 chip — while the tick gate
+        // underneath is core-pinned. The restore clears the window and
+        // closes the cover: session state only, nothing persisted.
+        print("HARNESS abLoopProbe probe: waiting for 50 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("50-backdrop") { cont.resume() }
+        }
+        print("HARNESS abLoopProbe probe: arming A=0.25"); fflush(stdout)
+        player.setABLoop(start: 0.25, end: nil)
+        print("HARNESS abLoopProbe probe: arming B=0.75"); fflush(stdout)
+        player.setABLoop(start: 0.25, end: 0.75)
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS abLoopProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "51-abloop")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("51-abloop") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.clearABLoop()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS abLoopProbe probe: restored a=\(String(describing: player.abLoopStart)) b=\(String(describing: player.abLoopEnd)) expected=nil nil"); fflush(stdout)
+        player.note("a-b loop probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4822,6 +4893,16 @@ struct MusicHomeView: View {
                 // runBackdropProbe()，同悬崖契约，无网络腿）。
                 print("HARNESS backdropProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runBackdropProbe() }
+            }, abLoopProbe: {
+                // 51-abloop: A-B 段落循环的净零探测——先等 50 的 ack 串行
+                // 化，走 model 的 setter（本特性本体）按 chip 的真实两步
+                // 路径武装 A=0.25 → B=0.75，拉起全屏 cover（截图冻结武装
+                // 态的 A-B chip：白底黑字读 A-B 25-75%，与 画面 chip 并排
+                // 成像素对照；tick 门本体由 core 纯函数钉住；会话态不落
+                // 盘），ack 后 clearABLoop 关全屏还原（本体在
+                // runABLoopProbe()，同悬崖契约，无网络腿）。
+                print("HARNESS abLoopProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runABLoopProbe() }
             })
         }
     }
@@ -11116,6 +11197,40 @@ private struct VideoFullscreenView: View {
                             .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
                     }
                     .accessibilityLabel("画面比例")
+                    // feat 51 A-B 段落循环: the three-state cycle chip —
+                    // unarmed taps arm A at the playhead, armed-A taps arm
+                    // B there (a B at-or-before A re-arms A instead, so a
+                    // mistap never wipes the window), a full loop's tap
+                    // disarms. Armed renders filled so the live window is
+                    // legible against the letterboxed video. The tick gate
+                    // in syncFromPlayer does the actual rewinding.
+                    Button {
+                        if model.abLoopStart == nil, model.abLoopEnd == nil {
+                            model.setABLoop(start: model.progress, end: nil)
+                        } else if model.abLoopStart != nil, model.abLoopEnd == nil {
+                            if let start = model.abLoopStart, model.progress > start {
+                                model.setABLoop(start: start, end: model.progress)
+                            } else {
+                                model.setABLoop(start: model.progress, end: nil)
+                            }
+                        } else {
+                            model.clearABLoop()
+                        }
+                    } label: {
+                        Text(PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(model.abLoopStart == nil && model.abLoopEnd == nil ? .white : Color.black)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background {
+                                if model.abLoopStart != nil || model.abLoopEnd != nil {
+                                    Capsule().fill(Color.white)
+                                } else {
+                                    Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1)
+                                }
+                            }
+                    }
+                    .accessibilityLabel("A-B 循环")
                     Spacer()
                 }
                 ScrubSlider(model: model)

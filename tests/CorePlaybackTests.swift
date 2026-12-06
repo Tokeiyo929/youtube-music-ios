@@ -38,6 +38,7 @@ struct CorePlaybackTests {
         danmakuOffsetChecks()
         videoGravityChecks()
         backdropChecks()
+        abLoopChecks()
         lyricCardChecks()
         streamCacheChecks()
         precacheOrderChecks()
@@ -905,6 +906,45 @@ struct CorePlaybackTests {
         // Labels: the neutral seed reads 默认, a real tint reads 主色.
         precondition(PlaybackState.backdropLabel(for: "") == "背景 默认", "empty labels 默认")
         precondition(PlaybackState.backdropLabel(for: "#ff6633") == "背景 主色", "a tint labels 主色")
+    }
+
+    /// A-B 段落循环: the tick gate rewinds a crossed armed end back to the
+    /// loop start (the `>=` crossing fires at the end point itself, so two
+    /// 0.5s ticks can't slide past it); unarmed, one-armed and inverted
+    /// pairs leave the playhead free. The pair sanitize clamps finite
+    /// ratios into [0, 1], keeps a lone point as the armed waiting state,
+    /// and collapses an inverted or degenerate pair to unarmed. Labels
+    /// mirror the three chip states.
+    static func abLoopChecks() {
+        // Tick gate: only a fully armed, in-order pair whose end the
+        // current ratio has crossed rewinds.
+        precondition(PlaybackState.abLoopEndpoint(current: 0.9, start: nil, end: nil) == nil, "an unarmed loop never rewinds")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.9, start: 0.2, end: nil) == nil, "an armed-A waiting state never rewinds")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.9, start: nil, end: 0.8) == nil, "an end without a start never rewinds")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.5, start: 0.2, end: 0.8) == nil, "play inside the window stays free")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.799999, start: 0.2, end: 0.8) == nil, "just under the end stays free")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.8, start: 0.2, end: 0.8) == 0.2, "the end point itself fires the rewind")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.95, start: 0.2, end: 0.8) == 0.2, "past the end rewinds to the start")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.0, start: 0.0, end: 0.5) == 0.0, "a zero start rewinds to the head")
+        precondition(PlaybackState.abLoopEndpoint(current: 0.6, start: 0.8, end: 0.2) == nil, "an inverted pair never rewinds")
+        // Sanitize: clamping, lone points, degenerate collapse, NaN.
+        precondition(PlaybackState.sanitizedABLoop(start: nil, end: nil) == (nil, nil), "an empty pair stays unarmed")
+        precondition(PlaybackState.sanitizedABLoop(start: 0.3, end: nil) == (0.3, nil), "a lone start survives as the waiting state")
+        precondition(PlaybackState.sanitizedABLoop(start: nil, end: 0.7) == (nil, 0.7), "a lone end survives")
+        precondition(PlaybackState.sanitizedABLoop(start: -0.1, end: 0.8) == (0.0, 0.8), "a below-range start clamps to 0")
+        precondition(PlaybackState.sanitizedABLoop(start: 0.2, end: 1.7) == (0.2, 1.0), "an above-range end clamps to 1")
+        precondition(PlaybackState.sanitizedABLoop(start: 0.8, end: 0.2) == (nil, nil), "an inverted pair collapses to unarmed")
+        precondition(PlaybackState.sanitizedABLoop(start: 0.5, end: 0.5) == (nil, nil), "a zero-width pair collapses to unarmed")
+        precondition(PlaybackState.sanitizedABLoop(start: 1.2, end: 1.7) == (nil, nil), "two clamped-equal points collapse to unarmed")
+        precondition(PlaybackState.sanitizedABLoop(start: Double.nan, end: 0.8) == (nil, 0.8), "a NaN point drops out")
+        precondition(PlaybackState.sanitizedABLoop(start: 0.2, end: 0.9) == (0.2, 0.9), "a well-formed pair passes through")
+        // Labels: unarmed plain name, lone start reads the ratio, a full
+        // window reads both, rounded to whole percents.
+        precondition(PlaybackState.abLoopLabel(start: nil, end: nil) == "A-B 循环", "unarmed labels the plain name")
+        precondition(PlaybackState.abLoopLabel(start: 0.3, end: nil) == "A-B A:30%", "a lone start labels its percent")
+        precondition(PlaybackState.abLoopLabel(start: 0.256, end: nil) == "A-B A:26%", "the percent rounds")
+        precondition(PlaybackState.abLoopLabel(start: 0.3, end: 0.8) == "A-B 30-80%", "a full window labels both ends")
+        precondition(PlaybackState.abLoopLabel(start: nil, end: 0.7) == "A-B 循环", "a lone end labels the plain name")
     }
 
     /// Lyric share card (LyricShareCard): the window math keeps the active

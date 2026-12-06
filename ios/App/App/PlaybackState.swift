@@ -287,6 +287,47 @@ struct PlaybackState {
         hex.isEmpty ? "背景 默认" : "背景 主色"
     }
 
+    /// feat 51 A-B 段落循环's replay gate: the playback clock asks this
+    /// each tick — a fully armed loop (both points set, in order) whose
+    /// end the current ratio has crossed rewinds the seek head to the
+    /// start point, anything else (unarmed, one-armed, inverted, or
+    /// not-yet-crossed) keeps the playhead free. The `>=` crossing means
+    /// the end point itself fires the rewind instead of sliding past it
+    /// between two 0.5s ticks. Pure so the core test layer pins the gate.
+    static func abLoopEndpoint(current: Double, start: Double?, end: Double?) -> Double? {
+        guard let start, let end else { return nil }
+        guard start < end, current >= end else { return nil }
+        return start
+    }
+
+    /// The A-B pair's sanitize: both points must be finite ratios inside
+    /// [0, 1]; a lone point survives (the armed-A waiting state), but an
+    /// inverted pair (start >= end) collapses to unarmed so a mangled
+    /// write can neither wedge the loop nor fire it every tick. Pure so
+    /// the core test layer pins the filter.
+    static func sanitizedABLoop(start: Double?, end: Double?) -> (Double?, Double?) {
+        func clamped(_ value: Double?) -> Double? {
+            guard let value, value.isFinite else { return nil }
+            return min(max(value, 0), 1)
+        }
+        let s = clamped(start)
+        let e = clamped(end)
+        guard let s, let e else { return (s, e) }
+        return s < e ? (s, e) : (nil, nil)
+    }
+
+    /// The chip's label, mirroring the 画面/校时 chips: unarmed reads the
+    /// plain name, a lone A reads the waiting ratio, a full loop reads the
+    /// window. Pure so the core test layer pins the copy.
+    static func abLoopLabel(start: Double?, end: Double?) -> String {
+        switch (start, end) {
+        case (nil, nil): return "A-B 循环"
+        case (let s?, nil): return "A-B A:\(Int((s * 100).rounded()))%"
+        case (let s?, let e?): return "A-B \(Int((s * 100).rounded()))-\(Int((e * 100).rounded()))%"
+        default: return "A-B 循环"
+        }
+    }
+
     /// 自动连播 rows that outlive a catalog refresh: the related tracks
     /// aren't catalog rows, so the whole-queue replacement would evaporate
     /// them — these re-attach after the fresh queue in their original
