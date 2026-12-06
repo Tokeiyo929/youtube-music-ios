@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 enum TestHarness {
-    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}, presentComments: @escaping () -> Void = {}, quickActionProbe: @escaping () -> Void = {}, dismissTop: @escaping (@escaping () -> Void) -> Void = { _ in }, presentShareCard: @escaping () -> Void = {}, presentLibrary: @escaping () -> Void = {}, restartTrack: @escaping () -> Void = {}, suppressVideo: @escaping () -> Void = {}, removeHistory: @escaping () -> Void = {}, radioSeedProbe: @escaping () -> Void = {}, radioStartProbe: @escaping () -> Void = {}) {
+    static func startIfRequested(presentLyrics: @escaping () -> Void = {}, openQueue: @escaping () -> Void = {}, scrollHistory: @escaping () -> Void = {}, presentFullscreen: @escaping () -> Void = {}, closeFullscreen: @escaping () -> Void = {}, openFilteredQueue: @escaping () -> Void = {}, openSearch: @escaping () -> Void = {}, enqueueSearchHit: @escaping () -> Void = {}, playSearchHit: @escaping () -> Void = {}, reopenSearch: @escaping () -> Void = {}, presentShare: @escaping () -> Void = {}, presentComments: @escaping () -> Void = {}, quickActionProbe: @escaping () -> Void = {}, dismissTop: @escaping (@escaping () -> Void) -> Void = { _ in }, presentShareCard: @escaping () -> Void = {}, presentLibrary: @escaping () -> Void = {}, restartTrack: @escaping () -> Void = {}, suppressVideo: @escaping () -> Void = {}, removeHistory: @escaping () -> Void = {}, radioSeedProbe: @escaping () -> Void = {}, radioStartProbe: @escaping () -> Void = {}, radioUIProbe: @escaping () -> Void = {}) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoTest") {
@@ -14,7 +14,7 @@ enum TestHarness {
             // then captures the home screen instead of the app (the runner's
             // re-launch activation does not always win the race). Hold the
             // chain until the scene is actually active.
-            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch, enqueueSearchHit: enqueueSearchHit, playSearchHit: playSearchHit, reopenSearch: reopenSearch, presentShare: presentShare, presentComments: presentComments, quickActionProbe: quickActionProbe, dismissTop: dismissTop, presentShareCard: presentShareCard, presentLibrary: presentLibrary, restartTrack: restartTrack, suppressVideo: suppressVideo, removeHistory: removeHistory, radioSeedProbe: radioSeedProbe, radioStartProbe: radioStartProbe) }
+            waitForForeground { runSmokeChain(presentLyrics: presentLyrics, openQueue: openQueue, scrollHistory: scrollHistory, presentFullscreen: presentFullscreen, closeFullscreen: closeFullscreen, openFilteredQueue: openFilteredQueue, openSearch: openSearch, enqueueSearchHit: enqueueSearchHit, playSearchHit: playSearchHit, reopenSearch: reopenSearch, presentShare: presentShare, presentComments: presentComments, quickActionProbe: quickActionProbe, dismissTop: dismissTop, presentShareCard: presentShareCard, presentLibrary: presentLibrary, restartTrack: restartTrack, suppressVideo: suppressVideo, removeHistory: removeHistory, radioSeedProbe: radioSeedProbe, radioStartProbe: radioStartProbe, radioUIProbe: radioUIProbe) }
         }
         #endif
     }
@@ -29,7 +29,7 @@ enum TestHarness {
         }
     }
 
-    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void, presentShare: @escaping () -> Void, presentComments: @escaping () -> Void, quickActionProbe: @escaping () -> Void, dismissTop: @escaping (@escaping () -> Void) -> Void, presentShareCard: @escaping () -> Void, presentLibrary: @escaping () -> Void, restartTrack: @escaping () -> Void, suppressVideo: @escaping () -> Void, removeHistory: @escaping () -> Void, radioSeedProbe: @escaping () -> Void, radioStartProbe: @escaping () -> Void) {
+    private static func runSmokeChain(presentLyrics: @escaping () -> Void, openQueue: @escaping () -> Void, scrollHistory: @escaping () -> Void, presentFullscreen: @escaping () -> Void, closeFullscreen: @escaping () -> Void, openFilteredQueue: @escaping () -> Void, openSearch: @escaping () -> Void, enqueueSearchHit: @escaping () -> Void, playSearchHit: @escaping () -> Void, reopenSearch: @escaping () -> Void, presentShare: @escaping () -> Void, presentComments: @escaping () -> Void, quickActionProbe: @escaping () -> Void, dismissTop: @escaping (@escaping () -> Void) -> Void, presentShareCard: @escaping () -> Void, presentLibrary: @escaping () -> Void, restartTrack: @escaping () -> Void, suppressVideo: @escaping () -> Void, removeHistory: @escaping () -> Void, radioSeedProbe: @escaping () -> Void, radioStartProbe: @escaping () -> Void, radioUIProbe: @escaping () -> Void) {
         // Wait for WindowGroup, the first SwiftUI frame AND the async
         // catalog adoption (playurl + catalog load can take a few
         // seconds) before the runner captures, or the listening shot
@@ -368,8 +368,27 @@ enum TestHarness {
                                                                                                     writeMarker(mode: "smoke", name: "20-radio-start")
                                                                                                     waitForAck("20-radio-start") {
                                                                                                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                                                                                                            writeResult(mode: "smoke")
-                                                                                                            finish()
+                                                                                                            // 21-radio-ui: probe
+                                                                                                            // self-driven — the
+                                                                                                            // closure turns the
+                                                                                                            // radio on (seed +
+                                                                                                            // takeover + related),
+                                                                                                            // writes the
+                                                                                                            // now-21-radio-ui
+                                                                                                            // marker itself so the
+                                                                                                            // capture freezes the
+                                                                                                            // radio-on player with
+                                                                                                            // the badge, polls the
+                                                                                                            // ack, then restores
+                                                                                                            // net-zero inside the
+                                                                                                            // probe. 15s is only the
+                                                                                                            // outer deadline before
+                                                                                                            // the result write.
+                                                                                                            radioUIProbe()
+                                                                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                                                                                                                writeResult(mode: "smoke")
+                                                                                                                finish()
+                                                                                                            }
                                                                                                         }
                                                                                                     }
                                                                                                 }
@@ -431,7 +450,11 @@ enum TestHarness {
 
     /// Polls for the runner's capture acknowledgement so the next chain step
     /// starts only after the previous screenshot is actually taken.
-    private static func waitForAck(_ name: String, retries: Int = 240, then run: @escaping () -> Void) {
+    /// Internal (not private): 21-radio-ui's probe drives its own
+    /// marker→ack→restore window from inside the probe body, so it needs
+    /// these two primitives without threading a second closure through the
+    /// whole injection chain.
+    static func waitForAck(_ name: String, retries: Int = 240, then run: @escaping () -> Void) {
         let path = directory(mode: "smoke").appendingPathComponent("ack-\(name)").path
         if FileManager.default.fileExists(atPath: path) || retries <= 0 {
             if retries <= 0 {
@@ -507,7 +530,9 @@ enum TestHarness {
             .appendingPathComponent("tmp", isDirectory: true)
             .appendingPathComponent(mode, isDirectory: true)
     }
-    private static func writeMarker(mode: String, name: String) {
+    /// Internal for the same 21-radio-ui probe self-drive reason as
+    /// waitForAck above.
+    static func writeMarker(mode: String, name: String) {
         let folder = directory(mode: mode)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: folder.appendingPathComponent("now-\(name)").path, contents: Data())

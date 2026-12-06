@@ -2849,6 +2849,42 @@ struct MusicHomeView: View {
         player.note("radio probe restored seeded=\(LocalRadioSeeds.isSeeded(bvid))")
     }
 
+    /// 21-radio-ui 的 probe 本体：电台接管链与 20 同源，但**开着跨过
+    /// 取证窗口**——标题区「电台播放中」badge 与曲库行「播放中」标记
+    /// 都要求截图冻结在 radio on 状态，而 19/20 的还原-后截图拍不到。
+    /// 时序自驱：取证 → writeMarker(21)（runner 截图 radio on）→
+    /// waitForAck → 净零还原（20 同契约：种子移出 + 原时间戳回写 +
+    /// radio 关回；playCounts +1 真实计数不还原）。本体抽离 body 同
+    /// 20 的悬崖契约。
+    private func runRadioUIProbe() async {
+        guard let bvid = player.recentBvids.first,
+              let track = player.queue.first(where: { $0.bvid == bvid }) else {
+            print("HARNESS radioUIProbe probe: no recent queue match, skip"); fflush(stdout)
+            return
+        }
+        let historyAt = LocalPlayHistory.all()[bvid]
+        print("HARNESS radioUIProbe probe: before[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map { String($0) } ?? "nil")]"); fflush(stdout)
+        player.toggleRadioSeed(bvid: bvid, title: track.title)
+        player.note("radio ui on \(bvid)")
+        await player.startSearchResultRadio(
+            BiliSearchItem(bvid: bvid, title: track.title, author: "",
+                           durationSeconds: 0, pic: nil, play: 0),
+            album: "电台")
+        print("HARNESS radioUIProbe probe: on[queue=\(player.queue.count) radioOn=\(player.isRadioOn) head=\(player.queue.first?.bvid ?? "nil")]"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "21-radio-ui")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("21-radio-ui") { cont.resume() }
+        }
+        player.removeRadioSeed(bvid: bvid)
+        player.removePlayHistory(bvid: bvid)
+        if let historyAt {
+            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt))
+        }
+        player.setRadio(on: false)
+        print("HARNESS radioUIProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) radioOn=\(player.isRadioOn)]"); fflush(stdout)
+        player.note("radio ui restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3191,6 +3227,13 @@ struct MusicHomeView: View {
                 // probe 本体在 runRadioStartProbe()：巨型 async 闭包留在
                 // body 会把 type-checker 推过悬崖（CI 47562399975/47562661459）。
                 Task<Void, Never> { await self.runRadioStartProbe() }
+            }, radioUIProbe: {
+                // 21-radio-ui: 电台运行态 UI 的净零探测——接管链同 20，
+                // 但 probe 内自驱 marker（radio on 状态自打 now-21 截图
+                // 窗口），ack 后再还原；本体在 runRadioUIProbe()（同悬崖
+                // 契约）。
+                print("HARNESS radioUIProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runRadioUIProbe() }
             })
         }
     }
@@ -3540,6 +3583,32 @@ struct MusicHomeView: View {
                     Image(systemName: "chevron.right")
                         .font(.caption2)
                         .foregroundStyle(PlayerStyle.muted)
+                }
+            }
+            // 电台运行态（YTM "Playing from" 的对应物）：radio on 时多
+            // 一行来源指示，右侧 xmark 一键关电台——setRadio(on: false)
+            // 状态层早就在（1810 行），此前 UI 零显示、开关无处可按。
+            if player.isRadioOn {
+                HStack(spacing: 4) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted)
+                    Text("电台播放中")
+                        .font(.caption)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 12)
+                    Button {
+                        player.setRadio(on: false)
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "xmark")
+                                .font(.caption2)
+                            Text("关电台")
+                                .font(.caption)
+                        }
+                        .foregroundStyle(PlayerStyle.muted)
+                    }
                 }
             }
         }
@@ -6011,6 +6080,19 @@ struct LibraryView: View {
                                                 .font(.footnote)
                                                 .foregroundStyle(PlayerStyle.muted)
                                                 .lineLimit(1)
+                                            // 播放中标记：radio on 且队列头就是
+                                            // 这颗种子时点亮（与 titleBlock 的
+                                            // 电台运行态行同源条件）。
+                                            if player.isRadioOn && player.queue.first?.bvid == bvid {
+                                                HStack(spacing: 4) {
+                                                    Image(systemName: "dot.radiowaves.left.and.right")
+                                                        .font(.caption2)
+                                                        .foregroundStyle(PlayerStyle.muted)
+                                                    Text("播放中")
+                                                        .font(.footnote)
+                                                        .foregroundStyle(PlayerStyle.muted)
+                                                }
+                                            }
                                         }
                                     }
                                     .buttonStyle(.plain)
