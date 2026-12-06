@@ -43,6 +43,7 @@ struct CorePlaybackTests {
         watchHistoryPauseChecks()
         failureAdvanceChecks()
         searchHistoryChecks()
+        playSearchHistoryRemoveChecks()
         biliDirectChecks()
         relatedDecodeChecks()
         rankingDecodeChecks()
@@ -893,6 +894,20 @@ struct CorePlaybackTests {
         precondition(LocalSearchHistory.all(defaults: defaults) == history, "the history round-trips through defaults")
         LocalSearchHistory.clearAll(defaults: defaults)
         precondition(LocalSearchHistory.all(defaults: defaults).isEmpty, "clearing search history empties the store")
+    }
+
+    /// Per-row ✕ on recent searches (LocalSearchHistory.removing): one
+    /// term drops while the rest keep their order, an absent term is a
+    /// no-op the caller can skip, the last term empties the list, and a
+    /// removed term can come back at the front through the record path.
+    static func playSearchHistoryRemoveChecks() {
+        let history = ["周深", "lofi", "陈奕迅"]
+        precondition(LocalSearchHistory.removing("lofi", from: history) == ["周深", "陈奕迅"], "removing a middle term keeps the survivors in order")
+        precondition(LocalSearchHistory.removing("缺席词", from: history) == history, "removing an absent term returns the list unchanged")
+        precondition(LocalSearchHistory.removing("周深", from: ["周深"]) == [], "removing the last term empties the list")
+        var updated = LocalSearchHistory.removing("陈奕迅", from: history)
+        updated = LocalSearchHistory.updated(updated, with: "陈奕迅")
+        precondition(updated == ["陈奕迅", "周深"], "a removed term re-records at the front")
     }
 
     /// Play-report outbox (LocalPendingPlays): one entry per unreported

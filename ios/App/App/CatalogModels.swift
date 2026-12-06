@@ -1162,6 +1162,14 @@ enum LocalSearchHistory {
     static func clearAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
     }
+
+    /// YouTube Music's per-row ✕ on recent searches: drops exactly one
+    /// term, keeping the rest in order. An absent term returns the list
+    /// unchanged so the caller can skip the write.
+    static func removing(_ term: String, from history: [String]) -> [String] {
+        let filtered = history.filter { $0 != term }
+        return filtered.count == history.count ? history : filtered
+    }
 }
 
 /// Play-report outbox: a server report that failed (offline blip, app kill)

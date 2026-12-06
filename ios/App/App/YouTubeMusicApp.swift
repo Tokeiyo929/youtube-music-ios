@@ -3334,6 +3334,34 @@ struct MusicHomeView: View {
         player.note("history page probe restored")
     }
 
+    /// 27-search-history: probe self-driven — saves two recent-search terms
+    /// into the store the search sheets read at init, presents the search
+    /// sheet whose empty-query head freezes the 最近搜索 rows with their
+    /// per-row ✕ buttons (feature 31), polls the ack, then closes the
+    /// sheet and restores the store net-zero from the saved pre-state
+    /// (the earlier search steps leave real terms behind, so the restore
+    /// must put them back verbatim). No network legs run in the probe
+    /// body, so 20s is the outer deadline before the result write.
+    func runSearchHistoryProbe() async {
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalSearchHistory.storageKey)
+        print("HARNESS searchHistoryProbe probe: pre-state terms=\(LocalSearchHistory.all().count)"); fflush(stdout)
+        LocalSearchHistory.save(["周杰伦 晴天", "陈奕迅 十年"])
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS searchHistoryProbe probe: search sheet settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "27-search-history")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("27-search-history") { cont.resume() }
+        }
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        if let oldHistory { defaults.set(oldHistory, forKey: LocalSearchHistory.storageKey) }
+        else { defaults.removeObject(forKey: LocalSearchHistory.storageKey) }
+        print("HARNESS searchHistoryProbe probe: restored terms=\(LocalSearchHistory.all().count)"); fflush(stdout)
+        player.note("search history probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3721,6 +3749,16 @@ struct MusicHomeView: View {
                 // 无网络腿，20s 外窗足够）。
                 print("HARNESS historyPageProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runHistoryPageProbe() }
+            }, searchHistoryProbe: {
+                // 27-search-history: 搜索历史单条删除的净零探测——两个
+                // 历史词条存入 sheet init 就读的存储 → 搜索 sheet 呈现
+                // （空 query 头部即 最近搜索 行 + 行尾 ✕）→ probe 内自驱
+                // marker，ack 后 sheet 关 + 词条表从保存的预态逐字还原
+                // （前面的搜索步已留下真实词条）；本体在
+                // runSearchHistoryProbe()（同悬崖契约，无网络腿，20s
+                // 外窗足够）。
+                print("HARNESS searchHistoryProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runSearchHistoryProbe() }
             })
         }
     }
@@ -5500,7 +5538,24 @@ struct MusicSearchView: View {
                         Button {
                             runSearch(term)
                         } label: {
-                            Label(term, systemImage: "clock.arrow.circlepath")
+                            HStack {
+                                Label(term, systemImage: "clock.arrow.circlepath")
+                                Spacer()
+                                // YouTube Music's per-row ✕: drops just this
+                                // term (feature 31). borderless keeps the
+                                // inner tap from falling through to the row.
+                                Button {
+                                    let updated = LocalSearchHistory.removing(term, from: searchHistory)
+                                    guard updated != searchHistory else { return }
+                                    searchHistory = updated
+                                    LocalSearchHistory.save(updated)
+                                } label: {
+                                    Image(systemName: "xmark.circle")
+                                        .foregroundStyle(PlayerStyle.muted)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("删除搜索记录\(term)")
+                            }
                         }
                     }
                     Button("清除搜索记录", role: .destructive) {
@@ -7079,7 +7134,24 @@ struct QueueView: View {
                                     query = term
                                     recordSearch()
                                 } label: {
-                                    Label(term, systemImage: "clock.arrow.circlepath")
+                                    HStack {
+                                        Label(term, systemImage: "clock.arrow.circlepath")
+                                        Spacer()
+                                        // Same per-row ✕ as the library search
+                                        // sheet (feature 31): borderless keeps
+                                        // the inner tap from selecting the row.
+                                        Button {
+                                            let updated = LocalSearchHistory.removing(term, from: searchHistory)
+                                            guard updated != searchHistory else { return }
+                                            searchHistory = updated
+                                            LocalSearchHistory.save(updated)
+                                        } label: {
+                                            Image(systemName: "xmark.circle")
+                                                .foregroundStyle(PlayerStyle.muted)
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .accessibilityLabel("删除搜索记录\(term)")
+                                    }
                                 }
                             }
                             Button("清除搜索记录", role: .destructive) {
