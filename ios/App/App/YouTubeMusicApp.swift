@@ -457,6 +457,16 @@ final class MusicPlayerModel {
         }
     }
 
+    /// Test-only entry for smoke 22: the search/radio drills leave the queue
+    /// head on a lyrics-less search track (47603161461: TRÍ KHÔN lyrics=0),
+    /// so the immersive capture plants the LRC-carrying sample track at
+    /// index 0 and plays it. Runs inside the model because the queue setter
+    /// is private(set) — the probe only sees the published reads.
+    func harnessPlaySampleHead() async {
+        queue.insert(.bilibiliSample, at: 0)
+        await play(at: 0)
+    }
+
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
@@ -2901,8 +2911,7 @@ struct MusicHomeView: View {
         // 搜索结果上（47603161461 铁证 TRÍ KHÔN lyrics=0）。直接把自带 LRC
         // 的样例曲塞回队列头再播——22 是链尾，进程随后终止，队列无需净零
         // 还原。
-        player.queue.insert(DemoTrack.bilibiliSample, at: 0)
-        await player.play(at: 0)
+        await player.harnessPlaySampleHead()
         print("HARNESS lyricsImmersiveProbe probe: reset head track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
         player.harnessPresentLyrics()
         try? await Task.sleep(nanoseconds: 2_500_000_000)
