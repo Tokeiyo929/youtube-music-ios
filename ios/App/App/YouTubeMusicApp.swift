@@ -463,8 +463,11 @@ final class MusicPlayerModel {
     /// index 0 and plays it. Runs inside the model because the queue setter
     /// is private(set) — the probe only sees the published reads.
     func harnessPlaySampleHead() async {
+        let id = ObjectIdentifier(self)
         queue.insert(.bilibiliSample, at: 0)
+        print("HARNESS sampleHead: self=\(id) head=\(queue.first?.bvid ?? "nil") count=\(queue.count) index=\(queueIndex)"); fflush(stdout)
         await play(at: 0)
+        print("HARNESS sampleHead: after track=\(track.title) lyrics=\(track.lyrics.count) index=\(queueIndex)"); fflush(stdout)
     }
 
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
@@ -2911,6 +2914,7 @@ struct MusicHomeView: View {
         // 搜索结果上（47603161461 铁证 TRÍ KHÔN lyrics=0）。直接把自带 LRC
         // 的样例曲塞回队列头再播——22 是链尾，进程随后终止，队列无需净零
         // 还原。
+        print("HARNESS lyricsImmersiveProbe probe: player=\(ObjectIdentifier(player))"); fflush(stdout)
         await player.harnessPlaySampleHead()
         print("HARNESS lyricsImmersiveProbe probe: reset head track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
         player.harnessPresentLyrics()
