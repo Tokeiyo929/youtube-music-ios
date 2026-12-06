@@ -4663,7 +4663,7 @@ struct MusicHomeView: View {
             bvid: DemoTrack.bilibiliSample.bvid,
             title: DemoTrack.bilibiliSample.title,
             author: DemoTrack.bilibiliSample.artist,
-            durationSeconds: DemoTrack.bilibiliSample.duration,
+            durationSeconds: Int(DemoTrack.bilibiliSample.duration),
             pic: nil,
             play: 1
         )
@@ -4676,14 +4676,14 @@ struct MusicHomeView: View {
             if buffered > 0.01 { break }
         }
         print("HARNESS bufferedBarProbe probe: buffered=\(Int(buffered * 100))% playing=\(player.track.bvid) expected=\(hit.bvid)"); fflush(stdout)
-        player.isVideoFullscreen = true
+        isVideoFullscreen = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         print("HARNESS bufferedBarProbe probe: writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "53-buffered-bar")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("53-buffered-bar") { cont.resume() }
         }
-        player.isVideoFullscreen = false
+        isVideoFullscreen = false
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.harnessRestoreQueue(storedRows: snap.rows, storedIndex: snap.index, storedTrack: snap.track)
         try? await Task.sleep(nanoseconds: 800_000_000)
