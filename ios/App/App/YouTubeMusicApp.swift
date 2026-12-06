@@ -500,6 +500,33 @@ final class MusicPlayerModel {
         }
     }
 
+    /// Test-only entries for the 23-recap probe: the view cannot write the
+    /// private(set) mirrors, so the model owns both directions. Seed writes
+    /// both stores through the same paths recordPlay maintains and refreshes
+    /// the mirrors from them; restore writes the captured store objects back
+    /// untouched (Any?, never re-typed) and reinstates the captured mirror
+    /// snapshot.
+    func harnessSeedRecap(tally: [String: Int], history: [String: Double]) {
+        let defaults = UserDefaults.standard
+        defaults.set(tally, forKey: LocalPlayCounter.storageKey)
+        defaults.set(history, forKey: LocalPlayHistory.storageKey)
+        playCounts = LocalPlayCounter.counts()
+        localPlayCounts = playCounts
+        recentBvids = LocalPlayHistory.recentBvids()
+    }
+
+    func harnessRestoreRecap(storedTally: Any?, storedHistory: Any?,
+                             mirrorCounts: [String: Int], mirrorLocal: [String: Int], mirrorRecent: [String]) {
+        let defaults = UserDefaults.standard
+        if let storedTally { defaults.set(storedTally, forKey: LocalPlayCounter.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayCounter.storageKey) }
+        if let storedHistory { defaults.set(storedHistory, forKey: LocalPlayHistory.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
+        playCounts = mirrorCounts
+        localPlayCounts = mirrorLocal
+        recentBvids = mirrorRecent
+    }
+
     /// Test-only entry for the smoke tour's share capture: the share chip is
     /// a SwiftUI Menu holding ShareLink, and a Menu cannot be opened
     /// programmatically — so the tour presents the same system share sheet
@@ -2950,8 +2977,9 @@ struct MusicHomeView: View {
         print("HARNESS lyricsImmersiveProbe probe: planted"); fflush(stdout)
         // 队列头也不可靠：前面的搜索/电台演练让 index 0 停在 lyrics:[] 的
         // 搜索结果上（47603161461 铁证 TRÍ KHÔN lyrics=0）。直接把自带 LRC
-        // 的样例曲塞回队列头再播——22 是链尾，进程随后终止，队列无需净零
-        // 还原。
+        // 的样例曲塞回队列头再播——队列无需净零还原（23 的 probe 恰恰从
+        // 活队列种回顾数据），但歌词 sheet 必须收起：23 会在它之上再呈现
+        // 回顾 sheet，叠层呈现会让截图面混入歌词残留。
         print("HARNESS lyricsImmersiveProbe probe: player=\(ObjectIdentifier(player))"); fflush(stdout)
         player.harnessShowSampleHead()
         print("HARNESS lyricsImmersiveProbe probe: reset head track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
@@ -2963,6 +2991,9 @@ struct MusicHomeView: View {
             TestHarness.waitForAck("22-lyrics-immersive") { cont.resume() }
         }
         LyricScale.LyricsImmersiveSeed.clear()
+        // 收起歌词 sheet，把呈现面还给播放器：23 的回顾 sheet 从这里
+        // 之后约 15-18s 才呈现，dismissal 动画早已结束，无呈现竞态。
+        player.isLyricsPresented = false
         print("HARNESS lyricsImmersiveProbe probe: restored seed exists=\(UserDefaults.standard.object(forKey: LyricScale.LyricsImmersiveSeed.key) != nil)"); fflush(stdout)
         player.note("lyrics immersive probe restored")
     }
@@ -2981,16 +3012,19 @@ struct MusicHomeView: View {
         let defaults = UserDefaults.standard
         let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
         let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
-        // Explicit restore instead of a defer: the refresh statements
-        // below must run after the stores are reset, and a defer would
-        // execute only at scope exit — after them.
+        let oldCounts = player.playCounts
+        let oldLocal = player.localPlayCounts
+        let oldRecent = player.recentBvids
         // Seed the tally from the live queue: 12/5/2 plays across up to
         // three distinct queued bvids. Queue-resolvable ids keep every
         // card meaningful — titles resolve, durations count into the
         // minutes estimate (12*duration + 5*duration + 2*duration > 0),
         // and nothing here depends on which tracks the runner's network
-        // legs left in the queue.
-        let seedBvids = Array(Dictionary(queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(3)
+        // legs left in the queue. Stores and their private(set) mirrors
+        // both go through the model's test-only entries — the view cannot
+        // assign the mirrors directly, and store writes must land through
+        // the same paths recordPlay maintains.
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(3)
         guard !seedBvids.isEmpty else {
             print("HARNESS recapProbe probe: empty queue, aborting seed"); fflush(stdout)
             return
@@ -3000,9 +3034,6 @@ struct MusicHomeView: View {
         for (index, bvid) in seedBvids.enumerated() {
             tally[bvid] = seedCounts[index]
         }
-        defaults.set(tally, forKey: LocalPlayCounter.storageKey)
-        playCounts = LocalPlayCounter.counts()
-        localPlayCounts = playCounts
         // History stamps: today, yesterday, three days back — three
         // distinct calendar days inside the 7-day activity window.
         let now = Date()
@@ -3010,28 +3041,24 @@ struct MusicHomeView: View {
         for (index, bvid) in seedBvids.enumerated() {
             history[bvid] = now.addingTimeInterval(Double(index) * -86400).timeIntervalSince1970
         }
-        defaults.set(history, forKey: LocalPlayHistory.storageKey)
-        print("HARNESS recapProbe probe: seeded \(tally.count) tracks total=\(ListenStats.totalPlays(playCounts))"); fflush(stdout)
+        player.harnessSeedRecap(tally: tally, history: history)
+        print("HARNESS recapProbe probe: seeded \(tally.count) tracks total=\(player.listenStatsTotal) minutes=\(player.listenStatsMinutes)"); fflush(stdout)
         // Present over the foreground player and freeze the seeded sheet.
-        isRecapPresented = true
+        player.isRecapPresented = true
         try? await Task.sleep(nanoseconds: 2_500_000_000)
         print("HARNESS recapProbe probe: sheet settle elapsed, writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "23-recap")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("23-recap") { cont.resume() }
         }
-        isRecapPresented = false
-        // Net-zero restore of both stores, then refresh the in-memory
-        // mirrors so the probe leaves zero residue on the player.
-        if let oldTally { defaults.set(oldTally, forKey: LocalPlayCounter.storageKey) }
-        else { defaults.removeObject(forKey: LocalPlayCounter.storageKey) }
-        if let oldHistory { defaults.set(oldHistory, forKey: LocalPlayHistory.storageKey) }
-        else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
-        playCounts = LocalPlayCounter.counts()
-        localPlayCounts = playCounts
-        recentBvids = LocalPlayHistory.recentBvids()
+        player.isRecapPresented = false
+        // Net-zero restore of both stores plus the captured mirror
+        // snapshot, all through the model's test-only entry, so the probe
+        // leaves zero residue on either layer.
+        player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
+                                   mirrorCounts: oldCounts, mirrorLocal: oldLocal, mirrorRecent: oldRecent)
         print("HARNESS recapProbe probe: restored tally exists=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
-        note("recap probe restored")
+        player.note("recap probe restored")
     }
 
     var body: some View {
