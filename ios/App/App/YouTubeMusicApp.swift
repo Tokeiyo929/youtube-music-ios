@@ -589,6 +589,61 @@ final class MusicPlayerModel {
         print("HARNESS ipad pane seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// Test-only snapshot for 52-clear-played: hands the probe the pre-state
+    /// queue array, cursor and sounding track as opaque values (Any?, never
+    /// re-typed at capture) so the later restore can write them back
+    /// untouched — same contract as harnessSeedRecap's store restore.
+    func harnessSnapshotQueue() -> (rows: Any?, index: Int, track: Any?) {
+        (queue, queueIndex, track)
+    }
+
+    /// Test-only queue seeding for 52-clear-played: plants a five-row queue
+    /// with the cursor parked on row 2 so the played prefix is non-empty,
+    /// all without mounting a stream (the smoke contract — the sounding
+    /// track is untouched; the row titles stay ASCII because
+    /// swiftui-cjk-minimumscalefactor drops glyphs under compression, and
+    /// the capture sits in the queue sheet's toolbar chip row). The seed
+    /// rides the same persisted didSet path every queue mutation uses.
+    func harnessSeedQueue() {
+        let base = DemoTrack.bilibiliSample
+        queue = (0..<5).map { i -> DemoTrack in
+            DemoTrack(
+                title: "row\(i)",
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid + UInt64(i * 100),
+                duration: base.duration,
+                playCount: base.playCount,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        queueIndex = 2
+        print("HARNESS queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only restore for 52-clear-played: writes the captured Any?
+    /// pre-state back (falling back to the default queue when nothing was
+    /// captured), reinstates the cursor, and re-mounts the sounding track's
+    /// timeline snapshot without a play call.
+    func harnessRestoreQueue(storedRows: Any?, storedIndex: Int, storedTrack: Any?) {
+        if let rows = storedRows as? [DemoTrack] {
+            queue = rows
+        } else {
+            queue = [.bilibiliSample]
+        }
+        queueIndex = storedIndex
+        if let restored = storedTrack as? DemoTrack {
+            track = restored
+            resetTimeline(for: restored)
+        }
+        print("HARNESS queue restore: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
     /// harness and reports back through the overlay, so the 03-lyrics capture
     /// proves both that the request fired and that the flag stuck.
@@ -1149,6 +1204,39 @@ final class MusicPlayerModel {
         let tail = queue[(queueIndex + 1)...].filter { keep.contains($0.bvid) }
         queue = Array(queue[...queueIndex]) + tail
         note("up next cleared, \(tail.count) kept")
+    }
+
+    /// The queue indices whose rows 歌单/我喜欢的音乐 pages own — the same
+    /// protection clearUpNext grants the tail, mirrored onto the played
+    /// prefix for 52's trim: those pages map onto the queue by bvid, so a
+    /// dropped row folds its page out of itself until the refresh rebuilds.
+    private var protectedQueueIndices: Set<Int> {
+        let keep = likedBvids.union(playlists.flatMap { $0.bvids })
+        return Set(queue.indices.filter { keep.contains(queue[$0].bvid) })
+    }
+
+    /// 52's 清除已播 (the queue toolbar's played-prefix trim): every row
+    /// before the playing one leaves, with the same 歌单/我喜欢的音乐
+    /// protection clearUpNext grants the tail. The playing cursor lands on
+    /// the trimmed order's own playing position (survivors.firstIndex),
+    /// the same removal reasoning removeQueue follows. No undo: the
+    /// snackbar's single-row snapshot cannot express a batch, and the
+    /// toolbar's other destructive taps are all reversible siblings.
+    /// Returns the toast wording for the snackbar, nil when the pure gate
+    /// refused (playing at 0 means no played prefix exists).
+    @discardableResult
+    func clearPlayed() -> String? {
+        guard let survivors = PlaybackState.playedSurvivors(count: queue.count,
+                                                             playing: queueIndex,
+                                                             keep: protectedQueueIndices),
+              queue.count - survivors.count > 0 else { return nil }
+        let removed = queue.count - survivors.count
+        let kept = survivors.count - (queue.count - queueIndex)
+        queue = survivors.map { queue[$0] }
+        queueIndex = survivors.firstIndex(of: queueIndex) ?? queueIndex
+        let toast = PlaybackState.clearPlayedToast(removed: removed, kept: kept)
+        note(toast)
+        return toast
     }
 
     func cycleRepeatMode() {
@@ -4508,6 +4596,42 @@ struct MusicHomeView: View {
         player.note("a-b loop probe restored")
     }
 
+    func runClearPlayedProbe() async {
+        // Same serialization contract as 51: the +3s dispatch fires while 51
+        // still holds its ack, so the probe waits before touching the queue.
+        // The trim walks the feature's own path: snapshot the pre-state
+        // queue, seed five rows with the cursor parked on row 2, run the
+        // model's clearPlayed() (removing the two played rows), and the
+        // queue sheet freezes the POST-trim list — three rows with the
+        // cursor on the former row 2, its toolbar reading the new 清除已播
+        // button (disabled at index 0) beside its tail-clear sibling. The
+        // restore writes the captured Any? pre-state back untouched; the
+        // trim math itself is core-pinned.
+        print("HARNESS clearPlayedProbe probe: waiting for 51 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("51-abloop") { cont.resume() }
+        }
+        let snap = player.harnessSnapshotQueue()
+        print("HARNESS clearPlayedProbe probe: pre-state index=\(snap.index) rowsCaptured=\(snap.rows != nil)"); fflush(stdout)
+        player.harnessSeedQueue()
+        print("HARNESS clearPlayedProbe probe: seeded, trimming played prefix"); fflush(stdout)
+        let toast = player.clearPlayed()
+        print("HARNESS clearPlayedProbe probe: toast=\(toast ?? "nil") count=\(player.queue.count) index=\(player.queueIndex) expected=3/0"); fflush(stdout)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS clearPlayedProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "52-clear-played")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("52-clear-played") { cont.resume() }
+        }
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: snap.rows, storedIndex: snap.index, storedTrack: snap.track)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS clearPlayedProbe probe: restored index=\(player.queueIndex) count=\(player.queue.count) expected=\(snap.index)/\(snap.rows.map { (($0 as? [DemoTrack])?.count ?? -1) } ?? -1)"); fflush(stdout)
+        player.note("clear played probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4903,6 +5027,16 @@ struct MusicHomeView: View {
                 // runABLoopProbe()，同悬崖契约，无网络腿）。
                 print("HARNESS abLoopProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runABLoopProbe() }
+            }, clearPlayedProbe: {
+                // 52-clear-played: 清除已播的净零探测——先等 51 的 ack 串行
+                // 化，快照队列预态（Any? 不重定型），种 5 行游标停 2，走
+                // model 的 clearPlayed()（本特性本体）裁掉已播前缀，拉起
+                // 队列 sheet（截图冻结裁后 3 行 + toolbar 新 清除已播
+                // 按钮，与 04-queue 的单行队列成像素对照；裁剪数学由 core
+                // 纯函数钉住），ack 后关 sheet 回写预态还原（本体在
+                // runClearPlayedProbe()，同悬崖契约，无网络腿）。
+                print("HARNESS clearPlayedProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runClearPlayedProbe() }
             })
         }
     }
@@ -8798,6 +8932,19 @@ struct QueueView: View {
                     }
                     .accessibilityLabel("清除接下来播放")
                     .disabled(player.queueIndex + 1 >= player.queue.count)
+                }
+                // 52's 清除已播 (the played-prefix trim, the mirror of the
+                // tail clear): one tap drops the played rows before the
+                // cursor; 歌单/喜欢 rows in the head survive so their pages
+                // keep their content.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) {
+                        player.clearPlayed()
+                    } label: {
+                        Image(systemName: "arrow.down.to.line")
+                    }
+                    .accessibilityLabel("清除已播")
+                    .disabled(player.queueIndex <= 0)
                 }
                 // 48's 清空队列 (YTM's clear queue): only the playing row
                 // survives — the sounding track never drops, and the

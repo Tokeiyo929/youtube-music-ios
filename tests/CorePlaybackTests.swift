@@ -39,6 +39,7 @@ struct CorePlaybackTests {
         videoGravityChecks()
         backdropChecks()
         abLoopChecks()
+        clearPlayedChecks()
         lyricCardChecks()
         streamCacheChecks()
         precacheOrderChecks()
@@ -945,6 +946,26 @@ struct CorePlaybackTests {
         precondition(PlaybackState.abLoopLabel(start: 0.256, end: nil) == "A-B A:26%", "the percent rounds")
         precondition(PlaybackState.abLoopLabel(start: 0.3, end: 0.8) == "A-B 30-80%", "a full window labels both ends")
         precondition(PlaybackState.abLoopLabel(start: nil, end: 0.7) == "A-B 循环", "a lone end labels the plain name")
+    }
+
+    /// 52's clear-played: the played-prefix trim returns the POST-trim
+    /// index order into the original queue — protected played rows first,
+    /// then everything from the cursor on — and refuses when no played
+    /// prefix exists (playing at 0, a single-row queue, or an out-of-range
+    /// cursor); the toast names both the removed and kept counts because
+    /// the keep set makes them asymmetric.
+    static func clearPlayedChecks() {
+        precondition(PlaybackState.playedSurvivors(count: 5, playing: 2, keep: []) == [2, 3, 4], "an unprotected prefix drops whole")
+        precondition(PlaybackState.playedSurvivors(count: 5, playing: 2, keep: [0]) == [0, 2, 3, 4], "a protected played row keeps its place ahead of the cursor")
+        precondition(PlaybackState.playedSurvivors(count: 5, playing: 2, keep: [0, 1]) == [0, 1, 2, 3, 4], "a fully protected prefix keeps everything")
+        precondition(PlaybackState.playedSurvivors(count: 5, playing: 4, keep: [1, 3]) == [1, 3, 4], "scattered protection keeps exactly the kept rows")
+        precondition(PlaybackState.playedSurvivors(count: 5, playing: 4, keep: []) == [4], "a full played prefix leaves only the playing row")
+        precondition(PlaybackState.playedSurvivors(count: 5, playing: 0, keep: [0]) == nil, "a cursor at the head means no played prefix to trim")
+        precondition(PlaybackState.playedSurvivors(count: 1, playing: 0, keep: []) == nil, "a single-row queue has nothing to trim")
+        precondition(PlaybackState.playedSurvivors(count: 5, playing: 5, keep: []) == nil, "an out-of-range cursor refuses")
+        precondition(PlaybackState.playedSurvivors(count: 5, playing: -1, keep: []) == nil, "a negative cursor refuses")
+        precondition(PlaybackState.clearPlayedToast(removed: 2, kept: 0) == "已清除已播：移出 2 首，保留 0 首", "the toast names a bare removal")
+        precondition(PlaybackState.clearPlayedToast(removed: 3, kept: 1) == "已清除已播：移出 3 首，保留 1 首", "the toast names the protected survivor")
     }
 
     /// Lyric share card (LyricShareCard): the window math keeps the active

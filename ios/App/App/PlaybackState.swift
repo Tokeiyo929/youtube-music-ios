@@ -202,6 +202,30 @@ struct PlaybackState {
         "已清空队列：移出 \(removed) 首"
     }
 
+    /// 52's 清除已播 (the queue toolbar's played-prefix trim, the mirror
+    /// of clearUpNext): every played row (0..<playing) leaves, except rows
+    /// the keep set protects — 歌单/我喜欢的音乐 pages map onto the queue
+    /// by bvid, so dropping their rows would fold the page out of itself,
+    /// exactly the tail-clear invariant mirrored onto the head. Returns
+    /// the POST-trim index order into the ORIGINAL queue (the same
+    /// contract removed() honors), or nil when there is nothing to trim:
+    /// playing == 0 means no played prefix exists. Pure index math so the
+    /// core test layer pins the survivors and the refusals.
+    static func playedSurvivors(count: Int, playing: Int, keep: Set<Int>) -> [Int]? {
+        guard count > 1, (0..<count).contains(playing), playing > 0 else { return nil }
+        var order = Array(0..<playing).filter { keep.contains($0) }
+        order += Array(playing..<count)
+        return order
+    }
+
+    /// 52's clear-played toast wording: names how many played rows left
+    /// and how many protected rows survived — the keep set makes the two
+    /// counts asymmetric, so the toast reports both. Pure for the core
+    /// test layer.
+    static func clearPlayedToast(removed: Int, kept: Int) -> String {
+        "已清除已播：移出 \(removed) 首，保留 \(kept) 首"
+    }
+
     /// The inverse of removed() for the snackbar's 撤销: the index one
     /// removed row re-enters at, and where the playing cursor lands so it
     /// keeps pointing at the row that was sounding — an insert at or before
