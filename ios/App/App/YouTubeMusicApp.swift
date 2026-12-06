@@ -3302,12 +3302,16 @@ struct MusicHomeView: View {
         for (index, bvid) in seedBvids.enumerated() {
             entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
         }
-        // One queue-orphan entry with a record-time snapshot title, so the
-        // capture freezes the 快照 branch of historyRow too — the stored
-        // title a track keeps after leaving the queue (feature 28/29).
-        entries["BV1d6Et6WE8E"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
-        LocalPlayHistory.saveTitle("历史快照样例", for: "BV1d6Et6WE8E")
-        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1d6Et6WE8E")
+        // One queue-orphan entry with a record-time snapshot title AND
+        // cover, so the capture freezes the 快照 branch of historyRow too —
+        // the stored title/pic a track keeps after leaving the queue
+        // (feature 28/29/30). The bvid must stay OFF the queue: BV1d6Et6WE8E
+        // is the sample track's own id, and seeding it here only overwrote
+        // that queue row's timestamp — historyRow kept resolving the entry
+        // through the queue and the snapshot branch never rendered.
+        entries["BV1FT30Orphan0"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
+        LocalPlayHistory.saveTitle("历史快照样例", for: "BV1FT30Orphan0")
+        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
         player.harnessSeedHistoryPage(entries: entries)
         let buckets = LocalPlayHistory.groups(from: player.historyTally())
         print("HARNESS historyPageProbe probe: seeded \(entries.count) entries buckets=\(buckets.map(\.label))"); fflush(stdout)
