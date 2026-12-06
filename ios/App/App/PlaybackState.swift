@@ -352,6 +352,24 @@ struct PlaybackState {
         }
     }
 
+    /// feat 53 进度条缓冲段's ratio: loaded time ranges arrive as
+    /// (start, end) second pairs and the bar paints "buffered from 0" as
+    /// one light segment, so only ranges that actually cover 0 (or begin
+    /// negative and clamp to it) contribute their farthest end — a range
+    /// born after a mid-track seek says nothing about the bytes before
+    /// its start. Malformed rows (NaN, inverted) are dropped, the
+    /// surviving end clamps to the duration, and no duration or no
+    /// covering range reads 0. Pure so the core test layer pins it.
+    static func bufferedFraction(ranges: [(Double, Double)], duration: Double) -> Double {
+        guard duration > 0, duration.isFinite else { return 0 }
+        var farthest: Double = 0
+        for (start, end) in ranges {
+            guard start.isFinite, end.isFinite, start < end, start <= 0 else { continue }
+            farthest = max(farthest, min(end, duration))
+        }
+        return farthest / duration
+    }
+
     /// 自动连播 rows that outlive a catalog refresh: the related tracks
     /// aren't catalog rows, so the whole-queue replacement would evaporate
     /// them — these re-attach after the fresh queue in their original

@@ -312,6 +312,18 @@ final class MusicPlayerModel {
     private(set) var playCounts: [String: Int] = [:]
     var duration: Double { playbackState.duration }
     var elapsedSeconds: Double { progress * duration }
+    /// feat 53 进度条缓冲段: the active item's loaded ranges compressed
+    /// into (start, end) second pairs and fed through the core ratio.
+    /// AVPlayer isn't @Observable, so the bar refreshes on the 0.5s sync
+    /// tick's progress writes instead of its own KVO — 0.5s granularity
+    /// is exactly how the system scrubber reads anyway.
+    var bufferedProgress: Double {
+        let ranges = activePlayer.currentItem?.loadedTimeRanges.map { range -> (Double, Double) in
+            let r = range.timeRangeValue
+            return (r.start.seconds, r.start.seconds + r.duration.seconds)
+        } ?? []
+        return PlaybackState.bufferedFraction(ranges: ranges, duration: playbackState.duration)
+    }
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
     /// Newest-first diagnostics lines shown on the player screen; keeps a
@@ -4632,6 +4644,54 @@ struct MusicHomeView: View {
         player.note("clear played probe restored")
     }
 
+    func runBufferedBarProbe() async {
+        // The buffered-bar probe exercises the one lane where the feature
+        // only becomes visible with real data: since 16-restart the parked
+        // search results are empty, so the probe plants the sample track's
+        // bvid as a hit and plays it through the production playSearchResult
+        // chain (resolve → mount → buffer). Once loadedTimeRanges produces a
+        // nonzero bufferedProgress, the full-screen cover freezes the
+        // ScrubSlider with its new trailing buffered bar. The restore writes
+        // the captured pre-state back and parks nil results again.
+        print("HARNESS bufferedBarProbe probe: waiting for 52 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("52-clear-played") { cont.resume() }
+        }
+        let snap = player.harnessSnapshotQueue()
+        print("HARNESS bufferedBarProbe probe: pre-state index=\(snap.index) rowsCaptured=\(snap.rows != nil)"); fflush(stdout)
+        let hit = BiliSearchItem(
+            bvid: DemoTrack.bilibiliSample.bvid,
+            title: DemoTrack.bilibiliSample.title,
+            author: DemoTrack.bilibiliSample.artist,
+            durationSeconds: DemoTrack.bilibiliSample.duration,
+            pic: nil,
+            play: 1
+        )
+        player.harnessSearchResults = [hit]
+        player.harnessPlaySearchHit()
+        var buffered = 0.0
+        for _ in 0..<20 {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            buffered = player.bufferedProgress
+            if buffered > 0.01 { break }
+        }
+        print("HARNESS bufferedBarProbe probe: buffered=\(Int(buffered * 100))% playing=\(player.track.bvid) expected=\(hit.bvid)"); fflush(stdout)
+        player.isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS bufferedBarProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "53-buffered-bar")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("53-buffered-bar") { cont.resume() }
+        }
+        player.isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: snap.rows, storedIndex: snap.index, storedTrack: snap.track)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessSearchResults = nil
+        print("HARNESS bufferedBarProbe probe: restored index=\(player.queueIndex) count=\(player.queue.count) buffered=\(Int(player.bufferedProgress * 100))%"); fflush(stdout)
+        player.note("buffered bar probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -5037,6 +5097,15 @@ struct MusicHomeView: View {
                 // runClearPlayedProbe()，同悬崖契约，无网络腿）。
                 print("HARNESS clearPlayedProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runClearPlayedProbe() }
+            }, bufferedBarProbe: {
+                // 53-buffered-bar: 进度条缓冲段的净零探测——先等 52 的 ack
+                // 串行化，快照队列预态，把样例曲 bvid 种成搜索 hit 走
+                // playSearchResult 生产链（解析→挂载→缓冲），等
+                // bufferedProgress 非零（真挂流车道，09 先例）后拉起全屏
+                // cover 截图冻结进度条新缓冲段，ack 后关全屏回写预态还原
+                // （本体在 runBufferedBarProbe()，同悬崖契约）。
+                print("HARNESS bufferedBarProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runBufferedBarProbe() }
             })
         }
     }
@@ -9782,32 +9851,44 @@ private struct ScrubSlider: View {
     @State private var isScrubbing = false
     @State private var preview: Double = 0
     var body: some View {
-        Slider(
-            value: Binding(
-                get: { isScrubbing ? preview : model.progress },
-                set: { preview = $0; isScrubbing = true }
-            ),
-            onEditingChanged: { editing in
-                if !editing {
-                    isScrubbing = false
-                    model.seek(preview)
+        GeometryReader { geo in
+            let width = geo.size.width
+            let fraction = min(max(isScrubbing ? preview : model.progress, 0), 1)
+            let buffered = min(max(model.bufferedProgress, 0), 1)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.3)).frame(height: 3)
+                Capsule().fill(.white.opacity(0.45)).frame(width: buffered * width, height: 3)
+                Capsule().fill(.white).frame(width: fraction * width, height: 3)
+                Circle().fill(.white).frame(width: 12, height: 12)
+                    .offset(x: fraction * width - 6)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        preview = min(max(value.location.x / width, 0), 1)
+                        isScrubbing = true
+                    }
+                    .onEnded { _ in
+                        isScrubbing = false
+                        model.seek(preview)
+                    }
+            )
+            .overlay(alignment: .bottom) {
+                if isScrubbing {
+                    Text(PlaybackState.clockText(preview * model.duration))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .offset(y: 16)
+                        .transition(.opacity)
                 }
             }
-        )
-        .tint(.white)
-        .overlay(alignment: .bottom) {
-            if isScrubbing {
-                Text(PlaybackState.clockText(preview * model.duration))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(.black.opacity(0.55), in: Capsule())
-                    .offset(y: 16)
-                    .transition(.opacity)
-            }
+            .animation(.easeInOut(duration: 0.15), value: isScrubbing)
         }
-        .animation(.easeInOut(duration: 0.15), value: isScrubbing)
+        .frame(height: 16)
     }
 }
 
