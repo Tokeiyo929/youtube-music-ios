@@ -187,6 +187,21 @@ struct PlaybackState {
         "已从队列中移出：\(title)"
     }
 
+    /// 48's 清空队列 (YTM's clear-queue entry in the queue menu): only the
+    /// playing row survives — the queue always keeps the track that's
+    /// sounding, the same invariant removal upholds. Pure index math so the
+    /// core test layer pins the refusals; nil when there is nothing to clear.
+    static func clearedSurvivors(count: Int, playing: Int) -> [Int]? {
+        guard count > 1, (0..<count).contains(playing) else { return nil }
+        return [playing]
+    }
+
+    /// 48's clear-queue toast wording (YTM's queue-cleared toast): names
+    /// how many rows left. Pure so the core test layer pins the wording.
+    static func clearQueueToast(removed: Int) -> String {
+        "已清空队列：移出 \(removed) 首"
+    }
+
     /// The inverse of removed() for the snackbar's 撤销: the index one
     /// removed row re-enters at, and where the playing cursor lands so it
     /// keeps pointing at the row that was sounding — an insert at or before

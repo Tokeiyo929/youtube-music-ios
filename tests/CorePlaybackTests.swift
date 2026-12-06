@@ -25,6 +25,7 @@ struct CorePlaybackTests {
         playNextChecks()
         insertNextChecks()
         removeQueueChecks()
+        clearQueueChecks()
         undoRemovalChecks()
         removalToastChecks()
         blockedAdvanceChecks()
@@ -34,6 +35,7 @@ struct CorePlaybackTests {
         danmakuDensityChecks()
         danmakuFontScaleChecks()
         danmakuPersistChecks()
+        danmakuOffsetChecks()
         lyricCardChecks()
         streamCacheChecks()
         precacheOrderChecks()
@@ -506,6 +508,24 @@ struct CorePlaybackTests {
         precondition(PlaybackState.removed(count: 1, playing: 0, target: 0) == nil, "a one-track queue has nothing to remove")
     }
 
+    /// 48's clear queue (PlaybackState.clearedSurvivors): only the playing
+    /// row survives, so the queue keeps the track that's sounding — the
+    /// same invariant removal upholds. Invalid input is inert.
+    static func clearQueueChecks() {
+        // Mid-queue playing row survives; only its own index comes back.
+        precondition(PlaybackState.clearedSurvivors(count: 5, playing: 3) == [3], "the playing row is the only survivor")
+        // Boundary: playing row at either end survives the same way.
+        precondition(PlaybackState.clearedSurvivors(count: 5, playing: 0) == [0], "the first row survives")
+        precondition(PlaybackState.clearedSurvivors(count: 5, playing: 4) == [4], "the last row survives")
+        // Invalid input is inert.
+        precondition(PlaybackState.clearedSurvivors(count: 1, playing: 0) == nil, "a one-track queue has nothing to clear")
+        precondition(PlaybackState.clearedSurvivors(count: 0, playing: 0) == nil, "an empty queue is refused")
+        precondition(PlaybackState.clearedSurvivors(count: 5, playing: 5) == nil, "an out-of-range playing index is refused")
+        precondition(PlaybackState.clearedSurvivors(count: 5, playing: -1) == nil, "a negative playing index is refused")
+        // Wording pin: the toast names how many rows left.
+        precondition(PlaybackState.clearQueueToast(removed: 4) == "已清空队列：移出 4 首", "the toast counts the rows that left")
+    }
+
     /// Undo one removal (PlaybackState.undoRemoval): the row re-enters at
     /// its original post-removal index and the playing cursor keeps
     /// pointing at the row that was sounding — inserts at or before the
@@ -788,6 +808,50 @@ struct CorePlaybackTests {
         for step in DanmakuSettings.speeds {
             precondition(DanmakuSettings.sanitizedSpeed(step) == step, "speed step \(step) round-trips")
         }
+    }
+
+    /// feat 48 弹幕校时 (DanmakuSettings offsets): the stepped cycle walks
+    /// 0s → +3s → -3s and back, the label renders signed seconds, the
+    /// sanitizer admits only the walk's own steps (foreign/negative/NaN
+    /// fall to 0s so a mangled persisted value can neither wedge the cycle
+    /// nor hold a non-finite Double), and the overlay's clock shift moves a
+    /// comment's onset by +offset — positive delays, negative advances.
+    static func danmakuOffsetChecks() {
+        precondition(DanmakuSettings.nextOffset(after: 0) == 3, "the cycle steps from 0s to +3s")
+        precondition(DanmakuSettings.nextOffset(after: 3) == -3, "the cycle steps from +3s to -3s")
+        precondition(DanmakuSettings.nextOffset(after: -3) == 0, "the cycle wraps -3s back to 0s")
+        precondition(DanmakuSettings.nextOffset(after: 1.7) == 0, "a foreign current restarts the cycle at 0s")
+        precondition(DanmakuSettings.nextOffset(after: .nan) == 0, "NaN is foreign to the cycle and restarts it")
+
+        precondition(DanmakuSettings.offsetLabel(for: 0) == "校时 0s", "the zero step labels unsigned")
+        precondition(DanmakuSettings.offsetLabel(for: 3) == "校时 +3s", "a positive step labels signed")
+        precondition(DanmakuSettings.offsetLabel(for: -3) == "校时 -3s", "a negative step labels signed")
+
+        precondition(DanmakuSettings.sanitizedOffset(0) == 0, "the zero step survives verbatim")
+        precondition(DanmakuSettings.sanitizedOffset(3) == 3, "step +3s survives verbatim")
+        precondition(DanmakuSettings.sanitizedOffset(-3) == -3, "step -3s survives verbatim")
+        precondition(DanmakuSettings.sanitizedOffset(1.7) == 0, "a foreign offset falls back to 0s")
+        precondition(DanmakuSettings.sanitizedOffset(-9.5) == 0, "an off-table negative falls back to 0s")
+        precondition(DanmakuSettings.sanitizedOffset(Double.nan) == 0, "NaN fails the tolerance walk and falls back")
+        precondition(DanmakuSettings.sanitizedOffset(Double.infinity) == 0, "an infinity falls back to 0s")
+
+        // The sanitizer and the cycle walk agree on what "current" means:
+        // every cycle output re-sanitizes to itself, so a chip tap's
+        // persisted write always re-seeds to the same step on the next
+        // launch.
+        for step in DanmakuSettings.offsets {
+            precondition(DanmakuSettings.sanitizedOffset(step) == step, "offset step \(step) round-trips")
+        }
+
+        // The clock shift's sign contract: a comment at video-time t
+        // renders at t + offset, so the overlay samples offset seconds
+        // earlier. Positive delays (a t=0 comment first appears at clock
+        // 3), negative advances (a t=0 comment already 3s into its window
+        // at clock 0).
+        precondition(DanmakuSettings.shiftedClock(0, offset: 0) == 0, "an unshifted clock passes through")
+        precondition(DanmakuSettings.shiftedClock(3, offset: 3) == 0, "a +3s delay samples a t=0 comment at clock 3")
+        precondition(DanmakuSettings.shiftedClock(0, offset: -3) == 3, "a -3s advance samples 3s ahead at clock 0")
+        precondition(DanmakuSettings.shiftedClock(10.5, offset: 3) == 7.5, "the shift is linear in seconds")
     }
 
     /// Lyric share card (LyricShareCard): the window math keeps the active

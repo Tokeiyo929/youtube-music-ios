@@ -2001,6 +2001,18 @@ final class MusicPlayerModel {
         note("danmaku speed \(DanmakuSettings.speedLabel(for: sanitized))")
     }
 
+    /// feat 48 弹幕校时: the drawer's 校时 chip writes through here — the
+    /// same setter a harness probe drives — so the offset lands in
+    /// UserDefaults and the overlay's clock shift re-derives on the next
+    /// sample frame.
+    func setDanmakuTimelineOffset(_ value: Double) {
+        let sanitized = DanmakuSettings.sanitizedOffset(value)
+        guard sanitized != danmakuTimelineOffset else { return }
+        danmakuTimelineOffset = sanitized
+        UserDefaults.standard.set(sanitized, forKey: "danmaku_offset")
+        note("danmaku offset \(DanmakuSettings.offsetLabel(for: sanitized))")
+    }
+
     /// 41's removal undo (YTM's remove-from-queue snackbar): the one armed
     /// snapshot. Value-type `row` holds the dropped track; `postCount` is
     /// queue.count right after the removal, so any later mutation that
@@ -2052,6 +2064,69 @@ final class MusicPlayerModel {
         if queueRemovalUndo?.token == token { queueRemovalUndo = nil }
     }
 
+    /// 48's clear-queue undo (the same snackbar, cleared version): the
+    /// whole pre-clear queue rides the snapshot, so 撤销 restores every
+    /// evicted row and the playing cursor in one shot. `postCount` works
+    /// like QueueRemovalUndo's: any later mutation that changes the count
+    /// silently invalidates the offer through `clearUndoOffer`.
+    struct QueueClearUndo {
+        let token: UUID
+        let preRows: [DemoTrack]
+        let preIndex: Int
+        let postCount: Int
+    }
+
+    private(set) var queueClearUndo: QueueClearUndo?
+
+    /// What the snackbar may still act on: the snapshot only while the
+    /// queue's count still matches the moment the clear landed.
+    var clearUndoOffer: QueueClearUndo? {
+        guard let undo = queueClearUndo, queue.count == undo.postCount else { return nil }
+        return undo
+    }
+
+    /// 48's 清空队列 (YTM's clear queue in the queue menu): only the playing
+    /// row survives, the sounding track never drops — the same invariant
+    /// removal upholds. Returns the toast wording for the snackbar, nil
+    /// when the pure gate refused (a one-row queue has nothing to clear).
+    @discardableResult
+    func clearQueue() -> String? {
+        guard let survivors = PlaybackState.clearedSurvivors(count: queue.count, playing: queueIndex),
+              queue.count - survivors.count > 0 else { return nil }
+        let removed = queue.count - survivors.count
+        queueClearUndo = QueueClearUndo(token: UUID(), preRows: queue, preIndex: queueIndex,
+                                        postCount: survivors.count)
+        queue = survivors.map { queue[$0] }
+        queueIndex = 0
+        let toast = PlaybackState.clearQueueToast(removed: removed)
+        note(toast)
+        return toast
+    }
+
+    /// The snackbar's 撤销 for a clear: restores the whole pre-clear queue
+    /// and cursor in one shot. One-shot — the snapshot retires whether or
+    /// not the queue still accepts it. Returns the restored row count for
+    /// the probe's note chain, nil when the offer was already stale.
+    @discardableResult
+    func undoLastQueueClear() -> String? {
+        guard let undo = queueClearUndo, queue.count == undo.postCount else {
+            queueClearUndo = nil
+            return nil
+        }
+        let restored = undo.preRows.count
+        queue = undo.preRows
+        queueIndex = undo.preIndex
+        queueClearUndo = nil
+        note("undo: queue restored \(restored) rows")
+        return "\(restored)"
+    }
+
+    /// The clear snackbar's own auto-retire (same identity guard as
+    /// dismissRemovalUndo).
+    func dismissClearUndo(token: UUID) {
+        if queueClearUndo?.token == token { queueClearUndo = nil }
+    }
+
     // MARK: Like toggle (YouTube Music's thumb) + share
 
     /// Mirrors LocalLikeStore so SwiftUI observes changes; the store stays
@@ -2079,6 +2154,11 @@ final class MusicPlayerModel {
         UserDefaults.standard.double(forKey: "danmaku_opacity"))
     private(set) var danmakuSpeed = DanmakuSettings.sanitizedSpeed(
         UserDefaults.standard.double(forKey: "danmaku_speed"))
+    /// feat 48 弹幕校时: the drawer's timeline offset persists like
+    /// opacity/speed, so a relaunch keeps the corrected sync instead of
+    /// re-drifting every session.
+    private(set) var danmakuTimelineOffset = DanmakuSettings.sanitizedOffset(
+        UserDefaults.standard.double(forKey: "danmaku_offset"))
     /// 每日混合's personal signal: local tallies only. The playCounts dict
     /// mixes in server play_count seeds, and popularity is not "you played
     /// this" — the mix must stay personal.
@@ -4190,6 +4270,46 @@ struct MusicHomeView: View {
         player.note("lyric card probe restored")
     }
 
+    /// 48-danmaku-offset: the drawer's 校时 timeline offset, probed with
+    /// the same net-zero contract as 37. The arm walks the model's own
+    /// persisted setter (the feature under test): +3s lands in
+    /// UserDefaults, the "danmaku_drawer_open" drill key presents the
+    /// drawer so the capture freezes the 校时 +3s chip, and the t=0 seeds'
+    /// lanes sit empty behind it — at the buffered clock 0:00 a +3s delay
+    /// holds every comment three seconds into the future, so the shifted
+    /// sample point re-derives nothing to draw (runs 34-37 froze the same
+    /// seeds filling the lanes, the pixel contrast). Restore walks the same
+    /// setter back to 0s. 本体无网络腿 (31-33 的免挂流契约)。
+    func runDanmakuOffsetProbe() async {
+        // Same serialization contract as 38: the +3s dispatch fires while
+        // 38 still holds its ack, so the probe waits for 38's ack before
+        // touching the model's offset or fullscreen state.
+        print("HARNESS danmakuOffsetProbe probe: waiting for 38 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("38-lyric-card") { cont.resume() }
+        }
+        print("HARNESS danmakuOffsetProbe probe: arming offset=+3s, seeding danmaku, opening drawer via drill"); fflush(stdout)
+        player.setDanmakuTimelineOffset(3.0)
+        player.harnessSeedDanmaku()
+        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuOffsetProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "48-danmaku-offset")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("48-danmaku-offset") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.setDanmakuTimelineOffset(0)
+        // Belt-and-suspenders: onAppear already consumes the drill key,
+        // but clearing it here keeps a failed arm from leaking into the
+        // next smoke run's first fullscreen presentation.
+        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuOffsetProbe probe: restored offset=\(UserDefaults.standard.double(forKey: "danmaku_offset")) expected=0"); fflush(stdout)
+        player.note("danmaku offset probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4545,6 +4665,17 @@ struct MusicHomeView: View {
                 // 还原（本体在 runLyricCardProbe()，同悬崖契约，无网络腿）。
                 print("HARNESS lyricCardProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runLyricCardProbe() }
+            }, offsetProbe: {
+                // 48-danmaku-offset: 弹幕校时的净零探测——先等 38 的 ack
+                // 串行化，走 model 的持久化 setter（本特性本体）把 +3s 写
+                // 进 UserDefaults + 种子 t=0 弹幕 + danmaku_drawer_open
+                // 钻键让全屏 onAppear 拉起设置抽屉（截图冻结 校时 +3s
+                // chip，chip 后方的 lane 在缓冲时钟 0:00 因 +3s 延迟全空，
+                // 与 34-37 冻结的满 lane 成像素对照），ack 后同 setter 回
+                // 0s 关全屏还原（本体在 runDanmakuOffsetProbe()，同悬崖
+                // 契约，无网络腿）。
+                print("HARNESS danmakuOffsetProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runDanmakuOffsetProbe() }
             })
         }
     }
@@ -8425,6 +8556,19 @@ struct QueueView: View {
                     .accessibilityLabel("清除接下来播放")
                     .disabled(player.queueIndex + 1 >= player.queue.count)
                 }
+                // 48's 清空队列 (YTM's clear queue): only the playing row
+                // survives — the sounding track never drops, and the
+                // snackbar's 撤销 restores the whole queue in one shot, so
+                // the destructive tap stays reversible.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) {
+                        player.clearQueue()
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .accessibilityLabel("清空队列")
+                    .disabled(player.queue.count <= 1)
+                }
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } }
             }
             .alert("保存为歌单", isPresented: $isSaveQueuePrompted) {
@@ -8461,7 +8605,32 @@ struct QueueView: View {
     /// opaque-return inference has no return statement to see otherwise.
     @ViewBuilder
     private var removalUndoPill: some View {
-        if let undo = player.removalUndoOffer {
+        if let clear = player.clearUndoOffer {
+            // 48's clear-queue undo rides the same capsule — the newest
+            // action owns the snackbar, and a clear that just landed is
+            // newer than any removal beneath it.
+            HStack(spacing: 12) {
+                Text(PlaybackState.clearQueueToast(removed: clear.preRows.count - clear.postCount))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Button("撤销") {
+                    player.undoLastQueueClear()
+                }
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(.black.opacity(0.78), in: Capsule())
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 16)
+            .task(id: clear.token) {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                player.dismissClearUndo(token: clear.token)
+            }
+        } else if let undo = player.removalUndoOffer {
             HStack(spacing: 12) {
                 Text(PlaybackState.removalToast(title: undo.row.title))
                     .font(.footnote.weight(.semibold))
@@ -10355,6 +10524,10 @@ private struct DanmakuOverlayView: View {
     /// The drawer's 字号 scale, passed down like the other settings: the
     /// comment glyph renders at fontScaledSize(base 15pt, scale).
     var fontScale: Double = 1.0
+    /// feat 48 弹幕校时: the whole comment timeline shifts by this offset
+    /// at the sample point (positive delays), passed down like the other
+    /// settings so the overlay stays a pure renderer.
+    var timelineOffset: Double = 0.0
     /// The lane grid: 15pt text plus breathing room. The view itself sits
     /// inside the safe area, so lane 0 clears the notch and the bottom
     /// fixed lane clears the home indicator without extra math; edgeInset
@@ -10369,7 +10542,11 @@ private struct DanmakuOverlayView: View {
             // 30 fps is plenty for drifting text and a third of the cost of
             // animation-rate sampling.
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
-                let seconds = player.currentTime().seconds
+                // feat 48 弹幕校时: the offset applies as one clock shift
+                // here — every filter downstream (modes, keywords, density,
+                // lanes) keeps operating on the shifted instant.
+                let seconds = DanmakuSettings.shiftedClock(
+                    player.currentTime().seconds, offset: timelineOffset)
                 GeometryReader { proxy in
                     let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: window)
                         .filter { DanmakuSettings.allows(mode: $0.comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom) }
@@ -10434,6 +10611,10 @@ private struct DanmakuSettingsDrawer: View {
     /// chip cycles 标准 → 大 → 小 → 标准, and the overlay renders at the
     /// scaled size.
     @Binding var fontScale: Double
+    /// feat 48 校时 offset: persisted on the model like opacity/speed —
+    /// a corrected sync survives relaunch, so the chip writes through the
+    /// model's setter instead of a session-local channel.
+    @Binding var offset: Double
     /// The 屏蔽词 list lives on the model (persisted), so the drawer reads a
     /// snapshot and hands add/remove back through closures — same shape as
     /// the queue sheet's model handoffs.
@@ -10472,6 +10653,9 @@ private struct DanmakuSettingsDrawer: View {
             }
             chipRow(title: "弹幕字号", label: DanmakuSettings.fontScaleLabel(for: fontScale)) {
                 fontScale = DanmakuSettings.nextFontScale(after: fontScale)
+            }
+            chipRow(title: "弹幕校时", label: DanmakuSettings.offsetLabel(for: offset)) {
+                offset = DanmakuSettings.nextOffset(after: offset)
             }
             HStack(spacing: 10) {
                 modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
@@ -10643,7 +10827,8 @@ private struct VideoFullscreenView: View {
                                    allowBottom: allowBottom,
                                    blockedKeywords: model.danmakuKeywords,
                                    densityCap: danmakuDensityCap,
-                                   fontScale: danmakuFontScale)
+                                   fontScale: danmakuFontScale,
+                                   timelineOffset: model.danmakuTimelineOffset)
             }
             if showsControls {
                 controls
@@ -10659,6 +10844,13 @@ private struct VideoFullscreenView: View {
                                                        set: { model.setDanmakuOpacity($0) }),
                                       speed: Binding(get: { model.danmakuSpeed },
                                                      set: { model.setDanmakuSpeed($0) }),
+                                      // feat 48: 校时 rides the same
+                                      // persisted setters as opacity/speed,
+                                      // so the drawer's chip tap lands in
+                                      // UserDefaults and shifts the overlay
+                                      // on the next sample frame.
+                                      offset: Binding(get: { model.danmakuTimelineOffset },
+                                                      set: { model.setDanmakuTimelineOffset($0) }),
                                       allowScrolling: $allowScrolling,
                                       allowTop: $allowTop,
                                       allowBottom: $allowBottom,

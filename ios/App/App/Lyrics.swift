@@ -475,4 +475,46 @@ enum DanmakuSettings {
     private static func knownStep(_ raw: Double, in values: [Double], fallback: Double) -> Double {
         values.contains { abs($0 - raw) < 0.001 } ? raw : fallback
     }
+
+    /// feat 48 弹幕校时 (B站's danmaku timeline offset): when a comment
+    /// track drifts against the audio, the whole timeline shifts instead of
+    /// each entry. The stepped presets mirror the drawer's other chips —
+    /// 0s / +3s / -3s, cycled — where positive delays every comment (弹幕
+    /// 比画面快时校回来) and negative advances them. Sanitizing keeps the
+    /// same contract as opacity/speed: only the walk's own steps survive a
+    /// persisted round-trip, so a mangled value opens at 0s instead of
+    /// wedging the cycle or silently blanking the overlay forever.
+    static let offsets: [Double] = [0, 3, -3]
+
+    static func nextOffset(after current: Double) -> Double {
+        if let index = offsets.firstIndex(where: { abs($0 - current) < 0.001 }) {
+            return offsets[(index + 1) % offsets.count]
+        }
+        return offsets[0]
+    }
+
+    static func offsetLabel(for offset: Double) -> String {
+        switch offset {
+        case ...-0.001: return "校时 -\(Int(offset))s"
+        case 0.001...: return "校时 +\(Int(offset))s"
+        default: return "校时 0s"
+        }
+    }
+
+    static func sanitizedOffset(_ raw: Double) -> Double {
+        // NaN fails every tolerance compare, so knownStep's walk alone
+        // would hand the cycle a foreign current and fall to step 0 —
+        // correct outcome, but the persisted key must not hold NaN.
+        guard raw.isFinite else { return 0 }
+        return knownStep(raw, in: offsets, fallback: 0)
+    }
+
+    /// The overlay samples the player's clock through this shift: a
+    /// comment whose video-time onset is t renders at t + offset, so at any
+    /// sample instant the parser sees the clock pulled back by offset.
+    /// Pausing freezes the shifted clock and seeking re-derives from the
+    /// new position exactly as before — the shift lives at one point.
+    static func shiftedClock(_ seconds: Double, offset: Double) -> Double {
+        seconds - offset
+    }
 }
