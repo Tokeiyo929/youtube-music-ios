@@ -108,8 +108,11 @@ struct YouTubeMusicApp: App {
     var body: some Scene {
         WindowGroup {
             MusicHomeView()
-                .environment(player)
+                // 链序铁律: appColorScheme 的 @Environment 模型读只看它所在
+                // 位置的环境——放在 .environment 内侧才能拿到 player, 放外
+                // 侧首帧即 fatal (CI 47634739617)。
                 .appColorScheme()
+                .environment(player)
                 .task { await player.loadCatalog() }
                 .task(id: player.track.cid) { await player.loadDanmakuIfNeeded() }
                 // Spotlight 续播 (YTM's search-entry continuity): tapping an
