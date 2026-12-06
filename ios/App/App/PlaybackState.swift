@@ -181,6 +181,24 @@ struct PlaybackState {
         return order
     }
 
+    /// 41's removal snackbar wording (YTM's remove-from-queue toast): names
+    /// the row that just left. Pure so the core test layer pins the wording.
+    static func removalToast(title: String) -> String {
+        "已从队列中移出：\(title)"
+    }
+
+    /// The inverse of removed() for the snackbar's 撤销: the index one
+    /// removed row re-enters at, and where the playing cursor lands so it
+    /// keeps pointing at the row that was sounding — an insert at or before
+    /// the cursor shifts it one row down. Inputs are the POST-removal state
+    /// plus the removed row's original index; nil when that state is
+    /// unusable. Pure so the core test layer can pin both outcomes.
+    static func undoRemoval(count: Int, playing: Int, removedIndex: Int) -> (insertAt: Int, playing: Int)? {
+        guard count > 0, (0..<count).contains(playing),
+              removedIndex >= 0, removedIndex <= count else { return nil }
+        return (removedIndex, removedIndex <= playing ? playing + 1 : playing)
+    }
+
     /// Foundation-only equivalent of SwiftUI's move. The destination is an
     /// offset in the original collection, before any rows are removed.
     static func moved<T>(_ items: [T], from source: IndexSet, to destination: Int) -> [T] {

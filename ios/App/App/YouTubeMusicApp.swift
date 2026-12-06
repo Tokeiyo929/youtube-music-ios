@@ -1125,6 +1125,9 @@ final class MusicPlayerModel {
         guard let playing = order.firstIndex(of: queueIndex) else { return }
         queue = order.map { queue[$0] }
         queueIndex = playing
+        // A reorder shifts positions, so the removal undo's stored index no
+        // longer means what it said — retire the offer with the reorder.
+        queueRemovalUndo = nil
         note("queue reordered ->\(destination)")
     }
 
@@ -1916,19 +1919,78 @@ final class MusicPlayerModel {
         guard let order = PlaybackState.playedNext(count: queue.count, playing: queueIndex, target: index) else { return }
         queue = order.map { queue[$0] }
         queueIndex = order.firstIndex(of: queueIndex) ?? queueIndex
+        // Same reorder reasoning as moveQueue: positions shift, the undo
+        // snapshot's index goes stale.
+        queueRemovalUndo = nil
         note("play next: \(queue[min(queueIndex + 1, queue.count - 1)].title)")
     }
 
     /// YouTube Music's remove-from-queue (the Up Next swipe): drops one
     /// upcoming row without disturbing playback. The playing row is not
-    /// removable — the queue always keeps the track that's sounding.
+    /// removable — the queue always keeps the track that's sounding. Each
+    /// removal arms the snackbar's undo snapshot, replacing any earlier one
+    /// (YTM's 撤销 only reaches the latest removal).
     func removeQueue(at index: Int) {
         guard queue.indices.contains(index), index != queueIndex,
               let survivors = PlaybackState.removed(count: queue.count, playing: queueIndex, target: index) else { return }
         let title = queue[index].title
+        let row = queue[index]
         queue = survivors.map { queue[$0] }
         queueIndex = survivors.firstIndex(of: queueIndex) ?? queueIndex
+        queueRemovalUndo = QueueRemovalUndo(token: UUID(), index: index,
+                                            postCount: queue.count, row: row)
         note("removed \(title)")
+    }
+
+    /// 41's removal undo (YTM's remove-from-queue snackbar): the one armed
+    /// snapshot. Value-type `row` holds the dropped track; `postCount` is
+    /// queue.count right after the removal, so any later mutation that
+    /// changes the count (appends, clears, takeovers) silently invalidates
+    /// the offer through `removalUndoOffer` — only pure reorders need their
+    /// explicit retirement above.
+    struct QueueRemovalUndo {
+        let token: UUID
+        /// The removed row's pre-removal index.
+        let index: Int
+        let postCount: Int
+        let row: DemoTrack
+    }
+
+    private(set) var queueRemovalUndo: QueueRemovalUndo?
+
+    /// What the snackbar may still act on: the snapshot only while the
+    /// queue's count still matches the moment the removal landed.
+    var removalUndoOffer: QueueRemovalUndo? {
+        guard let undo = queueRemovalUndo, queue.count == undo.postCount else { return nil }
+        return undo
+    }
+
+    /// The snackbar's 撤销: re-inserts the latest removed row at its
+    /// original position and restores the playing cursor through the pure
+    /// inverse, so the sounding row keeps sounding. One-shot — the snapshot
+    /// retires whether or not the queue still accepts it. Returns the
+    /// restored title for the probe's note chain, nil when the offer was
+    /// already stale.
+    @discardableResult
+    func undoLastQueueRemoval() -> String? {
+        guard let undo = queueRemovalUndo, queue.count == undo.postCount,
+              let plan = PlaybackState.undoRemoval(count: queue.count, playing: queueIndex,
+                                                   removedIndex: undo.index) else {
+            queueRemovalUndo = nil
+            return nil
+        }
+        queue.insert(undo.row, at: plan.insertAt)
+        queueIndex = plan.playing
+        queueRemovalUndo = nil
+        note("undo: \(undo.row.title) restored at \(plan.insertAt)")
+        return undo.row.title
+    }
+
+    /// The snackbar's own auto-retire: only the snapshot matching the timer
+    /// that fired goes away, so a newer removal's pill survives an older
+    /// timer's sleep (same identity guard as showAppendToast).
+    func dismissRemovalUndo(token: UUID) {
+        if queueRemovalUndo?.token == token { queueRemovalUndo = nil }
     }
 
     // MARK: Like toggle (YouTube Music's thumb) + share
@@ -3788,6 +3850,33 @@ struct MusicHomeView: View {
         player.note("select probe restored")
     }
 
+    // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
+    // 免挂流队列 (1 在播+4 接续), 开队列 sheet 稳定后 removeQueue(at: 2)
+    // (撤销 pill 就地武装), 移出与 marker 同一 tick 落笔, 让 pill 的 5s
+    // 自动退役窗口整段留给截图 (31 截图无导航栏的教训: 判据别赌时序);
+    // ack 后 undoLastQueueRemoval 把行插回原位 (playing 游标不动), 队列
+    // 回到 5 行, note 链报 count/index/armed 三元判据; 本体无网络腿。
+    func runQueueUndoProbe() async {
+        print("HARNESS queueUndoProbe probe: seeding 5-row queue"); fflush(stdout)
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS queueUndoProbe probe: queue count=\(player.queue.count) index=\(player.queueIndex), presenting sheet"); fflush(stdout)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.removeQueue(at: 2)
+        print("HARNESS queueUndoProbe probe: removed index=2 count=\(player.queue.count) armed=\(player.queueRemovalUndo != nil), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "32-queue-undo")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("32-queue-undo") { cont.resume() }
+        }
+        let restored = player.undoLastQueueRemoval()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS queueUndoProbe probe: undo=\(restored ?? "nil") count=\(player.queue.count) expected=5 index=\(player.queueIndex) expected=0 armed=\(player.queueRemovalUndo != nil)"); fflush(stdout)
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.note("undo probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4089,6 +4178,14 @@ struct MusicHomeView: View {
                 // 外窗足够）。
                 print("HARNESS playlistSelectProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runPlaylistSelectProbe() }
+            }, queueUndoProbe: {
+                // 32-queue-undo: 队列移出撤销的净零探测——ipadPaneSeed 种
+                // 5 行免挂流队列 + 队列 sheet + removeQueue 武装撤销 pill，
+                // ack 后 undoLastQueueRemoval 插回原位还原（本体在
+                // runQueueUndoProbe()，同悬崖契约，无网络腿，20s 外窗
+                // 覆盖 marker→截图→ack→撤销整段）。
+                print("HARNESS queueUndoProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runQueueUndoProbe() }
             })
         }
     }
@@ -7967,6 +8064,44 @@ struct QueueView: View {
             }
         }
         .appColorScheme()
+        // 41's removal undo snackbar lives INSIDE the queue sheet: the
+        // root's .overlay toast sits beneath any presented sheet, and this
+        // action only exists on this sheet — YTM anchors its snackbar to
+        // the queue panel the same way. The 5s auto-retire rides the
+        // pill's own task keyed by the snapshot token, so a newer removal
+        // restarts the window and an undone one cancels it outright.
+        .overlay(alignment: .bottom) { removalUndoPill }
+    }
+
+    /// The 撤销 snackbar (YTM's remove-from-queue): the removed row's
+    /// title on the shared dark capsule with a 撤销 action. @ViewBuilder
+    /// is mandatory — the body is a bare `if` in a computed var, and
+    /// opaque-return inference has no return statement to see otherwise.
+    @ViewBuilder
+    private var removalUndoPill: some View {
+        if let undo = player.removalUndoOffer {
+            HStack(spacing: 12) {
+                Text(PlaybackState.removalToast(title: undo.row.title))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Button("撤销") {
+                    player.undoLastQueueRemoval()
+                }
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(.black.opacity(0.78), in: Capsule())
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 16)
+            .task(id: undo.token) {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                player.dismissRemovalUndo(token: undo.token)
+            }
+        }
     }
 }
 

@@ -25,6 +25,8 @@ struct CorePlaybackTests {
         playNextChecks()
         insertNextChecks()
         removeQueueChecks()
+        undoRemovalChecks()
+        removalToastChecks()
         streamCacheChecks()
         precacheOrderChecks()
         cachedAudioCidsChecks()
@@ -494,6 +496,37 @@ struct CorePlaybackTests {
         precondition(PlaybackState.removed(count: 5, playing: 9, target: 1) == nil, "an out-of-range playing index is refused")
         precondition(PlaybackState.removed(count: 5, playing: 1, target: 9) == nil, "an out-of-range target is refused")
         precondition(PlaybackState.removed(count: 1, playing: 0, target: 0) == nil, "a one-track queue has nothing to remove")
+    }
+
+    /// Undo one removal (PlaybackState.undoRemoval): the row re-enters at
+    /// its original post-removal index and the playing cursor keeps
+    /// pointing at the row that was sounding — inserts at or before the
+    /// cursor shift it one row down, inserts after leave it alone.
+    static func undoRemovalChecks() {
+        // The inverse of the removed() pin above: pre-state 5 rows, playing
+        // 3, target 1 left a 4-row queue with playing 2. Re-inserting at 1
+        // shifts the cursor back to 3.
+        precondition(PlaybackState.undoRemoval(count: 4, playing: 2, removedIndex: 1)!.insertAt == 1, "the row re-enters at its original index")
+        precondition(PlaybackState.undoRemoval(count: 4, playing: 2, removedIndex: 1)!.playing == 3, "an insert before the cursor shifts it down one")
+        // Boundary: removing the row directly before the playing row put the
+        // cursor exactly at the re-insertion slot; the cursor still moves.
+        precondition(PlaybackState.undoRemoval(count: 4, playing: 2, removedIndex: 2)!.playing == 3, "an insert exactly at the cursor still shifts it")
+        // A row removed after the playing row re-enters behind the cursor.
+        precondition(PlaybackState.undoRemoval(count: 4, playing: 1, removedIndex: 3)!.playing == 1, "an insert after the cursor leaves it alone")
+        // Re-insertion at the tail keeps the cursor.
+        precondition(PlaybackState.undoRemoval(count: 3, playing: 2, removedIndex: 3)!.playing == 2, "a tail re-insert keeps the cursor")
+        precondition(PlaybackState.undoRemoval(count: 3, playing: 0, removedIndex: 3)!.insertAt == 3, "a tail re-insert lands at count")
+        // Invalid post-states are refused.
+        precondition(PlaybackState.undoRemoval(count: 3, playing: 3, removedIndex: 1) == nil, "a cursor past the last row is refused")
+        precondition(PlaybackState.undoRemoval(count: 0, playing: 0, removedIndex: 0) == nil, "an empty post-removal queue is refused")
+        precondition(PlaybackState.undoRemoval(count: 3, playing: 1, removedIndex: -1) == nil, "a negative removed index is refused")
+        precondition(PlaybackState.undoRemoval(count: 3, playing: 1, removedIndex: 4) == nil, "a removed index past count is refused")
+    }
+
+    /// The removal snackbar wording (PlaybackState.removalToast): names the
+    /// row that left.
+    static func removalToastChecks() {
+        precondition(PlaybackState.removalToast(title: "样例接续 2") == "已从队列中移出：样例接续 2", "the toast names the removed row")
     }
 
     /// Stream cache eviction (StreamCache.evictionPlan): oldest files go
