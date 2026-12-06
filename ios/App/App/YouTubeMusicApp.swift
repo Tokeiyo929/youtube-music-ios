@@ -2013,6 +2013,18 @@ final class MusicPlayerModel {
         note("danmaku offset \(DanmakuSettings.offsetLabel(for: sanitized))")
     }
 
+    /// feat 49 画面比例: the fullscreen controls' gravity chip writes
+    /// through here — the same setter a harness probe drives — so the
+    /// mode lands in UserDefaults and the video layer re-derives its
+    /// AVPlayerLayer.gravity on the next updateUIView pass.
+    func setVideoGravity(_ value: String) {
+        let sanitized = PlaybackState.sanitizedVideoGravity(value)
+        guard sanitized != videoGravity else { return }
+        videoGravity = sanitized
+        UserDefaults.standard.set(sanitized, forKey: "video_gravity")
+        note("video gravity \(PlaybackState.videoGravityLabel(for: sanitized))")
+    }
+
     /// 41's removal undo (YTM's remove-from-queue snackbar): the one armed
     /// snapshot. Value-type `row` holds the dropped track; `postCount` is
     /// queue.count right after the removal, so any later mutation that
@@ -2159,6 +2171,11 @@ final class MusicPlayerModel {
     /// re-drifting every session.
     private(set) var danmakuTimelineOffset = DanmakuSettings.sanitizedOffset(
         UserDefaults.standard.double(forKey: "danmaku_offset"))
+    /// feat 49 画面比例: the fullscreen controls' gravity chip ("适应全屏" /
+    /// "裁切填充"). Seeds sanitize whatever UserDefaults holds like the
+    /// danmaku knobs, so a mangled stored value opens at the fit default.
+    private(set) var videoGravity = PlaybackState.sanitizedVideoGravity(
+        UserDefaults.standard.string(forKey: "video_gravity") ?? "")
     /// 每日混合's personal signal: local tallies only. The playCounts dict
     /// mixes in server play_count seeds, and popularity is not "you played
     /// this" — the mix must stay personal.
@@ -4310,6 +4327,30 @@ struct MusicHomeView: View {
         player.note("danmaku offset probe restored")
     }
 
+    func runVideoGravityProbe() async {
+        // Same serialization contract as 48: the +3s dispatch fires while
+        // 48 still holds its ack, so the probe waits for 48's ack before
+        // touching the model's gravity or fullscreen state.
+        print("HARNESS videoGravityProbe probe: waiting for 48 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("48-danmaku-offset") { cont.resume() }
+        }
+        print("HARNESS videoGravityProbe probe: arming gravity=fill, opening fullscreen"); fflush(stdout)
+        player.setVideoGravity("fill")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS videoGravityProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "49-video-gravity")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("49-video-gravity") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.setVideoGravity("fit")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS videoGravityProbe probe: restored gravity=\(UserDefaults.standard.string(forKey: "video_gravity") ?? "") expected=fit"); fflush(stdout)
+        player.note("video gravity probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4676,6 +4717,15 @@ struct MusicHomeView: View {
                 // 契约，无网络腿）。
                 print("HARNESS danmakuOffsetProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runDanmakuOffsetProbe() }
+            }, gravityProbe: {
+                // 49-video-gravity: 画面比例的净零探测——先等 48 的 ack
+                // 串行化，走 model 的持久化 setter（本特性本体）把 fill
+                // 裁切填充写进 UserDefaults + 拉起全屏 cover（截图冻结
+                // 画面 裁切填充 chip + 满铺画面，与默认 fit 的黑边成像素
+                // 对照），ack 后同 setter 回 fit 关全屏还原（本体在
+                // runVideoGravityProbe()，同悬崖契约，无网络腿）。
+                print("HARNESS videoGravityProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runVideoGravityProbe() }
             })
         }
     }
@@ -10445,17 +10495,18 @@ private struct QueueRow: View {
 
 struct RemoteVideoView: UIViewRepresentable {
     let player: AVPlayer
-    /// Letterbox instead of crop (the fullscreen cover sets this).
-    var fitsBounds = false
+    /// "fill" crops (the inline square), "fit" letterboxes (the fullscreen
+    /// cover seeds this from the model's persisted 画面比例, feat 49).
+    var gravity = "fill"
     func makeUIView(context: Context) -> VideoPlayerView {
         let view = VideoPlayerView()
         view.player = player
-        view.fillsBounds = !fitsBounds
+        view.gravityMode = PlaybackState.sanitizedVideoGravity(gravity)
         return view
     }
     func updateUIView(_ view: VideoPlayerView, context: Context) {
         view.player = player
-        view.fillsBounds = !fitsBounds
+        view.gravityMode = PlaybackState.sanitizedVideoGravity(gravity)
     }
 }
 
@@ -10485,13 +10536,16 @@ final class VideoPlayerView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    /// Fullscreen playback fits the frame instead of cropping it: the
-    /// inline square fills (current look), the fullscreen cover letterboxes.
-    var fillsBounds = true {
+    /// The picture's ratio mode ("fit" letterboxes, "fill" crops); the
+    /// fullscreen cover's 画面比例 chip writes the model, which flows
+    /// back here on the next updateUIView pass.
+    var gravityMode = "fill" {
         didSet { applyGravity() }
     }
     override func layoutSubviews() { super.layoutSubviews(); playerLayer.frame = bounds; applyGravity() }
-    private func applyGravity() { playerLayer.videoGravity = fillsBounds ? .resizeAspectFill : .resizeAspect }
+    private func applyGravity() {
+        playerLayer.videoGravity = gravityMode == "fill" ? .resizeAspectFill : .resizeAspect
+    }
 }
 
 /// Bilibili's signature scrolling overlay for the fullscreen video: a
@@ -10811,7 +10865,7 @@ private struct VideoFullscreenView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            RemoteVideoView(player: model.videoPlayer, fitsBounds: true)
+            RemoteVideoView(player: model.videoPlayer, gravity: model.videoGravity)
                 .ignoresSafeArea()
             // The comments ride above the picture, below the controls, and
             // only when this track's archive actually has some. Safe-area
@@ -10933,6 +10987,25 @@ private struct VideoFullscreenView: View {
             .padding(.horizontal, 16)
             Spacer()
             VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    // feat 49 画面比例: the cycle chip — fit letterboxes,
+                    // fill crops. The tap writes through the model's
+                    // persisted setter so it survives relaunch, and the
+                    // video layer re-derives its AVPlayerLayer.gravity on
+                    // the next updateUIView pass.
+                    Button {
+                        model.setVideoGravity(PlaybackState.nextVideoGravity(after: model.videoGravity))
+                    } label: {
+                        Text(PlaybackState.videoGravityLabel(for: model.videoGravity))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
+                    }
+                    .accessibilityLabel("画面比例")
+                    Spacer()
+                }
                 ScrubSlider(model: model)
                 HStack(spacing: 12) {
                     Text(elapsed).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
