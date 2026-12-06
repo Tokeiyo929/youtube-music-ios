@@ -60,6 +60,7 @@ struct CorePlaybackTests {
         bilibiliLinkChecks()
         listenStatsChecks()
         playlistOrderChecks()
+        batchQueueIndicesChecks()
         localPlaylistStoreChecks()
         playlistBackupChecks()
         cloudBackupChecks()
@@ -259,6 +260,25 @@ struct CorePlaybackTests {
         let tied = PlaybackState.playlistSorted(rows, key: .duration)
         precondition(tied.firstIndex(of: 0)! < tied.firstIndex(of: 3)!, "duration ties keep the stored order")
         precondition(PlaybackState.playlistSorted([], key: .title) == [], "an empty playlist sorts to nothing")
+    }
+
+    /// Playlist multi-select (PlaybackState.batchQueueIndices): an empty
+    /// selection acts on nothing, the projection returns the checked rows in
+    /// the playlist's stored sequence regardless of check order, a selection
+    /// index that no longer matches a stored row drops silently, and the
+    /// full selection reproduces the stored order itself.
+    static func batchQueueIndicesChecks() {
+        let rows: [(index: Int, title: String, artist: String, duration: Double)] = [
+            (index: 5, title: "Night", artist: "zhou", duration: 226),
+            (index: 2, title: "apple", artist: "charlie", duration: 181),
+            (index: 9, title: "Anaconda", artist: "nicki", duration: 260),
+            (index: 7, title: "berry", artist: "Chen", duration: 226)
+        ]
+        precondition(PlaybackState.batchQueueIndices(rows: rows, selected: []) == [], "an empty selection acts on nothing")
+        precondition(PlaybackState.batchQueueIndices(rows: rows, selected: [9, 5]) == [5, 9], "checked rows resolve in the stored order, not check order")
+        precondition(PlaybackState.batchQueueIndices(rows: rows, selected: [5, 9, 12]) == [5, 9], "a stale selection index drops silently")
+        precondition(PlaybackState.batchQueueIndices(rows: rows, selected: [5, 2, 9, 7]) == [5, 2, 9, 7], "the full selection reproduces the stored order")
+        precondition(PlaybackState.batchQueueIndices(rows: [], selected: [5]) == [], "a selection over an empty playlist acts on nothing")
     }
 
     /// Playlist-page search (在此播放列表中搜索): title or artist must match

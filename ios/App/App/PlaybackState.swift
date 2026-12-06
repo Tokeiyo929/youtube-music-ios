@@ -445,6 +445,20 @@ struct PlaybackState {
         }
     }
 
+    /// Playlist multi-select (YTM's 长按进入多选): the checked rows resolve
+    /// to queue indices for the batch actions (播放选中/移除/加队列). The
+    /// checkmarks live in a Set — tap order is meaningless — so the action
+    /// order is the playlist's stored sequence, never the sorted or filtered
+    /// display the checks were made in. The projection runs against the
+    /// stored rows, so a filter-hidden row can't slip in even if a stale
+    /// selection index survives a query change, and an index that left the
+    /// playlist between check and action drops silently instead of crashing.
+    /// Pure so the core test layer pins the ordering and the drop rules.
+    static func batchQueueIndices(rows: [(index: Int, title: String, artist: String, duration: Double)], selected: Set<Int>) -> [Int] {
+        guard !selected.isEmpty else { return [] }
+        return rows.compactMap { selected.contains($0.index) ? $0.index : nil }
+    }
+
     /// The Songs library sheet's sort orders (YTM's Library → Songs):
     /// title, most-recent play, or play count.
     enum LibrarySort: String, CaseIterable {

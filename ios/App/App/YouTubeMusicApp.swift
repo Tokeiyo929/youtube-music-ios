@@ -201,6 +201,11 @@ final class MusicPlayerModel {
     /// The History page (YTM's History) presenting flag: a sheet over the
     /// library, entered from the library's 播放历史 row.
     var isHistoryPresented = false
+    /// 31-playlist-select's harness-only detail sheet: the root presents
+    /// PlaylistDetailView directly (the library sheet's own detail state is
+    /// unreachable from the probe, and the smoke chain's tail surface is
+    /// clean, so a root sheet needs no stacking).
+    var isPlaylistDetailHarnessPresented = false
     /// The append actions' transient confirmation (YTM's add-to-queue
     /// snackbar): the root view renders it, and the player retires it
     /// itself so no page owns a dismissal timer.
@@ -475,6 +480,14 @@ final class MusicPlayerModel {
     /// into the presented sheet, so it arms the flag before presenting).
     /// The history-search probe clears it during the net-zero restore.
     var harnessHistorySearchQuery: String?
+
+    /// Test-only: 31-playlist-select's drill pair. The probe names the
+    /// seeded playlist and arms the drill before the harness sheet
+    /// presents; PlaylistDetailView's onAppear consumes the drill into
+    /// 多选 with the first two rows checked (the probe can't reach the
+    /// detail view's local selection state).
+    var harnessPlaylistDetailName = ""
+    var harnessPlaylistSelectDrill = false
 
     /// Test-only entry for the eighth capture: enqueue the first search hit
     /// through appendSearchResult (the real bvid→pagelist→cid→queue chain)
@@ -1376,6 +1389,33 @@ final class MusicPlayerModel {
         LocalPlaylistStore.reorder(name: name, visibleBvids: visibleBvids, from: offsets, to: displayedDestination)
         refreshPlaylists()
         note("playlist \(name) reordered")
+    }
+
+    /// Playlist multi-select's 移除 (YTM's checked-row toolbar): strips
+    /// every selected track from the stored list in one store write. The
+    /// indices are the stored-order projection of the checked rows
+    /// (batchQueueIndices); the queue itself never shrinks, so they stay
+    /// valid through the write. Returns the removal count for the toast.
+    @discardableResult
+    func removePlaylistTracks(name: String, indices: [Int]) -> Int {
+        let bvids = Set(indices.map { queue[$0].bvid })
+        let removed = LocalPlaylistStore.remove(bvids: bvids, name: name)
+        refreshPlaylists()
+        note("playlist \(name) -\(removed) selected")
+        return removed
+    }
+
+    /// Playlist multi-select's 加队列: joins the checked rows to Up Next in
+    /// the playlist's stored order — the same resolved-rows append shape
+    /// as appendPlaylist, so a row already queued duplicates like any
+    /// other append.
+    func appendIndicesToQueue(indices: [Int]) async {
+        let rows = indices.map { queue[$0] }
+        guard !rows.isEmpty else { return }
+        queue.append(contentsOf: rows)
+        if let toast = PlaybackState.appendedToast(count: rows.count) {
+            await showAppendToast(toast)
+        }
     }
 
     /// The queue indices a playlist maps to, in the playlist's own order —
@@ -3714,6 +3754,40 @@ struct MusicHomeView: View {
         player.note("scheme probe restored")
     }
 
+    // 31-playlist-select: 歌单多选的净零探测——saveQueueAsPlaylist 种"多选演练"
+    // (队列本尊, 碰不到存储里的既有歌单), drill 键让 PlaylistDetailView 的
+    // onAppear 直接进入多选并勾前两行 (31 截图冻结 勾圈+批量 pills+已选 2
+    // 工具栏), ack 后按 batchQueueIndices 投影走 removePlaylistTracks (纯
+    // 存储写, 队列不动) 并删除演练歌单; 本体无网络腿, 20s 外窗足够。
+    func runPlaylistSelectProbe() async {
+        let seedName = "多选演练"
+        print("HARNESS playlistSelectProbe probe: arming drill, seeding playlist"); fflush(stdout)
+        player.harnessPlaylistSelectDrill = true
+        player.harnessPlaylistDetailName = seedName
+        player.saveQueueAsPlaylist(named: seedName)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS playlistSelectProbe probe: playlist \(seedName) rows=\(player.playlistIndices(name: seedName).count), presenting detail"); fflush(stdout)
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        print("HARNESS playlistSelectProbe probe: detail presented drill=\(player.harnessPlaylistSelectDrill), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "31-playlist-select")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("31-playlist-select") { cont.resume() }
+        }
+        let indices = player.playlistIndices(name: seedName)
+        let rows = indices.map { index in
+            (index: index, title: player.queue[index].title, artist: player.queue[index].artist, duration: player.queue[index].duration)
+        }
+        let checked = Set(indices.prefix(2))
+        let removed = player.removePlaylistTracks(name: seedName, indices: PlaybackState.batchQueueIndices(rows: rows, selected: checked))
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.deletePlaylist(seedName)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS playlistSelectProbe probe: removed=\(removed) expected=2, playlist deleted, drill=\(player.harnessPlaylistSelectDrill)"); fflush(stdout)
+        player.note("select probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3743,6 +3817,11 @@ struct MusicHomeView: View {
         .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
         .sheet(isPresented: $player.isShareCardPresented) { ShareCardSheet(player: player) }
         .sheet(isPresented: $player.isRecapPresented) { RecapSheet().environment(player) }
+        .sheet(isPresented: $player.isPlaylistDetailHarnessPresented) {
+            // 31-playlist-select's harness-only detail sheet (the probe
+            // names the seeded list before presenting).
+            PlaylistDetailView(name: player.harnessPlaylistDetailName)
+        }
         .sheet(isPresented: $isArtistPresented) {
             ArtistDetailView(name: artistDetailName)
         }
@@ -4003,6 +4082,13 @@ struct MusicHomeView: View {
             }, ipadPaneSeed: {
                 print("HARNESS ipad pane seed fired"); fflush(stdout)
                 model.harnessSeedIpadPane()
+            }, playlistSelectProbe: {
+                // 31-playlist-select: 歌单多选的净零探测——drill 键 +
+                // harness sheet + 存储净零还原（本体在
+                // runPlaylistSelectProbe()，同悬崖契约，无网络腿，20s
+                // 外窗足够）。
+                print("HARNESS playlistSelectProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runPlaylistSelectProbe() }
             })
         }
     }
@@ -8667,6 +8753,14 @@ private struct PlaylistDetailView: View {
     /// are mutually exclusive — a filtered subset can't map moves back to
     /// the stored order.
     @State private var query = ""
+    /// 多选 (YTM's playlist long-press multi-select): rows show checkmark
+    /// circles and taps toggle membership. Explicit case — the ternary
+    /// inference chokes the app target's compiler.
+    @State private var isSelecting = false
+    /// The checked queue indices — stable identity, so a sort or filter
+    /// flip never reshuffles what the user checked. Actions project it
+    /// through the stored order (batchQueueIndices).
+    @State private var selection: Set<Int> = []
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
@@ -8711,7 +8805,7 @@ private struct PlaylistDetailView: View {
                         TextField("搜索此歌单", text: $query)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                            .disabled(isReordering)
+                            .disabled(isReordering || isSelecting)
                         if !query.isEmpty {
                             Button { query = "" } label: {
                                 Image(systemName: "xmark.circle.fill")
@@ -8726,6 +8820,62 @@ private struct PlaylistDetailView: View {
                 .listRowBackground(Color.clear)
             }
             Section {
+                if isSelecting {
+                    // 多选's action pills (YTM's checked-row toolbar): the
+                    // batch runs in the playlist's stored order through
+                    // batchQueueIndices, and either action ends the mode.
+                    HStack(spacing: 10) {
+                        Button {
+                            if selection.count == indices.count {
+                                selection = []
+                            } else {
+                                selection = Set(indices)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: selection.count == indices.count ? "circle" : "checkmark.circle")
+                                Text(selection.count == indices.count ? "取消全选" : "全选")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        Button {
+                            Task {
+                                await player.appendIndicesToQueue(indices: PlaybackState.batchQueueIndices(rows: rows, selected: selection))
+                                exitSelection()
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "text.badge.plus")
+                                Text("加队列")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(selection.isEmpty)
+                        Button(role: .destructive) {
+                            player.removePlaylistTracks(name: name, indices: PlaybackState.batchQueueIndices(rows: rows, selected: selection))
+                            exitSelection()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "trash")
+                                Text("移除")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.red)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(selection.isEmpty)
+                    }
+                } else {
                 // Three pills overflow narrow phones; the row scrolls
                 // sideways instead of clipping.
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -8798,8 +8948,13 @@ private struct PlaylistDetailView: View {
                     .disabled(indices.isEmpty || isCachingAll)
                     }
                 }
+                }
                 ForEach(Array(visible.enumerated()), id: \.offset) { _, index in
-                    PlaylistDetailRow(index: index, playlist: name)
+                    PlaylistDetailRow(index: index, playlist: name,
+                                      isSelecting: isSelecting,
+                                      isChecked: selection.contains(index),
+                                      onEnterSelection: { enterSelection(at: index) },
+                                      onToggle: { toggleSelection(at: index) })
                 }
                 .onMove { source, destination in
                     // A filtered subset can't map moves back to the stored
@@ -8818,45 +8973,91 @@ private struct PlaylistDetailView: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                // 编辑 re-enters the stored order first (YTM's custom order):
-                // drag handles only make sense over the real sequence, so it
-                // waits for any search filter to clear first.
-                Button(isReordering ? "完成" : "编辑") {
-                    isReordering.toggle()
-                    if isReordering {
-                        sortKey = .custom
-                        query = ""
+            if isSelecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("已选 \(selection.count)")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(Color.secondary)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { exitSelection() }
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // 编辑 re-enters the stored order first (YTM's custom order):
+                    // drag handles only make sense over the real sequence, so it
+                    // waits for any search filter to clear first.
+                    Button(isReordering ? "完成" : "编辑") {
+                        isReordering.toggle()
+                        if isReordering {
+                            sortKey = .custom
+                            query = ""
+                        }
                     }
+                    .disabled(!isReordering && !query.isEmpty)
                 }
-                .disabled(!isReordering && !query.isEmpty)
-            }
-            // 排序 (YTM's playlist "Sort by" menu): a display-only reorder;
-            // the stored order and edit mode stay untouched.
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("排序方式", selection: $sortKey) {
-                        Text("自定义顺序").tag(PlaylistSortKey.custom)
-                        Text("标题").tag(PlaylistSortKey.title)
-                        Text("艺人").tag(PlaylistSortKey.artist)
-                        Text("时长").tag(PlaylistSortKey.duration)
+                // 排序 (YTM's playlist "Sort by" menu): a display-only reorder;
+                // the stored order and edit mode stay untouched.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("排序方式", selection: $sortKey) {
+                            Text("自定义顺序").tag(PlaylistSortKey.custom)
+                            Text("标题").tag(PlaylistSortKey.title)
+                            Text("艺人").tag(PlaylistSortKey.artist)
+                            Text("时长").tag(PlaylistSortKey.duration)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
                     }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+                    .disabled(indices.isEmpty || isReordering)
                 }
-                .disabled(indices.isEmpty || isReordering)
-            }
-            // 分享 (YTM's playlist share): plain-text export through the
-            // system sheet.
-            ToolbarItem(placement: .topBarTrailing) {
-                ShareLink(item: player.playlistShareText(name)) {
-                    Image(systemName: "square.and.arrow.up")
+                // 分享 (YTM's playlist share): plain-text export through the
+                // system sheet.
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink(item: player.playlistShareText(name)) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .disabled(indices.isEmpty)
                 }
-                .disabled(indices.isEmpty)
             }
         }
         .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
         .appColorScheme()
+        .onAppear {
+            // 31-playlist-select's drill: the probe arms the flag before
+            // the harness sheet presents, so onAppear lands straight in
+            // 多选 with the first two rows checked — the capture freezes
+            // the mode surface without UI automation (the same
+            // onAppear-consumes-the-key pattern as the History page).
+            if player.harnessPlaylistSelectDrill {
+                player.harnessPlaylistSelectDrill = false
+                isSelecting = true
+                selection = Set(player.playlistIndices(name: name).prefix(2))
+                player.note("select drill armed")
+            }
+        }
+    }
+
+    /// Enters 多选 from a row's context menu with that row checked. A no-op
+    /// when already selecting — the context menu stays reachable under the
+    /// checkmarks and re-firing it must not reset the selection.
+    private func enterSelection(at index: Int) {
+        guard !isSelecting else { return }
+        isSelecting = true
+        selection = [index]
+    }
+
+    private func toggleSelection(at index: Int) {
+        if selection.contains(index) {
+            selection.remove(index)
+        } else {
+            selection.insert(index)
+        }
+    }
+
+    private func exitSelection() {
+        isSelecting = false
+        selection = []
     }
 }
 
@@ -9165,16 +9366,38 @@ private struct PlaylistDetailRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let index: Int
     let playlist: String
+    /// 多选 state from the parent page: checkmark circles replace the
+    /// note/speaker icon and a tap toggles membership instead of playing.
+    let isSelecting: Bool
+    let isChecked: Bool
+    let onEnterSelection: () -> Void
+    let onToggle: () -> Void
 
     var body: some View {
         let item = player.queue[index]
+        let leadingIcon: String
+        let leadingTint: Color
+        if isSelecting {
+            leadingIcon = isChecked ? "checkmark.circle.fill" : "circle"
+            leadingTint = .primary
+        } else if index == player.queueIndex {
+            leadingIcon = "speaker.wave.2.fill"
+            leadingTint = .primary
+        } else {
+            leadingIcon = "music.note"
+            leadingTint = .secondary
+        }
         Button {
-            player.isQueuePresented = false
-            Task { await player.play(at: index) }
+            if isSelecting {
+                onToggle()
+            } else {
+                player.isQueuePresented = false
+                Task { await player.play(at: index) }
+            }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
-                    .foregroundStyle(index == player.queueIndex ? Color.primary : Color.secondary)
+                Image(systemName: leadingIcon)
+                    .foregroundStyle(leadingTint)
                 VStack(alignment: .leading, spacing: 2) {
                     // Version badge (the queue row's release-form pill):
                     // playlist pages carry it too, so 翻唱/DJ版 stay visible
@@ -9210,6 +9433,14 @@ private struct PlaylistDetailRow: View {
             }
         }
         .contextMenu {
+            // 多选 entry (YTM's long-press multi-select): the context menu
+            // is already the row's learned long-press gesture, so the mode
+            // hangs off it instead of fighting it with a second gesture.
+            Button {
+                onEnterSelection()
+            } label: {
+                Label("多选", systemImage: "checkmark.circle")
+            }
             Button(role: .destructive) {
                 player.togglePlaylist(playlist, bvid: item.bvid)
             } label: {

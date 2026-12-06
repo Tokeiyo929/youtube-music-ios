@@ -405,6 +405,23 @@ enum LocalPlaylistStore {
         defaults.set(lists, forKey: storageKey)
     }
 
+    /// Batch removal (the playlist multi-select's 移除): drops every
+    /// selected track from the list in one store write, keeping the
+    /// remaining order intact. An unknown list, an empty selection, or a
+    /// selection nothing matches are all inert. Returns how many entries
+    /// actually left, for the toast.
+    @discardableResult
+    static func remove(bvids: Set<String>, name: String, defaults: UserDefaults = .standard) -> Int {
+        var lists = dictionary(defaults: defaults)
+        guard !name.isEmpty, var joined = lists[name], !bvids.isEmpty else { return 0 }
+        let before = joined.count
+        joined.removeAll { bvids.contains($0) }
+        guard joined.count != before else { return 0 }
+        lists[name] = joined
+        defaults.set(lists, forKey: storageKey)
+        return before - joined.count
+    }
+
     private static func dictionary(defaults: UserDefaults) -> [String: [String]] {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var lists: [String: [String]] = [:]
