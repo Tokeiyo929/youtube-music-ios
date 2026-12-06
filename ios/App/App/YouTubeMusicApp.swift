@@ -5305,7 +5305,7 @@ struct CommentRow: View {
                         .lineLimit(1)
                     Text(comment.timeText)
                         .font(.caption2)
-                        .foregroundStyle(Color.tertiary)
+                        .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
@@ -5356,14 +5356,14 @@ struct CommentRow: View {
                         .lineLimit(1)
                     Text(reply.timeText)
                         .font(.caption2)
-                        .foregroundStyle(Color.tertiary)
+                        .foregroundStyle(Color(uiColor: .tertiaryLabel))
                     Spacer(minLength: 0)
                     HStack(spacing: 3) {
                         Image(systemName: "hand.thumbsup")
                         Text(String(reply.like))
                     }
                     .font(.caption2)
-                    .foregroundStyle(Color.tertiary)
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 }
                 Text(reply.message)
                     .font(.caption)
