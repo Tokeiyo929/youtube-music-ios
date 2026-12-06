@@ -36,6 +36,7 @@ struct CorePlaybackTests {
         playHistoryChecks()
         playHistoryRemoveChecks()
         playHistoryGroupChecks()
+        playHistoryTitleChecks()
         radioSeedToggleChecks()
         radioSeedRemoveChecks()
         watchHistoryPauseChecks()
@@ -802,6 +803,34 @@ struct CorePlaybackTests {
         let pair: [String: Double] = ["BVo1": epoch(8 * 86400 + 7200), "BVo2": epoch(8 * 86400 + 3600)]
         let pairGroups = LocalPlayHistory.groups(from: pair, now: now, calendar: calendar)
         precondition(pairGroups.count == 1 && pairGroups[0].label == "11月6日" && pairGroups[0].bvids == ["BVo2", "BVo1"], "same older day folds into one dated section, newest first")
+    }
+
+    /// The record-time title snapshot (the radio seeds' 标题落存储
+    /// pattern): record() saves the title alongside the tally entry, the
+    /// single-entry removal strips it with the entry, a removal of an
+    /// absent tally key leaves an orphaned snapshot alone (defensive —
+    /// the early return runs before the title strip), and clearing
+    /// history takes the whole snapshot table with it.
+    static func playHistoryTitleChecks() {
+        let suite = "coretest.historytitle.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlayHistory.title(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "an absent snapshot reads nil")
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 100), title: "周深 大鱼", defaults: defaults)
+        precondition(LocalPlayHistory.title(for: "BV1d6Et6WE8E", defaults: defaults) == "周深 大鱼", "record saves the snapshot beside the tally entry")
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 200), title: "重播", defaults: defaults)
+        precondition(LocalPlayHistory.title(for: "BV1d6Et6WE8E", defaults: defaults) == "重播", "a replay overwrites the snapshot")
+        LocalPlayHistory.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalPlayHistory.title(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "the removal strips the snapshot with the tally entry")
+        LocalPlayHistory.saveTitle("孤儿快照", for: "BV11113zgENH", defaults: defaults)
+        LocalPlayHistory.remove(bvid: "BV11113zgENH", defaults: defaults)
+        precondition(LocalPlayHistory.title(for: "BV11113zgENH", defaults: defaults) == "孤儿快照", "removing an absent tally key skips the title strip")
+        LocalPlayHistory.record(bvid: "BV1GtW7pLDs2", at: Date(timeIntervalSince1970: 300), defaults: defaults)
+        precondition(LocalPlayHistory.title(for: "BV1GtW7pLDs2", defaults: defaults) == nil, "a record without a title saves no snapshot")
+        LocalPlayHistory.clearAll(defaults: defaults)
+        precondition(LocalPlayHistory.title(for: "BV11113zgENH", defaults: defaults) == nil, "clearing history takes the snapshot table too")
     }
 
     /// Search history (LocalSearchHistory): a repeat term moves to the

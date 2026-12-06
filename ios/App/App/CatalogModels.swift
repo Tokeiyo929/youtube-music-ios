@@ -888,13 +888,30 @@ enum LocalPlayHistory {
         defaults.set(paused, forKey: pausedKey)
     }
 
-    static func record(bvid: String, at date: Date = Date(), defaults: UserDefaults = .standard) {
+    static func record(bvid: String, at date: Date = Date(), title: String? = nil, defaults: UserDefaults = .standard) {
         // The pause is enforced here so every caller obeys it, not just
         // the one the player remembers to guard.
         guard !isPaused(defaults: defaults) else { return }
         var tally = all(defaults: defaults)
         tally[bvid] = date.timeIntervalSince1970
         defaults.set(tally, forKey: storageKey)
+        if let title { saveTitle(title, for: bvid, defaults: defaults) }
+    }
+
+    /// Title snapshots (the radio seeds' 标题落存储 pattern): the bvid's
+    /// display title captured at record time, so a History page row whose
+    /// track has left the queue still shows its song instead of a raw BV
+    /// id — no per-row network probe (the view endpoint's WAF dice) needed.
+    static let titlesKey = "local_play_history_titles"
+
+    static func title(for bvid: String, defaults: UserDefaults = .standard) -> String? {
+        (defaults.object(forKey: titlesKey) as? [String: Any])?[bvid] as? String
+    }
+
+    static func saveTitle(_ title: String, for bvid: String, defaults: UserDefaults = .standard) {
+        var table = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
+        table[bvid] = title
+        defaults.set(table, forKey: titlesKey)
     }
 
     /// Bvids ordered most-recent play first.
@@ -903,9 +920,11 @@ enum LocalPlayHistory {
     }
 
     /// History management (YouTube Music's 清除观看记录): empties the whole
-    /// store so the 最近播放 section folds away.
+    /// store so the 最近播放 section folds away. Title snapshots are part
+    /// of the rows' data and go with it; the pause flag stays.
     static func clearAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
+        defaults.removeObject(forKey: titlesKey)
     }
 
     /// Single-entry history removal (YouTube Music's per-row 删除 from the
@@ -924,12 +943,17 @@ enum LocalPlayHistory {
 
     /// The store-backed single-entry removal: reads the whole map, drops
     /// the one key, writes the rest back through the same channel record
-    /// and clearAll use. An absent key skips the write entirely.
+    /// and clearAll use. An absent key skips the write entirely. The title
+    /// snapshot rides along when the tally entry actually goes.
     static func remove(bvid: String, defaults: UserDefaults = .standard) {
         let entries = all(defaults: defaults)
         let updated = removing(bvid, from: entries)
         guard updated.count != entries.count else { return }
         defaults.set(updated, forKey: storageKey)
+        var titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
+        guard titles[bvid] != nil else { return }
+        titles[bvid] = nil
+        defaults.set(titles, forKey: titlesKey)
     }
 
     /// Reads the whole map defensively: entries written outside this type

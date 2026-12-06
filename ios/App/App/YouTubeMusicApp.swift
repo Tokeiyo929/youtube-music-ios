@@ -708,7 +708,7 @@ final class MusicPlayerModel {
             case 2: offset = -3 * day - Double(index % 6) * 60 // 7天内 → 周X
             default: offset = -(20 + Double(index % 8)) * day  // 7天外 → 日期
             }
-            LocalPlayHistory.record(bvid: track.bvid, at: now.addingTimeInterval(offset))
+            LocalPlayHistory.record(bvid: track.bvid, at: now.addingTimeInterval(offset), title: track.title)
             seeded += 1
         }
         recentBvids = LocalPlayHistory.recentBvids()
@@ -1097,9 +1097,11 @@ final class MusicPlayerModel {
 
     /// Harness-only idempotency: writes a removed entry back at its original
     /// timestamp (recordPlay would bump the play counter) and re-derives
-    /// recentBvids so the next smoke round sees the seeded history.
-    func restorePlayHistory(bvid: String, at date: Date) {
-        LocalPlayHistory.record(bvid: bvid, at: date)
+    /// recentBvids so the next smoke round sees the seeded history. The
+    /// title snapshot rides along — remove strips it, so restore must
+    /// reinstate it for the net-zero contract to hold.
+    func restorePlayHistory(bvid: String, at date: Date, title: String? = nil) {
+        LocalPlayHistory.record(bvid: bvid, at: date, title: title)
         recentBvids = LocalPlayHistory.recentBvids()
         note("history restored \(bvid)")
     }
@@ -1871,7 +1873,10 @@ final class MusicPlayerModel {
         let local = LocalPlayCounter.increment(bvid: bvid)
         playCounts[bvid] = local
         localPlayCounts[bvid] = local
-        LocalPlayHistory.record(bvid: bvid)
+        // The title snapshot is captured at record time (the radio seeds'
+        // 标题落存储 pattern) so a later History row whose track left the
+        // queue still shows its song, not a raw BV id.
+        LocalPlayHistory.record(bvid: bvid, title: queue.first(where: { $0.bvid == bvid })?.title)
         recentBvids = LocalPlayHistory.recentBvids()
         note("play-count \(local) \(bvid)")
         Task {
@@ -3001,6 +3006,7 @@ struct MusicHomeView: View {
             return
         }
         let historyAt = LocalPlayHistory.all()[bvid]
+        let historyTitle = LocalPlayHistory.title(for: bvid)
         print("HARNESS radioStartProbe probe: before[bvid=\(bvid) seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map { String($0) } ?? "nil")]"); fflush(stdout)
         player.toggleRadioSeed(bvid: bvid, title: track.title)
         player.note("radio start probe \(bvid)")
@@ -3013,7 +3019,7 @@ struct MusicHomeView: View {
         player.removeRadioSeed(bvid: bvid)
         player.removePlayHistory(bvid: bvid)
         if let historyAt {
-            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt))
+            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt), title: historyTitle)
         }
         player.setRadio(on: false)
         print("HARNESS radioStartProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyCount=\(LocalPlayHistory.all().count) radioOn=\(player.isRadioOn)]"); fflush(stdout)
@@ -3034,6 +3040,7 @@ struct MusicHomeView: View {
             return
         }
         let historyAt = LocalPlayHistory.all()[bvid]
+        let historyTitle = LocalPlayHistory.title(for: bvid)
         print("HARNESS radioUIProbe probe: before[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map { String($0) } ?? "nil")]"); fflush(stdout)
         player.toggleRadioSeed(bvid: bvid, title: track.title)
         player.note("radio ui on \(bvid)")
@@ -3049,7 +3056,7 @@ struct MusicHomeView: View {
         player.removeRadioSeed(bvid: bvid)
         player.removePlayHistory(bvid: bvid)
         if let historyAt {
-            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt))
+            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt), title: historyTitle)
         }
         player.setRadio(on: false)
         print("HARNESS radioUIProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) radioOn=\(player.isRadioOn)]"); fflush(stdout)
@@ -3611,11 +3618,12 @@ struct MusicHomeView: View {
                         print("HARNESS removeHistory probe: empty history, skip"); fflush(stdout)
                         return
                     }
+                    let newestTitle = LocalPlayHistory.title(for: newest.key)
                     print("HARNESS removeHistory probe: before[bvid=\(newest.key) ts=\(newest.value) count=\(all.count)]"); fflush(stdout)
                     model.removePlayHistory(bvid: newest.key)
                     let mid = LocalPlayHistory.all()
                     print("HARNESS removeHistory probe: afterRemove[count=\(mid.count) hasBvid=\(mid.keys.contains(newest.key))]"); fflush(stdout)
-                    model.restorePlayHistory(bvid: newest.key, at: Date(timeIntervalSince1970: newest.value))
+                    model.restorePlayHistory(bvid: newest.key, at: Date(timeIntervalSince1970: newest.value), title: newestTitle)
                     print("HARNESS removeHistory probe: restored[count=\(LocalPlayHistory.all().count)]"); fflush(stdout)
                 }
             }, radioSeedProbe: {
@@ -7436,8 +7444,11 @@ private struct HistoryPage: View {
 
     /// One history row: a queue-resolved bvid reuses QueueRow verbatim
     /// (tap plays it; the icon marks it as history), while an orphaned
-    /// bvid renders its raw id with a fallback marker — both keep the
-    /// 删除 swipe so either path can clear the entry.
+    /// bvid shows its record-time title snapshot (record 落的存储, the
+    /// radio seeds' pattern) with a note icon, falling back to the raw id
+    /// plus a question mark only when neither the queue nor the snapshot
+    /// knows it. Both keep the 删除 swipe so either path can clear the
+    /// entry.
     @ViewBuilder
     private func historyRow(_ bvid: String) -> some View {
         if let index = player.queue.firstIndex(where: { $0.bvid == bvid }) {
@@ -7447,6 +7458,22 @@ private struct HistoryPage: View {
                 highlightsPlaying: false,
                 removeFromHistory: { player.removePlayHistory(bvid: bvid) }
             )
+        } else if let snapshot = LocalPlayHistory.title(for: bvid) {
+            HStack {
+                Image(systemName: "music.note")
+                    .foregroundStyle(PlayerStyle.muted)
+                Text(snapshot)
+                    .font(.footnote)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1)
+            }
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                    player.removePlayHistory(bvid: bvid)
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+            }
         } else {
             HStack {
                 Image(systemName: "questionmark.circle")
