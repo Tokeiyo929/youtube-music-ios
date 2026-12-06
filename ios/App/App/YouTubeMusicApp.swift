@@ -262,6 +262,9 @@ final class MusicPlayerModel {
     /// 回顾分享卡片: RecapSheet 内的分享入口置位, sheet 把同一组
     /// ListenStats 聚合渲成 390×520 分享图再 ShareLink 出去。
     var isRecapSharePresented = false
+    /// 歌词分享卡片 (YTM 的 share-lyrics): LyricsView 的工具行入口置位,
+    /// sheet 把当前行窗口渲成 390×520 分享图再 ShareLink 出去。
+    var isLyricCardPresented = false
     /// Playback modes the transport row drives: shuffle picks a random
     /// neighbor, repeat cycles off → all → one like Apple Music.
     var repeatMode: RepeatMode = .all
@@ -4154,6 +4157,39 @@ struct MusicHomeView: View {
         player.note("danmaku persist probe restored")
     }
 
+    /// 38-lyric-card: the lyric share card, probed with the same net-zero
+    /// contract as 22/24. The sample head re-syncs (its built-in LRC keeps
+    /// the lyrics sheet meaningful — 47603161461 proved search/radio tracks
+    /// carry lyrics: []), the lyrics sheet presents, then the card sheet
+    /// renders the ImageRenderer share card over it — the capture freezes
+    /// the rendered card. Restore closes both sheets; no stores are
+    /// touched, so nothing else can leak.
+    func runLyricCardProbe() async {
+        // Same serialization contract as 37: the +3s dispatch fires while
+        // 37 still holds its ack, so the probe waits before presenting.
+        print("HARNESS lyricCardProbe probe: waiting for 37 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("37-danmaku-persist") { cont.resume() }
+        }
+        print("HARNESS lyricCardProbe probe: sample head + lyrics sheet"); fflush(stdout)
+        player.harnessShowSampleHead()
+        player.harnessPresentLyrics()
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        print("HARNESS lyricCardProbe probe: presenting card sheet, track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
+        player.isLyricCardPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS lyricCardProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "38-lyric-card")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("38-lyric-card") { cont.resume() }
+        }
+        player.isLyricCardPresented = false
+        player.isLyricsPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS lyricCardProbe probe: card=\(player.isLyricCardPresented) lyrics=\(player.isLyricsPresented) restored"); fflush(stdout)
+        player.note("lyric card probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -4502,6 +4538,13 @@ struct MusicHomeView: View {
                 // 无网络腿）。
                 print("HARNESS danmakuPersistProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runDanmakuPersistProbe() }
+            }, lyricCardProbe: {
+                // 38-lyric-card: 歌词分享卡片的净零探测——先等 37 的 ack
+                // 串行化，样例曲头同步 + 歌词 sheet 呈现，卡片 sheet 在其
+                // 上离屏渲染分享卡（截图冻结渲好的卡面），ack 后双层收起
+                // 还原（本体在 runLyricCardProbe()，同悬崖契约，无网络腿）。
+                print("HARNESS lyricCardProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runLyricCardProbe() }
             })
         }
     }
@@ -5499,6 +5542,22 @@ struct LyricsView: View {
         .accessibilityLabel(translationOn ? "关闭歌词翻译" : "开启歌词翻译")
     }
 
+    /// 歌词卡片分享入口 (YTM 的 share-lyrics): 本曲无歌词时整颗不渲染。
+    /// 点开 LyricShareCardSheet, 以当前行窗口离屏渲染分享图。样式沿用
+    /// 校准/翻译行的 bordered 胶囊。
+    private var lyricCardButton: some View {
+        Button {
+            player.isLyricCardPresented = true
+        } label: {
+            Label("歌词卡片", systemImage: "text.quote")
+                .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(.white)
+        .accessibilityLabel("分享歌词卡片")
+    }
+
     /// 译文按原文行的时间戳索引:渲染时逐行查表,某行没有对应译文
     /// (远端曲目/部分行缺译)就只渲染原文。
     private var translationBySeconds: [Double: String] {
@@ -5507,6 +5566,7 @@ struct LyricsView: View {
     }
 
     var body: some View {
+        @Bindable var player = player
         ZStack {
             (player.themeColor ?? PlayerStyle.background).ignoresSafeArea()
             ScrollViewReader { proxy in
@@ -5521,6 +5581,7 @@ struct LyricsView: View {
                             HStack {
                                 lyricCalibrationRow
                                 Spacer()
+                                if !player.track.lyrics.isEmpty { lyricCardButton }
                                 if !player.track.lyricsTranslation.isEmpty { translationToggle }
                                 immersiveToggle
                             }
@@ -5555,6 +5616,11 @@ struct LyricsView: View {
                 immersive = LyricScale.LyricsImmersiveSeed.consume()
                 player.note("lyrics view appeared")
             } }
+        }
+        // 歌词卡片锚在本 LyricsView 的 ZStack 上 (sheet 叠 sheet 必须挂
+        // 在被呈现层自身, 跨上下文唤起会静默失效——22/24 的同一铁律)。
+        .sheet(isPresented: $player.isLyricCardPresented) {
+            LyricShareCardSheet(player: player)
         }
     }
 }

@@ -34,6 +34,7 @@ struct CorePlaybackTests {
         danmakuDensityChecks()
         danmakuFontScaleChecks()
         danmakuPersistChecks()
+        lyricCardChecks()
         streamCacheChecks()
         precacheOrderChecks()
         cachedAudioCidsChecks()
@@ -787,6 +788,38 @@ struct CorePlaybackTests {
         for step in DanmakuSettings.speeds {
             precondition(DanmakuSettings.sanitizedSpeed(step) == step, "speed step \(step) round-trips")
         }
+    }
+
+    /// Lyric share card (LyricShareCard): the window math keeps the active
+    /// line centered with `context` neighbors on both sides, clamps at both
+    /// edges and inside an out-of-range active index, collapses to just the
+    /// active line at context 0, and never crashes on an empty lyric list;
+    /// the footer headline folds past its limit with an ellipsis.
+    static func lyricCardChecks() {
+        precondition(LyricShareCard.window(count: 10, activeIndex: 4, context: 2) == (start: 2, end: 7), "a mid-list active line centers the window")
+        precondition(LyricShareCard.window(count: 10, activeIndex: 0, context: 2) == (start: 0, end: 3), "the top clamps the left edge")
+        precondition(LyricShareCard.window(count: 10, activeIndex: 9, context: 2) == (start: 7, end: 10), "the tail clamps the right edge")
+        precondition(LyricShareCard.window(count: 3, activeIndex: 1, context: 5) == (start: 0, end: 3), "a context wider than the list covers it whole")
+        precondition(LyricShareCard.window(count: 5, activeIndex: -3, context: 1) == (start: 0, end: 2), "a negative active index clamps into the list")
+        precondition(LyricShareCard.window(count: 5, activeIndex: 99, context: 1) == (start: 3, end: 5), "an out-of-range active index clamps to the tail")
+        precondition(LyricShareCard.window(count: 5, activeIndex: 2, context: 0) == (start: 2, end: 3), "context 0 renders just the active line")
+        precondition(LyricShareCard.window(count: 0, activeIndex: 0, context: 2) == (start: 0, end: 0), "an empty lyric list yields the empty window")
+        precondition(LyricShareCard.window(count: 4, activeIndex: 1, context: -1) == (start: 0, end: 0), "a negative context yields the empty window")
+        precondition(LyricShareCard.window(count: 6, activeIndex: 3, context: 1) == (start: 2, end: 5), "context 1 keeps one neighbor per side")
+
+        // The card's highlighted row: clamped active − window start, so the
+        // highlight always lands inside the rendered window.
+        precondition(LyricShareCard.activeOffset(count: 10, activeIndex: 4, context: 2) == 2, "a mid-list highlight sits at the context offset")
+        precondition(LyricShareCard.activeOffset(count: 10, activeIndex: 0, context: 2) == 0, "the top edge pins the highlight to 0")
+        precondition(LyricShareCard.activeOffset(count: 10, activeIndex: 9, context: 2) == 2, "the clamped tail highlight stays inside the trimmed window")
+        precondition(LyricShareCard.activeOffset(count: 5, activeIndex: 99, context: 1) == 1, "an out-of-range highlight clamps to the tail window")
+        precondition(LyricShareCard.activeOffset(count: 0, activeIndex: 3, context: 2) == 0, "an empty list yields the fallback highlight")
+
+        precondition(LyricShareCard.headline("短标题") == "短标题", "a short headline passes through")
+        precondition(LyricShareCard.headline("") == "", "an empty headline stays empty")
+        precondition(LyricShareCard.headline("一二三四五六七八九十一二三四五六七八") == "一二三四五六七八九十一二三四五六七八", "exactly the limit passes through")
+        precondition(LyricShareCard.headline("一二三四五六七八九十一二三四五六七八九") == "一二三四五六七八九十一二三四五六七八…", "one past the limit folds with an ellipsis")
+        precondition(LyricShareCard.headline(String(repeating: "bilibili", count: 6)).count == 19, "a long ASCII headline folds to limit + ellipsis")
     }
 
     /// Stream cache eviction (StreamCache.evictionPlan): oldest files go

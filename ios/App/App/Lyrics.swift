@@ -147,6 +147,40 @@ extension LyricScale {
     }
 }
 
+/// 歌词分享卡片 (YTM 的 share-lyrics): 卡片装当前行前后各 context 行的
+/// 窗口, 页脚标题超长截断。纯函数让核心层钉住裁剪边界——窗口以
+/// [start, end) 半开区间返回, 空词表给空卡片而不是崩溃。
+enum LyricShareCard {
+    /// The windowed index range around the active line. The active index
+    /// clamps into the list (out-of-range callers are probe/scroll bugs,
+    /// never a reason to crash the sheet), a zero context renders just the
+    /// active line while a negative one yields the empty (0, 0) range, and
+    /// an empty lyric list does the same so the sheet can show its
+    /// fallback instead.
+    static func window(count: Int, activeIndex: Int, context: Int) -> (start: Int, end: Int) {
+        guard count > 0, context >= 0 else { return (0, 0) }
+        let active = min(max(activeIndex, 0), count - 1)
+        return (max(active - context, 0), min(active + context + 1, count))
+    }
+
+    /// The card's highlighted row index: the clamped active line minus the
+    /// window start, so the highlight always lands inside the rendered
+    /// window (an empty list yields 0 for the sheet's fallback).
+    static func activeOffset(count: Int, activeIndex: Int, context: Int) -> Int {
+        guard count > 0, context >= 0 else { return 0 }
+        let active = min(max(activeIndex, 0), count - 1)
+        return active - max(active - context, 0)
+    }
+
+    /// The card footer's title line: anything past the limit folds to the
+    /// first characters plus an ellipsis, so a CJK long title can't blow
+    /// the static layout. Short titles (and the empty title) pass through.
+    static func headline(_ text: String, limit: Int = 18) -> String {
+        guard text.count > limit else { return text }
+        return String(text.prefix(limit)) + "…"
+    }
+}
+
 /// One danmaku comment (Bilibili's signature scrolling overlay): the
 /// second it appears, its display mode (1-3 scroll, 4 bottom-fixed, 5
 /// top-fixed), its packed RGB color, and the text.

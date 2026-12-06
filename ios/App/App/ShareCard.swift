@@ -291,3 +291,154 @@ struct ShareCardSheet: View {
         rendered = image
     }
 }
+
+/// 歌词分享卡片 (YTM 的 share-lyrics): 当前歌词行前后各 context 行的
+/// 窗口, 与歌曲/回顾卡片同一渲染契约——纯静态布局 + ImageRenderer 离屏
+/// 渲图, 行窗口由核心层 `LyricShareCard.window` 裁出, 译文按秒配对。
+struct LyricShareCardView: View {
+    /// 窗口内的 (原文, 译文) 行,译文缺行只渲原文。
+    let lines: [(text: String, translated: String?)]
+    /// 活动行在窗口内的下标 (窗口外的活动行已由核心层钳入)。
+    let activeIndex: Int
+    let title: String
+    let artist: String
+    let theme: Color
+
+    /// 390×520 pt, 三卡同尺寸契约; scale 3 出 1170×1560 分享图。
+    static let size = CGSize(width: 390, height: 520)
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [theme, PlayerStyle.background],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 8) {
+                    Image(systemName: "text.quote")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                    Text("歌词")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    if lines.isEmpty {
+                        Text("暂无歌词")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        let isActive = index == activeIndex
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(line.text)
+                                .font(.system(size: isActive ? 24 : 20, weight: isActive ? .bold : .medium))
+                                .foregroundStyle(isActive ? .white : .white.opacity(0.55))
+                                .lineLimit(2)
+                            if let translated = line.translated {
+                                Text(translated)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.white.opacity(0.45))
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                HStack {
+                    Text("YTM iOS")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    Text(LyricShareCard.headline("\(title) · \(artist)"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.top, 44)
+            .padding(.bottom, 30)
+            .padding(.horizontal, 32)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .clipped()
+    }
+}
+
+/// 歌词卡片预览 + 系统分享: 与 RecapShareCardSheet 同一条 ImageRenderer →
+/// ShareLink 链路。窗口数据在渲染时刻从播放器的当前行派生读出 (本地镜像,
+/// 零网络), 卡内活动行下标 = 钳入后的当前行 − 窗口起点。
+struct LyricShareCardSheet: View {
+    let player: MusicPlayerModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var rendered: UIImage?
+
+    /// 窗口宽度 (YTM 卡片带少量上下文行)。
+    static let context = 2
+
+    var body: some View {
+        VStack(spacing: 24) {
+            if let rendered {
+                Image(uiImage: rendered)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxHeight: 420)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+                ShareLink(
+                    item: Image(uiImage: rendered),
+                    preview: SharePreview("歌词卡片", image: Image(uiImage: rendered))
+                ) {
+                    Label("分享歌词卡片", systemImage: "square.and.arrow.up")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Capsule().fill(.white.opacity(0.14)))
+                }
+                .padding(.horizontal, 40)
+            } else {
+                // 渲染失败 (理论不达) 也给得出可判读的空态。
+                ProgressView()
+                    .frame(maxHeight: 420)
+                Text("卡片生成中")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        .onAppear(perform: render)
+    }
+
+    private func render() {
+        let lyrics = player.track.lyrics
+        let window = LyricShareCard.window(count: lyrics.count,
+                                           activeIndex: player.currentLyricIndex,
+                                           context: Self.context)
+        // 译文按原文行的时间戳索引, 与歌词页同一查表约定; 某行缺译只渲原文。
+        let translationBySeconds = Dictionary(
+            player.track.lyricsTranslation.map { ($0.seconds, $0.text) },
+            uniquingKeysWith: { first, _ in first })
+        let windowed = window.end > window.start
+            ? lyrics[window.start..<window.end].map { line in
+                  (text: line.text, translated: translationBySeconds[line.seconds])
+              }
+            : []
+        let card = LyricShareCardView(
+            lines: windowed,
+            activeIndex: LyricShareCard.activeOffset(count: lyrics.count,
+                                                     activeIndex: player.currentLyricIndex,
+                                                     context: Self.context),
+            title: player.track.title,
+            artist: player.track.artist,
+            theme: player.themeColor ?? PlayerStyle.background
+        )
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 3
+        let image = renderer.uiImage
+        print("[lyricShareCard] rendered: \(image == nil ? "nil" : "\(Int(image!.size.width * 3))x\(Int(image!.size.height * 3))")")
+        fflush(stdout)
+        rendered = image
+    }
+}
