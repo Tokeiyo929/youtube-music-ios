@@ -9374,19 +9374,15 @@ private struct PlaylistDetailRow: View {
     let onToggle: () -> Void
 
     var body: some View {
+        // View.body is implicitly @ViewBuilder, so the icon/tint picks must
+        // be declarative lets with ternaries — bare if/else assignment
+        // statements fail buildExpression (CI 47665339883).
         let item = player.queue[index]
-        let leadingIcon: String
-        let leadingTint: Color
-        if isSelecting {
-            leadingIcon = isChecked ? "checkmark.circle.fill" : "circle"
-            leadingTint = .primary
-        } else if index == player.queueIndex {
-            leadingIcon = "speaker.wave.2.fill"
-            leadingTint = .primary
-        } else {
-            leadingIcon = "music.note"
-            leadingTint = .secondary
-        }
+        let isCurrent = index == player.queueIndex
+        let leadingIcon = isSelecting
+            ? (isChecked ? "checkmark.circle.fill" : "circle")
+            : (isCurrent ? "speaker.wave.2.fill" : "music.note")
+        let leadingTint: Color = (isSelecting || isCurrent) ? .primary : .secondary
         Button {
             if isSelecting {
                 onToggle()
