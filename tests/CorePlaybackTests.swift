@@ -70,6 +70,7 @@ struct CorePlaybackTests {
         shareTextChecks()
         hotChartChecks()
         artistGroupChecks()
+        colorSchemeChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -1601,6 +1602,33 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playbackSpeedLabel(1.0) == "1x", "a whole speed drops the decimal")
         precondition(PlaybackState.playbackSpeedLabel(0.75) == "0.75x", "a fractional speed keeps its exact step")
         precondition(PlaybackState.playbackSpeedLabel(2.0) == "2x", "the top speed stays bare")
+    }
+
+    /// Appearance choice (LocalColorSchemeStore): the tag trio labels, the
+    /// absent/unknown reads land on 深色 (the original all-dark look), and
+    /// the round-trip persists each option through an isolated suite.
+    static func colorSchemeChecks() {
+        precondition(LocalColorSchemeStore.Option.allCases == [.system, .light, .dark], "three options in menu order")
+        precondition(LocalColorSchemeStore.Option.system.label == "跟随系统")
+        precondition(LocalColorSchemeStore.Option.light.label == "浅色")
+        precondition(LocalColorSchemeStore.Option.dark.label == "深色")
+        precondition(LocalColorSchemeStore.option(fromTag: nil) == .dark, "an absent tag reads dark")
+        precondition(LocalColorSchemeStore.option(fromTag: "") == .dark, "an empty tag reads dark")
+        precondition(LocalColorSchemeStore.option(fromTag: "neon") == .dark, "an unknown tag reads dark")
+        precondition(LocalColorSchemeStore.option(fromTag: "light") == .light, "a known tag decodes")
+
+        let suite = "coretest.colorscheme.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalColorSchemeStore.option(defaults: defaults) == .dark, "no choice stored yet reads dark")
+        for option in LocalColorSchemeStore.Option.allCases {
+            LocalColorSchemeStore.save(option, defaults: defaults)
+            precondition(LocalColorSchemeStore.option(defaults: defaults) == option, "\(option.rawValue) round-trips")
+        }
+        defaults.set("system", forKey: LocalColorSchemeStore.storageKey)
+        precondition(LocalColorSchemeStore.option(defaults: defaults) == .system, "the raw tag path decodes too")
     }
 
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot

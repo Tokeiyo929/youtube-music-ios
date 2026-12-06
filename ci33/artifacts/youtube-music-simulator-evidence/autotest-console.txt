@@ -1,0 +1,4 @@
+[quickAction] config requested (role: UIWindowSceneSessionRoleApplication)
+HARNESS home task: player=ObjectIdentifier(0x0000000103905ec0)
+[quickAction] scene delegate class = SwiftUI.AppSceneDelegate
+com.example.youtubeMusic: 30162

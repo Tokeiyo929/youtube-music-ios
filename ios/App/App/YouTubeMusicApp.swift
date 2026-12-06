@@ -67,6 +67,31 @@ enum SpotlightIndexer {
     }
 }
 
+/// Replaces the hardcoded `.preferredColorScheme(.dark)` on every surface
+/// root with the persisted 外观 choice. @AppStorage re-renders each mounted
+/// root the moment the 外观 menu flips the store, so presented sheets re-tint
+/// live just like YouTube Music's appearance switch. The tag→ColorScheme
+/// mapping lives here because CatalogModels stays Foundation-only.
+struct AppColorSchemeModifier: ViewModifier {
+    @AppStorage(LocalColorSchemeStore.storageKey) private var tag = ""
+
+    func body(content: Content) -> some View {
+        content.preferredColorScheme(schemeValue(for: LocalColorSchemeStore.option(fromTag: tag)))
+    }
+
+    private func schemeValue(for option: LocalColorSchemeStore.Option) -> ColorScheme? {
+        switch option {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+extension View {
+    func appColorScheme() -> some View { modifier(AppColorSchemeModifier()) }
+}
+
 @main
 struct YouTubeMusicApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -77,7 +102,7 @@ struct YouTubeMusicApp: App {
         WindowGroup {
             MusicHomeView()
                 .environment(player)
-                .preferredColorScheme(.dark)
+                .appColorScheme()
                 .task { await player.loadCatalog() }
                 .task(id: player.track.cid) { await player.loadDanmakuIfNeeded() }
                 // Spotlight 续播 (YTM's search-entry continuity): tapping an
@@ -2993,6 +3018,9 @@ enum PlayerStyle {
 struct MusicHomeView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    // 外观 menu row: the @AppStorage mirror of LocalColorSchemeStore keeps
+    // the ✓ marker and the store write in sync with the scheme modifiers.
+    @AppStorage(LocalColorSchemeStore.storageKey) private var colorSchemeTag = ""
 
     /// Stage size for the video/cover square. Portrait keeps the Apple
     /// Music capped square; landscape video (the rotation round's payoff)
@@ -3477,6 +3505,30 @@ struct MusicHomeView: View {
         player.note("history artist probe restored")
     }
 
+    // 30-scheme: 外观切换的净零探测——读旧 tag, 存浅色, AppColorSchemeModifier
+    // 的 @AppStorage 让全部已挂载根实时重着色（30 截图冻结浅色播放器面）→
+    // probe 内自驱 marker, ack 后把 tag 原样写回（nil 即移除, 存储净零,
+    // 后续快照保持 dark 基线）; 本体无网络腿无导航, 20s 外窗足够。
+    func runColorSchemeProbe() async {
+        print("HARNESS colorSchemeProbe probe: saving old tag, flipping to light"); fflush(stdout)
+        let oldTag = UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey)
+        LocalColorSchemeStore.save(.light)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS colorSchemeProbe probe: light settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "30-scheme")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("30-scheme") { cont.resume() }
+        }
+        if let oldTag {
+            UserDefaults.standard.set(oldTag, forKey: LocalColorSchemeStore.storageKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: LocalColorSchemeStore.storageKey)
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS colorSchemeProbe probe: restored tag=\(UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey) ?? "nil")"); fflush(stdout)
+        player.note("scheme probe restored")
+    }
+
     var body: some View {
         @Bindable var player = player
         GeometryReader { proxy in
@@ -3896,6 +3948,13 @@ struct MusicHomeView: View {
                 // （同悬崖契约，无网络腿，20s 外窗足够）。
                 print("HARNESS historyArtistProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runHistoryArtistProbe() }
+            }, colorSchemeProbe: {
+                // 30-scheme: 外观切换的净零探测——存浅色前先留旧 tag，
+                // @AppStorage 让已挂载根实时重着色（30 截图冻结浅色播放
+                // 器面），ack 后原样写回（nil 即移除，存储净零）；本体在
+                // runColorSchemeProbe()（无网络腿无导航，20s 外窗足够）。
+                print("HARNESS colorSchemeProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runColorSchemeProbe() }
             })
         }
     }
@@ -3974,6 +4033,18 @@ struct MusicHomeView: View {
                             Button("\(LyricScale.label(for: scale)) ✓") { player.setLyricScale(scale) }
                         } else {
                             Button(LyricScale.label(for: scale)) { player.setLyricScale(scale) }
+                        }
+                    }
+                }
+                // 外观 (YTM's appearance settings row): the selected option
+                // carries ✓, tapping writes the store and every mounted
+                // root re-tints through AppColorSchemeModifier's @AppStorage.
+                Section("外观") {
+                    ForEach(LocalColorSchemeStore.Option.allCases, id: \.self) { option in
+                        if LocalColorSchemeStore.option(fromTag: colorSchemeTag) == option {
+                            Button("\(option.label) ✓") { LocalColorSchemeStore.save(option) }
+                        } else {
+                            Button(option.label) { LocalColorSchemeStore.save(option) }
                         }
                     }
                 }
@@ -4826,7 +4897,7 @@ struct RecapSheet: View {
                 RecapShareCardSheet(player: player)
             }
         }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 
     /// One stat card: the number speaks, the caption labels it. `.gauge`
@@ -4984,7 +5055,7 @@ struct CommentsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
         .task { await load(.first) }
     }
 
@@ -5548,7 +5619,7 @@ struct MusicSearchView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
         .sheet(isPresented: $isSpacePresented) {
             spaceSheet
         }
@@ -6238,7 +6309,7 @@ struct MusicSearchView: View {
             .navigationTitle(spaceUser?.name ?? "投稿")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 
     /// B 站播放数的紧凑中文记法（12345 → 1.2万），超万亿的量级不出现
@@ -6277,7 +6348,7 @@ private struct SeasonDetailView: View {
         .listStyle(.plain)
         .navigationTitle(season.title)
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 
     private func episodeRow(_ item: BiliSearchItem) -> some View {
@@ -6397,7 +6468,7 @@ private struct PagesDetailView: View {
         .listStyle(.plain)
         .navigationTitle(sheet.title)
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 
     private func pageRow(_ page: BiliPage) -> some View {
@@ -6539,7 +6610,7 @@ private struct SpaceVideosView: View {
         .navigationTitle(artistName)
         .navigationBarTitleDisplayMode(.inline)
         .task { await resolveAndLoad() }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 
     private func resolveAndLoad() async {
@@ -6751,7 +6822,7 @@ private struct RelatedVideosView: View {
         .navigationTitle("相关推荐")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 
     private func load() async {
@@ -7584,7 +7655,7 @@ struct QueueView: View {
                 if !newValue.isEmpty { isReordering = false }
             }
         }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 }
 
@@ -7972,7 +8043,7 @@ private struct CacheView: View {
                 cloudToken = CloudBackupKey.token() ?? ""
             }
         }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 
     private func title(for bvid: String) -> String {
@@ -8560,7 +8631,7 @@ private struct PlaylistDetailView: View {
             }
         }
         .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 }
 
@@ -8720,7 +8791,7 @@ private struct ArtistDetailView: View {
         .sheet(isPresented: $isSpaceVideosPresented) {
             SpaceVideosView(artistName: name)
         }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 }
 
@@ -8859,7 +8930,7 @@ private struct AlbumDetailView: View {
         .sheet(isPresented: $isSiblingAlbumPresented) {
             AlbumDetailView(name: siblingAlbumName)
         }
-        .preferredColorScheme(.dark)
+        .appColorScheme()
     }
 }
 

@@ -825,6 +825,41 @@ enum LocalLyricScaleStore {
 /// relaunches, so an offline start (catalog fetch fails) still opens with
 /// the previous session's queue instead of the lone sample. Online starts
 /// hand the queue to the catalog refresh, which stays authoritative.
+/// Persisted appearance choice: YouTube Music's 外观 row (跟随系统 / 浅色 /
+/// 深色). Stored as the option's tag string; an absent or unknown tag reads
+/// as 深色 — the app's original all-dark look — so every surface stays
+/// unchanged until the user opts out. The tag→ColorScheme mapping lives in
+/// the app layer (this file stays Foundation-only for the core suite).
+/// Isolated-suite testable like the other local stores.
+enum LocalColorSchemeStore {
+    enum Option: String, CaseIterable {
+        case system, light, dark
+
+        var label: String {
+            switch self {
+            case .system: return "跟随系统"
+            case .light: return "浅色"
+            case .dark: return "深色"
+            }
+        }
+    }
+
+    static let storageKey = "local_color_scheme"
+
+    static func option(defaults: UserDefaults = .standard) -> Option {
+        option(fromTag: defaults.string(forKey: storageKey))
+    }
+
+    static func option(fromTag tag: String?) -> Option {
+        guard let tag, let value = Option(rawValue: tag) else { return .dark }
+        return value
+    }
+
+    static func save(_ option: Option, defaults: UserDefaults = .standard) {
+        defaults.set(option.rawValue, forKey: storageKey)
+    }
+}
+
 /// An unparsable snapshot reads as nil and the app falls back to its
 /// catalog-seeded state. Isolated-suite testable like the other stores.
 enum LocalQueueStore {
