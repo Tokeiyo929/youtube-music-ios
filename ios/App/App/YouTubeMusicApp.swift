@@ -705,8 +705,8 @@ final class MusicPlayerModel {
             switch index % 4 {
             case 0: offset = -(Double(index % 3) + 1)          // 今天: seconds back
             case 1: offset = -day - Double(index % 5) * 60     // 昨天
-            case 2: offset = -3 * day - Double(index % 6) * 60 // 本周
-            default: offset = -(20 + Double(index % 8)) * day  // 更早
+            case 2: offset = -3 * day - Double(index % 6) * 60 // 7天内 → 周X
+            default: offset = -(20 + Double(index % 8)) * day  // 7天外 → 日期
             }
             LocalPlayHistory.record(bvid: track.bvid, at: now.addingTimeInterval(offset))
             seeded += 1
@@ -6848,6 +6848,12 @@ struct LibraryView: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isLibraryPresented = false } }
             }
         }
+        // The History sheet lives over the 曲库 sheet (its 播放历史 entry is
+        // the opener), on the view that actually holds a @Bindable player —
+        // QueueView's @Environment has no $player projection (CI 47619089459).
+        .sheet(isPresented: $player.isHistoryPresented) {
+            HistoryPage().environment(player)
+        }
     }
 }
 
@@ -7340,15 +7346,12 @@ struct QueueView: View {
                 if !newValue.isEmpty { isReordering = false }
             }
         }
-        .sheet(isPresented: $player.isHistoryPresented) {
-            HistoryPage().environment(player)
-        }
         .preferredColorScheme(.dark)
     }
 }
 
 /// The full History page (YouTube Music's History): every play-history
-/// entry bucketed 今天/昨天/本周/更早 through the same `LocalPlayHistory
+/// entry bucketed 今天/昨天/周X/日期 through the same `LocalPlayHistory
 /// .groups` the queue sheet's 最近播放 block reads. Unlike those
 /// queue-backed sections, entries whose bvid left the queue still render —
 /// the page records plays, not queue state — falling back to the raw bvid,

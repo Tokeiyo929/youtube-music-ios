@@ -750,13 +750,16 @@ struct CorePlaybackTests {
         precondition(!LocalPlayHistory.isPaused(defaults: defaults), "clearing history leaves the pause flag alone")
     }
 
-    /// The History page's bucketing (YouTube Music's 今天/昨天/本周/更早):
-    /// pinned in a fixed UTC calendar so the CI runner's local timezone
-    /// cannot sway the day boundaries, each bucket most recent first,
-    /// empty buckets dropped.
+    /// The History page's bucketing (YouTube Music's 今天/昨天/weekday/
+    /// date): pinned in a fixed UTC calendar with a pinned zh_CN locale so
+    /// the CI runner's timezone and language cannot sway the boundaries or
+    /// the 周X labels, each bucket most recent first, empty buckets dropped.
     static func playHistoryGroupChecks() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
+        // shortWeekdaySymbols is locale-dependent (周六 vs Sat); pin zh_CN
+        // so the weekday label itself is part of the pinned contract.
+        calendar.locale = Locale(identifier: "zh_CN")
         // A fixed noon anchor: every offset below stays inside one day.
         let now = Date(timeIntervalSince1970: 1_700_000_000) // 2023-11-14 22:13 UTC
         func played(_ secondsAgo: TimeInterval) -> Date {
@@ -765,7 +768,8 @@ struct CorePlaybackTests {
         func epoch(_ secondsAgo: TimeInterval) -> Double {
             played(secondsAgo).timeIntervalSince1970
         }
-        // 1h ago = today; 30h ago = yesterday; 3d ago = this week; 30d ago = earlier.
+        // 1h ago = today; 30h ago = yesterday; 3d ago (Sat, inside the
+        // 7-day window) = 周六; 30d ago (Oct 15) = its date label.
         let tally: [String: Double] = [
             "BVtoday": epoch(3600),
             "BVyesterday": epoch(30 * 3600),
@@ -773,11 +777,11 @@ struct CorePlaybackTests {
             "BVearylater": epoch(30 * 86400),
         ]
         let groups = LocalPlayHistory.groups(from: tally, now: now, calendar: calendar)
-        precondition(groups.map(\.label) == ["今天", "昨天", "本周", "更早"], "every non-empty bucket renders in order")
+        precondition(groups.map(\.label) == ["今天", "昨天", "周六", "10月15日"], "every non-empty bucket renders in order")
         precondition(groups.first?.bvids == ["BVtoday"], "today leads")
         precondition(groups[1].bvids == ["BVyesterday"], "yesterday follows today")
-        precondition(groups[2].bvids == ["BVweek"], "the week bucket keeps the 7-day cutoff")
-        precondition(groups[3].bvids == ["BVearylater"], "older than a week lands in 更早")
+        precondition(groups[2].bvids == ["BVweek"], "the weekday label covers the 7-day window")
+        precondition(groups[3].bvids == ["BVearylater"], "older than a week lands on its date label")
 
         // Recency inside one bucket: the most recent play leads, so a
         // replay of an older track jumps it to the bucket's front.
@@ -785,10 +789,19 @@ struct CorePlaybackTests {
         let bucket = LocalPlayHistory.groups(from: replay, now: now, calendar: calendar)
         precondition(bucket.count == 1 && bucket[0].label == "今天" && bucket[0].bvids == ["BVo2", "BVo1"], "bucket entries lead with the newest play")
 
-        // Empty buckets fold away: only what has content renders.
+        // Empty days fold away, and an older day shows its date label:
+        // only what has content renders.
         let solo: [String: Double] = ["BVonly": epoch(30 * 86400)]
         let folded = LocalPlayHistory.groups(from: solo, now: now, calendar: calendar)
-        precondition(folded.count == 1 && folded[0].label == "更早" && folded[0].bvids == ["BVonly"], "empty buckets drop out")
+        precondition(folded.count == 1 && folded[0].label == "10月15日" && folded[0].bvids == ["BVonly"], "empty buckets drop out")
+
+        // Two plays on the same older day fold into one dated section,
+        // newest first — the weekday slots never collide there (days in a
+        // 7-day window are 7 distinct weekdays), so the date label is what
+        // keeps same-day history from splitting into duplicate headers.
+        let pair: [String: Double] = ["BVo1": epoch(8 * 86400 + 7200), "BVo2": epoch(8 * 86400 + 3600)]
+        let pairGroups = LocalPlayHistory.groups(from: pair, now: now, calendar: calendar)
+        precondition(pairGroups.count == 1 && pairGroups[0].label == "11月6日" && pairGroups[0].bvids == ["BVo2", "BVo1"], "same older day folds into one dated section, newest first")
     }
 
     /// Search history (LocalSearchHistory): a repeat term moves to the

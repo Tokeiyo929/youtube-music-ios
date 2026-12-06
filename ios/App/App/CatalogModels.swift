@@ -945,30 +945,44 @@ enum LocalPlayHistory {
         return tally
     }
 
-    /// YouTube Music's grouped History: every entry bucketed by the day it
-    /// was played — 今天 / 昨天 / 本周 / 更早 — each bucket most recent
-    /// first, empty buckets dropped. The calendar comes in as a parameter
-    /// so the core test layer pins the bucketing in a fixed timezone
-    /// instead of trusting the CI runner's local date.
+    /// YouTube Music's grouped History, calendar-shaped: 今天 and 昨天
+    /// stand alone, every day inside the past week shows its weekday
+    /// (周三…, one section per distinct day), and older days collapse to
+    /// their date label (12月3日). Sections order newest day first, entries
+    /// within a section newest play first, empty days never appear. The
+    /// calendar comes in as a parameter so the core test layer pins the
+    /// bucketing in a fixed timezone instead of trusting the CI runner's
+    /// local date.
     static func groups(from tally: [String: Double], now: Date = Date(), calendar: Calendar = .current) -> [PlayHistoryGroup] {
         let day: TimeInterval = 86400
-        var today: [String] = [], yesterday: [String] = [], week: [String] = [], earlier: [String] = []
+        var dayOrder: [TimeInterval] = []
+        var byDay: [TimeInterval: (label: String, bvids: [String])] = [:]
         for (bvid, epoch) in tally.sorted(by: { $0.value > $1.value }) {
             let played = Date(timeIntervalSince1970: epoch)
+            let dayStart = calendar.startOfDay(for: played)
+            let label: String
             if calendar.isDate(played, inSameDayAs: now) {
-                today.append(bvid)
+                label = "今天"
             } else if calendar.isDate(played, inSameDayAs: now.addingTimeInterval(-day)) {
-                yesterday.append(bvid)
+                label = "昨天"
             } else if epoch >= now.timeIntervalSince1970 - 7 * day {
-                week.append(bvid)
+                // shortWeekdaySymbols renders 周三 for zh-CN (and Wed for
+                // en), which is exactly YTM's weekday section header.
+                label = calendar.shortWeekdaySymbols[calendar.component(.weekday, from: played) - 1]
             } else {
-                earlier.append(bvid)
+                let parts = calendar.dateComponents([.month, .day], from: played)
+                label = "\(parts.month ?? 0)月\(parts.day ?? 0)日"
             }
+            if byDay[dayStart] == nil {
+                dayOrder.append(dayStart.timeIntervalSince1970)
+                byDay[dayStart] = (label, [])
+            }
+            byDay[dayStart]!.bvids.append(bvid)
         }
-        return [("今天", today), ("昨天", yesterday),
-                ("本周", week), ("更早", earlier)]
-            .map(PlayHistoryGroup.init)
-            .filter { !$0.bvids.isEmpty }
+        return dayOrder.compactMap { dayStart in
+            guard let bucket = byDay[dayStart], !bucket.bvids.isEmpty else { return nil }
+            return PlayHistoryGroup(bucket.label, bucket.bvids)
+        }
     }
 }
 
