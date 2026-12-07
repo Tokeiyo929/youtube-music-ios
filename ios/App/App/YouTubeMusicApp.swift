@@ -4692,8 +4692,16 @@ struct MusicHomeView: View {
         // the eight in-flight tail windows (41/49 screenshots, missing
         // 49-video-gravity .. 57-captions).
         print("HARNESS librarySelectProbe probe: waiting for 57 ack"); fflush(stdout)
+        // Budget: all three tail windows anchor at 56's +3 dispatch, so this
+        // wait starts while the whole 37→56 middle chain (~60s and growing
+        // with chain length) is still draining — the default 240-retry (60s)
+        // budget expired marginally in CI 47933830335 and 60/61 degraded
+        // into parallel queue mutation at the same instant (Index out of
+        // range, done.txt never landed). 840s (3360×0.25s) outruns the
+        // runner's 820s loop, so degradation is unreachable within a run; a
+        // true stall fails cleanly via done.txt-never-appeared forensics.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("57-captions") { cont.resume() }
+            TestHarness.waitForAck("57-captions", retries: 3360) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4737,8 +4745,12 @@ struct MusicHomeView: View {
         // (CI 47671551568's cross-probe race). Waiting for 60's ack makes
         // the tail probes strictly sequential.
         print("HARNESS multiselectDownloadProbe probe: waiting for 60 ack"); fflush(stdout)
+        // Same deep-drain budget as 60 (see runLibrarySelectProbe): this
+        // wait also anchors at 56's block, and both tail waits expiring
+        // together is what ran the two probes in parallel in
+        // CI 47933830335 (Index out of range crash).
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("60-library-multiselect") { cont.resume() }
+            TestHarness.waitForAck("60-library-multiselect", retries: 3360) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -5288,8 +5300,12 @@ struct MusicHomeView: View {
     /// ack. Zero-state: switch flip + in-memory seed only; the cover is
     /// closed before the seed clears so the final window ends drained.
     func runSubtitleProbe() async {
+        // Deep-drain budget (see runLibrarySelectProbe): this wait also
+        // anchors at 56's +3 dispatch and spans the whole 37→56 chain
+        // (~60s — razor-thin against the default 60s timeout in
+        // CI 47933830335, one added middle window from expiring too).
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("56-nerdstats") { cont.resume() }
+            TestHarness.waitForAck("56-nerdstats", retries: 3360) { cont.resume() }
         }
         // runNerdStatsProbe closes its sheet ~0.8s after this same ack
         // (47801218688: presenting into a live dismissal window swallows
