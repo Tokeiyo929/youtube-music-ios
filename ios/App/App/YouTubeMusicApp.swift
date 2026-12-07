@@ -459,7 +459,7 @@ final class MusicPlayerModel {
                            let cur = self.activePlayer.currentItem,
                            let mapped = self.itemTracks[ObjectIdentifier(cur)],
                            let index = self.queue.firstIndex(where: { $0.bvid == mapped.bvid && $0.cid == mapped.cid }),
-                           queue.indices.contains(index), index != self.queueIndex {
+                           self.queue.indices.contains(index), index != self.queueIndex {
                             self.note("ended race, adopting \(mapped.bvid)")
                             self.adoptAutoAdvance(at: index)
                         } else if self.isPlaying, item !== self.activePlayer.currentItem {
@@ -475,7 +475,7 @@ final class MusicPlayerModel {
                     if item === self.audioPlayer.currentItem, self.audioPlayer.items().count > 1,
                        !self.isStopAfterTrackArmed, let next = self.upcomingIndex, next != self.queueIndex {
                         self.appendWatchers[ObjectIdentifier(item)] = nil
-                        self.audioPlayer.removeItem(item)
+                        self.audioPlayer.remove(item)
                         self.note("item ended, adopting queued next")
                         self.adoptAutoAdvance(at: next)
                         return
@@ -1235,7 +1235,7 @@ final class MusicPlayerModel {
             // appendNextItem 的视频挂载态守卫互为闭环。
             for extra in audioPlayer.items() where extra !== audioPlayer.currentItem {
                 appendWatchers[ObjectIdentifier(extra)] = nil
-                audioPlayer.removeItem(extra)
+                audioPlayer.remove(extra)
             }
             backups["video"] = stream.videoBackups.filter { $0 != video }
             replaceItem(mediaItem(for: video), on: videoPlayer, label: "video", track: target)
@@ -1293,7 +1293,7 @@ final class MusicPlayerModel {
             guard let self, let item else { return }
             guard status == .failed, self.audioPlayer.items().contains(item) else { return }
             self.note("appended item failed, removing")
-            self.audioPlayer.removeItem(item)
+            self.audioPlayer.remove(item)
             self.appendWatchers[ObjectIdentifier(item)] = nil
         }
     }
@@ -3378,7 +3378,7 @@ final class MusicPlayerModel {
             // 摘除 append item 让通知先到分支不再 adopt。
             for extra in audioPlayer.items() where extra !== audioPlayer.currentItem {
                 appendWatchers[ObjectIdentifier(extra)] = nil
-                audioPlayer.removeItem(extra)
+                audioPlayer.remove(extra)
             }
         }
         note(on ? "stop after track" : "stop-after off")
