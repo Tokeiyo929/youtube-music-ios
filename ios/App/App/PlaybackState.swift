@@ -823,4 +823,16 @@ struct PlaybackState {
         guard dataSaverOn, isExpensive else { return requested }
         return lowID ?? requested
     }
+
+    /// 驾驶模式's seek chips (YTM Driving mode's fixed-second jumps): a tap
+    /// moves the playhead by the delta in seconds regardless of track length,
+    /// clamped to both ends so an overshoot parks at the boundary instead of
+    /// wrapping. Zero duration (no resolve yet) is a no-op on the given
+    /// progress. Pure so the core test layer pins both directions and the
+    /// two clamps.
+    static func drivingSeek(progress: Double, durationSeconds: Int, deltaSeconds: Int) -> Double {
+        guard durationSeconds > 0 else { return progress }
+        let seconds = progress * Double(durationSeconds) + Double(deltaSeconds)
+        return min(max(seconds, 0), Double(durationSeconds)) / Double(durationSeconds)
+    }
 }

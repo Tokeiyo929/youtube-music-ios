@@ -43,6 +43,7 @@ struct CorePlaybackTests {
         abLoopChecks()
         bufferedChecks()
         clearPlayedChecks()
+        drivingSeekChecks()
         lyricCardChecks()
         streamCacheChecks()
         precacheOrderChecks()
@@ -1041,6 +1042,19 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playedSurvivors(count: 5, playing: -1, keep: []) == nil, "a negative cursor refuses")
         precondition(PlaybackState.clearPlayedToast(removed: 2, kept: 0) == "已清除已播：移出 2 首，保留 0 首", "the toast names a bare removal")
         precondition(PlaybackState.clearPlayedToast(removed: 3, kept: 1) == "已清除已播：移出 3 首，保留 1 首", "the toast names the protected survivor")
+    }
+
+    /// 55's driving mode: the seek chips move the playhead by a fixed
+    /// second delta over the track's real length, clamped at both ends so
+    /// an overshoot parks at the boundary, and a zero duration (no resolve
+    /// yet) leaves the progress untouched.
+    static func drivingSeekChecks() {
+        precondition(PlaybackState.drivingSeek(progress: 0.5, durationSeconds: 200, deltaSeconds: 10) == 0.55, "a forward chip advances 10s over a 200s track")
+        precondition(PlaybackState.drivingSeek(progress: 0.5, durationSeconds: 200, deltaSeconds: -10) == 0.45, "a backward chip retreats 10s over a 200s track")
+        precondition(PlaybackState.drivingSeek(progress: 0.97, durationSeconds: 200, deltaSeconds: 10) == 1.0, "an overshoot clamps to the tail")
+        precondition(PlaybackState.drivingSeek(progress: 0.02, durationSeconds: 200, deltaSeconds: -10) == 0.0, "an undershoot clamps to the head")
+        precondition(PlaybackState.drivingSeek(progress: 0.4, durationSeconds: 0, deltaSeconds: 10) == 0.4, "a zero duration is a no-op")
+        precondition(PlaybackState.drivingSeek(progress: 0.4, durationSeconds: 60, deltaSeconds: 0) == 0.4, "a zero delta keeps the playhead")
     }
 
     /// Lyric share card (LyricShareCard): the window math keeps the active

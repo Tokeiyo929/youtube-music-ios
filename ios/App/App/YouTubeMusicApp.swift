@@ -2729,6 +2729,18 @@ final class MusicPlayerModel {
         note("seek \(seconds > 0 ? "+" : "")\(Int(seconds))s")
     }
 
+    /// 55-driving 驾驶层的拖动落点与 ±10s chips：秒值经 core 的
+    /// drivingSeek（纯函数，clamp 双端 + 零时长 no-op）算回 0..1 进度，
+    /// 再交 seek() 单写路径，不另开挂载/时序分支。
+    func drivingSeek(_ seconds: Double) {
+        let next = PlaybackState.drivingSeek(
+            progress: playbackState.progress,
+            durationSeconds: Int(duration),
+            deltaSeconds: Int(seconds))
+        guard abs(next - playbackState.progress) > 0.001 else { return }
+        seek(next)
+    }
+
     /// Lyrics calibration readout: an uncalibrated track shows the neutral
     /// word, a calibrated one the signed seconds. ASCII digits only.
     var lyricOffsetLabel: String {
@@ -4708,8 +4720,31 @@ struct MusicHomeView: View {
         player.harnessSearchResults = nil
         print("HARNESS bufferedBarProbe probe: restored index=\(player.queueIndex) count=\(player.queue.count) buffered=\(Int(player.bufferedProgress * 100))%"); fflush(stdout)
         player.note("buffered bar probe restored")
-        // Evidence complete: done.txt only after the probe's own restore —
-        // never from a concurrent timer (47722516304).
+        // done.txt rides the final probe's own completion
+        // (runDrivingProbe), never a concurrent timer (47722516304).
+    }
+
+    /// 55-driving smoke lane: waits for 53's ack (serial ack chain), lifts
+    /// the always-dark simplified player (the menu item's own cover — no
+    /// network leg), freezes the driving surface at the marker and restores
+    /// the base player after the ack. Zero-state: presentation toggle only.
+    func runDrivingProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("53-buffered-bar") { cont.resume() }
+        }
+        isDrivingPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS drivingProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "55-driving")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("55-driving") { cont.resume() }
+        }
+        isDrivingPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS drivingProbe probe: restored"); fflush(stdout)
+        player.note("driving mode probe restored")
+        // Evidence complete: done.txt only after this final probe's own
+        // restore — never from a concurrent timer (47722516304).
         TestHarness.finishSmoke()
     }
 
@@ -5127,6 +5162,14 @@ struct MusicHomeView: View {
                 // （本体在 runBufferedBarProbe()，同悬崖契约）。
                 print("HARNESS bufferedBarProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runBufferedBarProbe() }
+            }, drivingProbe: {
+                // 55-driving: 驾驶模式的净零探测——先等 53 的 ack 串行化，拉起
+                // 常暗简化播放层（菜单项本体的 fullScreenCover，无网络腿），
+                // 截图冻结驾驶面（黑底 + 大封面 + 巨型传输键），ack 后关层还
+                // 原（本体在 runDrivingProbe()，同悬崖契约）；finishSmoke 随
+                // 单点兜底铁律移到本 probe 的自身完成路径（dfef762）。
+                print("HARNESS drivingProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runDrivingProbe() }
             })
         }
     }
@@ -5153,6 +5196,7 @@ struct MusicHomeView: View {
                     Button { player.isSearchPresented = true } label: { Label("搜索", systemImage: "magnifyingglass") }
                     Button { player.isQueuePresented = true } label: { Label("播放队列", systemImage: "music.note.list") }
                     Button { player.isLibraryPresented = true } label: { Label("曲库", systemImage: "books.vertical") }
+                    Button { player.isDrivingPresented = true } label: { Label("驾驶模式", systemImage: "car.fill") }
                 }
                 Section("分享") {
                     Button("分享歌曲卡片") { player.isShareCardPresented = true }
@@ -5405,6 +5449,9 @@ struct MusicHomeView: View {
         }
         .fullScreenCover(isPresented: $isVideoFullscreen) {
             VideoFullscreenView(model: player, onClose: { isVideoFullscreen = false })
+        }
+        .fullScreenCover(isPresented: $isDrivingPresented) {
+            DrivingModeView(model: player, onClose: { isDrivingPresented = false })
         }
     }
 
@@ -5849,6 +5896,10 @@ struct MusicHomeView: View {
     /// Fullscreen video (YTM's video expand), opened from the square's
     /// corner button and closed from the fullscreen overlay.
     @State private var isVideoFullscreen = false
+    /// Driving mode (YTM's simplified in-car playback): an always-dark,
+    /// oversize-control layer over the regular player, opened from the
+    /// overflow menu and closed from its own exit button.
+    @State private var isDrivingPresented = false
     /// Comment sheet (YTM's comment page), opened from the action row's
     /// comment chip; the view fetches its own pages.
     @State private var isCommentsPresented = false
@@ -11344,6 +11395,115 @@ private struct DanmakuSettingsDrawer: View {
 /// the model arrives as a plain property because @Observable environment
 /// propagation into presentations has burned this app before (the queue
 /// sheet re-injects for the same reason).
+/// 55-driving 驾驶模式（YTM 的简化车载播放层）：常暗全屏 cover，黑底 +
+/// 当前曲目大封面 + 标题 + 巨型传输键与 ±10s chips（drivingSeek 走 core
+/// 纯函数再交 seek() 单写路径）。独立视图把类型检查载荷挡在 home surface
+/// 之外（同 VideoFullscreenView 的悬崖教训）；模型 @Observable 直引。
+private struct DrivingModeView: View {
+    @Bindable var model: MusicPlayerModel
+    let onClose: () -> Void
+    @State private var isDragging = false
+    @State private var dragSeconds: Double = 0
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 28) {
+                // Exit affordance, the layer's only chrome.
+                HStack {
+                    Button(action: onClose) {
+                        Image(systemName: "chevron.down")
+                            .font(.title2.weight(.medium))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("退出驾驶模式")
+                    Spacer()
+                    Text("驾驶模式")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Color.clear.frame(width: 44, height: 44)
+                }
+                Spacer()
+                AsyncImage(url: model.track.artworkURL) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Rectangle().fill(Color.white.opacity(0.12))
+                    }
+                }
+                .frame(width: 260, height: 260)
+                .clipShape(RoundedRectangle(cornerRadius: 24))
+                VStack(spacing: 6) {
+                    Text(model.track.title)
+                        .font(.title2.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(model.track.artist)
+                        .font(.title3)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 24)
+                // Oversized slider: driving's primary gesture. Dragging is
+                // local-only; the single seek commit lands on release, so a
+                // long scrub never chases the players' seek latency.
+                VStack(spacing: 8) {
+                    Slider(value: Binding(
+                        get: { isDragging ? dragSeconds : model.elapsedSeconds },
+                        set: {
+                            if !isDragging { isDragging = true }
+                            dragSeconds = $0
+                        }
+                    ), in: 0...(max(model.duration, 1))) { editing in
+                        if !editing {
+                            isDragging = false
+                            let span = max(model.duration, 1)
+                            model.seek(min(max(dragSeconds, 0), span) / span)
+                        }
+                    }
+                    .tint(.white)
+                    .frame(height: 44)
+                    HStack {
+                        Text(PlaybackState.clockText(isDragging ? dragSeconds : model.elapsedSeconds))
+                        Spacer()
+                        Text(PlaybackState.clockText(model.duration))
+                    }
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.6))
+                }
+                HStack(spacing: 64) {
+                    Button(action: { model.drivingSeek(-10) }) {
+                        Image(systemName: "gobackward.10")
+                            .font(.system(size: 44, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("后退 10 秒")
+                    Button(action: { model.togglePlayback() }) {
+                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 56, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+                    Button(action: { Task { await model.skipForward() } }) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 44, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("下一首")
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+        }
+        .onDisappear {
+            // Drop the drag session when the layer closes so the next open
+            // starts from the player's own clock, not a stale dragSeconds.
+            isDragging = false
+        }
+    }
+}
+
 private struct VideoFullscreenView: View {
     let model: MusicPlayerModel
     let onClose: () -> Void
