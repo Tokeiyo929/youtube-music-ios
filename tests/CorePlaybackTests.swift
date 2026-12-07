@@ -1089,7 +1089,7 @@ struct CorePlaybackTests {
         precondition(PlaybackState.sanitizedSubtitles(many).count == PlaybackState.subtitleCueCap, "sanitation caps the archive")
         precondition(PlaybackState.subtitleCueAt([], now: 1) == nil, "an empty archive reads nil")
         precondition(PlaybackState.subtitleCueAt([cue], now: -1) == nil, "before the first window reads nil")
-        precondition(PlaybackState.subtitleCueAt([cue], now: 2) == "字幕种子行", "inside the window reads the text")
+        precondition(PlaybackState.subtitleCueAt(PlaybackState.sanitizedSubtitles([cue]), now: 2) == "字幕种子行", "inside the window reads the sanitized text")
         precondition(PlaybackState.subtitleCueAt([cue], now: 4) == nil, "the half-open end reads nil")
         let gapped = [SubtitleCue(from: 0, to: 2, text: "a"), SubtitleCue(from: 3, to: 5, text: "b")]
         precondition(PlaybackState.subtitleCueAt(gapped, now: 2.5) == nil, "a gap between windows reads nil")
