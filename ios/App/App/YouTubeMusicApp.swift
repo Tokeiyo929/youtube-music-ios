@@ -367,7 +367,7 @@ final class MusicPlayerModel {
         lines.append(String(format: "位置 %.0f/%.0f 秒", now, playbackState.duration))
         return lines
     }
-    let audioPlayer: AVPlayer
+    let audioPlayer: AVQueuePlayer
     let videoPlayer: AVPlayer
     /// Newest-first diagnostics lines shown on the player screen; keeps a
     /// failing build debuggable without Xcode attached.
@@ -383,7 +383,7 @@ final class MusicPlayerModel {
     init() {
         let restored = LocalQueueStore.queue()
         didRestoreQueue = restored?.isEmpty == false
-        audioPlayer = AVPlayer()
+        audioPlayer = AVQueuePlayer()
         videoPlayer = AVPlayer()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
