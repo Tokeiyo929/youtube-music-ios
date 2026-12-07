@@ -44,6 +44,7 @@ struct CorePlaybackTests {
         bufferedChecks()
         clearPlayedChecks()
         drivingSeekChecks()
+        nerdStatsChecks()
         lyricCardChecks()
         streamCacheChecks()
         precacheOrderChecks()
@@ -1055,6 +1056,19 @@ struct CorePlaybackTests {
         precondition(PlaybackState.drivingSeek(progress: 0.02, durationSeconds: 200, deltaSeconds: -10) == 0.0, "an undershoot clamps to the head")
         precondition(PlaybackState.drivingSeek(progress: 0.4, durationSeconds: 0, deltaSeconds: 10) == 0.4, "a zero duration is a no-op")
         precondition(PlaybackState.drivingSeek(progress: 0.4, durationSeconds: 60, deltaSeconds: 0) == 0.4, "a zero delta keeps the playhead")
+    }
+
+    /// 56's nerd stats: buffer health is the seconds of buffered stream
+    /// still ahead of the playhead — zero past the buffer's end (or with no
+    /// buffer at all), clamped to the unplayed tail when the duration is
+    /// known, and untouched when the duration is unknown (zero).
+    static func nerdStatsChecks() {
+        precondition(PlaybackState.nerdBufferHealth(now: 1, bufferedEnd: nil, duration: 200) == 0, "no buffered range reads zero health")
+        precondition(PlaybackState.nerdBufferHealth(now: 5, bufferedEnd: 4, duration: 200) == 0, "a buffer behind the playhead reads zero health")
+        precondition(PlaybackState.nerdBufferHealth(now: 1, bufferedEnd: 4, duration: 200) == 3, "three buffered seconds past the playhead read 3s of health")
+        precondition(PlaybackState.nerdBufferHealth(now: 10, bufferedEnd: 20, duration: 12) == 2, "a buffer past the end clamps to the unplayed tail")
+        precondition(PlaybackState.nerdBufferHealth(now: 10, bufferedEnd: 20, duration: 0) == 10, "an unknown duration leaves the raw health")
+        precondition(PlaybackState.nerdBufferHealth(now: 13, bufferedEnd: 20, duration: 12) == 7, "a playhead past the end reports the raw buffer")
     }
 
     /// Lyric share card (LyricShareCard): the window math keeps the active

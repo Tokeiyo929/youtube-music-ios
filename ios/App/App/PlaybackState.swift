@@ -835,4 +835,19 @@ struct PlaybackState {
         let seconds = progress * Double(durationSeconds) + Double(deltaSeconds)
         return min(max(seconds, 0), Double(durationSeconds)) / Double(durationSeconds)
     }
+
+    /// 56-nerdstats buffer health (YTM's "Stats for nerds" Buffer Health
+    /// row): the seconds of already-buffered stream remaining past the
+    /// playhead. Buffers that end behind the playhead count as zero; a
+    /// known duration clamps the health to the unplayed tail so a buffer
+    /// past the end never inflates the row, while an unknown/zero duration
+    /// (no resolve yet, or a live stream) leaves the raw value untouched.
+    /// Pure so the core layer pins the exhaustion, clamp and unknown cases.
+    static func nerdBufferHealth(now: Double, bufferedEnd: Double?, duration: Double) -> Double {
+        guard let bufferedEnd else { return 0 }
+        let raw = bufferedEnd - now
+        guard raw > 0 else { return 0 }
+        guard duration > 0, now < duration else { return raw }
+        return min(raw, duration - now)
+    }
 }

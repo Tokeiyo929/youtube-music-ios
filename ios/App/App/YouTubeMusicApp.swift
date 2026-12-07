@@ -259,6 +259,9 @@ final class MusicPlayerModel {
     /// 我的回顾 (YouTube Music's Recap): 菜单入口置位, sheet 读纯
     /// ListenStats 聚合渲染三张数字卡与 Top 曲目。
     var isRecapPresented = false
+    /// 56-nerdstats 播放诊断 (YTM ⋮ → Stats for nerds): 菜单入口置位,
+    /// sheet 渲染 model 组装好的引擎状态行列表。
+    var isNerdStatsPresented = false
     /// 回顾分享卡片: RecapSheet 内的分享入口置位, sheet 把同一组
     /// ListenStats 聚合渲成 390×520 分享图再 ShareLink 出去。
     var isRecapSharePresented = false
@@ -323,6 +326,36 @@ final class MusicPlayerModel {
             return (r.start.seconds, r.start.seconds + r.duration.seconds)
         } ?? []
         return PlaybackState.bufferedFraction(ranges: ranges, duration: playbackState.duration)
+    }
+    /// 56-nerdstats 诊断行 (YTM "Stats for nerds" 的等宽行列表): 组装走
+    /// model 是因为 AVPlayer 对与资产 URL 都私有在这层, 视图只渲染文本。
+    /// Assembled on read (not cached) so the sheet shows the live engine
+    /// state at present time, same spirit as bufferedProgress above.
+    var nerdDiagnosticLines: [String] {
+        var lines: [String] = []
+        if let track = track {
+            lines.append("曲目 \(track.title)")
+        }
+        let assetURL = (activePlayer.currentItem?.asset as? AVURLAsset)?.url
+        let host = assetURL?.host ?? "未挂流"
+        lines.append("源 \(host)")
+        // The loopback proxy host means the stream rides StreamProxy's
+        // header-injection lane; anything else hits the CDN directly.
+        lines.append("挂载 \(host == "127.0.0.1" ? "本地代理" : host == "未挂流" ? "未挂流" : "直连")")
+        lines.append("音质 \(BilibiliStream.qualityLabel(for: preferredAudioQuality) ?? "默认")")
+        let ranges = activePlayer.currentItem?.loadedTimeRanges.map { range -> (Double, Double) in
+            let r = range.timeRangeValue
+            return (r.start.seconds, r.start.seconds + r.duration.seconds)
+        } ?? []
+        let bufferedEnd = ranges.max(by: { $0.1 < $1.1 })?.1
+        let now = elapsedSeconds
+        let health = PlaybackState.nerdBufferHealth(now: now, bufferedEnd: bufferedEnd, duration: playbackState.duration)
+        lines.append(String(format: "缓冲 %.1fs", health))
+        let statusName = isBuffering ? "缓冲中" : Self.controlStatusName(activePlayer.timeControlStatus)
+        lines.append("状态 \(statusName)")
+        lines.append("视频 \(isVideoPlaybackOn ? "开" : "关") · 数据节省 \(isDataSaverOn ? "开" : "关")")
+        lines.append(String(format: "位置 %.0f/%.0f 秒", now, playbackState.duration))
+        return lines
     }
     let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
@@ -4743,6 +4776,29 @@ struct MusicHomeView: View {
         try? await Task.sleep(nanoseconds: 800_000_000)
         print("HARNESS drivingProbe probe: restored"); fflush(stdout)
         player.note("driving mode probe restored")
+        // done.txt no longer lands here — the single finalizer moved to the
+        // next lane's own completion (runNerdStatsProbe, dfef762 contract).
+    }
+
+    /// 56-nerdstats smoke lane: waits for 55's ack (serial ack chain),
+    /// lifts the stats-for-nerds sheet (the menu item's own sheet — no
+    /// network leg), freezes the diagnostic rows at the marker and closes
+    /// the sheet after the ack. Zero-state: presentation toggle only.
+    func runNerdStatsProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("55-driving") { cont.resume() }
+        }
+        player.isNerdStatsPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS nerdStatsProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "56-nerdstats")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("56-nerdstats") { cont.resume() }
+        }
+        player.isNerdStatsPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS nerdStatsProbe probe: restored"); fflush(stdout)
+        player.note("stats for nerds probe restored")
         // Evidence complete: done.txt only after this final probe's own
         // restore — never from a concurrent timer (47722516304).
         TestHarness.finishSmoke()
@@ -4777,6 +4833,7 @@ struct MusicHomeView: View {
         .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
         .sheet(isPresented: $player.isShareCardPresented) { ShareCardSheet(player: player) }
         .sheet(isPresented: $player.isRecapPresented) { RecapSheet().environment(player) }
+        .sheet(isPresented: $player.isNerdStatsPresented) { NerdStatsSheet().environment(player) }
         .sheet(isPresented: $player.isPlaylistDetailHarnessPresented) {
             // 31-playlist-select's harness-only detail sheet (the probe
             // names the seeded list before presenting).
@@ -5170,6 +5227,14 @@ struct MusicHomeView: View {
                 // 单点兜底铁律移到本 probe 的自身完成路径（dfef762）。
                 print("HARNESS drivingProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runDrivingProbe() }
+            }, nerdProbe: {
+                // 56-nerdstats: 诊断 sheet 的净零探测——先等 55 的 ack 串行
+                // 化, 拉起播放诊断 sheet（菜单项本体的 sheet, 无网络腿）,
+                // 截图冻结等宽诊断行, ack 后关 sheet 还原（本体在
+                // runNerdStatsProbe(), 同悬崖契约）; finishSmoke 单点兜底
+                // 随本 probe 自身完成路径（dfef762）。
+                print("HARNESS nerdProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runNerdStatsProbe() }
             })
         }
     }
@@ -5197,6 +5262,7 @@ struct MusicHomeView: View {
                     Button { player.isQueuePresented = true } label: { Label("播放队列", systemImage: "music.note.list") }
                     Button { player.isLibraryPresented = true } label: { Label("曲库", systemImage: "books.vertical") }
                     Button { isDrivingPresented = true } label: { Label("驾驶模式", systemImage: "car.fill") }
+                    Button { player.isNerdStatsPresented = true } label: { Label("播放诊断", systemImage: "stethoscope") }
                 }
                 Section("分享") {
                     Button("分享歌曲卡片") { player.isShareCardPresented = true }
@@ -6306,6 +6372,43 @@ struct LyricsView: View {
 /// own struct so the settings List and this body stay outside each
 /// other's type-check cliff; all the numbers come from the pure
 /// `ListenStats` layer the core tests pin.
+/// 56-nerdstats 播放诊断 (YTM ⋮ → Stats for nerds): 等宽行列表渲染
+/// model 组装好的引擎状态行 (源挂载/音质/缓冲健康/时钟/开关), 数值随
+/// 呈现时刻实时读——组装态留 model, 本视图零本地状态。
+struct NerdStatsSheet: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(Array(player.nerdDiagnosticLines.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(.footnote, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .padding(.vertical, 9)
+                            .padding(.horizontal, 14)
+                            .background(PlayerStyle.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+                .padding(18)
+            }
+            .background(PlayerStyle.background.ignoresSafeArea())
+            .navigationTitle("播放诊断")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .appColorScheme()
+    }
+}
+
 struct RecapSheet: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
