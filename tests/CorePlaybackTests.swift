@@ -29,6 +29,7 @@ struct CorePlaybackTests {
         undoRemovalChecks()
         removalToastChecks()
         queueRemovalPlanChecks()
+        batchDownloadPlanChecks()
         blockedAdvanceChecks()
         localBlockedArtistStoreChecks()
         followedIndicesChecks()
@@ -592,6 +593,28 @@ struct CorePlaybackTests {
         precondition(PlaybackState.queueRemovalPlan(total: 1, playing: 0, removing: []) == nil, "a one-track queue has nothing to batch")
         // Wording pin: a batch names the size, unlike the single-row toast.
         precondition(PlaybackState.batchRemovalToast(count: 2) == "已移出 2 首", "the batch toast counts the rows that left")
+    }
+
+    /// 61's batch download plan (PlaybackState.batchDownloadPlan): the
+    /// queueRemovalPlan shape minus the playing-row constraint — a
+    /// download only reads the queue, so nothing is off limits. Invalid
+    /// batches are still refused whole, never partially run.
+    static func batchDownloadPlanChecks() {
+        // Ascending projection regardless of set order.
+        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: [3, 0, 4]) == [0, 3, 4], "the plan projects the selection ascending")
+        // The playing row may be downloaded: there is no playing
+        // constraint here — the full queue is a legal batch.
+        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: [0, 1, 2, 3, 4]) == [0, 1, 2, 3, 4], "the full queue is a legal batch, playing row included")
+        precondition(PlaybackState.batchDownloadPlan(total: 1, selection: [0]) == [0], "a one-track queue downloads in full")
+        // Invalid batches are inert (the 31/60 mirror contract).
+        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: []) == nil, "an empty batch is refused")
+        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: [1, 5]) == nil, "an index past the queue is refused")
+        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: [1, -1]) == nil, "a negative index is refused")
+        precondition(PlaybackState.batchDownloadPlan(total: 0, selection: [0]) == nil, "an empty queue is refused")
+        precondition(PlaybackState.batchDownloadPlan(total: -1, selection: [0]) == nil, "a negative total is refused")
+        // Wording pin: the toast names the requested size, counting the
+        // rows the funnel will short-circuit as already cached.
+        precondition(PlaybackState.batchDownloadToast(count: 2) == "已加入 2 首下载", "the batch toast counts the requested rows")
     }
 
     /// Blocked artists (PlaybackState.blockedAdvance): the auto-advance

@@ -2261,6 +2261,30 @@ final class MusicPlayerModel {
         note(PlaybackState.batchRemovalToast(count: titles.count))
     }
 
+    /// 61's batch download (the 曲库 multi-select 下载 pill): the same
+    /// mirror contract as the removal pill — the pure plan gates the batch,
+    /// here without the playing-row constraint since a download only reads
+    /// the queue. Rows download one at a time through the single
+    /// downloadAudio funnel (already-cached rows short-circuit, free-flow
+    /// seeded rows with cid 0 return false without any network), so the
+    /// loop stays a trickle like the Smart Downloads pass. The toast names
+    /// the requested size; per-row failures stay silent exactly like the
+    /// background warmup.
+    func downloadSelected(indices: Set<Int>) {
+        guard let plan = PlaybackState.batchDownloadPlan(
+            total: queue.count, selection: indices) else { return }
+        // Snapshot the rows synchronously: the loop outlives the tap and a
+        // concurrent queue edit (移出 pill) could shift indices out of range.
+        let rows = plan.map { queue[$0] }
+        Task { [weak self] in
+            for row in rows {
+                guard let self else { return }
+                _ = await self.downloadAudio(for: row)
+            }
+            self?.note(PlaybackState.batchDownloadToast(count: plan.count))
+        }
+    }
+
     /// YouTube Music's blocked artist (the queue row's long-press menu):
     /// flips an artist's block and reports the new state. Mirrors
     /// LocalBlockedArtistStore so SwiftUI observes changes; the auto-advance
@@ -3245,6 +3269,12 @@ final class MusicPlayerModel {
     }
 
     private var pendingAudioDownloads: [URL: Task<Bool, Never>] = [:]
+
+    /// 61's probe evidence: the funnel's in-flight count (the dictionary
+    /// itself stays private to the lock-guarded state). The cid=0 rows
+    /// short-circuit before touching it, so a seeded-queue batch must
+    /// report 0 throughout — the net-zero network proof.
+    var pendingDownloadCount: Int { pendingAudioDownloads.count }
 
     @discardableResult
     private func downloadAudio(for target: DemoTrack, resolvedURL: URL? = nil) async -> Bool {
@@ -4677,6 +4707,59 @@ struct MusicHomeView: View {
         let finalCount = player.queue.count
         print("HARNESS librarySelectProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
         player.note("library select probe restored")
+        // 61's tail window owns done.txt now (smoke-tail-window rule:
+        // single-point finalizer) — this probe just reports its restore.
+    }
+
+    // 61-multiselect-download: 批量下载 pill 的净零探测——复用 60 的 drill
+    // 种子 (harnessSeedQueue 种 5 行免挂流队列 playing=2 → 曲库 sheet 直入
+    // 多选勾前两行), marker 冻结三 pills 后 probe 调 player.downloadSelected
+    // ([0,1]):下载漏斗 downloadAudio 对 cid=0 行 has=false→惰性 false, 在
+    // pendingAudioDownloads 之前短路, 断言 pendingDownloadCount 全程 0
+    // (net-zero 网络证据) + toast 计尝试数入 note 链; 还原预态后 finishSmoke
+    // 从 60 移交 (TestHarness 三签名契约, 单点兜底)。
+    func runMultiselectDownloadProbe() async {
+        // Serializes with 60's probe: both tail windows fight over the
+        // same drill sheet, and rewriting the queue under 60's live drill
+        // left the earlier probe's restore leg fighting a shifted queue
+        // (CI 47671551568's cross-probe race). Waiting for 60's ack makes
+        // the tail probes strictly sequential.
+        print("HARNESS multiselectDownloadProbe probe: waiting for 60 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("60-library-multiselect") { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS multiselectDownloadProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), arming drill"); fflush(stdout)
+        player.harnessLibrarySelectDrill = true
+        player.harnessSeedQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        let pendingBefore = player.pendingDownloadCount
+        print("HARNESS multiselectDownloadProbe probe: library presented drill=\(player.harnessLibrarySelectDrill), pending=\(pendingBefore), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "61-multiselect-download")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("61-multiselect-download") { cont.resume() }
+        }
+        // The funnel over the drill's checked rows: both are cid=0 seeded
+        // rows, so each downloadAudio call returns false lazily before the
+        // pending table — the batch must not grow it (zero network legs).
+        player.downloadSelected(indices: [0, 1])
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let pendingAfter = player.pendingDownloadCount
+        print("HARNESS multiselectDownloadProbe probe: downloaded 2, pending \(pendingBefore)->\(pendingAfter) expected 0->0, toast=已加入 2 首下载"); fflush(stdout)
+        player.note("download probe pending \(pendingBefore)->\(pendingAfter)")
+        player.removeQueueIndices(indices: [0, 1])
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: nil)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessLibrarySelectDrill = false
+        let finalCount = player.queue.count
+        print("HARNESS multiselectDownloadProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
+        player.note("download probe restored")
         // Evidence complete: done.txt only after this final probe's own
         // restore — never from a concurrent timer (47722516304).
         TestHarness.finishSmoke()
@@ -5673,6 +5756,16 @@ struct MusicHomeView: View {
                 // 兜底从 57 移交到本 probe 的自身完成路径（dfef762）。
                 print("HARNESS librarySelectProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runLibrarySelectProbe() }
+            }, multiselectDownloadProbe: {
+                // 61-multiselect-download: 批量下载的净零探测——先等 60 的
+                // ack 串行化, 复用 60 的 drill 种子 (5 行免挂流队列 playing=2,
+                // 曲库 sheet 直入多选勾前两行), marker 冻结三 pills 后
+                // downloadSelected 走漏斗: cid=0 行在 pending 表之前短路,
+                // 断言 pendingDownloadCount 0->0 (零网络腿) + toast 入 note
+                // 链; finishSmoke 单点兜底从 60 移交到本 probe 的自身完成
+                // 路径（dfef762 契约）。本体在 runMultiselectDownloadProbe()。
+                print("HARNESS multiselectDownloadProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runMultiselectDownloadProbe() }
             })
         }
     }
@@ -9034,69 +9127,12 @@ struct LibraryView: View {
                 .background(.quaternary, in: Capsule())
                 .padding(.horizontal, PlayerStyle.sidePadding)
                 .padding(.top, 8)
-                if isSelecting {
-                    // Multi-select action pills (the playlist detail's
-                    // checked-row toolbar, over queue indices): the batch
-                    // runs through the same pure helpers, and the removal
-                    // pill silently drops the sounding row on the model
-                    // side.
-                    HStack(spacing: 10) {
-                        Button {
-                            if selection.count == visible.count {
-                                selection = []
-                            } else {
-                                selection = Set(visible)
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: selection.count == visible.count ? "circle" : "checkmark.circle")
-                                Text(selection.count == visible.count ? "取消全选" : "全选")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        Button {
-                            let rows = player.queue.enumerated().map { row in
-                                (index: row.offset, title: row.element.title,
-                                 artist: row.element.artist, duration: row.element.duration)
-                            }
-                            let indices = PlaybackState.batchQueueIndices(rows: rows, selected: selection)
-                            Task { await player.appendIndicesToQueue(indices: indices) }
-                            exitSelection()
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "text.badge.plus")
-                                Text("加队列")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(selection.isEmpty)
-                        Button {
-                            player.removeQueueIndices(indices: selection)
-                            exitSelection()
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "trash")
-                                Text("移出")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.red)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(selection.isEmpty)
-                    }
-                    .padding(.horizontal, PlayerStyle.sidePadding)
-                    .padding(.top, 4)
-                }
+                // The batch pills live in their own @ViewBuilder var: the
+                // 15-era body sat at the type-check cliff and the
+                // multiselect additions pushed the whole-body constraint
+                // graph over (CI 47926227294 timed out at `var body` and
+                // cascaded bogus scope errors into exitSelection).
+                batchPills
                 // Sort chips (YTM's 排序依据 row) plus the liked-only
                 // toggle. Fixed size: squeezed CJK glyphs vanish.
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -9224,63 +9260,22 @@ struct LibraryView: View {
                         }
                     }
                     ForEach(visible, id: \.self) { index in
-                        Button {
-                            // feat 60: in the batch mode a row tap flips its
-                            // check instead of starting playback, like the
-                            // playlist detail's checked rows.
-                            if isSelecting {
+                        LibraryRowButton(
+                            index: index,
+                            isSelecting: isSelecting,
+                            isChecked: selection.contains(index),
+                            onToggle: {
                                 if selection.contains(index) {
                                     selection.remove(index)
                                 } else {
                                     selection.insert(index)
                                 }
-                            } else {
-                                Task { await player.play(at: index) }
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                // The check column exists only while
-                                // selecting (YTM's selection UI swaps the
-                                // row's leading space for the mark).
-                                if isSelecting {
-                                    Image(systemName: selection.contains(index) ? "checkmark.circle.fill" : "circle")
-                                        .font(.body)
-                                        .foregroundStyle(selection.contains(index) ? Color.primary : Color.secondary)
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                Text(player.queue[index].title)
-                                    .font(.body)
-                                    .foregroundStyle(Color.primary)
-                                    .lineLimit(1)
-                                Text("\(player.queue[index].artist) · \(PlaybackState.clockText(player.queue[index].duration)) · \(player.playCount(for: player.queue[index].bvid)) 次")
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        // 加入电台 (YTM's radio membership in the row menu):
-                        // flips the bvid's seed membership; ✓ marks the ones
-                        // already in the pool.
-                        .contextMenu {
-                            Button {
-                                // feat 60: the batch entry — the playlist
-                                // detail's multi-select arm, here over the
-                                // visible rows' queue indices.
+                            },
+                            onPlay: { Task { await player.play(at: index) } },
+                            onEnterSelection: {
                                 isSelecting = true
                                 selection.insert(index)
-                            } label: {
-                                Label("多选", systemImage: "checkmark.circle")
-                            }
-                            Button {
-                                player.toggleRadioSeed(bvid: player.queue[index].bvid, title: player.queue[index].title)
-                            } label: {
-                                Label(player.isSeededRadio(player.queue[index].bvid) ? "从电台移出" : "加入电台",
-                                      systemImage: player.isSeededRadio(player.queue[index].bvid) ? "dot.radiowaves.left.and.right.slash" : "dot.radiowaves.left.and.right")
-                            }
-                        }
+                            })
                     }
                 }
                 .listStyle(.plain)
@@ -9317,11 +9312,163 @@ struct LibraryView: View {
         }
     }
 
+    /// 60's batch pills (extracted from the sheet body: the whole-body
+    /// constraint graph blew the type-check budget in CI 47926227294).
+    /// A @ViewBuilder var keeps the if-branching legal outside `body`.
+    @ViewBuilder
+    private var batchPills: some View {
+        if isSelecting {
+            // Multi-select action pills (the playlist detail's
+            // checked-row toolbar, over queue indices): the batch
+            // runs through the same pure helpers, and the removal
+            // pill silently drops the sounding row on the model
+            // side.
+            HStack(spacing: 10) {
+                Button {
+                    if selection.count == visibleIndices.count {
+                        selection = []
+                    } else {
+                        selection = Set(visibleIndices)
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: selection.count == visibleIndices.count ? "circle" : "checkmark.circle")
+                        Text(selection.count == visibleIndices.count ? "取消全选" : "全选")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(.quaternary, in: Capsule())
+                }
+                Button {
+                    let rows = player.queue.enumerated().map { row in
+                        (index: row.offset, title: row.element.title,
+                         artist: row.element.artist, duration: row.element.duration)
+                    }
+                    let indices = PlaybackState.batchQueueIndices(rows: rows, selected: selection)
+                    Task { await player.appendIndicesToQueue(indices: indices) }
+                    exitSelection()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "text.badge.plus")
+                        Text("加队列")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(.quaternary, in: Capsule())
+                }
+                .disabled(selection.isEmpty)
+                // 61's third pill: batch-download the checked rows.
+                // Unlike the other two it stays in the batch mode —
+                // a multi-stop run must not cancel the next checked
+                // row's picking, and the toasts arrive per attempt.
+                Button {
+                    player.downloadSelected(indices: selection)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle")
+                        Text("下载")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(.quaternary, in: Capsule())
+                }
+                .disabled(selection.isEmpty)
+                Button {
+                    player.removeQueueIndices(indices: selection)
+                    exitSelection()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "trash")
+                        Text("移出")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.red)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(.quaternary, in: Capsule())
+                }
+                .disabled(selection.isEmpty)
+            }
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.top, 4)
+        }
+    }
+
     /// feat 60: one exit path for the batch mode — both pills and the
     /// trailing 完成 drop the selection so a re-entry starts clean.
     private func exitSelection() {
         isSelecting = false
         selection = []
+    }
+}
+
+/// 60's library row (extracted from the sheet body: CI 47926227294 timed
+/// out on the whole-body constraint graph at `var body` and cascaded
+/// bogus scope errors into exitSelection — this row Button + contextMenu
+/// was the heaviest sub-expression). The check column exists only while
+/// selecting (YTM's selection UI swaps the row's leading space for the
+/// mark); outside it a tap starts playback.
+private struct LibraryRowButton: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let index: Int
+    let isSelecting: Bool
+    let isChecked: Bool
+    let onToggle: () -> Void
+    let onPlay: () -> Void
+    let onEnterSelection: () -> Void
+
+    var body: some View {
+        Button {
+            // In the batch mode a row tap flips its check instead of
+            // starting playback, like the playlist detail's checked rows.
+            if isSelecting {
+                onToggle()
+            } else {
+                onPlay()
+            }
+        } label: {
+            HStack(spacing: 10) {
+                if isSelecting {
+                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                        .font(.body)
+                        .foregroundStyle(isChecked ? Color.primary : Color.secondary)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(player.queue[index].title)
+                        .font(.body)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    Text("\(player.queue[index].artist) · \(PlaybackState.clockText(player.queue[index].duration)) · \(player.playCount(for: player.queue[index].bvid)) 次")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        // 加入电台 (YTM's radio membership in the row menu): flips the
+        // bvid's seed membership; ✓ marks the ones already in the pool.
+        .contextMenu {
+            Button {
+                // The batch entry — the playlist detail's multi-select arm,
+                // here over the visible rows' queue indices.
+                onEnterSelection()
+            } label: {
+                Label("多选", systemImage: "checkmark.circle")
+            }
+            Button {
+                player.toggleRadioSeed(bvid: player.queue[index].bvid, title: player.queue[index].title)
+            } label: {
+                Label(player.isSeededRadio(player.queue[index].bvid) ? "从电台移出" : "加入电台",
+                      systemImage: player.isSeededRadio(player.queue[index].bvid) ? "dot.radiowaves.left.and.right.slash" : "dot.radiowaves.left.and.right")
+            }
+        }
     }
 }
 

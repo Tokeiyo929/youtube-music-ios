@@ -207,6 +207,29 @@ struct PlaybackState {
         "已移出 \(count) 首"
     }
 
+    /// 61's batch download plan (the multiselect sheet's third pill): the
+    /// same validation shape as queueRemovalPlan minus the playing-row
+    /// constraint — a download only reads the queue and never touches
+    /// playback, so the playing row may be downloaded, a one-row queue may
+    /// be downloaded in full, and no row is off limits. nil when the
+    /// selection is empty or any index is out of range (the 31/60 mirror
+    /// contract: refuse the whole batch rather than silently trim it).
+    /// Pure index math so the core test layer pins the refusals.
+    static func batchDownloadPlan(total: Int, selection: Set<Int>) -> [Int]? {
+        guard total > 0,
+              !selection.isEmpty,
+              selection.allSatisfy({ (0..<total).contains($0) }) else { return nil }
+        return (0..<total).filter { selection.contains($0) }
+    }
+
+    /// 61's batch download wording: names the requested size, counting
+    /// cached rows too (the funnel short-circuits those instantly — the
+    /// toast says "requested", not "fetched"). Pure so the core test layer
+    /// pins it.
+    static func batchDownloadToast(count: Int) -> String {
+        "已加入 \(count) 首下载"
+    }
+
     /// 48's 清空队列 (YTM's clear-queue entry in the queue menu): only the
     /// playing row survives — the queue always keeps the track that's
     /// sounding, the same invariant removal upholds. Pure index math so the
