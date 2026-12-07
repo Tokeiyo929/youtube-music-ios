@@ -8381,8 +8381,9 @@ struct LibraryView: View {
         likedOnly: likedOnly,
         sort: sort)
         guard followedOnly else { return visible }
-        return PlaybackState.followedIndices(artists: visible.map { player.queue[$0.index].artist },
-                                             followed: player.followedArtists)
+        return PlaybackState.followedIndices(
+            artists: visible.map { player.queue[$0].artist },
+            followed: player.followedArtists)
             .map { visible[$0] }
     }
 
