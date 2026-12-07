@@ -658,15 +658,11 @@ enum TestHarness {
                                                                                                             // cap), then freezes the full-screen
                                                                                                             // cover with the ScrubSlider's new
                                                                                                             // buffered bar. It waits for 52's ack
-                                                                                                            // before touching state, so the window
-                                                                                                            // only needs its own ~50s (the network
-                                                                                                            // leg here is the same chain smoke 09
-                                                                                                            // rides) plus the result write.
+                                                                                                            // before touching state, and the result
+                                                                                                            // write follows the probe's own restore
+                                                                                                            // (the network leg is the same chain
+                                                                                                            // smoke 09 rides) instead of a timer.
                                                                                                             bufferedBarProbe()
-                                                                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 50) {
-                                                                                                                writeResult(mode: "smoke")
-                                                                                                                finish()
-                                                                                                            }
                                                                                                         }
                                                                                                     }
                                                                                                 }
@@ -839,4 +835,15 @@ enum TestHarness {
         try? Data("PASS".utf8).write(to: folder.appendingPathComponent("done.txt"))
     }
     private static func finish() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { exit(0) } }
+    /// 53-buffered-bar's probe completion path calls this: the smoke result
+    /// write must follow the probe's marker→ack→restore cycle, not a
+    /// concurrent timer anchored to the tail window's block start (the +3
+    /// cascade fires long before the ack-serialized markers land, so a
+    /// block-start timer starved the probe's ~20s network leg —
+    /// 47722516304). waitForAck is bounded (60s cap then proceeds), so the
+    /// probe body always terminates and this always fires.
+    static func finishSmoke() {
+        writeResult(mode: "smoke")
+        finish()
+    }
 }

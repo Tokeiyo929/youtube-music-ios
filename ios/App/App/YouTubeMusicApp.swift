@@ -4690,6 +4690,9 @@ struct MusicHomeView: View {
         player.harnessSearchResults = nil
         print("HARNESS bufferedBarProbe probe: restored index=\(player.queueIndex) count=\(player.queue.count) buffered=\(Int(player.bufferedProgress * 100))%"); fflush(stdout)
         player.note("buffered bar probe restored")
+        // Evidence complete: done.txt only after the probe's own restore —
+        // never from a concurrent timer (47722516304).
+        TestHarness.finishSmoke()
     }
 
     var body: some View {

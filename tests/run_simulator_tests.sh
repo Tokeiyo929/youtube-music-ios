@@ -65,8 +65,8 @@ for ((second=0; second<760; second++)); do
 # result write) — 680s, and 52-clear-played rides a fourteenth tail
 # window (3s after 51's probe starts, +45s result write) — 700s, and
 # 53-buffered-bar rides a fifteenth tail window (3s after 52's probe
-# starts, +50s result write — its network leg re-rides the 09 chain)
-# — 760s, the
+# starts, result write on the probe's own completion — its network leg
+# re-rides the 09 chain) — 760s, the
 # loop still
 # breaks on
 # done.txt, so the
