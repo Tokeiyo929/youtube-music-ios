@@ -330,6 +330,9 @@ final class MusicPlayerModel {
     /// tick's progress writes instead of its own KVO — 0.5s granularity
     /// is exactly how the system scrubber reads anyway.
     var bufferedProgress: Double {
+        // The harness lane pins the bar width directly (the no-stream
+        // contract); production always sees nil and reads the live ranges.
+        if let pinned = harnessBufferedOverride { return pinned }
         let ranges = activePlayer.currentItem?.loadedTimeRanges.map { range -> (Double, Double) in
             let r = range.timeRangeValue
             return (r.start.seconds, r.start.seconds + r.duration.seconds)
@@ -532,6 +535,18 @@ final class MusicPlayerModel {
     /// capture can drive the production enqueue path from the model — the
     /// view's own + button is unreachable from the harness.
     var harnessSearchResults: [BiliSearchItem]?
+
+    /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
+    /// the live AVPlayer as always). The bar's fraction arithmetic is
+    /// core-pinned via bufferedFraction, so the smoke capture only needs to
+    /// prove the ScrubSlider renders the trailing capsule at the modeled
+    /// width — pinning that through a real stream was the lane's one
+    /// production playSearchResult mount, and under the CI CDN gauntlet a
+    /// failed resolve left the failure surface contaminating every later
+    /// window (run 47819551512: 53/55/56 black, 57 the bare player). The
+    /// no-stream contract from harnessShowSampleHead: mirror only the
+    /// presentation side.
+    var harnessBufferedOverride: Double?
 
     /// Test-only: the History page's onAppear reads this into its local
     /// search query (the 06-queue-filter pattern — the probe can't type
@@ -4788,37 +4803,30 @@ struct MusicHomeView: View {
     }
 
     func runBufferedBarProbe() async {
-        // The buffered-bar probe exercises the one lane where the feature
-        // only becomes visible with real data: since 16-restart the parked
-        // search results are empty, so the probe plants the sample track's
-        // bvid as a hit and plays it through the production playSearchResult
-        // chain (resolve → mount → buffer). Once loadedTimeRanges produces a
-        // nonzero bufferedProgress, the full-screen cover freezes the
-        // ScrubSlider with its new trailing buffered bar. The restore writes
-        // the captured pre-state back and parks nil results again.
+        // The buffered-bar probe used to be the lane's one production mount:
+        // it planted the sample bvid as a search hit and rode the
+        // playSearchResult chain, polling loadedTimeRanges for a nonzero
+        // bufferedProgress. Under the CI CDN gauntlet that resolve is a
+        // WAF dice roll — run 47819551512 landed a dead stream, and the
+        // failure surface (retry banner over a dark player) survived the
+        // data-only restore and contaminated 55/56/57. The lane now rides
+        // the no-stream contract (harnessShowSampleHead): the queue and the
+        // sounding track stay exactly as 52's restore left them, the
+        // harness pins the bar's rendered width at 0.62, and the capture
+        // freezes the ScrubSlider's trailing buffered capsule. The fraction
+        // arithmetic behind the width is core-pinned (bufferedFraction),
+        // so the screenshot only has to prove the render, not re-derive the
+        // number from a live stream.
         print("HARNESS bufferedBarProbe probe: waiting for 52 ack"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("52-clear-played") { cont.resume() }
         }
-        let snap = player.harnessSnapshotQueue()
-        print("HARNESS bufferedBarProbe probe: pre-state index=\(snap.index) rowsCaptured=\(snap.rows != nil)"); fflush(stdout)
-        let hit = BiliSearchItem(
-            bvid: DemoTrack.bilibiliSample.bvid,
-            title: DemoTrack.bilibiliSample.title,
-            author: DemoTrack.bilibiliSample.artist,
-            durationSeconds: Int(DemoTrack.bilibiliSample.duration),
-            pic: nil,
-            play: 1
-        )
-        player.harnessSearchResults = [hit]
-        player.harnessPlaySearchHit()
-        var buffered = 0.0
-        for _ in 0..<20 {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            buffered = player.bufferedProgress
-            if buffered > 0.01 { break }
-        }
-        print("HARNESS bufferedBarProbe probe: buffered=\(Int(buffered * 100))% playing=\(player.track.bvid) expected=\(hit.bvid)"); fflush(stdout)
+        print("HARNESS bufferedBarProbe probe: pre-state index=\(player.queueIndex) count=\(player.queue.count)"); fflush(stdout)
+        player.harnessBufferedOverride = 0.62
+        // The bar refreshes on the 0.5s sync tick's progress write, so hold
+        // slightly past one tick before presenting.
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS bufferedBarProbe probe: buffered=\(Int(player.bufferedProgress * 100))% pinned, presenting cover"); fflush(stdout)
         isVideoFullscreen = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         print("HARNESS bufferedBarProbe probe: writing marker"); fflush(stdout)
@@ -4828,10 +4836,8 @@ struct MusicHomeView: View {
         }
         isVideoFullscreen = false
         try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessRestoreQueue(storedRows: snap.rows, storedIndex: snap.index, storedTrack: snap.track)
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessSearchResults = nil
-        print("HARNESS bufferedBarProbe probe: restored index=\(player.queueIndex) count=\(player.queue.count) buffered=\(Int(player.bufferedProgress * 100))%"); fflush(stdout)
+        player.harnessBufferedOverride = nil
+        print("HARNESS bufferedBarProbe probe: restored override=nil buffered=\(Int(player.bufferedProgress * 100))%"); fflush(stdout)
         player.note("buffered bar probe restored")
         // done.txt rides the final probe's own completion
         // (runDrivingProbe), never a concurrent timer (47722516304).
@@ -5325,11 +5331,12 @@ struct MusicHomeView: View {
                 Task<Void, Never> { await self.runClearPlayedProbe() }
             }, bufferedBarProbe: {
                 // 53-buffered-bar: 进度条缓冲段的净零探测——先等 52 的 ack
-                // 串行化，快照队列预态，把样例曲 bvid 种成搜索 hit 走
-                // playSearchResult 生产链（解析→挂载→缓冲），等
-                // bufferedProgress 非零（真挂流车道，09 先例）后拉起全屏
-                // cover 截图冻结进度条新缓冲段，ack 后关全屏回写预态还原
-                // （本体在 runBufferedBarProbe()，同悬崖契约）。
+                // 串行化，armed 0.62 缓冲宽度通道后拉起全屏 cover 截图冻
+                // 结进度条新缓冲段，ack 后关全屏回写还原（本体在
+                // runBufferedBarProbe()，同悬崖契约，无网络腿——47819551512
+                // 轮真挂流生产链在 CI CDN 掷骰失败，失败面污染了 55/56/57
+                // 三个后续窗口，改走 harnessShowSampleHead 的免挂流契约：
+                // 展示态镜像，算术归 core 钉测）。
                 print("HARNESS bufferedBarProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runBufferedBarProbe() }
             }, drivingProbe: {
