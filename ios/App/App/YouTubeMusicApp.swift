@@ -375,6 +375,10 @@ final class MusicPlayerModel {
     private let catalog = MusicCatalog()
     private var watchers: Set<AnyCancellable> = []
     private var itemWatchers: [String: Set<AnyCancellable>] = [:]
+    /// append item(队列预挂曲)的独立失败监听,键 = item 的
+    /// ObjectIdentifier。摘除点(ended 消费/failed 摘除/视频挂载接管)
+    /// 顺带清条目;键值复用最多误清一条可重建的订阅,无行为害。
+    private var appendWatchers: [ObjectIdentifier: AnyCancellable] = [:]
     /// 阶段2无缝切曲底座: item→曲身登记表。AVPlayerItem 是引用类型, 以
     /// ObjectIdentifier 为主键映射回 DemoTrack — proxy URL 不可反查(CDN
     /// upgcxcode 路径不含 bvid/cid), ended/status 回调靠查表识别曲身。
@@ -447,14 +451,33 @@ final class MusicPlayerModel {
                 Task { @MainActor in
                     guard let self else { return }
                     guard self.isPlaying, item === self.activePlayer.currentItem else {
-                        // 阶段2钉测(设计唯一不确定点): 通知到达时守卫失配 =
-                        // AVQueuePlayer 自动 advance 先行于通知。查登记表记录
-                        // 失配双方, CI 实测定守卫改造形态; 观测不改变行为。
-                        if self.isPlaying, item !== self.activePlayer.currentItem {
+                        // 双兼容分支: 自动 advance 先行于通知。currentItem 已是
+                        // append 的下一曲(登记表可识别且仍在 UI 旧曲位), UI 直接
+                        // adopt — 不重挂不 pause。currentItem 查表失败(unmapped/
+                        // 不在 queue)保持钉测 note 原样观测。
+                        if self.isPlaying, item !== self.activePlayer.currentItem,
+                           let cur = self.activePlayer.currentItem,
+                           let mapped = self.itemTracks[ObjectIdentifier(cur)],
+                           let index = self.queue.firstIndex(where: { $0.bvid == mapped.bvid && $0.cid == mapped.cid }),
+                           queue.indices.contains(index), index != self.queueIndex {
+                            self.note("ended race, adopting \(mapped.bvid)")
+                            self.adoptAutoAdvance(at: index)
+                        } else if self.isPlaying, item !== self.activePlayer.currentItem {
                             let ended = self.itemTracks[ObjectIdentifier(item)]?.bvid ?? "unmapped"
                             let cur = self.activePlayer.currentItem.flatMap { self.itemTracks[ObjectIdentifier($0)]?.bvid } ?? "nil"
                             self.note("ended race ended=\(ended) cur=\(cur)")
                         }
+                        return
+                    }
+                    // 通知先到: 队列里有 append 的下一曲且未 arm stop-after 时,
+                    // 摘除播完 item 让 next 顶上, UI 走 adopt — 不依赖 AVQueuePlayer
+                    // 的自发 advance, 也不走 handleTrackEnd 的重挂路径。
+                    if item === self.audioPlayer.currentItem, self.audioPlayer.items().count > 1,
+                       !self.isStopAfterTrackArmed, let next = self.upcomingIndex, next != self.queueIndex {
+                        self.appendWatchers[ObjectIdentifier(item)] = nil
+                        self.audioPlayer.removeItem(item)
+                        self.note("item ended, adopting queued next")
+                        self.adoptAutoAdvance(at: next)
                         return
                     }
                     self.note("item ended")
@@ -1207,6 +1230,13 @@ final class MusicPlayerModel {
         if suppressVideo {
             if mode == .video { mode = .audio }
         } else if let video = stream.videoURL {
+            // 视频挂载接管切曲路径后, 队列里的 append item 会在自动接续
+            // 时失同步(视频流不走队列), 摘除退回原路重挂 — 与
+            // appendNextItem 的视频挂载态守卫互为闭环。
+            for extra in audioPlayer.items() where extra !== audioPlayer.currentItem {
+                appendWatchers[ObjectIdentifier(extra)] = nil
+                audioPlayer.removeItem(extra)
+            }
             backups["video"] = stream.videoBackups.filter { $0 != video }
             replaceItem(mediaItem(for: video), on: videoPlayer, label: "video", track: target)
         }
@@ -1233,7 +1263,39 @@ final class MusicPlayerModel {
     /// stream as before.
     private func warmNextTrack() async {
         guard !isShuffle, let next = upcomingIndex, next != queueIndex else { return }
-        await downloadAudio(for: queue[next])
+        guard !isStopAfterTrackArmed else { return }
+        guard await downloadAudio(for: queue[next]) else { return }
+        appendNextItem(at: next)
+    }
+
+    /// 阶段2切片2 逐曲 append:预热命中缓存后把下一曲音频 item 挂进
+    /// audioPlayer 队尾,曲终由队列自动接续,跳过 replaceItem 重挂的
+    /// 硬间隙。队列永 ≤2;视频挂载态不 append(自动接续只推进音频,
+    /// 视频流会失同步),未命中缓存或任一守卫不满足就退化为原路重挂
+    /// — 无缝只在预热命中时成立,渐进增强。
+    private func appendNextItem(at index: Int) {
+        guard queue.indices.contains(index) else { return }
+        guard videoPlayer.currentItem == nil, activePlayer === audioPlayer else { return }
+        guard audioPlayer.items().count <= 1 else { return }
+        let next = queue[index]
+        let destination = StreamCache.fileURL(for: next.bvid, cid: next.cid, kind: "audio")
+        guard StreamCache.has(destination) else { return }
+        let item = AVPlayerItem(url: destination)
+        itemTracks[ObjectIdentifier(item)] = next
+        audioPlayer.insert(item, after: audioPlayer.currentItem)
+        note("appended next")
+        // append item 的独立失败监听:guard 放宽到"在队列里"——原
+        // replaceItem 守卫(item === currentItem)会静默吞掉预挂曲的
+        // 失败。失败即摘除,曲终退化为原路重挂;不触发 failureAdvance,
+        // 那条链只归在播曲的 KVO 管(切片2设计修正)。
+        let key = ObjectIdentifier(item)
+        appendWatchers[key] = item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak item] status in
+            guard let self, let item else { return }
+            guard status == .failed, self.audioPlayer.items().contains(item) else { return }
+            self.note("appended item failed, removing")
+            self.audioPlayer.removeItem(item)
+            self.appendWatchers[ObjectIdentifier(item)] = nil
+        }
     }
 
     private func mediaItem(for remote: URL) -> AVPlayerItem {
@@ -2638,6 +2700,41 @@ final class MusicPlayerModel {
         return next < queue.count ? next : (wrapping ? 0 : queueIndex)
     }
 
+    /// 阶段2切片2 自动接续的 UI 侧切曲: audioPlayer 队列已在播下一曲
+    /// (append 模式), 这里只对齐 UI 状态 — 不 pause 不 replaceItem 不
+    /// refreshStreams, 重挂会打断无缝本身。crossfade 交接不做(初版硬切
+    /// restore, 真重叠 ramp 归阶段3统一), 歌词/弹幕/字幕按曲目归属重载,
+    /// 时间轴重置后 applyStoredResumeIfNeeded(advance 从 0:00 起播,
+    /// progress≈0 时命中 resume 即小跳, 语义与设计修正4一致)。
+    private func adoptAutoAdvance(at index: Int) {
+        guard queue.indices.contains(index) else { return }
+        let target = queue[index]
+        stopSyncTimer()
+        restoreCrossfadeLoudness()
+        backups.removeAll()
+        if track.cid != target.cid {
+            danmaku = []
+            // 字幕按 bvid 归属(archive 级), 曲目/分P 同 bvid 保留复用。
+            if track.bvid != target.bvid { subtitleCues = [] }
+        }
+        track = target
+        resetTimeline(for: target)
+        isResolveFailed = false
+        isBuffering = false
+        qualityLabel = nil
+        selectedVideoQuality = nil
+        videoTiers = []
+        queueIndex = index
+        recordPlay(bvid: track.bvid)
+        note("adopt switch \(track.bvid)")
+        applyStoredResumeIfNeeded()
+        startPlayback()
+        loadArtworkIfNeeded()
+        updateNowPlaying()
+        SpotlightIndexer.donate(target)
+        Task { await warmNextTrack() }
+    }
+
     /// Repeat-one must restart from the head: play() on an item parked at its
     /// own end is a no-op, so the explicit seek is what makes it actually loop.
     /// Other modes follow the pure repeatAdvance decision, nil meaning stop.
@@ -3277,6 +3374,12 @@ final class MusicPlayerModel {
             sleepTimer = nil
             restoreSleepFade()
             sleepDeadline = nil
+            // armed 后曲终必须停在原路 handleTrackEnd 的 stop 逻辑,
+            // 摘除 append item 让通知先到分支不再 adopt。
+            for extra in audioPlayer.items() where extra !== audioPlayer.currentItem {
+                appendWatchers[ObjectIdentifier(extra)] = nil
+                audioPlayer.removeItem(extra)
+            }
         }
         note(on ? "stop after track" : "stop-after off")
     }
