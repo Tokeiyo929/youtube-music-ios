@@ -119,3 +119,38 @@ B 站曲库各曲响度不一致（不同 UP 主不同编码链），切曲音�
 - CI core 车道：queueRemovalPlan/batchRemovalToast 全不变量（纯函数可合成）。
 - smoke 车道：勾选圈、pills 形态、游标投影；快照还原防污染——移出批还原必须走 model 方法重种原队列，不靠数组手拼（同 [[smoke-diagnostics-overlay-bottom-of-01]] fallback 不得污染集合状态）。
 - 不可测车道：真机手势进入多选（长按）无自动化，drill 旗即为其代理验证。
+
+# 多选批量下载设计（feat 61, 2026-12-08 盘点基线 e480382）
+
+feat 60 的曲库多选态只有"加队列/移出"两 pills，缓存管理页只能删不能批下；Smart Downloads 只做 liked-first 自动预热（无用户主动批量入口）。目标：多选 pills 加第三枚"下载"，选集行批量走 downloadAudio 单漏斗。缺口 7 候选排重后选定（EQ 要动播放咽喉、本地化全量翻不动、收藏夹分组与歌单重叠、剪贴板检测隐私面、历史导出低价值、播放速度/线控/AirPlay/歌词字号/侧滑/横屏/音质/睡眠定时均已实现）。
+
+## 盘点：下载漏斗唯一（downloadAudio）
+- **单漏斗**：`downloadAudio(for:resolvedURL:)`（model 私有，3190 附近）——`StreamCache.has(fileURL)` 已缓存即 true 短路；`cid != 0` 守卫使免挂流行惰性 false（**CI 零网络腿天然成立**，smoke 种子行 cid=0）；pendingAudioDownloads 字典去重并发；成功后 refreshCacheStats + queueLoudnessAnalysis（feat 59 联动自动复用）。
+- **网络门**：precacheAllowed（wifi-only 策略）只管后台预热——`Explicitly requested downloads never consult this`（StreamCache.swift:135 注释定案）。用户点"下载"不过网关，直接漏斗。
+- ** trickle 语义**：precacheAudio 循环逐曲 await + 2s sleep 防 CDN 突发；批量下载同样逐行 await downloadAudio（天然串行），行数少（用户手选）不加速度门。
+- **worklist 上限**：precacheLimit=20 是防冷启动突发；用户主动批次不受其管（点了几首下几首）。
+
+## 行级契约：PlaybackState.batchDownloadPlan（纯函数）
+- **签名**：`(total: Int, selection: Set<Int>) -> [Int]?`。镜像 queueRemovalPlan 的验证形状但**去掉 playing 约束**——下载只读队列不动播放态，在播行可下、全选可下、total==1 单行可下（这是与 removal 三处不变量差异，均源自"不触碰播放"）。
+- **不变量**：selection 空 nil（按钮惰性）；越界/负索引整批拒 nil（同 31/60 镜像契约：不静默裁剪，UI 不解释）；Set 吸收重复；有效批返回升序 [Int]。
+- **toast**：batchDownloadToast(count:) = `已加入 \(count) 首下载`——计数=尝试数（plan 行数），不区分已缓存/新下（downloadAudio 对已缓存立即 true，语义"已请求"）。
+
+## model 执行：downloadSelected(indices:)
+plan nil 直接 return；否则升序逐行 `await downloadAudio(for: row)`（cid=0 惰性跳过、已缓存短路、并发去重），循环完 toast 一次 + note。逐行失败静默（Smart Downloads 降级语义同源）。不触碰 queue/queueIndex/播放器——多选移出的还原契约不受影响。
+
+## UI：LibraryView 多选 pills 第三枚"下载"
+镜像 60 两枚 pills 形状：arrow.down.circle 图标 + 绝对 Color.\*（tint 相对解析铁律同 60）。tap → `player.downloadSelected(selection)`，**不退出多选态**（YTM 行为：下载后可继续选）；toast 经诊断栏 note 链可见。
+
+## smoke 61-multiselect-download（第二十尾窗，接替 60 成链尾单点兜底）
+复用 60 的 drill 种子（种 5 行免挂流队列 playing=2 → 曲库 sheet 直入多选勾前两行）→ marker 冻结三 pills（60-library-multiselect 截图已有两枚，61 截图冻结第三枚下载 pill）→ ack 后 probe 调 `player.downloadSelected({0,1})`——cid=0 行惰性 false，断言无 pendingAudioDownloads 增长（net-zero 网络证据）+ toast note → 还原预态 → finishSmoke 从 60 移交（TestHarness 三签名契约）。
+
+## 切分
+- **切片 1（core，零新文件）**：batchDownloadPlan + batchDownloadToast 落 PlaybackState.swift（queueRemovalPlan 同族），钉测验证矩阵。
+- **切片 2（model）**：downloadSelected + toast/note。cid=0 惰性使 CI 全绿即验收，无 UI。
+- **切片 3（UI）**：第三 pill + probe 调用点。LibraryView 单 sheet 面（60 已验证多选态），PlaylistDetailView（31 多选面）不加——范围裁剪，留后。
+- **切片 4（smoke）**：第二十尾窗 probe + finishSmoke 移交 + runner names/禁再激活名单 + 820s 注释块续写。
+
+## 车道边界
+- CI core 车道：plan 全不变量（空/越界/单行/全选/重复幂等）+ toast 措辞。
+- smoke 车道：三 pills 形态、下载请求 note、惰性证据（无网络腿）。截图只冻结 pill 存在性，不验证下载结果。
+- 真机车道：实际下载走 downloadAudio 同漏斗（loudness 联动/缓存统计自动复用），note 链观测。
