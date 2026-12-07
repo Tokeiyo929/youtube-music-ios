@@ -1100,6 +1100,93 @@ final class BiliDirectClient {
         return cid
     }
 
+    /// feat 57 CC 字幕: x/player/wbi/v2 报回 data.subtitle.subtitles[]
+    /// (无 CC 时合法为空), 挑一条字幕 URL 再拉 aisubtitle JSON 的 body。
+    /// cid 传 0 时先经 pagelist 自取。nav 失败直接走 unsigned 老
+    /// x/player/v2 降级腿; 结构性坏形(风控挑战 HTML)才降级, 合法空清单
+    /// 不算错误。
+    func subtitles(bvid: String, cid cidIn: UInt64) async throws -> [SubtitleCue] {
+        let cid = cidIn != 0 ? cidIn : try await firstCID(bvid: bvid)
+        let key = try? await wbiKeyWithRefresh()
+        if let key {
+            var params = ["bvid": bvid, "cid": String(cid)]
+            params["wts"] = String(Int(Date().timeIntervalSince1970))
+            let query = WbiSign.signedQuery(params, key: key)
+            let url = URL(string: "https://api.bilibili.com/x/player/wbi/v2?\(query)")!
+            let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+            if let list = Self.decodeSubtitleList(data) {
+                return try await pickAndLoad(list)
+            }
+            let challenge = BiliSearch.isChallenge(data)
+            print("SUBTITLE signed decode fail challenge=\(challenge): \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        }
+        let fallbackURL = URL(string: "https://api.bilibili.com/x/player/v2?bvid=\(bvid)&cid=\(cid)")!
+        let (fallbackData, _) = try await session.data(for: request(url: fallbackURL, referer: "https://www.bilibili.com/"))
+        guard let list = Self.decodeSubtitleList(fallbackData) else {
+            print("SUBTITLE fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badSubtitleResponse
+        }
+        return try await pickAndLoad(list)
+    }
+
+    private func pickAndLoad(_ list: [(lan: String, subtitleURL: String)]) async throws -> [SubtitleCue] {
+        // 优先 zh 族(人工 zh-Hans 与 AI ai-zh 都算), 没有就第一条;
+        // 结构对但清单空 = 该视频没有 CC, 合法空。
+        guard let chosen = list.first(where: { $0.lan.contains("zh") }) ?? list.first else {
+            return []
+        }
+        return try await subtitleBody(urlString: chosen.subtitleURL)
+    }
+
+    private func subtitleBody(urlString: String) async throws -> [SubtitleCue] {
+        // aisubtitle 清单常回协议相对 URL("//aisubtitle.hdslb.com/...")。
+        var standard = urlString
+        if standard.hasPrefix("//") { standard = "https:\(standard)" }
+        guard let url = URL(string: standard) else { throw BiliDirectError.badSubtitleResponse }
+        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        guard let cues = Self.decodeSubtitleBody(data) else {
+            print("SUBTITLE body decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badSubtitleResponse
+        }
+        return cues
+    }
+
+    /// 解析 player/v2 的字幕清单: nil = 结构坏(风控/异形), 空 = 该视频
+    /// 无 CC。core 测试 fixture 走同一入口。
+    static func decodeSubtitleList(_ data: Data) -> [(lan: String, subtitleURL: String)]? {
+        struct Payload: Decodable {
+            struct Subtitle: Decodable {
+                let lan: String?
+                let subtitleURL: String?
+                enum CodingKeys: String, CodingKey { case lan, subtitleURL = "subtitle_url" }
+            }
+            struct Box: Decodable { let subtitles: [Subtitle]? }
+            let subtitle: Box?
+            enum CodingKeys: String, CodingKey { case subtitle = "data" }
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        let rows = payload.subtitle?.subtitles ?? []
+        return rows.compactMap { row in
+            guard let subtitleURL = row.subtitleURL else { return nil }
+            return (lan: row.lan ?? "", subtitleURL: subtitleURL)
+        }
+    }
+
+    /// 解析 aisubtitle JSON: {body: [{from,to,content}]} → SubtitleCue
+    /// 半开窗口。清洗交给 PlaybackState.sanitizedSubtitles, 这里只映射。
+    static func decodeSubtitleBody(_ data: Data) -> [SubtitleCue]? {
+        struct Payload: Decodable {
+            struct Line: Decodable {
+                let from: Double
+                let to: Double
+                let content: String
+            }
+            let body: [Line]?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data), let lines = payload.body else { return nil }
+        return lines.map { SubtitleCue(from: $0.from, to: $0.to, text: $0.content) }
+    }
+
     /// 解析 pagelist 响应（core 测试用 fixture 走同一入口）。
     /// 内嵌类型避开 Foundation.Data 同名遮蔽。
     static func decodePagelistCID(_ data: Data) -> UInt64? {
@@ -1229,6 +1316,7 @@ enum BiliDirectError: Error {
     case badNavResponse
     case badSearchResponse
     case badPageListResponse
+    case badSubtitleResponse
     case badViewResponse
     case badStatResponse
     case badCommentsResponse

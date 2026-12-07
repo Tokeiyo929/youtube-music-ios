@@ -850,4 +850,40 @@ struct PlaybackState {
         guard duration > 0, now < duration else { return raw }
         return min(raw, duration - now)
     }
+
+    // MARK: - feat 57 CC 字幕
+
+    /// feat 57 CC 字幕 sanitize: 丢非有限/零宽/倒挂窗口与空白文本, 文本
+    /// 去首尾空白, 尾部封顶防病态档案膨胀逐帧查找。保序不排序 —— 查找
+    /// 线性扫取最后命中, 乱序档案天然容忍(后写者胜出)。
+    static let subtitleCueCap = 2000
+
+    static func sanitizedSubtitles(_ raw: [SubtitleCue]) -> [SubtitleCue] {
+        var cleaned: [SubtitleCue] = []
+        cleaned.reserveCapacity(min(raw.count, subtitleCueCap))
+        for cue in raw {
+            let text = cue.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, cue.from.isFinite, cue.to.isFinite, cue.to > cue.from else { continue }
+            cleaned.append(SubtitleCue(from: cue.from, to: cue.to, text: text))
+            if cleaned.count >= subtitleCueCap { break }
+        }
+        return cleaned
+    }
+
+    /// 覆盖 `now` 的 cue 文本 —— 档案序里最后一个包含它的窗口, 间隙与
+    /// 窗口外读 nil, 非有限播放头读 nil。
+    static func subtitleCueAt(_ cues: [SubtitleCue], now: Double) -> String? {
+        guard now.isFinite else { return nil }
+        var hit: String?
+        for cue in cues where cue.from <= now && now < cue.to { hit = cue.text }
+        return hit
+    }
+}
+
+/// feat 57 CC 字幕: 玩家端点报回的一条字幕 —— 半开 [from, to) 窗口与其
+/// 文本, 秒数走视频时钟。
+struct SubtitleCue: Equatable {
+    let from: Double
+    let to: Double
+    let text: String
 }

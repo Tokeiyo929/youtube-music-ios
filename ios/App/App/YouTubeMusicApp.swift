@@ -114,7 +114,10 @@ struct YouTubeMusicApp: App {
                 .appColorScheme()
                 .environment(player)
                 .task { await player.loadCatalog() }
-                .task(id: player.track.cid) { await player.loadDanmakuIfNeeded() }
+                .task(id: player.track.cid) {
+                    await player.loadDanmakuIfNeeded()
+                    await player.loadSubtitlesIfNeeded()
+                }
                 // Spotlight 续播 (YTM's search-entry continuity): tapping an
                 // indexed track in system search re-enters it here.
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
@@ -213,6 +216,12 @@ final class MusicPlayerModel {
 
     /// The fullscreen overlay's comments for the current video.
     var danmaku: [Danmaku] = []
+
+    /// feat 57 CC 字幕: the fullscreen caption overlay's cues for the
+    /// current video, and the persisted on/off switch (YTM shows captions
+    /// by default once an archive carries them).
+    var subtitleCues: [SubtitleCue] = []
+    private(set) var isSubtitlesOn = UserDefaults.standard.object(forKey: "subtitle_cc_on") as? Bool ?? true
 
     /// Shows the confirmation and retires it two seconds later. The
     /// identity check keeps a slow clear from eating a newer toast.
@@ -887,6 +896,36 @@ final class MusicPlayerModel {
         note("danmaku seeded n=\(seeded.count)")
     }
 
+    /// Test-only seed for the smoke tour's 57-captions capture: the sample
+    /// archive's real CC list is empty (probe would show no cue), so the
+    /// shot would prove nothing about the overlay. Seeds ASCII lines every
+    /// 2.5 s across the whole duration so any capture moment lands on one.
+    /// No-ops outside -autoSmoke.
+    func harnessSeedSubtitles() {
+        guard ProcessInfo.processInfo.arguments.contains("-autoSmoke") else { return }
+        var seeded: [SubtitleCue] = []
+        var second = 0.0
+        var index = 0
+        while second < playbackState.duration {
+            seeded.append(SubtitleCue(from: second,
+                                      to: min(second + 2.5, playbackState.duration),
+                                      text: String(format: "CC%02d", index)))
+            second += 2.5
+            index += 1
+        }
+        subtitleCues = seeded
+        note("subtitles seeded n=\(seeded.count)")
+    }
+
+    /// Test-only restore for the captions probe: real archives already
+    /// return [] through the fetch path, so clearing the in-memory seed
+    /// drops the overlay without touching the persisted switch — the next
+    /// real load re-fetches through loadSubtitlesIfNeeded.
+    func harnessClearSubtitles() {
+        subtitleCues = []
+        note("subtitles seed cleared")
+    }
+
     /// Test-only seed for the smoke tour's queue capture: the 04-queue shot
     /// opens on the 最近播放 block, but a fresh CI install has never played
     /// anything, so LocalPlayHistory is empty and the section folds away —
@@ -1032,6 +1071,16 @@ final class MusicPlayerModel {
         danmaku = comments
     }
 
+    /// feat 57 CC 字幕: 跟 danmaku 同一生命周期 — 曲目切换的 .task(id:)
+    /// 唤起, 失败静默留空(存档无 CC 是常态)。同一 bvid 重播不清不重拉。
+    func loadSubtitlesIfNeeded() async {
+        let bvid = track.bvid
+        guard bvid != "0", subtitleCues.isEmpty else { return }
+        let cues = await catalog.loadSubtitles(bvid: bvid, note: note)
+        guard !Task.isCancelled, track.bvid == bvid, subtitleCues.isEmpty else { return }
+        subtitleCues = cues
+    }
+
     private func resetTimeline(for track: DemoTrack) {
         playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
         playbackState.setLyricOffset(LocalLyricOffsetStore.offset(bvid: track.bvid))
@@ -1046,7 +1095,11 @@ final class MusicPlayerModel {
         replaceItem(nil, on: audioPlayer, label: "audio")
         replaceItem(nil, on: videoPlayer, label: "video")
         backups.removeAll()
-        if track.cid != target.cid { danmaku = [] }
+        if track.cid != target.cid {
+            danmaku = []
+            // 字幕按 bvid 归属(archive 级), 曲目/分P 同 bvid 保留复用。
+            if track.bvid != target.bvid { subtitleCues = [] }
+        }
         track = target
         resetTimeline(for: target)
         isResolveFailed = false
@@ -2143,6 +2196,16 @@ final class MusicPlayerModel {
         danmakuSpeed = sanitized
         UserDefaults.standard.set(sanitized, forKey: "danmaku_speed")
         note("danmaku speed \(DanmakuSettings.speedLabel(for: sanitized))")
+    }
+
+    /// feat 57 CC 字幕开关: the settings drawer's chip writes through here,
+    /// persisted so the next launch keeps the choice. YTM shows captions by
+    /// default, so the initial value is on.
+    func setSubtitlesOn(_ value: Bool) {
+        guard value != isSubtitlesOn else { return }
+        isSubtitlesOn = value
+        UserDefaults.standard.set(value, forKey: "subtitle_cc_on")
+        note("subtitles \(value ? "on" : "off")")
     }
 
     /// feat 48 弹幕校时: the drawer's 校时 chip writes through here — the
@@ -3625,6 +3688,25 @@ extension MusicPlayerModel {
         return parsed
     }
 
+    /// feat 57 CC 字幕: delegates to the direct client's signed → unsigned
+    /// double leg (YTM parity: captions ride the player report). An archive
+    /// with no CC or any failure returns [] — silent emptiness is the
+    /// legitimate state — while `note` keeps the distinction for diagnosis.
+    func loadSubtitles(bvid: String, note: @escaping (String) -> Void = { _ in }) async -> [SubtitleCue] {
+        do {
+            let cues = try await BiliDirectClient.shared.subtitles(bvid: bvid, cid: 0)
+            if cues.isEmpty {
+                note("subtitles archive empty")
+            } else {
+                note("subtitles count=\(cues.count)")
+            }
+            return PlaybackState.sanitizedSubtitles(cues)
+        } catch {
+            note("subtitles failed \(String(describing: error))")
+            return []
+        }
+    }
+
     /// Uploads one backup text to the worker's playlist backup route (the
     /// token rides the x-backup-token header, the payload as JSON body).
     /// Same failure doctrine as load: nil on any transport/status/decode
@@ -4802,6 +4884,34 @@ struct MusicHomeView: View {
         try? await Task.sleep(nanoseconds: 800_000_000)
         print("HARNESS nerdStatsProbe probe: restored"); fflush(stdout)
         player.note("stats for nerds probe restored")
+    }
+
+    /// 57-captions smoke lane: waits for 56's ack (serial ack chain),
+    /// staggers out the stats sheet's restore window, arms the persisted
+    /// subtitle switch through the model setter and seeds ASCII cues every
+    /// 2.5s (the sample archive's real CC list is empty — no network leg),
+    /// freezes the bottom scrim caption at the marker and clears the seed
+    /// after the ack. Zero-state: switch flip + in-memory seed only.
+    func runSubtitleProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("56-nerdstats") { cont.resume() }
+        }
+        // runNerdStatsProbe closes its sheet ~0.8s after this same ack
+        // (47801218688: presenting into a live dismissal window swallows
+        // the next presentation), so stagger before arming.
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        if !player.isSubtitlesOn { player.setSubtitlesOn(true) }
+        player.harnessSeedSubtitles()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS subtitleProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "57-captions")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("57-captions") { cont.resume() }
+        }
+        player.harnessClearSubtitles()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS subtitleProbe probe: restored"); fflush(stdout)
+        player.note("captions probe restored")
         // Evidence complete: done.txt only after this final probe's own
         // restore — never from a concurrent timer (47722516304).
         TestHarness.finishSmoke()
@@ -5234,10 +5344,19 @@ struct MusicHomeView: View {
                 // 56-nerdstats: 诊断 sheet 的净零探测——先等 55 的 ack 串行
                 // 化, 拉起播放诊断 sheet（菜单项本体的 sheet, 无网络腿）,
                 // 截图冻结等宽诊断行, ack 后关 sheet 还原（本体在
-                // runNerdStatsProbe(), 同悬崖契约）; finishSmoke 单点兜底
-                // 随本 probe 自身完成路径（dfef762）。
+                // runNerdStatsProbe(), 同悬崖契约）。
                 print("HARNESS nerdStatsProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runNerdStatsProbe() }
+            }, subtitleProbe: {
+                // 57-captions: CC 字幕的净零探测——先等 56 的 ack 串行化,
+                // 错峰 1.5s 等 56 的 sheet 还原窗收净, 置位字幕开关（模型
+                // setter 持久化通道）+ 种 ASCII 字幕行（样例存档真实 CC
+                // 清单为空, 无网络腿）, 拉起全屏 cover 截图冻结底部黑衬
+                // 字幕行, ack 后清种子还原（本体在 runSubtitleProbe(), 同
+                // 悬崖契约）; finishSmoke 单点兜底移到本 probe 的自身完成
+                // 路径（dfef762）。
+                print("HARNESS subtitleProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runSubtitleProbe() }
             })
         }
     }
@@ -5330,6 +5449,15 @@ struct MusicHomeView: View {
                     Toggle("视频", isOn: Binding(
                         get: { player.isVideoPlaybackOn },
                         set: { player.setVideoPlayback($0) }
+                    ))
+                }
+                // feat 57 CC 字幕 (YTM's captions switch): persisted through
+                // the model setter so the choice survives relaunch, and the
+                // fullscreen overlay's visibility reads it live.
+                Section("字幕") {
+                    Toggle("字幕", isOn: Binding(
+                        get: { player.isSubtitlesOn },
+                        set: { player.setSubtitlesOn($0) }
                     ))
                 }
                 Section("歌词字号") {
@@ -11226,6 +11354,41 @@ final class VideoPlayerView: UIView {
 /// fullscreen cover only: the inline artwork square is too cramped for
 /// drifting text. The overlay never intercepts touches, so the tap
 /// toggling the controls keeps working underneath.
+/// feat 57 CC 字幕: YTM captions ride the bottom of the fullscreen
+/// picture — one scrim-backed line, above the controls, only when the
+/// switch is on and the archive carries cues. 15 fps sampling is plenty
+/// for text that changes at word pace and half the cost of danmaku's 30.
+private struct SubtitleOverlayView: View {
+    let player: AVPlayer
+    let cues: [SubtitleCue]
+
+    var body: some View {
+        if cues.isEmpty {
+            Color.clear
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { _ in
+                let text = PlaybackState.subtitleCueAt(cues, now: player.currentTime().seconds)
+                if let text {
+                    Text(text)
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 86)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .transition(.opacity)
+                        .animation(.easeInOut(duration: 0.2), value: text)
+                } else {
+                    Color.clear
+                }
+            }
+            .ignoresSafeArea(edges: .bottom)
+        }
+    }
+}
+
 private struct DanmakuOverlayView: View {
     let player: AVPlayer
     let danmaku: [Danmaku]
@@ -11667,6 +11830,9 @@ private struct VideoFullscreenView: View {
                                    densityCap: danmakuDensityCap,
                                    fontScale: danmakuFontScale,
                                    timelineOffset: model.danmakuTimelineOffset)
+            }
+            if model.isSubtitlesOn {
+                SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues)
             }
             if showsControls {
                 controls

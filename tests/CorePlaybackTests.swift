@@ -45,6 +45,7 @@ struct CorePlaybackTests {
         clearPlayedChecks()
         drivingSeekChecks()
         nerdStatsChecks()
+        subtitleChecks()
         lyricCardChecks()
         streamCacheChecks()
         precacheOrderChecks()
@@ -1069,6 +1070,33 @@ struct CorePlaybackTests {
         precondition(PlaybackState.nerdBufferHealth(now: 10, bufferedEnd: 20, duration: 12) == 2, "a buffer past the end clamps to the unplayed tail")
         precondition(PlaybackState.nerdBufferHealth(now: 10, bufferedEnd: 20, duration: 0) == 10, "an unknown duration leaves the raw health")
         precondition(PlaybackState.nerdBufferHealth(now: 13, bufferedEnd: 20, duration: 12) == 7, "a playhead past the end reports the raw buffer")
+    }
+
+    /// CC subtitles (feat 57): sanitation drops blank text, non-finite
+    /// starts, zero-width and inverted windows while trimming surviving
+    /// text and capping the archive; the lookup reads the last covering
+    /// cue in archive order (so a nested later window wins), nil in gaps,
+    /// past the half-open end and on a non-finite playhead.
+    static func subtitleChecks() {
+        let cue = SubtitleCue(from: 0, to: 4, text: " 字幕种子行 ")
+        precondition(PlaybackState.sanitizedSubtitles([cue]) == [SubtitleCue(from: 0, to: 4, text: "字幕种子行")], "sanitation trims cue text")
+        precondition(PlaybackState.sanitizedSubtitles([SubtitleCue(from: 0, to: 0, text: "x")]) == [], "a zero-width window drops")
+        precondition(PlaybackState.sanitizedSubtitles([SubtitleCue(from: 4, to: 0, text: "x")]) == [], "an inverted window drops")
+        precondition(PlaybackState.sanitizedSubtitles([SubtitleCue(from: .nan, to: 4, text: "x")]) == [], "a non-finite start drops")
+        precondition(PlaybackState.sanitizedSubtitles([SubtitleCue(from: .infinity, to: 5, text: "x")]) == [], "a non-finite start drops for infinity too")
+        precondition(PlaybackState.sanitizedSubtitles([SubtitleCue(from: 0, to: 4, text: "   ")]) == [], "a blank text drops")
+        let many = (0..<(PlaybackState.subtitleCueCap + 10)).map { SubtitleCue(from: Double($0), to: Double($0) + 1, text: "\($0)") }
+        precondition(PlaybackState.sanitizedSubtitles(many).count == PlaybackState.subtitleCueCap, "sanitation caps the archive")
+        precondition(PlaybackState.subtitleCueAt([], now: 1) == nil, "an empty archive reads nil")
+        precondition(PlaybackState.subtitleCueAt([cue], now: -1) == nil, "before the first window reads nil")
+        precondition(PlaybackState.subtitleCueAt([cue], now: 2) == "字幕种子行", "inside the window reads the text")
+        precondition(PlaybackState.subtitleCueAt([cue], now: 4) == nil, "the half-open end reads nil")
+        let gapped = [SubtitleCue(from: 0, to: 2, text: "a"), SubtitleCue(from: 3, to: 5, text: "b")]
+        precondition(PlaybackState.subtitleCueAt(gapped, now: 2.5) == nil, "a gap between windows reads nil")
+        let disordered = [SubtitleCue(from: 0, to: 6, text: "late"), SubtitleCue(from: 1, to: 3, text: "early")]
+        precondition(PlaybackState.subtitleCueAt(disordered, now: 2) == "early", "the later covering cue wins in archive order")
+        precondition(PlaybackState.subtitleCueAt(disordered, now: 5) == "late", "the trailing window still covers past the nested one")
+        precondition(PlaybackState.subtitleCueAt([cue], now: .nan) == nil, "a non-finite playhead reads nil")
     }
 
     /// Lyric share card (LyricShareCard): the window math keeps the active
