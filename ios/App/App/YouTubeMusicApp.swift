@@ -300,10 +300,16 @@ final class MusicPlayerModel {
             let clamped = min(max(volume, 0), 1)
             if clamped != volume { volume = clamped }
             LocalVolumeStore.save(Double(clamped))
-            audioPlayer.volume = volume
-            videoPlayer.volume = volume
+            syncPlayerVolume(factor: 1)
         }
     }
+    /// feat 59 响度均衡开关 (settings Toggle, LocalLoudnessPrefStore 持久化,
+    /// 默认关)。切换时当前曲增益立即重算经咽喉重写。
+    private(set) var isLoudnessNormalizationOn = LocalLoudnessPrefStore.isOn()
+    /// 当前播放曲目的线性归一化增益: 测得→目标−实测 钳 ±12dB 换算, 未测/
+    /// 关闭恒 1。不持久化——换曲时 prepareTrack/adoptAutoAdvance 从
+    /// LocalLoudnessStore 重算, 启动首曲同路。
+    private(set) var loudnessAmp: Float = 1.0
     private(set) var queue: [DemoTrack] = [.bilibiliSample] {
         didSet {
             // The Up Next queue persists on every mutation, so an offline
@@ -1163,6 +1169,10 @@ final class MusicPlayerModel {
         qualityLabel = nil
         selectedVideoQuality = nil
         videoTiers = []
+        // feat 59 响度均衡换曲重算: 新曲增益取 LocalLoudnessStore, 未测恒 1;
+        // 重写经咽喉 (此曲暂暂停挂载, 写入零副作用, 与旧曲尾态解耦)。
+        loudnessAmp = LocalLoudnessStore.linearAmp(bvid: target.bvid, cid: target.cid, enabled: isLoudnessNormalizationOn)
+        syncPlayerVolume(factor: 1)
         let cached = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
         if StreamCache.has(cached) {
             replaceItem(AVPlayerItem(url: cached), on: audioPlayer, label: "audio", track: target)
@@ -1457,8 +1467,7 @@ final class MusicPlayerModel {
         isCrossfadeFadingOut = false
         isCrossfadeFadingIn = wasFadingOut
         if wasFadingOut {
-            audioPlayer.volume = 0
-            videoPlayer.volume = 0
+            syncPlayerVolume(factor: 0)
         } else {
             restoreCrossfadeLoudness()
         }
@@ -2710,6 +2719,9 @@ final class MusicPlayerModel {
         guard queue.indices.contains(index) else { return }
         let target = queue[index]
         stopSyncTimer()
+        // feat 59 响度均衡换曲重算, 先行于 restoreCrossfadeLoudness: 曲终
+        // 自动接续不 pause 不 replaceItem, 咽喉恢复写入的首拍就带新曲增益。
+        loudnessAmp = LocalLoudnessStore.linearAmp(bvid: target.bvid, cid: target.cid, enabled: isLoudnessNormalizationOn)
         restoreCrossfadeLoudness()
         backups.removeAll()
         if track.cid != target.cid {
@@ -3229,8 +3241,33 @@ final class MusicPlayerModel {
         pendingAudioDownloads[destination] = download
         let ok = await download.value
         pendingAudioDownloads[destination] = nil
-        if ok { refreshCacheStats() }
+        if ok {
+            refreshCacheStats()
+            queueLoudnessAnalysis(for: target, file: destination)
+        }
         return ok
+    }
+
+    /// feat 59 响度测量 hook: 缓存落地后一次性后台分析 (数据源唯一 =
+    /// .audio 缓存文件, 已测曲目跳过)。解码失败静默——未测恒等降级。
+    private func queueLoudnessAnalysis(for target: DemoTrack, file: URL) {
+        guard LocalLoudnessStore.lufs(bvid: target.bvid, cid: target.cid) == nil else { return }
+        let bvid = target.bvid
+        let cid = target.cid
+        let title = target.title
+        Task.detached(priority: .utility) {
+            guard let lufs = await LoudnessMeter.integratedLUFS(of: file) else { return }
+            LocalLoudnessStore.save(bvid: bvid, cid: cid, lufs)
+            await MainActor.run {
+                self.note("响度 \(String(format: "%.1f", lufs)) LUFS「\(title)」")
+                // 正在播这首(缓存先于挂载的预热曲): 立即应用新增益。
+                if self.track.bvid == bvid && self.track.cid == cid {
+                    self.loudnessAmp = LocalLoudnessStore.linearAmp(
+                        bvid: bvid, cid: cid, enabled: self.isLoudnessNormalizationOn)
+                    self.syncPlayerVolume(factor: 1)
+                }
+            }
+        }
     }
 
     /// The queue row menu's 立即缓存: downloads this one track now instead of
@@ -3351,9 +3388,7 @@ final class MusicPlayerModel {
             isSleepFadeActive = true
             note("sleep fade \(Int(PlaybackState.sleepFadeSpan))s")
         }
-        let faded = Float(PlaybackState.fadeVolume(secondsRemaining: remaining, fadeSpan: PlaybackState.sleepFadeSpan)) * volume
-        audioPlayer.volume = faded
-        videoPlayer.volume = faded
+        syncPlayerVolume(factor: Float(PlaybackState.fadeVolume(secondsRemaining: remaining, fadeSpan: PlaybackState.sleepFadeSpan)))
     }
 
     /// Ends a running fade by handing the players their persisted loudness
@@ -3361,8 +3396,7 @@ final class MusicPlayerModel {
     private func restoreSleepFade() {
         guard isSleepFadeActive else { return }
         isSleepFadeActive = false
-        audioPlayer.volume = volume
-        videoPlayer.volume = volume
+        syncPlayerVolume(factor: 1)
     }
 
     /// The 播完本曲 arm/cancel; true pauses at this track's natural end.
@@ -3446,8 +3480,9 @@ final class MusicPlayerModel {
     /// the remaining timeline dips inside the span and steps down every tick
     /// (the same linear curve as the sleep-timer fade), while a consumed
     /// natural end leaves the fade-in armed and the next track's ticks step
-    /// it back to full. Both ramps write the players' loudness directly and
-    /// never touch the persisted volume — the sleep-fade contract. The
+    /// it back to full. Both ramps route through syncPlayerVolume (user
+    /// volume × ramp factor × loudness amp) and never touch the persisted
+    /// volume — the sleep-fade contract. The
     /// tick's isPlaying guard means a buffering fade-in simply waits until
     /// audio actually runs, and a resume position already past the span
     /// saturates to full on the first tick.
@@ -3460,16 +3495,14 @@ final class MusicPlayerModel {
                 isCrossfadeFadingIn = false
                 restoreCrossfadeLoudness()
             } else {
-                audioPlayer.volume = Float(Double(volume) * step)
-                videoPlayer.volume = Float(Double(volume) * step)
+                syncPlayerVolume(factor: Float(step))
             }
             return
         }
         let remaining = (1 - playbackState.progress) * duration
         if isCrossfadeFadingOut {
             let step = PlaybackState.fadeVolume(secondsRemaining: remaining, fadeSpan: crossfadeSeconds)
-            audioPlayer.volume = Float(Double(volume) * step)
-            videoPlayer.volume = Float(Double(volume) * step)
+            syncPlayerVolume(factor: Float(step))
             return
         }
         guard PlaybackState.shouldStartCrossfade(secondsRemaining: remaining, span: crossfadeSeconds) else { return }
@@ -3477,11 +3510,74 @@ final class MusicPlayerModel {
         note("crossfade out (\(PlaybackState.crossfadeLabel(crossfadeSeconds)))")
     }
 
+    /// feat 59 响度均衡咽喉: 两个 player 的物理音量写入点全数归一到这里,
+    /// 最终值 = 用户音量 × 波形系数 (fade/ramp/step, 满幅恒 1) × 当前曲
+    /// 归一化增益。ramp 期间换曲/切开关会用新 amp 顶掉旧 ramp 值, 下一个
+    /// tick 的 ramp 公式按绝对值续写, 自愈。
+    private func syncPlayerVolume(factor: Float) {
+        let level = volume * factor * loudnessAmp
+        audioPlayer.volume = level
+        videoPlayer.volume = level
+    }
+
     /// Hands both players their persisted loudness back after any ramp or
     /// manual path — the same both-player write the volume didSet does.
     private func restoreCrossfadeLoudness() {
-        audioPlayer.volume = volume
-        videoPlayer.volume = volume
+        syncPlayerVolume(factor: 1)
+    }
+
+    /// feat 59 响度均衡开关: 持久化 + 当前曲即时重算经咽喉。测量不受开关
+    /// 门控 (download 即测), 已测曲目切换后立即生效, 未测恒等无感。
+    func setLoudnessNormalization(_ on: Bool) {
+        guard isLoudnessNormalizationOn != on else { return }
+        isLoudnessNormalizationOn = on
+        LocalLoudnessPrefStore.save(on)
+        loudnessAmp = LocalLoudnessStore.linearAmp(bvid: track.bvid, cid: track.cid, enabled: on)
+        syncPlayerVolume(factor: 1)
+        note(on ? "响度均衡开 (目标 −14 LUFS)" : "响度均衡关")
+    }
+}
+
+// MARK: - feat 59 响度测量解码壳
+//
+// 把 .audio 缓存文件解码成样本流喂进 LoudnessMath: AVAudioFile 原生 float
+// 格式读, 每声道一路 K 加权滤波, 逐帧跨通道平方和进块累积器。后台 utility
+// 执行, 不碰播放路径; 文件读不到/解码中断/全静音(无块过绝对门)一律 nil,
+// 调用方按"未测"恒等降级。
+enum LoudnessMeter {
+    static func integratedLUFS(of fileURL: URL) async -> Double? {
+        await Task.detached(priority: .utility) {
+            analyze(fileURL)
+        }.value
+    }
+
+    private static func analyze(_ fileURL: URL) -> Double? {
+        guard let file = try? AVAudioFile(forReading: fileURL) else { return nil }
+        let format = file.processingFormat
+        let channels = Int(format.channelCount)
+        guard channels >= 1, format.sampleRate > 0, file.length > 0 else { return nil }
+        var filters = (0..<channels).map { _ in LoudnessKFilter(sampleRate: format.sampleRate) }
+        var accumulator = LoudnessBlockAccumulator(sampleRate: format.sampleRate)
+        // 约 10 秒一块的读取粒度: 内存可控 (立体声 ~4MB), IO 次数不至于碎。
+        let chunkFrames = min(file.length, AVAudioFramePosition(480_000))
+        var position: AVAudioFramePosition = 0
+        while position < file.length {
+            let frames = AVAudioFrameCount(min(chunkFrames, file.length - position))
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+                  (try? file.read(into: buffer, frameCount: frames)) != nil,
+                  buffer.frameCount > 0 else { return nil }
+            let n = Int(buffer.frameCount)
+            for i in 0..<n {
+                var framePower = 0.0
+                for c in 0..<channels {
+                    let v = filters[c].apply(Double(buffer.floatChannelData![c][i]))
+                    framePower += v * v
+                }
+                accumulator.feed(framePower: framePower)
+            }
+            position += AVAudioFramePosition(buffer.frameCount)
+        }
+        return LoudnessMath.integratedLUFS(blockMeanSquares: accumulator.blockMeanSquares)
     }
 }
 
@@ -5599,6 +5695,14 @@ struct MusicHomeView: View {
                     Toggle("字幕", isOn: Binding(
                         get: { player.isSubtitlesOn },
                         set: { player.setSubtitlesOn($0) }
+                    ))
+                }
+                // feat 59 响度均衡 (YTM's volume normalization): 对已缓存并
+                // 测量的曲目把响度拉到 -14 LUFS, 未测/播放中的未缓存曲恒等。
+                Section("响度均衡") {
+                    Toggle("响度均衡", isOn: Binding(
+                        get: { player.isLoudnessNormalizationOn },
+                        set: { player.setLoudnessNormalization($0) }
                     ))
                 }
                 Section("歌词字号") {

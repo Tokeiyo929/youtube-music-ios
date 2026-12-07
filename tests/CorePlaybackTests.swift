@@ -3141,6 +3141,110 @@ struct CorePlaybackTests {
         precondition(emptyRankRows?.isEmpty == true, "an empty list decodes to zero rows")
     }
 
+    // MARK: - feat 59 响度归一化
+
+    /// LoudnessMath 纯数学钉测: 基准值来自独立 Python 参考实现 (同一
+    /// BS.1770-4 算法逐位镜像, Float 输入量化噪声 ~1e-5 LU 远小于容差)。
+    /// 满幅 1kHz 正弦立体声绝对值、线性不变性 (10× 幅度恒 20 LU)、双门限
+    /// 门控 (过渡块合法保留)、块计数、降级 nil、增益钳位与幅度换算。
+    static func loudnessMathChecks() {
+        let sampleRate = 48000.0
+        func sineStream(_ seconds: Double, amp: Double) -> [Float] {
+            let n = Int((seconds * sampleRate).rounded())
+            return (0..<n).map { Float(amp * sin(2.0 * Double.pi * 1000.0 * Double($0) / sampleRate)) }
+        }
+        func measure(_ channels: [[Float]]) -> Double? {
+            var acc = LoudnessBlockAccumulator(sampleRate: sampleRate)
+            var filters = channels.map { _ in LoudnessKFilter(sampleRate: sampleRate) }
+            let frameCount = channels[0].count
+            for i in 0..<frameCount {
+                var power = 0.0
+                for c in 0..<channels.count {
+                    let v = filters[c].apply(Double(channels[c][i]))
+                    power += v * v
+                }
+                acc.feed(framePower: power)
+            }
+            return LoudnessMath.integratedLUFS(blockMeanSquares: acc.blockMeanSquares)
+        }
+
+        let full = measure([sineStream(3.0, amp: 1.0), sineStream(3.0, amp: 1.0)])!
+        precondition(abs(full - 0.0067) < 0.05, "full-scale 1kHz stereo reference drifted: \(full)")
+        let tenth = measure([sineStream(3.0, amp: 0.1), sineStream(3.0, amp: 0.1)])!
+        precondition(abs((full - tenth) - 20.0) < 1e-4, "10x amplitude must shift exactly 20 LU: \(full - tenth)")
+
+        // 相对门: 5s 满幅 + 5s 1/100 幅度同频连续流。安静块被门掉, 但跨
+        // 界 3 个过渡块 (0.75/0.5/0.25 功率) 合法保留 —— 差值 -0.1323 是
+        // 参考实现的逐位结果, 泄入安静块会拖到约 -3 LU。
+        let loudFrames = Int(5.0 * sampleRate)
+        var mix: [Float] = []
+        mix.reserveCapacity(loudFrames * 2)
+        for i in 0..<(loudFrames * 2) {
+            let amp: Double = i < loudFrames ? 1.0 : 0.01
+            mix.append(Float(amp * sin(2.0 * Double.pi * 1000.0 * Double(i) / sampleRate)))
+        }
+        let gated = measure([mix, mix])!
+        let loudOnly = measure([sineStream(5.0, amp: 1.0), sineStream(5.0, amp: 1.0)])!
+        precondition(abs(gated - (-0.1256)) < 0.05, "gated mix reference drifted: \(gated)")
+        precondition(abs(loudOnly - 0.0067) < 0.05, "loud-only reference drifted: \(loudOnly)")
+        precondition(abs((gated - loudOnly) + 0.1323) < 0.05, "relative gate transitional blocks drifted: \(gated - loudOnly)")
+
+        // 降级: 流短于 400ms 无整窗 → nil; 纯静音无块过绝对门 → nil。
+        precondition(measure([sineStream(0.35, amp: 1.0), sineStream(0.35, amp: 1.0)]) == nil,
+                     "sub-window stream must read nil")
+        precondition(measure([[Float]](repeating: [Float](repeating: 0.0, count: 96_000), count: 2)) == nil,
+                     "digital silence must read nil")
+
+        // 块计数: 1.0s 恰好 7 块 (含恰好落在末帧的整窗), 1.05s 残窗丢弃仍 7 块;
+        // 常量功率帧的均方值 = powerSum/windowFrames。
+        var acc = LoudnessBlockAccumulator(sampleRate: sampleRate)
+        for _ in 0..<48_000 { acc.feed(framePower: 0.5) }
+        precondition(acc.blockMeanSquares.count == 7, "1.0s must emit 7 blocks, got \(acc.blockMeanSquares.count)")
+        precondition(abs(acc.blockMeanSquares[0] - 0.5) < 1e-12, "mean-square must be powerSum/windowFrames")
+        var accTail = LoudnessBlockAccumulator(sampleRate: sampleRate)
+        for _ in 0..<50_400 { accTail.feed(framePower: 0.5) }
+        precondition(accTail.blockMeanSquares.count == 7, "trailing partial window must be dropped, got \(accTail.blockMeanSquares.count)")
+
+        // 增益与幅度换算。
+        precondition(abs(LoudnessMath.normalizationGain(measured: -20.0) - 6.0) < 1e-9,
+                     "gain is target minus measured")
+        precondition(LoudnessMath.normalizationGain(measured: nil) == 0, "unmeasured identity is 0dB")
+        precondition(LoudnessMath.normalizationGain(measured: .nan) == 0, "non-finite measured identity is 0dB")
+        precondition(abs(LoudnessMath.normalizationGain(measured: -40.0) - 12.0) < 1e-9, "high clamp at +12dB")
+        precondition(abs(LoudnessMath.normalizationGain(measured: -2.0) + 12.0) < 1e-9, "low clamp at -12dB")
+        precondition(abs(Double(LoudnessMath.linearAmp(from: 0)) - 1.0) < 1e-9, "0dB is identity")
+        precondition(abs(Double(LoudnessMath.linearAmp(from: 6.0206)) - 2.0) < 1e-3, "+6dB doubles amplitude")
+        precondition(abs(Double(LoudnessMath.linearAmp(from: -12.0)) - 0.2512) < 1e-3, "-12dB quarters amplitude")
+    }
+
+    /// LocalLoudnessStore: 键 `bvid-cid`、按 cid 隔离、非 finite 写入丢弃、
+    /// linearAmp 三态 (测得换算/未测恒等/关闭恒等)。
+    static func loudnessStoreChecks() {
+        let suite = "coretest.loudness.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalLoudnessStore.key(bvid: "BV1", cid: 42) == "BV1-42",
+                     "key must mirror the StreamCache file name layout")
+        precondition(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults) == nil,
+                     "unmeasured track reads nil")
+        LocalLoudnessStore.save(bvid: "BV1d6Et6WE8E", cid: 1, -18.5, defaults: defaults)
+        precondition(abs(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults)! + 18.5) < 1e-12,
+                     "measured LUFS must roundtrip")
+        precondition(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 2, defaults: defaults) == nil,
+                     "keys are per-cid")
+        LocalLoudnessStore.save(bvid: "BV1d6Et6WE8E", cid: 1, .nan, defaults: defaults)
+        precondition(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults)! == -18.5,
+                     "non-finite save must be dropped")
+        // -18.5 实测, 目标 -14 → +4.5dB → 10^(4.5/20) ≈ 1.6788。
+        let amp = Double(LocalLoudnessStore.linearAmp(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults))
+        precondition(abs(amp - 1.6788) < 1e-3, "linearAmp must derive gain from stored measurement: \(amp)")
+        precondition(LocalLoudnessStore.linearAmp(bvid: "BV1", cid: 9, defaults: defaults) == 1.0,
+                     "unmeasured track stays identity")
+        precondition(LocalLoudnessStore.linearAmp(bvid: "BV1d6Et6WE8E", cid: 1, enabled: false, defaults: defaults) == 1.0,
+                     "disabled feature stays identity")
+    }
 }
 
 /// Minimal HTTP origin for the proxy test: answers GET with a fixed body and
@@ -3200,110 +3304,5 @@ final class EchoOriginServer {
         }
     }
 
-    // MARK: - feat 59 响度归一化
-
-    /// LoudnessMath 纯数学钉测: 基准值来自独立 Python 参考实现 (同一
-    /// BS.1770-4 算法逐位镜像, Float 输入量化噪声 ~1e-5 LU 远小于容差)。
-    /// 满幅 1kHz 正弦立体声绝对值、线性不变性 (10× 幅度恒 20 LU)、双门限
-    /// 门控 (过渡块合法保留)、块计数、降级 nil、增益钳位与幅度换算。
-    static func loudnessMathChecks() {
-        let sampleRate = 48000.0
-        func sineStream(_ seconds: Double, amp: Double) -> [Float] {
-            let n = Int((seconds * sampleRate).rounded())
-            return (0..<n).map { Float(amp * sin(2.0 * Double.pi * 1000.0 * Double($0) / sampleRate)) }
-        }
-        func measure(_ channels: [[Float]]) -> Double? {
-            var acc = LoudnessBlockAccumulator(sampleRate: sampleRate)
-            var filters = channels.map { _ in LoudnessKFilter(sampleRate: sampleRate) }
-            let frameCount = channels[0].count
-            for i in 0..<frameCount {
-                var power = 0.0
-                for c in 0..<channels.count {
-                    let v = filters[c].apply(Double(channels[c][i]))
-                    power += v * v
-                }
-                acc.feed(framePower: power)
-            }
-            return LoudnessMath.integratedLUFS(blockMeanSquares: acc.blockMeanSquares)
-        }
-
-        let full = measure([sineStream(3.0, amp: 1.0), sineStream(3.0, amp: 1.0)])!
-        precondition(abs(full - 0.0067) < 0.05, "full-scale 1kHz stereo reference drifted: \(full)")
-        let tenth = measure([sineStream(3.0, amp: 0.1), sineStream(3.0, amp: 0.1)])!
-        precondition(abs((full - tenth) - 20.0) < 1e-4, "10x amplitude must shift exactly 20 LU: \(full - tenth)")
-
-        // 相对门: 5s 满幅 + 5s 1/100 幅度同频连续流。安静块被门掉, 但跨
-        // 界 3 个过渡块 (0.75/0.5/0.25 功率) 合法保留 —— 差值 -0.1323 是
-        // 参考实现的逐位结果, 泄入安静块会拖到约 -3 LU。
-        let loudFrames = Int(5.0 * sampleRate)
-        var mix: [Float] = []
-        mix.reserveCapacity(loudFrames * 2)
-        for i in 0..<(loudFrames * 2) {
-            let amp: Double = i < loudFrames ? 1.0 : 0.01
-            mix.append(Float(amp * sin(2.0 * Double.pi * 1000.0 * Double(i) / sampleRate)))
-        }
-        let gated = measure([mix, mix])!
-        let loudOnly = measure([sineStream(5.0, amp: 1.0), sineStream(5.0, amp: 1.0)])!
-        precondition(abs(gated - (-0.1256)) < 0.05, "gated mix reference drifted: \(gated)")
-        precondition(abs(loudOnly - 0.0067) < 0.05, "loud-only reference drifted: \(loudOnly)")
-        precondition(abs((gated - loudOnly) + 0.1323) < 0.05, "relative gate transitional blocks drifted: \(gated - loudOnly)")
-
-        // 降级: 流短于 400ms 无整窗 → nil; 纯静音无块过绝对门 → nil。
-        precondition(measure([sineStream(0.35, amp: 1.0), sineStream(0.35, amp: 1.0)]) == nil,
-                     "sub-window stream must read nil")
-        precondition(measure([[Float]](repeating: 0.0, count: 96_000),
-                             [[Float]](repeating: 0.0, count: 96_000)) == nil,
-                     "digital silence must read nil")
-
-        // 块计数: 1.0s 恰好 7 块 (含恰好落在末帧的整窗), 1.05s 残窗丢弃仍 7 块;
-        // 常量功率帧的均方值 = powerSum/windowFrames。
-        var acc = LoudnessBlockAccumulator(sampleRate: sampleRate)
-        for _ in 0..<48_000 { acc.feed(framePower: 0.5) }
-        precondition(acc.blockMeanSquares.count == 7, "1.0s must emit 7 blocks, got \(acc.blockMeanSquares.count)")
-        precondition(abs(acc.blockMeanSquares[0] - 0.5) < 1e-12, "mean-square must be powerSum/windowFrames")
-        var accTail = LoudnessBlockAccumulator(sampleRate: sampleRate)
-        for _ in 0..<50_400 { accTail.feed(framePower: 0.5) }
-        precondition(accTail.blockMeanSquares.count == 7, "trailing partial window must be dropped, got \(accTail.blockMeanSquares.count)")
-
-        // 增益与幅度换算。
-        precondition(abs(LoudnessMath.normalizationGain(measured: -20.0) - 6.0) < 1e-9,
-                     "gain is target minus measured")
-        precondition(LoudnessMath.normalizationGain(measured: nil) == 0, "unmeasured identity is 0dB")
-        precondition(LoudnessMath.normalizationGain(measured: .nan) == 0, "non-finite measured identity is 0dB")
-        precondition(abs(LoudnessMath.normalizationGain(measured: -40.0) - 12.0) < 1e-9, "high clamp at +12dB")
-        precondition(abs(LoudnessMath.normalizationGain(measured: -2.0) + 12.0) < 1e-9, "low clamp at -12dB")
-        precondition(abs(Double(LoudnessMath.linearAmp(from: 0)) - 1.0) < 1e-9, "0dB is identity")
-        precondition(abs(Double(LoudnessMath.linearAmp(from: 6.0206)) - 2.0) < 1e-3, "+6dB doubles amplitude")
-        precondition(abs(Double(LoudnessMath.linearAmp(from: -12.0)) - 0.2512) < 1e-3, "-12dB quarters amplitude")
-    }
-
-    /// LocalLoudnessStore: 键 `bvid-cid`、按 cid 隔离、非 finite 写入丢弃、
-    /// linearAmp 三态 (测得换算/未测恒等/关闭恒等)。
-    static func loudnessStoreChecks() {
-        let suite = "coretest.loudness.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalLoudnessStore.key(bvid: "BV1", cid: 42) == "BV1-42",
-                     "key must mirror the StreamCache file name layout")
-        precondition(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults) == nil,
-                     "unmeasured track reads nil")
-        LocalLoudnessStore.save(bvid: "BV1d6Et6WE8E", cid: 1, -18.5, defaults: defaults)
-        precondition(abs(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults)! + 18.5) < 1e-12,
-                     "measured LUFS must roundtrip")
-        precondition(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 2, defaults: defaults) == nil,
-                     "keys are per-cid")
-        LocalLoudnessStore.save(bvid: "BV1d6Et6WE8E", cid: 1, .nan, defaults: defaults)
-        precondition(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults)! == -18.5,
-                     "non-finite save must be dropped")
-        // -18.5 实测, 目标 -14 → +4.5dB → 10^(4.5/20) ≈ 1.6788。
-        let amp = Double(LocalLoudnessStore.linearAmp(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults))
-        precondition(abs(amp - 1.6788) < 1e-3, "linearAmp must derive gain from stored measurement: \(amp)")
-        precondition(LocalLoudnessStore.linearAmp(bvid: "BV1", cid: 9, defaults: defaults) == 1.0,
-                     "unmeasured track stays identity")
-        precondition(LocalLoudnessStore.linearAmp(bvid: "BV1d6Et6WE8E", cid: 1, enabled: false, defaults: defaults) == 1.0,
-                     "disabled feature stays identity")
-    }
 
 }

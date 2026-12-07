@@ -1473,3 +1473,17 @@ enum LocalLoudnessStore {
         return LoudnessMath.linearAmp(from: LoudnessMath.normalizationGain(measured: measured))
     }
 }
+
+/// feat 59 响度均衡开关 (settings Toggle 持久化)。默认关——未测/关闭恒等
+/// 增益, 特性零风险 opt-in; 测量不受开关门控, 开启时已测曲目立即生效。
+enum LocalLoudnessPrefStore {
+    static let storageKey = "loudness_normalization_on"
+
+    static func isOn() -> Bool {
+        UserDefaults.standard.object(forKey: storageKey) as? Bool ?? false
+    }
+
+    static func save(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: storageKey)
+    }
+}
