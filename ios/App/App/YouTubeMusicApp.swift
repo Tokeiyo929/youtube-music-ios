@@ -11472,7 +11472,7 @@ private struct DrivingModeView: View {
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.6))
                 }
-                HStack(spacing: 64) {
+                HStack(spacing: 44) {
                     Button(action: { model.drivingSeek(-10) }) {
                         Image(systemName: "gobackward.10")
                             .font(.system(size: 44, weight: .medium))
@@ -11485,6 +11485,12 @@ private struct DrivingModeView: View {
                             .foregroundStyle(.white)
                     }
                     .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+                    Button(action: { model.drivingSeek(10) }) {
+                        Image(systemName: "goforward.10")
+                            .font(.system(size: 44, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("前进 10 秒")
                     Button(action: { Task { await model.skipForward() } }) {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 44, weight: .medium))
