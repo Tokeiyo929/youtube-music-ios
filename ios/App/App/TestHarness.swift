@@ -553,11 +553,7 @@ enum TestHarness {
                                                                                                                                                                 // with only its earliest three comments rendered. No network legs
                                                                                                                                                                 // run here, and the probe waits for 34's ack before arming, so the
                                                                                                                                                                 // window only needs its own ~35s plus the result write.
-                                                                                                                                                                densityProbe()
-                                                                                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-                                                                                                                                                                    writeResult(mode: "smoke")
-                                                                                                                                                                    finish()
-                                                                                                                                                                }
+                                                                                                densityProbe()
                                                                                                                                                             }
                                                                                                                                                             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                                                                                                                                                                 // 36-danmaku-size rides the seventh tail window, 3s after 35's
@@ -566,11 +562,7 @@ enum TestHarness {
                                                                                                                                                                 // comment glyphs rendered at 大 (21pt). No network legs run
                                                                                                                                                                 // here, and the probe waits for 35's ack before arming, so the
                                                                                                                                                                 // window only needs its own ~35s plus the result write.
-                                                                                                                                                                sizeProbe()
-                                                                                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-                                                                                                                                                                    writeResult(mode: "smoke")
-                                                                                                                                                                    finish()
-                                                                                                                                                                }
+                                                                                                sizeProbe()
                                                                                                                                                             }
                                                                                                                                                             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                                                                                                                                                                     // 37-danmaku-persist rides the eighth tail window, 3s after 36's
@@ -581,11 +573,7 @@ enum TestHarness {
                                                                                                                                                                     // No network legs run here, and the probe waits for 36's ack
                                                                                                                                                                     // before arming, so the window only needs its own ~35s plus the
                                                                                                                                                                     // result write.
-                                                                                                                                                                    persistProbe()
-                                                                                                                                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-                                                                                                                                                                        writeResult(mode: "smoke")
-                                                                                                                                                                        finish()
-                                                                                                                                                                    }
+                                                                                                    persistProbe()
                                                                                                                                                             }
                                                                                                                                                             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                                                                                                                                                                 // 38-lyric-card rides the ninth tail window, 3s after 37's
@@ -597,10 +585,6 @@ enum TestHarness {
                                                                                                                                                                 // 37's ack before arming, so the window only needs its own
                                                                                                                                                                 // ~40s plus the result write.
                                                                                                 lyricCardProbe()
-                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-                                                                                                    writeResult(mode: "smoke")
-                                                                                                    finish()
-                                                                                                }
                                                                                             }
                                                                                             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                                                                                                 // 48-danmaku-offset rides the tenth tail window, 3s after 38's
@@ -612,10 +596,6 @@ enum TestHarness {
                                                                                                 // ack before arming, so the window only needs its own ~35s plus
                                                                                                 // the result write.
                                                                                                 offsetProbe()
-                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-                                                                                                    writeResult(mode: "smoke")
-                                                                                                    finish()
-                                                                                                }
                                                                                             }
                                                                                             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
                                                                                                 // 49-video-gravity rides the eleventh tail window, 3s after 48's
@@ -627,10 +607,6 @@ enum TestHarness {
                                                                                                 // before arming, so the window only needs its own ~35s plus
                                                                                                 // the result write.
                                                                                                 gravityProbe()
-                                                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-                                                                                                    writeResult(mode: "smoke")
-                                                                                                    finish()
-                                                                                                }
                                                                                                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                                                                                                     // 50-backdrop rides the twelfth tail window, 3s after 49's
                                                                                                     // probe starts: the model's persisted dominant-backdrop
@@ -641,10 +617,6 @@ enum TestHarness {
                                                                                                     // waits for 49's ack before arming, so the window only
                                                                                                     // needs its own ~35s plus the result write.
                                                                                                     backdropProbe()
-                                                                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-                                                                                                        writeResult(mode: "smoke")
-                                                                                                        finish()
-                                                                                                    }
                                                                                                 }
                                                                                                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                                                                                                     // 51-abloop rides the thirteenth tail window, 3s after
