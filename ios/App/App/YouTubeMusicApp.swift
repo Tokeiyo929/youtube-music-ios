@@ -4683,6 +4683,18 @@ struct MusicHomeView: View {
     // 2→0), harnessRestoreQueue 还原预态, finishSmoke 随单点兜底铁律移到本
     // probe 的自身完成路径 (dfef762, 57 的终写移交); 本体无网络腿。
     func runLibrarySelectProbe() async {
+        // Same serialization contract as 61/49: the +3s dispatch fires while
+        // 57 still holds its ack, so the probe waits for 57's ack before
+        // snapshotting the queue (57's own restore also writes the queue, so
+        // snapshotting earlier would capture a mid-restore pre-state).
+        // 47928957776 proved the wait is load-bearing: without it 60+61 raced
+        // ahead of the 49-57 chain, done.txt landed early and exit(0) killed
+        // the eight in-flight tail windows (41/49 screenshots, missing
+        // 49-video-gravity .. 57-captions).
+        print("HARNESS librarySelectProbe probe: waiting for 57 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("57-captions") { cont.resume() }
+        }
         let preRows = player.queue
         let preIndex = player.queueIndex
         print("HARNESS librarySelectProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), arming drill"); fflush(stdout)
