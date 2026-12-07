@@ -375,6 +375,12 @@ final class MusicPlayerModel {
     private let catalog = MusicCatalog()
     private var watchers: Set<AnyCancellable> = []
     private var itemWatchers: [String: Set<AnyCancellable>] = [:]
+    /// 阶段2无缝切曲底座: item→曲身登记表。AVPlayerItem 是引用类型, 以
+    /// ObjectIdentifier 为主键映射回 DemoTrack — proxy URL 不可反查(CDN
+    /// upgcxcode 路径不含 bvid/cid), ended/status 回调靠查表识别曲身。
+    /// 卸载不清理条目: 挂载间隙的回调仍要能识别旧曲; 键随 item 释放失活
+    /// (地址复用风险可接受, 表只喂诊断与阶段2守卫)。
+    private var itemTracks: [ObjectIdentifier: DemoTrack] = [:]
     private var backups: [String: [URL]] = [:]
     private var trackSelection = UUID()
     private var streamRequest: UUID?
@@ -439,7 +445,18 @@ final class MusicPlayerModel {
             .sink { [weak self] notification in
                 guard let item = notification.object as? AVPlayerItem else { return }
                 Task { @MainActor in
-                    guard let self, self.isPlaying, item === self.activePlayer.currentItem else { return }
+                    guard let self else { return }
+                    guard self.isPlaying, item === self.activePlayer.currentItem else {
+                        // 阶段2钉测(设计唯一不确定点): 通知到达时守卫失配 =
+                        // AVQueuePlayer 自动 advance 先行于通知。查登记表记录
+                        // 失配双方, CI 实测定守卫改造形态; 观测不改变行为。
+                        if self.isPlaying, item !== self.activePlayer.currentItem {
+                            let ended = self.itemTracks[ObjectIdentifier(item)]?.bvid ?? "unmapped"
+                            let cur = self.activePlayer.currentItem.flatMap { self.itemTracks[ObjectIdentifier($0)]?.bvid } ?? "nil"
+                            self.note("ended race ended=\(ended) cur=\(cur)")
+                        }
+                        return
+                    }
                     self.note("item ended")
                     self.handleTrackEnd()
                 }
@@ -972,8 +989,9 @@ final class MusicPlayerModel {
         print("HARNESS history seeded n=\(seeded)"); fflush(stdout)
     }
 
-    private func replaceItem(_ item: AVPlayerItem?, on player: AVPlayer, label: String) {
+    private func replaceItem(_ item: AVPlayerItem?, on player: AVPlayer, label: String, track: DemoTrack? = nil) {
         itemWatchers[label] = nil
+        if let item, let track { itemTracks[ObjectIdentifier(item)] = track }
         player.replaceCurrentItem(with: item)
         guard let item else { return }
         let position = CMTime(seconds: elapsedSeconds, preferredTimescale: 600)
@@ -994,7 +1012,7 @@ final class MusicPlayerModel {
             if let next = self.backups[label]?.first {
                 self.backups[label]?.removeFirst()
                 self.note("\(label) switching to backup CDN")
-                self.replaceItem(self.mediaItem(for: next), on: player, label: label)
+                self.replaceItem(self.mediaItem(for: next), on: player, label: label, track: track)
             } else if player === self.activePlayer {
                 // Every backup exhausted (YTM's auto-skip on failure): the
                 // dead track does not replay — the queue moves on, until
@@ -1124,7 +1142,7 @@ final class MusicPlayerModel {
         videoTiers = []
         let cached = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
         if StreamCache.has(cached) {
-            replaceItem(AVPlayerItem(url: cached), on: audioPlayer, label: "audio")
+            replaceItem(AVPlayerItem(url: cached), on: audioPlayer, label: "audio", track: target)
             note("audio from cache")
         }
         loadArtworkIfNeeded()
@@ -1179,7 +1197,7 @@ final class MusicPlayerModel {
         if let audio = stream.audioURL, audioMustSwap {
             isPendingAudioSwap = false
             backups["audio"] = stream.audioBackups.filter { $0 != audio }
-            replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio")
+            replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio", track: target)
             Task { await downloadAudio(for: target, resolvedURL: audio) }
         }
         // A suppressed gate (video toggle off, or 数据节省 on an expensive
@@ -1190,7 +1208,7 @@ final class MusicPlayerModel {
             if mode == .video { mode = .audio }
         } else if let video = stream.videoURL {
             backups["video"] = stream.videoBackups.filter { $0 != video }
-            replaceItem(mediaItem(for: video), on: videoPlayer, label: "video")
+            replaceItem(mediaItem(for: video), on: videoPlayer, label: "video", track: target)
         }
         isResolveFailed = activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed
         updateNowPlaying()
