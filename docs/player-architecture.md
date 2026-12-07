@@ -77,10 +77,17 @@ B 站曲库各曲响度不一致（不同 UP 主不同编码链），切曲音�
 
 ## 落点
 - **core（零新文件避 pbxproj 手术）**：LoudnessMath 纯函数落 PlaybackState.swift（纯数学家同族），LocalLoudnessStore 落 CatalogModels.swift（store 之家，keyed `bvid-cid` → gain_dB）。合成信号钉测：满幅与 1/10 幅正弦差 ≈20 LU；静音段被门控；gain 公式与钳制边界。
-- **iOS（切片 B）**：LoudnessMeter（AVAssetReader 解码壳 → LoudnessMath，失败静默不落库）；download 成功后 Task 后台分析；`syncPlayerVolume(factor)` 咽喉改道全部 6 组裸写；prepareTrack/adoptAutoAdvance 换曲重算 loudnessAmp；设置 Toggle（5578-5599 邻行模式）；note 链真机可观测。
+- **iOS（切片 B，1631543 已落）**：LoudnessMeter（**AVAudioFile** 原生 float 解码壳——AVPlayer 能直挂的 m4a/aac AVAudioFile 必能读，比 AVAssetReader 少一整层 track 枚举 → LoudnessMath，失败静默不落库）；download ok 单漏斗 queueLoudnessAnalysis（已测跳过，Task.detached utility，MainActor note + 在播即应用）；`syncPlayerVolume(factor)` 咽喉收编 9 出裸写（grep `.volume = ` 仅剩咽喉内 2 行）；prepareTrack/adoptAutoAdvance 换曲重算 loudnessAmp（adopt 中先行于 restoreCrossfadeLoudness——恢复写入首拍即带新曲增益）；设置 Toggle 默认关 opt-in；LocalLoudnessPrefStore 进 CatalogModels。
 - **双 player 同乘**：音频/视频态播同一曲源，共用 audio 侧增益是可接受近似。
 
 ## 切分
 - **切片 A**：LoudnessMath + LocalLoudnessStore + 合成钉测。零接线零新文件，CI 绿即验收。
 - **切片 B**：解码壳 + download hook + 咽喉改道 + 换曲重同步 + Toggle + note。真机 note 验收（CI 车道无法合成音频文件）。
 - **切片 C（余量裁）**：缓存删除联动清理条目、管理页显示每曲增益、target LUFS 档位。
+
+## 切片 C 定案（盘点基线 1631543）
+- **条目清理 API**：LocalLoudnessStore 增 `remove(bvid:cid:defaults:)` 与 `removeAll(defaults:)`（同 keyed 模式，isolated-suite 可测）。LUFS 属音频流测量——只删 `.audio` 文件才清条目，视频文件删除不动。
+- **联动点两处（删除入口全量盘点）**：① CacheView.removeTrack 循环内 `StreamCache.remove(entry.name)` 处，parsed.kind == "audio" 时按 (bvid, cid) 清条目；② clearStreamCache() 在 StreamCache.clearAll() 后 removeAll。无第三入口（cacheTrack 只增不减，download 只增）。
+- **管理页增益显示**：CacheView 行 summary 下加 LUFS 徽标（仅测得才显示，如 `−18.5 LU → +4.5 dB`）；@State 一次 load `LocalLoudnessStore.lufs()` 全量字典，onAppear 刷新；无测量行保持现状（不显示"未测"避免噪音）。
+- **target 档位**：LocalLoudnessTargetStore（storageKey `loudness_target_lufs`，档位 [−23, −16, −14, −12]，默认 −14）。`LoudnessMath.normalizationGain(measured:target:)` 本就参数化——LocalLoudnessStore.linearAmp 增 `target: Double` 参数**带默认值**从档位 store 读，既有钉测签名零破坏；settings 响度均衡 Section 加 Picker（四档）。切换档位即时重算当前曲 amp（同 setLoudnessNormalization 路径）。
+- **core 钉测增量**：remove/removeAll roundtrip；target=−23 时 gain=−23−(−18.5)=−4.5 → amp=10^(−4.5/20)≈0.5957 的方向反转钉测（负增益第一测例，现有钉测全是正增益单向）。
