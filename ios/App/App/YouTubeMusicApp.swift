@@ -11860,7 +11860,7 @@ private struct VideoFullscreenView: View {
             }
             if model.isSubtitlesOn {
                 SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues,
-                                    fallbackNow: model.playbackState.progress * model.playbackState.duration)
+                                    fallbackNow: model.progress * model.duration)
             }
             if showsControls {
                 controls
