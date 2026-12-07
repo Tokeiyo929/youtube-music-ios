@@ -4786,6 +4786,11 @@ struct MusicHomeView: View {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("55-driving") { cont.resume() }
         }
+        // Both this probe and runDrivingProbe resume on the same ack-55, so
+        // the sheet request must wait out the cover's dismissal (run 47801218688:
+        // presenting into a live dismissal swallowed the sheet and the capture
+        // froze the bare player) before it can attach.
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
         player.isNerdStatsPresented = true
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         print("HARNESS nerdStatsProbe probe: writing marker"); fflush(stdout)
