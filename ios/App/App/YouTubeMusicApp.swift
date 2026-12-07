@@ -333,16 +333,14 @@ final class MusicPlayerModel {
     /// state at present time, same spirit as bufferedProgress above.
     var nerdDiagnosticLines: [String] {
         var lines: [String] = []
-        if let track = track {
-            lines.append("曲目 \(track.title)")
-        }
+        lines.append("曲目 \(track.title)")
         let assetURL = (activePlayer.currentItem?.asset as? AVURLAsset)?.url
         let host = assetURL?.host ?? "未挂流"
         lines.append("源 \(host)")
         // The loopback proxy host means the stream rides StreamProxy's
         // header-injection lane; anything else hits the CDN directly.
         lines.append("挂载 \(host == "127.0.0.1" ? "本地代理" : host == "未挂流" ? "未挂流" : "直连")")
-        lines.append("音质 \(BilibiliStream.qualityLabel(for: preferredAudioQuality) ?? "默认")")
+        lines.append("音质 \(BilibiliStreamResolver.qualityLabel(for: preferredAudioQuality) ?? "默认")")
         let ranges = activePlayer.currentItem?.loadedTimeRanges.map { range -> (Double, Double) in
             let r = range.timeRangeValue
             return (r.start.seconds, r.start.seconds + r.duration.seconds)
@@ -5227,13 +5225,13 @@ struct MusicHomeView: View {
                 // 单点兜底铁律移到本 probe 的自身完成路径（dfef762）。
                 print("HARNESS drivingProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runDrivingProbe() }
-            }, nerdProbe: {
+            }, nerdStatsProbe: {
                 // 56-nerdstats: 诊断 sheet 的净零探测——先等 55 的 ack 串行
                 // 化, 拉起播放诊断 sheet（菜单项本体的 sheet, 无网络腿）,
                 // 截图冻结等宽诊断行, ack 后关 sheet 还原（本体在
                 // runNerdStatsProbe(), 同悬崖契约）; finishSmoke 单点兜底
                 // 随本 probe 自身完成路径（dfef762）。
-                print("HARNESS nerdProbe fired"); fflush(stdout)
+                print("HARNESS nerdStatsProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runNerdStatsProbe() }
             })
         }
