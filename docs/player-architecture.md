@@ -57,3 +57,30 @@ YTM 对标特性盘尽后仅存的引擎级缺口：自动连播切曲存在硬�
 - **死流预 append**：守卫矩阵见上；failed item 永不入队。
 - **smoke 车道不受影响**：免挂流契约（harnessShowSampleHead）不 mount 流；trackEnd 劫持指纹（failureAdvance 连跳零 trackEnd print）判定语义保留。
 - **音频无缝无截图车道**：接续正确性用 note 链证明（自动切曲的 diagnostics 里无 "status=" 重挂行 = 无缝成立的证据）；buffered/时长算术已有 core 钉测兜底。
+
+# 响度归一化设计（feat 59, 2026-12-08 盘点基线 094a4e8）
+
+B 站曲库各曲响度不一致（不同 UP 主不同编码链），切曲音量跳变。目标：ReplayGain 式逐曲增益——测每曲 integrated LUFS，播放时按 `gain = target(−14) − measured` 钳制后线性乘入音量咽喉。未测/关闭/解码失败一律恒等 amp=1，零风险降级。
+
+## 盘点：音量写入与数据源
+- **volume 咽喉已天然集中**：全部裸写 6 组同形 `volume × factor`（didSet 303-304 =1；play(at:) 1460-1461 =0 供 fade-in armed；sleepTick 3355-3356 =睡眠曲线；applyCrossfadeRamp 3463-3472 双分支 =step；restoreCrossfadeLoudness 3483-3484 =1），restoreCrossfadeLoudness 另有 9 个调用点（1056/1321/1463/2713/2795/2932/3143/3402/3461）。咽喉函数 syncPlayerVolume(factor) 收敛后全部物理写入点归一。
+- **测量数据源唯一**：StreamCache 缓存文件 `Caches/streams/{bvid}-{cid}.audio`（完整 200 响应原子落盘，StreamCache.swift:80-87）；AVPlayer 能直挂 ⇒ AVAsset 能解析 ⇒ AVAssetReader AudioTrackOutput 可解 PCM。代理流播中无文件可测，不入分析。
+- **下载触发点唯一**：StreamCache.download 成功返回（首播预热与 Smart Downloads worklist 全部缓存路径都过它），hook 一处覆盖全量。
+- **持久化模式可复制**：LocalVolumeStore/LocalPrecacheStore（CatalogModels.swift:829/845）的 UserDefaults 隔离套件模式。
+
+## 算法（ITU-R BS.1770-4）
+1. K 加权：双 biquad（shelf + RLB 高通），系数按标准公式随采样率计算（B 站音频 44.1k/48k）。
+2. 分块：400ms 块、100ms 步进（75% 重叠），逐块加权功率 → 块响度。
+3. 门控：绝对门 −70 LUFS 淘汰静音块；相对门 = 未门控均值 −10 LU 二次筛。
+4. integrated = −0.691 + 10·log10(门控块加权功率和)；双声道权重 1.0。
+5. gain_dB = −14 − measured，钳 [−12, +12]；amp = 10^(gain/20)。
+
+## 落点
+- **core（零新文件避 pbxproj 手术）**：LoudnessMath 纯函数落 PlaybackState.swift（纯数学家同族），LocalLoudnessStore 落 CatalogModels.swift（store 之家，keyed `bvid-cid` → gain_dB）。合成信号钉测：满幅与 1/10 幅正弦差 ≈20 LU；静音段被门控；gain 公式与钳制边界。
+- **iOS（切片 B）**：LoudnessMeter（AVAssetReader 解码壳 → LoudnessMath，失败静默不落库）；download 成功后 Task 后台分析；`syncPlayerVolume(factor)` 咽喉改道全部 6 组裸写；prepareTrack/adoptAutoAdvance 换曲重算 loudnessAmp；设置 Toggle（5578-5599 邻行模式）；note 链真机可观测。
+- **双 player 同乘**：音频/视频态播同一曲源，共用 audio 侧增益是可接受近似。
+
+## 切分
+- **切片 A**：LoudnessMath + LocalLoudnessStore + 合成钉测。零接线零新文件，CI 绿即验收。
+- **切片 B**：解码壳 + download hook + 咽喉改道 + 换曲重同步 + Toggle + note。真机 note 验收（CI 车道无法合成音频文件）。
+- **切片 C（余量裁）**：缓存删除联动清理条目、管理页显示每曲增益、target LUFS 档位。
