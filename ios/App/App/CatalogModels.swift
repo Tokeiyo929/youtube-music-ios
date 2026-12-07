@@ -1431,3 +1431,45 @@ enum LyricsTranslationPreference {
         defaults.set(on, forKey: storageKey)
     }
 }
+
+/// feat 59 响度归一化: 每曲测得的综合响度 (LUFS, BS.1770-4) 本地缓存。
+/// 键 `bvid-cid` 与 StreamCache 文件名同构; 存测量值不存增益——目标响度
+/// 将来调整无需重新分析, 读取侧经 LoudnessMath 换算即可。isolated-suite
+/// 可测同款模式。条目体积极小 (每曲一个 Double), 不设淘汰。
+enum LocalLoudnessStore {
+    static let storageKey = "local_loudness_lufs"
+
+    static func key(bvid: String, cid: UInt64) -> String {
+        "\(bvid)-\(cid)"
+    }
+
+    /// 全量读出, 非 finite 条目防御性剔除 (手改 plist 容错)。
+    static func lufs(defaults: UserDefaults = .standard) -> [String: Double] {
+        let raw = defaults.dictionary(forKey: storageKey) as? [String: NSNumber] ?? [:]
+        var out: [String: Double] = [:]
+        out.reserveCapacity(raw.count)
+        for (k, n) in raw where n.doubleValue.isFinite {
+            out[k] = n.doubleValue
+        }
+        return out
+    }
+
+    static func lufs(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) -> Double? {
+        lufs(defaults: defaults)[key(bvid: bvid, cid: cid)]
+    }
+
+    /// 只在测得时写; 非 finite 静默丢弃。
+    static func save(bvid: String, cid: UInt64, _ value: Double, defaults: UserDefaults = .standard) {
+        guard value.isFinite else { return }
+        var all = lufs(defaults: defaults)
+        all[key(bvid: bvid, cid: cid)] = value
+        defaults.set(all, forKey: storageKey)
+    }
+
+    /// 读取侧一步到位: 未测/关闭恒等 1.0; 测得经 目标−实测 钳位换算。
+    static func linearAmp(bvid: String, cid: UInt64, enabled: Bool = true,
+                          defaults: UserDefaults = .standard) -> Float {
+        guard enabled, let measured = lufs(bvid: bvid, cid: cid, defaults: defaults) else { return 1.0 }
+        return LoudnessMath.linearAmp(from: LoudnessMath.normalizationGain(measured: measured))
+    }
+}

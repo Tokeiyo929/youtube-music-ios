@@ -887,3 +887,119 @@ struct SubtitleCue: Equatable {
     let to: Double
     let text: String
 }
+
+// MARK: - feat 59 响度归一化
+
+/// BS.1770-4 综合响度测量的纯数学件: K 加权滤波、400ms 窗/100ms 步的块
+/// 功率累积、双门限门控与增益换算。解码壳 (切片 B) 流式喂帧, 本体不依赖
+/// AVFoundation, 核心车道可直接钉测。切片 A 只落数学与存储, 播放路径零改。
+enum LoudnessMath {
+    /// 目标综合响度: 流媒体常规基准 -14 LUFS。
+    static let targetLUFS = -14.0
+    /// 增益钳位: 超出 ±12dB 宁可不动 (过冲削波/欠冲无感)。
+    static let maxGainDB = 12.0
+    /// 绝对门: 块响度低于 -70 LUFS 视为静音, 不参与统计。
+    private static let absoluteGateLUFS = -70.0
+    /// 相对门: 绝对门过门块的平均功率以下 10 LU 的块不参与综合值。
+    private static let relativeGateLU = -10.0
+    /// BS.1770-4 参考偏移: 1kHz 满幅方波对齐用常数。
+    private static let referenceOffset = -0.691
+
+    /// 综合响度 (LUFS) = 门控后块均方功率的对数均值。无块过绝对门
+    /// (纯静音/流短于 400ms) 返 nil —— 调用方按"未测"降级, 恒等 amp=1。
+    static func integratedLUFS(blockMeanSquares: [Double]) -> Double? {
+        guard !blockMeanSquares.isEmpty else { return nil }
+        let absoluteGatePower = pow(10.0, (absoluteGateLUFS - referenceOffset) / 10.0)
+        let absoluteGated = blockMeanSquares.filter { $0 > absoluteGatePower }
+        guard !absoluteGated.isEmpty else { return nil }
+        let ungatedMean = absoluteGated.reduce(0, +) / Double(absoluteGated.count)
+        let relativeThreshold = ungatedMean * pow(10.0, relativeGateLU / 10.0)
+        let finalGated = absoluteGated.filter { $0 > relativeThreshold }
+        guard !finalGated.isEmpty else { return nil }
+        return referenceOffset + 10.0 * log10(finalGated.reduce(0, +) / Double(finalGated.count))
+    }
+
+    /// 增益 = 目标 − 实测, 钳位 ±maxGainDB; 未测/非有限恒等 0dB (amp=1)。
+    static func normalizationGain(measured: Double?, target: Double = targetLUFS) -> Double {
+        guard let measured, measured.isFinite else { return 0 }
+        return min(max(target - measured, -maxGainDB), maxGainDB)
+    }
+
+    /// dB → 线性幅度 (10^(db/20)), 乘进 player.volume 的那份因子。
+    static func linearAmp(from db: Double) -> Float {
+        Float(pow(10.0, db / 20.0))
+    }
+}
+
+/// K 加权双二阶级联 (BS.1770-4 Annex): 高架 + RLB 高通, 系数按标准公式
+/// 随采样率现算 (B 站音频 44.1k/48k 均覆盖)。每声道持一个实例, 逐样本
+/// 喂入; 差分方程为 y[n] = b0x[n] + b1x[n-1] + b2x[n-2] − a1y[n-1] − a2y[n-2]。
+struct LoudnessKFilter {
+    private let shelfB0: Double, shelfB1: Double, shelfB2: Double
+    private let shelfA1: Double, shelfA2: Double
+    private let rlbA1: Double, rlbA2: Double
+    // 状态: 第一级输入历史 hx, 输出历史 wy; 第二级输入历史 wx (=第一级输出),
+    // 输出历史 vy。
+    private var hx1 = 0.0, hx2 = 0.0, wy1 = 0.0, wy2 = 0.0
+    private var wx1 = 0.0, wx2 = 0.0, vy1 = 0.0, vy2 = 0.0
+
+    init(sampleRate: Double) {
+        let shelfF0 = 1681.974450955533
+        let shelfGainDB = 3.999843853973347
+        let shelfQ = 0.7071752369554196
+        let k = tan(.pi * shelfF0 / sampleRate)
+        let vh = pow(10.0, shelfGainDB / 20.0)
+        let vb = pow(vh, 0.4996667741545416)
+        let a0 = 1.0 + k / shelfQ + k * k
+        shelfB0 = (vh + vb * k / shelfQ + k * k) / a0
+        shelfB1 = 2.0 * (k * k - vh) / a0
+        shelfB2 = (vh - vb * k / shelfQ + k * k) / a0
+        shelfA1 = 2.0 * (k * k - 1.0) / a0
+        shelfA2 = (1.0 - k / shelfQ + k * k) / a0
+        let rlbF0 = 38.13547087602444
+        let rlbQ = 0.5003270373238773
+        let hpK = tan(.pi * rlbF0 / sampleRate)
+        let hpDen = 1.0 + hpK / rlbQ + hpK * hpK
+        rlbA1 = 2.0 * (hpK * hpK - 1.0) / hpDen
+        rlbA2 = (1.0 - hpK / rlbQ + hpK * hpK) / hpDen
+    }
+
+    /// 过滤一个样本, 返回加权后的值。
+    mutating func apply(_ x: Double) -> Double {
+        let w = shelfB0 * x + shelfB1 * hx1 + shelfB2 * hx2 - shelfA1 * wy1 - shelfA2 * wy2
+        hx2 = hx1; hx1 = x; wy2 = wy1; wy1 = w
+        let v = w + -2.0 * wx1 + wx2 - rlbA1 * vy1 - rlbA2 * vy2
+        wx2 = wx1; wx1 = w; vy2 = vy1; vy1 = v
+        return v
+    }
+}
+
+/// 400ms 窗 / 100ms 步的块功率累积器: 流式喂帧, 环形缓冲滑窗, 只在整窗
+/// 处发射 (尾部不足 400ms 的残窗按标准丢弃)。通道权重全 1.0, 跨通道平方
+/// 和由调用方并入 framePower。
+struct LoudnessBlockAccumulator {
+    private let windowFrames: Int
+    private let hopFrames: Int
+    private var ring: [Double]
+    private var powerSum = 0.0
+    private var fed = 0
+    private(set) var blockMeanSquares: [Double] = []
+
+    init(sampleRate: Double) {
+        let n = max(Int((0.4 * sampleRate).rounded()), 1)
+        windowFrames = n
+        hopFrames = min(max(Int((0.1 * sampleRate).rounded()), 1), n)
+        ring = [Double](repeating: 0, count: n)
+    }
+
+    /// 喂一帧的跨通道平方和 (Σ_channel v²)。解码循环每帧调用。
+    mutating func feed(framePower: Double) {
+        if fed >= windowFrames { powerSum -= ring[fed % windowFrames] }
+        ring[fed % windowFrames] = framePower
+        powerSum += framePower
+        if fed >= windowFrames - 1 && (fed - (windowFrames - 1)) % hopFrames == 0 {
+            blockMeanSquares.append(powerSum / Double(windowFrames))
+        }
+        fed += 1
+    }
+}
