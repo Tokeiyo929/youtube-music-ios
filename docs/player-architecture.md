@@ -91,3 +91,31 @@ B 站曲库各曲响度不一致（不同 UP 主不同编码链），切曲音�
 - **管理页增益显示**：CacheView 行 summary 下加 LUFS 徽标（仅测得才显示，如 `−18.5 LU → +4.5 dB`）；@State 一次 load `LocalLoudnessStore.lufs()` 全量字典，onAppear 刷新；无测量行保持现状（不显示"未测"避免噪音）。
 - **target 档位**：LocalLoudnessTargetStore（storageKey `loudness_target_lufs`，档位 [−23, −16, −14, −12]，默认 −14）。`LoudnessMath.normalizationGain(measured:target:)` 本就参数化——LocalLoudnessStore.linearAmp 增 `target: Double` 参数**带默认值**从档位 store 读，既有钉测签名零破坏；settings 响度均衡 Section 加 Picker（四档）。切换档位即时重算当前曲 amp（同 setLoudnessNormalization 路径）。
 - **core 钉测增量**：remove/removeAll roundtrip；target=−23 时 gain=−23−(−18.5)=−4.5 → amp=10^(−4.5/20)≈0.5957 的方向反转钉测（负增益第一测例，现有钉测全是正增益单向）。
+
+# 曲库多选设计（feat 60, 2026-12-08 盘点基线 ea74429）
+
+曲库 sheet（LibraryView）单行 tap 只能点播一首，批量清理/加队列需逐首操作。目标：行级多选 + 批量"加队列/移出"，镜像 31-playlist-select 已验证的行级契约——纯函数定不变量、model 执行、UI 只做勾选翻转与 pills。
+
+## 行级契约：PlaybackState.queueRemovalPlan（纯函数）
+- **签名**：`(total: Int, playing: Int, removing: Set<Int>) -> [Int]?`。返回 nil = 整批拒绝；返回 [Int] = 计划移出的 queueIndex 列表（剔除在播行后升序）。
+- **不变量**：在播行恒活——removing 含 playing 的批次整体拒 nil（不静默剔除，防用户误删在播不可恢复）；空批 nil；越界/负索引批次 nil；removing.count ≥ total（全移等于清空，含在播必含）也拒 nil。
+- **拒绝理由不区分**：UI 只 toast 已移出 N 首，拒绝时按钮无效果（同 31 契约：纯函数只回答计划，UI 不解释）。
+
+## model 执行：removeQueueIndices(indices:)
+- 在播行剔除保护走 queueRemovalPlan（plan nil 直接 return）；执行后 queueIndex 投影 `firstIndex` 重定位到被移出区间之后的第一首（游标防越界，多行移出后仍在播原曲或顺延），批量 toast `已移出 N 首`（batchRemovalToast 纯函数生成措辞）。
+- 不走 recordPlay 计数；只动 queue 数组——播放器 item 不重挂（在播曲不在移出批内，挂载态天然不受影响）。
+
+## UI：LibraryView 多选态（镜像 31-playlist-select 全套）
+- `@State isSelecting/selection` 本地视图态（不入 model——sheet 关闭即退出多选，无持久语义）；批量模式行 tap 翻转勾选替代点播；进入入口 = 工具栏多选按钮，drill 旗（harnessLibrarySelectDrill）onAppear 直入多选并勾前两行（smoke 免触控）。
+- 三 pills：全选 / 加队列（selection 逐行入队）/ 移出（removeQueueIndices）。**foregroundStyle 全绝对 Color.\***（hierarchical .primary/.secondary 在 Button/tint 环境解析 accent 蓝——[[hierarch-foreground-resolves-relative-to-tint]]），chip/toast 中文禁 minimumScaleFactor+lineLimit(1) 组合（[[swiftui-cjk-minimumscalefactor-drops-glyph]]）。
+
+## core 钉测（queueRemovalPlanChecks）
+头尾散批正常计划（{0,1}+{3} 合并升序）；8 例拒绝：空批 / 越界单行 / 负索引 / 含在播全拒（{playing} 单独 + 混合批 + 全移=total）/ total ≤ 1 任何批 / playing 越界（防御性 nil）/ 重复索引幂等（Set 吸收）。toast 措辞钉测 batchRemovalToast(1)="已移出 1 首"、(3)="已移出 3 首"。
+
+## smoke 60-library-multiselect（第十九尾窗，接替 57 成链尾单点兜底）
+快照预态（种子恢复双向走 model 方法，镜像快照种子前捕获）→ 种 5 行免挂流队列 playing=2 → 曲库 sheet → marker 冻结勾圈 + 批量 pills 截图（60-library-multiselect.png）→ ack 后 removeQueueIndices({0,1}) 验游标 2→0 → 还原预态 → finishSmoke（从 57-captions 移交，TestHarness 三签名契约：startIfRequested + runSmokeChain + 调用点，net-zero 无网络腿，done.txt 落自己 probe 完成路径）。
+
+## 车道边界
+- CI core 车道：queueRemovalPlan/batchRemovalToast 全不变量（纯函数可合成）。
+- smoke 车道：勾选圈、pills 形态、游标投影；快照还原防污染——移出批还原必须走 model 方法重种原队列，不靠数组手拼（同 [[smoke-diagnostics-overlay-bottom-of-01]] fallback 不得污染集合状态）。
+- 不可测车道：真机手势进入多选（长按）无自动化，drill 旗即为其代理验证。
