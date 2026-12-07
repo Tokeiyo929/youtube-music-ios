@@ -351,6 +351,7 @@ final class MusicPlayerModel {
         likedBvids = LocalLikeStore.liked()
         dislikedBvids = LocalDislikeStore.disliked()
         blockedArtists = LocalBlockedArtistStore.blockedArtists()
+        followedArtists = LocalFollowedArtistStore.followedArtists()
         danmakuKeywords = LocalDanmakuKeywordStore.keywords()
         recentBvids = LocalPlayHistory.recentBvids()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
@@ -2062,6 +2063,18 @@ final class MusicPlayerModel {
         return blocked
     }
 
+    /// YouTube Music's subscribed channel (feat 54 关注歌手): flips an
+    /// artist's follow and reports the new state. Mirrors
+    /// LocalFollowedArtistStore so SwiftUI observes changes; the library's
+    /// 我的关注 filter and the artist-page chip both consult `followedArtists`.
+    @discardableResult
+    func toggleFollowedArtist(_ name: String) -> Bool {
+        let followed = LocalFollowedArtistStore.toggle(name)
+        followedArtists = LocalFollowedArtistStore.followedArtists()
+        note("followed \(followed ? "on" : "off") \(name)")
+        return followed
+    }
+
     /// B站's danmaku keyword block (the settings drawer's 屏蔽词): adds one
     /// trimmed, deduplicated word at the front of the persisted list and
     /// mirrors it for SwiftUI. The overlay's filter reads the mirror
@@ -2314,6 +2327,11 @@ final class MusicPlayerModel {
     /// LocalBlockedArtistStore so SwiftUI observes changes. The auto-advance
     /// drops their queue rows; a manual skip is never intercepted.
     private(set) var blockedArtists: Set<String> = []
+    /// feat 54 Followed artists (YTM's subscribed channels → the library's
+    /// 我的关注 filter): mirrors LocalFollowedArtistStore so SwiftUI
+    /// observes changes; the artist-page chip and the library filter both
+    /// read this set.
+    private(set) var followedArtists: Set<String> = []
     /// B站's danmaku 屏蔽词: mirrors LocalDanmakuKeywordStore so SwiftUI
     /// observes changes; the overlay filters any comment whose text
     /// contains one of these keywords.
@@ -5117,14 +5135,25 @@ struct MusicHomeView: View {
         HStack {
             Button {} label: { Image(systemName: "chevron.down").font(.title3.weight(.medium)) }
                 .accessibilityLabel("关闭播放器")
-            Spacer()
-            Button { player.isSearchPresented = true } label: { Image(systemName: "magnifyingglass").font(.body) }
-                .accessibilityLabel("搜索")
-            Button { player.isQueuePresented = true } label: { Image(systemName: "music.note.list").font(.body) }
-                .accessibilityLabel("播放队列")
-            Button { player.isLibraryPresented = true } label: { Image(systemName: "books.vertical").font(.body) }
-                .accessibilityLabel("曲库")
+            // The mode pill takes the bar's center, YouTube Music's
+            // audio/video segmented control: the flexible middle centers it
+            // between the fixed clusters on both edges.
+            modePicker
+                .frame(maxWidth: .infinity)
+            // Cast route entry, YouTube Music's top-right cast icon; the
+            // volume row sheds its own picker for this.
+            RoutePicker()
+                .frame(width: 28, height: 28)
+                .accessibilityLabel("隔空播放")
             Menu {
+                // Search/queue/library fold into the overflow menu, YouTube
+                // Music's bar carries only cast + overflow; every entry
+                // stays reachable from the player.
+                Section {
+                    Button { player.isSearchPresented = true } label: { Label("搜索", systemImage: "magnifyingglass") }
+                    Button { player.isQueuePresented = true } label: { Label("播放队列", systemImage: "music.note.list") }
+                    Button { player.isLibraryPresented = true } label: { Label("曲库", systemImage: "books.vertical") }
+                }
                 Section("分享") {
                     Button("分享歌曲卡片") { player.isShareCardPresented = true }
                 }
@@ -5242,9 +5271,6 @@ struct MusicHomeView: View {
             Image(systemName: "speaker.wave.3.fill")
                 .font(.footnote)
                 .foregroundStyle(PlayerStyle.muted)
-            RoutePicker()
-                .frame(width: 28, height: 28)
-                .accessibilityLabel("隔空播放")
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
@@ -5281,20 +5307,20 @@ struct MusicHomeView: View {
     }
 
     private var modePicker: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(MusicPlayerModel.PlaybackMode.allCases) { mode in
                 Button { if player.mode != mode { player.toggleMode() } } label: {
-                    Text(mode.rawValue)
+                    Image(systemName: mode == .audio ? "headphones" : "video")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(player.mode == mode ? .white : .white.opacity(0.42))
-                        .frame(width: 96, height: 36)
-                        .background(player.mode == mode ? Color.white.opacity(0.09) : .clear, in: Capsule())
+                        .frame(width: 48, height: 32)
+                        .background(player.mode == mode ? Color.white.opacity(0.12) : .clear, in: Capsule())
                 }
                 .accessibilityLabel("切换到\(mode.rawValue)")
             }
         }
+        .padding(2)
         .background(Color.black.opacity(0.12), in: Capsule())
-        .padding(.top, 8)
     }
 
     private func artwork(proxy: GeometryProxy) -> some View {
@@ -5384,7 +5410,14 @@ struct MusicHomeView: View {
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(player.track.title).font(.title2.bold())
+            // Title row carries YouTube Music's navigable chevron: the
+            // arrow marks the song's album page one tap away.
+            HStack(spacing: 6) {
+                Text(player.track.title).font(.title2.bold())
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(PlayerStyle.muted)
+            }
             // The artist name is a tappable link (YTM's artist page): one
             // tap opens the artist's own page.
             Button {
@@ -5525,12 +5558,15 @@ struct MusicHomeView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     topBar
-                    modePicker
+                    // Collapsed-player skeleton, YouTube Music's order: the
+                    // artwork card leads, then title, then the chips row,
+                    // the thin progress bar and the transport with the queue
+                    // peek right after; the info rows (detail card, volume,
+                    // quality) trail below the fold.
                     artwork(proxy: proxy)
-                        .padding(.top, 16)
+                        .padding(.top, 10)
                     titleBlock
-                        .padding(.top, 20)
-                    videoDetailCard
+                        .padding(.top, 16)
                     if player.isResolveFailed {
                         // Resolve failure surfaces as an actionable chip:
                         // the playurl gate 403s intermittently and one tap
@@ -5547,11 +5583,12 @@ struct MusicHomeView: View {
                         .padding(.top, 10)
                     }
                     actionRow
-                        .padding(.top, 18)
-                    playbackControls
                         .padding(.top, 16)
-                    upNextStrip
+                    playbackControls
                         .padding(.top, 14)
+                    upNextStrip
+                        .padding(.top, 10)
+                    videoDetailCard
                     volumeRow
                         .padding(.top, 18)
                     HStack(spacing: 8) {
@@ -5615,15 +5652,6 @@ struct MusicHomeView: View {
                         .accessibilityLabel("音质")
                         .padding(.top, 8)
                     }
-                    Text(player.track.album.uppercased())
-                        .font(.callout.weight(.semibold))
-                        .tracking(1.5)
-                        .foregroundStyle(PlayerStyle.muted)
-                        .padding(.top, 28)
-                    Button("显示歌词") { player.isLyricsPresented = true }
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.82))
-                        .padding(.top, 12)
                     if player.sleepDeadline != nil {
                         // Live countdown: a TimelineView tick, because the
                         // deadline is a plain Date the UI can't observe.
@@ -5733,9 +5761,10 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
-    /// 视频详情卡：view(bvid) 的 UP 主与播放/点赞/评论，对齐 YouTube
-    /// Music 播放页标题下的频道行。拉取失败或风控拒绝时整卡隐藏——详情
-    /// 是增强不是依赖（这条接口的 WAF 放行本地 curl 探不到，CI 是唯一裁决）。
+    /// 视频详情卡：view(bvid) 的 UP 主与播放/点赞/评论。布局对齐 YTM 后
+    /// 从标题下挪进传输行下的 info 区，主骨架只留到队列 peek。拉取失败
+    /// 或风控拒绝时整卡隐藏——详情是增强不是依赖（这条接口的 WAF 放行
+    /// 本地 curl 探不到，CI 是唯一裁决）。
     private var videoDetailCard: some View {
         Group {
             if let detail = archiveDetail {
@@ -5829,13 +5858,12 @@ struct MusicHomeView: View {
     @State private var relatedBvid = ""
 
     private var actionRow: some View {
-        HStack(spacing: 8) {
-            // Bare number: this chip shares the row with four others and
-            // gets compressed, and CJK text under minimumScaleFactor +
-            // lineLimit(1) lost its glyph entirely (CI 46895213889). The
-            // play icon carries the meaning; the queue row shows the unit.
-            actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid))")
-            // Like chip, YouTube Music's thumb pair: the up thumb toggles
+        // Horizontally scrollable, YouTube Music's action chips row: the
+        // row grew past five chips (the share chip went icon-only for
+        // exactly this overflow), so scrolling replaces compression.
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                // Like chip, YouTube Music's thumb pair: the up thumb toggles
             // and persists locally; the down thumb records 不感兴趣 — it
             // unlikes, drops the track from the daily mix and skips it.
             HStack(spacing: 0) {
@@ -5861,6 +5889,18 @@ struct MusicHomeView: View {
                 .accessibilityLabel(player.isDisliked ? "取消踩" : "踩")
             }
             .background(PlayerStyle.surface, in: Capsule())
+            // Lyrics chip, YouTube Music's quote-icon chip: opens the same
+            // lyrics sheet the column's old bottom button did.
+            Button {
+                player.isLyricsPresented = true
+            } label: {
+                HStack(spacing: 6) { Image(systemName: "text.quote"); Text("歌词") }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(PlayerStyle.surface, in: Capsule())
+                    .lineLimit(1)
+            }
+            .accessibilityLabel("歌词")
             // Comments chip, YouTube Music's comment entry: opens the
             // comment sheet fetched from reply/main. The count is the real
             // archive reply total (raw digits — countText's 万/亿 are CJK
@@ -5881,6 +5921,11 @@ struct MusicHomeView: View {
                 .lineLimit(1)
             }
             .accessibilityLabel("评论")
+            // Bare number: this chip shares the row with four others and
+            // gets compressed, and CJK text under minimumScaleFactor +
+            // lineLimit(1) lost its glyph entirely (CI 46895213889). The
+            // play icon carries the meaning; the queue row shows the unit.
+            actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid))")
             // Save chip, YouTube Music's save-to-playlist menu: every local
             // list toggles the playing track's membership; 新建歌单 creates
             // a list with the track already in it.
@@ -5921,11 +5966,12 @@ struct MusicHomeView: View {
                     .background(PlayerStyle.surface, in: Capsule())
             }
             .accessibilityLabel("分享")
+            }
+            .padding(.horizontal, PlayerStyle.sidePadding)
         }
         .font(.callout.weight(.semibold))
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, PlayerStyle.sidePadding)
         .alert("新建歌单", isPresented: $isPlaylistPromptPresented) {
             TextField("歌单名称", text: $newPlaylistName)
             Button("创建") {
@@ -5950,11 +5996,9 @@ struct MusicHomeView: View {
     private var playbackControls: some View {
         VStack(spacing: 12) {
             ScrubSlider(model: player).padding(.horizontal, PlayerStyle.sidePadding)
-            HStack {
-                Text(timeString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
-                Spacer()
-                Text(durationString).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
-            }.padding(.horizontal, PlayerStyle.sidePadding)
+            // No standalone time labels, YouTube Music's collapsed player:
+            // the scrubber alone carries progress, the transport row starts
+            // right under the thin bar.
             HStack(spacing: 12) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                 controlButton("backward.fill", label: "上一首") { Task { await player.skipBackward() } }
@@ -5967,11 +6011,11 @@ struct MusicHomeView: View {
                                 .tint(PlayerStyle.background)
                         } else {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 24, weight: .bold))
+                                .font(.system(size: 32, weight: .bold))
                                 .foregroundStyle(PlayerStyle.background)
                         }
                     }
-                    .frame(width: 56, height: 56)
+                    .frame(width: 76, height: 76)
                     .background(.white, in: Circle())
                 }
                 .accessibilityLabel(player.isBuffering ? "缓冲中" : (player.isPlaying ? "暂停" : "播放"))
@@ -8314,12 +8358,16 @@ struct LibraryView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var query = ""
     @State private var likedOnly = false
+    /// feat 54 (YTM's subscribed channels): the 我的关注 filter keeps only
+    /// the rows whose artist is followed, layered after the query + liked
+    /// filters like the liked-only toggle.
+    @State private var followedOnly = false
     @State private var sort: PlaybackState.LibrarySort = .title
 
     /// Queue indices surviving the query + liked filters under the chosen
     /// sort. The pure helper consumes raw tuples so no view state leaks in.
     private var visibleIndices: [Int] {
-        PlaybackState.libraryRows(rows: player.queue.enumerated().map { row in
+        let visible = PlaybackState.libraryRows(rows: player.queue.enumerated().map { row in
             (index: row.offset,
              title: row.element.title,
              artist: row.element.artist,
@@ -8332,6 +8380,10 @@ struct LibraryView: View {
         query: query,
         likedOnly: likedOnly,
         sort: sort)
+        guard followedOnly else { return visible }
+        return PlaybackState.followedIndices(artists: visible.map { player.queue[$0.index].artist },
+                                             followed: player.followedArtists)
+            .map { visible[$0] }
     }
 
     var body: some View {
@@ -8383,6 +8435,17 @@ struct LibraryView: View {
                                 .padding(.horizontal, 14)
                                 .frame(height: 32)
                                 .background(likedOnly ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
+                                .fixedSize()
+                        }
+                        Button {
+                            followedOnly.toggle()
+                        } label: {
+                            Text(followedOnly ? "我的关注 ✓" : "我的关注")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(followedOnly ? Color.primary : Color.secondary)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(followedOnly ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
                                 .fixedSize()
                         }
                         Spacer()
@@ -10320,6 +10383,21 @@ private struct ArtistDetailView: View {
                             .background(.quaternary, in: Capsule())
                         }
                         .disabled(indices.isEmpty)
+                        // feat 54 关注 (YTM's artist-page subscribe): the
+                        // third pill marks the follow state in place.
+                        Button {
+                            player.toggleFollowedArtist(name)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: player.followedArtists.contains(name) ? "person.checkmark" : "person.badge.plus")
+                                Text(player.followedArtists.contains(name) ? "已关注" : "关注")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
                     }
                 }
             }
@@ -10861,6 +10939,15 @@ private struct QueueRow: View {
             } label: {
                 Label(player.blockedArtists.contains(item.artist) ? "取消屏蔽歌手" : "屏蔽歌手",
                       systemImage: player.blockedArtists.contains(item.artist) ? "person.slash.fill" : "person.slash")
+            }
+            // feat 54 关注歌手 (YTM's subscribed channels): the row menu's
+            // follow toggle, the block toggle's sibling — following keeps
+            // the artist's rows in the library's 我的关注 filter instead.
+            Button {
+                player.toggleFollowedArtist(item.artist)
+            } label: {
+                Label(player.followedArtists.contains(item.artist) ? "取消关注歌手" : "关注歌手",
+                      systemImage: player.followedArtists.contains(item.artist) ? "person.checkmark" : "person.badge.plus")
             }
             if !item.album.isEmpty {
                 Button {

@@ -406,6 +406,16 @@ struct PlaybackState {
         return nil
     }
 
+    /// feat 54 关注歌手（YTM 的订阅频道 → 曲库"我的关注"筛选）：queue
+    /// 行里 artist 被关注的下标，保持入参行序（曲库自身已有排序，桶只
+    /// 过滤不重排）。关注集为空或行 artist 为空串时该行不入选——空串
+    /// 是旧目录短表的占位，不该让"全部行"在关注筛选下幸存。Pure so the
+    /// core test layer pins the bucket.
+    static func followedIndices(artists: [String], followed: Set<String>) -> [Int] {
+        guard !followed.isEmpty else { return [] }
+        return artists.indices.filter { followed.contains(artists[$0]) }
+    }
+
     /// YouTube Music's playlist duration line ("12 首 · 47 分钟"): the
     /// queue's aggregate length, hours split out once the total passes an
     /// hour and dropped entirely when the queue is shorter than a minute.

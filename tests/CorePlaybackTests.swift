@@ -30,6 +30,8 @@ struct CorePlaybackTests {
         removalToastChecks()
         blockedAdvanceChecks()
         localBlockedArtistStoreChecks()
+        followedIndicesChecks()
+        localFollowedArtistStoreChecks()
         danmakuKeywordChecks()
         danmakuKeywordStoreChecks()
         danmakuDensityChecks()
@@ -636,6 +638,59 @@ struct CorePlaybackTests {
         precondition(LocalBlockedArtistStore.isBlocked("歌手乙", defaults: defaults), "blocks are per-artist")
         precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like store stays untouched")
+    }
+
+    /// feat 54 followed artists (PlaybackState.followedIndices): the
+    /// library's 我的关注 bucket keeps the incoming row order, rows from
+    /// any followed artist land together, an empty follow set empties the
+    /// bucket, the empty-string placeholder row never counts as followed,
+    /// and repeated rows of one followed artist all survive.
+    static func followedIndicesChecks() {
+        precondition(
+            PlaybackState.followedIndices(artists: ["a", "b", "c"], followed: []) == [],
+            "an empty follow set empties the bucket"
+        )
+        precondition(
+            PlaybackState.followedIndices(artists: ["a", "b", "a"], followed: ["a"]) == [0, 2],
+            "every row of a followed artist survives in order"
+        )
+        precondition(
+            PlaybackState.followedIndices(artists: ["a", "b", "c", "b"], followed: ["c", "b"]) == [1, 2, 3],
+            "multiple followed artists bucket together in row order"
+        )
+        precondition(
+            PlaybackState.followedIndices(artists: ["", "a", ""], followed: ["a"]) == [1],
+            "the empty-string placeholder row never counts as followed"
+        )
+        precondition(
+            PlaybackState.followedIndices(artists: ["a", "b"], followed: ["z"]) == [],
+            "an unfollowed artist leaves nothing in the bucket"
+        )
+        precondition(
+            PlaybackState.followedIndices(artists: [], followed: ["a"]) == [],
+            "an empty queue buckets nothing"
+        )
+    }
+
+    /// feat 54 followed-artist store (LocalFollowedArtistStore): a fresh
+    /// artist starts unfollowed, the toggle follows and persists in the
+    /// injected defaults suite, a second toggle un-follows, and the other
+    /// stores' keys stay untouched.
+    static func localFollowedArtistStoreChecks() {
+        let suite = "coretest.followart.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalFollowedArtistStore.isFollowing("歌手甲", defaults: defaults), "a fresh artist starts unfollowed")
+        precondition(LocalFollowedArtistStore.toggle("歌手甲", defaults: defaults), "the first toggle follows the artist")
+        precondition(LocalFollowedArtistStore.isFollowing("歌手甲", defaults: defaults), "the follow persists in the store")
+        precondition(!LocalFollowedArtistStore.toggle("歌手甲", defaults: defaults), "a second toggle un-follows")
+        precondition(!LocalFollowedArtistStore.isFollowing("歌手甲", defaults: defaults))
+        LocalFollowedArtistStore.toggle("歌手乙", defaults: defaults)
+        precondition(LocalFollowedArtistStore.isFollowing("歌手乙", defaults: defaults), "follows are per-artist")
+        precondition(!LocalBlockedArtistStore.isBlocked("歌手乙", defaults: defaults), "the block store stays untouched")
+        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
     }
 
     /// Danmaku keyword block (DanmakuSettings.survivesKeywords): the

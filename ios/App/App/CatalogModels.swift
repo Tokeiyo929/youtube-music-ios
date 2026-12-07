@@ -329,6 +329,34 @@ enum LocalBlockedArtistStore {
     }
 }
 
+/// 关注歌手（YouTube Music 的订阅频道 → 曲库"我的关注"筛选）：an
+/// artist-name set — 曲库筛选只看他们的行、艺人页 chip 标记关注态。
+/// 与屏蔽歌手同构（一个偏好集合，无顺序语义）。Kept here so the
+/// Foundation-only core test layer can exercise it with an isolated
+/// defaults suite, exactly like LocalBlockedArtistStore.
+enum LocalFollowedArtistStore {
+    static let storageKey = "local_followed_artists"
+
+    static func isFollowing(_ name: String, defaults: UserDefaults = .standard) -> Bool {
+        followedArtists(defaults: defaults).contains(name)
+    }
+
+    /// Flips the follow and reports the new state. Entries written outside
+    /// this type must not sink the rest, so the read is defensive too —
+    /// same shape as the block store.
+    @discardableResult
+    static func toggle(_ name: String, defaults: UserDefaults = .standard) -> Bool {
+        var set = followedArtists(defaults: defaults)
+        if set.contains(name) { set.remove(name) } else { set.insert(name) }
+        defaults.set(Array(set), forKey: storageKey)
+        return set.contains(name)
+    }
+
+    static func followedArtists(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: storageKey) ?? [])
+    }
+}
+
 /// 弹幕关键词屏蔽（Bilibili 弹幕设置抽屉的屏蔽词列表）：UserDefaults 里的
 /// 有序词表，模型上镜像一份让 SwiftUI 可观察。顺序有意义——抽屉按最新
 /// 在前展示 chip，与站上一致；列表设上限防失控增长。
