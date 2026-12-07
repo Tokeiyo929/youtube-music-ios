@@ -5196,7 +5196,7 @@ struct MusicHomeView: View {
                     Button { player.isSearchPresented = true } label: { Label("搜索", systemImage: "magnifyingglass") }
                     Button { player.isQueuePresented = true } label: { Label("播放队列", systemImage: "music.note.list") }
                     Button { player.isLibraryPresented = true } label: { Label("曲库", systemImage: "books.vertical") }
-                    Button { player.isDrivingPresented = true } label: { Label("驾驶模式", systemImage: "car.fill") }
+                    Button { isDrivingPresented = true } label: { Label("驾驶模式", systemImage: "car.fill") }
                 }
                 Section("分享") {
                     Button("分享歌曲卡片") { player.isShareCardPresented = true }
