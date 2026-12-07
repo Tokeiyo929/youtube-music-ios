@@ -1467,10 +1467,37 @@ enum LocalLoudnessStore {
     }
 
     /// 读取侧一步到位: 未测/关闭恒等 1.0; 测得经 目标−实测 钳位换算。
+    /// target 带默认值 nil → 读档位 store, 既有调用签名零破坏。
     static func linearAmp(bvid: String, cid: UInt64, enabled: Bool = true,
+                          target: Double? = nil,
                           defaults: UserDefaults = .standard) -> Float {
         guard enabled, let measured = lufs(bvid: bvid, cid: cid, defaults: defaults) else { return 1.0 }
-        return LoudnessMath.linearAmp(from: LoudnessMath.normalizationGain(measured: measured))
+        return LoudnessMath.linearAmp(
+            from: LoudnessMath.normalizationGain(measured: measured, target: target ?? LocalLoudnessTargetStore.target()))
+    }
+
+    /// 缓存条目删除联动: 删掉 .audio 文件即清测量, 视频文件删除不动。
+    static func remove(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) {
+        var all = lufs(defaults: defaults)
+        guard all.removeValue(forKey: key(bvid: bvid, cid: cid)) != nil else { return }
+        defaults.set(all, forKey: storageKey)
+    }
+
+    /// 全清 (clearStreamCache 联动)。
+    static func removeAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+
+    /// 管理页徽标用: 键 `bvid-cid` 按末 dash 拆回 bvid 维度
+    /// (同 bvid 多 cid 取首遇, 徽标任一测量即可代表该行)。
+    static func lufsByBvid(defaults: UserDefaults = .standard) -> [String: Double] {
+        var out: [String: Double] = [:]
+        for (k, v) in lufs(defaults: defaults) {
+            guard let dash = k.lastIndex(of: "-") else { continue }
+            let bvid = String(k[..<dash])
+            if out[bvid] == nil { out[bvid] = v }
+        }
+        return out
     }
 }
 
@@ -1485,5 +1512,22 @@ enum LocalLoudnessPrefStore {
 
     static func save(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: storageKey)
+    }
+}
+
+/// feat 59 切片C: 目标响度档位 (settings Picker 持久化)。默认 −14 LUFS
+/// (流媒体主流基准); 切档即时重算当前曲 amp, 已测曲目免重分析。
+enum LocalLoudnessTargetStore {
+    static let storageKey = "loudness_target_lufs"
+    static let choices: [Double] = [-23, -16, -14, -12]
+
+    static func target(defaults: UserDefaults = .standard) -> Double {
+        let raw = defaults.object(forKey: storageKey) as? Double ?? -14
+        return choices.contains(raw) ? raw : -14
+    }
+
+    static func save(_ value: Double, defaults: UserDefaults = .standard) {
+        guard choices.contains(value) else { return }
+        defaults.set(value, forKey: storageKey)
     }
 }

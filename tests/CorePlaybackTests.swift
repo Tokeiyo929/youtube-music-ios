@@ -3244,6 +3244,34 @@ struct CorePlaybackTests {
                      "unmeasured track stays identity")
         precondition(LocalLoudnessStore.linearAmp(bvid: "BV1d6Et6WE8E", cid: 1, enabled: false, defaults: defaults) == 1.0,
                      "disabled feature stays identity")
+
+        // 切片C 删除联动: remove 缺键不动他人; remove 命中清条目;
+        // removeAll 全清 (clearStreamCache 联动)。
+        LocalLoudnessStore.remove(bvid: "BV1d6Et6WE8E", cid: 2, defaults: defaults)
+        precondition(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults)! == -18.5,
+                     "remove on an absent key must not disturb others")
+        LocalLoudnessStore.remove(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults)
+        precondition(LocalLoudnessStore.lufs(bvid: "BV1d6Et6WE8E", cid: 1, defaults: defaults) == nil,
+                     "remove must clear the entry")
+        LocalLoudnessStore.save(bvid: "BV1d6Et6WE8E", cid: 1, -18.5, defaults: defaults)
+        LocalLoudnessStore.removeAll(defaults: defaults)
+        precondition(LocalLoudnessStore.lufs(defaults: defaults).isEmpty,
+                     "removeAll must clear everything")
+
+        // 切片C 档位: 显式 target=-23 与实测 -18.5 反向 (衰减), gain=-4.5 →
+        // 10^(-4.5/20) ≈ 0.5957 —— 首个负增益方向钉测。
+        let downAmp = Double(LocalLoudnessStore.linearAmp(bvid: "BV1d6Et6WE8E", cid: 1, target: -23.0, defaults: defaults))
+        precondition(abs(downAmp - 0.5957) < 1e-3, "negative gain must attenuate: \(downAmp)")
+
+        // TargetStore: 默认 -14; 档位 save 往返; 非档位拒收回退现状。
+        precondition(LocalLoudnessTargetStore.target(defaults: defaults) == -14.0,
+                     "default target is -14")
+        LocalLoudnessTargetStore.save(-12.0, defaults: defaults)
+        precondition(LocalLoudnessTargetStore.target(defaults: defaults) == -12.0,
+                     "saved choice must roundtrip")
+        LocalLoudnessTargetStore.save(-17.0, defaults: defaults)
+        precondition(LocalLoudnessTargetStore.target(defaults: defaults) == -12.0,
+                     "off-choice save must be refused")
     }
 }
 

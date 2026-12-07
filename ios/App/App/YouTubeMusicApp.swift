@@ -3102,6 +3102,7 @@ final class MusicPlayerModel {
     /// Music's downloads management.
     func clearStreamCache() {
         StreamCache.clearAll()
+        LocalLoudnessStore.removeAll()
         refreshCacheStats()
         note("cache cleared")
     }
@@ -3534,7 +3535,19 @@ final class MusicPlayerModel {
         LocalLoudnessPrefStore.save(on)
         loudnessAmp = LocalLoudnessStore.linearAmp(bvid: track.bvid, cid: track.cid, enabled: on)
         syncPlayerVolume(factor: 1)
-        note(on ? "响度均衡开 (目标 −14 LUFS)" : "响度均衡关")
+        note(on ? "响度均衡开 (目标 \(Int(LocalLoudnessTargetStore.target())) LUFS)" : "响度均衡关")
+    }
+
+    /// feat 59 切片C 目标档位切换: 持久化 + 同 setLoudnessNormalization
+    /// 路径即时重算; 已测曲目免重分析, 档位生效在读取侧换算。
+    func setLoudnessTarget(_ value: Double) {
+        guard LocalLoudnessTargetStore.choices.contains(value) else { return }
+        guard value != LocalLoudnessTargetStore.target() else { return }
+        LocalLoudnessTargetStore.save(value)
+        loudnessAmp = LocalLoudnessStore.linearAmp(
+            bvid: track.bvid, cid: track.cid, enabled: isLoudnessNormalizationOn)
+        syncPlayerVolume(factor: 1)
+        note("响度目标 → \(Int(value)) LUFS")
     }
 }
 
@@ -3565,8 +3578,8 @@ enum LoudnessMeter {
             let frames = AVAudioFrameCount(min(chunkFrames, file.length - position))
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
                   (try? file.read(into: buffer, frameCount: frames)) != nil,
-                  buffer.frameCount > 0 else { return nil }
-            let n = Int(buffer.frameCount)
+                  buffer.frameLength > 0 else { return nil }
+            let n = Int(buffer.frameLength)
             for i in 0..<n {
                 var framePower = 0.0
                 for c in 0..<channels {
@@ -3575,7 +3588,7 @@ enum LoudnessMeter {
                 }
                 accumulator.feed(framePower: framePower)
             }
-            position += AVAudioFramePosition(buffer.frameCount)
+            position += AVAudioFramePosition(buffer.frameLength)
         }
         return LoudnessMath.integratedLUFS(blockMeanSquares: accumulator.blockMeanSquares)
     }
@@ -5704,6 +5717,16 @@ struct MusicHomeView: View {
                         get: { player.isLoudnessNormalizationOn },
                         set: { player.setLoudnessNormalization($0) }
                     ))
+                    // 切片C 档位: 档位即时重算当前曲 amp, 已测曲目免重分析。
+                    Picker("目标响度", selection: Binding(
+                        get: { LocalLoudnessTargetStore.target() },
+                        set: { player.setLoudnessTarget($0) }
+                    )) {
+                        ForEach(LocalLoudnessTargetStore.choices, id: \.self) { choice in
+                            Text("\(Int(choice)) LUFS").tag(choice)
+                        }
+                    }
+                    .disabled(!player.isLoudnessNormalizationOn)
                 }
                 Section("歌词字号") {
                     ForEach(LyricScale.steps, id: \.self) { scale in
@@ -9971,6 +9994,8 @@ private struct CacheView: View {
     @State private var importNote: String?
     @State private var cloudToken = ""
     @State private var cloudNote: String?
+    /// feat 59 切片C: bvid → 测得 LUFS, 徽标一次 load, 删除/onAppear 刷新。
+    @State private var lufsByBvid: [String: Double] = [:]
 
     private var summaries: [(bvid: String, bytes: Int)] {
         StreamCache.groupedSummaries(entries)
@@ -10056,6 +10081,12 @@ private struct CacheView: View {
                             Text(summary.bvid)
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(Color.secondary)
+                            if let value = lufsByBvid[summary.bvid] {
+                                // 仅测得才显示 (避免"未测"噪音), 档位换算即时反映。
+                                Text(lufsBadge(value))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Color.secondary)
+                            }
                         }
                         Spacer()
                         Text(StreamCache.formattedSize(summary.bytes))
@@ -10092,6 +10123,7 @@ private struct CacheView: View {
             .onAppear {
                 player.refreshCacheStats()
                 entries = StreamCache.directoryEntries()
+                lufsByBvid = LocalLoudnessStore.lufsByBvid()
                 rebuildBackupFile()
                 cloudToken = CloudBackupKey.token() ?? ""
             }
@@ -10101,6 +10133,13 @@ private struct CacheView: View {
 
     private func title(for bvid: String) -> String {
         player.queue.first(where: { $0.bvid == bvid })?.title ?? bvid
+    }
+
+    /// feat 59 徽标: `<测得 LUFS> LU → <当前档位增益> dB`, 换算走
+    /// LoudnessMath 钳制语义, 与播放时实际乘入的 amp 同源。
+    private func lufsBadge(_ value: Double) -> String {
+        let gain = LoudnessMath.normalizationGain(measured: value)
+        return String(format: "%.1f LU → %+.1f dB", value, gain)
     }
 
     /// Persists the field's trimmed value before a cloud action; false when
@@ -10150,9 +10189,14 @@ private struct CacheView: View {
 
     private func removeTrack(_ bvid: String) {
         for entry in entries where StreamCache.parsed(entry.name)?.bvid == bvid {
+            // LUFS 属音频流测量: 只删 .audio 文件才清条目, 视频删除不动。
+            if let parsed = StreamCache.parsed(entry.name), parsed.kind == "audio" {
+                LocalLoudnessStore.remove(bvid: parsed.bvid, cid: parsed.cid)
+            }
             StreamCache.remove(entry.name)
         }
         entries = StreamCache.directoryEntries()
+        lufsByBvid = LocalLoudnessStore.lufsByBvid()
         player.refreshCacheStats()
         player.note("cache row removed")
     }
