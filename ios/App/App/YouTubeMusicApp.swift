@@ -4896,8 +4896,13 @@ struct MusicHomeView: View {
     /// staggers out the stats sheet's restore window, arms the persisted
     /// subtitle switch through the model setter and seeds ASCII cues every
     /// 2.5s (the sample archive's real CC list is empty — no network leg),
-    /// freezes the bottom scrim caption at the marker and clears the seed
-    /// after the ack. Zero-state: switch flip + in-memory seed only.
+    /// presents the fullscreen cover (the overlay mounts there only —
+    /// 11360: the inline artwork square is too cramped — and the restored
+    /// surface here is the standard player, so run 47828336936's capture
+    /// showed artwork with no caption despite a live seed), freezes the
+    /// bottom scrim caption at the marker and clears the seed after the
+    /// ack. Zero-state: switch flip + in-memory seed only; the cover is
+    /// closed before the seed clears so the final window ends drained.
     func runSubtitleProbe() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("56-nerdstats") { cont.resume() }
@@ -4908,12 +4913,20 @@ struct MusicHomeView: View {
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         if !player.isSubtitlesOn { player.setSubtitlesOn(true) }
         player.harnessSeedSubtitles()
+        // Same affordance presentFullscreen uses: the caption overlay only
+        // mounts inside the fullscreen cover, so present it or the capture
+        // lands on the artwork surface with nothing to show.
+        isVideoFullscreen = true
         try? await Task.sleep(nanoseconds: 800_000_000)
         print("HARNESS subtitleProbe probe: writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "57-captions")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("57-captions") { cont.resume() }
         }
+        // Drain the cover before the seed clears (smoke-final-window
+        // contract: the last window must end with an empty stack).
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
         player.harnessClearSubtitles()
         try? await Task.sleep(nanoseconds: 800_000_000)
         print("HARNESS subtitleProbe probe: restored"); fflush(stdout)
@@ -11368,13 +11381,20 @@ final class VideoPlayerView: UIView {
 private struct SubtitleOverlayView: View {
     let player: AVPlayer
     let cues: [SubtitleCue]
+    /// The probe restores the queue without remounting a stream, so the
+    /// AVPlayer can carry no item and its clock reads non-finite — the
+    /// core query returns nil for a non-finite head. Fall back to the
+    /// model's timeline clock (0 when paused at the top), which a live
+    /// item never diverges from enough to matter for a caption.
+    let fallbackNow: Double
 
     var body: some View {
         if cues.isEmpty {
             Color.clear
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { _ in
-                let text = PlaybackState.subtitleCueAt(cues, now: player.currentTime().seconds)
+                let t = player.currentTime().seconds
+                let text = PlaybackState.subtitleCueAt(cues, now: t.isFinite ? t : fallbackNow)
                 if let text {
                     Text(text)
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
@@ -11839,7 +11859,8 @@ private struct VideoFullscreenView: View {
                                    timelineOffset: model.danmakuTimelineOffset)
             }
             if model.isSubtitlesOn {
-                SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues)
+                SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues,
+                                    fallbackNow: model.playbackState.progress * model.playbackState.duration)
             }
             if showsControls {
                 controls
