@@ -187,6 +187,26 @@ struct PlaybackState {
         "已从队列中移出：\(title)"
     }
 
+    /// 60's batch remove-from-queue (the 曲库 multi-select 移出 pill): the
+    /// survivor permutation dropping every index in `removing` at once,
+    /// keeping the invariant the single-row removal upholds — the playing
+    /// row always survives. nil when removing is empty, any index is out of
+    /// range, or the playing row is targeted. Pure so the core test layer
+    /// pins the refusals.
+    static func queueRemovalPlan(total: Int, playing: Int, removing: Set<Int>) -> [Int]? {
+        guard total > 1, (0..<total).contains(playing),
+              !removing.isEmpty,
+              removing.allSatisfy({ (0..<total).contains($0) }),
+              !removing.contains(playing) else { return nil }
+        return (0..<total).filter { !removing.contains($0) }
+    }
+
+    /// 60's batch removal wording (the single-row toast names one row): a
+    /// batch names the size instead. Pure so the core test layer pins it.
+    static func batchRemovalToast(count: Int) -> String {
+        "已移出 \(count) 首"
+    }
+
     /// 48's 清空队列 (YTM's clear-queue entry in the queue menu): only the
     /// playing row survives — the queue always keeps the track that's
     /// sounding, the same invariant removal upholds. Pure index math so the

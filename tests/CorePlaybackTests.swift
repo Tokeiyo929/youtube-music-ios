@@ -28,6 +28,7 @@ struct CorePlaybackTests {
         clearQueueChecks()
         undoRemovalChecks()
         removalToastChecks()
+        queueRemovalPlanChecks()
         blockedAdvanceChecks()
         localBlockedArtistStoreChecks()
         followedIndicesChecks()
@@ -567,6 +568,30 @@ struct CorePlaybackTests {
     /// row that left.
     static func removalToastChecks() {
         precondition(PlaybackState.removalToast(title: "样例接续 2") == "已从队列中移出：样例接续 2", "the toast names the removed row")
+    }
+
+    /// 60's batch removal plan (PlaybackState.queueRemovalPlan): the
+    /// survivor permutation dropping several rows at once under the same
+    /// invariant the single removal upholds — the playing row always
+    /// survives. Invalid batches are refused whole, never partially run.
+    static func queueRemovalPlanChecks() {
+        // The survivors keep the stored order with both targets gone.
+        precondition(PlaybackState.queueRemovalPlan(total: 5, playing: 2, removing: [0, 1]) == [2, 3, 4], "head removal keeps the playing row and the stored order")
+        precondition(PlaybackState.queueRemovalPlan(total: 5, playing: 0, removing: [3, 4]) == [0, 1, 2], "tail removal keeps the playing row")
+        // A set passes as itself: order is irrelevant, duplicates collapse.
+        precondition(PlaybackState.queueRemovalPlan(total: 5, playing: 4, removing: [1, 3]) == [0, 2, 4], "a scattered batch projects the survivors")
+        // The playing row is never removable, so a batch that names it is
+        // refused — the model drops it from the batch before calling.
+        precondition(PlaybackState.queueRemovalPlan(total: 5, playing: 2, removing: [1, 2]) == nil, "a batch naming the playing row is refused")
+        precondition(PlaybackState.queueRemovalPlan(total: 5, playing: 0, removing: [0]) == nil, "a batch of only the playing row is refused")
+        // Invalid batches are inert.
+        precondition(PlaybackState.queueRemovalPlan(total: 5, playing: 2, removing: []) == nil, "an empty batch is refused")
+        precondition(PlaybackState.queueRemovalPlan(total: 5, playing: 2, removing: [1, 5]) == nil, "an index past the queue is refused")
+        precondition(PlaybackState.queueRemovalPlan(total: 5, playing: 2, removing: [1, -1]) == nil, "a negative index is refused")
+        precondition(PlaybackState.queueRemovalPlan(total: 5, playing: 5, removing: [1]) == nil, "an out-of-range playing index is refused")
+        precondition(PlaybackState.queueRemovalPlan(total: 1, playing: 0, removing: []) == nil, "a one-track queue has nothing to batch")
+        // Wording pin: a batch names the size, unlike the single-row toast.
+        precondition(PlaybackState.batchRemovalToast(count: 2) == "已移出 2 首", "the batch toast counts the rows that left")
     }
 
     /// Blocked artists (PlaybackState.blockedAdvance): the auto-advance
@@ -3259,7 +3284,9 @@ struct CorePlaybackTests {
                      "removeAll must clear everything")
 
         // 切片C 档位: 显式 target=-23 与实测 -18.5 反向 (衰减), gain=-4.5 →
-        // 10^(-4.5/20) ≈ 0.5957 —— 首个负增益方向钉测。
+        // 10^(-4.5/20) ≈ 0.5957 —— 首个负增益方向钉测 (removeAll 清库后
+        // 需重种实测, 否则走未测恒等路径)。
+        LocalLoudnessStore.save(bvid: "BV1d6Et6WE8E", cid: 1, -18.5, defaults: defaults)
         let downAmp = Double(LocalLoudnessStore.linearAmp(bvid: "BV1d6Et6WE8E", cid: 1, target: -23.0, defaults: defaults))
         precondition(abs(downAmp - 0.5957) < 1e-3, "negative gain must attenuate: \(downAmp)")
 
