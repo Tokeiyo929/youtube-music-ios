@@ -823,6 +823,28 @@ enum TestHarness {
             waitForAck(name, retries: retries - 1, then: run)
         }
     }
+    /// Two-gate tail-window handoff (CI 47941000118): the capture ack for a
+    /// window is the same file the window's own waitForAck polls, so gating
+    /// the NEXT window on it resumed both at one instant — the next window's
+    /// seed raced the previous window's restore leg across await points
+    /// (Index out of range). Probes therefore write a "<name>-restored"
+    /// marker after their restore completes and the next window gates on it
+    /// through this helper: the ack orders the screenshot, the restored
+    /// marker orders the state. The runner only scans whitelisted marker
+    /// names, so "-restored" files are never photographed or acked.
+    static func waitForMarker(_ name: String, mode: String = "smoke", retries: Int = 240, then run: @escaping () -> Void) {
+        let path = directory(mode: mode).appendingPathComponent("now-\(name)").path
+        if FileManager.default.fileExists(atPath: path) || retries <= 0 {
+            if retries <= 0 {
+                print("HARNESS marker[\(name)] timed out, proceeding"); fflush(stdout)
+            }
+            run()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            waitForMarker(name, retries: retries - 1, then: run)
+        }
+    }
     /// Phase-1 of the smoke history scroll: hard-scrolls the first
     /// UIScrollView found in the key window (the queue sheet's List) to its
     /// bottom. SwiftUI's lazy List only registers `.id()` anchor values for

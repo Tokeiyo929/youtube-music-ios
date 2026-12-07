@@ -4684,14 +4684,18 @@ struct MusicHomeView: View {
     // probe 的自身完成路径 (dfef762, 57 的终写移交); 本体无网络腿。
     func runLibrarySelectProbe() async {
         // Same serialization contract as 61/49: the +3s dispatch fires while
-        // 57 still holds its ack, so the probe waits for 57's ack before
-        // snapshotting the queue (57's own restore also writes the queue, so
-        // snapshotting earlier would capture a mid-restore pre-state).
-        // 47928957776 proved the wait is load-bearing: without it 60+61 raced
-        // ahead of the 49-57 chain, done.txt landed early and exit(0) killed
-        // the eight in-flight tail windows (41/49 screenshots, missing
-        // 49-video-gravity .. 57-captions).
-        print("HARNESS librarySelectProbe probe: waiting for 57 ack"); fflush(stdout)
+        // 57 still runs, so the probe gates on 57 before touching the
+        // queue. 47928957776 proved the wait is load-bearing: without it
+        // 60+61 raced ahead of the 49-57 chain, done.txt landed early and
+        // exit(0) killed the eight in-flight tail windows (41/49
+        // screenshots, missing 49-video-gravity .. 57-captions).
+        // Two-gate handoff (CI 47941000118): the capture ack
+        // ack-57-captions is the same file 57's own waitForAck polls, so
+        // gating on it resumed 60 at the same instant 57's restore leg
+        // started — 60's seed raced 57's restore across await points. 57
+        // writes the 57-captions-restored marker after its restore, and
+        // this probe gates on that instead.
+        print("HARNESS librarySelectProbe probe: waiting for 57 restored"); fflush(stdout)
         // Budget: all three tail windows anchor at 56's +3 dispatch, so this
         // wait starts while the whole 37→56 middle chain (~60s and growing
         // with chain length) is still draining — the default 240-retry (60s)
@@ -4701,7 +4705,7 @@ struct MusicHomeView: View {
         // runner's 820s loop, so degradation is unreachable within a run; a
         // true stall fails cleanly via done.txt-never-appeared forensics.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("57-captions", retries: 3360) { cont.resume() }
+            TestHarness.waitForMarker("57-captions-restored", retries: 3360) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4727,6 +4731,10 @@ struct MusicHomeView: View {
         let finalCount = player.queue.count
         print("HARNESS librarySelectProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
         player.note("library select probe restored")
+        // Gate 1 of the two-gate handoff (see runSubtitleProbe): 61 gates on
+        // this restored marker, not on ack-60-library-multiselect, which
+        // would resume both windows at once (61's gate vs this restore leg).
+        TestHarness.writeMarker(mode: "smoke", name: "60-library-multiselect-restored")
         // 61's tail window owns done.txt now (smoke-tail-window rule:
         // single-point finalizer) — this probe just reports its restore.
     }
@@ -4742,15 +4750,18 @@ struct MusicHomeView: View {
         // Serializes with 60's probe: both tail windows fight over the
         // same drill sheet, and rewriting the queue under 60's live drill
         // left the earlier probe's restore leg fighting a shifted queue
-        // (CI 47671551568's cross-probe race). Waiting for 60's ack makes
-        // the tail probes strictly sequential.
-        print("HARNESS multiselectDownloadProbe probe: waiting for 60 ack"); fflush(stdout)
+        // (CI 47671551568's cross-probe race). Waiting for 60's restored
+        // marker makes the tail probes strictly sequential.
+        print("HARNESS multiselectDownloadProbe probe: waiting for 60 restored"); fflush(stdout)
         // Same deep-drain budget as 60 (see runLibrarySelectProbe): this
         // wait also anchors at 56's block, and both tail waits expiring
         // together is what ran the two probes in parallel in
-        // CI 47933830335 (Index out of range crash).
+        // CI 47933830335 (Index out of range crash). Two-gate handoff
+        // (CI 47941000118): the capture ack would resume 61 at the same
+        // instant 60's restore leg starts — gate on 60's restored marker
+        // instead so the seed below never races it.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("60-library-multiselect", retries: 3360) { cont.resume() }
+            TestHarness.waitForMarker("60-library-multiselect-restored", retries: 3360) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -5331,6 +5342,10 @@ struct MusicHomeView: View {
         try? await Task.sleep(nanoseconds: 800_000_000)
         print("HARNESS subtitleProbe probe: restored"); fflush(stdout)
         player.note("captions probe restored")
+        // Gate 1 of the two-gate handoff (see TestHarness.waitForMarker):
+        // 60 gates on this restored marker instead of ack-57-captions,
+        // which would resume 60 at the same instant this restore leg runs.
+        TestHarness.writeMarker(mode: "smoke", name: "57-captions-restored")
     }
 
     var body: some View {
