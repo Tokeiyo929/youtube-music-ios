@@ -102,6 +102,7 @@ struct CorePlaybackTests {
         volumeDragChecks()
         videoZoomChecks()
         fullscreenLockChecks()
+        danmakuAreaChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2718,6 +2719,30 @@ struct CorePlaybackTests {
         precondition(PlaybackState.videoZoomClamped(anchor: 2.5, magnification: 2) == 3, "the scale clamps at three times")
         precondition(PlaybackState.videoZoomClamped(anchor: 1.4, magnification: 0.5) == 1, "the scale never shrinks below the natural size")
         precondition(PlaybackState.videoZoomClamped(anchor: 2, magnification: 0) == 1, "a zeroed magnification collapses to the natural size")
+    }
+
+    /// 90's danmaku display area: the three-step cycle walks 全屏 →
+    /// ½屏 → ¼屏 and back, the lane count floors to one row at ¼屏, a
+    /// mangled persisted value reopens fullscreen, and the cap hides
+    /// overflow lanes while the bottom-fixed comments ride free.
+    static func danmakuAreaChecks() {
+        precondition(DanmakuSettings.areaRatios.count == 3, "the area cycle has exactly three steps")
+        precondition(DanmakuSettings.nextAreaRatio(after: 1.0) == 0.5, "fullscreen steps down to half")
+        precondition(DanmakuSettings.nextAreaRatio(after: 0.5) == 0.25, "half steps down to a quarter")
+        precondition(DanmakuSettings.nextAreaRatio(after: 0.25) == 1.0, "a quarter wraps back to fullscreen")
+        precondition(DanmakuSettings.nextAreaRatio(after: 0.7) == 1.0, "a foreign current opens at fullscreen")
+        precondition(DanmakuSettings.areaLabel(for: 1.0) == "全屏" && DanmakuSettings.areaLabel(for: 0.5) == "½屏" && DanmakuSettings.areaLabel(for: 0.25) == "¼屏", "each ratio labels its band")
+        precondition(DanmakuSettings.areaLanes(ratio: 1.0, total: 6) == 6, "fullscreen keeps every lane")
+        precondition(DanmakuSettings.areaLanes(ratio: 0.5, total: 6) == 3, "half admits three lanes")
+        precondition(DanmakuSettings.areaLanes(ratio: 0.25, total: 6) == 1, "a quarter floors to one lane")
+        precondition(DanmakuSettings.areaLanes(ratio: 0, total: 6) == 6, "a degenerate ratio never blanks the grid")
+        precondition(DanmakuSettings.sanitizedAreaRatio(0.5) == 0.5, "a stored step round-trips")
+        precondition(DanmakuSettings.sanitizedAreaRatio(0.7) == 1.0, "a foreign stored value falls back to fullscreen")
+        let scroll = DanmakuEntry(id: 0, comment: Danmaku(seconds: 1, mode: 1, color: 0xFFFFFF, text: "s"), lane: 4, elapsed: 0)
+        let bottom = DanmakuEntry(id: 1, comment: Danmaku(seconds: 2, mode: 4, color: 0xFFFFFF, text: "b"), lane: 4, elapsed: 0)
+        let capped = DanmakuSettings.areaCapped([scroll, bottom], ratio: 0.5)
+        precondition(capped.map(\.id) == [1], "the cap hides the overflow lane but the bottom-fixed comment rides free")
+        precondition(DanmakuSettings.areaCapped([scroll], ratio: 1.0).map(\.id) == [0], "fullscreen caps nothing")
     }
 
     /// 89's fullscreen lock: the tap policy swallows everything while

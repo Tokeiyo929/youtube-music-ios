@@ -517,4 +517,55 @@ enum DanmakuSettings {
     static func shiftedClock(_ seconds: Double, offset: Double) -> Double {
         seconds - offset
     }
+
+    /// feat 90 弹幕显示区域 (B站's 显示区域): the drawer's three-step
+    /// ratio caps the vertical span of the lane grid — 全屏 / ½屏 / ¼屏.
+    /// The overlay keeps its fixed lane rows and hides any lane the ratio
+    /// no longer admits (see areaCapped), matching the site's behavior of
+    /// squeezing the comment stream into the upper band instead of
+    /// rescaling glyphs.
+    static let areaRatios: [Double] = [1.0, 0.5, 0.25]
+
+    static func nextAreaRatio(after current: Double) -> Double {
+        // Same firstIndex walk as the density cap's Int cycle: the values
+        // ride UserDefaults' exact Double round-trip, so equality holds.
+        if let index = areaRatios.firstIndex(where: { $0 == current }) {
+            return areaRatios[(index + 1) % areaRatios.count]
+        }
+        return areaRatios[0]
+    }
+
+    static func areaLabel(for ratio: Double) -> String {
+        switch ratio {
+        case 0.9...: return "全屏"
+        case 0.4..<0.9: return "½屏"
+        default: return "¼屏"
+        }
+    }
+
+    /// How many of the layout's lanes the ratio still admits: Int(total ×
+    /// ratio) floored, never below one — at ¼屏 a six-lane grid keeps
+    /// exactly one row rather than vanishing. The walk's tolerance is
+    /// exact-typed like nextAreaRatio, so a mangled persisted value is the
+    /// sanitizer's problem, not the lane count's.
+    static func areaLanes(ratio: Double, total: Int) -> Int {
+        guard ratio > 0 else { return total }
+        return max(1, Int((Double(total) * ratio).rounded(.down)))
+    }
+
+    static func sanitizedAreaRatio(_ raw: Double) -> Double {
+        knownStep(raw, in: areaRatios, fallback: 1.0)
+    }
+
+    /// The display-area cap applied to the entry stream: entries whose
+    /// lane the ratio no longer admits drop out entirely, except the
+    /// bottom-fixed mode-4 comments — their identity is hugging the lower
+    /// edge, so pulling them up into the band would misplace the very
+    /// comments the site keeps pinned. Runs before the density cap so
+    /// hidden entries never spend the visible budget, mirroring how the
+    /// keyword filter precedes the cap.
+    static func areaCapped(_ entries: [DanmakuEntry], ratio: Double) -> [DanmakuEntry] {
+        let lanes = areaLanes(ratio: ratio, total: DanmakuLayout.laneCount)
+        return entries.filter { $0.comment.mode == 4 || $0.lane < lanes }
+    }
 }

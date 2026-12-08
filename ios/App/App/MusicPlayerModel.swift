@@ -3184,6 +3184,18 @@ final class MusicPlayerModel {
         note("danmaku speed \(DanmakuSettings.speedLabel(for: sanitized))")
     }
 
+    /// feat 90 弹幕显示区域: the drawer's area chip writes through here —
+    /// the same setter a harness probe drives — so every tap lands in
+    /// UserDefaults and the overlay's lane cap re-derives on the next
+    /// sample frame.
+    func setDanmakuAreaRatio(_ value: Double) {
+        let sanitized = DanmakuSettings.sanitizedAreaRatio(value)
+        guard sanitized != danmakuAreaRatio else { return }
+        danmakuAreaRatio = sanitized
+        UserDefaults.standard.set(sanitized, forKey: "danmaku_area_ratio")
+        note("danmaku area \(DanmakuSettings.areaLabel(for: sanitized))")
+    }
+
     /// feat 57 CC 字幕开关: the settings drawer's chip writes through here,
     /// persisted so the next launch keeps the choice. YTM shows captions by
     /// default, so the initial value is on.
@@ -3434,6 +3446,11 @@ final class MusicPlayerModel {
         UserDefaults.standard.double(forKey: "danmaku_opacity"))
     private(set) var danmakuSpeed = DanmakuSettings.sanitizedSpeed(
         UserDefaults.standard.double(forKey: "danmaku_speed"))
+    /// feat 90 弹幕显示区域: the drawer's area ratio persists like
+    /// opacity/speed, so a relaunch keeps the squeezed band instead of
+    /// re-opening fullscreen.
+    private(set) var danmakuAreaRatio = DanmakuSettings.sanitizedAreaRatio(
+        UserDefaults.standard.double(forKey: "danmaku_area_ratio"))
     /// feat 48 弹幕校时: the drawer's timeline offset persists like
     /// opacity/speed, so a relaunch keeps the corrected sync instead of
     /// re-drifting every session.

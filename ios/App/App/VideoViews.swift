@@ -134,6 +134,9 @@ private struct DanmakuOverlayView: View {
     /// at the sample point (positive delays), passed down like the other
     /// settings so the overlay stays a pure renderer.
     var timelineOffset: Double = 0.0
+    /// feat 90 显示区域: the drawer's area ratio, passed down like the
+    /// other settings — lanes the ratio no longer admits never render.
+    var areaRatio: Double = 1.0
     /// The lane grid: 15pt text plus breathing room. The view itself sits
     /// inside the safe area, so lane 0 clears the notch and the bottom
     /// fixed lane clears the home indicator without extra math; edgeInset
@@ -157,7 +160,8 @@ private struct DanmakuOverlayView: View {
                     let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: window)
                         .filter { DanmakuSettings.allows(mode: $0.comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom) }
                         .filter { DanmakuSettings.survivesKeywords($0.comment.text, blocked: blockedKeywords) }
-                    let visible = DanmakuSettings.densityCapped(entries, cap: densityCap)
+                    let areaed = DanmakuSettings.areaCapped(entries, ratio: areaRatio)
+                    let visible = DanmakuSettings.densityCapped(areaed, cap: densityCap)
                     ZStack {
                         ForEach(visible, id: \.id) { entry in
                             commentLabel(for: entry.comment)
@@ -221,6 +225,10 @@ private struct DanmakuSettingsDrawer: View {
     /// a corrected sync survives relaunch, so the chip writes through the
     /// model's setter instead of a session-local channel.
     @Binding var offset: Double
+    /// feat 90 显示区域: persisted on the model like 校时 — the chip
+    /// writes through the model's setter instead of a session-local
+    /// channel, so the band survives relaunch.
+    @Binding var areaRatio: Double
     /// The 屏蔽词 list lives on the model (persisted), so the drawer reads a
     /// snapshot and hands add/remove back through closures — same shape as
     /// the queue sheet's model handoffs.
@@ -262,6 +270,9 @@ private struct DanmakuSettingsDrawer: View {
             }
             chipRow(title: "弹幕校时", label: DanmakuSettings.offsetLabel(for: offset)) {
                 offset = DanmakuSettings.nextOffset(after: offset)
+            }
+            chipRow(title: "显示区域", label: DanmakuSettings.areaLabel(for: areaRatio)) {
+                areaRatio = DanmakuSettings.nextAreaRatio(after: areaRatio)
             }
             HStack(spacing: 10) {
                 modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
@@ -557,7 +568,8 @@ struct VideoFullscreenView: View {
                                    blockedKeywords: model.danmakuKeywords,
                                    densityCap: danmakuDensityCap,
                                    fontScale: danmakuFontScale,
-                                   timelineOffset: model.danmakuTimelineOffset)
+                                   timelineOffset: model.danmakuTimelineOffset,
+                                   areaRatio: model.danmakuAreaRatio)
             }
             if model.isSubtitlesOn {
                 SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues,
@@ -615,6 +627,13 @@ struct VideoFullscreenView: View {
                                       // on the next sample frame.
                                       offset: Binding(get: { model.danmakuTimelineOffset },
                                                       set: { model.setDanmakuTimelineOffset($0) }),
+                                      // feat 90: 显示区域 rides the same
+                                      // persisted-setter family as 校时, so
+                                      // the chip tap lands in UserDefaults
+                                      // and the lane cap re-derives on the
+                                      // next sample frame.
+                                      areaRatio: Binding(get: { model.danmakuAreaRatio },
+                                                         set: { model.setDanmakuAreaRatio($0) }),
                                       keywords: model.danmakuKeywords,
                                       onAddKeyword: { model.addDanmakuKeyword($0) },
                                       onRemoveKeyword: { model.removeDanmakuKeyword($0) })
