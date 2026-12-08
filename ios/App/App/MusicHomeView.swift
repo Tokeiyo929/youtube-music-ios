@@ -1719,6 +1719,21 @@ private extension MusicHomeView {
             // Body in runGroupRenameProbe().
             print("HARNESS groupRenameProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runGroupRenameProbe() }
+        }, groupCollapseProbe: {
+            // 83-group-collapse/83-group-expand: the group-collapse
+            // window — waits for 82's restored marker (two-gate
+            // contract), seeds the 3-row liked queue (BVlike0-2, no
+            // mount leg), deletes any probe list/binding/collapsed-set
+            // residue, builds gA/gB (1 row each) grouped into
+            // probe 83 rock/jazz, then presents the queue sheet and
+            // crawls the 歌单 tail for the 83-group-collapse capture;
+            // the unfold leg restores rock's rows for the
+            // 83-group-expand capture. Teardown closes the sheet,
+            // deletes the probe lists and restores the queue;
+            // finishSmoke's single finalizer moved here from 82
+            // (dfef762 contract). Body in runGroupCollapseProbe().
+            print("HARNESS groupCollapseProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runGroupCollapseProbe() }
         })
     }
 
@@ -4301,11 +4316,136 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && listsClean && bindingsClean
         print("HARNESS groupRenameProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " listsClean=" + String(listsClean) + " bindingsClean=" + String(bindingsClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("group rename probe restored restoredOK=" + String(restoredOK))
+        // done.txt no longer lands here — the single finalizer moved to 83
+        // (dfef762 contract); this marker still gates it (82 止步此 marker).
+        TestHarness.writeMarker(mode: "smoke", name: "82-group-rename-restored")
+    }
+
+    // 83-group-collapse/83-group-expand: the group-collapse window. The
+    // waits and seeds mirror 82's probe, and collapse never touches
+    // playback either, so the 免挂流 contract holds end to end; the 歌单
+    // tail's group blocks are the evidence: folding rock keeps its header
+    // but hides its member rows while jazz's rows stay (per-group fold at
+    // read time in playlistGroupsPartition), and unfolding restores them
+    // (70 的爬物化契约 re-run per shot — the row count changes under each
+    // capture).
+    private func runGroupCollapseProbe() async {
+        print("HARNESS groupCollapseProbe: waiting for 82 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("82-group-rename-restored", retries: 3840) { cont.resume() }
+        }
+        // Residue defense (跨 launch 残留铁律): leftover probe lists would
+        // re-enter the collapse legs with orphan bindings, and a collapsed
+        // group left over from a crashed run would poison the fold shot —
+        // sweep all three, the delete cascade and the collapsed set.
+        let listA = "probe 83 gA"
+        let listB = "probe 83 gB"
+        for name in [listA, listB] {
+            LocalPlaylistStore.delete(name)
+            LocalPlaylistGroupStore.unassign(name)
+        }
+        for name in Array(player.collapsedPlaylistGroups) {
+            player.togglePlaylistGroupCollapsed(name)
+        }
+        player.harnessRefreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map({ $0.bvid })
+        guard seedBvids.count >= 3 else {
+            // Same parking contract as 70/79/80/81/82: restore, finish (the
+            // chain dies here so this probe owns the finalizer) and write
+            // the restored marker.
+            player.note("group collapse probe seed short=" + String(seedBvids.count))
+            print("HARNESS groupCollapseProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "83-group-collapse-restored")
+            return
+        }
+        // One row each through the store the 歌单 section reads; the rows
+        // share the seeded queue's real cid even though no mount leg runs
+        // here (collapse never touches playback, so 免挂流 holds).
+        LocalPlaylistStore.create(listA)
+        LocalPlaylistStore.append(bvids: [seedBvids[0]], name: listA)
+        LocalPlaylistStore.create(listB)
+        LocalPlaylistStore.append(bvids: [seedBvids[1]], name: listB)
+        let rockGroup = "probe 83 rock"
+        let jazzGroup = "probe 83 jazz"
+        player.assignPlaylist(listA, to: rockGroup)
+        player.assignPlaylist(listB, to: jazzGroup)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Present the queue sheet (clear the flag first — a stale true from
+        // a drained presentation stack would no-op), then hard-scroll the
+        // sheet's List to the bottom: the trailing 歌单 section never
+        // materializes in a lazy List outside the viewport (70 的爬物化
+        // 契约) and the group blocks are the collapse's visual anchor.
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // The fold leg: one model call drops rock's rows under its header —
+        // jazz's rows and the ungrouped tail must stay untouched.
+        player.togglePlaylistGroupCollapsed(rockGroup)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let collapsedOK = player.collapsedPlaylistGroups.contains(rockGroup)
+        print("HARNESS groupCollapseProbe: folded collapsedOK=" + String(collapsedOK) + ", recrawling"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let beforeRock = player.playlistGroup(for: listA) ?? "nil"
+        let beforeJazz = player.playlistGroup(for: listB) ?? "nil"
+        player.note("group collapse folded rock=" + beforeRock + " jazz=" + beforeJazz + " collapsedOK=" + String(collapsedOK))
+        print("HARNESS groupCollapseProbe: writing collapse marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "83-group-collapse")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("83-group-collapse") { cont.resume() }
+        }
+        // The unfold leg: the same toggle restores rock's rows.
+        player.togglePlaylistGroupCollapsed(rockGroup)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let expandedOK = !player.collapsedPlaylistGroups.contains(rockGroup)
+        print("HARNESS groupCollapseProbe: unfolded expandedOK=" + String(expandedOK) + ", recrawling"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("group collapse expandedOK=" + String(expandedOK))
+        print("HARNESS groupCollapseProbe: writing expand marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "83-group-expand")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("83-group-expand") { cont.resume() }
+        }
+        // Teardown: drop the sheet, remove the probe lists (their group
+        // bindings die with them), then hand the queue back to exactly
+        // what 82's window left behind (same restore contract).
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(listA)
+        LocalPlaylistStore.delete(listB)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let listsClean = !player.playlists.contains(where: { $0.name == listA || $0.name == listB })
+        let bindingsClean = LocalPlaylistGroupStore.group(for: listA) == nil
+            && LocalPlaylistGroupStore.group(for: listB) == nil
+        let collapsedClean = player.collapsedPlaylistGroups.isEmpty
+        let restoredOK = player.queue.count == preRows.count && listsClean && bindingsClean && collapsedClean
+        print("HARNESS groupCollapseProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " listsClean=" + String(listsClean) + " bindingsClean=" + String(bindingsClean) + " collapsedClean=" + String(collapsedClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("group collapse probe restored restoredOK=" + String(restoredOK))
         // done.txt lands on this probe's own completion path (the single
         // finalizer, dfef762) — the restored marker follows finishSmoke
         // so a later window could gate on it.
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "82-group-rename-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "83-group-collapse-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
