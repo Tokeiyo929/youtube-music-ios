@@ -3047,10 +3047,10 @@ struct CorePlaybackTests {
         ]
         let bare = PlaybackState.playlistGroupsPartition(playlists: page, groups: [:])
         precondition(bare.grouped.isEmpty, "no bindings, no group blocks")
-        precondition(bare.ungrouped.map(\.name) == ["夜跑", "国风", "Pinned", "Zebra"], "an ungrouped page keeps its own order")
+        precondition(bare.ungrouped == ["夜跑", "国风", "Pinned", "Zebra"], "an ungrouped page keeps its own order")
         let blanked = PlaybackState.playlistGroupsPartition(playlists: page, groups: ["夜跑": ""])
         precondition(blanked.grouped.isEmpty, "a blank group name never groups")
-        precondition(blanked.ungrouped.map(\.name) == ["夜跑", "国风", "Pinned", "Zebra"], "a blank-bound list stays ungrouped")
+        precondition(blanked.ungrouped == ["夜跑", "国风", "Pinned", "Zebra"], "a blank-bound list stays ungrouped")
         let grouped = PlaybackState.playlistGroupsPartition(
             playlists: page,
             groups: ["夜跑": "运动", "Zebra": "英文", "国风": "运动", "Pinned": "默认"]
@@ -3065,7 +3065,7 @@ struct CorePlaybackTests {
             groups: ["已删歌单": "幽灵组", "国风": "运动"]
         )
         precondition(stale.grouped.count == 1 && stale.grouped[0].group == "运动", "a binding whose list vanished folds out of the read")
-        precondition(stale.ungrouped.map(\.name) == ["夜跑", "Pinned", "Zebra"], "stale bindings never invent group blocks or rows")
+        precondition(stale.ungrouped == ["夜跑", "Pinned", "Zebra"], "stale bindings never invent group blocks or rows")
         precondition(PlaybackState.playlistGroupsPartition(playlists: [], groups: ["任意": "组"]).grouped.isEmpty, "no live lists, no groups")
 
         /// 组内播放's flatten (PlaybackState.playlistGroupBvids, feat 81):
