@@ -1525,6 +1525,18 @@ private extension MusicHomeView {
             // 本 probe 的自身完成路径 (dfef762 契约)。本体在 runCoverProbe()。
             print("HARNESS coverProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCoverProbe() }
+        }, mergeProbe: {
+            // 69-merge: 歌单合并的净零探测——等 68 的 restored marker 串行
+            // 化 (双门契约), 删跨 launch 残留 probe 歌单后种 3 行真 cid 免
+            // 挂流队列, LocalPlaylistStore 建两个 probe 歌单 (目标 2 行 +
+            // 源 2 行带 1 重叠, 合并语义的钉测在 core), mergePlaylist 走
+            // sheet 同款模型包装 (+1 join + 源摘除 + 镜像刷新, 零网络腿),
+            // detail harness sheet 冻结合并后 3 行 marker; ack 后删两个
+            // probe 歌单 + 快照还原; restored marker + finishSmoke 单点
+            // 兜底从 68 移交到本 probe 的自身完成路径 (dfef762 契约)。
+            // 本体在 runMergeProbe()。
+            print("HARNESS mergeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runMergeProbe() }
         })
     }
 
@@ -2737,11 +2749,112 @@ private extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS coverProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlists clean=\(player.playlistCovers.isEmpty)"); fflush(stdout)
         player.note("cover probe restored")
-        // 69+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
+        // 69-merge 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
+        // 本 probe 的 restore, 这个 marker 放行下一窗的 seed——双门分离
+        // 契约。done.txt 随 finalizer 走: 由 69 的 probe 完成路径写
+        // (dfef762), 本 probe 已止步于它的 marker。
+        TestHarness.writeMarker(mode: "smoke", name: "68-cover-restored")
+    }
+
+    /// 69-merge (feat 69 歌单合并): the harness deletes stale probe
+    /// playlists, seeds a 3-row real-cid stream-free queue, and creates
+    /// two probe playlists through the same LocalPlaylistStore the
+    /// library sheet reads — the target holds rows 0+1 while the source
+    /// holds row 2 plus row 0 again, so the merge has exactly one
+    /// duplicate to skip and one genuine row to join. The merge runs
+    /// through the same model wrapper the confirmation sheet drives
+    /// (mirror refresh, zero network legs) and the detail harness sheet
+    /// freezes the merged three-row list at the marker. After the ack
+    /// both probe playlists are removed and the queue snapshot is
+    /// restored. 本体无网络腿 (66/67/68 的免挂流契约)。
+    func runMergeProbe() async {
+        // Same serialization contract as 68: the +3s dispatch fires while
+        // 68 still holds its ack, so the probe waits for 68's restored
+        // marker before touching any model state.
+        print("HARNESS mergeProbe probe: waiting for 68 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("68-cover-restored", retries: 3840) { cont.resume() }
+        }
+        // Same stale-state defense as the covers probe: a previous run's
+        // probe playlists would break the mirror assertions, and
+        // UserDefaults outlives the app process (delete on an unknown
+        // name is a no-op).
+        let targetName = "probe 合并目标"
+        let sourceName = "probe 合并源"
+        LocalPlaylistStore.delete(targetName)
+        LocalPlaylistStore.delete(sourceName)
+        player.harnessRefreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 3 else {
+            // A short seed would index out of bounds below; park the
+            // chain (marker + finalizer) instead of dying silently — a
+            // dead probe leaves no marker and every later gate would
+            // burn its retry budget against a timeout.
+            player.note("merge probe seed short=\(seedBvids.count)")
+            print("HARNESS mergeProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "69-merge-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // Create both lists through the store half the library sheet
+        // reads, in the order the merge must preserve: target rows first,
+        // then the source's genuinely new row rides after them.
+        LocalPlaylistStore.create(targetName)
+        LocalPlaylistStore.append(bvids: [seedBvids[0], seedBvids[1]], name: targetName)
+        LocalPlaylistStore.create(sourceName)
+        LocalPlaylistStore.append(bvids: [seedBvids[2], seedBvids[0]], name: sourceName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let targetBvids = player.playlists.first(where: { $0.name == targetName })?.bvids ?? []
+        let seeded = targetBvids == [seedBvids[0], seedBvids[1]]
+            && player.playlists.first(where: { $0.name == sourceName })?.bvids == [seedBvids[2], seedBvids[0]]
+        // Merge through the model wrapper the confirmation sheet drives:
+        // row 2 joins (row 0 is a duplicate the store skips), and the
+        // source drops in the same store write. The wrapper refreshes
+        // the playlists mirror, so every render site re-evaluates.
+        let added = player.mergePlaylist(from: sourceName, into: targetName, deleteSource: true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let afterTarget = player.playlists.first(where: { $0.name == targetName })?.bvids ?? []
+        let mergedOK = added == 1
+            && afterTarget == [seedBvids[0], seedBvids[1], seedBvids[2]]
+            && player.playlists.contains(where: { $0.name == sourceName }) == false
+        // Present the merged list through the 31-playlist-select harness
+        // sheet — the frozen capture shows the target's three rows in
+        // target-order-then-source-order (the join result), zero network
+        // legs (66/67 的免挂流契约).
+        player.harnessPlaylistDetailName = targetName
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("merge probe seeded=\(seeded) added=\(added) merged=\(mergedOK) rows=\(afterTarget.count)")
+        print("HARNESS mergeProbe probe: seeded=\(seeded) added=\(added) merged=\(mergedOK), detail up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "69-merge")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("69-merge") { cont.resume() }
+        }
+        // Teardown: drop the sheet, remove both probe playlists (the
+        // source is already gone when the merge landed; delete on an
+        // unknown name is a no-op), then hand the queue back to exactly
+        // what 68's window left behind (same restore contract).
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(targetName)
+        LocalPlaylistStore.delete(sourceName)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS mergeProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) probes clean=\(player.playlists.contains(where: { $0.name == targetName }) == false)"); fflush(stdout)
+        player.note("merge probe restored")
+        // 70+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
         // 本 probe 的 restore, 这个 marker 放行下一窗的 seed——双门分离
         // 契约。done.txt 随 finalizer 走: 由本 probe 的自身完成路径写
-        // (dfef762), 67 的 probe 已止步于它的 marker。
-        TestHarness.writeMarker(mode: "smoke", name: "68-cover-restored")
+        // (dfef762), 68 的 probe 已止步于它的 marker。
+        TestHarness.writeMarker(mode: "smoke", name: "69-merge-restored")
         TestHarness.finishSmoke()
     }
 

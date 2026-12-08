@@ -520,6 +520,7 @@ struct PlaylistRow: View {
     @State private var renameDraft = ""
     @State private var isEditingCover = false
     @State private var coverDraft = ""
+    @State private var isMerging = false
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
@@ -561,6 +562,11 @@ struct PlaylistRow: View {
             if player.playlistCovers[name] != nil {
                 Button("恢复默认封面") { player.removePlaylistCover(for: name) }
             }
+            // 合并 (feat 69): only worth a menu entry when another list
+            // exists to merge into; the picker lives in a row-local sheet.
+            if player.playlists.count >= 2 {
+                Button("合并到其他歌单…") { isMerging = true }
+            }
             Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
         }
         .alert("重命名歌单", isPresented: $isRenaming) {
@@ -580,6 +586,68 @@ struct PlaylistRow: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("粘贴图片链接；留空恢复自动拼贴")
+        }
+        .sheet(isPresented: $isMerging) {
+            MergePlaylistSheet(source: name)
+        }
+    }
+}
+
+/// The playlist merge confirm face (feat 69's 合并到其他歌单): pick the
+/// target among the other lists, optionally drop the source on merge.
+/// A picker can't live in an alert, so this is its own sheet; the
+/// NavigationStack lives inside the sheet or the toolbar never renders
+/// (bare-presentation rule).
+struct MergePlaylistSheet: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    let source: String
+    @State private var target: String?
+    @State private var deleteSource = false
+
+    private var candidates: [String] {
+        player.playlists.map(\.name).filter { $0 != source }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("把「\(source)」合并到") {
+                    ForEach(candidates, id: \.self) { name in
+                        Button {
+                            target = name
+                        } label: {
+                            HStack {
+                                Text(name)
+                                    .foregroundStyle(Color.primary)
+                                Spacer()
+                                if target == name {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
+                    }
+                    if target != nil {
+                        Toggle("合并后删除本歌单", isOn: $deleteSource)
+                    }
+                }
+            }
+            .navigationTitle("合并歌单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("合并") {
+                        guard let target else { return }
+                        player.mergePlaylist(from: source, into: target, deleteSource: deleteSource)
+                        dismiss()
+                    }
+                    .disabled(target == nil)
+                }
+            }
         }
     }
 }

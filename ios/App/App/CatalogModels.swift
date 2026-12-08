@@ -677,6 +677,28 @@ enum LocalPlaylistStore {
         return before - joined.count
     }
 
+    /// Merges one list into another (the 歌单合并 flow): joins every
+    /// source track the target lacks, in source order, and drops the
+    /// source in the same write when asked. Blank names, unknown
+    /// endpoints and a self-merge are inert; blank tracks are skipped
+    /// like append. Returns how many tracks actually joined, for the
+    /// toast.
+    @discardableResult
+    static func merge(from source: String, into target: String, deleteSource: Bool, defaults: UserDefaults = .standard) -> Int {
+        var lists = dictionary(defaults: defaults)
+        guard !source.isEmpty, !target.isEmpty, source != target,
+              let moving = lists[source], var joined = lists[target] else { return 0 }
+        var added = 0
+        for bvid in moving where !bvid.isEmpty && !joined.contains(bvid) {
+            joined.append(bvid)
+            added += 1
+        }
+        lists[target] = joined
+        if deleteSource { lists.removeValue(forKey: source) }
+        defaults.set(lists, forKey: storageKey)
+        return added
+    }
+
     private static func dictionary(defaults: UserDefaults) -> [String: [String]] {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var lists: [String: [String]] = [:]

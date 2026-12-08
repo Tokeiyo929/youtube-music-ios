@@ -93,6 +93,7 @@ struct CorePlaybackTests {
         playlistOrderChecks()
         batchQueueIndicesChecks()
         localPlaylistStoreChecks()
+        playlistMergeChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2441,6 +2442,57 @@ struct CorePlaybackTests {
         LocalPlaylistStore.delete("通勤", defaults: defaults)
         LocalPlaylistStore.delete("晨骑", defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "delete removes the lists")
+    }
+
+    /// Playlist merge (the 歌单合并 flow): the source's tracks join the
+    /// target in source order with duplicates and blanks skipped, the
+    /// source survives unless the caller drops it in the same write
+    /// (an empty source drops too), and blank, unknown or self
+    /// endpoints are inert. Codepoint order: 夜 (U+591C) < 晨 (U+6668)
+    /// < 目 (U+76EE) < 源 (U+6E90).
+    static func playlistMergeChecks() {
+        let suite = "coretest.playlistmerge.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "no playlists stored yet")
+
+        LocalPlaylistStore.create("目标", defaults: defaults)
+        precondition(LocalPlaylistStore.merge(from: "源", into: "目标", deleteSource: false, defaults: defaults) == 0, "merging from an unknown source is inert")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 1, "the failed merge created nothing")
+        precondition(LocalPlaylistStore.merge(from: "目标", into: "目标", deleteSource: true, defaults: defaults) == 0, "a self-merge is inert")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 1, "the self-merge did not drop the list")
+        precondition(LocalPlaylistStore.merge(from: "", into: "目标", deleteSource: false, defaults: defaults) == 0, "a blank source is inert")
+        precondition(LocalPlaylistStore.merge(from: "目标", into: "", deleteSource: false, defaults: defaults) == 0, "a blank target is inert")
+        precondition(LocalPlaylistStore.merge(from: "目标", into: "不存在", deleteSource: false, defaults: defaults) == 0, "merging into an unknown target is inert")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 1, "the unknown-target merge created nothing and kept the source")
+
+        // The source order rides along; duplicates and blank tracks
+        // stay out, and a re-merge of the same source changes nothing.
+        LocalPlaylistStore.append(bvids: ["Y", "Z"], name: "目标", defaults: defaults)
+        LocalPlaylistStore.create("源", defaults: defaults)
+        LocalPlaylistStore.append(bvids: ["X", "", "Y", "X"], name: "源", defaults: defaults)
+        precondition(LocalPlaylistStore.merge(from: "源", into: "目标", deleteSource: false, defaults: defaults) == 1, "only the newcomer actually joins")
+        let merged = LocalPlaylistStore.playlists(defaults: defaults)
+        precondition(merged.map { $0.name } == ["目标", "源"], "both lists survive a keep-source merge")
+        precondition(merged[0].bvids == ["Y", "Z", "X"], "the merged tracks keep source order after the target's own")
+        precondition(merged[1].bvids == ["X", "Y"], "the source survives when deleteSource is false")
+        precondition(LocalPlaylistStore.merge(from: "源", into: "目标", deleteSource: false, defaults: defaults) == 0, "re-merging the same source is idempotent")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults)[0].bvids == ["Y", "Z", "X"], "the idempotent re-merge changed nothing")
+
+        // Dropping the source happens in the same write as the join.
+        LocalPlaylistStore.create("晨跑", defaults: defaults)
+        LocalPlaylistStore.create("夜跑", defaults: defaults)
+        LocalPlaylistStore.append(bvids: ["Z", "W", "V"], name: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistStore.merge(from: "晨跑", into: "目标", deleteSource: true, defaults: defaults) == 0, "an empty source joins nothing")
+        let afterEmpty = LocalPlaylistStore.playlists(defaults: defaults)
+        precondition(afterEmpty.map { $0.name } == ["夜跑", "目标"], "dropping the source still removes an empty one")
+        precondition(afterEmpty[1].bvids == ["Y", "Z", "X"], "the empty merge left the target untouched")
+        precondition(LocalPlaylistStore.merge(from: "夜跑", into: "目标", deleteSource: true, defaults: defaults) == 2, "only the newcomers join the drop-source merge")
+        let final = LocalPlaylistStore.playlists(defaults: defaults)
+        precondition(final.map { $0.name } == ["目标"], "the dropped source is gone in the same write")
+        precondition(final[0].bvids == ["Y", "Z", "X", "W", "V"], "the dropped source's order rides after the existing ones")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round

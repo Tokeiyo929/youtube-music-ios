@@ -1825,6 +1825,22 @@ final class MusicPlayerModel {
         return removed
     }
 
+    /// Playlist edit's 合并: moves every source track into the target in
+    /// source order (duplicates and blanks skipped by the store) and
+    /// optionally drops the source in the same store write. Returns the
+    /// join count for the toast.
+    @discardableResult
+    func mergePlaylist(from source: String, into target: String, deleteSource: Bool) -> Int {
+        let added = LocalPlaylistStore.merge(from: source, into: target, deleteSource: deleteSource)
+        refreshPlaylists()
+        if deleteSource {
+            note("merged \(source) into \(target) (+\(added)), source removed")
+        } else {
+            note("merged \(source) into \(target) (+\(added))")
+        }
+        return added
+    }
+
     /// Playlist multi-select's 加队列: joins the checked rows to Up Next in
     /// the playlist's stored order — the same resolved-rows append shape
     /// as appendPlaylist, so a row already queued duplicates like any
