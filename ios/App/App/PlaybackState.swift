@@ -857,6 +857,30 @@ struct PlaybackState {
         return min(max(anchor + delta, 0), 1)
     }
 
+    /// 87's volume drag (Bilibili's 视频封面右半纵向滑动): the mirror of
+    /// 86's brightness gate on the right half — a drag qualifies only from
+    /// the stage's right half with vertical dominance. The exact midline
+    /// answers the right half, so the two gates partition the stage with no
+    /// dead zone and no overlap, and the double-tap seek keeps its two
+    /// still taps because a drag needs 24pt of movement first. Double-only
+    /// parameters: this file stays Foundation-only for the core swiftc
+    /// lane, and the view converts CGFloat at the call site.
+    static func volumeDragQualifies(startX: Double, width: Double, translationX: Double, translationY: Double) -> Bool {
+        guard width > 0, startX >= width / 2, abs(translationY) > abs(translationX) else { return false }
+        return true
+    }
+
+    /// The level a volume drag lands on: the mirror of 86's brightness
+    /// curve — a full-height swipe spans 80% of the range (one flick
+    /// shouldn't jump silent-to-max), upward raises the volume, and the
+    /// result clamps to [0, 1]. A degenerate container height returns the
+    /// anchor untouched — identity, not a guess.
+    static func volumeDragTarget(anchor: Double, translationY: Double, containerHeight: Double) -> Double {
+        guard containerHeight > 0 else { return anchor }
+        let delta = (-translationY / containerHeight) * 0.8
+        return min(max(anchor + delta, 0), 1)
+    }
+
     /// The Songs library sheet's sort orders (YTM's Library → Songs):
     /// title, most-recent play, or play count.
     enum LibrarySort: String, CaseIterable {

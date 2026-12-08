@@ -384,25 +384,42 @@ struct MusicHomeView: View {
         // the brightness gate requires the opposite dominance, so a stroke
         // only ever answers one of them. The gate is rechecked on every
         // event but only gates the *start*: once adjusting, the stroke
-        // keeps controlling brightness until release. The right half stays
-        // free for seek taps and future volume work.
+        // keeps controlling brightness until release. 87's volume drag
+        // claims the right half the same way — the midline belongs to
+        // volume, and the double-tap seek keeps its two still taps because
+        // a drag needs 24pt of movement first.
         .gesture(
             DragGesture(minimumDistance: 24)
                 .onChanged { value in
                     guard player.mode == .video else { return }
                     let stage = stageSize(proxy)
+                    let tx = Double(value.translation.width)
+                    let ty = Double(value.translation.height)
                     player.applyBrightnessDrag(
                         gateActive: PlaybackState.brightnessDragQualifies(
                             startX: Double(value.startLocation.x),
                             width: Double(stage.width),
-                            translationX: Double(value.translation.width),
-                            translationY: Double(value.translation.height)
+                            translationX: tx,
+                            translationY: ty
                         ),
-                        translationY: Double(value.translation.height),
+                        translationY: ty,
+                        containerHeight: Double(stage.height)
+                    )
+                    player.applyVolumeDrag(
+                        gateActive: PlaybackState.volumeDragQualifies(
+                            startX: Double(value.startLocation.x),
+                            width: Double(stage.width),
+                            translationX: tx,
+                            translationY: ty
+                        ),
+                        translationY: ty,
                         containerHeight: Double(stage.height)
                     )
                 }
-                .onEnded { _ in player.endBrightnessDrag() }
+                .onEnded { _ in
+                    player.endBrightnessDrag()
+                    player.endVolumeDrag()
+                }
         )
         // Press-and-hold 2x, YouTube Music's hold gesture: pressing the
         // artwork doubles the rate and releasing restores the persisted
@@ -443,6 +460,37 @@ struct MusicHomeView: View {
                 .padding(.leading, 18)
                 .transition(.opacity)
                 .accessibilityLabel("屏幕亮度 \(Int(player.screenBrightness * 100))%")
+            }
+        }
+        // 87's volume indicator: the right-edge mirror of 86's brightness
+        // capsule — speaker glyph phases with a slash at mute, fill bar and
+        // percent. ASCII digits only (CJK glyphs drop in SwiftUI
+        // compressed chips), and the level drives icon phase, fill height
+        // and text together. Absolute Color.white: tint contexts resolve
+        // .primary to accent blue in this chrome.
+        .overlay(alignment: .trailing) {
+            if player.isVolumeAdjusting {
+                VStack(spacing: 8) {
+                    Image(systemName: player.volume <= 0 ? "speaker.slash.fill" : (player.volume > 0.67 ? "speaker.wave.3.fill" : (player.volume > 0.34 ? "speaker.wave.2.fill" : "speaker.wave.1.fill")))
+                        .font(.system(size: 16, weight: .semibold))
+                    Capsule()
+                        .fill(Color.white.opacity(0.25))
+                        .frame(width: 4, height: 120)
+                        .overlay(alignment: .bottom) {
+                            Capsule()
+                                .fill(Color.white)
+                                .frame(height: 120 * CGFloat(player.volume))
+                        }
+                    Text("\(Int(player.volume * 100))%")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 6)
+                .background(Capsule().fill(.black.opacity(0.55)))
+                .frame(maxHeight: .infinity, alignment: .center)
+                .padding(.trailing, 18)
+                .transition(.opacity)
+                .accessibilityLabel("播放音量 \(Int(player.volume * 100))%")
             }
         }
         .overlay(alignment: .bottomTrailing) {

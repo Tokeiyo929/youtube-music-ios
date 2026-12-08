@@ -131,7 +131,7 @@ final class MusicPlayerModel {
 
     func applyBrightnessDrag(gateActive: Bool, translationY: Double, containerHeight: Double) {
         if !isBrightnessAdjusting {
-            guard gateActive else { return }
+            guard gateActive, !isVolumeAdjusting else { return }
             isBrightnessAdjusting = true
             brightnessAnchor = Double(UIScreen.main.brightness)
             note("brightness drag started")
@@ -144,6 +144,38 @@ final class MusicPlayerModel {
         guard isBrightnessAdjusting else { return }
         isBrightnessAdjusting = false
         note("brightness at \(Int(screenBrightness * 100))%")
+    }
+
+    /// 87's volume drag (Bilibili's 右半纵向滑动): dragging up/down over
+    /// the video cover's right half moves the playback volume while the
+    /// finger is down. The anchor is the persisted user volume at drag
+    /// start, and every event writes the model's `volume` property — its
+    /// didSet persists to LocalVolumeStore and syncs both players, the
+    /// same write the volume slider makes; an active sleep-fade or
+    /// crossfade ramp self-heals on its next absolute-value tick. A
+    /// failed gate never starts the drag, keeping 73's horizontal skip
+    /// untouched; once started, the stroke keeps adjusting until release
+    /// even if the finger drifts. The start guards are mutually exclusive
+    /// with the brightness drag's — a brightness stroke drifting across
+    /// the midline never starts volume, and a volume stroke drifting left
+    /// never starts brightness, so one stroke answers exactly one owner.
+    private(set) var isVolumeAdjusting = false
+    private var volumeAnchor: Double = 1.0
+
+    func applyVolumeDrag(gateActive: Bool, translationY: Double, containerHeight: Double) {
+        if !isVolumeAdjusting {
+            guard gateActive, !isBrightnessAdjusting else { return }
+            isVolumeAdjusting = true
+            volumeAnchor = Double(volume)
+            note("volume drag started")
+        }
+        volume = Float(PlaybackState.volumeDragTarget(anchor: volumeAnchor, translationY: translationY, containerHeight: containerHeight))
+    }
+
+    func endVolumeDrag() {
+        guard isVolumeAdjusting else { return }
+        isVolumeAdjusting = false
+        note("volume at \(Int(volume * 100))%")
     }
 
     /// feat 71 无痕播放: session-scoped off-record flag — a fresh launch

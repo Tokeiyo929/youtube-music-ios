@@ -99,6 +99,7 @@ struct CorePlaybackTests {
         batchLikeChecks()
         doubleTapCoverChecks()
         brightnessDragChecks()
+        volumeDragChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2683,6 +2684,25 @@ struct CorePlaybackTests {
         precondition(PlaybackState.brightnessDragTarget(anchor: 0.9, translationY: -250, containerHeight: 500) == 1, "the level clamps at the top")
         precondition(PlaybackState.brightnessDragTarget(anchor: 0.1, translationY: 250, containerHeight: 500) == 0, "the level clamps at the bottom")
         precondition(PlaybackState.brightnessDragTarget(anchor: 0.5, translationY: -250, containerHeight: 0) == 0.5, "a degenerate container height returns the anchor untouched")
+    }
+
+    /// 87's volume drag: the right-half mirror of 86's brightness pins —
+    /// the gate partitions the stage (midline to volume, no dead zone),
+    /// horizontal dominance still belongs to the skip, and the target
+    /// curve is the same 80%-span with clamps and the degenerate identity.
+    static func volumeDragChecks() {
+        precondition(!PlaybackState.volumeDragQualifies(startX: 100, width: 400, translationX: 10, translationY: -60), "the left half never qualifies")
+        precondition(PlaybackState.volumeDragQualifies(startX: 300, width: 400, translationX: 10, translationY: -60), "the right half with a vertical-dominant stroke qualifies")
+        precondition(PlaybackState.volumeDragQualifies(startX: 200, width: 400, translationX: 10, translationY: -60), "the exact midline answers the right half")
+        precondition(!PlaybackState.volumeDragQualifies(startX: 300, width: 400, translationX: 80, translationY: -60), "a horizontal-dominant stroke belongs to the skip gesture")
+        precondition(!PlaybackState.volumeDragQualifies(startX: 300, width: 0, translationX: 0, translationY: -60), "a degenerate stage width never qualifies")
+        precondition(PlaybackState.volumeDragTarget(anchor: 0.5, translationY: -500, containerHeight: 500) == 1, "a full-height upward swipe maxes out")
+        precondition(PlaybackState.volumeDragTarget(anchor: 0.5, translationY: 500, containerHeight: 500) == 0, "a full-height downward swipe bottoms out")
+        let half = PlaybackState.volumeDragTarget(anchor: 0.5, translationY: -250, containerHeight: 500)
+        precondition(half > 0.89 && half < 0.91, "a half-height swipe spans 40% (the 80% sensitivity)")
+        precondition(PlaybackState.volumeDragTarget(anchor: 0.9, translationY: -250, containerHeight: 500) == 1, "the level clamps at the top")
+        precondition(PlaybackState.volumeDragTarget(anchor: 0.1, translationY: 250, containerHeight: 500) == 0, "the level clamps at the bottom")
+        precondition(PlaybackState.volumeDragTarget(anchor: 0.5, translationY: -250, containerHeight: 0) == 0.5, "a degenerate container height returns the anchor untouched")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round
