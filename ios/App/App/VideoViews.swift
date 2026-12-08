@@ -667,6 +667,17 @@ struct VideoFullscreenView: View {
                                       onRemoveKeyword: { model.removeDanmakuKeyword($0) })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if let frame = model.capturedFrame {
+                // feat 95 截图分享: the overlay rides above everything
+                // (it replaces the surface for the moment it is open) and
+                // closes through the model, so the probe and the button
+                // share one channel.
+                FrameShareOverlay(frame: frame,
+                                  onClose: {
+                                      withAnimation(.easeInOut(duration: 0.2)) { model.capturedFrame = nil }
+                                  })
+                    .transition(.opacity)
+            }
         }
         .gesture(
             // 92 滑动进度: a horizontal drag scrubs — B站同族手势的收尾。
@@ -757,6 +768,12 @@ struct VideoFullscreenView: View {
                 withAnimation(.easeInOut(duration: 0.2)) { scrubOffset = armed }
                 model.note("scrub drill armed")
             }
+            // feat 95 截图: prime the pixel sink at presentation so the
+            // capture button's first tap finds a decoded buffer at the
+            // clock (an output bolted on at tap time can copy nil).
+            // Re-attachment after a track swap is handled inside
+            // attachFrameOutput.
+            model.attachFrameOutput()
         }
     }
 
@@ -812,6 +829,19 @@ struct VideoFullscreenView: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("弹幕设置")
+                Button {
+                    // feat 95 截图: the tap samples the pixel sink and
+                    // raises the share overlay in one shot. A nil return
+                    // (empty sink) stays silent above the video — the note
+                    // chain is the failure channel, not a broken toast.
+                    model.captureVideoFrame()
+                } label: {
+                    Image(systemName: "camera.viewfinder")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("截图")
             }
             .padding(.horizontal, 16)
             Spacer()
@@ -908,4 +938,62 @@ struct VideoFullscreenView: View {
 
     private var elapsed: String { PlaybackState.clockText(model.elapsedSeconds) }
     private var total: String { PlaybackState.clockText(model.duration) }
+}
+
+/// feat 95 截图分享: the fullscreen surface's share overlay — the captured
+/// frame on a near-black backdrop with 分享 and 保存到相册. One-shot OS
+/// surfaces (ShareLink / UIImageWriteToSavedPhotosAlbum) plus the close
+/// button; the frame lives session-local on the model, so the overlay is
+/// never resurrected by a relaunch. A standalone struct keeps the
+/// type-check cliff away from VideoFullscreenView's body
+/// (queue-list-typecheck-cliff-extract-struct 同款).
+private struct FrameShareOverlay: View {
+    let frame: UIImage
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack {
+                Text("画面截图")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(Color.white.opacity(0.2)))
+                }
+                .accessibilityLabel("关闭截图")
+            }
+            Image(uiImage: frame)
+                .resizable()
+                .scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .frame(maxHeight: 320)
+            HStack(spacing: 12) {
+                ShareLink(item: Image(uiImage: frame),
+                          preview: SharePreview("视频画面", image: Image(uiImage: frame))) {
+                    Label("分享", systemImage: "square.and.arrow.up")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 20).padding(.vertical, 10)
+                        .background(Capsule().fill(Color.white))
+                }
+                Button {
+                    UIImageWriteToSavedPhotosAlbum(frame, nil, nil, nil)
+                } label: {
+                    Label("保存到相册", systemImage: "square.and.arrow.down")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20).padding(.vertical, 10)
+                        .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
+                }
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.92).ignoresSafeArea())
+    }
 }

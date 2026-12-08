@@ -128,6 +128,7 @@ struct CorePlaybackTests {
         loudnessStoreChecks()
         widgetCommandChecks()
         trackLinkChecks()
+        frameCaptureChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -4479,6 +4480,41 @@ struct CorePlaybackTests {
                      "share URL is the bare watch page")
         precondition(TrackLink.url(for: "bv1abc") == "https://www.bilibili.com/video/bv1abc",
                      "share URL passes the bvid through unchanged")
+    }
+
+    /// feat 95: 视频画面截图分享文件名的格式钉测。时钟读数是唯一自由度:
+    /// 正常值取整秒 floor (不四舍五入, 0.9 不进位), 非有限/负值钳 0
+    /// (暂停时播放头可读非有限, 那一帧也要有名字), bvid 原样透传。
+    static func frameCaptureChecks() {
+        precondition(FrameCapture.fileName(bvid: "BV1FT30Orphan0", seconds: 123.7)
+                         == "BV1FT30Orphan0-123-frame.png",
+                     "basic name floors the seconds")
+        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: 123.0)
+                         == "BV1x-123-frame.png",
+                     "exact integral seconds keep their value")
+        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: 123.9)
+                         == "BV1x-123-frame.png",
+                     "123.9 floors to 123, never rounds up")
+        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: 0.9)
+                         == "BV1x-0-frame.png",
+                     "sub-second floor lands at 0, not 1")
+        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: 0)
+                         == "BV1x-0-frame.png",
+                     "zero seconds keeps the 0 bucket")
+        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: -5.5)
+                         == "BV1x-0-frame.png",
+                     "negative clock clamps to 0")
+        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: .nan)
+                         == "BV1x-0-frame.png",
+                     "NaN clock clamps to 0")
+        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: .infinity)
+                         == "BV1x-0-frame.png",
+                     "infinite clock clamps to 0")
+        precondition(FrameCapture.fileName(bvid: "bv1xyz", seconds: 42)
+                         == "bv1xyz-42-frame.png",
+                     "bvid passes through verbatim, casing preserved")
+        precondition(FrameCapture.fileExtension == "png",
+                     "the share extension is png")
     }
 }
 

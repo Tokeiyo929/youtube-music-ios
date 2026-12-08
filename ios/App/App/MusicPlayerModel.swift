@@ -1609,6 +1609,64 @@ final class MusicPlayerModel {
         Task { await showAppendToast("链接已复制") }
     }
 
+    // MARK: feat 95 视频画面截图
+
+    /// The captured frame feeding the fullscreen share overlay.
+    /// Session-local on the model — never persisted, so a relaunch never
+    /// resurrects a stale screenshot — and owned here so the overlay's
+    /// close button and the harness probe mutate through the same channel
+    /// (probe bodies reach only model surface, never view-local state).
+    var capturedFrame: UIImage?
+
+    /// The pixel sink attached to the current item. Recreated per item:
+    /// copyPixelBuffer only yields buffers this output itself saw decode
+    /// for that item, so an item swap orphans the old sink.
+    private var frameOutput: AVPlayerItemVideoOutput?
+
+    /// Attach the pixel sink to the current item (idempotent — the
+    /// fullscreen cover's onAppear and the capture button both call
+    /// this). Attached early, the player keeps a decode queue primed for
+    /// the output; a sink bolted on at capture time can find nothing at
+    /// the clock and copy nil.
+    func attachFrameOutput() {
+        guard let item = videoPlayer.currentItem else { return }
+        if let output = frameOutput, item.outputs.contains(output) { return }
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        ])
+        item.add(output)
+        frameOutput = output
+    }
+
+    /// feat 95 截图: sample the pixel sink at the player's current clock
+    /// and park the UIImage in capturedFrame for the share overlay.
+    /// Returns the image so the button can distinguish the empty sink;
+    /// the note chain (the core filename formatter's clock half) is the
+    /// probe channel, the overlay itself the user-visible surface.
+    @discardableResult
+    func captureVideoFrame() -> UIImage? {
+        attachFrameOutput()
+        guard let output = frameOutput, videoPlayer.currentItem != nil else {
+            note("frame capture failed: no sink")
+            return nil
+        }
+        let now = videoPlayer.currentTime()
+        guard let buffer = output.copyPixelBuffer(forItemTime: now, atItemTime: now) else {
+            note("frame capture failed: no buffer")
+            return nil
+        }
+        let ciImage = CIImage(cvPixelBuffer: buffer)
+        let context = CIContext(options: [.workingColorSpace: NSNull()])
+        guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else {
+            note("frame capture failed: render")
+            return nil
+        }
+        let image = UIImage(cgImage: cgImage)
+        capturedFrame = image
+        note("frame captured " + FrameCapture.fileName(bvid: track.bvid, seconds: elapsedSeconds))
+        return image
+    }
+
     /// Queue drag-to-reorder from the sheet's List (Up Next style). The
     /// playing row keeps its identity: the move is replayed over an index
     /// permutation so queueIndex follows the same track, not the position.

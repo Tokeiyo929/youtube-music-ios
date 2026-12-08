@@ -2186,3 +2186,20 @@ enum TrackLink {
         "https://www.bilibili.com/video/\(bvid)"
     }
 }
+
+/// feat 95 视频画面截图: the share filename for one captured frame. The
+/// name is the capture's only user-visible surface, so the formatter lives
+/// in the Foundation-only core test layer next to TrackLink. A negative or
+/// non-finite clock reading clamps to 0 — a paused player can carry a
+/// non-finite head, and that frame still deserves a name. Seconds floor
+/// (not round), so 123.9 and 123.0 share one name and 0.9 never rounds up
+/// to 1; the bvid passes through verbatim like TrackLink.url.
+enum FrameCapture {
+    static let fileExtension = "png"
+
+    static func fileName(bvid: String, seconds: Double) -> String {
+        let safeSeconds = seconds.isFinite && seconds > 0
+            ? Int(seconds.rounded(.down)) : 0
+        return "\(bvid)-\(safeSeconds)-frame.\(fileExtension)"
+    }
+}

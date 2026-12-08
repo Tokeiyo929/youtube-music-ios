@@ -2040,6 +2040,18 @@ private extension MusicHomeView {
             // runLinkProbe().
             print("HARNESS linkProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLinkProbe() }
+        }, frameProbe: {
+            // 95-frame: the frame-capture window — waits for 94's
+            // restored marker (two-gate contract), then mounts the
+            // real-cid queue (62's mount contract — the capture needs a
+            // live video item), presents fullscreen so onAppear primes
+            // the sink, and executes captureVideoFrame (the non-nil
+            // UIImage assert is the evidence, the share overlay is the
+            // surface). Restores the seed queue (the single finalizer
+            // moved on from 94, dfef762 contract). Body in
+            // runFrameProbe().
+            print("HARNESS frameProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFrameProbe() }
         })
     }
 
@@ -5479,9 +5491,71 @@ private extension MusicHomeView {
         print("HARNESS linkProbe: restored restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("link probe restored restoredOK=" + String(restoredOK))
         // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 93
+        // 移交 94; 95-frame 用双门 restored marker 接棒, 单点 finishSmoke
+        // 迁往 runFrameProbe)——restored marker 跟在 finishSmoke 后。
+        TestHarness.writeMarker(mode: "smoke", name: "94-link-restored")
+    }
+
+    // 95-frame: 视频画面截图的探测——等 94 的 restored marker (双门契约),
+    // 真挂载实拍队列 (62 挂载契约——截帧要活的 video item 与已 primed 的
+    // sink), 全屏呈现后 captureVideoFrame (非空 UIImage 断言是证据, 分享
+    // overlay 是表面), 关 overlay 收全屏还种子队列, finishSmoke 自 94
+    // 移交 (dfef762 契约)。还原走 82 免挂流契约的镜像断言。
+    private func runFrameProbe() async {
+        // Serializes with 94's probe (two-gate handoff): the +3s dispatch
+        // fires while 94 still runs, so gate on 94's restored marker.
+        // Deep-drain budget 3840 (shallow anchor - no stream mount ahead
+        // of this window).
+        print("HARNESS frameProbe: waiting for 94 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("94-link-restored", retries: 3840) { cont.resume() }
+        }
+        print("HARNESS frameProbe: gate open, snapshotting"); fflush(stdout)
+        // 挂载腿 (62 真挂载先例): 快照预态→种 real-cid 队列→挂流→全屏。
+        // 截帧要活的 video item 与已 primed 的 sink, 所以这里走真挂载
+        // (91/92 同款); 82 免挂流契约只共用还原腿。
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        print("HARNESS frameProbe: snapshot rows=\(preRows.count) index=\(preIndex), seeding real-cid queue"); fflush(stdout)
+        player.harnessSeedShuffleQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await player.playLibraryShuffled(indices: Array(0..<player.queue.count))
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        // 呈现腿: 全屏后 onAppear 走 attachFrameOutput priming sink, 再等
+        // 一拍让首帧渲染进 output。
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        // 执行腿: 截帧硬判据——非空 UIImage 才算过。
+        let frame = player.captureVideoFrame()
+        if let frame = frame {
+            print("HARNESS frameProbe: captured size=" + String(frame.size.width) + "x" + String(frame.size.height)); fflush(stdout)
+            player.capturedFrame = frame
+        } else {
+            print("HARNESS frameProbe: capture returned nil"); fflush(stdout)
+        }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS frameProbe: overlay surface up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "95-frame")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("95-frame") { cont.resume() }
+        }
+        // 还原腿: 先收 overlay 再关 cover——capturedFrame 残留会让下一
+        // 次全屏呈现顶着旧 overlay 打开; 然后队列回种子预态 (82 免挂流
+        // 契约的镜像断言面)。
+        player.capturedFrame = nil
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = isVideoFullscreen == false && player.queue.count == preRows.count
+                          && player.track.bvid == preTrack.bvid
+        print("HARNESS frameProbe: restored fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("frame probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 94
         // 移交)——restored marker 跟在 finishSmoke 后, 链到此终结。
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "94-link-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "95-frame-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
