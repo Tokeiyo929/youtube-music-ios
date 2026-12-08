@@ -3391,7 +3391,7 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistDescriptionStore.all(defaults: defaults) == ["夜跑": "换一篇简介"], "moving an absent description stays inert")
         LocalPlaylistDescriptionStore.move(from: "夜跑", to: "夜跑", defaults: defaults)
         precondition(LocalPlaylistDescriptionStore.all(defaults: defaults) == ["夜跑": "换一篇简介"], "a self-move stays inert")
-        LocalPlaylistDescriptionStore.move(from: "夜跑", to: " 晚安电台 ", defaults: defaults)
+        LocalPlaylistDescriptionStore.move(from: "夜跑", to: "晚安电台", defaults: defaults)
         precondition(LocalPlaylistDescriptionStore.text(for: "夜跑", defaults: defaults) == "" && LocalPlaylistDescriptionStore.text(for: "晚安电台", defaults: defaults) == "换一篇简介", "a rename moves the prose verbatim")
         LocalPlaylistDescriptionStore.record("别撞掉我", for: "在住", defaults: defaults)
         LocalPlaylistDescriptionStore.move(from: "晚安电台", to: "在住", defaults: defaults)

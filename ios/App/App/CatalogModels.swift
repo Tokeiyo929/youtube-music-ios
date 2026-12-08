@@ -990,10 +990,11 @@ enum LocalFavSubStore {
     }
 
     /// Records or re-points a binding and stamps it as just-synced; a
-    /// blank fid or name is inert so a failed pull can never write an
-    /// unresolvable entry.
+    /// blank fid or name is inert (whitespace-only names count as blank)
+    /// so a failed pull can never write an unresolvable entry.
     static func record(fid: String, playlistName: String, defaults: UserDefaults = .standard) {
-        guard !fid.isEmpty, !playlistName.isEmpty else { return }
+        let trimmedName = playlistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fid.isEmpty, !trimmedName.isEmpty else { return }
         var raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         raw[fid] = ["name": playlistName, "synced": Date().timeIntervalSince1970]
         defaults.set(raw, forKey: storageKey)
