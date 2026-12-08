@@ -1636,6 +1636,18 @@ private extension MusicHomeView {
             // runFavSyncProbe()。
             print("HARNESS favSyncProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFavSyncProbe() }
+        }, artistRadioProbe: {
+            // 77-artist-radio: 艺人页开始电台探测——等 76 的 restored
+            // marker 串行化 (双门契约), harnessSeedLikedQueue 种 3 行真
+            // cid 队列 (radio 起点挂载腿可解, 66 同款豁免), playArtistRadio
+            // 双轮: 不存在的艺人拒接管 (队列逐字节不变), 守家老锤石掷出
+            // 自家行接管 (seedRadio: queue=[seed] + index 0 + 在播行
+            // artist 命中); 开队列 sheet 冻 77-artist-radio; teardown
+            // 关 sheet+队列还原, finishSmoke 单点兜底从 76 移交到本
+            // probe 的自身完成路径 (dfef762 契约)。本体在
+            // runArtistRadioProbe()。
+            print("HARNESS artistRadioProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runArtistRadioProbe() }
         })
     }
 
@@ -3567,8 +3579,8 @@ private extension MusicHomeView {
     /// 折叠, 零新增仅盖 synced 戳) 断言 added=0 序不变 + 绑定在场; 开曲库
     /// sheet (onAppear 静默同步在 CI 空拉腿上为零操作) 冻 76-fav-sync;
     /// ack 后 teardown 关 sheet+删歌单+摘绑定+队列还原,
-    /// playlistClean+bindingClean 断言, finishSmoke 单点兜底 (链尾, 无
-    /// 继任者) 从 75 移交到本 probe 的自身完成路径 (dfef762 契约) 冻
+    /// playlistClean+bindingClean 断言, finishSmoke 单点兜底从 75 经本
+    /// probe 移交到 77 (dfef762 契约), 本 probe 止步写
     /// 76-fav-sync-restored。
     private func runFavSyncProbe() async {
         print("HARNESS favSyncProbe probe: waiting for 75 restored"); fflush(stdout)
@@ -3643,10 +3655,69 @@ private extension MusicHomeView {
             && !LocalFavSubStore.isSubscribed(probeFid)
         print("HARNESS favSyncProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) bindingClean=\(bindingClean)"); fflush(stdout)
         player.note("fav sync probe restored playlistClean=\(playlistClean) bindingClean=\(bindingClean)")
+        // done.txt 随 finalizer 走: finishSmoke 已移交 77 (dfef762), 本
+        // probe 止步写 restored marker。
+        TestHarness.writeMarker(mode: "smoke", name: "76-fav-sync-restored")
+    }
+
+    // 77-artist-radio: 艺人页开始电台的净零探测——等 76 的 restored marker
+    // 串行化 (双门契约), harnessSeedLikedQueue 种 3 行真 cid 队列 (seedRadio
+    // 的 play(at:0) 挂载腿可解, 66 同款真 cid 豁免); playArtistRadio 双轮:
+    // 不存在的艺人拒接管 (空池 guard 原样返回, 队列逐字节不变), 守家老锤石
+    // 掷出自家行接管 (seedRadio: queue 折成 [seed]+游标 0, 在播行 artist
+    // 命中艺人名; radio 扩展在 CI 空拉腿上零追加, 计数不断言); 开队列 sheet
+    // 冻 77-artist-radio; ack 后 teardown 关 sheet+队列还原, finishSmoke
+    // 单点兜底 (链尾, 无继任者) 从 76 移交到本 probe 的自身完成路径
+    // (dfef762 契约) 写 77-artist-radio-restored。本体无持久化残留面
+    // (radio 状态随 restore 归位), 残留防御免了 76 的删除轮。
+    private func runArtistRadioProbe() async {
+        print("HARNESS artistRadioProbe probe: waiting for 76 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("76-fav-sync-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // The refusal leg: an artist with no catalog rows must return
+        // untouched — the pill's guard, not the radio, answers the tap.
+        await player.playArtistRadio("不存在的艺人")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let refused = player.queue.map(\.bvid) == ["BVlike0", "BVlike1", "BVlike2"]
+            && player.queueIndex == 0
+        // The real leg: the roll picks one of the artist's own rows and
+        // the takeover replaces the queue with it, cursor parked at 0.
+        // The radio extension's pull is the only network leg and folds
+        // empty on CI, so the seed row is all the queue holds here.
+        await player.playArtistRadio("守家老锤石")
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let radioOK = player.queueIndex == 0
+            && player.queue.first?.artist == "守家老锤石"
+            && player.track.artist == "守家老锤石"
+        player.note("artist radio probe refused=\(refused) radio=\(radioOK) rows=\(player.queue.count)")
+        print("HARNESS artistRadioProbe probe: refused=\(refused) radio=\(radioOK) rows=\(player.queue.count), sheets up, writing marker"); fflush(stdout)
+        // The evidence leg: the queue sheet over the radio takeover, the
+        // seeded row alone in the list with the cursor on it.
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "77-artist-radio")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("77-artist-radio") { cont.resume() }
+        }
+        // Teardown: drop the sheet and hand the queue back to what 76's
+        // window left.
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count
+        print("HARNESS artistRadioProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("artist radio probe restored restoredOK=\(restoredOK)")
         // done.txt 随 finalizer 走: 本 probe 是链尾, finishSmoke 的自身
         // 完成路径写 (dfef762), 无继任者。
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "76-fav-sync-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "77-artist-radio-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
