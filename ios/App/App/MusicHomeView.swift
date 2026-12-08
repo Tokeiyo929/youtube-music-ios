@@ -1734,6 +1734,38 @@ private extension MusicHomeView {
             // (dfef762 contract). Body in runGroupCollapseProbe().
             print("HARNESS groupCollapseProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runGroupCollapseProbe() }
+        }, groupReorderProbe: {
+            // 84-group-reorder/84-group-reorder-back: the group-reorder
+            // window — waits for 83's restored marker (two-gate
+            // contract), seeds the 3-row liked queue (BVlike0-2, no
+            // mount leg), deletes any probe list/binding/order/collapsed
+            // residue, builds gA/gB (1 row each) grouped into probe 84
+            // rock/jazz, then presents the queue sheet and crawls the
+            // 歌单 tail for the 84-group-reorder capture; the move-down
+            // leg restores the default arrangement for the
+            // 84-group-reorder-back capture. Teardown closes the sheet,
+            // deletes the probe lists and restores the queue;
+            // finishSmoke's single finalizer moved on to 85
+            // (dfef762 contract). Body in runGroupReorderProbe().
+            print("HARNESS groupReorderProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runGroupReorderProbe() }
+        }, descriptionProbe: {
+            // 85-description/85-description-edit: the description
+            // window — waits for 84's restored marker (two-gate
+            // contract), seeds the 3-row liked queue (BVlike0-2, no
+            // mount leg), deletes any probe list residue, builds
+            // probe 85 (1 row) and writes its description through the
+            // model, then presents the detail sheet for the
+            // 85-description capture (hero text under the name); the
+            // re-present leg arms the description drill so onAppear
+            // raises the 编辑描述 alert pre-filled from the store for
+            // the 85-description-edit capture. Teardown closes the
+            // sheet (the alert dies with it), deletes the probe list
+            // (the description dies with it) and restores the queue;
+            // finishSmoke's single finalizer moved here from 84
+            // (dfef762 contract). Body in runDescriptionProbe().
+            print("HARNESS descriptionProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDescriptionProbe() }
         })
     }
 
@@ -4480,13 +4512,12 @@ private extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let seedBvids = player.queue.map({ $0.bvid })
         guard seedBvids.count >= 3 else {
-            // Same parking contract as 70/79/80/81/82/83: restore, finish
-            // (the chain dies here so this probe owns the finalizer) and
-            // write the restored marker.
+            // Same parking contract as 70/79/80/81/82/83: restore and write
+            // the restored marker (the finalizer now lives in 85's probe,
+            // whose own parking path finishes the chain when it also parks).
             player.note("group reorder probe seed short=" + String(seedBvids.count))
             print("HARNESS groupReorderProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-            TestHarness.finishSmoke()
             TestHarness.writeMarker(mode: "smoke", name: "84-group-reorder-restored")
             return
         }
@@ -4567,11 +4598,103 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && listsClean && bindingsClean && orderClean
         print("HARNESS groupReorderProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " listsClean=" + String(listsClean) + " bindingsClean=" + String(bindingsClean) + " orderClean=" + String(orderClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("group reorder probe restored restoredOK=" + String(restoredOK))
+        // The single finalizer moved on to 85's probe (dfef762) — the
+        // restored marker is the gate 85 waits on.
+        TestHarness.writeMarker(mode: "smoke", name: "84-group-reorder-restored")
+    }
+
+    // 85-description/85-description-edit: 歌单描述的净零探测——快照预态后
+    // harnessSeedLikedQueue 种 3 行免挂流队列 (描述编辑全程不碰播放),
+    // 残留防御删 probe 85 (删单=描述随死, 一删扫两样), 经 store 建 probe 85
+    // (1 行) 后 setPlaylistDescription 走 model 写描述, 呈现 detail sheet 冻
+    // 85-description (hero 姓名行下描述文本); ack 后收 sheet 再武装
+    // description drill 重呈现, onAppear 预填草稿 900ms 后抬 编辑描述
+    // alert, 冻 85-description-edit (alert 内预填草稿 + 留空则清除描述
+    // 消息); 终 teardown 关 sheet (alert 随 sheet 死), 删 probe 歌单 (描述
+    // 随之), 队列还原 + 描述清空断言; finishSmoke 单点兜底从 84 移交
+    // (dfef762 契约), 本体无网络腿。
+    private func runDescriptionProbe() async {
+        print("HARNESS descriptionProbe: waiting for 84 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("84-group-reorder-restored", retries: 3840) { cont.resume() }
+        }
+        // Residue defense (跨 launch 残留铁律): a leftover probe list would
+        // re-enter the legs carrying a stale description (删单=描述随死,
+        // so deleting the list sweeps both) — sweep before the seed.
+        let listName = "probe 85"
+        LocalPlaylistStore.delete(listName)
+        player.harnessRefreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map({ $0.bvid })
+        guard seedBvids.count >= 3 else {
+            // Same parking contract as 70/79/80/81/82/83/84: restore, finish
+            // (this probe owns the single finalizer) and write the restored
+            // marker.
+            player.note("description probe seed short=" + String(seedBvids.count))
+            print("HARNESS descriptionProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "85-description-restored")
+            return
+        }
+        // One row through the store the 歌单 section reads; no mount leg
+        // runs here (editing a description never touches playback, so
+        // 免挂流 holds). The description goes through the model — the same
+        // path the alert's 保存 button takes.
+        LocalPlaylistStore.create(listName)
+        LocalPlaylistStore.append(bvids: [seedBvids[0]], name: listName)
+        player.setPlaylistDescription("深夜写代码配乐 · 平静不入眠", for: listName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Hero leg: present the detail sheet clean — the hero renders the
+        // description under the playlist name (non-empty rows only).
+        player.harnessPlaylistDetailName = listName
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let storedDesc = player.playlistDescription(for: listName)
+        print("HARNESS descriptionProbe: hero desc='\(storedDesc)', writing marker"); fflush(stdout)
+        player.note("description probe hero desc=" + storedDesc)
+        TestHarness.writeMarker(mode: "smoke", name: "85-description")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("85-description") { cont.resume() }
+        }
+        // Edit leg: drop the sheet, arm the drill and re-present (a stale
+        // true would no-op — 呈现栈残留铁律). onAppear pre-fills the draft
+        // from the store and raises 编辑描述 after a beat.
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessPlaylistDescriptionDrill = true
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        print("HARNESS descriptionProbe: edit alert raised drill=\(player.harnessPlaylistDescriptionDrill), writing marker"); fflush(stdout)
+        player.note("description probe edit alert raised")
+        TestHarness.writeMarker(mode: "smoke", name: "85-description-edit")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("85-description-edit") { cont.resume() }
+        }
+        // Teardown: the alert dies with the sheet it rides on, the
+        // description dies with the playlist (删单=描述随死), and the queue
+        // goes back to exactly what 84's window left behind.
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(listName)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let listsClean = !player.playlists.contains(where: { $0.name == listName })
+        let descClean = player.playlistDescription(for: listName).isEmpty
+        let restoredOK = player.queue.count == preRows.count && listsClean && descClean
+        print("HARNESS descriptionProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " listsClean=" + String(listsClean) + " descClean=" + String(descClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("description probe restored restoredOK=" + String(restoredOK))
         // done.txt lands on this probe's own completion path (the single
         // finalizer, dfef762) — the restored marker follows finishSmoke
         // for any later window to gate on.
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "84-group-reorder-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "85-description-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

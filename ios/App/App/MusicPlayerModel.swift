@@ -481,6 +481,11 @@ final class MusicPlayerModel {
     /// detail view's local selection state).
     var harnessPlaylistDetailName = ""
     var harnessPlaylistSelectDrill = false
+    /// 85-description's test-only drill: the probe arms the flag while the
+    /// detail sheet presents; PlaylistDetailView's onAppear consumes it by
+    /// pre-filling the draft and raising 编辑描述 (the probe can't reach the
+    /// view's local alert state).
+    var harnessPlaylistDescriptionDrill = false
     /// 60-library-multiselect's test-only drill: LibraryView's onAppear
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).

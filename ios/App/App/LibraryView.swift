@@ -1281,6 +1281,20 @@ struct PlaylistDetailView: View {
                 selection = Set(player.playlistIndices(name: name).prefix(2))
                 player.note("select drill armed")
             }
+            // 85-description's drill: raise 编辑描述 over the detail sheet
+            // with the draft pre-filled from the store (the same
+            // onAppear-consumes-the-key pattern as the select drill). The
+            // raise lands on a Task beat so the alert isn't swallowed by
+            // the sheet's own entrance animation.
+            if player.harnessPlaylistDescriptionDrill {
+                player.harnessPlaylistDescriptionDrill = false
+                descriptionDraft = player.playlistDescription(for: name)
+                player.note("description drill armed")
+                Task<Void, Never> {
+                    try? await Task.sleep(nanoseconds: 900_000_000)
+                    isEditingDescription = true
+                }
+            }
         }
     }
 
