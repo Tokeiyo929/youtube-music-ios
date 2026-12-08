@@ -1944,6 +1944,23 @@ private extension MusicHomeView {
             // runVolumeProbe().
             print("HARNESS volumeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runVolumeProbe() }
+        }, zoomProbe: {
+            // 88-zoom/88-zoom-end: the pinch-zoom window — waits for 87's
+            // restored marker (two-gate contract), flips to video mode
+            // (the pinch only ignites there; the direct mode write has no
+            // seek/rate side effects, unlike toggleMode), seeds the 3-row
+            // liked queue (no mount leg), then drives one 2.0 magnify
+            // stroke through the model (the same call the view's gesture
+            // makes) so the stage scaleEffect rides player.videoZoom and
+            // the top-center indicator rides player.isVideoZooming for
+            // the 88-zoom capture. The release leg drops the indicator
+            // while zoom persists past the fingers (Bilibili semantics)
+            // for the 88-zoom-end capture. Teardown restores the mode
+            // (the audio didSet folds zoom to 1.0 — the fold-back is the
+            // cleanup gate) and the queue; the single finalizer stays in
+            // this window (dfef762 contract). Body in runZoomProbe().
+            print("HARNESS zoomProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runZoomProbe() }
         })
     }
 
@@ -4993,10 +5010,72 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && volumeClean
         print("HARNESS volumeProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " volumeClean=" + String(volumeClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("volume probe restored restoredOK=" + String(restoredOK))
+        // 单点兜底移交 88 (dfef762): 87 止步于 restored marker, done.txt
+        // 由 88-zoom probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
+        TestHarness.writeMarker(mode: "smoke", name: "87-volume-restored")
+    }
+
+    // 88-zoom: 双指缩放画面尾窗——等 87 restored marker 后切视频态(捏合
+    // 只在 mode==.video 点火; 直接写 mode 无 seek/rate 副作用, 与
+    // toggleMode 不同), 种 3 行免挂流队列, 一笔 2.0 放大走 model (视图
+    // 手势的同一调用), 画面 scaleEffect 骑 player.videoZoom, 顶部居中
+    // 指示器骑 player.isVideoZooming; 松手腿指示器落下而 zoom 跨松手保
+    // 留(B站语义); teardown 回音频态触发 mode didSet 折回(zoom 归
+    // 1.0, 折回就是清理门), 队列还原后单点兜底在本窗终结。
+    private func runZoomProbe() async {
+        print("HARNESS zoomProbe: waiting for 87 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("87-volume-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        let preMode = player.mode
+        player.mode = .video
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map({ $0.bvid })
+        guard seedBvids.count >= 3 else {
+            print("HARNESS zoomProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
+            player.note("zoom probe seed short=" + String(seedBvids.count))
+            player.mode = preMode
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "88-zoom-restored")
+            return
+        }
+        // 捏合腿: 指示器骑 player.isVideoZooming, 画面骑 player.videoZoom。
+        player.applyVideoZoom(magnification: 2.0)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS zoomProbe: indicator up zoom=" + String(format: "%.2f", player.videoZoom) + ", writing marker"); fflush(stdout)
+        player.note("zoom probe indicator up at " + String(format: "%.0f", player.videoZoom * 100) + "%")
+        TestHarness.writeMarker(mode: "smoke", name: "88-zoom")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("88-zoom") { cont.resume() }
+        }
+        // 松手腿: 指示器落下 (guard 让冗余 end 成 no-op); zoom 按 B 站
+        // 语义跨松手保留——teardown 的 mode 折回才是归位门。
+        player.endVideoZoom()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS zoomProbe: indicator down, zoom retained=" + String(format: "%.2f", player.videoZoom) + ", writing marker"); fflush(stdout)
+        player.note("zoom probe indicator down retained " + String(format: "%.0f", player.videoZoom * 100) + "%")
+        TestHarness.writeMarker(mode: "smoke", name: "88-zoom-end")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("88-zoom-end") { cont.resume() }
+        }
+        // teardown: 回音频态触发 mode didSet 折回 (zoom 归 1.0), 队列还原。
+        player.mode = preMode
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let zoomClean = player.videoZoom == 1.0 && player.isVideoZooming == false
+        let restoredOK = player.queue.count == preRows.count && zoomClean
+        print("HARNESS zoomProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " zoom=" + String(format: "%.2f", player.videoZoom) + " zoomClean=" + String(zoomClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("zoom probe restored restoredOK=" + String(restoredOK))
         // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762)——restored
         // marker 跟在 finishSmoke 后, 链到此终结。
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "87-volume-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "88-zoom-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
