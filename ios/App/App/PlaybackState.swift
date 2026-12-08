@@ -938,6 +938,60 @@ struct PlaybackState {
         return document
     }
 
+    /// One m3u URL line's bilibili id (the import half of playlistM3U):
+    /// the segment after a case-insensitive "/video/" up to the next
+    /// "/", "?" or "#", so a query suffix, a trailing path or a fragment
+    /// never leaks into the id. Hosts are not checked — the parser reads
+    /// the id wherever the line came from, and catalog equality is the
+    /// only gate that decides a match. Returns nil for anything that is
+    /// not a BV-prefixed id (av numbers, bare words, other paths),
+    /// because the catalog only speaks bvid. Pure so the core test layer
+    /// pins the extraction and the rejections.
+    static func bvid(fromURL url: String) -> String? {
+        guard let marker = url.range(of: "/video/", options: .caseInsensitive) else { return nil }
+        let rest = String(url[marker.upperBound...])
+        let end = rest.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" })
+        let segment = end.map { String(rest[..< $0]) } ?? rest
+        return segment.hasPrefix("BV") && segment.count > 2 ? segment : nil
+    }
+
+    /// m3u import (feat 75, the other half of the 74 export): scans a
+    /// whole document back into ordered, deduplicated bvids. "#" lines
+    /// (#EXTM3U, #PLAYLIST, #EXTINF) and blanks are the format's
+    /// structure and carry nothing this side needs; every other
+    /// non-blank line is a URL line parsed by bvid(fromURL:). Duplicates
+    /// keep their first occurrence, and the trim eats the \r a
+    /// Windows-written file's CRLF endings carry. Pure so the core test
+    /// layer pins the scan, the dedup and the line-ending tolerance.
+    static func m3uBvids(text: String) -> [String] {
+        var seen = Set<String>()
+        var bvids: [String] = []
+        for rawLine in text.components(separatedBy: "\n") {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            guard let bvid = bvid(fromURL: line), seen.insert(bvid).inserted else { continue }
+            bvids.append(bvid)
+        }
+        return bvids
+    }
+
+    /// The #PLAYLIST directive's value (the export side's name line read
+    /// back): the first directive line with a non-blank remainder,
+    /// trimmed, so the importer names the list what the document named
+    /// it. nil when no such line exists — the importer then falls back
+    /// to the file name. Pure so the core test layer pins the first
+    /// non-blank rule and the trim.
+    static func m3uPlaylistName(text: String) -> String? {
+        for rawLine in text.components(separatedBy: "\n") {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("#PLAYLIST:") {
+                let name = String(line.dropFirst("#PLAYLIST:".count)).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { return name }
+            }
+        }
+        return nil
+    }
+
     /// One lyric line's share card (YTM's long-press-a-line share): the
     /// quoted line, then the track identity, then a "listen at m:ss" stamp
     /// so the recipient knows where in the song the line lands. Pure so

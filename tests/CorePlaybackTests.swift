@@ -107,6 +107,7 @@ struct CorePlaybackTests {
         supermixChecks()
         shareTextChecks()
         m3uChecks()
+        m3uImportChecks()
         hotChartChecks()
         artistGroupChecks()
         colorSchemeChecks()
@@ -2849,6 +2850,33 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistM3U(name: "夜跑", rows: negative).contains("#EXTINF:-1,"), "a negative duration counts as unknown too")
         let flat = [(title: "上\n篇", artist: "A\nB", duration: 60.0, url: "https://www.bilibili.com/video/BV5")]
         precondition(PlaybackState.playlistM3U(name: "夜跑", rows: flat).contains("#EXTINF:60,A B - 上 篇\n"), "a newline inside a name flattens to a space")
+    }
+
+    /// m3u import (PlaybackState.bvid(fromURL:)/m3uBvids/m3uPlaylistName):
+    /// the 74 export fixture scans back to its ordered bvids, directives
+    /// and blanks never yield ids, a query suffix or trailing path splits
+    /// off, duplicates keep the first occurrence, non-BV targets (av
+    /// numbers, bare words, paths without /video/) drop while a foreign
+    /// host's BV still parses (catalog equality is the only gate), CRLF
+    /// survives the line trim, and the #PLAYLIST name reads trimmed with
+    /// a blank line deferring to the next directive.
+    static func m3uImportChecks() {
+        let rows = [
+            (title: "夜曲", artist: "周杰倫", duration: 213.0, url: "https://www.bilibili.com/video/BV1"),
+            (title: "晴天", artist: "周杰倫", duration: 212.6, url: "https://www.bilibili.com/video/BV2"),
+        ]
+        precondition(PlaybackState.m3uBvids(text: PlaybackState.playlistM3U(name: "夜跑", rows: rows)) == ["BV1", "BV2"], "the 74 export parses back to its ordered bvids")
+        precondition(PlaybackState.m3uBvids(text: "#EXTM3U\n#PLAYLIST:夜跑\n\n#EXTINF:213,周杰倫 - 夜曲\nhttps://www.bilibili.com/video/BV9?p=1&cid=7\n") == ["BV9"], "directives, blanks and EXTINF lines never yield bvids; a query suffix does not leak in")
+        precondition(PlaybackState.m3uBvids(text: "https://www.bilibili.com/video/BV1\nhttps://www.bilibili.com/video/BV1\nhttps://www.bilibili.com/video/BV2/x?p=2\n") == ["BV1", "BV2"], "duplicate URLs keep the first occurrence and a trailing path splits off")
+        precondition(PlaybackState.m3uBvids(text: "https://www.bilibili.com/video/av170001\nBV4\nhttps://www.bilibili.com/watch/BV6\n") == [], "av numbers, bare words and paths without /video/ are not bvids")
+        let crlf = "#EXTM3U\r\n#PLAYLIST:win\r\nhttps://www.bilibili.com/video/BV8\r\n"
+        precondition(PlaybackState.m3uBvids(text: crlf) == ["BV8"], "CRLF line endings survive the trim")
+        precondition(PlaybackState.bvid(fromURL: "https://m.bilibili.com/video/BV5#frag") == "BV5", "the fragment terminator splits too")
+        precondition(PlaybackState.bvid(fromURL: "https://example.com/video/BV3") == "BV3", "the parser reads the id regardless of host — catalog equality is the only gate")
+        precondition(PlaybackState.bvid(fromURL: "https://www.bilibili.com/video/BV") == nil, "a bare BV prefix is not an id")
+        precondition(PlaybackState.m3uPlaylistName(text: "#EXTM3U\n#PLAYLIST: 夜跑 \n") == "夜跑", "the playlist name directive reads trimmed")
+        precondition(PlaybackState.m3uPlaylistName(text: "#EXTM3U\n#PLAYLIST:\n#PLAYLIST:次名\n") == "次名", "a blank name line defers to the next directive")
+        precondition(PlaybackState.m3uPlaylistName(text: "#EXTM3U\n") == nil, "no directive reads nil")
     }
 
     /// 热门 50 (PlaybackState.hotChart): play count ranking, catalog-order

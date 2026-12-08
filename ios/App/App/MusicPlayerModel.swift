@@ -1956,6 +1956,45 @@ final class MusicPlayerModel {
         return urls
     }
 
+    /// m3u 歌单导入 (feat 75, the import half of the 74 export): scans
+    /// the picked text back into ordered bvids (PlaybackState.m3uBvids)
+    /// and keeps only the ones the current queue already carries — an
+    /// m3u can never invent catalog rows, and the skipped tally reports
+    /// what folded out — then lands them in the named list through the
+    /// same create/append merge the JSON backup walks (an existing name
+    /// only gains tracks it lacks; append dedupes by itself). The name
+    /// prefers the #PLAYLIST directive and falls back to the file name.
+    /// Sync on purpose: matching is pure queue membership, no cid walks
+    /// like the fav import. Zero matches creates no empty list and
+    /// returns nil for the UI to report.
+    @discardableResult
+    func importM3U(text: String, fallbackName: String) -> (matched: Int, skipped: Int, joined: Int)? {
+        let name = PlaybackState.m3uPlaylistName(text: text)
+            ?? fallbackName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            note("m3u import unnamed")
+            return nil
+        }
+        let wanted = PlaybackState.m3uBvids(text: text)
+        let catalog = Set(queue.map(\.bvid))
+        let matched = wanted.filter { catalog.contains($0) }
+        guard !matched.isEmpty else {
+            note("m3u import \(name): 0 of \(wanted.count) in catalog")
+            return nil
+        }
+        let skipped = wanted.count - matched.count
+        let joined: Int
+        if LocalPlaylistStore.playlists().contains(where: { $0.name == name }) {
+            joined = LocalPlaylistStore.append(bvids: matched, name: name)
+        } else {
+            LocalPlaylistStore.create(name)
+            joined = LocalPlaylistStore.append(bvids: matched, name: name)
+        }
+        refreshPlaylists()
+        note("m3u import \(name): +\(joined) of \(matched.count), \(skipped) skipped")
+        return (matched.count, skipped, joined)
+    }
+
     /// The playlist page's 随机播放: identical takeover with shuffle armed,
     /// so every advance jumps inside the list. Toggling off later is the
     /// player screen's own shuffle chip.

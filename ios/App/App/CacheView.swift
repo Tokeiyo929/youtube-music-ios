@@ -15,6 +15,10 @@ struct CacheView: View {
     /// playlist with catalog rows.
     @State private var m3uURLs: [URL] = []
     @State private var isImporting = false
+    /// feat 75 m3u: the import half of the export row above — its own
+    /// importer because the picked type differs (.m3u has no dedicated
+    /// UTType; plain text or data is the route).
+    @State private var isM3UImporting = false
     @State private var importNote: String?
     @State private var cloudToken = ""
     @State private var cloudNote: String?
@@ -50,6 +54,15 @@ struct CacheView: View {
                         isImporting = true
                     } label: {
                         Label("导入歌单备份", systemImage: "square.and.arrow.down")
+                    }
+                    // m3u 互通导入 (feat 75): scans the picked document
+                    // back to bvids and merges them into the named list;
+                    // anything outside the current queue folds out and
+                    // the note reports the split.
+                    Button {
+                        isM3UImporting = true
+                    } label: {
+                        Label("导入歌单 m3u", systemImage: "square.and.arrow.down")
                     }
                     if let importNote {
                         Text(importNote)
@@ -152,6 +165,18 @@ struct CacheView: View {
                     importNote = "选择文件失败：\(error.localizedDescription)"
                 }
             }
+            .fileImporter(
+                isPresented: $isM3UImporting,
+                allowedContentTypes: [.plainText, .data],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first { importM3U(from: url) }
+                case .failure(let error):
+                    importNote = "选择文件失败：\(error.localizedDescription)"
+                }
+            }
             .onAppear {
                 player.refreshCacheStats()
                 entries = StreamCache.directoryEntries()
@@ -225,6 +250,30 @@ struct CacheView: View {
         importNote = "导入完成：新建 \(outcome.listsCreated) 个歌单，并入 \(outcome.listsMerged) 个，新增 \(outcome.tracksAdded) 首歌"
         player.note("playlist import +\(outcome.tracksAdded) tracks")
         rebuildBackupFile()
+        rebuildM3UFiles()
+    }
+
+    /// Feeds one picked .m3u through the bvid-scan import (feat 75);
+    /// scoped access mirrors importBackup because fileImporter hands out
+    /// security-scoped URLs. Unreadable bytes and a zero-match document
+    /// each get their own note; a match imports through the model's
+    /// merge and refreshes the export list so the new list shows.
+    private func importM3U(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            importNote = "无法读取的 m3u 文件"
+            player.note("m3u import unreadable")
+            return
+        }
+        guard let outcome = player.importM3U(
+            text: text,
+            fallbackName: url.deletingPathExtension().lastPathComponent
+        ) else {
+            importNote = "导入 m3u：没有匹配到曲库中的歌曲"
+            return
+        }
+        importNote = "导入完成：\(outcome.matched) 首匹配，\(outcome.skipped) 首不在曲库被跳过，歌单新增 \(outcome.joined) 首"
         rebuildM3UFiles()
     }
 
