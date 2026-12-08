@@ -1571,6 +1571,19 @@ private extension MusicHomeView {
             // 本体在 runIncognitoProbe()。
             print("HARNESS incognitoProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runIncognitoProbe() }
+        }, queueSelectProbe: {
+            // 72-select: 队列多选批量收藏探测——等 71 的 restored marker
+            // 串行化 (双门契约), 种 3 行真 cid 免挂流队列, 第二行走行菜单
+            // toggleLike 预藏 (UI 同路径), 开 harnessQueueSelectDrill 后
+            // 唤起队列 sheet——drill 直落双勾多选态, 批量 pills + 勾选圈
+            // 冻 72-select; ack 后走 likeQueueBvids (收藏 pill 同一漏斗),
+            // note 报 liked +2 only (只加不减实证: 预藏行被计划剔除),
+            // 退款 delta 后 restore 归还计数/历史/队列与镜像冻
+            // 72-unselect; finishSmoke 单点兜底从 71 移交到本 probe 的
+            // 自身完成路径 (dfef762 契约)。
+            // 本体在 runQueueSelectProbe()。
+            print("HARNESS queueSelectProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueSelectProbe() }
         })
     }
 
@@ -3006,8 +3019,8 @@ private extension MusicHomeView {
         // 71+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
         // 本 probe 的还原, 这个 marker 放行下一窗的 seed——双门分离契约。
         // done.txt 随 finalizer 走: 单点兜底已移交 71 的自身完成路径
-        // (dfef762 契约), 本 probe 的常规路径止步于它的 marker, 停车路径
-        // (seed<3 守卫) 仍保留 finishSmoke。
+        // (dfef762 契约), 本 probe 的常规与停车路径都止步于各自的
+        // marker。
         TestHarness.writeMarker(mode: "smoke", name: "70-pin-restored")
     }
 
@@ -3021,8 +3034,8 @@ private extension MusicHomeView {
     // 计数污染全数由 harnessSeedRecap/harnessRestoreRecap 收编（store
     // 对象快照惯用法），restore 也把队列还回 70 留下的原样；无痕旗是
     // 会话态不落盘，fresh install 恒 false，无跨 launch 残留。真挂载两腿
-    // 是本窗仅有的网络面（03 契约可接受）。finishSmoke 单点兜底从 70
-    // 移交到本 probe 的自身完成路径（dfef762 契约）。本体在
+    // 是本窗仅有的网络面（03 契约可接受）。finishSmoke 单点兜底从 71
+    // 移交到 72 的自身完成路径（dfef762 契约）。本体在
     // runIncognitoProbe()。
     func runIncognitoProbe() async {
         // Same serialization contract as 70: the +3s dispatch fires while
@@ -3046,12 +3059,13 @@ private extension MusicHomeView {
         let seedBvids = player.queue.map(\.bvid)
         guard seedBvids.count >= 3 else {
             // Same parking contract as 70: a short seed would index out of
-            // bounds; park the chain (marker + finalizer) instead of dying.
+            // bounds; park the chain (marker, no finalizer) instead of
+            // dying — done.txt rides the single finalizer on 72's own
+            // completion path (dfef762 contract).
             player.note("incognito probe seed short=\(seedBvids.count)")
             print("HARNESS incognitoProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
             TestHarness.writeMarker(mode: "smoke", name: "71-incognito-restored")
-            TestHarness.finishSmoke()
             return
         }
         // Park a known count on the head row: the captures read the queue
@@ -3105,9 +3119,117 @@ private extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS incognitoProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) tally=\(player.playCount(for: seedBvids[0])) incognito=\(player.isIncognitoOn)"); fflush(stdout)
         player.note("incognito probe restored")
-        // done.txt 随 finalizer 走: 由本 probe 的自身完成路径写 (dfef762),
-        // 70 的 probe 已止步于它的 marker。
+        // done.txt 随 finalizer 走: 单点兜底已移交 72 的自身完成路径
+        // (dfef762 契约), 本 probe 的常规路径止步于它的 restored marker
+        // — 72 的尾窗 gate 就在这上面 (双门分离契约)。
         TestHarness.writeMarker(mode: "smoke", name: "71-incognito-restored")
+    }
+
+    // 72-select: 队列多选批量收藏的净零探测——批量 pills 与勾选圈是
+    // sheet 内的纯 UI 面（多选态由 harnessQueueSelectDrill 直落，双勾
+    // 可见），预藏第 0 行走行菜单 toggleLike（UI 同路径）给计划一个
+    // "已藏剔除"实证点：收藏 pill 走的 likeQueueBvids 按钉测计划只加
+    // 不减，双勾 {0,1} 里预藏行被剔除，只有第 1 行入计划，liked 集合
+    // 净增恰好 1。第二窗 72-unselect 拍批量收藏后的普通态（多选已退
+    // 出、预藏行保持 liked）。队列/liked 双双快照还原：批量行与预藏行
+    // 各 toggle 一次退回原集合（toggleLike 每次落笔后自刷 likedBvids
+    // 镜像），队列走 harnessRestoreQueue 惯用法。finishSmoke 单点兜底
+    // 从 71 移交到本 probe 的自身完成路径（dfef762 契约）。本体在
+    // runQueueSelectProbe()。
+    func runQueueSelectProbe() async {
+        // Same serialization contract as 71: the +3s dispatch fires while
+        // 71 still holds its ack, so the probe waits for 71's restored
+        // marker before touching any model state (two-gate contract).
+        print("HARNESS queueSelectProbe probe: waiting for 71 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("71-incognito-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 3 else {
+            // Same parking contract as 70/71, with one difference: this is
+            // the last window, so there is no successor to hand done.txt
+            // to — the parking path owns the finalizer here (71's parking
+            // stops at its marker instead, which opens this probe's gate).
+            player.note("queue select probe seed short=\(seedBvids.count)")
+            print("HARNESS queueSelectProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "72-select-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // Residue defense (跨 launch 残留铁律): the like store persists
+        // across launches and 66-liked-page drives the same BVlike* rows,
+        // so strip any seed-row residue first — the pre-like direction and
+        // the batch plan then stay deterministic. Teardown adds the
+        // stripped rows back, so a healthy (residue-free) chain is a
+        // no-op loop either way.
+        for bvid in seedBvids where LocalLikeStore.isLiked(bvid) {
+            player.toggleLike(bvid: bvid)
+        }
+        // The restore target is the post-strip store: teardown re-adds
+        // exactly the stripped rows, so the end state equals the pre-probe
+        // state even on a dirty chain (and equals oldLiked verbatim on a
+        // healthy one).
+        let oldLiked = Set(LocalLikeStore.liked())
+        // Pre-like the first checked row through the row menu's exact
+        // path: the batch plan must then skip it (only-add), so the
+        // double-checked pair {0,1} yields exactly one added like.
+        player.toggleLike(bvid: seedBvids[0])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessQueueSelectDrill = true
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let preLiked = LocalLikeStore.isLiked(seedBvids[0])
+        player.note("queue select drill on preLiked=\(preLiked)")
+        print("HARNESS queueSelectProbe probe: preLiked=\(preLiked), batch mode, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "72-select")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("72-select") { cont.resume() }
+        }
+        player.harnessQueueSelectDrill = false
+        // The batch-like half: the 收藏 pill's exact funnel. The plan
+        // drops the pre-liked row, so the liked set grows by exactly one
+        // (row 1) while row 0 keeps its seeded like — the only-add proof.
+        player.likeQueueBvids(indices: Set(player.queue.indices.prefix(2)))
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let addedOnly = Set(LocalLikeStore.liked()) == oldLiked.union([seedBvids[0], seedBvids[1]])
+            && LocalLikeStore.isLiked(seedBvids[1])
+            && !LocalLikeStore.isLiked(seedBvids[2])
+        player.note("queue select liked +1 of 2 onlyAdd=\(addedOnly) count=\(LocalLikeStore.liked().count)")
+        print("HARNESS queueSelectProbe probe: addedOnly=\(addedOnly), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "72-unselect")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("72-unselect") { cont.resume() }
+        }
+        // Teardown: unlike the batch row and the pre-liked row (each
+        // toggle refreshes the likedBvids mirror), drop the sheet and
+        // hand the queue back to what 71's window left.
+        player.toggleLike(bvid: seedBvids[1])
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.toggleLike(bvid: seedBvids[0])
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        // Re-add the residue rows stripped at entry, so the end store
+        // matches the pre-probe store even on a dirty chain (empty loop
+        // on a healthy one).
+        for bvid in seedBvids where oldLiked.contains(bvid) {
+            player.toggleLike(bvid: bvid)
+        }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let likedClean = Set(LocalLikeStore.liked()) == oldLiked
+        print("HARNESS queueSelectProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) likedClean=\(likedClean) liked=\(LocalLikeStore.liked().count) expected=\(oldLiked.count)"); fflush(stdout)
+        player.note("queue select probe restored likedClean=\(likedClean)")
+        // done.txt 随 finalizer 走: 由本 probe 的自身完成路径写 (dfef762),
+        // 71 的 probe 已止步于它的 marker。
+        TestHarness.writeMarker(mode: "smoke", name: "72-select-restored")
         TestHarness.finishSmoke()
     }
 
