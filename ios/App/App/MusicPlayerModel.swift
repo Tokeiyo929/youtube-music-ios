@@ -1923,6 +1923,39 @@ final class MusicPlayerModel {
         return PlaybackState.playlistShareText(name: name, rows: rows)
     }
 
+    /// One .m3u temp file per non-empty playlist (CacheView's 歌单备份
+    /// section gains the interop export): the JSON backup is the app's
+    /// own round-trip format, the m3u is the generic one any reader (VLC,
+    /// foobar2000) can open. Rows follow the playlist's stored order with
+    /// non-catalog bvids folding out (playlistOrder, the same rule
+    /// playPlaylist walks). A `/` or `:` in the playlist name flattens to
+    /// a dash so the temp file always writes; playlist names are unique
+    /// (rename refuses an existing target), so one pass needs no
+    /// collision suffix.
+    func playlistM3UFiles() -> [URL] {
+        var urls: [URL] = []
+        for entry in playlists where !entry.bvids.isEmpty {
+            let indices = PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: entry.bvids)
+            let rows = indices.map { index -> (title: String, artist: String, duration: Double, url: String) in
+                let track = queue[index]
+                return (track.title, track.artist, track.duration, track.bilibiliURL.absoluteString)
+            }
+            let text = PlaybackState.playlistM3U(name: entry.name, rows: rows)
+            let safe = entry.name.replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(safe).m3u")
+            guard let data = text.data(using: .utf8) else { continue }
+            do {
+                try data.write(to: url, options: .atomic)
+                urls.append(url)
+            } catch {
+                note("m3u write failed: \(error.localizedDescription)")
+            }
+        }
+        return urls
+    }
+
     /// The playlist page's 随机播放: identical takeover with shuffle armed,
     /// so every advance jumps inside the list. Toggling off later is the
     /// player screen's own shuffle chip.

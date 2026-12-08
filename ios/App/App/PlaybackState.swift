@@ -918,6 +918,26 @@ struct PlaybackState {
         return body.isEmpty ? "歌单「\(name)」" : "歌单「\(name)」\n" + body
     }
 
+    /// Playlist m3u export (the interop sibling of the JSON backup): a
+    /// standard EXTM3U document — a #EXTM3U header, a #PLAYLIST name
+    /// line, then per row an #EXTINF seconds line (the "artist - title"
+    /// convention) followed by the share URL, so any m3u reader (VLC,
+    /// foobar2000) can rebuild the list outside the app. A non-positive
+    /// duration exports as -1, the standard's unknown marker; a newline
+    /// inside a title or artist would break the row's two-line shape, so
+    /// both flatten to spaces. Pure so the core test layer pins the
+    /// layout, the unknown-duration rule and the flattening.
+    static func playlistM3U(name: String, rows: [(title: String, artist: String, duration: Double, url: String)]) -> String {
+        var document = "#EXTM3U\n#PLAYLIST:\(name)\n"
+        for row in rows {
+            let seconds = row.duration > 0 ? Int(row.duration.rounded()) : -1
+            let title = row.title.replacingOccurrences(of: "\n", with: " ")
+            let artist = row.artist.replacingOccurrences(of: "\n", with: " ")
+            document += "#EXTINF:\(seconds),\(artist) - \(title)\n\(row.url)\n"
+        }
+        return document
+    }
+
     /// One lyric line's share card (YTM's long-press-a-line share): the
     /// quoted line, then the track identity, then a "listen at m:ss" stamp
     /// so the recipient knows where in the song the line lands. Pure so

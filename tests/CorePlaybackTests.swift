@@ -106,6 +106,7 @@ struct CorePlaybackTests {
         dailyMixChecks()
         supermixChecks()
         shareTextChecks()
+        m3uChecks()
         hotChartChecks()
         artistGroupChecks()
         colorSchemeChecks()
@@ -2828,6 +2829,26 @@ struct CorePlaybackTests {
         let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
         precondition(PlaybackState.playlistShareText(name: "夜跑", rows: rows) == "歌单「夜跑」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the share text numbers every row under the header")
         precondition(PlaybackState.playlistShareText(name: "空", rows: []) == "歌单「空」", "an empty list shares the header alone")
+    }
+
+    /// Playlist m3u export (PlaybackState.playlistM3U): the EXTM3U header
+    /// plus #PLAYLIST name, per-row #EXTINF with rounded seconds under the
+    /// "artist - title" convention and the URL line; non-positive
+    /// durations export as the standard's -1 unknown marker and a newline
+    /// in a name flattens to a space so the two-line row shape survives.
+    static func m3uChecks() {
+        let rows = [
+            (title: "夜曲", artist: "周杰倫", duration: 213.0, url: "https://www.bilibili.com/video/BV1"),
+            (title: "晴天", artist: "周杰倫", duration: 212.6, url: "https://www.bilibili.com/video/BV2"),
+        ]
+        precondition(PlaybackState.playlistM3U(name: "夜跑", rows: rows) == "#EXTM3U\n#PLAYLIST:夜跑\n#EXTINF:213,周杰倫 - 夜曲\nhttps://www.bilibili.com/video/BV1\n#EXTINF:213,周杰倫 - 晴天\nhttps://www.bilibili.com/video/BV2\n", "the m3u writes a header, an #EXTINF row and the URL per track, seconds rounded")
+        precondition(PlaybackState.playlistM3U(name: "空", rows: []) == "#EXTM3U\n#PLAYLIST:空\n", "an empty playlist exports the header alone")
+        let unknown = [(title: "纯音乐", artist: "佚名", duration: 0.0, url: "https://www.bilibili.com/video/BV3")]
+        precondition(PlaybackState.playlistM3U(name: "夜跑", rows: unknown) == "#EXTM3U\n#PLAYLIST:夜跑\n#EXTINF:-1,佚名 - 纯音乐\nhttps://www.bilibili.com/video/BV3\n", "a zero duration exports as the standard's -1 unknown marker")
+        let negative = [(title: "残卷", artist: "佚名", duration: -3.0, url: "https://www.bilibili.com/video/BV4")]
+        precondition(PlaybackState.playlistM3U(name: "夜跑", rows: negative).contains("#EXTINF:-1,"), "a negative duration counts as unknown too")
+        let flat = [(title: "上\n篇", artist: "A\nB", duration: 60.0, url: "https://www.bilibili.com/video/BV5")]
+        precondition(PlaybackState.playlistM3U(name: "夜跑", rows: flat).contains("#EXTINF:60,A B - 上 篇\n"), "a newline inside a name flattens to a space")
     }
 
     /// 热门 50 (PlaybackState.hotChart): play count ranking, catalog-order

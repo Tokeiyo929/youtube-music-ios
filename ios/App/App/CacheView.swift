@@ -10,6 +10,10 @@ struct CacheView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var entries: [StreamCache.Entry] = []
     @State private var backupURL: URL?
+    /// feat 74 m3u: one temp .m3u per non-empty playlist, rebuilt on
+    /// appear beside the JSON backup; empty until the player carries a
+    /// playlist with catalog rows.
+    @State private var m3uURLs: [URL] = []
     @State private var isImporting = false
     @State private var importNote: String?
     @State private var cloudToken = ""
@@ -32,6 +36,14 @@ struct CacheView: View {
                     if let backupURL {
                         ShareLink(item: backupURL) {
                             Label("导出歌单备份", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    // m3u 互通导出 (feat 74): one .m3u per playlist so
+                    // outside readers (VLC, foobar2000) can rebuild the
+                    // lists; the JSON backup stays the app's own format.
+                    if !m3uURLs.isEmpty {
+                        ShareLink(item: m3uURLs) {
+                            Label("导出歌单 m3u", systemImage: "list.bullet.rectangle")
                         }
                     }
                     Button {
@@ -145,6 +157,7 @@ struct CacheView: View {
                 entries = StreamCache.directoryEntries()
                 lufsByBvid = LocalLoudnessStore.lufsByBvid()
                 rebuildBackupFile()
+                rebuildM3UFiles()
                 cloudToken = CloudBackupKey.token() ?? ""
             }
         }
@@ -191,6 +204,13 @@ struct CacheView: View {
         }
     }
 
+    /// feat 74 m3u: mirror of rebuildBackupFile — the player owns the
+    /// per-playlist temp writes; this only refreshes the ShareLink's
+    /// item list on appear (and hides the row when nothing exports).
+    private func rebuildM3UFiles() {
+        m3uURLs = player.playlistM3UFiles()
+    }
+
     /// Feeds one picked file through the merge import; scoped access is
     /// required because fileImporter hands out security-scoped URLs.
     private func importBackup(from url: URL) {
@@ -205,6 +225,7 @@ struct CacheView: View {
         importNote = "导入完成：新建 \(outcome.listsCreated) 个歌单，并入 \(outcome.listsMerged) 个，新增 \(outcome.tracksAdded) 首歌"
         player.note("playlist import +\(outcome.tracksAdded) tracks")
         rebuildBackupFile()
+        rebuildM3UFiles()
     }
 
     private func removeTrack(_ bvid: String) {
