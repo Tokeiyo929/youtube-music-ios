@@ -2793,7 +2793,7 @@ final class MusicPlayerModel {
     /// 本地歌曲别名 (feat 67): mirrors LocalAliasStore so SwiftUI observes
     /// changes; every title render site funnels through displayName(for:)
     /// which prefers the alias and falls back to the original title.
-    private(set) var trackAliases: [String: String] = []
+    private(set) var trackAliases: [String: String] = [:]
     /// feat 54 Followed artists (YTM's subscribed channels → the library's
     /// 我的关注 filter): mirrors LocalFollowedArtistStore so SwiftUI
     /// observes changes; the artist-page chip and the library filter both
