@@ -737,8 +737,10 @@ struct PlaylistRow: View {
 
 /// The queue sheet's 歌单 section (feat 80, YTM's playlist folders): the
 /// page's rows split into their group blocks — one Section per group, a
-/// name-ascending header whose context menu carries 删除分组 (members
-/// fold back to ungrouped, the lists themselves stay) — and the
+/// name-ascending header whose context menu carries 播放分组/加入队列
+/// (feat 81's group takeover/append over the flattened members) and
+/// 删除分组 (members fold back to ungrouped, the lists themselves
+/// stay) — and the
 /// ungrouped tail keeps the page's own order under the plain 歌单
 /// header. The partition rides the pure function so the core layer pins
 /// both orders; the nested ForEach lives here so the queue List's body
@@ -759,6 +761,17 @@ struct PlaylistsSection: View {
             } header: {
                 Text(block.group)
                     .contextMenu {
+                        Button {
+                            Task { await player.playPlaylistGroup(block.group) }
+                        } label: {
+                            Label("播放分组", systemImage: "play.fill")
+                        }
+                        Button {
+                            Task { await player.appendPlaylistGroup(block.group) }
+                        } label: {
+                            Label("加入队列", systemImage: "text.badge.plus")
+                        }
+                        Divider()
                         Button(role: .destructive) {
                             player.deletePlaylistGroup(block.group)
                         } label: {

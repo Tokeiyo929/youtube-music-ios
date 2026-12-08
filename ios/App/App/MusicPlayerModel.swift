@@ -2118,6 +2118,41 @@ final class MusicPlayerModel {
         }
     }
 
+    /// 组内播放 (feat 81): a playlist group's members' tracks take over
+    /// Up Next, flattened in page order. The same takeover playPlaylist
+    /// walks — the queue becomes the group's catalog rows, tracks the
+    /// catalog no longer carries fold out and duplicates play once
+    /// (playlistOrder over the flatten) — so advancing stays inside the
+    /// group; the old radio context ends with the old queue.
+    func playPlaylistGroup(_ group: String) async {
+        let wanted = PlaybackState.playlistGroupBvids(
+            playlists: playlists, groups: playlistGroups, group: group)
+        let indices = PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: wanted)
+        guard let first = indices.first else {
+            note("group \(group) empty in catalog")
+            return
+        }
+        queue = indices.map { queue[$0] }
+        queueIndex = 0
+        await play(at: 0)
+    }
+
+    /// The group header's 加入队列: the same flatten lines up at the
+    /// queue's tail without touching playback.
+    func appendPlaylistGroup(_ group: String) async {
+        let wanted = PlaybackState.playlistGroupBvids(
+            playlists: playlists, groups: playlistGroups, group: group)
+        let rows = PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: wanted).map { queue[$0] }
+        guard !rows.isEmpty else {
+            note("group \(group) empty in catalog")
+            return
+        }
+        queue.append(contentsOf: rows)
+        if let toast = PlaybackState.appendedToast(count: rows.count) {
+            await showAppendToast(toast)
+        }
+    }
+
     // MARK: 收藏夹导入 (feat 65)
 
     /// The import sheet's live status line ("第 2 页…"), nil when idle. The

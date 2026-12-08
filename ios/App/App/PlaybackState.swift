@@ -1125,6 +1125,22 @@ struct PlaybackState {
         )
     }
 
+    /// 组内播放's wanted-list (feat 81): one playlist group's members'
+    /// tracks flattened in page order — the playlists array's own order,
+    /// the same order the section renders — with each member keeping its
+    /// list order. A blank group name and unknown groups fold to [];
+    /// duplicates across members survive the flatten on purpose:
+    /// playlistOrder owns the dedupe and the catalog fold-out.
+    /// Pure so the core test layer pins the flatten and the composition.
+    static func playlistGroupBvids(
+        playlists: [(name: String, bvids: [String])],
+        groups: [String: String],
+        group: String
+    ) -> [String] {
+        guard !group.isEmpty else { return [] }
+        return playlists.filter { groups[$0.name] == group }.flatMap { $0.bvids }
+    }
+
     /// The video-mount gate shared by YTM's two suppression controls: the
     /// user's 视频播放 toggle is the base — off never mounts the video
     /// stream, so its bytes are never fetched — and 数据节省 covers it on

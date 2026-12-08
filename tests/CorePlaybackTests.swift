@@ -3067,6 +3067,28 @@ struct CorePlaybackTests {
         precondition(stale.grouped.count == 1 && stale.grouped[0].group == "运动", "a binding whose list vanished folds out of the read")
         precondition(stale.ungrouped.map(\.name) == ["夜跑", "Pinned", "Zebra"], "stale bindings never invent group blocks or rows")
         precondition(PlaybackState.playlistGroupsPartition(playlists: [], groups: ["任意": "组"]).grouped.isEmpty, "no live lists, no groups")
+
+        /// 组内播放's flatten (PlaybackState.playlistGroupBvids, feat 81):
+        /// members in page order with each member's list order kept, the
+        /// blank group name and unknown groups fold to [], and duplicates
+        /// across members survive the flatten — playlistOrder owns the
+        /// dedupe, pinned right after.
+        let flatten = PlaybackState.playlistGroupBvids(
+            playlists: page,
+            groups: ["夜跑": "运动", "国风": "运动"],
+            group: "运动"
+        )
+        precondition(flatten == ["BV1", "BV2"], "a group flattens in page order, each member's list order kept")
+        precondition(PlaybackState.playlistGroupBvids(playlists: page, groups: ["夜跑": "运动"], group: "英文").isEmpty, "an unknown group plays nothing")
+        precondition(PlaybackState.playlistGroupBvids(playlists: page, groups: [:], group: "").isEmpty, "a blank group name never plays")
+        let twins: [(name: String, bvids: [String])] = [
+            ("甲", ["BV9", "BV1"]), ("乙", ["BV1", "BV3"])
+        ]
+        let overlap = PlaybackState.playlistGroupBvids(playlists: twins, groups: ["甲": "组", "乙": "组"], group: "组")
+        precondition(overlap == ["BV9", "BV1", "BV1", "BV3"], "the flatten keeps duplicates; the dedupe is playlistOrder's rule")
+        precondition(PlaybackState.playlistOrder(catalogBvids: ["BV9", "BV1", "BV3"], wanted: overlap) == [0, 1, 2], "playlistOrder collapses the flattened duplicates in first-seen order")
+        let offCatalog = PlaybackState.playlistOrder(catalogBvids: ["BV9"], wanted: overlap)
+        precondition(offCatalog == [0], "playlistOrder folds the flatten's rows the catalog no longer carries")
     }
 
     /// 歌单分组绑定 store (LocalPlaylistGroupStore, feat 80): blank
