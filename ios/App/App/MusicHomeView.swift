@@ -1660,6 +1660,20 @@ private extension MusicHomeView {
             // (dfef762 contract). Body in runLibraryBrowseProbe().
             print("HARNESS libraryBrowseProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLibraryBrowseProbe() }
+        }, multiSaveProbe: {
+            // 79-multi-save: the multiselect 加入歌单 window - waits for
+            // 78's restored marker (two-gate contract), seeds the 3-row
+            // liked queue (BVlike0-2, no mount leg), deletes any probe
+            // playlist residue, drives addIndicesToPlaylist twice
+            // (added=3 in queue order, then the same call idempotent +0)
+            // and freezes 79-multi-save over the queue sheet's batch
+            // pills (72's drill contract, the new 加入歌单 pill in the
+            // row). Teardown closes the sheet, deletes the probe playlist
+            // and restores the queue; finishSmoke's single finalizer
+            // moved here from 78 (dfef762 contract). Body in
+            // runMultiSaveProbe().
+            print("HARNESS multiSaveProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runMultiSaveProbe() }
         })
     }
 
@@ -3788,11 +3802,91 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count
         print("HARNESS libraryBrowseProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("library browse probe restored restoredOK=\(restoredOK)")
+        // The single finalizer moved to 79 (dfef762 contract): the
+        // restored marker now opens the next window's gate directly.
+        TestHarness.writeMarker(mode: "smoke", name: "78-library-artists-restored")
+    }
+
+    /// 79-multi-save 的 probe 本体：多选加入歌单的净零探测——等 78 的
+    /// restored marker 串行化 (双门契约), harnessSeedLikedQueue 种 3 行
+    /// 免挂流队列 (BVlike0-2, 无 play 零挂载腿), 残留防御先删 probe 歌单
+    /// (跨 launch 残留会把首轮 added=3 翻成 +0), 加入歌单漏斗双轮:
+    /// 首轮全选加入 added=3 且行序=队列序, 次轮同调用 idempotent +0
+    /// 行序不变; harnessQueueSelectDrill 开队列 sheet 冻 79-multi-save
+    /// (72 的 drill 契约, 新 pill 在批次 pills 行内)。teardown 关 sheet+
+    /// 删 probe 歌单+队列还原; finishSmoke 单点兜底从 78 移交到本 probe
+    /// 的自身完成路径 (dfef762 契约)。
+    private func runMultiSaveProbe() async {
+        print("HARNESS multiSaveProbe: waiting for 78 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("78-library-artists-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 3 else {
+            // Same parking contract as 72/78: restore, write the restored
+            // marker and stop — 79 owns the finalizer since the handover
+            // (dfef762 contract).
+            player.note("multi save probe seed short=\(seedBvids.count)")
+            print("HARNESS multiSaveProbe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "79-multi-save-restored")
+            return
+        }
+        // Residue defense (跨 launch 残留铁律): the probe playlist
+        // persists across launches and a dirty chain would flip the
+        // first round's added=3 into +0 — strip it before the rounds.
+        let probeListName = "probe 79 multi"
+        if player.playlists.contains(where: { $0.name == probeListName }) {
+            player.deletePlaylist(probeListName)
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Round 1 — the 加入歌单 pill's exact funnel over all three rows:
+        // append adds every row it lacks, so the list gains the three
+        // seed bvids in queue order.
+        let added1 = player.addIndicesToPlaylist(probeListName, indices: Set(player.queue.indices))
+        let list1 = player.playlists.first(where: { $0.name == probeListName })?.bvids ?? []
+        let round1OK = added1 == 3 && list1 == seedBvids
+            && seedBvids.allSatisfy { player.isInPlaylist(probeListName, bvid: $0) }
+        print("HARNESS multiSaveProbe: added1=\(added1) list1=\(list1) round1OK=\(round1OK)"); fflush(stdout)
+        // Round 2 — the same call again: append is only-add, so nothing
+        // joins and the list stays byte-identical (idempotent +0).
+        let added2 = player.addIndicesToPlaylist(probeListName, indices: Set(player.queue.indices))
+        let list2 = player.playlists.first(where: { $0.name == probeListName })?.bvids ?? []
+        let round2OK = added2 == 0 && list2 == seedBvids
+        print("HARNESS multiSaveProbe: added2=\(added2) round2OK=\(round2OK)"); fflush(stdout)
+        player.harnessQueueSelectDrill = true
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("multi save added=\(added1)+\(added2) ok=\(round1OK && round2OK)")
+        print("HARNESS multiSaveProbe: batch pills up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "79-multi-save")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("79-multi-save") { cont.resume() }
+        }
+        print("HARNESS multiSaveProbe: acked"); fflush(stdout)
+        // Teardown: close the sheet (batch mode exits with it), delete
+        // the probe playlist, restore the queue.
+        player.harnessQueueSelectDrill = false
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.deletePlaylist(probeListName)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let playlistClean = !player.playlists.contains(where: { $0.name == probeListName })
+        let restoredOK = player.queue.count == preRows.count && playlistClean
+        print("HARNESS multiSaveProbe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("multi save probe restored restoredOK=\(restoredOK)")
         // done.txt lands on this probe's own completion path (the single
         // finalizer, dfef762) — the restored marker follows finishSmoke
         // so a later window could gate on it.
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "78-library-artists-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "79-multi-save-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
