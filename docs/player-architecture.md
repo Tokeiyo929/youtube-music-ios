@@ -154,3 +154,34 @@ plan nil 直接 return；否则升序逐行 `await downloadAudio(for: row)`（ci
 - CI core 车道：plan 全不变量（空/越界/单行/全选/重复幂等）+ toast 措辞。
 - smoke 车道：三 pills 形态、下载请求 note、惰性证据（无网络腿）。截图只冻结 pill 存在性，不验证下载结果。
 - 真机车道：实际下载走 downloadAudio 同漏斗（loudness 联动/缓存统计自动复用），note 链观测。
+
+# 曲库全部随机播放设计（feat 62, 2026-12-08 盘点基线 de28a74）
+
+曲库 Songs sheet 只有排序/过滤 chips，没有任何"播放整个曲库"的入口——全库随机只能靠超级混音，但 supermix 是互动信号池（like+播放计数+最近+电台相关，骰子混洗上限 30、dislike 过滤），不是全库原样随机。YTM 对齐：Library → Songs 页顶部有 Shuffle 按钮，作用于**当前可见集合**。24 候选词 Explore 双清单排重：playAll/全部随机/全部播放 零命中；CarPlay 卡 entitlement 外部门禁、EQ 已定案拒（动响度归一咽喉+AVAudioEngine 会作废 58 的 AVQueuePlayer 迁移）、Mood/Explore 卡 WBI 签名+WAF 掷骰、音译卡数据源。
+
+## 行级契约：PlaybackState.libraryVisibleIndices（纯函数，投影下沉）
+- **动机**：visibleIndices 的复合投影（libraryRows 一次投影 + followedIndices 二次过滤）目前内联在 LibraryView 里，shuffle 按钮与列表行必须共享同一投影（单一真源）——按钮作用于"用户看到的行"。下沉纯函数后视图只剩调用。
+- **签名**：`(rows: [(index:Int,title:String,artist:String,duration:Double)], bvids: [String], counts: [String:Int], recentBvids: [String], likedBvids: Set<String>, followedArtists: Set<String>, query: String, likedOnly: Bool, followedOnly: Bool, sort: LibrarySort) -> [Int]`。
+- **不变量**：无过滤 = libraryRows 原序透传；followedOnly 在 sort 之后二次过滤（视图现行为保序）；空结果返回 []（按钮侧 guard）。bvids 参数仅供 liked 过滤（libraryRows 同形）。
+
+## model 执行：playLibraryShuffled(indices:)
+照 playPlaylistShuffled/playArtistShuffled 三处同构语义：guard 空 → note；shuffle 未开则置位；`queue = indices.map { queue[$0] }` takeover + `queueIndex = 0` + `play(at: 0)`。**不发明新洗牌语义**——入队按当前排序原序，isShuffle 让 advance 跳曲（与歌单/歌手随机一致）；首曲 = 排序首行，与 YTM 一致。视图传 visibleIndices（过滤态是视图私有 @State，61 的 downloadSelected 同形快照传入）。
+
+## UI：LibraryShuffleButton（独立 struct）
+- **悬崖防御**：LibraryView body 在 61 刚拆 LibraryRowButton+batchPills 才过 CI（47926227294 约束图超时史），新按钮必须独立 struct，零侵入 body。
+- **isSelecting 守卫**：选中态持有 captured 队列 index，全队列重排会错乱选中映射（observable-shrinking-queue-stale-index-row-crash 同族面；de28a74 的 bounds-guard 只防越界崩，不防语义错位）——多选中按钮 .disabled。
+- **落点**：sort chips 行下方独立行，YTM Shuffle 形态（shuffle 图标 +「随机播放全部」）；绝对 Color.*（tint 相对解析铁律）。
+
+## smoke 62-shuffle-all（第二十二尾窗，接替 61 成链尾单点兜底）
+probe 开头深锚 `waitForMarker("61-multiselect-download-restored", retries: 3360)`（双门契约；61 的 own-ack 与 restore 腿分离不动）→ 种免挂流队列 → 呈现曲库 sheet → marker 冻结按钮 → ack 后 probe 调 `player.playLibraryShuffled(visibleIndices)`，断言 shuffle 置位 + queueIndex==0 + 队列集合守恒 → 还原预态（harnessRestoreQueue，不走 recordPlay 污染计数）→ finishSmoke 从 61 移交。runner names 白名单 + 禁再激活名单 + 820s 注释块续写（+1 窗 ≈ +5-10s 中段 drain，840s 深锚预算不动）。
+
+## 切分
+- **切片 1（core）**：libraryVisibleIndices 落 PlaybackState.swift，钉测（无过滤透传/查询/仅收藏/仅关注/组合/空）注册 runsAllChecks。
+- **切片 2（model）**：playLibraryShuffled（guard/note/toggle/takeover/play）。
+- **切片 3（UI）**：LibraryShuffleButton 独立 struct + visibleIndices 改调纯函数。
+- **切片 4（smoke）**：第二十二尾窗 + TestHarness 签名契约 + runner 名单/预算块。
+
+## 车道边界
+- CI core 车道：libraryVisibleIndices 全不变量（复合过滤矩阵）。
+- smoke 车道：按钮存在性冻结 + shuffle 置位/queueIndex/集合守恒断言（note 链）；随机性本身不可截图——advance 跳曲语义已由 isShuffle 机制背书（与 playlist/artist 同构）。
+- 真机车道：真实随机播放体验不可自动化，靠语义同构背书。

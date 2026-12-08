@@ -676,6 +676,23 @@ struct PlaybackState {
         return Array(pool.prefix(limit))
     }
 
+    /// 62's 全部随机播放 order: a seeded Fisher-Yates over the sheet's
+    /// visible indices. The same seed replays the same order (testable), a
+    /// fresh seed is a fresh roll — the fold is the supermix's SplitMix64,
+    /// so consecutive taps land different orders. Pure so the core test
+    /// layer pins the determinism, the permutation and the exact order.
+    static func libraryShuffleOrder(indices: [Int], seed: UInt64) -> [Int] {
+        var pool = indices
+        var state = seed &* 0x9E3779B97F4A7C15
+        for index in stride(from: pool.count - 1, to: 0, by: -1) {
+            state = (state ^ (state >> 30)) &* 0xBF58476D1CE4E5B9
+            state = (state ^ (state >> 27)) &* 0x94D049BB133111EB
+            state ^= state >> 31
+            pool.swapAt(index, Int(state % UInt64(index + 1)))
+        }
+        return pool
+    }
+
     /// YouTube Music's playlist "Sort by": display-only reordering of the
     /// playlist's catalog indices. Custom keeps the stored order untouched;
     /// title and artist sort case-insensitively ascending, duration sorts
@@ -760,6 +777,28 @@ struct PlaybackState {
                 return rows[left].title.localizedCaseInsensitiveCompare(rows[right].title) == .orderedAscending
             }
         }
+    }
+
+    /// The Songs library sheet's full visible projection (feat 62): the
+    /// libraryRows sort/filter pass followed by the followed-artists
+    /// second pass, so the row list and the 全部随机播放 button share one
+    /// ordering — the button acts on exactly the rows the user sees.
+    /// Pure so the core test layer pins the composite filter matrix.
+    static func libraryVisibleIndices(rows: [(index: Int, title: String, artist: String, duration: Double)],
+                                      bvids: [String],
+                                      counts: [String: Int],
+                                      recentBvids: [String],
+                                      likedBvids: Set<String>,
+                                      followedArtists: Set<String>,
+                                      query: String,
+                                      likedOnly: Bool,
+                                      followedOnly: Bool,
+                                      sort: LibrarySort) -> [Int] {
+        let visible = libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recentBvids,
+                                  likedBvids: likedBvids, query: query, likedOnly: likedOnly, sort: sort)
+        guard followedOnly else { return visible }
+        return followedIndices(artists: visible.map { rows[$0].artist }, followed: followedArtists)
+            .map { visible[$0] }
     }
 
     /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows

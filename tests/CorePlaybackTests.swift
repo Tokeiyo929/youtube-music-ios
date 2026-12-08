@@ -16,6 +16,7 @@ struct CorePlaybackTests {
         playlistSortChecks()
         playlistSearchChecks()
         libraryRowsChecks()
+        libraryVisibleIndicesChecks()
         dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
@@ -366,6 +367,57 @@ struct CorePlaybackTests {
         // Empty tallies make every sort fall back to title order.
         let bare = PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: [], query: "", likedOnly: false, sort: .plays)
         precondition(bare == [2, 3, 1, 0], "empty tallies fall back to title order")
+    }
+
+    /// 62's 全部随机播放 pool (PlaybackState.libraryVisibleIndices): the
+    /// libraryRows pass composed with the followed-artists second pass, so
+    /// the shuffle button acts on exactly the rows the sheet shows.
+    static func libraryVisibleIndicesChecks() {
+        let rows: [(index: Int, title: String, artist: String, duration: Double)] = [
+            (index: 0, title: "晴天", artist: "周杰倫", duration: 269),
+            (index: 1, title: "七里香", artist: "周杰倫", duration: 300),
+            (index: 2, title: "Anaconda", artist: "nicki", duration: 260),
+            (index: 3, title: "Bridge Over Troubled Water", artist: "Simon & Garfunkel", duration: 296)
+        ]
+        let bvids = ["a", "b", "c", "d"]
+        let counts = ["a": 1, "c": 3]
+        let recent = ["d", "a"]
+        let liked: Set<String> = ["c"]
+        let followed: Set<String> = ["周杰倫"]
+
+        // Title sort with no extra filters: ASCII titles lead, CJK trail —
+        // identical to the libraryRows pass.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: [], query: "", likedOnly: false, followedOnly: false, sort: .title) == [2, 3, 1, 0], "no second pass keeps the full sorted list")
+
+        // The followed flag buckets to the second pass's rows, in the
+        // first pass's order — the two 周杰倫 rows in title order (七里香
+        // < 晴天).
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: followed, query: "", likedOnly: false, followedOnly: true, sort: .title) == [1, 0], "followed-only buckets the visible rows by artist")
+
+        // The query filter composes through the second pass: only 七里香
+        // carries the artist's own rows past "里香".
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: followed, query: "里香", likedOnly: false, followedOnly: true, sort: .title) == [1], "the query filter composes with the followed pass")
+
+        // The liked filter composes the same way.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: [], query: "", likedOnly: true, followedOnly: false, sort: .title) == [2], "liked-only composes with the projection")
+
+        // The flag with an empty follow set is inert — but inert means
+        // the bucket is empty, not that the flag is ignored: the sheet
+        // would show no rows either.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: [], query: "", likedOnly: false, followedOnly: true, sort: .title) == [], "an unfollowed pass empties the bucket")
+
+        // A query that matches nothing empties the pool — the shuffle
+        // button is inert there.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: [], query: "无匹配", likedOnly: false, followedOnly: false, sort: .title) == [], "a no-match query empties the shuffle pool")
+
+        // The shuffle order's iron pin: the exact SplitMix64 Fisher-Yates
+        // fold pinned against a computed reference — same seed replays,
+        // the adjacent seed differs, and every roll is a permutation.
+        precondition(PlaybackState.libraryShuffleOrder(indices: [0, 1, 2, 3, 4, 5], seed: 7) == [0, 1, 4, 2, 3, 5], "seed 7 replays the exact pinned order")
+        precondition(PlaybackState.libraryShuffleOrder(indices: [0, 1, 2, 3, 4, 5], seed: 8) == [5, 0, 3, 1, 4, 2], "the adjacent seed lands a different order")
+        let rolled = PlaybackState.libraryShuffleOrder(indices: [2, 0, 1], seed: 99)
+        precondition(rolled.sorted() == [0, 1, 2], "every roll is a permutation of the pool")
+        precondition(PlaybackState.libraryShuffleOrder(indices: [], seed: 1) == [], "an empty pool rolls empty")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's

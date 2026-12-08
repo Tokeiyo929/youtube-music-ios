@@ -744,6 +744,34 @@ final class MusicPlayerModel {
         print("HARNESS queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// Test-only queue seeding for 62-shuffle-all: plants six rows sharing
+    /// the bilibiliSample's real cid — the exact identity 03-lyrics mounts
+    /// successfully — so playLibraryShuffled's takeover play(at: 0) walks
+    /// the same proven resolve route (a failed mount would let trackEnd's
+    /// failure advance chain-jump the freshly seeded queue). Titles stay
+    /// ASCII row0..row5 so the set-identity assertion has distinct members.
+    func harnessSeedShuffleQueue() {
+        let base = DemoTrack.bilibiliSample
+        queue = (0..<6).map { i -> DemoTrack in
+            DemoTrack(
+                title: "row\(i)",
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid,
+                duration: base.duration,
+                playCount: base.playCount,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        queueIndex = 0
+        print("HARNESS shuffle queue seed: index=\(queueIndex) count=\(queue.count) cid=\(base.cid)"); fflush(stdout)
+    }
+
     /// Test-only restore for 52-clear-played: writes the captured Any?
     /// pre-state back (falling back to the default queue when nothing was
     /// captured), reinstates the cursor, and re-mounts the sounding track's
@@ -2152,6 +2180,31 @@ final class MusicPlayerModel {
         queueIndex = 0
         await play(at: 0)
         note("supermix started q=\(queue.count) roll=\(supermixRolls)")
+    }
+
+    /// 曲库's roll counter: every tap advances the seed, so consecutive
+    /// taps within the same second still land different orders (the
+    /// supermix's roll pattern).
+    var libraryShuffleRolls = 0
+
+    /// 62's 全部随机播放 (YTM's Library Songs shuffle): the sheet's visible
+    /// rows become Up Next in a freshly rolled order — the queue takeover
+    /// the supermix and 热门 50 share, fed by the sheet's own projection.
+    /// An empty pool (no rows match the current filters) is a no-op note.
+    func playLibraryShuffled(indices: [Int]) async {
+        guard !indices.isEmpty else {
+            note("no library rows to shuffle — the filters emptied the sheet")
+            return
+        }
+        libraryShuffleRolls += 1
+        let order = PlaybackState.libraryShuffleOrder(
+            indices: indices,
+            seed: UInt64(bitPattern: Int64(Date().timeIntervalSince1970)) &+ UInt64(libraryShuffleRolls)
+        )
+        queue = order.map { queue[$0] }
+        queueIndex = 0
+        await play(at: 0)
+        note("library shuffled q=\(queue.count) roll=\(libraryShuffleRolls)")
     }
 
     /// 热门 50's rows: the pure chart over this queue's play counts.
@@ -4701,11 +4754,11 @@ struct MusicHomeView: View {
         // with chain length) is still draining — the default 240-retry (60s)
         // budget expired marginally in CI 47933830335 and 60/61 degraded
         // into parallel queue mutation at the same instant (Index out of
-        // range, done.txt never landed). 840s (3360×0.25s) outruns the
+        // range, done.txt never landed). 900s (3600×0.25s) outruns the
         // runner's 820s loop, so degradation is unreachable within a run; a
         // true stall fails cleanly via done.txt-never-appeared forensics.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("57-captions-restored", retries: 3360) { cont.resume() }
+            TestHarness.waitForMarker("57-captions-restored", retries: 3600) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4761,7 +4814,7 @@ struct MusicHomeView: View {
         // instant 60's restore leg starts — gate on 60's restored marker
         // instead so the seed below never races it.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("60-library-multiselect-restored", retries: 3360) { cont.resume() }
+            TestHarness.waitForMarker("60-library-multiselect-restored", retries: 3600) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4795,6 +4848,67 @@ struct MusicHomeView: View {
         let finalCount = player.queue.count
         print("HARNESS multiselectDownloadProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
         player.note("download probe restored")
+        // Gate 1 of the two-gate handoff (see runLibrarySelectProbe): 62
+        // gates on this restored marker, not on ack-61-multiselect-download,
+        // which would resume both windows at once (61's gate vs this restore
+        // leg).
+        TestHarness.writeMarker(mode: "smoke", name: "61-multiselect-download-restored")
+        // 62's tail window owns done.txt now (smoke-tail-window rule:
+        // single-point finalizer) — this probe just reports its restore.
+    }
+
+    // 62-shuffle-all: 曲库「随机播放全部」按钮的真流探测——种 6 行同真实
+    // cid 的种子队列 (同 03-lyrics 的挂载路由, 首行挂载必成, 无曲终无失败
+    // 连跳), 曲库 sheet 冻结按钮 marker 后 ack, probe 走真路径
+    // playLibraryShuffled (队列接管同构 supermix/热门 50): 断言 queueIndex
+    // 0 + 行集合守恒 (种子 6 行打乱只换序不增减) + roll 推进全落 note 链;
+    // 还原预态 (track 快照回挂) 后 finishSmoke 从 61 移交 (TestHarness 签名
+    // 契约, 单点兜底)。
+    func runShuffleAllProbe() async {
+        // Serializes with 61's probe (two-gate handoff, CI 47941000118):
+        // the +3s dispatch fires while 61 still runs, so gate on 61's
+        // restored marker — the capture ack would resume this window at the
+        // same instant 61's restore leg started. Deep-drain budget 900s
+        // (see runLibrarySelectProbe).
+        print("HARNESS shuffleAllProbe probe: waiting for 61 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("61-multiselect-download-restored", retries: 3600) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS shuffleAllProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), seeding real-cid queue"); fflush(stdout)
+        player.harnessSeedShuffleQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let seededTitles = Set(player.queue.map(\.title))
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        let seededCount = player.queue.count
+        print("HARNESS shuffleAllProbe probe: library presented queue=\(seededCount), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "62-shuffle-all")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("62-shuffle-all") { cont.resume() }
+        }
+        // Real mount leg: playLibraryShuffled takes over with a real-cid
+        // track via the same resolve path as 03-lyrics (trackEnd failure
+        // advance has never reproduced in-device; if it did, the network leg
+        // budget here is the existing chain timeout, not a new one).
+        let preTrack = player.track
+        let beforeCount = player.queue.count
+        await player.playLibraryShuffled(indices: Array(0..<beforeCount))
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let afterCount = player.queue.count
+        let idx = player.queueIndex
+        let rolls = player.libraryShuffleRolls
+        let sameSet = Set(player.queue.map(\.title)) == seededTitles
+        print("HARNESS shuffleAllProbe probe: index=\(idx) expected 0, rows \(beforeCount)->\(afterCount) expected equal, sameSet=\(sameSet) rolls=\(rolls), track=\(player.track.title)"); fflush(stdout)
+        player.note("shuffle all probe idx=\(idx) rows=\(afterCount) sameSet=\(sameSet) rolls=\(rolls)")
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let finalCount = player.queue.count
+        print("HARNESS shuffleAllProbe probe: restored rows=\(finalCount) expected=\(preRows.count)"); fflush(stdout)
+        player.note("shuffle all probe restored")
         // Evidence complete: done.txt only after this final probe's own
         // restore — never from a concurrent timer (47722516304).
         TestHarness.finishSmoke()
@@ -5316,7 +5430,7 @@ struct MusicHomeView: View {
         // (~60s — razor-thin against the default 60s timeout in
         // CI 47933830335, one added middle window from expiring too).
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("56-nerdstats", retries: 3360) { cont.resume() }
+            TestHarness.waitForAck("56-nerdstats", retries: 3600) { cont.resume() }
         }
         // runNerdStatsProbe closes its sheet ~0.8s after this same ack
         // (47801218688: presenting into a live dismissal window swallows
@@ -5809,6 +5923,17 @@ struct MusicHomeView: View {
                 // 路径（dfef762 契约）。本体在 runMultiselectDownloadProbe()。
                 print("HARNESS multiselectDownloadProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runMultiselectDownloadProbe() }
+            }, shuffleAllProbe: {
+                // 62-shuffle-all: 曲库全部随机播放的净零...真流探测——先等
+                // 61 的 restored marker 串行化 (双门契约), 种 6 行真实 cid
+                // 队列, 曲库 sheet 冻结「随机播放全部」按钮, ack 后
+                // playLibraryShuffled 走真挂载 (真实 cid = 03-lyrics 同一
+                // 挂载路由, 失败连跳不复现), 断言 queueIndex 0 + 行集合守恒
+                // + roll 推进落 note 链; finishSmoke 单点兜底从 61 移交
+                // 到本 probe 的自身完成路径（dfef762 契约）。本体在
+                // runShuffleAllProbe()。
+                print("HARNESS shuffleAllProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runShuffleAllProbe() }
             })
         }
     }
@@ -9124,27 +9249,26 @@ struct LibraryView: View {
     @State private var isSelecting = false
     @State private var selection: Set<Int> = []
 
-    /// Queue indices surviving the query + liked filters under the chosen
-    /// sort. The pure helper consumes raw tuples so no view state leaks in.
+    /// Queue indices surviving the query + liked filters, the followed
+    /// pass and the chosen sort — through the shared pure composite, so
+    /// the row list and the 全部随机播放 button see one ordering (62).
     private var visibleIndices: [Int] {
-        let visible = PlaybackState.libraryRows(rows: player.queue.enumerated().map { row in
-            (index: row.offset,
-             title: row.element.title,
-             artist: row.element.artist,
-             duration: row.element.duration)
-        },
-        bvids: player.queue.map(\.bvid),
-        counts: player.playCounts,
-        recentBvids: player.recentBvids,
-        likedBvids: player.likedBvids,
-        query: query,
-        likedOnly: likedOnly,
-        sort: sort)
-        guard followedOnly else { return visible }
-        return PlaybackState.followedIndices(
-            artists: visible.map { player.queue[$0].artist },
-            followed: player.followedArtists)
-            .map { visible[$0] }
+        PlaybackState.libraryVisibleIndices(
+            rows: player.queue.enumerated().map { row in
+                (index: row.offset,
+                 title: row.element.title,
+                 artist: row.element.artist,
+                 duration: row.element.duration)
+            },
+            bvids: player.queue.map(\.bvid),
+            counts: player.playCounts,
+            recentBvids: player.recentBvids,
+            likedBvids: player.likedBvids,
+            followedArtists: player.followedArtists,
+            query: query,
+            likedOnly: likedOnly,
+            followedOnly: followedOnly,
+            sort: sort)
     }
 
     var body: some View {
@@ -9176,6 +9300,16 @@ struct LibraryView: View {
                 // graph over (CI 47926227294 timed out at `var body` and
                 // cascaded bogus scope errors into exitSelection).
                 batchPills
+                // 62's 全部随机播放 pill (YTM's Library Songs shuffle):
+                // a fresh roll over exactly the rows the sheet shows —
+                // hidden in batch mode, where selection owns the rows.
+                if !isSelecting {
+                    LibraryShuffleButton(disabled: visible.isEmpty) {
+                        Task { await player.playLibraryShuffled(indices: visibleIndices) }
+                    }
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.top, 8)
+                }
                 // Sort chips (YTM's 排序依据 row) plus the liked-only
                 // toggle. Fixed size: squeezed CJK glyphs vanish.
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -9448,6 +9582,30 @@ struct LibraryView: View {
     private func exitSelection() {
         isSelecting = false
         selection = []
+    }
+}
+
+/// 62's 全部随机播放 pill (YTM's Library Songs shuffle button): a dumb
+/// capsule the sheet arms with the visible row count — the roll and the
+/// queue takeover live on the model. A standalone struct keeps the
+/// sheet's cliff-edge body light (the 47926227294 lesson).
+private struct LibraryShuffleButton: View {
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "shuffle")
+                Text("全部随机播放")
+            }
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(Color.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 42)
+            .background(.quaternary, in: Capsule())
+        }
+        .disabled(disabled)
     }
 }
 
