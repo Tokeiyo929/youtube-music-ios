@@ -60,6 +60,7 @@ struct CorePlaybackTests {
         trackVersionChecks()
         localPlayCounterChecks()
         localLikeStoreChecks()
+        likeOrderChecks()
         localDislikeStoreChecks()
         resumePositionChecks()
         playHistoryChecks()
@@ -187,6 +188,33 @@ struct CorePlaybackTests {
         LocalLikeStore.toggle("BV11113zgENH", defaults: defaults)
         precondition(LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "likes are per-track")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "other track's like stays independent")
+    }
+
+    /// Local like order + title snapshot: liking keeps a newest-first
+    /// order for the liked-songs page, re-liking moves the row to the
+    /// top, the title snapshot rides along on like and strips on unlike,
+    /// orphan rows fall back to the raw bvid, and clearAll empties both
+    /// tables.
+    static func likeOrderChecks() {
+        let suite = "coretest.likeorder.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalLikeStore.toggle("BVlikeA", title: "晴天", defaults: defaults)
+        LocalLikeStore.toggle("BVlikeB", title: "稻香", defaults: defaults)
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["BVlikeB", "BVlikeA"], "newest like sits first")
+        precondition(LocalLikeStore.title(for: "BVlikeA", defaults: defaults) == "晴天", "like captures the title snapshot")
+        LocalLikeStore.toggle("BVlikeA", defaults: defaults)
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["BVlikeB"], "unlike removes the row")
+        precondition(LocalLikeStore.title(for: "BVlikeA", defaults: defaults) == "BVlikeA", "unlike strips the snapshot, raw bvid fallback")
+        LocalLikeStore.toggle("BVlikeA", defaults: defaults)
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["BVlikeA", "BVlikeB"], "re-like moves the row to the top")
+        precondition(LocalLikeStore.title(for: "BVlikeA", defaults: defaults) == "BVlikeA", "re-like without a title keeps the raw bvid")
+        defaults.set(["", "BVlegacy", "BVlikeA"], forKey: LocalLikeStore.storageKey)
+        LocalLikeStore.clearAll(defaults: defaults)
+        precondition(LocalLikeStore.ordered(defaults: defaults).isEmpty, "clearAll empties the entries")
+        precondition(LocalLikeStore.liked(defaults: defaults).isEmpty, "clearAll empties the set view")
     }
 
     /// Local dislikes (LocalDislikeStore): the thumbs-down round-trips

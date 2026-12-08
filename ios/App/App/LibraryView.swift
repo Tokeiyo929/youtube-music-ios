@@ -144,6 +144,16 @@ struct LibraryView: View {
                                   systemImage: "bookmark")
                                 .foregroundStyle(Color.primary)
                         }
+                        // 喜欢的歌曲 entry (YTM's Likes playlist, a system
+                        // collection): opens its page with the entry count —
+                        // newest like first, same row shape as 稍后听.
+                        Button {
+                            player.isLikedPresented = true
+                        } label: {
+                            Label(player.likedBvids.isEmpty ? "喜欢的歌曲" : "喜欢的歌曲 · \(player.likedBvids.count)",
+                                  systemImage: "heart")
+                                .foregroundStyle(Color.primary)
+                        }
                         // 收藏夹导入 entry (feat 65, no YTM counterpart):
                         // opens the link/fid field sheet over this sheet,
                         // same row shape as the two above.
@@ -277,6 +287,11 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $player.isListenLaterPresented) {
             ListenLaterPage().environment(player)
+        }
+        // 喜欢的歌曲 sheet over the library (the Listen Later page's
+        // sibling): like-ordered rows with the orphan title ladder.
+        .sheet(isPresented: $player.isLikedPresented) {
+            LikedSongsPage().environment(player)
         }
         // 收藏夹导入 sheet over the library (the History/Listen Later
         // page's sibling): the link field page owns its own progress line.

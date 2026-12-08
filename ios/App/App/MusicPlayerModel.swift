@@ -51,6 +51,10 @@ final class MusicPlayerModel {
     /// the library, entered from the library's 导入收藏夹 row — same
     /// shape as the History flag above.
     var isFavImportPresented = false
+    /// The 喜欢的歌曲 page (YTM's Likes playlist): a sheet over the
+    /// library, entered from the library's 喜欢的歌曲 row — same shape as
+    /// the Listen Later flag above.
+    var isLikedPresented = false
     /// 31-playlist-select's harness-only detail sheet: the root presents
     /// PlaylistDetailView directly (the library sheet's own detail state is
     /// unreachable from the probe, and the smoke chain's tail surface is
@@ -697,6 +701,43 @@ final class MusicPlayerModel {
             resetTimeline(for: restored)
         }
         print("HARNESS queue restore: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only seed for 66-liked-page: three rows sharing
+    /// bilibiliSample's real cid so the playLikedSongs mount leg resolves
+    /// (the sample's stream is the one guaranteed playable in CI), with
+    /// distinct bvids the probe likes one by one. The playing cursor parks
+    /// at 0 like the fav-import seed.
+    func harnessSeedLikedQueue() {
+        let base = DemoTrack.bilibiliSample
+        queue = (0..<3).map { i -> DemoTrack in
+            DemoTrack(
+                title: "like\(i)",
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVlike\(i)",
+                cid: base.cid,
+                duration: base.duration,
+                playCount: base.playCount,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        queueIndex = 0
+        print("HARNESS liked queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only defense for 66-liked-page: the like store (entries + title
+    /// snapshots) persists across launches, so the probe wipes both tables
+    /// and resets the mirror before seeding — cross-launch residue must not
+    /// shift the order assertions.
+    func harnessClearLikes() {
+        LocalLikeStore.clearAll()
+        likedBvids = LocalLikeStore.liked()
+        print("HARNESS likes cleared: count=\(likedBvids.count)"); fflush(stdout)
     }
 
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
@@ -1547,6 +1588,22 @@ final class MusicPlayerModel {
         queueIndex = 0
         await play(at: 0)
         note("listen later started q=\(queue.count)")
+    }
+
+    /// YouTube Music's likes page play button: takes over the queue with
+    /// the liked rows in like order (newest first via LocalLikeStore's
+    /// ordered projection), an empty collection notes instead of clobbering
+    /// the queue — takeover isomorphic to playListenLater's.
+    func playLikedSongs() async {
+        let indices = PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: LocalLikeStore.ordered())
+        guard !indices.isEmpty else {
+            note("liked songs has no queued tracks yet")
+            return
+        }
+        queue = indices.map { queue[$0] }
+        queueIndex = 0
+        await play(at: 0)
+        note("liked songs started q=\(queue.count)")
     }
 
     private func reloadRadioSeeds() {
@@ -2754,7 +2811,7 @@ final class MusicPlayerModel {
     var isLiked: Bool { likedBvids.contains(track.bvid) }
 
     func toggleLike() {
-        let liked = LocalLikeStore.toggle(track.bvid)
+        let liked = LocalLikeStore.toggle(track.bvid, title: track.title)
         if liked {
             LocalDislikeStore.toggle(track.bvid) // liking clears the thumbs-down
             dislikedBvids = LocalDislikeStore.disliked()
@@ -2771,7 +2828,7 @@ final class MusicPlayerModel {
     /// track, not just the playing one (YouTube Music's Up Next row menu).
     /// Same store, same Smart Downloads bump as the playing-row button.
     func toggleLike(bvid: String) {
-        let liked = LocalLikeStore.toggle(bvid)
+        let liked = LocalLikeStore.toggle(bvid, title: queue.first { $0.bvid == bvid }?.title)
         if liked {
             LocalDislikeStore.toggle(bvid) // liking clears the thumbs-down
             dislikedBvids = LocalDislikeStore.disliked()

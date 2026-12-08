@@ -1485,11 +1485,23 @@ private extension MusicHomeView {
             // ack 后 applyFavImport 走 store 半体 (行全走已入队 skip,
             // 零挂载腿; 第 4 条假 bvid 走 cid-hop skip), 断言歌单 bvid
             // 精确序 + 合并重导 (append 去重 joined 0) + 队列不增 +
-            // skip 行两头都不入; 删歌单 + 快照还原 + finishSmoke 单点
-            // 兜底从 64 移交到本 probe 的自身完成路径 (dfef762 契约)。
-            // 本体在 runFavImportProbe()。
+            // skip 行两头都不入; 删歌单 + 快照还原 + 写 restored marker,
+            // finishSmoke 单点兜底从 64 经本 probe 移交到 66
+            // (dfef762 契约)。本体在 runFavImportProbe()。
             print("HARNESS favImportProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFavImportProbe() }
+        }, likedProbe: {
+            // 66-liked-page: 喜欢的歌曲集合页的净零探测——等 65 的 restored
+            // marker 串行化 (双门契约), harnessClearLikes 清跨 launch 残留
+            // 后种 3 行真 cid 免挂流队列, 逐条 toggleLike 留痕 (镜像 3 行 +
+            // 存储序最新优先 + 标题快照, 零网络腿), 开曲库 sheet 再叠
+            // LikedSongsPage 冻结集合页 marker, ack 后 playLikedSongs 走
+            // 真挂载 (真 cid = 03-lyrics 同一挂载路由, like 序重排接管 +
+            // queueIndex 0) + 移出/收回往返断言存储序重排镜像同步; 清 likes
+            // + 快照还原 + finishSmoke 单点兜底从 65 移交到本 probe 的自身
+            // 完成路径 (dfef762 契约)。本体在 runLikedProbe()。
+            print("HARNESS likedProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLikedProbe() }
         })
     }
 
@@ -2369,8 +2381,8 @@ private extension MusicHomeView {
     // skip (零挂载腿), 第 4 条假 bvid 走 cid-hop skip (唯一网络腿 ~2s),
     // 断言歌单 bvid 精确序 + 二次合并重导 (append 去重 joined 0, store
     // 序不变) + 队列零增长 + 假 bvid 两头都不入; 删歌单 + 快照还原 +
-    // finishSmoke 单点兜底从 64 移交到本 probe 的自身完成路径 (dfef762
-    // 契约)。
+    // 写 restored marker, finishSmoke 单点兜底从 64 经本 probe 移交到
+    // 66 (dfef762 契约)。
     func runFavImportProbe() async {
         print("HARNESS favImportProbe probe: waiting for 64 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -2439,6 +2451,92 @@ private extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS favImportProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
         player.note("fav import probe restored")
+        // 66's tail window gates on this restored marker (two-gate
+        // contract): the ack file released this probe's restore above, and
+        // this marker releases 66's seed — same handoff split as 64→65.
+        // done.txt moves with the finalizer: 66's probe writes it on its
+        // own teardown path (dfef762), so this probe ends at the marker.
+        TestHarness.writeMarker(mode: "smoke", name: "65-fav-import-restored")
+    }
+
+    // 66-liked-page: 喜欢的歌曲集合页的净零探测——等 65 的 restored marker
+    // 串行化 (双门契约), harnessClearLikes 清跨 launch 残留 (UserDefaults
+    // 活过 app 进程, 64 同款防御) 后快照队列预态, harnessSeedLikedQueue 种
+    // 3 行真 cid 免挂流队列 (bvid BVlike0/1/2, 真挂载走 03-lyrics 路由),
+    // 逐条 toggleLike(bvid:) 留痕: 镜像 3 行 + 存储序最新优先
+    // (BVlike2→BVlike1→BVlike0) + 标题快照 like0/1/2, 开曲库 sheet 再叠
+    // LikedSongsPage 冻结集合页 marker (零网络腿); ack 后 playLikedSongs
+    // 走真挂载接管 (playlistOrder 按 like 序重排队列 BVlike2 首 + 游标 0,
+    // 唯一网络腿 ~20s), 移出/收回往返断言存储序重排 (BVlike1 跳首) +
+    // 镜像同步; harnessClearLikes + 快照还原 (track 快照回挂) 后
+    // finishSmoke 单点兜底从 65 移交到本 probe 的自身完成路径 (dfef762
+    // 契约)。
+    func runLikedProbe() async {
+        print("HARNESS likedProbe probe: waiting for 65 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("65-fav-import-restored", retries: 3840) { cont.resume() }
+        }
+        // Same stale-state defense as the queue seeds: a previous run's
+        // liked rows would break the newest-first assertion, and
+        // UserDefaults outlives the app process.
+        player.harnessClearLikes()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // Toggle in 0→1→2 order: the store is newest-first, so the page
+        // renders BVlike2 at the top and the takeover mounts BVlike2 (its
+        // real cid resolves the pagelist hop inside 03-lyrics' route).
+        player.toggleLike(bvid: "BVlike0")
+        player.toggleLike(bvid: "BVlike1")
+        player.toggleLike(bvid: "BVlike2")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let likesOK = player.likedBvids.count == 3
+            && LocalLikeStore.ordered() == ["BVlike2", "BVlike1", "BVlike0"]
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.isLikedPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        let titlesOK = LocalLikeStore.title(for: "BVlike0") == "like0"
+            && LocalLikeStore.title(for: "BVlike2") == "like2"
+        player.note("liked probe likes=\(likesOK) titles=\(titlesOK) page=\(player.isLikedPresented)")
+        print("HARNESS likedProbe probe: likes=\(likesOK) titles=\(titlesOK), page up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "66-liked-page")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("66-liked-page") { cont.resume() }
+        }
+        // Pass 1: takeover — playlistOrder reorders the queue into the
+        // like order (BVlike2 first) and queueIndex pins the top row; the
+        // mount rides the seeded real cid over 03-lyrics' route.
+        await player.playLikedSongs()
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let takeoverOK = player.queueIndex == 0
+            && player.queue.map(\.bvid) == ["BVlike2", "BVlike1", "BVlike0"]
+        // Pass 2: unlike/re-like round trip — the re-like rewrites the
+        // store order (BVlike1 jumps to the front) and the mirror follows.
+        player.toggleLike(bvid: "BVlike1")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let unlikeOK = player.likedBvids.count == 2
+            && !LocalLikeStore.ordered().contains("BVlike1")
+        player.toggleLike(bvid: "BVlike1")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let relikeOK = player.likedBvids.count == 3
+            && LocalLikeStore.ordered() == ["BVlike1", "BVlike2", "BVlike0"]
+        print("HARNESS likedProbe probe: takeover=\(takeoverOK) unlike=\(unlikeOK) relike=\(relikeOK) index=\(player.queueIndex) q=\(player.queue.count)"); fflush(stdout)
+        player.note("liked probe takeover=\(takeoverOK) unlike=\(unlikeOK) relike=\(relikeOK)")
+        player.isLikedPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Teardown: clear the likes, then hand the queue back to exactly
+        // what 65's window left behind (same restore contract as the
+        // fav-import probe).
+        player.harnessClearLikes()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS likedProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
+        player.note("liked probe restored")
         // Evidence complete: done.txt only after this final probe's own
         // teardown — never from a concurrent timer (47722516304).
         TestHarness.finishSmoke()

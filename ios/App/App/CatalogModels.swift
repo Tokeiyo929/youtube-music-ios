@@ -249,28 +249,80 @@ enum ListenStats {
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across
 /// launches, stored as a bvid array in UserDefaults — the device-side mirror
-/// of a playlist/likes service this client doesn't have yet. Kept here so
-/// the Foundation-only core test layer can exercise it with an isolated
-/// defaults suite, exactly like LocalPlayCounter.
+/// of a playlist/likes service this client doesn't have yet. The array keeps
+/// insertion order (newest like first, like the YTM likes page) and captures
+/// a title snapshot per entry so the standalone liked-songs page can label
+/// orphan rows. Kept here so the Foundation-only core test layer can
+/// exercise it with an isolated defaults suite, exactly like
+/// LocalPlayCounter.
 enum LocalLikeStore {
     static let storageKey = "local_liked_bvids"
+    static let titlesKey = "local_liked_titles"
 
     static func isLiked(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
         liked(defaults: defaults).contains(bvid)
     }
 
+    /// 点赞落盘的纯函数：新键置顶、旧键原位保留(YTM 喜欢列表按点赞
+    /// 时间倒序)。同构 LocalListenLater.upserting。
+    static func upserting(_ bvid: String, into entries: [String]) -> [String] {
+        guard !bvid.isEmpty else { return entries }
+        return [bvid] + entries.filter { $0 != bvid }
+    }
+
+    /// 取消点赞的纯函数：缺席键原样返回，重放一次移出不炸不碰邻行，
+    /// 同构 LocalListenLater.removing。
+    static func removing(_ bvid: String, from entries: [String]) -> [String] {
+        guard entries.contains(bvid) else { return entries }
+        var entries = entries
+        entries.removeAll { $0 == bvid }
+        return entries
+    }
+
     /// Flips the like and reports the new state. Entries written outside
     /// this type must not sink the rest, so the read is defensive too.
+    /// Liking snapshots the title; unliking strips that row's snapshot —
+    /// the two snapshot tables act independently, a missing one never
+    /// drags the other down.
     @discardableResult
-    static func toggle(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
-        var set = liked(defaults: defaults)
-        if set.contains(bvid) { set.remove(bvid) } else { set.insert(bvid) }
-        defaults.set(Array(set), forKey: storageKey)
-        return set.contains(bvid)
+    static func toggle(_ bvid: String, title: String? = nil, defaults: UserDefaults = .standard) -> Bool {
+        let entries = ordered(defaults: defaults)
+        let wasLiked = entries.contains(bvid)
+        let updated = wasLiked ? removing(bvid, from: entries) : upserting(bvid, into: entries)
+        guard updated != entries else { return wasLiked }
+        defaults.set(updated, forKey: storageKey)
+        var titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
+        if !wasLiked, let title, !title.isEmpty {
+            titles[bvid] = title
+            defaults.set(titles, forKey: titlesKey)
+        } else if wasLiked, titles[bvid] != nil {
+            titles[bvid] = nil
+            defaults.set(titles, forKey: titlesKey)
+        }
+        return !wasLiked
+    }
+
+    /// 有序读：新赞在前，防御外界写坏的空串条目不落行。
+    static func ordered(defaults: UserDefaults = .standard) -> [String] {
+        (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty }
     }
 
     static func liked(defaults: UserDefaults = .standard) -> Set<String> {
-        Set(defaults.stringArray(forKey: storageKey) ?? [])
+        Set(ordered(defaults: defaults))
+    }
+
+    /// 页面行阶梯：孤儿行回退点赞时捕获的标题，再退到裸 bvid，
+    /// 同构 LocalListenLater.title(for:)。
+    static func title(for bvid: String, defaults: UserDefaults = .standard) -> String {
+        let titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
+        let title = titles[bvid] ?? ""
+        return title.isEmpty ? bvid : title
+    }
+
+    /// 清空(测试入口防御用)：条目与标题快照表一起走。
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+        defaults.removeObject(forKey: titlesKey)
     }
 }
 

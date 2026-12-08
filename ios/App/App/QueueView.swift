@@ -995,6 +995,115 @@ struct ListenLaterPage: View {
     }
 }
 
+/// The 喜欢的歌曲 page (YTM's Likes playlist, feat 66): a non-deletable
+/// system collection rendered as one flat list in like order — newest like
+/// on top. A queued row taps through in place; an orphan rides the same
+/// playSearchResult lane as the listen-later row, bootstrapping from the
+/// like-time title snapshot. The mirror (likedBvids) drives re-renders —
+/// a row-menu unlike flips the same toggleLike(bvid:) the queue row menu
+/// uses, so both surfaces stay in step.
+struct LikedSongsPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        @Bindable var player = player
+        // Like-ordered projection of the mirror: the store keeps the order,
+        // the mirror keeps the @Observable re-render trigger. Filtering by
+        // the mirror tolerates a transient store/mirror race.
+        let entries = LocalLikeStore.ordered().filter { player.likedBvids.contains($0) }
+        NavigationStack {
+            List {
+                if entries.isEmpty {
+                    Section {
+                        Label("还没有喜欢的歌曲", systemImage: "heart")
+                            .foregroundStyle(Color.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                Section {
+                    ForEach(entries, id: \.self) { bvid in
+                        likedRow(bvid)
+                    }
+                }
+            }
+            .navigationTitle("喜欢的歌曲")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // YTM's page menu: play all (the queue takeover). No
+                // whole-list clear — YTM's likes playlist has none.
+                if !entries.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            Task { await player.playLikedSongs() }
+                        } label: {
+                            Image(systemName: "play.circle")
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { player.isLikedPresented = false }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func likedRow(_ bvid: String) -> some View {
+        // Same row ladder as the listen-later page: queue-resolved live
+        // item, orphan falls back to the like-time snapshot, then the raw
+        // id (LocalLikeStore.title(for:) already ends at the raw bvid).
+        let queuedIndex = player.queue.firstIndex(where: { $0.bvid == bvid })
+        let title = queuedIndex.map { player.queue[$0].title }
+            ?? LocalLikeStore.title(for: bvid)
+        Button {
+            if let queuedIndex {
+                Task { await player.play(at: queuedIndex) }
+            } else {
+                Task {
+                    await player.playSearchResult(
+                        BiliSearchItem(bvid: bvid, title: title, author: "",
+                                       durationSeconds: 0, pic: nil, play: 0),
+                        album: "喜欢的歌曲")
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                if queuedIndex == nil {
+                    Text("不在当前队列")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                }
+                // 播放中标记：队列头就是这条时点亮（the listen-later
+                // row's same-source condition）。
+                if player.queue.first?.bvid == bvid {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(Color.secondary)
+                        Text("播放中")
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                player.toggleLike(bvid: bvid)
+            } label: {
+                Label("从喜欢的歌曲移出", systemImage: "heart.slash")
+            }
+        }
+    }
+}
+
 /// The 收藏夹导入 sheet (feat 65, no YTM counterpart — B 站's shared
 /// favorites folder): one link/fid field, an import button, and the live
 /// status line. The import runs the model's two halves — the page pull
