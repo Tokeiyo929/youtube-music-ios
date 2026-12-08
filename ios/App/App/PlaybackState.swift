@@ -533,6 +533,25 @@ struct PlaybackState {
         return "\(count) 首 · \(hours) 小时 \(rest) 分钟"
     }
 
+    /// feat 96's remaining-view summary: how much queue is still ahead of
+    /// the playing row — YTM's "45 min left" header beside the total.
+    /// Rounds to whole minutes exactly like queueSummary, with one honest
+    /// difference: a remainder under the half-minute line says so instead
+    /// of rounding to zero. Non-finite or negative clocks clamp to 0 (the
+    /// FrameCapture lesson), never a crash at Int(NaN).
+    /// Pure so the core test layer can pin the rounding and the clamps.
+    static func queueRemainder(count: Int, totalSeconds: Double) -> String {
+        guard count > 0 else { return "" }
+        let seconds = totalSeconds.isFinite ? max(0, totalSeconds) : 0
+        let minutes = Int((seconds / 60).rounded())
+        guard minutes > 0 else { return "\(count) 首 · 不足 1 分钟" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        if hours == 0 { return "接下来 \(count) 首 · \(rest) 分钟" }
+        if rest == 0 { return "接下来 \(count) 首 · \(hours) 小时" }
+        return "接下来 \(count) 首 · \(hours) 小时 \(rest) 分钟"
+    }
+
     /// The append actions' confirmation (YTM's add-to-queue snackbar): the
     /// one honest line counting the rows an append lined up, nil so an
     /// empty append stays silent instead of toasting about nothing.

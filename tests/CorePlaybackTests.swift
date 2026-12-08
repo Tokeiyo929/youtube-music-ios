@@ -129,6 +129,7 @@ struct CorePlaybackTests {
         widgetCommandChecks()
         trackLinkChecks()
         frameCaptureChecks()
+        queueRemainderChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -4515,6 +4516,44 @@ struct CorePlaybackTests {
                      "bvid passes through verbatim, casing preserved")
         precondition(FrameCapture.fileExtension == "png",
                      "the share extension is png")
+    }
+
+    // feat 96: the remaining-view queue summary — count and wall clock of
+    // everything after the playing row, rounded exactly like queueSummary
+    // with the sub-half-minute honesty line and the non-finite clamps.
+    static func queueRemainderChecks() {
+        precondition(PlaybackState.queueRemainder(count: 0, totalSeconds: 120) == "",
+                     "zero remaining tracks collapse to an empty label")
+        precondition(PlaybackState.queueRemainder(count: 3, totalSeconds: 0) == "接下来 3 首 · 不足 1 分钟",
+                     "zero seconds stay under the one-minute line")
+        precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: -5) == "接下来 1 首 · 不足 1 分钟",
+                     "negative clock clamps to zero, not a negative line")
+        precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: 29) == "接下来 1 首 · 不足 1 分钟",
+                     "29s rounds to zero minutes and admits it")
+        precondition(PlaybackState.queueRemainder(count: 2, totalSeconds: 30) == "接下来 2 首 · 1 分钟",
+                     "the 30s half rounds up into one minute")
+        precondition(PlaybackState.queueRemainder(count: 2, totalSeconds: 59) == "接下来 2 首 · 1 分钟",
+                     "59s still rounds into one minute")
+        precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: 60) == "接下来 1 首 · 1 分钟",
+                     "exactly one minute stays a single minute")
+        precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: 90) == "接下来 1 首 · 2 分钟",
+                     "the 90s half rounds up to two minutes")
+        precondition(PlaybackState.queueRemainder(count: 2, totalSeconds: 89.6) == "接下来 2 首 · 1 分钟",
+                     "89.6s rounds down to one minute")
+        precondition(PlaybackState.queueRemainder(count: 2, totalSeconds: 90.4) == "接下来 2 首 · 2 分钟",
+                     "90.4s rounds up to two minutes")
+        precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: 181) == "接下来 1 首 · 3 分钟",
+                     "the seed track's 181s reads as three minutes")
+        precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: 3600) == "接下来 1 首 · 1 小时",
+                     "a flat hour drops the zero-minute tail")
+        precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: 3661) == "接下来 1 首 · 1 小时 1 分钟",
+                     "3661s spills one hour and one minute")
+        precondition(PlaybackState.queueRemainder(count: 2, totalSeconds: 7200) == "接下来 2 首 · 2 小时",
+                     "flat multi-hours drop the tail")
+        precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: .nan) == "接下来 1 首 · 不足 1 分钟",
+                     "NaN seconds clamp to zero, never a crash at Int(NaN)")
+        precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: .infinity) == "接下来 1 首 · 不足 1 分钟",
+                     "infinite seconds clamp to zero")
     }
 }
 

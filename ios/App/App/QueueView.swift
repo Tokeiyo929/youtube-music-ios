@@ -167,6 +167,21 @@ struct QueueView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, PlayerStyle.sidePadding)
                     .padding(.top, 6)
+                    // feat 96's remaining line beside the total: the header
+                    // also says what's ahead of the playing row (YTM's
+                    // "45 min left"), hidden at the queue's tail where
+                    // nothing follows.
+                    if player.queueIndex + 1 < player.queue.count {
+                        Text(PlaybackState.queueRemainder(
+                            count: player.queue.count - player.queueIndex - 1,
+                            totalSeconds: player.queue.dropFirst(player.queueIndex + 1).reduce(0) { $0 + $1.duration }
+                        ))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, PlayerStyle.sidePadding)
+                        .padding(.top, 2)
+                    }
                 }
                 // Search filter chips (YTM's results-page filter row): the
                 // chips appear with the query and scope its matches.
@@ -1516,7 +1531,13 @@ struct PlayerQueuePane: View {
                 Text("接下来播放")
                     .font(.footnote.weight(.bold))
                 let remaining = max(0, player.queue.count - player.queueIndex - 1)
-                Text("\(remaining)")
+                // feat 96: the pane's bare count grows the wall clock —
+                // "接下来 12 首 · 45 分钟" reads at a glance; empty at the
+                // queue's tail where nothing follows.
+                Text(PlaybackState.queueRemainder(
+                    count: remaining,
+                    totalSeconds: player.queue.dropFirst(player.queueIndex + 1).reduce(0) { $0 + $1.duration }
+                ))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(PlayerStyle.muted)
                 Spacer()

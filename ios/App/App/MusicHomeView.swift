@@ -2052,6 +2052,17 @@ private extension MusicHomeView {
             // runFrameProbe().
             print("HARNESS frameProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFrameProbe() }
+        }, remainProbe: {
+            // 96-remain: the remaining-line window — waits for 95's
+            // restored marker (two-gate contract), then drives the
+            // queueRemainder shapes in the note chain, seeds the 5-row
+            // free-streaming queue (1 playing + 4 following, 32's
+            // harnessSeedIpadPane precedent) and presents the queue sheet
+            // (the remaining line is the surface). Restores the seed
+            // queue (the single finalizer moved on from 95, dfef762
+            // contract). Body in runRemainProbe().
+            print("HARNESS remainProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRemainProbe() }
         })
     }
 
@@ -5556,6 +5567,70 @@ private extension MusicHomeView {
         // 移交)——restored marker 跟在 finishSmoke 后, 链到此终结。
         TestHarness.finishSmoke()
         TestHarness.writeMarker(mode: "smoke", name: "95-frame-restored")
+    }
+
+    /// 96-remain 的 probe 本体 (fifty-fifth tail window): 从 body 的
+    /// harness 闭包里抽出来, 否则整条 async 推断链压进 body 会让
+    /// type-checker 爆炸 (2823 failed to produce diagnostic 同款)。
+    /// 免挂流: 种 5 行队列 (1 在播+4 接续, 32-queue-undo 先例) 只摆
+    /// 形状不挂流, 队列 sheet 是剩余行的证据面。
+    private func runRemainProbe() async {
+        // Serializes with 95's probe (two-gate handoff): the +3s dispatch
+        // fires while 95 still runs, so gate on 95's restored marker.
+        // Deep-drain budget 3840 (shallow anchor — no stream mount ahead
+        // of this window, see runLibrarySelectProbe for the 960s note).
+        print("HARNESS remainProbe: waiting for 95 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("95-frame-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        // 解析腿: 纯函数三形态走 note 链 (core 16 钉已钉死精确舍入,
+        // 这里只留 smoke 可见证据)。
+        func assertRemain(_ count: Int, _ seconds: Double, expect: String) {
+            let got = PlaybackState.queueRemainder(count: count, totalSeconds: seconds)
+            player.note("remain parse \(count)首/\(Int(seconds))s -> " + got
+                        + (got == expect ? " OK" : " MISMATCH"))
+        }
+        assertRemain(1, 181, expect: "接下来 1 首 · 3 分钟")
+        assertRemain(1, 29, expect: "接下来 1 首 · 不足 1 分钟")
+        assertRemain(2, 7260, expect: "接下来 2 首 · 2 小时 1 分钟")
+        print("HARNESS remainProbe: parse leg done, seeding pane queue"); fflush(stdout)
+        // 执行腿: 种 5 行免挂流队列 (1 在播+4 接续, harnessSeedIpadPane
+        // 先例——cid 递增无需真流, sheet 行不挂载), 开队列 sheet, 剩余
+        // 行 (模型侧同式重算) 硬判据 "接下来 4 首 · 12 分钟" (5 行 ×
+        // 181s = 724s → 12 分钟)。
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let liveRemain = PlaybackState.queueRemainder(
+            count: player.queue.count - player.queueIndex - 1,
+            totalSeconds: player.queue.dropFirst(player.queueIndex + 1).reduce(0) { $0 + $1.duration }
+        )
+        let remainOK = liveRemain == "接下来 4 首 · 12 分钟"
+        player.note("remain probe live line " + liveRemain
+                    + (remainOK ? " OK" : " MISMATCH") + " sheetPresented=" + String(player.isQueuePresented))
+        print("HARNESS remainProbe: live line " + liveRemain + " OK=" + String(remainOK)); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "96-remain")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("96-remain") { cont.resume() }
+        }
+        // 还原腿: 收 sheet, 队列回种子快照 (幂等写回, 防 62 先例的
+        // 种子残留), 镜像断言面走 82 免挂流契约。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.isQueuePresented == false && player.queue.count == preRows.count
+                          && player.track.bvid == preTrack.bvid
+        print("HARNESS remainProbe: restored sheetDown=" + String(!player.isQueuePresented) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("remain probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 95
+        // 移交)——restored marker 跟在 finishSmoke 后, 链到此终结。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "96-remain-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
