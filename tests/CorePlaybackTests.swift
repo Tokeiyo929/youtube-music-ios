@@ -2489,12 +2489,14 @@ struct CorePlaybackTests {
         LocalPlaylistStore.append(bvids: ["Z", "W", "V"], name: "夜跑", defaults: defaults)
         precondition(LocalPlaylistStore.merge(from: "晨跑", into: "目标", deleteSource: true, defaults: defaults) == 0, "an empty source joins nothing")
         let afterEmpty = LocalPlaylistStore.playlists(defaults: defaults)
-        precondition(afterEmpty.map { $0.name } == ["夜跑", "目标"], "dropping the source still removes an empty one")
-        precondition(afterEmpty[1].bvids == ["Y", "Z", "X"], "the empty merge left the target untouched")
+        // 夜跑 (U+591C) < 源 (U+6E90) < 目标 (U+76EE); the keep-source
+        // merge above still leaves 源 on the device.
+        precondition(afterEmpty.map { $0.name } == ["夜跑", "源", "目标"], "dropping the source still removes an empty one")
+        precondition(afterEmpty[2].bvids == ["Y", "Z", "X"], "the empty merge left the target untouched")
         precondition(LocalPlaylistStore.merge(from: "夜跑", into: "目标", deleteSource: true, defaults: defaults) == 2, "only the newcomers join the drop-source merge")
         let final = LocalPlaylistStore.playlists(defaults: defaults)
-        precondition(final.map { $0.name } == ["目标"], "the dropped source is gone in the same write")
-        precondition(final[0].bvids == ["Y", "Z", "X", "W", "V"], "the dropped source's order rides after the existing ones")
+        precondition(final.map { $0.name } == ["源", "目标"], "the dropped source is gone in the same write")
+        precondition(final[1].bvids == ["Y", "Z", "X", "W", "V"], "the dropped source's order rides after the existing ones")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round
