@@ -101,6 +101,7 @@ struct CorePlaybackTests {
         brightnessDragChecks()
         volumeDragChecks()
         videoZoomChecks()
+        fullscreenLockChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2717,6 +2718,19 @@ struct CorePlaybackTests {
         precondition(PlaybackState.videoZoomClamped(anchor: 2.5, magnification: 2) == 3, "the scale clamps at three times")
         precondition(PlaybackState.videoZoomClamped(anchor: 1.4, magnification: 0.5) == 1, "the scale never shrinks below the natural size")
         precondition(PlaybackState.videoZoomClamped(anchor: 2, magnification: 0) == 1, "a zeroed magnification collapses to the natural size")
+    }
+
+    /// 89's fullscreen lock: the tap policy swallows everything while
+    /// locked (even an open drawer's dismissal), keeps the drawer-first
+    /// order unlocked, and the auto-hide countdown only runs unlocked —
+    /// a hidden lock is a dead screen.
+    static func fullscreenLockChecks() {
+        precondition(PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: true, isLocked: true) == .ignored, "the lock swallows an open drawer's dismissal too")
+        precondition(PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: false, isLocked: true) == .ignored, "a locked screen never toggles the controls")
+        precondition(PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: true, isLocked: false) == .dismissDrawer, "an unlocked tap dismisses the drawer first")
+        precondition(PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: false, isLocked: false) == .toggleControls, "an unlocked tap toggles the controls")
+        precondition(!PlaybackState.fullscreenLockAutoHide(isLocked: true), "the lock button never auto-hides")
+        precondition(PlaybackState.fullscreenLockAutoHide(isLocked: false), "the controls keep their countdown unlocked")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round

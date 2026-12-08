@@ -893,6 +893,26 @@ struct PlaybackState {
         min(max(anchor * magnification, 1), 3)
     }
 
+    /// 89's fullscreen lock (Bilibili's 锁定): what a background tap on
+    /// the fullscreen surface does. The lock swallows everything — even
+    /// an open drawer's dismissal — so a locked screen never changes any
+    /// overlay state; an unlocked screen keeps the drawer-first then
+    /// controls-toggle order.
+    enum FullscreenTapPolicy { case dismissDrawer, toggleControls, ignored }
+
+    static func fullscreenTapPolicy(showsDanmakuSettings: Bool, isLocked: Bool) -> FullscreenTapPolicy {
+        if isLocked { return .ignored }
+        return showsDanmakuSettings ? .dismissDrawer : .toggleControls
+    }
+
+    /// 89's fullscreen lock: whether the controls overlay keeps its
+    /// auto-hide countdown. The lock's own button must stay visible
+    /// forever — a hidden lock is a dead screen — so locking suspends
+    /// the countdown and unlocking restarts it.
+    static func fullscreenLockAutoHide(isLocked: Bool) -> Bool {
+        !isLocked
+    }
+
     /// The Songs library sheet's sort orders (YTM's Library → Songs):
     /// title, most-recent play, or play count.
     enum LibrarySort: String, CaseIterable {

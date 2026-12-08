@@ -515,6 +515,14 @@ struct VideoFullscreenView: View {
     @State private var allowTop = true
     @State private var allowBottom = true
     @State private var showsDanmakuSettings = false
+    /// 89's fullscreen lock (Bilibili's 锁定): session-local, so a
+    /// re-presentation starts unlocked. While locked the controls overlay
+    /// is replaced by the unlock button alone — the picture, the danmaku
+    /// and the captions keep playing, but no tap can re-show or dismiss
+    /// any overlay (the tap policy swallows everything), and the
+    /// auto-hide countdown stops mattering because the controls are not
+    /// rendered at all.
+    @State private var isLocked = false
     /// The 密度 cap seeds from the persisted probe channel so a probe can
     /// arm it before this view is first presented (the drawer's own taps
     /// stay session-local, same family as opacity/speed). Re-presenting
@@ -555,7 +563,33 @@ struct VideoFullscreenView: View {
                 SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues,
                                     fallbackNow: model.progress * model.duration)
             }
-            if showsControls {
+            if isLocked {
+                // The lock's own button is the only thing on screen: B站's
+                // locked surface keeps a single unlock affordance at the
+                // top-left while the video, danmaku and captions continue
+                // underneath. A hidden lock would be a dead screen, so
+                // this button never auto-hides.
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isLocked = false
+                        // Restart the auto-hide countdown; if the old
+                        // countdown is still alive it will simply win a
+                        // little earlier — B站's unlock behaves the same.
+                        showsControls = true
+                    }
+                    model.note("unlocked")
+                } label: {
+                    Image(systemName: "lock.open.fill")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color.black.opacity(0.4)))
+                }
+                .accessibilityLabel("解锁屏幕")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(16)
+                .transition(.opacity)
+            } else if showsControls {
                 controls
                     .transition(.opacity)
             }
@@ -588,19 +622,26 @@ struct VideoFullscreenView: View {
             }
         }
         .onTapGesture {
-            // The drawer takes the tap first: while it is up, a tap
-            // dismisses it instead of toggling the controls, matching how
-            // the site's drawer swallows background taps.
-            if showsDanmakuSettings {
+            // The tap policy: the lock takes the tap first (a locked
+            // surface never changes any overlay state, not even an open
+            // drawer's dismissal), then the drawer, then the controls —
+            // the same drawer-first order the site's surface keeps.
+            switch PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: showsDanmakuSettings, isLocked: isLocked) {
+            case .dismissDrawer:
                 withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = false }
-            } else {
+            case .toggleControls:
                 withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
+            case .ignored:
+                break
             }
         }
         .task(id: showsControls) {
             // The system player's auto-hide: any re-show cancels this and
             // restarts the countdown.
-            guard showsControls else { return }
+            // The lock's button must stay visible forever, so while
+            // locked the countdown never runs (a hidden lock is a dead
+            // screen). Unlocking restarts the countdown via the id change.
+            guard showsControls, !isLocked else { return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             withAnimation(.easeInOut(duration: 0.2)) { showsControls = false }
         }
@@ -618,6 +659,17 @@ struct VideoFullscreenView: View {
                 withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = true }
                 model.note("drawer drill armed")
             }
+            // 89's lock drill: the same onAppear-consumes-the-key pattern
+            // as the drawer drill — a probe arms the channel before the
+            // fullscreen view presents, so onAppear lands with the lock
+            // already on and the capture freezes the locked surface
+            // without UI automation. The key is cleared here so a
+            // user-driven re-presentation never locks on its own.
+            if UserDefaults.standard.bool(forKey: "fullscreen_lock_armed") {
+                UserDefaults.standard.removeObject(forKey: "fullscreen_lock_armed")
+                withAnimation(.easeInOut(duration: 0.2)) { isLocked = true }
+                model.note("lock drill armed")
+            }
         }
     }
 
@@ -631,6 +683,25 @@ struct VideoFullscreenView: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("退出全屏")
+                Button {
+                    // Locking freezes the surface: the controls hide and
+                    // the auto-hide countdown stops mattering because the
+                    // locked overlay renders only the unlock button. An
+                    // open drawer stays put — the locked tap policy
+                    // swallows everything, so B站's locked surface can
+                    // only be left via this button.
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isLocked = true
+                        showsControls = false
+                    }
+                    model.note("locked")
+                } label: {
+                    Image(systemName: "lock.fill")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("锁定屏幕")
                 Text(model.track.title)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.white)
