@@ -2559,7 +2559,9 @@ struct CorePlaybackTests {
         // raw write also drops 目标B's pin, so the tail returns to plain
         // name order.
         defaults.set(["夜跑", "幽灵"], forKey: PinnedPlaylistStore.storageKey)
-        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "通勤", "目标B"], "a stale pin name never invents a row")
+        // 目 (U+76EE) sorts before 通 (U+901A), so the unpinned tail is
+        // codepoint order, not the lists' creation order.
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "目标B", "通勤"], "a stale pin name never invents a row")
     }
 
     /// feat 71 无痕播放 (IncognitoGate): the record gate is all-or-nothing
