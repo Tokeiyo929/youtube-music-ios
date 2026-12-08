@@ -967,7 +967,7 @@ struct PlaybackState {
         guard let marker = url.range(of: "/video/", options: .caseInsensitive) else { return nil }
         let rest = String(url[marker.upperBound...])
         let end = rest.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" })
-        let segment = end.map { String(rest[..< $0]) } ?? rest
+        let segment = end.map { String(rest[..<$0]) } ?? rest
         return segment.hasPrefix("BV") && segment.count > 2 ? segment : nil
     }
 
