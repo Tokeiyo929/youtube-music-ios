@@ -1474,10 +1474,22 @@ private extension MusicHomeView {
             // listenLaterBvids 与 storage 一致; 开曲库 sheet 冻结「稍后听」
             // 入口 + 计数, ack 后 toggle 回头去 + remove + 再 add (upsert
             // 顶到首位顺序断言), clearAll + harnessRestoreQueue 回预态;
-            // finishSmoke 单点兜底从 63 移交到本 probe 的自身完成路径
-            // (dfef762 契约)。本体在 runListenLaterProbe()。
+            // finishSmoke 单点兜底再从本 probe 移交到 65 (dfef762 契约)。
+            // 本体在 runListenLaterProbe()。
             print("HARNESS listenLaterProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runListenLaterProbe() }
+        }, favImportProbe: {
+            // 65-fav-import: 收藏夹导入的净零探测——等 64 的 restored
+            // marker 串行化 (双门契约), 种 3 行免挂流队列 (bvid 与导入
+            // 条目共享), 开曲库 sheet + FavImportPage 冻结输入面 marker,
+            // ack 后 applyFavImport 走 store 半体 (行全走已入队 skip,
+            // 零挂载腿; 第 4 条假 bvid 走 cid-hop skip), 断言歌单 bvid
+            // 精确序 + 合并重导 (append 去重 joined 0) + 队列不增 +
+            // skip 行两头都不入; 删歌单 + 快照还原 + finishSmoke 单点
+            // 兜底从 64 移交到本 probe 的自身完成路径 (dfef762 契约)。
+            // 本体在 runFavImportProbe()。
+            print("HARNESS favImportProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFavImportProbe() }
         })
     }
 
@@ -2266,8 +2278,8 @@ private extension MusicHomeView {
     // (toggle→store+镜像 reload, 零网络腿, 队列零触碰), 断言镜像置顶顺序
     // [2,1,0]; 开曲库 sheet 冻结「稍后听」入口+计数 marker 后 ack, 再走
     // toggle 回头去 + 重复 add (upsert 顶到首位顺序断言) + 单条 remove +
-    // clearAll 全落 note 链; finishSmoke 单点兜底从 63 移交到本 probe 的
-    // 自身完成路径 (dfef762 契约)。
+    // clearAll 全落 note 链; finishSmoke 单点兜底再从本 probe 移交到 65
+    // (dfef762 契约)。
     func runListenLaterProbe() async {
         // Serializes with 63's probe (two-gate handoff, CI 47941000118):
         // the +3s dispatch fires while 63 still runs, so gate on 63's
@@ -2340,6 +2352,93 @@ private extension MusicHomeView {
         player.isLibraryPresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.note("listen later probe restored")
+        // Two-gate handoff to 65 (CI 47941000118): the capture ack is the
+        // same file this probe's own waitForAck polls, so the next window
+        // gates on this restored marker instead — 65's seed can't race this
+        // restore leg across await points. The single finalizer moved to
+        // runFavImportProbe (dfef762 contract) — done.txt only after the
+        // last window's own teardown, never from a concurrent timer
+        // (47722516304).
+        TestHarness.writeMarker(mode: "smoke", name: "64-listen-later-restored")
+    }
+
+    // 65-fav-import: 收藏夹导入的净零探测——等 64 的 restored marker 串
+    // 行化 (双门契约), 快照队列后种 3 行免挂流队列 (bvid 与导入条目共享),
+    // 开曲库 sheet 再叠 FavImportPage 输入面冻结 marker (输入框+按钮,
+    // 零网络腿); ack 后 applyFavImport 走 store 半体: 共享行全命中已入队
+    // skip (零挂载腿), 第 4 条假 bvid 走 cid-hop skip (唯一网络腿 ~2s),
+    // 断言歌单 bvid 精确序 + 二次合并重导 (append 去重 joined 0, store
+    // 序不变) + 队列零增长 + 假 bvid 两头都不入; 删歌单 + 快照还原 +
+    // finishSmoke 单点兜底从 64 移交到本 probe 的自身完成路径 (dfef762
+    // 契约)。
+    func runFavImportProbe() async {
+        print("HARNESS favImportProbe probe: waiting for 64 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("64-listen-later-restored", retries: 3840) { cont.resume() }
+        }
+        // Same stale-state defense as the queue seeds: a previous run's
+        // probe playlist would break the exact-order assertion, and
+        // UserDefaults outlives the app process.
+        let folder = "收藏夹 favprobe"
+        LocalPlaylistStore.delete(folder)
+        player.refreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedFavImportQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // Import items share the seeded rows' bvids so every resolved row
+        // rides the already-queued skip; the fake bvid misses the queue and
+        // its cid hop fails, exercising the skip branch. Item order fixes
+        // the playlist's expected bvid order.
+        let items = (0..<3).map { i in
+            BiliSearchItem(bvid: "BVfav\(i)", title: "fav\(i)", author: "probe",
+                           durationSeconds: 60, pic: nil, play: 0)
+        } + [BiliSearchItem(bvid: "BVfavfake", title: "favfake", author: "probe",
+                            durationSeconds: 60, pic: nil, play: 0)]
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.isFavImportPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        let seeded = player.queue.map(\.bvid)
+        let seededOK = seeded == ["BVfav0", "BVfav1", "BVfav2"]
+        player.note("fav import probe seeded=\(seededOK) queue=\(player.queue.count)")
+        print("HARNESS favImportProbe probe: seeded=\(seededOK) queue=\(player.queue.count), sheets up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "65-fav-import")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("65-fav-import") { cont.resume() }
+        }
+        // Pass 1: the store half only — three shared rows join, the fake
+        // row's cid hop fails and skips both ends, and the queue must come
+        // out unchanged (the skip path never appends).
+        let added = await player.applyFavImport(items: items, folderTitle: folder)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let stored = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
+        let orderOK = stored == ["BVfav0", "BVfav1", "BVfav2"]
+        let queueUntouched = player.queue.map(\.bvid) == ["BVfav0", "BVfav1", "BVfav2"]
+        let fakeQueued = player.queue.contains(where: { $0.bvid == "BVfavfake" })
+        // Merge re-apply (cloud-restore idempotence): the same items fold
+        // into the existing list — append dedupes to 0 and the store's
+        // order stays put.
+        let readded = await player.applyFavImport(items: items, folderTitle: folder)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let afterMerge = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
+        let mergeOK = afterMerge == ["BVfav0", "BVfav1", "BVfav2"]
+        print("HARNESS favImportProbe probe: added=\(added) order=\(orderOK) queueOk=\(queueUntouched) fakeQueued=\(fakeQueued) readded=\(readded) merge=\(mergeOK) fakeStored=\(afterMerge.contains("BVfavfake"))"); fflush(stdout)
+        player.note("fav import probe added=\(added) order=\(orderOK) queueOk=\(queueUntouched) merge=\(mergeOK)")
+        player.isFavImportPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Teardown: drop the probe playlist, then hand the queue back to
+        // exactly what 64's window left behind (same restore contract as
+        // the dedupe probe).
+        LocalPlaylistStore.delete(folder)
+        player.refreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS favImportProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
+        player.note("fav import probe restored")
         // Evidence complete: done.txt only after this final probe's own
         // teardown — never from a concurrent timer (47722516304).
         TestHarness.finishSmoke()

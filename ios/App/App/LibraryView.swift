@@ -144,6 +144,15 @@ struct LibraryView: View {
                                   systemImage: "bookmark")
                                 .foregroundStyle(Color.primary)
                         }
+                        // 收藏夹导入 entry (feat 65, no YTM counterpart):
+                        // opens the link/fid field sheet over this sheet,
+                        // same row shape as the two above.
+                        Button {
+                            player.isFavImportPresented = true
+                        } label: {
+                            Label("导入收藏夹", systemImage: "square.and.arrow.down")
+                                .foregroundStyle(Color.primary)
+                        }
                     }
                     // 电台 (YTM's Library → radio seeds): the tracks 加入
                     // 电台-ed from the row menus, newest first. A seed row
@@ -268,6 +277,11 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $player.isListenLaterPresented) {
             ListenLaterPage().environment(player)
+        }
+        // 收藏夹导入 sheet over the library (the History/Listen Later
+        // page's sibling): the link field page owns its own progress line.
+        .sheet(isPresented: $player.isFavImportPresented) {
+            FavImportPage().environment(player)
         }
     }
 

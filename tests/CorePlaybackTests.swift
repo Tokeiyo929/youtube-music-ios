@@ -19,6 +19,7 @@ struct CorePlaybackTests {
         libraryVisibleIndicesChecks()
         queueDeduplicationChecks()
         listenLaterChecks()
+        biliFavChecks()
         dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
@@ -510,6 +511,98 @@ struct CorePlaybackTests {
         precondition(LocalListenLater.entries(defaults: defaults).isEmpty, "the clear empties the list")
         precondition(LocalListenLater.title(for: "C", defaults: defaults) == nil, "the title table clears with the list")
         precondition(LocalListenLater.pic(for: "C", defaults: defaults) == nil, "the cover table clears with the list")
+    }
+
+    /// 收藏夹导入(feat 65): decodeMedias 的 bv 兜底/失效行剔除/total
+    /// 搭载、itemsParams 的指纹族形状、decodeFolderInfo、parseFid 的双
+    /// 形态解析。每条规则单独一组钉,不混组。
+    static func biliFavChecks() {
+        // decodeMedias: a full row maps bvid/title/author/duration and
+        // https-ifies the cover; media_count rides along as total. play is
+        // not carried — fav rows don't report it.
+        let full = """
+        {"code":0,"data":{"info":{"title":"我的收藏","media_count":7},
+         "medias":[{"id":1,"type":2,"bvid":"BVfull","title":"夜跑","duration":301,
+          "cid":9911,"cover":"//i0.hdslb.com/x.jpg","upper":{"name":"阿强"}}]}}
+        """.data(using: .utf8)!
+        guard let decoded = BiliFav.decodeMedias(full) else {
+            preconditionFailure("a well-formed fav payload decodes")
+        }
+        precondition(decoded.total == 7, "media_count rides as the total")
+        precondition(decoded.items.count == 1, "one row decodes")
+        let item = decoded.items[0]
+        precondition(item.bvid == "BVfull" && item.title == "夜跑" && item.author == "阿强", "row fields map by name")
+        precondition(item.durationSeconds == 301, "duration comes inline in seconds")
+        precondition(item.pic?.absoluteString == "https://i0.hdslb.com/x.jpg", "the protocol-relative cover https-ifies")
+
+        // bv fallback: the legacy field name fills the same slot.
+        let legacy = """
+        {"data":{"medias":[{"id":2,"type":2,"bv":"BVlegacy","title":"旧字段行","duration":120}]}}
+        """.data(using: .utf8)!
+        guard let legacyDecoded = BiliFav.decodeMedias(legacy) else {
+            preconditionFailure("a bv-only payload still decodes")
+        }
+        precondition(legacyDecoded.items[0].bvid == "BVlegacy", "bv fills bvid when bvid is absent")
+
+        // Junk rows drop: non-audio (type≠2), zero duration, blank title.
+        let junk = """
+        {"data":{"medias":[
+          {"id":3,"type":24,"bvid":"BVfolder","title":"子夹","duration":10},
+          {"id":4,"type":2,"bvid":"BVzero","title":"零时长","duration":0},
+          {"id":5,"type":2,"bvid":"BVblank","title":"","duration":10},
+          {"id":6,"type":2,"bvid":"BVgood","title":"活着","duration":60}]}}
+        """.data(using: .utf8)!
+        guard let junkDecoded = BiliFav.decodeMedias(junk) else {
+            preconditionFailure("a payload with junk rows still decodes")
+        }
+        precondition(junkDecoded.items.map { $0.bvid } == ["BVgood"], "only the audio row with a title and duration survives")
+
+        // Missing bvid identity entirely drops too.
+        let noBvid = """
+        {"data":{"medias":[{"id":7,"type":2,"title":"无 bv","duration":10}]}}
+        """.data(using: .utf8)!
+        guard let noBvidDecoded = BiliFav.decodeMedias(noBvid) else {
+            preconditionFailure("a rowless payload still decodes")
+        }
+        precondition(noBvidDecoded.items.isEmpty, "a row without bv identity drops out")
+
+        // Empty medias is a legal shape (未登录/私夹); a missing data
+        // block is not decodeable — the two are distinct.
+        let empty = #"{"code":0,"data":{"medias":[],"info":{"title":"空夹","media_count":0}}}"#.data(using: .utf8)!
+        guard let emptyDecoded = BiliFav.decodeMedias(empty) else {
+            preconditionFailure("an empty folder decodes")
+        }
+        precondition(emptyDecoded.items.isEmpty && emptyDecoded.total == 0, "an empty folder yields no rows")
+        precondition(BiliFav.decodeMedias(#"{"code":-404}"#.data(using: .utf8)!) == nil, "a payload without data fails decode")
+
+        // itemsParams: the core keys are deterministic and the page size
+        // is 20; the fingerprint family rides the signed leg only.
+        let params = BiliFav.itemsParams(fid: "654321", page: 2)
+        precondition(params["media_id"] == "654321" && params["pn"] == "2", "fid and page ride the params")
+        precondition(params["ps"] == "20" && params["order"] == "mtime", "the page size is 20, mtime order")
+        precondition(params == BiliFav.itemsParams(fid: "654321", page: 2), "the params are deterministic")
+        let bareParams = params
+            .filter { !$0.key.hasPrefix("dm_") && $0.key != "web_location" && !$0.key.hasPrefix("x-bili-") }
+            .map { "\($0.key)=\($0.value)" }.joined(separator: "&")
+        precondition(bareParams.contains("media_id=654321"), "the bare leg keeps the fid")
+        precondition(!bareParams.contains("dm_") && !bareParams.contains("x-bili-") && !bareParams.contains("web_location"),
+                     "the bare leg strips the whole fingerprint family")
+
+        // decodeFolderInfo: the folder page's title, nil on a missing body.
+        let folder = #"{"code":0,"data":{"id":42,"title":"精选集","media_count":3}}"#.data(using: .utf8)!
+        precondition(BiliFav.decodeFolderInfo(folder) == "精选集", "the folder page carries its title")
+        precondition(BiliFav.decodeFolderInfo(#"{"code":-404}"#.data(using: .utf8)!) == nil, "a bodyless folder page reads nil")
+
+        // parseFid: pure digits pass through, the URL form picks media_id,
+        // mid= is the fallback spelling, whitespace trims.
+        precondition(BiliFav.parseFid("654321") == "654321", "bare digits are a fid")
+        precondition(BiliFav.parseFid(" https://space.bilibili.com/1/favlist?media_id=654321") == "654321", "the media_id query picks the fid")
+        precondition(BiliFav.parseFid("https://x.com/f?mid=987&foo=1") == "987", "mid= picks the fid and stops at &")
+        precondition(BiliFav.parseFid("  12345 ") == "12345", "whitespace trims before the digit check")
+        precondition(BiliFav.parseFid("fav/654321") == nil, "a path without a query is not a fid")
+        precondition(BiliFav.parseFid("media_id=abc") == nil, "a non-numeric value is not a fid")
+        precondition(BiliFav.parseFid("") == nil, "an empty string is not a fid")
+        precondition(BiliFav.parseFid("https://space.bilibili.com/1/favlist") == nil, "a favlist URL without the query is not a fid")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's

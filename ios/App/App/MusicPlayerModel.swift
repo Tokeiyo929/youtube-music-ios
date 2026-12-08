@@ -47,6 +47,10 @@ final class MusicPlayerModel {
     /// the library, entered from the library's 稍后听 row — same shape as
     /// the History flag above.
     var isListenLaterPresented = false
+    /// The 收藏夹导入 sheet (feat 65, no YTM counterpart): a sheet over
+    /// the library, entered from the library's 导入收藏夹 row — same
+    /// shape as the History flag above.
+    var isFavImportPresented = false
     /// 31-playlist-select's harness-only detail sheet: the root presents
     /// PlaylistDetailView directly (the library sheet's own detail state is
     /// unreachable from the probe, and the smoke chain's tail surface is
@@ -641,6 +645,33 @@ final class MusicPlayerModel {
         }
         queueIndex = 0
         print("HARNESS dedupe queue seed: index=\(queueIndex) count=\(queue.count) dupAt=2"); fflush(stdout)
+    }
+
+    /// Test-only seed for 65-fav-import: three stream-free rows (cid=0)
+    /// whose bvids are exactly the import items' shared keys — every
+    /// resolved import row rides applyFavImport's already-queued skip, so
+    /// the store half runs with zero mount legs and the queue must come
+    /// out unchanged. The playing cursor parks at 0 like the dedupe seed.
+    func harnessSeedFavImportQueue() {
+        let base = DemoTrack.bilibiliSample
+        queue = (0..<3).map { i -> DemoTrack in
+            DemoTrack(
+                title: "fav\(i)",
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVfav\(i)",
+                cid: 0,
+                duration: base.duration,
+                playCount: base.playCount,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        queueIndex = 0
+        print("HARNESS fav import queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
     /// Test-only restore for 52-clear-played: writes the captured Any?
@@ -1733,6 +1764,92 @@ final class MusicPlayerModel {
         if let toast = PlaybackState.appendedToast(count: rows.count) {
             await showAppendToast(toast)
         }
+    }
+
+    // MARK: 收藏夹导入 (feat 65)
+
+    /// The import sheet's live status line ("第 2 页…"), nil when idle. The
+    /// sheet reads it instead of a toast so a multi-page pull reports as it
+    /// goes.
+    private(set) var favImportStatus: String?
+
+    /// The playlists page's B 站收藏夹导入: a shared folder link or bare
+    /// fid pulls page by page, and every valid row joins the catalog and
+    /// the new playlist. Unrecognized input and a pull that returns
+    /// nothing both note and return nil (the sheet's failure line); the
+    /// fetch half stops at 5 pages (100 rows) so a huge folder can't run
+    /// the network leg forever.
+    @discardableResult
+    func importBiliFavorites(input: String) async -> String? {
+        guard let fid = BiliFav.parseFid(input) else {
+            note("fav import bad input")
+            return nil
+        }
+        let title = await BiliDirectClient.shared.favFolderTitle(fid: fid) ?? "收藏夹 \(fid)"
+        var all: [BiliSearchItem] = []
+        var total = 0
+        for page in 1...5 {
+            favImportStatus = "导入中 第 \(page) 页…"
+            guard let leg = try? await BiliDirectClient.shared.favFolderItems(fid: fid, page: page) else {
+                note("fav import page \(page) failed")
+                break
+            }
+            total = leg.total
+            all.append(contentsOf: leg.items)
+            if all.count >= leg.total { break }
+        }
+        guard !all.isEmpty else {
+            favImportStatus = nil
+            note("fav import empty")
+            return nil
+        }
+        let added = await applyFavImport(items: all, folderTitle: title)
+        favImportStatus = nil
+        note("fav import \(added) into \(title) (folder total \(total))")
+        return "已导入 \(added) 首到《\(title)》"
+    }
+
+    /// The import's catalog+store half, callable without the network leg:
+    /// rows resolve their missing cid through the same pagelist hop the
+    /// search append uses, then join the queue (the catalog a playlist
+    /// projects from) and their bvids join the playlist store. A row
+    /// already in the queue only joins the playlist — queueing it twice
+    /// would duplicate it like any other append; a row whose cid hop fails
+    /// skips both ends, since a stored bvid without a catalog row is
+    /// invisible anyway. Same-named playlist folds into the cloud-restore
+    /// merge shape (create when new, append the missing bvids when not).
+    /// The smoke probe drives this half directly, so the queue/store write
+    /// chain stays testable with zero network.
+    @discardableResult
+    func applyFavImport(items: [BiliSearchItem], folderTitle: String) async -> Int {
+        for item in items {
+            if queue.contains(where: { $0.bvid == item.bvid }) {
+                continue
+            }
+            guard let cid = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid),
+                  cid != 0 else {
+                note("fav import no cid \(item.bvid)")
+                continue
+            }
+            queue.append(Self.searchTrack(item, cid: cid, album: "收藏夹"))
+        }
+        let bvids = items.filter { item in queue.contains(where: { $0.bvid == item.bvid }) }.map(\.bvid)
+        if bvids.isEmpty {
+            note("fav import nothing resolved")
+            return 0
+        }
+        let joined: Int
+        if LocalPlaylistStore.playlists().contains(where: { $0.name == folderTitle }) {
+            joined = LocalPlaylistStore.append(bvids: bvids, name: folderTitle)
+        } else {
+            LocalPlaylistStore.create(folderTitle)
+            joined = LocalPlaylistStore.append(bvids: bvids, name: folderTitle)
+        }
+        refreshPlaylists()
+        if bvids.count > joined {
+            note("fav import \(bvids.count - joined) already listed")
+        }
+        return bvids.count
     }
 
     /// The artist page's rows: catalog indices whose artist matches the

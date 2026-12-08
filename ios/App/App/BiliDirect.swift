@@ -751,6 +751,97 @@ enum BiliRanking {
     }
 }
 
+// MARK: - 收藏夹(feat 65)
+
+/// x/v3/fav/resource/list 行解码 + fid 链接解析。media 行 bvid 走 bv
+/// 字段兜底(两字段名共存);非音频行(type≠2)/缺 bv/空标题/零时长
+/// 行剔除——播放链必需键,与 search/ranking 行同契约。cid 不在行内,
+/// 入队时走 pagelist 现解(与搜索链同跳)。
+/// 行模型直接用 BiliSearchItem:入队/详情路径整条复用搜索链。
+/// 纯函数,core 测试钉 bv 兜底、失效行剔除、fid 双形态解析。
+enum BiliFav {
+    /// code 信封:签名腿 code 非 0 时打日志换裸腿(与 gaia 降级日志同形)。
+    struct CodeEnvelope: Decodable { let code: Int }
+
+    /// 请求参数:核心参数 + space 同族 SPA 指纹(收藏页与空间页同
+    /// 遥测画像;裸腿按 key 前缀剔除指纹族,保留纯核心串)。
+    static func itemsParams(fid: String, page: Int) -> [String: String] {
+        var params: [String: String] = [
+            "media_id": fid,
+            "pn": String(page),
+            "ps": "20",
+            "keyword": "",
+            "order": "mtime",
+            "type": "0",
+            "tid": "0",
+            "platform": "web",
+        ]
+        for (name, value) in BiliSpace.fingerprint { params[name] = value }
+        return params
+    }
+
+    /// 列表页解码:data.medias → [BiliSearchItem],data.info.media_count
+    /// → total(行数 0 + total>0 是降级信号,由调用方判读)。宽容 decode:
+    /// 缺行不炸,未登录/私夹回空数组是合法形状。
+    static func decodeMedias(_ data: Data) -> (items: [BiliSearchItem], total: Int)? {
+        struct Media: Decodable {
+            let bvid: String?
+            let bv: String?
+            let title: String?
+            let upper: Upper?
+            let duration: Int
+            let cover: String?
+            let type: Int
+            struct Upper: Decodable { let name: String? }
+        }
+        struct Info: Decodable { let title: String?; let media_count: Int? }
+        struct Payload: Decodable {
+            struct Body: Decodable { let medias: [Media]?; let info: Info? }
+            let data: Body?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let body = payload.data else { return nil }
+        let items = (body.medias ?? []).compactMap { m -> BiliSearchItem? in
+            guard m.type == 2, let bvid = m.bvid ?? m.bv, !bvid.isEmpty,
+                  m.duration > 0, let title = m.title, !title.isEmpty else { return nil }
+            return BiliSearchItem(
+                bvid: bvid,
+                title: title,
+                author: m.upper?.name ?? "",
+                durationSeconds: m.duration,
+                pic: m.cover.flatMap(BiliSearch.httpsPic),
+                play: 0
+            )
+        }
+        return (items: items, total: body.info?.media_count ?? 0)
+    }
+
+    /// 收藏夹元信息(x/v3/fav/folder/info):data.title。缺 data 归 nil。
+    static func decodeFolderInfo(_ data: Data) -> String? {
+        struct Payload: Decodable {
+            struct Body: Decodable { let title: String? }
+            let data: Body?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        return payload.data?.title
+    }
+
+    /// fid 链接解析双形态:纯数字直通(手填);URL 抓 media_id= 或
+    /// mid= 后续数字段(分享链接 query 参数,数字段止于 & 或行尾)。
+    /// 命中返回 fid 串,不命中 nil(调用方 note 报格式)。
+    static func parseFid(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        if t.allSatisfy({ $0.isNumber }) { return t }
+        for key in ["media_id=", "mid="] {
+            guard let r = t.range(of: key) else { continue }
+            let digits = t[r.upperBound...].prefix { $0.isNumber }
+            if !digits.isEmpty { return String(digits) }
+        }
+        return nil
+    }
+}
+
 // MARK: - UP 主投稿
 
 /// space/wbi/arc/search 的风控指纹参数。space 搜索端点在缺这些 SPA
@@ -1034,6 +1125,56 @@ final class BiliDirectClient {
             throw BiliDirectError.badSpaceResponse
         }
         return items
+    }
+
+    /// 收藏夹内容页：x/v3/fav/resource/list。wbi 族同 space 投稿列表
+    /// （media_id=收藏夹 fid，pn/ps 翻页，每页 20）。主腿带签名+SPA
+    /// 指纹+真 buvid 对+浏览器 UA；老端点历史上免签也可达，签名腿
+    /// code 非 0 时换无签名裸腿重试一次。行数 0 + medias_count>0 是
+    /// 降级信号（与 related/ranking 的空态契约一致），真空夹
+    /// （medias_count==0）由调用方按"空收藏夹"提示。
+    func favFolderItems(fid: String, page: Int) async throws -> (items: [BiliSearchItem], total: Int) {
+        let cookie = try await realBuvidCookie()
+        // 主腿：wbi 签名。
+        let key = try await wbiKeyWithRefresh()
+        var params = BiliFav.itemsParams(fid: fid, page: page)
+        params["wts"] = String(Int(Date().timeIntervalSince1970))
+        let signedURL = URL(string: "https://api.bilibili.com/x/v3/fav/resource/list?\(WbiSign.signedQuery(params, key: key))")!
+        let (signedData, signedResp) = try await session.data(
+            for: request(url: signedURL, referer: "https://space.bilibili.com/", cookie: cookie)
+        )
+        if let page = BiliFav.decodeMedias(signedData) {
+            return (page.items, page.total)
+        }
+        if let code = (try? JSONDecoder().decode(BiliFav.CodeEnvelope.self, from: signedData))?.code, code != 0 {
+            print("FAV signed code=\(code), trying unsigned leg"); fflush(stdout)
+        }
+        // 降级腿：无签名裸端点（老客户端形状）。
+        let bareParams = BiliFav.itemsParams(fid: fid, page: page)
+            .filter { !$0.key.hasPrefix("dm_") && $0.key != "web_location" && !$0.key.hasPrefix("x-bili-") }
+            .map { "\($0.key)=\($0.value)" }.joined(separator: "&")
+        guard let bareURL = URL(string: "https://api.bilibili.com/x/v3/fav/resource/list?\(bareParams)") else {
+            throw BiliDirectError.badFavResponse
+        }
+        let (bareData, bareResp) = try await session.data(
+            for: request(url: bareURL, referer: "https://space.bilibili.com/", cookie: cookie)
+        )
+        guard (bareResp as? HTTPURLResponse)?.statusCode == 200,
+              let page = BiliFav.decodeMedias(bareData) else {
+            print("FAV bare decode fail: \(String(data: bareData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badFavResponse
+        }
+        return (page.items, page.total)
+    }
+
+    /// 收藏夹元信息：x/v3/fav/folder/info 免签游客可达。失败归 nil，
+    /// 由调用方回退默认名——导入的主价值在曲目，名字只是锦上添花。
+    func favFolderTitle(fid: String) async -> String? {
+        guard let url = URL(string: "https://api.bilibili.com/x/v3/fav/folder/info?media_id=\(fid)") else { return nil }
+        guard let (data, response) = try? await session.data(
+            for: request(url: url, referer: "https://space.bilibili.com/")
+        ), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return BiliFav.decodeFolderInfo(data)
     }
 
     /// 相关推荐：x/web-interface/archive/related。免签名游客可达，
@@ -1390,6 +1531,7 @@ enum BiliDirectError: Error {
     case badSpaceResponse
     case badRelatedResponse
     case badRankingResponse
+    case badFavResponse
     case badBvid
 }
 

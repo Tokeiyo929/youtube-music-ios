@@ -995,6 +995,72 @@ struct ListenLaterPage: View {
     }
 }
 
+/// The 收藏夹导入 sheet (feat 65, no YTM counterpart — B 站's shared
+/// favorites folder): one link/fid field, an import button, and the live
+/// status line. The import runs the model's two halves — the page pull
+/// (network) then applyFavImport (catalog+playlist writes) — and the
+/// sheet reports the one-line outcome; failures surface as the same line
+/// instead of a toast so a failed pull stays readable.
+struct FavImportPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+    /// The field holds a shared link (…favlist?media_id=…) or bare digits;
+    /// BiliFav.parseFid sorts the shapes out.
+    @State private var input = ""
+    /// The import's outcome line, nil while a run is in flight or before
+    /// the first attempt. favImportStatus (the model's own) carries the
+    /// in-flight progress.
+    @State private var outcome: String?
+    @State private var isImporting = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("收藏夹链接或 fid", text: $input)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .disabled(isImporting)
+                } footer: {
+                    Text("粘贴 B 站收藏夹分享链接（含 media_id=…）或纯数字 fid；导入的曲目加入队列并新建歌单，同名歌单只补缺的曲目。")
+                }
+                Section {
+                    Button {
+                        isImporting = true
+                        outcome = nil
+                        Task {
+                            let result = await player.importBiliFavorites(input: input)
+                            outcome = result ?? "导入失败：检查链接或网络"
+                            isImporting = false
+                        }
+                    } label: {
+                        Label("导入", systemImage: "square.and.arrow.down")
+                    }
+                    .disabled(isImporting || input.trimmingCharacters(in: .whitespaces).isEmpty)
+                    // Progress (第 N 页…) and the finished outcome share
+                    // one line — both are transient, both read best in place.
+                    if isImporting, let status = player.favImportStatus {
+                        Text(status)
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                    } else if let outcome {
+                        Text(outcome)
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                    }
+                }
+            }
+            .navigationTitle("导入收藏夹")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { player.isFavImportPresented = false }
+                }
+            }
+        }
+    }
+}
+
 private struct DailyMixRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let count: Int
