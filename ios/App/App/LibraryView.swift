@@ -1165,6 +1165,24 @@ struct ArtistDetailView: View {
                             .background(.quaternary, in: Capsule())
                         }
                         .disabled(indices.isEmpty)
+                        // feat 77 开始电台 (YTM's artist-page Radio pill):
+                        // a seeded die roll picks one of the artist's own
+                        // rows as the start track, then the radio's related
+                        // material rolls on beyond the catalog.
+                        Button {
+                            Task { await player.playArtistRadio(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "dot.radiowaves.left.and.right")
+                                Text("开始电台")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
                         // feat 54 关注 (YTM's artist-page subscribe): the
                         // third pill marks the follow state in place.
                         Button {

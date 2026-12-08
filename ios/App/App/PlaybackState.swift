@@ -752,6 +752,22 @@ struct PlaybackState {
         return pool
     }
 
+    /// 77's artist-page 开始电台 seed draw: one SplitMix64 die roll over
+    /// the artist's own indices picks the start track — the same seed
+    /// replays the same pick (testable), a fresh seed rolls a fresh start
+    /// (YTM's artist Radio restarts from a different song). One draw, not
+    /// a shuffle: the takeover's related extension, not a reorder, makes
+    /// it a radio. Pure so the core test layer pins the pick, the
+    /// determinism and the empty-pool refusal.
+    static func artistRadioSeed(indices: [Int], seed: UInt64) -> Int? {
+        guard !indices.isEmpty else { return nil }
+        var state = seed &* 0x9E3779B97F4A7C15
+        state = (state ^ (state >> 30)) &* 0xBF58476D1CE4E5B9
+        state = (state ^ (state >> 27)) &* 0x94D049BB133111EB
+        state ^= state >> 31
+        return indices[Int(state % UInt64(indices.count))]
+    }
+
     /// YouTube Music's playlist "Sort by": display-only reordering of the
     /// playlist's catalog indices. Custom keeps the stored order untouched;
     /// title and artist sort case-insensitively ascending, duration sorts

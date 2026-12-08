@@ -112,6 +112,7 @@ struct CorePlaybackTests {
         favSyncPlanChecks()
         hotChartChecks()
         artistGroupChecks()
+        artistRadioSeedChecks()
         colorSchemeChecks()
         loudnessMathChecks()
         loudnessStoreChecks()
@@ -532,6 +533,32 @@ struct CorePlaybackTests {
         let rolled = PlaybackState.libraryShuffleOrder(indices: [2, 0, 1], seed: 99)
         precondition(rolled.sorted() == [0, 1, 2], "every roll is a permutation of the pool")
         precondition(PlaybackState.libraryShuffleOrder(indices: [], seed: 1) == [], "an empty pool rolls empty")
+    }
+
+    /// 77's artist-page 开始电台 seed draw (PlaybackState.artistRadioSeed):
+    /// one SplitMix64 die roll over the artist's own indices — the same
+    /// seed replays the same pick, the adjacent seed can land elsewhere,
+    /// every pick stays inside the pool, and an empty artist rolls nothing.
+    static func artistRadioSeedChecks() {
+        // An empty artist (no catalog rows) refuses the draw — the pill's
+        // guard keeps the radio takeover from firing on nothing.
+        precondition(PlaybackState.artistRadioSeed(indices: [], seed: 42) == nil, "an empty artist rolls nothing")
+
+        // Determinism: the same seed replays the exact pinned pick
+        // (SplitMix64 verified locally: seed 7 lands index 1).
+        precondition(PlaybackState.artistRadioSeed(indices: [11, 22, 33, 44], seed: 7) == 22, "seed 7 replays the pinned pick")
+        precondition(PlaybackState.artistRadioSeed(indices: [11, 22, 33, 44], seed: 7) == 22, "the same seed replays the same pick")
+
+        // The adjacent seed still lands a legal pool member (the fold keeps
+        // consecutive taps apart — the supermix precedent).
+        precondition(PlaybackState.artistRadioSeed(indices: [11, 22, 33, 44], seed: 8) == 11, "the adjacent seed lands a different member")
+
+        // Every roll stays inside the pool: sweep a wide seed range and
+        // collect — the draw never escapes the artist's own indices.
+        let pool = [0, 1, 2, 3, 4, 5, 6, 7]
+        let sweep = (0..<512).compactMap { PlaybackState.artistRadioSeed(indices: pool, seed: UInt64($0)) }
+        precondition(Set(sweep).isSubset(of: Set(pool)), "every roll stays inside the pool")
+        precondition(Set(sweep) == Set(pool), "the sweep covers every pool member")
     }
 
     /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key
