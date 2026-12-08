@@ -777,6 +777,26 @@ struct PlaybackState {
         return rows.compactMap { selected.contains($0.index) ? $0.index : nil }
     }
 
+    /// Queue multi-select's 收藏 pill (YTM's Add to liked songs in the
+    /// queue multiselect): only-add semantics, never flip. The plan names
+    /// the checked rows' tracks that are not liked yet, in queue order and
+    /// deduped (a repeated bvid in the queue likes once); already-liked
+    /// rows drop out so a batch over liked rows is an empty plan, not a
+    /// mass unlike. Out-of-range indices (a stale selection after a
+    /// removal) drop silently like batchQueueIndices's. Pure so the core
+    /// test layer pins the only-add rule, the dedupe and the drop.
+    static func batchLikePlan(bvids: [String], selected: Set<Int>, liked: Set<String>) -> [String] {
+        guard !selected.isEmpty else { return [] }
+        var seen = Set<String>()
+        var plan: [String] = []
+        for index in selected.sorted() where index >= 0 && index < bvids.count {
+            let bvid = bvids[index]
+            guard !liked.contains(bvid), seen.insert(bvid).inserted else { continue }
+            plan.append(bvid)
+        }
+        return plan
+    }
+
     /// The Songs library sheet's sort orders (YTM's Library → Songs):
     /// title, most-recent play, or play count.
     enum LibrarySort: String, CaseIterable {

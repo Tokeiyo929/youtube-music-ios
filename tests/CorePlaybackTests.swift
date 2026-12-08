@@ -96,6 +96,7 @@ struct CorePlaybackTests {
         playlistMergeChecks()
         playlistPinChecks()
         incognitoGateChecks()
+        batchLikeChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2588,6 +2589,28 @@ struct CorePlaybackTests {
         precondition(IncognitoGate.recordChannels(incognito: true) == IncognitoGate.recordChannels(incognito: true), "the on-gate is stable across starts")
         precondition(IncognitoGate.recordChannels(incognito: false) == IncognitoGate.recordChannels(incognito: false), "the off-gate is stable across starts")
         precondition(IncognitoGate.recordChannels(incognito: true).isDisjoint(with: IncognitoGate.recordChannels(incognito: false)), "the two modes never overlap — no half-recorded start")
+    }
+
+    /// Queue multi-select's 收藏 pill (PlaybackState.batchLikePlan): the
+    /// only-add plan names just the checked tracks that are not liked yet,
+    /// in queue order, deduped; liked rows and out-of-range indices drop
+    /// instead of flipping or crashing.
+    static func batchLikeChecks() {
+        let bvids = ["A", "B", "A", "C", "D"]
+        let emptySelection = PlaybackState.batchLikePlan(bvids: bvids, selected: [], liked: [])
+        precondition(emptySelection.isEmpty, "an empty selection plans nothing")
+
+        let allFresh = PlaybackState.batchLikePlan(bvids: bvids, selected: [0, 1, 2, 3, 4], liked: [])
+        precondition(allFresh == ["A", "B", "C", "D"], "a full selection over a fresh queue likes every distinct bvid in queue order, deduped")
+
+        let allLiked = PlaybackState.batchLikePlan(bvids: bvids, selected: [1, 3], liked: ["B", "C"])
+        precondition(allLiked.isEmpty, "a selection over already-liked rows plans nothing — only-add, never flip")
+
+        let mixed = PlaybackState.batchLikePlan(bvids: bvids, selected: [0, 1, 4], liked: ["A"])
+        precondition(mixed == ["D"], "the mixed batch plans just the fresh tracks, the liked one drops")
+
+        let stale = PlaybackState.batchLikePlan(bvids: bvids, selected: [1, 9], liked: [])
+        precondition(stale == ["B"], "an out-of-range index drops silently instead of crashing")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round
