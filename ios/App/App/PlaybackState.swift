@@ -836,6 +836,27 @@ struct PlaybackState {
         isAudio ? .like : (inLeftHalf ? .seekBack : .seekForward)
     }
 
+    /// 86's brightness drag (Bilibili's 视频封面左半纵向滑动): a drag
+    /// qualifies only from the stage's left half with vertical dominance,
+    /// so 73's horizontal skip (which guards dx > dy at its own end) and
+    /// the hold-to-speed never race it for the same stroke. Double-only
+    /// parameters: this file stays Foundation-only for the core swiftc
+    /// lane, and the view converts CGFloat at the call site.
+    static func brightnessDragQualifies(startX: Double, width: Double, translationX: Double, translationY: Double) -> Bool {
+        guard width > 0, startX < width / 2, abs(translationY) > abs(translationX) else { return false }
+        return true
+    }
+
+    /// The level a brightness drag lands on: a full-height swipe spans 80%
+    /// of the range (one flick shouldn't jump dark-to-max), upward
+    /// brightens, and the result clamps to [0, 1]. A degenerate container
+    /// height returns the anchor untouched — identity, not a guess.
+    static func brightnessDragTarget(anchor: Double, translationY: Double, containerHeight: Double) -> Double {
+        guard containerHeight > 0 else { return anchor }
+        let delta = (-translationY / containerHeight) * 0.8
+        return min(max(anchor + delta, 0), 1)
+    }
+
     /// The Songs library sheet's sort orders (YTM's Library → Songs):
     /// title, most-recent play, or play count.
     enum LibrarySort: String, CaseIterable {

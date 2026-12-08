@@ -376,6 +376,34 @@ struct MusicHomeView: View {
                     Task { dx < 0 ? await player.skipForward() : await player.skipBackward() }
                 }
         )
+        // 86's brightness drag, Bilibili's left-half vertical gesture:
+        // dragging up/down from the video cover's left half moves the
+        // screen brightness and floats the level indicator while the
+        // finger is down. The two drags coexist without RequireToFail
+        // choreography — the skip above guards dx > dy at its own end and
+        // the brightness gate requires the opposite dominance, so a stroke
+        // only ever answers one of them. The gate is rechecked on every
+        // event but only gates the *start*: once adjusting, the stroke
+        // keeps controlling brightness until release. The right half stays
+        // free for seek taps and future volume work.
+        .gesture(
+            DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    guard player.mode == .video else { return }
+                    let stage = stageSize(proxy)
+                    player.applyBrightnessDrag(
+                        gateActive: PlaybackState.brightnessDragQualifies(
+                            startX: Double(value.startLocation.x),
+                            width: Double(stage.width),
+                            translationX: Double(value.translation.width),
+                            translationY: Double(value.translation.height)
+                        ),
+                        translationY: Double(value.translation.height),
+                        containerHeight: Double(stage.height)
+                    )
+                }
+                .onEnded { _ in player.endBrightnessDrag() }
+        )
         // Press-and-hold 2x, YouTube Music's hold gesture: pressing the
         // artwork doubles the rate and releasing restores the persisted
         // pick. The pressing callback fires on touch-down, so the speed-up
@@ -386,6 +414,36 @@ struct MusicHomeView: View {
         .onLongPressGesture(minimumDuration: 10, maximumDistance: 44) {
         } onPressingChanged: { pressing in
             player.setHoldSpeed(on: pressing)
+        }
+        // 86's brightness indicator: floats at the stage's left edge while
+        // the drag lasts — a capsule with the sun glyph, a thin fill bar
+        // and the percent. ASCII digits only (CJK glyphs drop in SwiftUI
+        // compressed chips), and the level drives icon phase, fill height
+        // and text together.
+        .overlay(alignment: .leading) {
+            if player.isBrightnessAdjusting {
+                VStack(spacing: 8) {
+                    Image(systemName: player.screenBrightness > 0.67 ? "sun.max.fill" : (player.screenBrightness > 0.34 ? "sun.max" : "sun.min"))
+                        .font(.system(size: 16, weight: .semibold))
+                    Capsule()
+                        .fill(Color.white.opacity(0.25))
+                        .frame(width: 4, height: 120)
+                        .overlay(alignment: .bottom) {
+                            Capsule()
+                                .fill(Color.white)
+                                .frame(height: 120 * player.screenBrightness)
+                        }
+                    Text("\(Int(player.screenBrightness * 100))%")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 6)
+                .background(Capsule().fill(.black.opacity(0.55)))
+                .frame(maxHeight: .infinity, alignment: .center)
+                .padding(.leading, 18)
+                .transition(.opacity)
+                .accessibilityLabel("屏幕亮度 \(Int(player.screenBrightness * 100))%")
+            }
         }
         .overlay(alignment: .bottomTrailing) {
             if player.mode == .audio {

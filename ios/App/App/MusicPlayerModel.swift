@@ -117,6 +117,35 @@ final class MusicPlayerModel {
         note("hold speed \(on ? "on" : "off")")
     }
 
+    /// 86's brightness drag (Bilibili's 左半纵向滑动): dragging up/down
+    /// over the video cover's left half moves the screen brightness while
+    /// the finger is down. The anchor is the screen's actual brightness at
+    /// drag start — the system owns brightness between launches, so the
+    /// app mirrors it live instead of persisting its own drifting copy.
+    /// A failed gate never starts the drag, keeping 73's horizontal skip
+    /// untouched; once started, the stroke keeps adjusting until release
+    /// even if the finger drifts sideways.
+    private(set) var isBrightnessAdjusting = false
+    private(set) var screenBrightness: Double = 0.5
+    private var brightnessAnchor: Double = 0.5
+
+    func applyBrightnessDrag(gateActive: Bool, translationY: Double, containerHeight: Double) {
+        if !isBrightnessAdjusting {
+            guard gateActive else { return }
+            isBrightnessAdjusting = true
+            brightnessAnchor = Double(UIScreen.main.brightness)
+            note("brightness drag started")
+        }
+        screenBrightness = PlaybackState.brightnessDragTarget(anchor: brightnessAnchor, translationY: translationY, containerHeight: containerHeight)
+        UIScreen.main.brightness = CGFloat(screenBrightness)
+    }
+
+    func endBrightnessDrag() {
+        guard isBrightnessAdjusting else { return }
+        isBrightnessAdjusting = false
+        note("brightness at \(Int(screenBrightness * 100))%")
+    }
+
     /// feat 71 无痕播放: session-scoped off-record flag — a fresh launch
     /// always starts recording again, so a forgotten toggle can never
     /// silently hollow out a whole day's stats. The gate inside recordPlay

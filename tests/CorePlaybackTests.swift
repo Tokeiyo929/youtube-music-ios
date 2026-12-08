@@ -98,6 +98,7 @@ struct CorePlaybackTests {
         incognitoGateChecks()
         batchLikeChecks()
         doubleTapCoverChecks()
+        brightnessDragChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2661,6 +2662,27 @@ struct CorePlaybackTests {
         precondition(PlaybackState.doubleTapCoverAction(isAudio: true, inLeftHalf: false) == .like, "the audio cover likes from the right half too — like is position-blind")
         precondition(PlaybackState.doubleTapCoverAction(isAudio: false, inLeftHalf: true) == .seekBack, "the video surface keeps the left-half rewind")
         precondition(PlaybackState.doubleTapCoverAction(isAudio: false, inLeftHalf: false) == .seekForward, "the video surface keeps the right-half forward jump")
+    }
+
+    /// 86's brightness drag (Bilibili's 左半纵向滑动): the gate needs the
+    /// stage's left half with vertical dominance — the right half belongs
+    /// to seek taps, a horizontal-dominant stroke belongs to the skip
+    /// gesture, and a degenerate stage width never qualifies. The level
+    /// spans 80% per full-height swipe with upward brightening and hard
+    /// clamps at both ends; a degenerate container height returns the
+    /// anchor untouched (identity, not a guess).
+    static func brightnessDragChecks() {
+        precondition(PlaybackState.brightnessDragQualifies(startX: 100, width: 400, translationX: 10, translationY: -60), "the left half with a vertical-dominant stroke qualifies")
+        precondition(!PlaybackState.brightnessDragQualifies(startX: 300, width: 400, translationX: 10, translationY: -60), "the right half never qualifies")
+        precondition(!PlaybackState.brightnessDragQualifies(startX: 100, width: 400, translationX: 80, translationY: -60), "a horizontal-dominant stroke belongs to the skip gesture")
+        precondition(!PlaybackState.brightnessDragQualifies(startX: 100, width: 0, translationX: 0, translationY: -60), "a degenerate stage width never qualifies")
+        precondition(PlaybackState.brightnessDragTarget(anchor: 0.5, translationY: -500, containerHeight: 500) == 1, "a full-height upward swipe maxes out")
+        precondition(PlaybackState.brightnessDragTarget(anchor: 0.5, translationY: 500, containerHeight: 500) == 0, "a full-height downward swipe bottoms out")
+        let half = PlaybackState.brightnessDragTarget(anchor: 0.5, translationY: -250, containerHeight: 500)
+        precondition(half > 0.89 && half < 0.91, "a half-height swipe spans 40% (the 80% sensitivity)")
+        precondition(PlaybackState.brightnessDragTarget(anchor: 0.9, translationY: -250, containerHeight: 500) == 1, "the level clamps at the top")
+        precondition(PlaybackState.brightnessDragTarget(anchor: 0.1, translationY: 250, containerHeight: 500) == 0, "the level clamps at the bottom")
+        precondition(PlaybackState.brightnessDragTarget(anchor: 0.5, translationY: -250, containerHeight: 0) == 0.5, "a degenerate container height returns the anchor untouched")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round
