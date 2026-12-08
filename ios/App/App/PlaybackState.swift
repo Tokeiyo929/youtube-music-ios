@@ -1119,7 +1119,7 @@ struct PlaybackState {
         var seen = Set<String>()
         var bvids: [String] = []
         for rawLine in text.components(separatedBy: "\n") {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
             guard let bvid = bvid(fromURL: line), seen.insert(bvid).inserted else { continue }
             bvids.append(bvid)
@@ -1135,9 +1135,9 @@ struct PlaybackState {
     /// non-blank rule and the trim.
     static func m3uPlaylistName(text: String) -> String? {
         for rawLine in text.components(separatedBy: "\n") {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.hasPrefix("#PLAYLIST:") {
-                let name = String(line.dropFirst("#PLAYLIST:".count)).trimmingCharacters(in: .whitespaces)
+                let name = String(line.dropFirst("#PLAYLIST:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !name.isEmpty { return name }
             }
         }

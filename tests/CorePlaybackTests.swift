@@ -2779,7 +2779,7 @@ struct CorePlaybackTests {
         precondition(PlaybackState.scrubTarget(elapsed: 290, offset: 60, duration: 300) == 300, "an overshoot past the tail clamps to the end")
         precondition(PlaybackState.scrubTarget(elapsed: 60, offset: 30, duration: 0) == 0, "a zero duration always lands at zero")
         precondition(PlaybackState.scrubBubble(elapsed: 12, offset: 13, duration: 300) == "0:12 → 0:25", "the bubble reads the shared clock format")
-        precondition(PlaybackState.scrubBubble(elapsed: 3600, offset: 0, duration: 3660) == "1:00:00 → 1:01:00", "an hour-long bubble rolls into h:mm:ss")
+        precondition(PlaybackState.scrubBubble(elapsed: 3600, offset: 60, duration: 3660) == "1:00:00 → 1:01:00", "an hour-long bubble rolls into h:mm:ss")
     }
 
     /// 89's fullscreen lock: the tap policy swallows everything while
@@ -3122,6 +3122,7 @@ struct CorePlaybackTests {
         precondition(PlaybackState.m3uBvids(text: "https://www.bilibili.com/video/av170001\nBV4\nhttps://www.bilibili.com/watch/BV6\n") == [], "av numbers, bare words and paths without /video/ are not bvids")
         let crlf = "#EXTM3U\r\n#PLAYLIST:win\r\nhttps://www.bilibili.com/video/BV8\r\n"
         precondition(PlaybackState.m3uBvids(text: crlf) == ["BV8"], "CRLF line endings survive the trim")
+        precondition(PlaybackState.m3uPlaylistName(text: crlf) == "win", "the CRLF name line reads clean of the carriage return")
         precondition(PlaybackState.bvid(fromURL: "https://m.bilibili.com/video/BV5#frag") == "BV5", "the fragment terminator splits too")
         precondition(PlaybackState.bvid(fromURL: "https://example.com/video/BV3") == "BV3", "the parser reads the id regardless of host — catalog equality is the only gate")
         precondition(PlaybackState.bvid(fromURL: "https://www.bilibili.com/video/BV") == nil, "a bare BV prefix is not an id")
