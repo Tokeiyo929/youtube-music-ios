@@ -1701,10 +1701,24 @@ private extension MusicHomeView {
             // re-appends the same group for the 81-group-append capture.
             // Teardown closes the sheet, deletes the probe lists and
             // restores the queue; finishSmoke's single finalizer moved
-            // here from 80 (dfef762 contract). Body in
+            // to 82 (dfef762 contract). Body in
             // runGroupPlaybackProbe().
             print("HARNESS groupPlaybackProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runGroupPlaybackProbe() }
+        }, groupRenameProbe: {
+            // 82-group-rename/82-group-merge: the group-rename window —
+            // waits for 81's restored marker (two-gate contract), seeds
+            // the 3-row liked queue (BVlike0-2, no mount leg), deletes
+            // any probe list/binding residue, builds gA/gB (1 row each)
+            // grouped into probe 82 rock/jazz, then presents the queue
+            // sheet and crawls the 歌单 tail for the 82-group-rename
+            // capture; the merge leg renames pop onto jazz for the
+            // 82-group-merge capture. Teardown closes the sheet, deletes
+            // the probe lists and restores the queue; finishSmoke's
+            // single finalizer moved here from 81 (dfef762 contract).
+            // Body in runGroupRenameProbe().
+            print("HARNESS groupRenameProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runGroupRenameProbe() }
         })
     }
 
@@ -4163,11 +4177,135 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && listsClean && bindingsClean
         print("HARNESS groupPlaybackProbe: restored rows=\(player.queue.count) expected=\(preRows.count) listsClean=\(listsClean) bindingsClean=\(bindingsClean) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("group playback probe restored restoredOK=\(restoredOK)")
+        // done.txt moved to the 82 tail window (the single finalizer,
+        // dfef762) — the restored marker stays so the next window can
+        // gate on it.
+        TestHarness.writeMarker(mode: "smoke", name: "81-group-playback-restored")
+    }
+
+    // 82-group-rename/82-group-merge: the group-rename window. The waits
+    // and seeds mirror 81's probe, but rename never touches playback, so
+    // the seed keeps the 免挂流 contract end to end and the 歌单 tail's
+    // group headers are the evidence: one model call rewrites every
+    // member's binding in a single store write, the rename leg re-sorts
+    // the header in place (pop lands after jazz by code point) with both
+    // lists intact, and the merge leg folds two blocks into one.
+    private func runGroupRenameProbe() async {
+        print("HARNESS groupRenameProbe: waiting for 81 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("81-group-playback-restored", retries: 3840) { cont.resume() }
+        }
+        // Residue defense (跨 launch 残留铁律): leftover probe lists would
+        // re-enter the rename legs with orphan bindings — the delete
+        // cascade drops each list's binding with it, and the explicit
+        // sweep catches bindings whose list vanished some other way.
+        let listA = "probe 82 gA"
+        let listB = "probe 82 gB"
+        for name in [listA, listB] {
+            LocalPlaylistStore.delete(name)
+            LocalPlaylistGroupStore.unassign(name)
+        }
+        player.harnessRefreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map({ $0.bvid })
+        guard seedBvids.count >= 3 else {
+            // Same parking contract as 70/79/80/81: restore, finish (the
+            // chain dies here so this probe owns the finalizer) and write
+            // the restored marker.
+            player.note("group rename probe seed short=" + String(seedBvids.count))
+            print("HARNESS groupRenameProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "82-group-rename-restored")
+            return
+        }
+        // One row each through the store the 歌单 section reads; the rows
+        // share the seeded queue's real cid even though no mount leg runs
+        // here (rename never touches playback, so 免挂流 holds).
+        LocalPlaylistStore.create(listA)
+        LocalPlaylistStore.append(bvids: [seedBvids[0]], name: listA)
+        LocalPlaylistStore.create(listB)
+        LocalPlaylistStore.append(bvids: [seedBvids[1]], name: listB)
+        let rockGroup = "probe 82 rock"
+        let jazzGroup = "probe 82 jazz"
+        player.assignPlaylist(listA, to: rockGroup)
+        player.assignPlaylist(listB, to: jazzGroup)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Present the queue sheet (clear the flag first — a stale true from
+        // a drained presentation stack would no-op), then hard-scroll the
+        // sheet's List to the bottom: the trailing 歌单 section never
+        // materializes in a lazy List outside the viewport (70 的爬物化
+        // 契约) and the group headers are the rename's visual anchor.
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let beforeRock = player.playlistGroup(for: listA) ?? "nil"
+        let beforeJazz = player.playlistGroup(for: listB) ?? "nil"
+        player.note("group rename before rock=" + beforeRock + " jazz=" + beforeJazz)
+        print("HARNESS groupRenameProbe: writing before marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "82-group-rename")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("82-group-rename") { cont.resume() }
+        }
+        // The rename leg: one model call rewrites every member's binding —
+        // the header re-sorts in place (pop lands after jazz by code
+        // point, p=0x70 > j=0x6A) with both lists intact.
+        player.renamePlaylistGroup(rockGroup, to: "probe 82 pop")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let renamedOK = player.playlistGroup(for: listA) == "probe 82 pop"
+            && player.playlistGroup(for: listB) == jazzGroup
+        print("HARNESS groupRenameProbe: renamed renamedOK=" + String(renamedOK)); fflush(stdout)
+        // The merge leg: renaming pop onto jazz folds both lists into one
+        // block — the second capture shows a single merged header.
+        player.renamePlaylistGroup("probe 82 pop", to: jazzGroup)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let mergedOK = player.playlistGroup(for: listA) == jazzGroup
+            && player.playlistGroup(for: listB) == jazzGroup
+        print("HARNESS groupRenameProbe: merged mergedOK=" + String(mergedOK) + ", recrawling"); fflush(stdout)
+        // Re-crawl before the second capture: section count changed (two
+        // blocks folded into one) so the lazy List may have drifted the
+        // tail out of the viewport (70 的爬物化契约, re-run per shot).
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("group rename renamedOK=" + String(renamedOK) + " mergedOK=" + String(mergedOK))
+        print("HARNESS groupRenameProbe: writing merge marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "82-group-merge")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("82-group-merge") { cont.resume() }
+        }
+        // Teardown: drop the sheet, remove the probe lists (their group
+        // bindings die with them), then hand the queue back to exactly
+        // what 81's window left behind (same restore contract).
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(listA)
+        LocalPlaylistStore.delete(listB)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let listsClean = !player.playlists.contains(where: { $0.name == listA || $0.name == listB })
+        let bindingsClean = LocalPlaylistGroupStore.group(for: listA) == nil
+            && LocalPlaylistGroupStore.group(for: listB) == nil
+        let restoredOK = player.queue.count == preRows.count && listsClean && bindingsClean
+        print("HARNESS groupRenameProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " listsClean=" + String(listsClean) + " bindingsClean=" + String(bindingsClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("group rename probe restored restoredOK=" + String(restoredOK))
         // done.txt lands on this probe's own completion path (the single
         // finalizer, dfef762) — the restored marker follows finishSmoke
         // so a later window could gate on it.
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "81-group-playback-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "82-group-rename-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
