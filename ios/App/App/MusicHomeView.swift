@@ -1599,10 +1599,20 @@ private extension MusicHomeView {
             // 心态冻 73-dtap; ack 后 doubleTapLike 走 artwork 双击手势的
             // 同一漏斗, 填充黄 thumb 冻 73-dtap-liked (只加不减实证);
             // 退款 + 残留回灌 + 快照还原冻 73-dtap-restored; finishSmoke
-            // 单点兜底从 72 移交到本 probe 的自身完成路径 (dfef762 契约)。
-            // 本体在 runDoubleTapProbe()。
+            // 单点兜底移交到 74 (dfef762 契约)。本体在 runDoubleTapProbe()。
             print("HARNESS doubleTapProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDoubleTapProbe() }
+        }, m3uProbe: {
+            // 74-m3u: m3u 歌单互通导出探测——等 73 的 restored marker
+            // 串行化 (双门契约), LocalPlaylistStore 种 2 行歌单,
+            // harnessRefreshPlaylists 后开缓存管理 sheet (歌单备份
+            // section 列出 .m3u 导出行), 导出字节与纯函数
+            // PlaybackState.playlistM3U 渲染逐字节比对 (E2E 往返跨
+            // core 纯函数) 冻 74-m3u; teardown 删探针歌单 + 队列还原
+            // 冻 74-m3u-restored; finishSmoke 单点兜底从 73 移交到本
+            // probe 的自身完成路径 (dfef762 契约)。本体在 runM3UProbe()。
+            print("HARNESS m3uProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runM3UProbe() }
         })
     }
 
@@ -3337,10 +3347,92 @@ private extension MusicHomeView {
         let likedClean = Set(LocalLikeStore.liked()) == oldLiked
         print("HARNESS doubleTapProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) likedClean=\(likedClean) liked=\(LocalLikeStore.liked().count) expected=\(oldLiked.count)"); fflush(stdout)
         player.note("double tap probe restored likedClean=\(likedClean)")
-        // done.txt 随 finalizer 走: 由本 probe 的自身完成路径写 (dfef762),
-        // 72 的 probe 止步于它的 marker。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: 单点兜底移交到 74 (dfef762 契约),
+        // 本 probe 止步于自己的 marker——exit(0) 不得在 74 窗口运行中
+        // 抢先开火。
         TestHarness.writeMarker(mode: "smoke", name: "73-dtap-restored")
+    }
+
+    /// 74-m3u: m3u 歌单互通导出的净零探测——等 73 的 restored marker
+    /// 串行化 (双门契约), 种 3 行真 cid 免挂流队列, LocalPlaylistStore
+    /// 种 2 行探针歌单, 开缓存管理 sheet (歌单备份 section 列出导出行),
+    /// 导出文件字节与纯函数 PlaybackState.playlistM3U 对同 rows 的渲染
+    /// 逐字节比对 (E2E 往返跨 core 纯函数) 冻 74-m3u; ack 后 teardown
+    /// 删歌单 + 队列还原冻 74-m3u-restored; finishSmoke 单点兜底从 73
+    /// 移交到本 probe 的自身完成路径 (dfef762 契约)。
+    private func runM3UProbe() async {
+        print("HARNESS m3uProbe probe: waiting for 73 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("73-dtap-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 2 else {
+            // Same parking contract as 71/72/73: restore and stop at this
+            // probe's own restored marker — no finalizer, so a parked
+            // chain fails loudly at the runner's window watchdog instead
+            // of laundering green.
+            player.note("m3u probe seed short=\(seedBvids.count)")
+            print("HARNESS m3uProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "74-m3u-restored")
+            return
+        }
+        // Residue defense (跨 launch 残留铁律): the playlist store
+        // persists across launches, so a prior 74 run's probe list would
+        // inflate m3uURLs and shift files[0]. Delete it first; teardown
+        // removes it again, so a healthy chain is a no-op loop either way.
+        LocalPlaylistStore.delete("probe m3u")
+        LocalPlaylistStore.create("probe m3u")
+        LocalPlaylistStore.toggle(bvid: seedBvids[0], name: "probe m3u")
+        LocalPlaylistStore.toggle(bvid: seedBvids[1], name: "probe m3u")
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // The evidence leg: open the cache sheet whose 歌单备份 section
+        // gains the m3u export row (onAppear rebuilds the file list),
+        // then compare the exported bytes with the pure playlistM3U
+        // rendering over the same rows — the E2E round trip across the
+        // core pure function both the model and the file ride.
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let files = player.playlistM3UFiles()
+        // Match by filename, not files.first: any other non-empty local
+        // playlist lingering from an earlier window would shift the list
+        // and make files.first compare the wrong export.
+        let probeFile = files.first { $0.lastPathComponent == "probe m3u.m3u" }
+        let fileText = probeFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        let rows = seedBvids.prefix(2).compactMap { bvid -> (title: String, artist: String, duration: Double, url: String)? in
+            guard let index = player.queue.firstIndex(where: { $0.bvid == bvid }) else { return nil }
+            let track = player.queue[index]
+            return (track.title, track.artist, track.duration, track.bilibiliURL.absoluteString)
+        }
+        let expected = PlaybackState.playlistM3U(name: "probe m3u", rows: rows)
+        let bytesOk = rows.count == 2 && fileText == expected
+        player.note("m3u probe files=\(files.count) bytesOk=\(bytesOk) name=probe m3u")
+        print("HARNESS m3uProbe probe: files=\(files.count) bytesOk=\(bytesOk), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "74-m3u")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("74-m3u") { cont.resume() }
+        }
+        // Teardown: drop the probe playlist and the sheet, hand the
+        // queue back to what 73's window left.
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        LocalPlaylistStore.delete("probe m3u")
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let playlistClean = !LocalPlaylistStore.playlists().contains { $0.name == "probe m3u" }
+        print("HARNESS m3uProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) files=\(player.playlistM3UFiles().count)"); fflush(stdout)
+        player.note("m3u probe restored playlistClean=\(playlistClean)")
+        // done.txt 随 finalizer 走: 由本 probe 的自身完成路径写 (dfef762),
+        // 73 的 probe 止步于它的 marker。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "74-m3u-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
