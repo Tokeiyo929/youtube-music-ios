@@ -1613,6 +1613,17 @@ private extension MusicHomeView {
             // probe 的自身完成路径 (dfef762 契约)。本体在 runM3UProbe()。
             print("HARNESS m3uProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runM3UProbe() }
+        }, m3uImportProbe: {
+            // 75-m3u-import: m3u 歌单导入探测——等 74 的 restored marker
+            // 串行化 (双门契约), 手拼 m3u 文本 (2 队列行+1 重复+1 异库)
+            // 喂 importM3U (视图导入行的同一模型漏斗, 选择器不可驱动),
+            // 断言 matched/skipped/joined 与 #PLAYLIST 名优先, 开缓存
+            // sheet 冻 75-m3u-import; ack 后导出文本经 m3uBvids 回扫
+            // 得同序 bvid (E2E 往返); teardown 删歌单 + 队列还原,
+            // finishSmoke 单点兜底从 74 移交到本 probe 的自身完成路径
+            // (dfef762 契约)。本体在 runM3UImportProbe()。
+            print("HARNESS m3uImportProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runM3UImportProbe() }
         })
     }
 
@@ -3429,10 +3440,108 @@ private extension MusicHomeView {
         let playlistClean = !LocalPlaylistStore.playlists().contains { $0.name == "probe m3u" }
         print("HARNESS m3uProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) files=\(player.playlistM3UFiles().count)"); fflush(stdout)
         player.note("m3u probe restored playlistClean=\(playlistClean)")
-        // done.txt 随 finalizer 走: 由本 probe 的自身完成路径写 (dfef762),
-        // 73 的 probe 止步于它的 marker。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: 单点兜底已移交 75-m3u-import (dfef762),
+        // 本 probe 止步于它的 marker。
         TestHarness.writeMarker(mode: "smoke", name: "74-m3u-restored")
+    }
+
+    /// 75-m3u-import (feat 75 m3u 歌单导入): 导入半链路的净零探测——等 74
+    /// 的 restored marker 串行化 (双门契约), 种 3 行真 cid 免挂流队列,
+    /// 手拼一段 m3u 文本 (2 行队列曲目 + 1 行重复 + 1 行异库 bvid +
+    /// query 后缀) 喂 importM3U(text:fallbackName:)——正是缓存 sheet
+    /// 导入行 handler 调用的同一漏斗 (fileImporter 系统选择器不可驱动,
+    /// 模型漏斗即视图证据): 断言 matched=2/skipped=1/joined=2、#PLAYLIST
+    /// 名优先于 fallback 名、store 行序即扫描序; 开缓存管理 sheet (导入
+    /// 行 + 导出行带着新歌单文件) 冻 75-m3u-import; ack 后再导出文本经
+    /// 纯函数 m3uBvids 回扫得同序 bvid (导入→导出→再扫 E2E 往返)。
+    /// teardown 删导入歌单 + 队列还原 + playlistClean 断言, finishSmoke
+    /// 单点兜底 (链尾, 无继任者) 冻 75-m3u-import-restored。本体无网络腿。
+    private func runM3UImportProbe() async {
+        print("HARNESS m3uImportProbe probe: waiting for 74 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("74-m3u-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 2 else {
+            // Same parking contract as 71/72/73/74: restore and stop at
+            // this probe's own restored marker — no finalizer, so a
+            // parked chain fails loudly at the runner's window watchdog
+            // instead of laundering green.
+            player.note("m3u import probe seed short=\(seedBvids.count)")
+            print("HARNESS m3uImportProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "75-m3u-import-restored")
+            return
+        }
+        // Residue defense (跨 launch 残留铁律): the playlist store
+        // persists across launches, so a prior 75 run's imported list
+        // would flip this run's outcome from created to appended (joined
+        // 0, store rows inflated). Delete it first; teardown removes it
+        // again, so a healthy chain is a no-op loop either way.
+        LocalPlaylistStore.delete("probe 75 m3u")
+        // Hand-built document mirroring what a real .m3u carries: the
+        // directive names the list, an EXTINF decorates each track, the
+        // URL lines carry a query suffix (bvid(fromURL:) cuts at ?), the
+        // duplicate of row 0 folds at the scan, and the foreign bvid has
+        // no queue counterpart so it exercises the skipped fold-out.
+        let text = """
+        #EXTM3U
+        #PLAYLIST:probe 75 m3u
+        #EXTINF:210,seed artist - seed title
+        https://www.bilibili.com/video/\(seedBvids[0])?p=1&vd_source=probe
+        #EXTINF:185,seed artist - second title
+        https://www.bilibili.com/video/\(seedBvids[1])
+        #EXTINF:210,seed artist - duplicate title
+        https://www.bilibili.com/video/\(seedBvids[0])
+        #EXTINF:99,outside artist - outside title
+        https://www.bilibili.com/video/BV1Foreign00
+        """
+        let outcome = player.importM3U(text: text, fallbackName: "probe75fallback")
+        let store = LocalPlaylistStore.playlists()
+        let imported = store.first { $0.name == "probe 75 m3u" }
+        let ok = outcome?.matched == 2 && outcome?.skipped == 1 && outcome?.joined == 2
+            && imported?.bvids == [seedBvids[0], seedBvids[1]]
+            && !store.contains { $0.name == "probe75fallback" }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // The evidence leg: open the cache sheet whose 歌单备份 section
+        // lists both import rows and gains the imported list's export
+        // file, freezing the visible result of the model funnel.
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let files = player.playlistM3UFiles()
+        let probeFile = files.first { $0.lastPathComponent == "probe 75 m3u.m3u" }
+        // Round trip: the document the import consumed, exported back
+        // and re-scanned through the same pure m3uBvids the scan rode,
+        // must return the seeded bvids in order.
+        let rescan = probeFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            .map { PlaybackState.m3uBvids(text: $0) } ?? []
+        let roundTripOk = rescan == [seedBvids[0], seedBvids[1]]
+        player.note("m3u import probe ok=\(ok) roundTrip=\(roundTripOk) files=\(files.count)")
+        print("HARNESS m3uImportProbe probe: ok=\(ok) roundTrip=\(roundTripOk), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "75-m3u-import")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("75-m3u-import") { cont.resume() }
+        }
+        // Teardown: drop the imported playlist and the sheet, hand the
+        // queue back to what 74's window left.
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        LocalPlaylistStore.delete("probe 75 m3u")
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let playlistClean = !LocalPlaylistStore.playlists().contains { $0.name == "probe 75 m3u" }
+        print("HARNESS m3uImportProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) files=\(player.playlistM3UFiles().count)"); fflush(stdout)
+        player.note("m3u import probe restored playlistClean=\(playlistClean)")
+        // done.txt 随 finalizer 走: 本 probe 是链尾, finishSmoke 的自身
+        // 完成路径写 (dfef762), 无继任者。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "75-m3u-import-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
