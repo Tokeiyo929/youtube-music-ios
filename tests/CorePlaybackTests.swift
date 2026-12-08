@@ -4398,6 +4398,47 @@ struct CorePlaybackTests {
         precondition(LocalLoudnessTargetStore.target(defaults: defaults) == -12.0,
                      "off-choice save must be refused")
     }
+
+    /// feat 93: 播放控制 Widget 的命令 URL 解析。每条钉测对应 parse 的
+    /// 一个分支或归一行为, nil = 前台化不做事 (老入口 open/未知 host)。
+    static func widgetCommandChecks() {
+        func cmd(_ raw: String) -> WidgetCommand? {
+            guard let url = URL(string: raw) else {
+                preconditionFailure("fixture URL must construct: \(raw)")
+            }
+            return WidgetCommand.parse(url)
+        }
+        precondition(cmd("youtubemusic://command?action=next") == .next,
+                     "action=next resolves to .next")
+        precondition(cmd("youtubemusic://command?action=playpause") == .playPause,
+                     "action=playpause resolves to .playPause")
+        precondition(cmd("youtubemusic://command?action=previous") == .previous,
+                     "action=previous resolves to .previous")
+        precondition(cmd("youtubemusic://command?action=NEXT") == .next,
+                     "action value is case-insensitive")
+        precondition(cmd("youtubemusic://command?Action=playpause") == .playPause,
+                     "query item name is case-insensitive")
+        precondition(cmd("youtubemusic://command?action=next&x=1") == .next,
+                     "extra query params do not disturb the action match")
+        precondition(cmd("youtubemusic://command?action=rewind") == nil,
+                     "unknown action is refused")
+        precondition(cmd("youtubemusic://command?action=") == nil,
+                     "empty action is refused")
+        precondition(cmd("youtubemusic://command") == nil,
+                     "missing action query is refused")
+        precondition(cmd("youtubemusic://queue") == .openQueue,
+                     "legacy queue entry stays routable")
+        precondition(cmd("youtubemusic://search") == .openSearch,
+                     "legacy search entry stays routable")
+        precondition(cmd("youtubemusic://open") == nil,
+                     "open host stays a foreground-only no-op")
+        precondition(cmd("youtubemusic://bogus") == nil,
+                     "unknown host stays a foreground-only no-op")
+        precondition(cmd("https://command?action=next") == nil,
+                     "foreign scheme is refused")
+        precondition(cmd("youtubemusic://") == nil,
+                     "hostless URL is refused")
+    }
 }
 
 /// Minimal HTTP origin for the proxy test: answers GET with a fixed body and
@@ -4473,47 +4514,5 @@ final class EchoOriginServer {
             })
         }
         }
-
-
-    /// feat 93: 播放控制 Widget 的命令 URL 解析。每条钉测对应 parse 的
-    /// 一个分支或归一行为, nil = 前台化不做事 (老入口 open/未知 host)。
-    static func widgetCommandChecks() {
-        func cmd(_ raw: String) -> WidgetCommand? {
-            guard let url = URL(string: raw) else {
-                preconditionFailure("fixture URL must construct: \(raw)")
-            }
-            return WidgetCommand.parse(url)
-        }
-        precondition(cmd("youtubemusic://command?action=next") == .next,
-                     "action=next resolves to .next")
-        precondition(cmd("youtubemusic://command?action=playpause") == .playPause,
-                     "action=playpause resolves to .playPause")
-        precondition(cmd("youtubemusic://command?action=previous") == .previous,
-                     "action=previous resolves to .previous")
-        precondition(cmd("youtubemusic://command?action=NEXT") == .next,
-                     "action value is case-insensitive")
-        precondition(cmd("youtubemusic://command?Action=playpause") == .playPause,
-                     "query item name is case-insensitive")
-        precondition(cmd("youtubemusic://command?action=next&x=1") == .next,
-                     "extra query params do not disturb the action match")
-        precondition(cmd("youtubemusic://command?action=rewind") == nil,
-                     "unknown action is refused")
-        precondition(cmd("youtubemusic://command?action=") == nil,
-                     "empty action is refused")
-        precondition(cmd("youtubemusic://command") == nil,
-                     "missing action query is refused")
-        precondition(cmd("youtubemusic://queue") == .openQueue,
-                     "legacy queue entry stays routable")
-        precondition(cmd("youtubemusic://search") == .openSearch,
-                     "legacy search entry stays routable")
-        precondition(cmd("youtubemusic://open") == nil,
-                     "open host stays a foreground-only no-op")
-        precondition(cmd("youtubemusic://bogus") == nil,
-                     "unknown host stays a foreground-only no-op")
-        precondition(cmd("https://command?action=next") == nil,
-                     "foreign scheme is refused")
-        precondition(cmd("youtubemusic://") == nil,
-                     "hostless URL is refused")
-    }
 
 }
