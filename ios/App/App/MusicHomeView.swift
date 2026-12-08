@@ -4441,11 +4441,137 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && listsClean && bindingsClean && collapsedClean
         print("HARNESS groupCollapseProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " listsClean=" + String(listsClean) + " bindingsClean=" + String(bindingsClean) + " collapsedClean=" + String(collapsedClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("group collapse probe restored restoredOK=" + String(restoredOK))
+        // done.txt no longer lands here — the single finalizer moved to 84
+        // (dfef762 contract); this marker still gates it (83 止步此 marker).
+        TestHarness.writeMarker(mode: "smoke", name: "83-group-collapse-restored")
+    }
+
+    // 84-group-reorder/84-group-reorder-back: the custom group order
+    // window. Same waits and seeds as 83's probe — reorder never touches
+    // playback, so the 免挂流 contract holds — and the evidence is the
+    // 歌单 tail's block arrangement: moving rock up jumps it ahead of the
+    // code-point leader jazz (the default order's first block), and moving
+    // it back down restores the default (playlistGroupsMovedOrder 的一步
+    // 语义), each leg re-running the crawl (70 的爬物化契约).
+    private func runGroupReorderProbe() async {
+        print("HARNESS groupReorderProbe: waiting for 83 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("83-group-collapse-restored", retries: 3840) { cont.resume() }
+        }
+        // Residue defense (跨 launch 残留铁律): leftover probe lists would
+        // re-enter the reorder legs with orphan bindings, a crashed run's
+        // custom order would pre-arrange the blocks, and a leftover fold
+        // would shrink the rows the crawl expects — sweep all four.
+        let listA = "probe 84 gA"
+        let listB = "probe 84 gB"
+        for name in [listA, listB] {
+            LocalPlaylistStore.delete(name)
+            LocalPlaylistGroupStore.unassign(name)
+        }
+        player.resetPlaylistGroupOrder()
+        for name in Array(player.collapsedPlaylistGroups) {
+            player.togglePlaylistGroupCollapsed(name)
+        }
+        player.harnessRefreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map({ $0.bvid })
+        guard seedBvids.count >= 3 else {
+            // Same parking contract as 70/79/80/81/82/83: restore, finish
+            // (the chain dies here so this probe owns the finalizer) and
+            // write the restored marker.
+            player.note("group reorder probe seed short=" + String(seedBvids.count))
+            print("HARNESS groupReorderProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "84-group-reorder-restored")
+            return
+        }
+        // One row each through the store the 歌单 section reads; the rows
+        // share the seeded queue's real cid even though no mount leg runs
+        // here (reorder never touches playback, so 免挂流 holds).
+        LocalPlaylistStore.create(listA)
+        LocalPlaylistStore.append(bvids: [seedBvids[0]], name: listA)
+        LocalPlaylistStore.create(listB)
+        LocalPlaylistStore.append(bvids: [seedBvids[1]], name: listB)
+        let rockGroup = "probe 84 rock"
+        let jazzGroup = "probe 84 jazz"
+        player.assignPlaylist(listA, to: rockGroup)
+        player.assignPlaylist(listB, to: jazzGroup)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Present the queue sheet (clear the flag first — a stale true from
+        // a drained presentation stack would no-op), then hard-scroll the
+        // sheet's List to the bottom: the trailing 歌单 section's group
+        // blocks are the reorder's visual anchor (70 的爬物化契约).
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // The move-up leg: jazz leads the default code-point order, so one
+        // step up visibly jumps rock's block ahead of jazz's — the custom
+        // order materializes back as a full order array.
+        player.movePlaylistGroup(rockGroup, up: true)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let orderUp = player.playlistGroupOrder
+        print("HARNESS groupReorderProbe: moved up order=" + orderUp.joined(separator: ",")); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("group reorder moved up order=" + orderUp.joined(separator: ","))
+        print("HARNESS groupReorderProbe: writing reorder marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "84-group-reorder")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("84-group-reorder") { cont.resume() }
+        }
+        // The move-back leg: one step down restores the default block
+        // arrangement, and the order store keeps the materialized full
+        // array — persistence is exercised on both legs either way.
+        player.movePlaylistGroup(rockGroup, up: false)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let orderBack = player.playlistGroupOrder
+        print("HARNESS groupReorderProbe: moved down order=" + orderBack.joined(separator: ",")); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("group reorder moved down order=" + orderBack.joined(separator: ","))
+        print("HARNESS groupReorderProbe: writing reorder-back marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "84-group-reorder-back")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("84-group-reorder-back") { cont.resume() }
+        }
+        // Teardown: drop the sheet, remove the probe lists (their group
+        // bindings die with them), wipe the custom order and hand the
+        // queue back to exactly what 83's window left behind.
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(listA)
+        LocalPlaylistStore.delete(listB)
+        player.resetPlaylistGroupOrder()
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let listsClean = !player.playlists.contains(where: { $0.name == listA || $0.name == listB })
+        let bindingsClean = LocalPlaylistGroupStore.group(for: listA) == nil
+            && LocalPlaylistGroupStore.group(for: listB) == nil
+        let orderClean = player.playlistGroupOrder.isEmpty
+        let restoredOK = player.queue.count == preRows.count && listsClean && bindingsClean && orderClean
+        print("HARNESS groupReorderProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " listsClean=" + String(listsClean) + " bindingsClean=" + String(bindingsClean) + " orderClean=" + String(orderClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("group reorder probe restored restoredOK=" + String(restoredOK))
         // done.txt lands on this probe's own completion path (the single
         // finalizer, dfef762) — the restored marker follows finishSmoke
-        // so a later window could gate on it.
+        // for any later window to gate on.
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "83-group-collapse-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "84-group-reorder-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

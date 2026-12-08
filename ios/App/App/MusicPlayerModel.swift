@@ -2015,6 +2015,16 @@ final class MusicPlayerModel {
         UserDefaults.standard.set(playlistGroupOrder, forKey: "playlistGroupOrder")
     }
 
+    /// Harness probe's order cleanup (跨 launch 残留铁律): a crashed run
+    /// would leave the custom order pointing at names no longer assigned,
+    /// so the smoke windows wipe it before their reorder legs.
+    func resetPlaylistGroupOrder() {
+        guard !playlistGroupOrder.isEmpty else { return }
+        playlistGroupOrder = []
+        persistPlaylistGroupOrder()
+        refreshPlaylists()
+    }
+
     /// Group section menu's 删除分组 (feat 80): every member folds back to
     /// ungrouped and the block vanishes, while the lists themselves stay.
     /// An unknown group is inert.
