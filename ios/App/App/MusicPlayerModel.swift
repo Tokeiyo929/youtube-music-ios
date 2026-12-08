@@ -1841,6 +1841,24 @@ final class MusicPlayerModel {
         return added
     }
 
+    /// Reads one list's pin flag straight from the store: the row menu's
+    /// label and the row's badge both branch on it, and every toggle
+    /// refreshes the mirror so row bodies re-evaluate.
+    func isPlaylistPinned(_ name: String) -> Bool {
+        PinnedPlaylistStore.isPinned(name)
+    }
+
+    /// Playlist row menu's 置顶/取消置顶 (feat 70): flips one list's pin
+    /// flag and refreshes the mirror, whose read leads with the pinned
+    /// group. Returns whether the list ended up pinned.
+    @discardableResult
+    func togglePlaylistPin(_ name: String) -> Bool {
+        let pinned = PinnedPlaylistStore.toggle(name)
+        refreshPlaylists()
+        note(pinned ? "playlist \(name) pinned" : "playlist \(name) unpinned")
+        return pinned
+    }
+
     /// Playlist multi-select's 加队列: joins the checked rows to Up Next in
     /// the playlist's stored order — the same resolved-rows append shape
     /// as appendPlaylist, so a row already queued duplicates like any

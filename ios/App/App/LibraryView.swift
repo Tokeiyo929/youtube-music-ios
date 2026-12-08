@@ -535,10 +535,19 @@ struct PlaylistRow: View {
             HStack(spacing: 14) {
                 PlaylistCover(covers: covers)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
+                    // 置顶徽标 (feat 70): a small pin rides the title so a
+                    // pinned list is recognizable without reading order.
+                    HStack(spacing: 5) {
+                        Text(name)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                        if player.isPlaylistPinned(name) {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
                     Text("\(count) 首")
                         .font(.caption)
                         .foregroundStyle(Color.secondary)
@@ -548,6 +557,14 @@ struct PlaylistRow: View {
             .padding(.vertical, 4)
         }
         .contextMenu {
+            // 置顶 (feat 70, YTM's pin to top): the label flips with the
+            // state; the mirror re-sorts so pinned lists lead the section.
+            Button {
+                player.togglePlaylistPin(name)
+            } label: {
+                Label(player.isPlaylistPinned(name) ? "取消置顶" : "置顶歌单",
+                      systemImage: player.isPlaylistPinned(name) ? "pin.slash" : "pin")
+            }
             Button("重命名歌单") {
                 renameDraft = name
                 isRenaming = true

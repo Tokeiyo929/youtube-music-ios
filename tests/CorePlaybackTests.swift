@@ -94,6 +94,7 @@ struct CorePlaybackTests {
         batchQueueIndicesChecks()
         localPlaylistStoreChecks()
         playlistMergeChecks()
+        playlistPinChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2497,6 +2498,67 @@ struct CorePlaybackTests {
         let final = LocalPlaylistStore.playlists(defaults: defaults)
         precondition(final.map { $0.name } == ["源", "目标"], "the dropped source is gone in the same write")
         precondition(final[1].bvids == ["Y", "Z", "X", "W", "V"], "the dropped source's order rides after the existing ones")
+    }
+
+    /// Playlist pinning (feat 70's 置顶): pinned lists lead the read with
+    /// the pinned group staying name-ascending regardless of pin order,
+    /// unpinning restores the plain order, blank names are inert, rename
+    /// carries the pin, delete and a drop-source merge consume it, and a
+    /// stale pin name that outlives its list never invents a row.
+    static func playlistPinChecks() {
+        let suite = "coretest.playlistpin.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(PinnedPlaylistStore.pinnedNames(defaults: defaults).isEmpty, "a fresh pin set is empty")
+        precondition(!PinnedPlaylistStore.toggle("", defaults: defaults), "a blank name never pins")
+        precondition(PinnedPlaylistStore.pinnedNames(defaults: defaults).isEmpty, "the blank toggle wrote nothing")
+        precondition(!PinnedPlaylistStore.isPinned("夜跑", defaults: defaults), "nothing is pinned yet")
+
+        // Codepoint order: 夜 (U+591C) < 晨 (U+6668) < 通 (U+901A), so the
+        // fresh store reads [夜跑, 晨骑, 通勤] and pinning the last-sorted
+        // list proves the reorder.
+        for name in ["夜跑", "晨骑", "通勤"] { LocalPlaylistStore.create(name, defaults: defaults) }
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "晨骑", "通勤"], "the unpinned store stays name-ascending")
+        precondition(PinnedPlaylistStore.toggle("通勤", defaults: defaults), "pinning a live list reports true")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["通勤", "夜跑", "晨骑"], "the pinned list leads the read")
+        precondition(PinnedPlaylistStore.toggle("夜跑", defaults: defaults), "a second pin joins the set")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "通勤", "晨骑"], "the pinned group stays name-ascending despite the pin order")
+        precondition(!PinnedPlaylistStore.toggle("通勤", defaults: defaults), "unpinning reports false")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "晨骑", "通勤"], "unpinning restores the plain order")
+
+        // Rename carries the pin; delete consumes it.
+        PinnedPlaylistStore.toggle("晨骑", defaults: defaults)
+        LocalPlaylistStore.rename(from: "晨骑", to: "午间", defaults: defaults)
+        precondition(PinnedPlaylistStore.isPinned("午间", defaults: defaults) && !PinnedPlaylistStore.isPinned("晨骑", defaults: defaults), "the rename moves the pin to the new name")
+        // 午 (U+5348) < 夜 (U+591C), so the renamed seat leads the pinned
+        // group, not the second row.
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["午间", "夜跑", "通勤"], "the renamed list keeps its pinned seat")
+        LocalPlaylistStore.delete("午间", defaults: defaults)
+        precondition(!PinnedPlaylistStore.isPinned("午间", defaults: defaults), "deleting a list drops its pin")
+        precondition(PinnedPlaylistStore.pinnedNames(defaults: defaults) == ["夜跑"], "only the surviving pin remains")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "通勤"], "the deleted list leaves the read")
+
+        // A drop-source merge consumes the source's pin; the target keeps
+        // its own.
+        LocalPlaylistStore.create("源B", defaults: defaults)
+        LocalPlaylistStore.append(bvids: ["X"], name: "源B", defaults: defaults)
+        LocalPlaylistStore.create("目标B", defaults: defaults)
+        LocalPlaylistStore.append(bvids: ["Y"], name: "目标B", defaults: defaults)
+        PinnedPlaylistStore.toggle("源B", defaults: defaults)
+        PinnedPlaylistStore.toggle("目标B", defaults: defaults)
+        precondition(LocalPlaylistStore.merge(from: "源B", into: "目标B", deleteSource: true, defaults: defaults) == 1, "the merge joins the newcomer track")
+        precondition(!PinnedPlaylistStore.isPinned("源B", defaults: defaults), "the consumed source loses its pin")
+        precondition(PinnedPlaylistStore.isPinned("目标B", defaults: defaults), "the target keeps its own pin")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "目标B", "通勤"], "the merge survivor keeps its pinned seat")
+
+        // A stale pin name with no list behind it is ignored by the read:
+        // it neither invents a row nor shifts the surviving order. The
+        // raw write also drops 目标B's pin, so the tail returns to plain
+        // name order.
+        defaults.set(["夜跑", "幽灵"], forKey: PinnedPlaylistStore.storageKey)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "通勤", "目标B"], "a stale pin name never invents a row")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round

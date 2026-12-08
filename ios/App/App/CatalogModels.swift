@@ -565,16 +565,22 @@ enum LocalDanmakuKeywordStore {
 enum LocalPlaylistStore {
     static let storageKey = "local_playlists"
 
-    /// Named lists, name-ascending so every menu shows the same order.
-    /// Entries written outside this type (or by an older version) must not
-    /// sink unrelated keys, so the read stays defensive like the tally.
+    /// Named lists, pinned ones leading (PinnedPlaylistStore, feat 70's
+    /// 置顶) with both groups name-ascending so every menu shows the same
+    /// order. Stale pin names that no longer match a list are ignored
+    /// here, so the order never invents rows. Entries written outside
+    /// this type (or by an older version) must not sink unrelated keys,
+    /// so the read stays defensive like the tally.
     static func playlists(defaults: UserDefaults = .standard) -> [(name: String, bvids: [String])] {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var lists: [String: [String]] = [:]
         for (name, value) in raw {
             if let bvids = value as? [String] { lists[name] = bvids }
         }
-        return lists.sorted { $0.key < $1.key }.map { (name: $0.key, bvids: $0.value) }
+        let pins = Set(PinnedPlaylistStore.pinnedNames(defaults: defaults))
+        let ordered = lists.keys.sorted { $0 < $1 }
+        return (ordered.filter { pins.contains($0) } + ordered.filter { !pins.contains($0) })
+            .map { (name: $0, bvids: lists[$0]!) }
     }
 
     /// Creates an empty list; an existing or blank name is inert so a
@@ -590,6 +596,11 @@ enum LocalPlaylistStore {
         var lists = dictionary(defaults: defaults)
         lists.removeValue(forKey: name)
         defaults.set(lists, forKey: storageKey)
+        // Dropping a list also drops its pin, so the pin set never
+        // outlives the names it refers to.
+        if PinnedPlaylistStore.isPinned(name, defaults: defaults) {
+            PinnedPlaylistStore.toggle(name, defaults: defaults)
+        }
     }
 
     /// Renames a list, keeping its tracks (YTM's playlist edit). The
@@ -606,6 +617,13 @@ enum LocalPlaylistStore {
         lists.removeValue(forKey: oldName)
         lists[target] = bvids
         defaults.set(lists, forKey: storageKey)
+        // A pinned list keeps its seat through a rename: the pin moves to
+        // the new name in the same flow (the taken-target guard above
+        // already rules out renaming onto itself).
+        if PinnedPlaylistStore.isPinned(oldName, defaults: defaults) {
+            PinnedPlaylistStore.toggle(target, defaults: defaults)
+            PinnedPlaylistStore.toggle(oldName, defaults: defaults)
+        }
     }
 
     /// Toggles one track's membership: present entries drop out, absent
@@ -694,7 +712,14 @@ enum LocalPlaylistStore {
             added += 1
         }
         lists[target] = joined
-        if deleteSource { lists.removeValue(forKey: source) }
+        if deleteSource {
+            lists.removeValue(forKey: source)
+            // The consumed source's pin dies with it; the target keeps
+            // whatever pin state it already had.
+            if PinnedPlaylistStore.isPinned(source, defaults: defaults) {
+                PinnedPlaylistStore.toggle(source, defaults: defaults)
+            }
+        }
         defaults.set(lists, forKey: storageKey)
         return added
     }
@@ -706,6 +731,41 @@ enum LocalPlaylistStore {
             if let bvids = value as? [String] { lists[name] = bvids }
         }
         return lists
+    }
+}
+
+/// Playlist pin flags (feat 70's 置顶): a separate key so the playlist
+/// dictionary's [name: bvids] shape — and with it every backup and
+/// restore path — stays untouched. The pinned group keeps name-ascending
+/// order like the rest, so a read through LocalPlaylistStore.playlists
+/// shows one consistent order everywhere. A blank name is inert, and
+/// LocalPlaylistStore's delete/rename/merge keep this set in step with
+/// the lists it refers to.
+enum PinnedPlaylistStore {
+    static let storageKey = "local_playlist_pins"
+
+    /// Toggles one list's pin: pinned entries drop out (returns false),
+    /// unpinned ones join (returns true). Blank names are inert.
+    @discardableResult
+    static func toggle(_ name: String, defaults: UserDefaults = .standard) -> Bool {
+        var pins = pinnedNames(defaults: defaults)
+        if let index = pins.firstIndex(of: name) {
+            pins.remove(at: index)
+            defaults.set(pins, forKey: storageKey)
+            return false
+        }
+        guard !name.isEmpty else { return false }
+        pins.append(name)
+        defaults.set(pins, forKey: storageKey)
+        return true
+    }
+
+    static func isPinned(_ name: String, defaults: UserDefaults = .standard) -> Bool {
+        pinnedNames(defaults: defaults).contains(name)
+    }
+
+    static func pinnedNames(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: storageKey) ?? []
     }
 }
 

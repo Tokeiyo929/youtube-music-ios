@@ -1537,6 +1537,19 @@ private extension MusicHomeView {
             // 本体在 runMergeProbe()。
             print("HARNESS mergeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runMergeProbe() }
+        }, pinProbe: {
+            // 70-pin: 歌单置顶的净零探测——等 69 的 restored marker 串行
+            // 化 (双门契约), 删跨 launch 残留 probe 歌单+显式摘残留 pin 后
+            // 种 3 行真 cid 免挂流队列, LocalPlaylistStore 建 probe 置顶/
+            // probe 电台两歌单 (置顶按码点序本在电台之后, 钉上即反转), 走
+            // 行菜单同款 togglePlaylistPin 包装 (镜像刷新), 开队列 sheet
+            // 底部爬到末节物化 歌单 区冻 70-pin marker (钉行领衔+徽标);
+            // ack 后同包装取消置顶冻 70-unpin (顺序还原); 再 ack 后关
+            // sheet+删两 probe 歌单+快照还原, restored marker + finishSmoke
+            // 单点兜底从 69 移交到本 probe 的自身完成路径 (dfef762 契约)。
+            // 本体在 runPinProbe()。
+            print("HARNESS pinProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPinProbe() }
         })
     }
 
@@ -2799,7 +2812,9 @@ private extension MusicHomeView {
             print("HARNESS mergeProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
             TestHarness.writeMarker(mode: "smoke", name: "69-merge-restored")
-            TestHarness.finishSmoke()
+            // The finalizer lives in 70's probe now (dfef762 hand-off):
+            // parking this window still releases 70 through the restored
+            // marker, and its own seed guard finishes the run if it dies.
             return
         }
         // Create both lists through the store half the library sheet
@@ -2852,9 +2867,126 @@ private extension MusicHomeView {
         player.note("merge probe restored")
         // 70+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
         // 本 probe 的 restore, 这个 marker 放行下一窗的 seed——双门分离
-        // 契约。done.txt 随 finalizer 走: 由本 probe 的自身完成路径写
-        // (dfef762), 68 的 probe 已止步于它的 marker。
+        // 契约。done.txt 随 finalizer 走: finalizer 已移交 70 的 probe
+        // (dfef762), 68/69 的 probe 均止步于各自的 marker。
         TestHarness.writeMarker(mode: "smoke", name: "69-merge-restored")
+    }
+
+    // 70-pin: 歌单置顶的净零探测 (feat 70)。等 69 的 restored marker 串
+    // 行化 (双门契约); 删跨 launch 残留 probe 歌单——delete 摘在世 pin,
+    // 孤儿 pin 显式 toggle 摘除, 再 refreshPlaylists 镜像归零; 种 3 行真
+    // cid 免挂流队列取 bvid (行内容可挂载), 建 probe 电台 + probe 置顶
+    // 两歌单各 1 行 (电 U+7535 < 置 U+7F6E, 未钉时电台在前——钉置顶即
+    // 反转, 排序证据强); 走行菜单同款 togglePlaylistPin (store 翻转+
+    // 镜像刷新+note 链)。呈现面选队列 sheet 的 歌单 末节 (PlaylistRow
+    // 徽标+置顶序只在此渲染): 开 sheet 后 scrollFirstListToBottom 底部
+    // 爬物化末节, 冻 70-pin marker (置顶领衔+pin.fill 徽标); ack 后同
+    // 包装取消置顶, 顺序还原冻 70-unpin; 再 ack 后关 sheet+删两 probe
+    // 歌单+快照还原队列, restored marker + finishSmoke 单点兜底从 69
+    // 移交到本 probe (dfef762 契约)。本体零网络腿。
+    func runPinProbe() async {
+        // Same serialization contract as 69: the +3s dispatch fires while
+        // 69 still holds its ack, so the probe waits for 69's restored
+        // marker before touching any model state.
+        print("HARNESS pinProbe probe: waiting for 69 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("69-merge-restored", retries: 3840) { cont.resume() }
+        }
+        // Same stale-state defense as the merge probe: a previous run's
+        // probe playlists would break the order assertions, and UserDefaults
+        // outlives the app process. delete consumes a live pin; an orphan
+        // pin with no list behind it is dropped explicitly.
+        let pinnedName = "probe 置顶"
+        let otherName = "probe 电台"
+        LocalPlaylistStore.delete(pinnedName)
+        LocalPlaylistStore.delete(otherName)
+        for name in [pinnedName, otherName] where PinnedPlaylistStore.isPinned(name) {
+            PinnedPlaylistStore.toggle(name)
+        }
+        player.harnessRefreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 3 else {
+            // A short seed would index out of bounds below; park the chain
+            // (marker + finalizer) instead of dying silently — a dead probe
+            // leaves no marker and every later gate would burn its retry
+            // budget against a timeout.
+            player.note("pin probe seed short=\(seedBvids.count)")
+            print("HARNESS pinProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "70-pin-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // One row each through the store the 歌单 section reads; the rows
+        // share the seeded queue's real cid, so the never-mounted rows stay
+        // mount-safe (66/69 的免挂流契约).
+        LocalPlaylistStore.create(otherName)
+        LocalPlaylistStore.append(bvids: [seedBvids[1]], name: otherName)
+        LocalPlaylistStore.create(pinnedName)
+        LocalPlaylistStore.append(bvids: [seedBvids[0]], name: pinnedName)
+        // Pin through the model wrapper the row menu drives: the store
+        // flips and the mirror refreshes, so the section re-sorts with the
+        // pinned row leading.
+        let pinned = player.togglePlaylistPin(pinnedName)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Present the queue sheet (clear the flag first — a stale true from
+        // a drained presentation stack would no-op), then hard-scroll the
+        // sheet's List to the bottom: the trailing 歌单 section never
+        // materializes in a lazy List outside the viewport, and the crawl
+        // is the same primitive the history leg uses.
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let order = player.playlists.filter { $0.name == pinnedName || $0.name == otherName }.map(\.name)
+        let pinnedOK = pinned && order == [pinnedName, otherName]
+            && PinnedPlaylistStore.isPinned(pinnedName) && !PinnedPlaylistStore.isPinned(otherName)
+        player.note("pin probe pinned=\(pinned) order=\(order.joined(separator: "＞")) ok=\(pinnedOK)")
+        print("HARNESS pinProbe probe: pinned=\(pinned) order=\(order), sheet bottom, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "70-pin")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("70-pin") { cont.resume() }
+        }
+        // The round-trip half: the same wrapper flips the flag back and the
+        // mirror re-sorts to plain name order — the second capture proves
+        // unpinning restores the section.
+        let unpinned = player.togglePlaylistPin(pinnedName)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let orderAfter = player.playlists.filter { $0.name == pinnedName || $0.name == otherName }.map(\.name)
+        let unpinnedOK = unpinned == false && orderAfter == [otherName, pinnedName]
+            && !PinnedPlaylistStore.isPinned(pinnedName)
+        player.note("pin probe unpinned=\(unpinned) order=\(orderAfter.joined(separator: "＞")) ok=\(unpinnedOK)")
+        print("HARNESS pinProbe probe: unpinned=\(unpinned) order=\(orderAfter), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "70-unpin")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("70-unpin") { cont.resume() }
+        }
+        // Teardown: drop the sheet, remove both probe playlists (their pins
+        // died with them), then hand the queue back to exactly what 69's
+        // window left behind (same restore contract).
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(pinnedName)
+        LocalPlaylistStore.delete(otherName)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS pinProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) probes clean=\(player.playlists.contains(where: { $0.name == pinnedName || $0.name == otherName }) == false) pins clean=\(PinnedPlaylistStore.pinnedNames().filter { $0 == pinnedName || $0 == otherName }.isEmpty)"); fflush(stdout)
+        player.note("pin probe restored")
+        // 71+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
+        // 本 probe 的还原, 这个 marker 放行下一窗的 seed——双门分离契约。
+        // done.txt 随 finalizer 走: 由本 probe 的自身完成路径写 (dfef762),
+        // 69 的 probe 已止步于它的 marker。
+        TestHarness.writeMarker(mode: "smoke", name: "70-pin-restored")
         TestHarness.finishSmoke()
     }
 
