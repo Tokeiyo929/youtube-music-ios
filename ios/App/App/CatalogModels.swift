@@ -853,6 +853,22 @@ enum LocalPlaylistGroupStore {
         guard groups.count != before else { return }
         defaults.set(groups, forKey: storageKey)
     }
+
+    /// Renames a whole group (feat 82): every member's binding moves to
+    /// the new name in one write, so a group renamed onto an existing one
+    /// merges into a single block at read time. A blank new name, a
+    /// self-rename, and an unknown group stay inert.
+    static func rename(_ group: String, to new: String, defaults: UserDefaults = .standard) {
+        let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, group != trimmed,
+              all(defaults: defaults).values.contains(group) else { return }
+        var groups = all(defaults: defaults)
+        let members = groups.filter { $0.value == group }.map(\.key)
+        for name in members {
+            groups[name] = trimmed
+        }
+        defaults.set(groups, forKey: storageKey)
+    }
 }
 
 /// Fav folder subscriptions (feat 76, YTM's auto-synced playlist): fid →

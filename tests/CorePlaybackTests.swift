@@ -3125,6 +3125,29 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == nil, "removing a group folds its members back to ungrouped")
         LocalPlaylistGroupStore.remove("不存在的组", defaults: defaults)
         precondition(LocalPlaylistGroupStore.all(defaults: defaults).isEmpty, "removing an unknown group stays inert")
+
+        // Rename rules (feat 82): one write moves every member, a blank
+        // new name / self-rename / unknown group stays inert, and a rename
+        // onto a live group merges into one block.
+        LocalPlaylistGroupStore.rename("不存在的组", to: "新组", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.all(defaults: defaults).isEmpty, "renaming an unknown group stays inert")
+        LocalPlaylistGroupStore.assign("夜跑", to: "运动", defaults: defaults)
+        LocalPlaylistGroupStore.assign("国风", to: "音乐", defaults: defaults)
+        LocalPlaylistGroupStore.assign("Zebra", to: "运动", defaults: defaults)
+        LocalPlaylistGroupStore.rename("运动", to: "   ", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == "运动", "a blank new name stays inert")
+        LocalPlaylistGroupStore.rename("运动", to: "运动", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["运动", "音乐"], "a self-rename stays inert")
+        LocalPlaylistGroupStore.rename("运动", to: " 健美 ", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == "健美"
+            && LocalPlaylistGroupStore.group(for: "Zebra", defaults: defaults) == "健美",
+            "the rename moves every member in one write")
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["健美", "音乐"], "the trimmed new name sorts by code point")
+        LocalPlaylistGroupStore.rename("健美", to: "音乐", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["音乐"], "renaming onto a live group merges into one block")
+        precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == "音乐"
+            && LocalPlaylistGroupStore.group(for: "国风", defaults: defaults) == "音乐",
+            "both sides' members land in the merged block")
     }
 
     /// Appearance choice (LocalColorSchemeStore): the tag trio labels, the

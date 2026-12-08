@@ -738,7 +738,9 @@ struct PlaylistRow: View {
 /// The queue sheet's 歌单 section (feat 80, YTM's playlist folders): the
 /// page's rows split into their group blocks — one Section per group, a
 /// name-ascending header whose context menu carries 播放分组/加入队列
-/// (feat 81's group takeover/append over the flattened members) and
+/// (feat 81's group takeover/append over the flattened members),
+/// 重命名分组 (feat 82's row-local prompt, same @State+alert shape as
+/// PlaylistRow's 新建分组…) and
 /// 删除分组 (members fold back to ungrouped, the lists themselves
 /// stay) — and the
 /// ungrouped tail keeps the page's own order under the plain 歌单
@@ -748,44 +750,67 @@ struct PlaylistRow: View {
 struct PlaylistsSection: View {
     @Environment(MusicPlayerModel.self) private var player
     let onOpen: (String) -> Void
+    // Row-local rename prompt state (feat 82): kept here so the queue
+    // List's body never hosts it.
+    @State private var renamingGroup = ""
+    @State private var renameDraft = ""
+    @State private var isRenamingGroup = false
 
     var body: some View {
         let partition = PlaybackState.playlistGroupsPartition(
             playlists: player.playlists,
             groups: player.playlistGroups)
-        ForEach(partition.grouped, id: \.group) { block in
-            Section {
-                ForEach(block.names, id: \.self) { name in
-                    PlaylistRow(name: name) { onOpen(name) }
-                }
-            } header: {
-                Text(block.group)
-                    .contextMenu {
-                        Button {
-                            Task { await player.playPlaylistGroup(block.group) }
-                        } label: {
-                            Label("播放分组", systemImage: "play.fill")
-                        }
-                        Button {
-                            Task { await player.appendPlaylistGroup(block.group) }
-                        } label: {
-                            Label("加入队列", systemImage: "text.badge.plus")
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            player.deletePlaylistGroup(block.group)
-                        } label: {
-                            Label("删除分组", systemImage: "folder.badge.minus")
-                        }
+        Group {
+            ForEach(partition.grouped, id: \.group) { block in
+                Section {
+                    ForEach(block.names, id: \.self) { name in
+                        PlaylistRow(name: name) { onOpen(name) }
                     }
+                } header: {
+                    Text(block.group)
+                        .contextMenu {
+                            Button {
+                                Task { await player.playPlaylistGroup(block.group) }
+                            } label: {
+                                Label("播放分组", systemImage: "play.fill")
+                            }
+                            Button {
+                                Task { await player.appendPlaylistGroup(block.group) }
+                            } label: {
+                                Label("加入队列", systemImage: "text.badge.plus")
+                            }
+                            Button {
+                                renamingGroup = block.group
+                                renameDraft = block.group
+                                isRenamingGroup = true
+                            } label: {
+                                Label("重命名分组", systemImage: "pencil")
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                player.deletePlaylistGroup(block.group)
+                            } label: {
+                                Label("删除分组", systemImage: "folder.badge.minus")
+                            }
+                        }
+                }
+            }
+            if !partition.ungrouped.isEmpty {
+                Section("歌单") {
+                    ForEach(partition.ungrouped, id: \.self) { name in
+                        PlaylistRow(name: name) { onOpen(name) }
+                    }
+                }
             }
         }
-        if !partition.ungrouped.isEmpty {
-            Section("歌单") {
-                ForEach(partition.ungrouped, id: \.self) { name in
-                    PlaylistRow(name: name) { onOpen(name) }
-                }
+        .alert("重命名分组", isPresented: $isRenamingGroup) {
+            TextField("分组名称", text: $renameDraft)
+            Button("保存") {
+                player.renamePlaylistGroup(renamingGroup, to: renameDraft)
             }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("重命名不改分组里的歌单")
         }
     }
 }

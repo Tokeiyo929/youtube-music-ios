@@ -1977,6 +1977,19 @@ final class MusicPlayerModel {
         note("playlist group \(group) deleted")
     }
 
+    /// Group section menu's 重命名分组 (feat 82): rewrites every member's
+    /// binding to the new name in one write — a group renamed onto an
+    /// existing one merges into a single block at read time. A blank new
+    /// name, a self-rename, and an unknown group stay inert.
+    func renamePlaylistGroup(_ group: String, to new: String) {
+        guard LocalPlaylistGroupStore.names().contains(group) else { return }
+        let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != group else { return }
+        LocalPlaylistGroupStore.rename(group, to: new)
+        refreshPlaylists()
+        note("playlist group \(group) renamed to \(trimmed)")
+    }
+
     /// Playlist multi-select's 加队列: joins the checked rows to Up Next in
     /// the playlist's stored order — the same resolved-rows append shape
     /// as appendPlaylist, so a row already queued duplicates like any
