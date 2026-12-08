@@ -95,6 +95,7 @@ struct CorePlaybackTests {
         localPlaylistStoreChecks()
         playlistMergeChecks()
         playlistPinChecks()
+        incognitoGateChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2559,6 +2560,32 @@ struct CorePlaybackTests {
         // name order.
         defaults.set(["夜跑", "幽灵"], forKey: PinnedPlaylistStore.storageKey)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "通勤", "目标B"], "a stale pin name never invents a row")
+    }
+
+    /// feat 71 无痕播放 (IncognitoGate): the record gate is all-or-nothing
+    /// across the three channels — incognito on stops tally, history and
+    /// the server report together, off hands all three back, and the
+    /// decision table itself carries the no-retroactive-record contract
+    /// (the caller never gets a "back-fill" channel to replay past starts).
+    static func incognitoGateChecks() {
+        let all = IncognitoGate.RecordChannel.allCases
+        precondition(all.count == 3, "the gate knows exactly the three record channels")
+
+        precondition(IncognitoGate.recordChannels(incognito: false) == Set(all), "a normal start records through every channel")
+        precondition(IncognitoGate.recordChannels(incognito: true).isEmpty, "an incognito start records through none — all three stop together")
+
+        // Channel identity: the set's members are exactly the three
+        // distinct writes, so a future rename or added channel must update
+        // this expectation rather than silently widening the gate.
+        let named = IncognitoGate.recordChannels(incognito: false)
+        precondition(named.contains(.localTally) && named.contains(.history) && named.contains(.serverReport), "the open gate names the tally, the history row and the server report")
+
+        // Idempotence: the gate is a pure table, so repeated reads of one
+        // mode return equal sets — the caller can gate per-start without
+        // mode-capture side effects.
+        precondition(IncognitoGate.recordChannels(incognito: true) == IncognitoGate.recordChannels(incognito: true), "the on-gate is stable across starts")
+        precondition(IncognitoGate.recordChannels(incognito: false) == IncognitoGate.recordChannels(incognito: false), "the off-gate is stable across starts")
+        precondition(IncognitoGate.recordChannels(incognito: true).isDisjoint(with: IncognitoGate.recordChannels(incognito: false)), "the two modes never overlap — no half-recorded start")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round

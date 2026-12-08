@@ -61,6 +61,29 @@ enum SleepTimer {
     }
 }
 
+/// feat 71 无痕播放 (YTM's incognito-style off-record mode): while on, a
+/// track start records nothing. The gate is a pure decision table so the
+/// core test layer can pin the whole contract — all three record channels
+/// stop together while on, resume together when off, and nothing plays back
+/// retroactively: the start that happened under incognito stays off the
+/// books even after the mode turns off.
+enum IncognitoGate {
+    /// The three channels `recordPlay` writes through. Suppression is
+    /// all-or-nothing by design: a half gate (tally but no history) would
+    /// leave stats disagreeing with the visible history.
+    enum RecordChannel: CaseIterable, Equatable {
+        case localTally
+        case history
+        case serverReport
+    }
+
+    /// Channels that see one track start. The only caller is
+    /// `MusicPlayerModel.recordPlay`, which iterates the returned set.
+    static func recordChannels(incognito: Bool) -> Set<RecordChannel> {
+        incognito ? [] : Set(RecordChannel.allCases)
+    }
+}
+
 struct PlaybackState {
     private(set) var progress: Double = 0
     private(set) var lyricIndex = 0

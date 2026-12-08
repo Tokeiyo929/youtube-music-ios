@@ -110,6 +110,20 @@ final class MusicPlayerModel {
         note("hold speed \(on ? "on" : "off")")
     }
 
+    /// feat 71 无痕播放: session-scoped off-record flag — a fresh launch
+    /// always starts recording again, so a forgotten toggle can never
+    /// silently hollow out a whole day's stats. The gate inside recordPlay
+    /// reads `IncognitoGate`, which stops the tally, the history row and
+    /// the server report together; nothing is back-filled when the mode
+    /// turns off, and the pending-plays outbox keeps flushing reports that
+    /// were parked before the toggle (those starts predate the request).
+    private(set) var isIncognitoOn = false
+    func setIncognitoPlayback(_ on: Bool) {
+        guard on != isIncognitoOn else { return }
+        isIncognitoOn = on
+        note("incognito \(on ? "on" : "off")")
+    }
+
     /// Downloads management (YouTube Music's downloads page): one sheet
     /// listing every cached track with per-row removal.
     var isCacheManagerPresented = false
@@ -2984,8 +2998,15 @@ final class MusicPlayerModel {
     /// Records one on-device play: the local UserDefaults tally plus a
     /// fire-and-forget report so the server keeps the shared count. Neither
     /// may hold playback back, so both are best-effort — a failed report
-    /// parks in the outbox and retries on the next flush.
+    /// parks in the outbox and retries on the next flush. feat 71 无痕
+    /// 播放: the IncognitoGate table decides which channels see this
+    /// start; incognito on stops all three and notes the skip so the
+    /// smoke probe can see the gate fired.
     private func recordPlay(bvid: String) {
+        guard !IncognitoGate.recordChannels(incognito: isIncognitoOn).isEmpty else {
+            note("play-count skipped (incognito) \(bvid)")
+            return
+        }
         let local = LocalPlayCounter.increment(bvid: bvid)
         playCounts[bvid] = local
         localPlayCounts[bvid] = local
