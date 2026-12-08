@@ -1592,10 +1592,12 @@ final class MusicPlayerModel {
             Task { await skipForward() }
         case .previous:
             Task { await skipBackward() }
-        case .track(let bvid):
+        case .track(let bvid, let t):
             // feat 94 链接直达: Spotlight 续播同一入口 — 队内命中就地播,
-            // 未命中补行再播 (title 空 → 行名回退 bvid)。
-            Task { await acceptSpotlight(bvid: bvid, title: "") }
+            // 未命中补行再播 (title 空 → 行名回退 bvid)。feat 97 带进度
+            // 分享: t 是顺路的寻址装饰 — 命中且带 t 时落秒跳转, 其余形态
+            // 照旧落轨 (装饰不该拦下 94 的命令)。
+            Task { await acceptSpotlight(bvid: bvid, title: "", seekSeconds: t) }
         }
     }
 
@@ -1606,6 +1608,16 @@ final class MusicPlayerModel {
     func copyTrackLink(bvid: String) {
         UIPasteboard.general.string = TrackLink.url(for: bvid)
         note("track link copied: \(bvid)")
+        Task { await showAppendToast("链接已复制") }
+    }
+
+    /// feat 97 带进度分享: the playing row's 复制进度链接 — same toast, but
+    /// the clipboard URL carries the current clock as ?t= when a whole
+    /// second or more is on it (a nil clock keeps the bare 94 link).
+    func copyTrackLink(bvid: String, at seconds: Double?) {
+        let url = TrackLink.url(for: bvid, at: seconds)
+        UIPasteboard.general.string = url
+        note("track link copied: \(bvid) at \(url)")
         Task { await showAppendToast("链接已复制") }
     }
 
@@ -2732,9 +2744,18 @@ final class MusicPlayerModel {
     /// Spotlight continuation: a system-search hit on an indexed track
     /// jumps straight to it in the queue, or appends through the shared
     /// append path (dedupe + cid resolve + toast) and plays it when it was
-    /// never queued. A no-op when the track already plays.
-    func acceptSpotlight(bvid: String, title: String) async {
-        guard bvid != track.bvid else { return }
+    /// never queued. A no-op when the track already plays — unless a feat
+    /// 97 timestamped link rides along, in which case the playing track
+    /// seeks to the link's seconds instead (a whole-second or more; the
+    /// seek clamps like the scrub does).
+    func acceptSpotlight(bvid: String, title: String, seekSeconds: Int? = nil) async {
+        guard bvid != track.bvid else {
+            if let seekSeconds, seekSeconds >= 1 {
+                note("track link seek: \(track.bvid) to \(seekSeconds)s")
+                seekToTimestamp(seconds: seekSeconds)
+            }
+            return
+        }
         if let index = queue.firstIndex(where: { $0.bvid == bvid }) {
             await play(at: index)
             return
@@ -3683,6 +3704,15 @@ final class MusicPlayerModel {
     /// Clamped against a zero duration; seek() keeps the playing state.
     func seekToLyric(seconds: Double) {
         seek((seconds + playbackState.lyricOffset) / duration)
+    }
+
+    /// feat 97 带进度分享: the timestamped link's landing seek — whole
+    /// seconds on the playing track's clock, clamped against a zero or
+    /// shorter duration so an overshooting ?t= lands at the tail instead
+    /// of NaN-ing the progress (same clamp family as the scrub).
+    func seekToTimestamp(seconds: Int) {
+        guard duration > 0 else { return }
+        seek(min(Double(seconds), duration) / duration)
     }
 
     /// Records one on-device play: the local UserDefaults tally plus a

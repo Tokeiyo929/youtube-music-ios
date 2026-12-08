@@ -2134,7 +2134,11 @@ enum WidgetCommand: Equatable {
     /// feat 94 链接直达: a shared youtubemusic://track?bvid=BV... URL drops
     /// the recipient straight onto the track, the same contract Spotlight
     /// continuation rides (queue hit plays in place, else appends+plays).
-    case track(bvid: String)
+    /// feat 97 带进度分享: the optional t query carries the share's seek
+    /// seconds — a missing or non-integer value parses nil and the command
+    /// still lands on the track (the timestamp is a decoration, not the
+    /// command).
+    case track(bvid: String, t: Int?)
 
     static let scheme = "youtubemusic"
     static let commandHost = "command"
@@ -2163,14 +2167,23 @@ enum WidgetCommand: Equatable {
         case trackHost:
             // 链接直达: the bvid query value is the whole command. A missing
             // or empty value parses nil = front-only, exactly like an
-            // unknown action — the app surface never fakes a track.
-            let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?
+            // unknown action — the app surface never fakes a track. feat 97
+            // 带进度分享: the optional t query rides along as an
+            // exact-integer decoration — absent, empty, or non-integer
+            // drops the seek and keeps the 94 command intact (negative
+            // parses honestly; the seek side clamps).
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems
+            let bvid = items?
                 .first { $0.name.lowercased() == "bvid" }?
                 .value?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let bvid, !bvid.isEmpty else { return nil }
-            return .track(bvid: bvid)
+            let t = items?
+                .first { $0.name.lowercased() == "t" }?
+                .value
+                .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            return .track(bvid: bvid, t: t)
         default:
             return nil
         }
@@ -2184,6 +2197,19 @@ enum WidgetCommand: Equatable {
 enum TrackLink {
     static func url(for bvid: String) -> String {
         "https://www.bilibili.com/video/\(bvid)"
+    }
+
+    /// feat 97 带进度分享: appends the `?t=` seek suffix when the playing
+    /// clock carries a whole second or more. A nil, non-finite, or
+    /// sub-second reading (a paused player can hold either) falls back to
+    /// the bare 94 URL — the share never advertises a progress the
+    /// recipient can't seek to. Seconds floor like FrameCapture, so 123.9
+    /// and 123.0 share one link and 0.9 never rounds up to 1.
+    static func url(for bvid: String, at seconds: Double?) -> String {
+        guard let seconds, seconds.isFinite, seconds >= 1 else {
+            return url(for: bvid)
+        }
+        return url(for: bvid) + "?t=\(Int(seconds.rounded(.down)))"
     }
 }
 

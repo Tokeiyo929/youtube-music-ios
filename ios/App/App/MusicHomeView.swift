@@ -2063,6 +2063,16 @@ private extension MusicHomeView {
             // contract). Body in runRemainProbe().
             print("HARNESS remainProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runRemainProbe() }
+        }, tsProbe: {
+            // 97-ts: the timestamped-link window — waits for 96's
+            // restored marker (two-gate contract), then drives the
+            // TrackLink.url(for:at:) shapes in the note chain and
+            // copyTrackLink(bvid:at:) clipboard hard assertions
+            // (free-streaming: no stream mount, no queue state, the
+            // clipboard is OS-transient). Restores nothing — 94's
+            // contract. Body in runTsProbe().
+            print("HARNESS tsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runTsProbe() }
         })
     }
 
@@ -5471,7 +5481,8 @@ private extension MusicHomeView {
             player.note("link parse \(raw) -> " + String(describing: parsed)
                         + (parsed == expect ? " OK" : " MISMATCH"))
         }
-        assertParse("youtubemusic://track?bvid=BV1FT30Orphan0", expect: .track(bvid: "BV1FT30Orphan0"))
+        assertParse("youtubemusic://track?bvid=BV1FT30Orphan0", expect: .track(bvid: "BV1FT30Orphan0", t: nil))
+        assertParse("youtubemusic://track?bvid=BV1FT30Orphan0&t=130", expect: .track(bvid: "BV1FT30Orphan0", t: 130))
         assertParse("youtubemusic://track", expect: nil)
         assertParse("youtubemusic://tracks?bvid=BV1x", expect: nil)
         let shareURL = TrackLink.url(for: "BV1FT30Orphan0")
@@ -5628,9 +5639,71 @@ private extension MusicHomeView {
         print("HARNESS remainProbe: restored sheetDown=" + String(!player.isQueuePresented) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("remain probe restored restoredOK=" + String(restoredOK))
         // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 95
-        // 移交)——restored marker 跟在 finishSmoke 后, 链到此终结。
+        // 移交 96)——restored marker 跟在 finishSmoke 后, 自 96 移交 97。
         TestHarness.finishSmoke()
         TestHarness.writeMarker(mode: "smoke", name: "96-remain-restored")
+    }
+
+    /// 97-ts 的 probe 本体 (fifty-sixth tail window): 从 body 的
+    /// harness 闭包里抽出来, 否则整条 async 推断链压进 body 会让
+    /// type-checker 爆炸 (2823 failed to produce diagnostic 同款)。
+    /// 免挂流: 剪贴板断言跑在 TrackLink.url 形状上 (94-link 先例),
+    /// 零挂载、零队列状态——剪贴板是 OS 级瞬态, 还原腿只剩幂等回写。
+    private func runTsProbe() async {
+        // Serializes with 96's probe (two-gate handoff): the +3s dispatch
+        // fires while 96 still runs, so gate on 96's restored marker.
+        // Deep-drain budget 3840 (shallow anchor — no stream mount ahead
+        // of this window, see runLibrarySelectProbe for the 960s note).
+        print("HARNESS tsProbe: waiting for 96 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("96-remain-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        // 解析腿: TrackLink.url 三形态走 note 链 (core 21 钉已钉死 floor
+        // 语义与 parse 双兼容, 这里只留 smoke 可见证据)。
+        func assertLink(_ seconds: Double?, expect: String) {
+            let got = TrackLink.url(for: "BV1FT30Orphan0", at: seconds)
+            player.note("ts link at=\(String(describing: seconds)) -> " + got
+                        + (got == expect ? " OK" : " MISMATCH"))
+        }
+        assertLink(nil, expect: "https://www.bilibili.com/video/BV1FT30Orphan0")
+        assertLink(0.5, expect: "https://www.bilibili.com/video/BV1FT30Orphan0")
+        assertLink(130, expect: "https://www.bilibili.com/video/BV1FT30Orphan0?t=130")
+        assertLink(123.9, expect: "https://www.bilibili.com/video/BV1FT30Orphan0?t=123")
+        print("HARNESS tsProbe: parse leg done, executing clipboard legs"); fflush(stdout)
+        // 执行腿: copyTrackLink(bvid:at:) 同一入口两拍——带时钟落 ?t=,
+        // 亚秒时钟回落裸链接 (剪贴板回读是硬判据, 复制进度链接 toast
+        // 随冻结截留在主界面证据面)。
+        player.copyTrackLink(bvid: "BV1FT30Orphan0", at: 130)
+        let tsCopied = UIPasteboard.general.string ?? ""
+        player.note("ts pasteboard " + tsCopied
+                    + (tsCopied == "https://www.bilibili.com/video/BV1FT30Orphan0?t=130" ? " OK" : " MISMATCH"))
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.copyTrackLink(bvid: "BV1FT30Orphan0", at: 0.5)
+        let bareCopied = UIPasteboard.general.string ?? ""
+        player.note("ts pasteboard bare " + bareCopied
+                    + (bareCopied == "https://www.bilibili.com/video/BV1FT30Orphan0" ? " OK" : " MISMATCH"))
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "97-ts")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("97-ts") { cont.resume() }
+        }
+        // 还原腿: 剪贴板与 toast 都是 OS 级瞬态, 不在 app 自持状态里;
+        // 队列与播放状态全程未碰, restore 只落回种子快照 (幂等写回,
+        // 防 62 先例的种子残留)。
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count && player.queueIndex == preIndex
+                          && player.track.bvid == preTrack.bvid
+        print("HARNESS tsProbe: restored restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("ts probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 96
+        // 移交)——restored marker 跟在 finishSmoke 后, 链到此终结。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "97-ts-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

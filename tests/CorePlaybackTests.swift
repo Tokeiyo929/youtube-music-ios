@@ -130,6 +130,7 @@ struct CorePlaybackTests {
         trackLinkChecks()
         frameCaptureChecks()
         queueRemainderChecks()
+        trackTimestampChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -4453,7 +4454,7 @@ struct CorePlaybackTests {
             }
             return WidgetCommand.parse(url)
         }
-        precondition(cmd("youtubemusic://track?bvid=BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0"),
+        precondition(cmd("youtubemusic://track?bvid=BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0", t: nil),
                      "track host with bvid resolves to .track")
         precondition(cmd("youtubemusic://track") == nil,
                      "missing bvid query is refused")
@@ -4461,17 +4462,17 @@ struct CorePlaybackTests {
                      "empty bvid is refused")
         precondition(cmd("youtubemusic://track?bvid=%20") == nil,
                      "whitespace-only bvid trims to empty and is refused")
-        precondition(cmd("youtubemusic://track?bvid=%20BV1x%20") == .track(bvid: "BV1x"),
+        precondition(cmd("youtubemusic://track?bvid=%20BV1x%20") == .track(bvid: "BV1x", t: nil),
                      "bvid is trimmed of surrounding whitespace")
-        precondition(cmd("youtubemusic://track?p=1&bvid=BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0"),
+        precondition(cmd("youtubemusic://track?p=1&bvid=BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0", t: nil),
                      "extra query params before bvid do not disturb the match")
-        precondition(cmd("youtubemusic://track?bvid=BV1FT30Orphan0&vd_source=probe") == .track(bvid: "BV1FT30Orphan0"),
+        precondition(cmd("youtubemusic://track?bvid=BV1FT30Orphan0&vd_source=probe") == .track(bvid: "BV1FT30Orphan0", t: nil),
                      "extra query params after bvid do not disturb the match")
-        precondition(cmd("youtubemusic://track?BVID=BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0"),
+        precondition(cmd("youtubemusic://track?BVID=BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0", t: nil),
                      "query item name is case-insensitive")
-        precondition(cmd("youtubemusic://TRACK?bvid=BV1x") == .track(bvid: "BV1x"),
+        precondition(cmd("youtubemusic://TRACK?bvid=BV1x") == .track(bvid: "BV1x", t: nil),
                      "host is case-insensitive")
-        precondition(cmd("youtubemusic://track?bvid=bv1xyz") == .track(bvid: "bv1xyz"),
+        precondition(cmd("youtubemusic://track?bvid=bv1xyz") == .track(bvid: "bv1xyz", t: nil),
                      "bvid value keeps its original casing")
         precondition(cmd("youtubemusic://tracks?bvid=BV1x") == nil,
                      "near-miss host stays a foreground-only no-op")
@@ -4554,6 +4555,67 @@ struct CorePlaybackTests {
                      "NaN seconds clamp to zero, never a crash at Int(NaN)")
         precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: .infinity) == "接下来 1 首 · 不足 1 分钟",
                      "infinite seconds clamp to zero")
+    }
+
+    // feat 97: the timestamped share link — ?t= seconds ride the 94 track
+    // URL, the parse side keeps absent/empty/non-integer honest by dropping
+    // the seek, and the url side floors non-finite and sub-second readings
+    // back to the bare link.
+    static func trackTimestampChecks() {
+        precondition(TrackLink.url(for: "BV1x", at: nil) == "https://www.bilibili.com/video/BV1x",
+                     "a nil clock shares the bare link")
+        precondition(TrackLink.url(for: "BV1x", at: 0.5) == "https://www.bilibili.com/video/BV1x",
+                     "a sub-second clock shares the bare link, never a fake t=1")
+        precondition(TrackLink.url(for: "BV1x", at: 0) == "https://www.bilibili.com/video/BV1x",
+                     "zero seconds share the bare link")
+        precondition(TrackLink.url(for: "BV1x", at: -3) == "https://www.bilibili.com/video/BV1x",
+                     "negative clocks fall back, never ?t=-3")
+        precondition(TrackLink.url(for: "BV1x", at: .nan) == "https://www.bilibili.com/video/BV1x",
+                     "a NaN clock shares the bare link (FrameCapture clamp lesson)")
+        precondition(TrackLink.url(for: "BV1x", at: .infinity) == "https://www.bilibili.com/video/BV1x",
+                     "an infinite clock shares the bare link")
+        precondition(TrackLink.url(for: "BV1x", at: 130) == "https://www.bilibili.com/video/BV1x?t=130",
+                     "a whole-second clock appends the seek suffix")
+        precondition(TrackLink.url(for: "BV1x", at: 123.9) == "https://www.bilibili.com/video/BV1x?t=123",
+                     "123.9 floors, not rounds, like FrameCapture")
+        precondition(TrackLink.url(for: "BV1x", at: 123.0) == "https://www.bilibili.com/video/BV1x?t=123",
+                     "123.0 and 123.9 share one link")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=130")!)
+                     == .track(bvid: "BV1x", t: 130),
+                     "a t query rides the track command")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x")!)
+                     == .track(bvid: "BV1x", t: nil),
+                     "no t query leaves the seek nil")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=")!)
+                     == .track(bvid: "BV1x", t: nil),
+                     "an empty t value drops the seek")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=2m")!)
+                     == .track(bvid: "BV1x", t: nil),
+                     "a non-integer t value drops the seek")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=abc")!)
+                     == .track(bvid: "BV1x", t: nil),
+                     "a garbage t value drops the seek")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=-5")!)
+                     == .track(bvid: "BV1x", t: -5),
+                     "negative parses honestly; the seek side clamps")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=+90")!)
+                     == .track(bvid: "BV1x", t: nil),
+                     "a plus sign is not an integer, drops the seek")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=%2090")!)
+                     == .track(bvid: "BV1x", t: 90),
+                     "t whitespace trims before the Int read, like bvid")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?t=130&bvid=BV1x")!)
+                     == .track(bvid: "BV1x", t: 130),
+                     "query order does not matter for the seek")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=1.5")!)
+                     == .track(bvid: "BV1x", t: nil),
+                     "a fractional t value drops the seek")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&foo=bar&t=3")!)
+                     == .track(bvid: "BV1x", t: 3),
+                     "stray queries do not disturb the seek")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&TT=5")!)
+                     == .track(bvid: "BV1x", t: nil),
+                     "a TT near-name is not the seek")
     }
 }
 
