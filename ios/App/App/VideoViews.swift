@@ -553,6 +553,14 @@ struct VideoFullscreenView: View {
             Color.black.ignoresSafeArea()
             RemoteVideoView(player: model.videoPlayer, gravity: model.videoGravity)
                 .ignoresSafeArea()
+                // feat 91 画面调节: the three knobs grade the picture
+                // surface only — the overlay text rides above untouched,
+                // B站's adjustment never tints the comments. The additive
+                // brightness offset plus contrast/saturation multipliers
+                // come straight from the preset's params.
+                .brightness(model.pictureFilter.params.brightness)
+                .contrast(model.pictureFilter.params.contrast)
+                .saturation(model.pictureFilter.params.saturation)
             // The comments ride above the picture, below the controls, and
             // only when this track's archive actually has some. Safe-area
             // respecting on purpose: run 47144469724's 05 capture showed
@@ -765,6 +773,23 @@ struct VideoFullscreenView: View {
                             .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
                     }
                     .accessibilityLabel("画面比例")
+                    // feat 91 画面调节: the cycle chip — 标准 → 鲜艳 →
+                    // 柔和 wraps. The tap writes through the model's
+                    // persisted setter so the grade survives relaunch, and
+                    // the picture layer re-grades on the next render pass;
+                    // the danmaku and captions above never re-grade with
+                    // it.
+                    Button {
+                        model.setPictureFilter(PlaybackState.nextPictureFilter(after: model.pictureFilter))
+                    } label: {
+                        Text(model.pictureFilter.rawValue)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
+                    }
+                    .accessibilityLabel("画面调节")
                     // feat 51 A-B 段落循环: the three-state cycle chip —
                     // unarmed taps arm A at the playhead, armed-A taps arm
                     // B there (a B at-or-before A re-arms A instead, so a

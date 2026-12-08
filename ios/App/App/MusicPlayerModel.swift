@@ -3196,6 +3196,17 @@ final class MusicPlayerModel {
         note("danmaku area \(DanmakuSettings.areaLabel(for: sanitized))")
     }
 
+    /// feat 91 画面调节: the fullscreen cover's picture chip writes through
+    /// here — the same setter a harness probe drives — so every tap lands
+    /// in UserDefaults and the picture layer re-grades on the next render
+    /// pass. The overlay text never re-grades with it.
+    func setPictureFilter(_ filter: PlaybackState.PictureFilter) {
+        guard filter != pictureFilter else { return }
+        pictureFilter = filter
+        UserDefaults.standard.set(filter.rawValue, forKey: "picture_filter")
+        note("picture filter \(filter.rawValue)")
+    }
+
     /// feat 57 CC 字幕开关: the settings drawer's chip writes through here,
     /// persisted so the next launch keeps the choice. YTM shows captions by
     /// default, so the initial value is on.
@@ -3451,6 +3462,11 @@ final class MusicPlayerModel {
     /// re-opening fullscreen.
     private(set) var danmakuAreaRatio = DanmakuSettings.sanitizedAreaRatio(
         UserDefaults.standard.double(forKey: "danmaku_area_ratio"))
+    /// feat 91 画面调节: the fullscreen picture's filter persists like the
+    /// danmaku knobs, so a relaunch keeps the graded picture instead of
+    /// reopening on 标准. A missing or foreign name sanitizes to 标准.
+    private(set) var pictureFilter = PlaybackState.sanitizedPictureFilter(
+        UserDefaults.standard.string(forKey: "picture_filter") ?? "")
     /// feat 48 弹幕校时: the drawer's timeline offset persists like
     /// opacity/speed, so a relaunch keeps the corrected sync instead of
     /// re-drifting every session.

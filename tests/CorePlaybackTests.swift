@@ -103,6 +103,7 @@ struct CorePlaybackTests {
         videoZoomChecks()
         fullscreenLockChecks()
         danmakuAreaChecks()
+        pictureFilterChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2743,6 +2744,24 @@ struct CorePlaybackTests {
         let capped = DanmakuSettings.areaCapped([scroll, bottom], ratio: 0.5)
         precondition(capped.map(\.id) == [1], "the cap hides the overflow lane but the bottom-fixed comment rides free")
         precondition(DanmakuSettings.areaCapped([scroll], ratio: 1.0).map(\.id) == [0], "fullscreen caps nothing")
+    }
+
+    /// 91's picture filter: the three presets wrap in a fixed cycle, a
+    /// missing or foreign persisted name reopens at 标准, and each preset's
+    /// knobs land exactly where the fullscreen picture layer feeds them.
+    static func pictureFilterChecks() {
+        precondition(PlaybackState.PictureFilter.allCases.count == 3, "the filter cycle has exactly three presets")
+        precondition(PlaybackState.nextPictureFilter(after: .standard) == .vivid, "standard steps up to vivid")
+        precondition(PlaybackState.nextPictureFilter(after: .vivid) == .soft, "vivid steps up to soft")
+        precondition(PlaybackState.nextPictureFilter(after: .soft) == .standard, "soft wraps back to standard")
+        for filter in PlaybackState.PictureFilter.allCases {
+            precondition(PlaybackState.sanitizedPictureFilter(filter.rawValue) == filter, "each raw value round-trips")
+        }
+        precondition(PlaybackState.sanitizedPictureFilter("") == .standard, "a missing name falls back to standard")
+        precondition(PlaybackState.sanitizedPictureFilter("冷色") == .standard, "a foreign name falls back to standard")
+        precondition(PlaybackState.PictureFilter.standard.params == (0.0, 1.0, 1.0), "standard grades nothing")
+        precondition(PlaybackState.PictureFilter.vivid.params == (0.0, 1.1, 1.5), "vivid boosts contrast and saturation")
+        precondition(PlaybackState.PictureFilter.soft.params == (0.05, 0.92, 0.85), "soft lifts brightness and softens the rest")
     }
 
     /// 89's fullscreen lock: the tap policy swallows everything while

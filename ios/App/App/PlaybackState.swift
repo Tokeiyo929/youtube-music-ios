@@ -913,6 +913,42 @@ struct PlaybackState {
         !isLocked
     }
 
+    /// 91's picture filter (Bilibili's 画面调节): three presets cycling
+    /// the fullscreen picture's look while the danmaku and captions ride
+    /// untouched above it — B站's adjustment only ever re-grades the
+    /// video surface, never the overlay text. The cycle steps 标准 →
+    /// 鲜艳 → 柔和 and wraps; a foreign stored name reopens at 标准,
+    /// same contract as the danmaku area's known-step walk.
+    enum PictureFilter: String, CaseIterable {
+        case standard = "标准"
+        case vivid = "鲜艳"
+        case soft = "柔和"
+
+        /// The Core Image-style knobs the fullscreen cover feeds its
+        /// picture layer: an additive brightness offset plus contrast
+        /// and saturation multipliers. 柔和 lifts brightness slightly so
+        /// its softened grade stays readable on dark footage.
+        var params: (brightness: Double, contrast: Double, saturation: Double) {
+            switch self {
+            case .standard: return (0.0, 1.0, 1.0)
+            case .vivid: return (0.0, 1.1, 1.5)
+            case .soft: return (0.05, 0.92, 0.85)
+            }
+        }
+    }
+
+    static func nextPictureFilter(after current: PictureFilter) -> PictureFilter {
+        let steps = PictureFilter.allCases
+        guard let index = steps.firstIndex(of: current) else { return .standard }
+        return steps[(index + 1) % steps.count]
+    }
+
+    /// A missing or foreign persisted name falls back to 标准 so the
+    /// chip's label and the picture's grade never disagree.
+    static func sanitizedPictureFilter(_ raw: String) -> PictureFilter {
+        PictureFilter(rawValue: raw) ?? .standard
+    }
+
     /// The Songs library sheet's sort orders (YTM's Library → Songs):
     /// title, most-recent play, or play count.
     enum LibrarySort: String, CaseIterable {
