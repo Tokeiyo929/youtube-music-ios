@@ -2611,6 +2611,10 @@ struct CorePlaybackTests {
 
         let stale = PlaybackState.batchLikePlan(bvids: bvids, selected: [1, 9], liked: [])
         precondition(stale == ["B"], "an out-of-range index drops silently instead of crashing")
+
+        let emptyToast = PlaybackState.batchLikeToast(count: 0)
+        precondition(emptyToast == "已收藏 0 首", "the batch-like toast names the size even at zero")
+        precondition(PlaybackState.batchLikeToast(count: 3) == "已收藏 3 首", "the batch-like toast counts the fresh likes")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round

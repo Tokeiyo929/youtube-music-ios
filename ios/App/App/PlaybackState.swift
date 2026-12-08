@@ -230,6 +230,13 @@ struct PlaybackState {
         "已移出 \(count) 首"
     }
 
+    /// 72's batch-like wording (the queue multiselect 收藏 pill): the
+    /// single-row menu's 收藏 toast is a bare flip, so a batch names the
+    /// size. Pure so the core test layer pins it.
+    static func batchLikeToast(count: Int) -> String {
+        "已收藏 \(count) 首"
+    }
+
     /// 61's batch download plan (the multiselect sheet's third pill): the
     /// same validation shape as queueRemovalPlan minus the playing-row
     /// constraint — a download only reads the queue and never touches

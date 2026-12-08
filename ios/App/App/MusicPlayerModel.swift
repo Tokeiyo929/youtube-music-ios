@@ -478,6 +478,11 @@ final class MusicPlayerModel {
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).
     var harnessLibrarySelectDrill = false
+    /// 72-queue-multiselect's test-only drill: QueueView's onAppear consumes
+    /// the drill into 多选 with the first two queue rows checked (same
+    /// reachability limit as the library drill — the selection lives on the
+    /// sheet's local state).
+    var harnessQueueSelectDrill = false
 
     /// Test-only entry for the eighth capture: enqueue the first search hit
     /// through appendSearchResult (the real bvid→pagelist→cid→queue chain)
@@ -2957,6 +2962,30 @@ final class MusicPlayerModel {
         likedBvids = LocalLikeStore.liked()
         note("like \(liked ? "on" : "off")")
         if liked { kickPrecache() }
+        syncFeedbackActive()
+    }
+
+    /// 72's batch-like (the queue multiselect 收藏 pill): only-add through
+    /// the pinned plan — checked rows already liked drop out, so a batch
+    /// over liked rows is an empty plan that notes instead of mass-unliking.
+    /// The thumbs-down is deliberately untouched here: the single-row
+    /// toggle's "liking clears the thumbs-down" is a flip, and flipping a
+    /// not-disliked row would add the dislike — the batch keeps to its one
+    /// promise. One store refresh, one precache kick and one sync at the
+    /// end instead of one per row, and one note names the size.
+    func likeQueueBvids(indices: Set<Int>) {
+        let plan = PlaybackState.batchLikePlan(bvids: queue.map(\.bvid),
+                                               selected: indices, liked: likedBvids)
+        guard !plan.isEmpty else {
+            note("所选曲目已在收藏中")
+            return
+        }
+        for bvid in plan {
+            LocalLikeStore.toggle(bvid, title: queue.first { $0.bvid == bvid }?.title)
+        }
+        likedBvids = LocalLikeStore.liked()
+        note(PlaybackState.batchLikeToast(count: plan.count))
+        kickPrecache()
         syncFeedbackActive()
     }
 
