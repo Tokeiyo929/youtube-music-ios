@@ -1577,6 +1577,24 @@ final class MusicPlayerModel {
         await play(at: (queueIndex - 1 + queue.count) % queue.count)
     }
 
+    /// feat 93: 播放控制 Widget 的命令落地 (YTM widget transport tap)。
+    /// widgetURL 送达 App 后由 onOpenURL 调用; smoke probe 走同一方法,
+    /// 让解析→执行的裁决只活在这一个函数里。
+    func applyWidgetCommand(_ command: WidgetCommand) {
+        switch command {
+        case .openQueue:
+            isQueuePresented = true
+        case .openSearch:
+            isSearchPresented = true
+        case .playPause:
+            togglePlayback()
+        case .next:
+            Task { await skipForward() }
+        case .previous:
+            Task { await skipBackward() }
+        }
+    }
+
     /// Queue drag-to-reorder from the sheet's List (Up Next style). The
     /// playing row keeps its identity: the move is replayed over an index
     /// permutation so queueIndex follows the same track, not the position.

@@ -83,6 +83,54 @@ struct QuickPlayWidget: Widget {
     }
 }
 
+/// 播放控制面板 (YTM's media controls widget): 上一首/播放暂停/下一首
+/// 三个 transport 按钮, 点按即开 App 执行命令。没有 App Group 可用,
+/// 按钮不知道当前是否在播, 中键固定 playpause 双态字形由 App 自行
+/// 判定 (与系统媒体遥控的合一切换同形)。
+private struct WidgetCommandButton: View {
+    let icon: String
+    let action: String
+
+    var body: some View {
+        Link(destination: URL(string: "youtubemusic://command?action=\(action)")!) {
+            Image(systemName: icon)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.12)))
+        }
+    }
+}
+
+struct PlaybackControlWidgetRootView: View {
+    var entry: WidgetProvider.Entry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("播放控制", systemImage: "waveform")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white.opacity(0.75))
+            HStack(spacing: 10) {
+                WidgetCommandButton(icon: "backward.fill", action: "previous")
+                WidgetCommandButton(icon: "playpause.fill", action: "playpause")
+                WidgetCommandButton(icon: "forward.fill", action: "next")
+            }
+        }
+        .containerBackground(for: .widget) { Color(red: 0.08, green: 0.08, blue: 0.10) }
+    }
+}
+
+struct PlaybackControlWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "PlaybackControlWidget", provider: WidgetProvider()) { entry in
+            PlaybackControlWidgetRootView(entry: entry)
+        }
+        .configurationDisplayName("播放控制")
+        .description("上一首、播放暂停与下一首直达控制")
+        .supportedFamilies([.systemMedium])
+    }
+}
+
 /// 一个 extension 只能有一个 @main 入口: bundle 把桌面小组件和
 /// Live Activity 注册进同一个进程。body 的返回类型按 SDK 签名写
 /// some Widget——@WidgetBundleBuilder 在此生成 bundle 内容。
@@ -91,6 +139,7 @@ struct QuickPlayWidgetBundle: WidgetBundle {
     @WidgetBundleBuilder
     var body: some Widget {
         QuickPlayWidget()
+        PlaybackControlWidget()
         PlaybackLiveActivity()
     }
 }

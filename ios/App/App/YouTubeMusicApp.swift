@@ -133,15 +133,13 @@ struct YouTubeMusicApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: QuickActionRoute.notification)) { note in
                     QuickActionRoute.route(note.object as? String, into: player)
                 }
-                // 桌面小组件直达 (YTM's home-screen widget): widgetURL 的
-                // host 分流——queue/search 翻对应 sheet, 其余目标只前台化
-                // 回主界面 (App 本体就是正在播放页)。
+                // 桌面小组件直达 (YTM's home-screen widget): widgetURL 经
+                // WidgetCommand.parse 分流, 解析成功的命令交给 model 的
+                // applyWidgetCommand 执行; nil (未知入口) 只前台化回主
+                // 界面 (App 本体就是正在播放页)。
                 .onOpenURL { url in
-                    guard url.scheme == "youtubemusic" else { return }
-                    switch url.host?.lowercased() {
-                    case "queue": player.isQueuePresented = true
-                    case "search": player.isSearchPresented = true
-                    default: break
+                    if let command = WidgetCommand.parse(url) {
+                        player.applyWidgetCommand(command)
                     }
                 }
                 // The append actions' one shared confirmation (YTM's

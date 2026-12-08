@@ -2013,10 +2013,22 @@ private extension MusicHomeView {
             // for the mid-drag surface (92-scrub), then closes and
             // re-presents without the key — the session-local scrubOffset
             // returns to nil — for the idle surface (92-scrub-end),
-            // restores the seed queue and finishes the chain (dfef762
-            // contract). Body in runScrubProbe().
+            // restores the seed queue (the single finalizer moved on to
+            // 93, dfef762 contract). Body in runScrubProbe().
             print("HARNESS scrubProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runScrubProbe() }
+        }, widgetProbe: {
+            // 93-widget: the widget command window — waits for 92's
+            // restored marker (two-gate contract), then drives the
+            // WidgetCommand.parse → applyWidgetCommand chain the same way
+            // onOpenURL does: asserts each parsed command in the note
+            // chain, executes .openQueue (the queue sheet pops — the
+            // widget button's own surface), closes it and finishes the
+            // chain (dfef762 contract). Free-streaming contract: the
+            // queue and player state stay untouched (82 rename
+            // precedent). Body in runWidgetProbe().
+            print("HARNESS widgetProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runWidgetProbe() }
         })
     }
 
@@ -5341,10 +5353,63 @@ private extension MusicHomeView {
         let restoredOK = isVideoFullscreen == false && player.queue.count == preRows.count
         print("HARNESS scrubProbe: restored fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("scrub probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 91 移交)
-        // ——restored marker 跟在 finishSmoke 后, 链到此终结。
-        TestHarness.finishSmoke()
+        // finalizer moved on: the single finalizer (dfef762 contract)
+        // rode forward with the chain — 93-widget's probe owns
+        // finishSmoke now; this window stops at its restored marker.
         TestHarness.writeMarker(mode: "smoke", name: "92-scrub-restored")
+    }
+
+    /// 93-widget 的 probe 本体 (fifty-second tail window): 从 body 的
+    /// harness 闭包里抽出来, 否则整条 async 推断链压进 body 会让
+    /// type-checker 爆炸 (2823 failed to produce diagnostic 同款)。
+    /// 免挂流: 只呈现队列 sheet, 不种队列不挂流 (82 rename 先例)。
+    private func runWidgetProbe() async {
+        // Serializes with 92's probe (two-gate handoff): the +3s dispatch
+        // fires while 92 still runs, so gate on 92's restored marker.
+        // Deep-drain budget 3840 (shallow anchor — no stream mount ahead
+        // of this window, see runLibrarySelectProbe for the 960s note).
+        print("HARNESS widgetProbe: waiting for 92 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("92-scrub-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        // 解析腿: 与主 App onOpenURL 同一裁决 (WidgetCommand.parse),
+        // 代表入口逐条断言走 note 链——纯函数已在 core 钉测, 这里只
+        // 留 smoke 可见证据。
+        func assertParse(_ raw: String, expect: WidgetCommand?) {
+            let parsed = WidgetCommand.parse(URL(string: raw)!)
+            player.note("widget parse \(raw) -> " + String(describing: parsed)
+                        + (parsed == expect ? " OK" : " MISMATCH"))
+        }
+        assertParse("youtubemusic://command?action=next", expect: .next)
+        assertParse("youtubemusic://command?action=playpause", expect: .playPause)
+        assertParse("youtubemusic://queue", expect: .openQueue)
+        assertParse("youtubemusic://bogus", expect: nil)
+        print("HARNESS widgetProbe: parse leg done, executing openQueue"); fflush(stdout)
+        // 执行腿: .openQueue 走 model 方法 (onOpenURL 同一入口), 队列
+        // sheet 弹出即 widget 按钮的证据面。
+        player.applyWidgetCommand(.openQueue)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("widget probe queue sheet presented=" + String(player.isQueuePresented))
+        TestHarness.writeMarker(mode: "smoke", name: "93-widget")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("93-widget") { cont.resume() }
+        }
+        // 还原腿: 收 sheet。队列与播放状态全程未碰, restore 只落回
+        // 种子快照 (幂等写回, 防 62 先例的种子残留)。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.isQueuePresented == false && player.queue.count == preRows.count
+        print("HARNESS widgetProbe: restored sheetDown=" + String(!player.isQueuePresented) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("widget probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 92
+        // 移交)——restored marker 跟在 finishSmoke 后, 链到此终结。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "93-widget-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

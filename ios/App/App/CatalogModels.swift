@@ -2123,3 +2123,40 @@ enum LocalLoudnessTargetStore {
         defaults.set(value, forKey: storageKey)
     }
 }
+
+/// feat 93: 播放控制 Widget 的命令 URL (YTM widget 的 transport row)。
+/// 入口组 widget 只前台化; 这一组命令按钮经 widgetURL 回主 App 后由
+/// onOpenURL 执行——纯解析函数, 主 App 与 smoke probe 共用同一裁决。
+/// scheme 必须 youtubemusic; host command 走 action query, 未知
+/// action/缺参数回 nil (nil = 只前台化, 不做事, 同老入口的 open)。
+enum WidgetCommand: Equatable {
+    case playPause, next, previous, openQueue, openSearch
+
+    static let scheme = "youtubemusic"
+    static let commandHost = "command"
+
+    static func parse(_ url: URL) -> WidgetCommand? {
+        guard url.scheme?.lowercased() == scheme else { return nil }
+        guard let host = url.host?.lowercased() else { return nil }
+        switch host {
+        case "queue":
+            return .openQueue
+        case "search":
+            return .openSearch
+        case commandHost:
+            let action = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first { $0.name.lowercased() == "action" }?
+                .value?
+                .lowercased()
+            switch action {
+            case "playpause": return .playPause
+            case "next": return .next
+            case "previous": return .previous
+            default: return nil
+            }
+        default:
+            return nil
+        }
+    }
+}
