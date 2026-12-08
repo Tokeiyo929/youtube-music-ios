@@ -17,7 +17,13 @@ final class MusicPlayerModel {
     }
 
     var track = DemoTrack.bilibiliSample
-    var mode: PlaybackMode = .audio
+    var mode: PlaybackMode = .audio {
+        didSet {
+            // 88: a zoomed frame belongs to the video stage only —
+            // leaving video mode folds the zoom back to the natural size.
+            if case .audio = mode, videoZoom != 1.0 { videoZoom = 1.0 }
+        }
+    }
     // Keep time updates from invalidating views observing only transport state or lyrics.
     @ObservationIgnored private var playbackState = PlaybackState(
         duration: DemoTrack.bilibiliSample.duration,
@@ -176,6 +182,35 @@ final class MusicPlayerModel {
         guard isVolumeAdjusting else { return }
         isVolumeAdjusting = false
         note("volume at \(Int(volume * 100))%")
+    }
+
+    /// 88's pinch-to-zoom (Bilibili's 双指缩放画面): pinching the video
+    /// stage scales the frame between 1x and 3x. The anchor is the zoom
+    /// at stroke start, and every event multiplies it by the gesture's
+    /// cumulative magnification through the clamped core function. The
+    /// zoom persists after release — Bilibili keeps a zoomed frame while
+    /// you watch — until the mode leaves video, where the didSet on
+    /// `mode` folds it back to the natural size. A first event of exactly
+    /// 1.0 (the gesture's resting value) never starts the stroke, and
+    /// outside video mode the pinch is inert.
+    private(set) var isVideoZooming = false
+    private(set) var videoZoom: Double = 1.0
+    private var videoZoomAnchor: Double = 1.0
+
+    func applyVideoZoom(magnification: Double) {
+        if !isVideoZooming {
+            guard mode == .video, magnification != 1 else { return }
+            isVideoZooming = true
+            videoZoomAnchor = videoZoom
+            note("video zoom started")
+        }
+        videoZoom = PlaybackState.videoZoomClamped(anchor: videoZoomAnchor, magnification: magnification)
+    }
+
+    func endVideoZoom() {
+        guard isVideoZooming else { return }
+        isVideoZooming = false
+        note("video zoom at \(Int(videoZoom * 100))%")
     }
 
     /// feat 71 无痕播放: session-scoped off-record flag — a fresh launch

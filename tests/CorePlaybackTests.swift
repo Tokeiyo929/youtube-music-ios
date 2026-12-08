@@ -100,6 +100,7 @@ struct CorePlaybackTests {
         doubleTapCoverChecks()
         brightnessDragChecks()
         volumeDragChecks()
+        videoZoomChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2703,6 +2704,19 @@ struct CorePlaybackTests {
         precondition(PlaybackState.volumeDragTarget(anchor: 0.9, translationY: -250, containerHeight: 500) == 1, "the level clamps at the top")
         precondition(PlaybackState.volumeDragTarget(anchor: 0.1, translationY: 250, containerHeight: 500) == 0, "the level clamps at the bottom")
         precondition(PlaybackState.volumeDragTarget(anchor: 0.5, translationY: -250, containerHeight: 0) == 0.5, "a degenerate container height returns the anchor untouched")
+    }
+
+    /// 88's pinch zoom: the anchor-times-magnification scale clamps to
+    /// [1, 3] — a rest pinch is identity, a pinch out compounds on the
+    /// anchor, both clamps bite, and a zeroed magnification collapses to
+    /// the natural size instead of vanishing.
+    static func videoZoomChecks() {
+        precondition(PlaybackState.videoZoomClamped(anchor: 1, magnification: 1) == 1, "a rest pinch holds the natural size")
+        precondition(PlaybackState.videoZoomClamped(anchor: 1, magnification: 1.5) == 1.5, "a pinch out from the natural size scales up")
+        precondition(PlaybackState.videoZoomClamped(anchor: 1.5, magnification: 1.5) == 2.25, "a pinch out compounds on the current anchor")
+        precondition(PlaybackState.videoZoomClamped(anchor: 2.5, magnification: 2) == 3, "the scale clamps at three times")
+        precondition(PlaybackState.videoZoomClamped(anchor: 1.4, magnification: 0.5) == 1, "the scale never shrinks below the natural size")
+        precondition(PlaybackState.videoZoomClamped(anchor: 2, magnification: 0) == 1, "a zeroed magnification collapses to the natural size")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round

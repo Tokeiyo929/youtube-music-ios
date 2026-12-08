@@ -342,6 +342,11 @@ struct MusicHomeView: View {
                 }
             }
         }
+        // 88's pinch zoom: the zoomed picture draws inside the clip so the
+        // rounded frame keeps its size while the picture blows up within
+        // it — Bilibili zooms the frame, not the card. Audio mode always
+        // renders the natural size (the zoom folds away on leaving video).
+        .scaleEffect(player.mode == .video ? player.videoZoom : 1.0)
         // Apple Music keeps a ~24pt margin on each side and caps the square
         // on iPad instead of letting it swallow the whole screen.
         .frame(width: stageSize(proxy).width, height: stageSize(proxy).height)
@@ -421,6 +426,24 @@ struct MusicHomeView: View {
                     player.endVolumeDrag()
                 }
         )
+        // 88's pinch zoom, Bilibili's two-finger gesture: pinching the
+        // stage scales the picture between 1x and 3x through the model's
+        // clamped core function, and the zoom persists after release until
+        // the mode leaves video. It rides highPriorityGesture so a
+        // recognized pinch denies 73's horizontal skip the stroke — a
+        // spreading pair reads as a wide drag to a one-finger drag
+        // recognizer, and the skip's end-only guard would fire on lift.
+        // Outside video mode the model rejects the start, so the pinch is
+        // inert over the audio cover.
+        .highPriorityGesture(
+            MagnifyGesture()
+                .onChanged { value in
+                    player.applyVideoZoom(magnification: Double(value.magnification))
+                }
+                .onEnded { _ in
+                    player.endVideoZoom()
+                }
+        )
         // Press-and-hold 2x, YouTube Music's hold gesture: pressing the
         // artwork doubles the rate and releasing restores the persisted
         // pick. The pressing callback fires on touch-down, so the speed-up
@@ -491,6 +514,27 @@ struct MusicHomeView: View {
                 .padding(.trailing, 18)
                 .transition(.opacity)
                 .accessibilityLabel("播放音量 \(Int(player.volume * 100))%")
+            }
+        }
+        // 88's zoom indicator: a top-center capsule while the pinch lasts —
+        // magnifyingglass glyph and the percent. ASCII digits only (CJK
+        // glyphs drop in SwiftUI compressed chips), absolute Color.white:
+        // tint contexts resolve .primary to accent blue in this chrome.
+        .overlay(alignment: .top) {
+            if player.isVideoZooming {
+                HStack(spacing: 6) {
+                    Image(systemName: player.videoZoom > 2 ? "plus.magnifyingglass" : "minus.magnifyingglass")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("\(Int(player.videoZoom * 100))%")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                }
+                .foregroundStyle(Color.white)
+                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .background(Capsule().fill(.black.opacity(0.55)))
+                .padding(.top, 14)
+                .transition(.opacity)
+                .accessibilityLabel("画面缩放 \(Int(player.videoZoom * 100))%")
             }
         }
         .overlay(alignment: .bottomTrailing) {

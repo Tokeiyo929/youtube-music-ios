@@ -881,6 +881,18 @@ struct PlaybackState {
         return min(max(anchor + delta, 0), 1)
     }
 
+    /// 88's pinch-to-zoom (Bilibili's 双指缩放画面): the scale a
+    /// magnification lands on — the gesture-start anchor times the
+    /// cumulative magnification, clamped to [1, 3] so the frame never
+    /// shrinks below its natural size or blows past three times. The zoom
+    /// never gates against the other artwork gestures: a pinch is its own
+    /// stroke, and the drags and taps simply ignore magnify events.
+    /// Double-only parameters: this file stays Foundation-only for the
+    /// core swiftc lane, and the view converts CGFloat at the call site.
+    static func videoZoomClamped(anchor: Double, magnification: Double) -> Double {
+        min(max(anchor * magnification, 1), 3)
+    }
+
     /// The Songs library sheet's sort orders (YTM's Library → Songs):
     /// title, most-recent play, or play count.
     enum LibrarySort: String, CaseIterable {
