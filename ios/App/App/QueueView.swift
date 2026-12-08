@@ -394,13 +394,17 @@ struct QueueView: View {
                     // with a method-call interpolation pushed it over
                     // (run 47053630769).
                     if query.isEmpty, !player.playlists.isEmpty {
-                        Section("歌单") {
-                            ForEach(player.playlists, id: \.name) { playlist in
-                                PlaylistRow(name: playlist.name) {
-                                    detailPlaylistName = playlist.name
-                                    isPlaylistDetailPresented = true
-                                }
-                            }
+                        // feat 80's grouped rendering: group blocks lead
+                        // (name-ascending headers, each deletable from its
+                        // context menu), the ungrouped tail keeps the
+                        // page's own order. The rows stay in PlaylistRow —
+                        // this List's body already sits near the
+                        // type-check cliff, and an inline closure with a
+                        // method-call interpolation pushed it over
+                        // (run 47053630769).
+                        PlaylistsSection { name in
+                            detailPlaylistName = name
+                            isPlaylistDetailPresented = true
                         }
                     }
                 }

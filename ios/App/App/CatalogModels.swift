@@ -606,6 +606,9 @@ enum LocalPlaylistStore {
         if let sub = LocalFavSubStore.binding(for: name, defaults: defaults) {
             LocalFavSubStore.remove(sub.fid, defaults: defaults)
         }
+        // The group binding (feat 80) dies with the list for the same
+        // reason — a deleted list must not keep anchoring a group block.
+        LocalPlaylistGroupStore.unassign(name, defaults: defaults)
     }
 
     /// Renames a list, keeping its tracks (YTM's playlist edit). The
@@ -633,6 +636,12 @@ enum LocalPlaylistStore {
         }
         if let sub = LocalFavSubStore.binding(for: oldName, defaults: defaults) {
             LocalFavSubStore.record(fid: sub.fid, playlistName: target, defaults: defaults)
+        }
+        // The group binding (feat 80) moves with the list, so the renamed
+        // list keeps its group seat under the new name.
+        if let group = LocalPlaylistGroupStore.group(for: oldName, defaults: defaults) {
+            LocalPlaylistGroupStore.assign(target, to: group, defaults: defaults)
+            LocalPlaylistGroupStore.unassign(oldName, defaults: defaults)
         }
     }
 
@@ -729,6 +738,9 @@ enum LocalPlaylistStore {
             if PinnedPlaylistStore.isPinned(source, defaults: defaults) {
                 PinnedPlaylistStore.toggle(source, defaults: defaults)
             }
+            // The consumed source's group binding dies with it too (feat
+            // 80) — a merged-away list must not keep anchoring a block.
+            LocalPlaylistGroupStore.unassign(source, defaults: defaults)
         }
         defaults.set(lists, forKey: storageKey)
         return added
@@ -776,6 +788,70 @@ enum PinnedPlaylistStore {
 
     static func pinnedNames(defaults: UserDefaults = .standard) -> [String] {
         defaults.stringArray(forKey: storageKey) ?? []
+    }
+}
+
+/// Playlist group bindings (feat 80, YTM's playlist folders): a separate
+/// key so the playlist dictionary's [name: bvids] shape — and with it
+/// every backup and restore path — stays untouched, exactly like the pin
+/// set. One list sits in at most one group; a blank list or group name is
+/// inert, and LocalPlaylistStore's delete/rename/merge keep this map in
+/// step with the lists it refers to (a stale binding folds out of the
+/// read instead of inventing a group). Kept here so the Foundation-only
+/// core test layer can exercise the CRUD with an isolated defaults suite.
+enum LocalPlaylistGroupStore {
+    static let storageKey = "local_playlist_groups"
+
+    /// Every binding. The read stays defensive like the playlists' read:
+    /// entries written by another version, or with a blank list or group
+    /// name, drop out rather than sinking unrelated keys.
+    static func all(defaults: UserDefaults = .standard) -> [String: String] {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        var groups: [String: String] = [:]
+        for (name, value) in raw {
+            if let group = value as? String, !name.isEmpty, !group.isEmpty {
+                groups[name] = group
+            }
+        }
+        return groups
+    }
+
+    /// The group one list belongs to, or nil when it is ungrouped.
+    static func group(for name: String, defaults: UserDefaults = .standard) -> String? {
+        all(defaults: defaults)[name]
+    }
+
+    /// Every group name that has at least one live list behind it,
+    /// name-ascending so every menu shows the same order.
+    static func names(defaults: UserDefaults = .standard) -> [String] {
+        Array(Set(all(defaults: defaults).values)).sorted()
+    }
+
+    /// Joins one list to a group, creating the group on first use; a list
+    /// that already belonged elsewhere moves over (one group per list).
+    static func assign(_ name: String, to group: String, defaults: UserDefaults = .standard) {
+        let trimmed = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !trimmed.isEmpty else { return }
+        var groups = all(defaults: defaults)
+        groups[name] = trimmed
+        defaults.set(groups, forKey: storageKey)
+    }
+
+    /// Drops one list's binding; an ungrouped list is inert.
+    static func unassign(_ name: String, defaults: UserDefaults = .standard) {
+        var groups = all(defaults: defaults)
+        guard groups.removeValue(forKey: name) != nil else { return }
+        defaults.set(groups, forKey: storageKey)
+    }
+
+    /// Deletes a whole group: every member folds back to ungrouped and the
+    /// group vanishes in one write. An unknown group is inert.
+    static func remove(_ group: String, defaults: UserDefaults = .standard) {
+        var groups = all(defaults: defaults)
+        let before = groups.count
+        groups = groups.filter { $0.value != group }
+        guard groups.count != before else { return }
+        defaults.set(groups, forKey: storageKey)
     }
 }
 

@@ -112,6 +112,8 @@ struct CorePlaybackTests {
         favSyncPlanChecks()
         hotChartChecks()
         artistGroupChecks()
+        playlistGroupChecks()
+        playlistGroupStoreChecks()
         artistRadioSeedChecks()
         colorSchemeChecks()
         loudnessMathChecks()
@@ -3033,6 +3035,74 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playbackSpeedLabel(1.0) == "1x", "a whole speed drops the decimal")
         precondition(PlaybackState.playbackSpeedLabel(0.75) == "0.75x", "a fractional speed keeps its exact step")
         precondition(PlaybackState.playbackSpeedLabel(2.0) == "2x", "the top speed stays bare")
+    }
+
+    /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):
+    /// group blocks read name-ascending, members and the ungrouped tail
+    /// keep the page's own order, stale bindings fold out. Each rule pins
+    /// its own key set before the merged case.
+    static func playlistGroupChecks() {
+        let page: [(name: String, bvids: [String])] = [
+            ("夜跑", ["BV1"]), ("国风", ["BV2"]), ("Pinned", ["BV3"]), ("Zebra", ["BV4"])
+        ]
+        let bare = PlaybackState.playlistGroupsPartition(playlists: page, groups: [:])
+        precondition(bare.grouped.isEmpty, "no bindings, no group blocks")
+        precondition(bare.ungrouped.map(\.name) == ["夜跑", "国风", "Pinned", "Zebra"], "an ungrouped page keeps its own order")
+        let blanked = PlaybackState.playlistGroupsPartition(playlists: page, groups: ["夜跑": ""])
+        precondition(blanked.grouped.isEmpty, "a blank group name never groups")
+        precondition(blanked.ungrouped.map(\.name) == ["夜跑", "国风", "Pinned", "Zebra"], "a blank-bound list stays ungrouped")
+        let grouped = PlaybackState.playlistGroupsPartition(
+            playlists: page,
+            groups: ["夜跑": "运动", "Zebra": "英文", "国风": "运动", "Pinned": "默认"]
+        )
+        precondition(grouped.grouped.map(\.group) == ["英文", "运动", "默认"], "group blocks read name-ascending by code point")
+        precondition(grouped.grouped[0].names == ["Zebra"], "a lone member still forms its block")
+        precondition(grouped.grouped[1].names == ["夜跑", "国风"], "same-group members keep the page's own order")
+        precondition(grouped.grouped[2].names == ["Pinned"], "a pinned list groups like any other")
+        precondition(grouped.ungrouped.isEmpty, "every bound list leaves the tail")
+        let stale = PlaybackState.playlistGroupsPartition(
+            playlists: page,
+            groups: ["已删歌单": "幽灵组", "国风": "运动"]
+        )
+        precondition(stale.grouped.count == 1 && stale.grouped[0].group == "运动", "a binding whose list vanished folds out of the read")
+        precondition(stale.ungrouped.map(\.name) == ["夜跑", "Pinned", "Zebra"], "stale bindings never invent group blocks or rows")
+        precondition(PlaybackState.playlistGroupsPartition(playlists: [], groups: ["任意": "组"]).grouped.isEmpty, "no live lists, no groups")
+    }
+
+    /// 歌单分组绑定 store (LocalPlaylistGroupStore, feat 80): blank
+    /// inputs are inert, one group per list (a re-assign moves over),
+    /// group deletion folds its members back to ungrouped, and inert
+    /// repeats stay inert — all through an isolated defaults suite.
+    static func playlistGroupStoreChecks() {
+        let suite = "coretest.playlistgroups.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaylistGroupStore.all(defaults: defaults).isEmpty, "a fresh store holds no bindings")
+        precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == nil)
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults).isEmpty, "no bindings, no group names")
+        LocalPlaylistGroupStore.assign("", to: "运动", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.all(defaults: defaults).isEmpty, "a blank list name is inert")
+        LocalPlaylistGroupStore.assign("夜跑", to: "   ", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.all(defaults: defaults).isEmpty, "a blank group name is inert")
+        LocalPlaylistGroupStore.assign("夜跑", to: "运动", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == "运动", "the binding round-trips")
+        LocalPlaylistGroupStore.assign("国风", to: "音乐", defaults: defaults)
+        LocalPlaylistGroupStore.assign("Zebra", to: "运动", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["运动", "音乐"], "group names read name-ascending by code point")
+        LocalPlaylistGroupStore.assign("夜跑", to: "音乐", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == "音乐", "a list that already belonged elsewhere moves over")
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["音乐"], "the vacated group folds away")
+        LocalPlaylistGroupStore.unassign("夜跑", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == nil, "an unassignment drops the binding")
+        LocalPlaylistGroupStore.unassign("夜跑", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["音乐"], "unassigning twice stays inert")
+        LocalPlaylistGroupStore.assign("夜跑", to: "运动", defaults: defaults)
+        LocalPlaylistGroupStore.remove("运动", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == nil, "removing a group folds its members back to ungrouped")
+        LocalPlaylistGroupStore.remove("不存在的组", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.all(defaults: defaults).isEmpty, "removing an unknown group stays inert")
     }
 
     /// Appearance choice (LocalColorSchemeStore): the tag trio labels, the

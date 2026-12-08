@@ -1927,6 +1927,56 @@ final class MusicPlayerModel {
         return pinned
     }
 
+    /// Reads one list's group binding (feat 80) straight from the store:
+    /// the row menu's label and the page's section headers both branch on
+    /// it.
+    func playlistGroup(for name: String) -> String? {
+        LocalPlaylistGroupStore.group(for: name)
+    }
+
+    /// Every group name with at least one live list behind it, for the
+    /// row menu's 移入分组 submenu.
+    var playlistGroupNames: [String] {
+        LocalPlaylistGroupStore.names()
+    }
+
+    /// The full binding map (feat 80) straight from the store: the 歌单
+    /// section's partition reads it, and every mutating path refreshes
+    /// the playlists mirror so row bodies re-evaluate.
+    var playlistGroups: [String: String] {
+        LocalPlaylistGroupStore.all()
+    }
+
+    /// Playlist row menu's 移入分组 (feat 80, YTM's playlist folders):
+    /// binds one list to a group — creating the group on first use — and
+    /// refreshes the mirror so the section headers re-evaluate. A list
+    /// already sitting in that group stays inert.
+    func assignPlaylist(_ name: String, to group: String) {
+        guard LocalPlaylistGroupStore.group(for: name) != group else { return }
+        LocalPlaylistGroupStore.assign(name, to: group)
+        refreshPlaylists()
+        note("playlist \(name) grouped into \(group)")
+    }
+
+    /// Playlist row menu's 移出分组 (feat 80): drops one list's binding
+    /// and refreshes the mirror. An ungrouped list is inert.
+    func unassignPlaylist(_ name: String) {
+        guard LocalPlaylistGroupStore.group(for: name) != nil else { return }
+        LocalPlaylistGroupStore.unassign(name)
+        refreshPlaylists()
+        note("playlist \(name) ungrouped")
+    }
+
+    /// Group section menu's 删除分组 (feat 80): every member folds back to
+    /// ungrouped and the block vanishes, while the lists themselves stay.
+    /// An unknown group is inert.
+    func deletePlaylistGroup(_ group: String) {
+        guard LocalPlaylistGroupStore.names().contains(group) else { return }
+        LocalPlaylistGroupStore.remove(group)
+        refreshPlaylists()
+        note("playlist group \(group) deleted")
+    }
+
     /// Playlist multi-select's 加队列: joins the checked rows to Up Next in
     /// the playlist's stored order — the same resolved-rows append shape
     /// as appendPlaylist, so a row already queued duplicates like any

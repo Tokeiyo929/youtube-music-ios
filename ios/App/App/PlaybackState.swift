@@ -1098,6 +1098,33 @@ struct PlaybackState {
         }
     }
 
+    /// The playlists page's grouping partition (YTM's playlist folders):
+    /// live lists split into their group blocks — group names
+    /// name-ascending so every render agrees, members inside a block keep
+    /// the page's own order (pins leading, then name-ascending), and
+    /// everything ungrouped (or bound to a group no live list remembers,
+    /// which folds out of the read) keeps that order too. Pure so the
+    /// core test layer pins both partitions' orders and the stale-binding
+    /// fold.
+    static func playlistGroupsPartition(
+        playlists: [(name: String, bvids: [String])],
+        groups: [String: String]
+    ) -> (grouped: [(group: String, names: [String])], ungrouped: [String]) {
+        var byGroup: [String: [String]] = [:]
+        var ungrouped: [String] = []
+        for list in playlists {
+            if let group = groups[list.name], !group.isEmpty {
+                byGroup[group, default: []].append(list.name)
+            } else {
+                ungrouped.append(list.name)
+            }
+        }
+        return (
+            grouped: byGroup.keys.sorted().map { (group: $0, names: byGroup[$0] ?? []) },
+            ungrouped: ungrouped
+        )
+    }
+
     /// The video-mount gate shared by YTM's two suppression controls: the
     /// user's 视频播放 toggle is the base — off never mounts the video
     /// stream, so its bytes are never fetched — and 数据节省 covers it on

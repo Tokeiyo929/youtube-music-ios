@@ -579,6 +579,11 @@ struct PlaylistRow: View {
     @State private var isEditingCover = false
     @State private var coverDraft = ""
     @State private var isMerging = false
+    // feat 80's row-local group prompt: 新建分组 uses the same alert
+    // shape as the rename prompt so the queue List carries zero extra
+    // type-check load.
+    @State private var isCreatingGroup = false
+    @State private var groupDraft = ""
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
@@ -662,7 +667,49 @@ struct PlaylistRow: View {
                     Label("取消订阅收藏夹", systemImage: "bell.slash")
                 }
             }
+            // 分组 (feat 80, YTM's playlist folders): the Move-to-group
+            // submenu lists every live group plus a 新建分组… row-local
+            // prompt; the current group reads a ✓. One group per list —
+            // re-assigning moves it, and a bound list also gets the
+            // 移出分组 row.
+            Menu {
+                ForEach(player.playlistGroupNames, id: \.self) { group in
+                    Button {
+                        player.assignPlaylist(name, to: group)
+                    } label: {
+                        if player.playlistGroup(for: name) == group {
+                            Label(group, systemImage: "checkmark")
+                        } else {
+                            Text(group)
+                        }
+                    }
+                }
+                Button("新建分组…") {
+                    groupDraft = ""
+                    isCreatingGroup = true
+                }
+            } label: {
+                if let current = player.playlistGroup(for: name) {
+                    Label(current, systemImage: "folder")
+                } else {
+                    Label("移入分组", systemImage: "folder.badge.plus")
+                }
+            }
+            if player.playlistGroup(for: name) != nil {
+                Button("移出分组") { player.unassignPlaylist(name) }
+            }
             Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
+        }
+        .alert("新建分组", isPresented: $isCreatingGroup) {
+            TextField("分组名称", text: $groupDraft)
+            Button("保存") {
+                let trimmed = groupDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                player.assignPlaylist(name, to: trimmed)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("新建分组并把这份歌单移进去")
         }
         .alert("重命名歌单", isPresented: $isRenaming) {
             TextField("歌单名称", text: $renameDraft)
@@ -684,6 +731,48 @@ struct PlaylistRow: View {
         }
         .sheet(isPresented: $isMerging) {
             MergePlaylistSheet(source: name)
+        }
+    }
+}
+
+/// The queue sheet's 歌单 section (feat 80, YTM's playlist folders): the
+/// page's rows split into their group blocks — one Section per group, a
+/// name-ascending header whose context menu carries 删除分组 (members
+/// fold back to ungrouped, the lists themselves stay) — and the
+/// ungrouped tail keeps the page's own order under the plain 歌单
+/// header. The partition rides the pure function so the core layer pins
+/// both orders; the nested ForEach lives here so the queue List's body
+/// stays off the type-check cliff.
+struct PlaylistsSection: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let onOpen: (String) -> Void
+
+    var body: some View {
+        let partition = PlaybackState.playlistGroupsPartition(
+            playlists: player.playlists,
+            groups: player.playlistGroups)
+        ForEach(partition.grouped, id: \.group) { block in
+            Section {
+                ForEach(block.names, id: \.self) { name in
+                    PlaylistRow(name: name) { onOpen(name) }
+                }
+            } header: {
+                Text(block.group)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            player.deletePlaylistGroup(block.group)
+                        } label: {
+                            Label("删除分组", systemImage: "folder.badge.minus")
+                        }
+                    }
+            }
+        }
+        if !partition.ungrouped.isEmpty {
+            Section("歌单") {
+                ForEach(partition.ungrouped, id: \.self) { name in
+                    PlaylistRow(name: name) { onOpen(name) }
+                }
+            }
         }
     }
 }
