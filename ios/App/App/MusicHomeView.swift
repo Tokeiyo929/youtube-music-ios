@@ -1824,6 +1824,21 @@ private extension MusicHomeView {
             // (dfef762 contract). Body in runDescriptionProbe().
             print("HARNESS descriptionProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDescriptionProbe() }
+        }, brightnessProbe: {
+            // 86-brightness/86-brightness-end: the brightness-drag
+            // window — waits for 85's restored marker (two-gate
+            // contract), seeds the 3-row liked queue (no mount leg),
+            // drives one qualifying half-height stroke through the
+            // model (the same call the view's onChanged makes) so the
+            // leading indicator rides player.isBrightnessAdjusting for
+            // the 86-brightness capture; the release leg drops it for
+            // the 86-brightness-end capture. Teardown restores the
+            // screen brightness (simulator brightness is not
+            // persistent) and the queue; finishSmoke's single
+            // finalizer moved here from 85 (dfef762 contract). Body in
+            // runBrightnessProbe().
+            print("HARNESS brightnessProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runBrightnessProbe() }
         })
     }
 
@@ -4753,6 +4768,67 @@ private extension MusicHomeView {
         // for any later window to gate on.
         TestHarness.finishSmoke()
         TestHarness.writeMarker(mode: "smoke", name: "85-description-restored")
+    }
+
+    // 86-brightness/86-brightness-end: 亮度滑动手势的净零探测——指示器
+    // overlay 挂 player.isBrightnessAdjusting, probe 经 model 方法直呼
+    // (拖动起点锚 UIScreen.main.brightness, 系统持有亮度跨启动, app 镜像
+    // 不持久化), 免挂流免 video mode (指示器与 mode 无关)。种子后
+    // applyBrightnessDrag 拉起指示器冻 86-brightness, ack 后
+    // endBrightnessDrag 收指示器冻 86-brightness-end; teardown 还原屏幕
+    // 亮度(模拟器亮度非持久语义, 还原防跨窗口污染)+队列还原;
+    // finishSmoke 单点兜底从 85 移交 (dfef762 契约), 本体无网络腿。
+    private func runBrightnessProbe() async {
+        print("HARNESS brightnessProbe: waiting for 85 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("85-description-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        let preBrightness = UIScreen.main.brightness
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map({ $0.bvid })
+        guard seedBvids.count >= 3 else {
+            print("HARNESS brightnessProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
+            player.note("brightness probe seed short=" + String(seedBvids.count))
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "86-brightness-restored")
+            return
+        }
+        // 拖动腿: 一笔合格的半高上滑走 model (视图 onChanged 过 gate 后的
+        // 同一调用), 指示器骑 player.isBrightnessAdjusting, 任意 mode 可见。
+        player.applyBrightnessDrag(gateActive: true, translationY: -250, containerHeight: 500)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS brightnessProbe: indicator up level=" + String(Int(player.screenBrightness * 100)) + "%, writing marker"); fflush(stdout)
+        player.note("brightness probe indicator up at " + String(Int(player.screenBrightness * 100)) + "%")
+        TestHarness.writeMarker(mode: "smoke", name: "86-brightness")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("86-brightness") { cont.resume() }
+        }
+        // 松手腿: 指示器落下 (guard 让冗余 end 成 no-op), 屏幕亮度回落;
+        // teardown 把屏幕亮度还给 preBrightness (模拟器亮度跨 launch 残留)。
+        player.endBrightnessDrag()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        UIScreen.main.brightness = preBrightness
+        print("HARNESS brightnessProbe: indicator down, writing marker"); fflush(stdout)
+        player.note("brightness probe indicator down")
+        TestHarness.writeMarker(mode: "smoke", name: "86-brightness-end")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("86-brightness-end") { cont.resume() }
+        }
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let brightnessClean = abs(Double(UIScreen.main.brightness) - Double(preBrightness)) < 0.001
+        let restoredOK = player.queue.count == preRows.count && brightnessClean
+        print("HARNESS brightnessProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " brightnessClean=" + String(brightnessClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("brightness probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762)——restored
+        // marker 跟在 finishSmoke 后供后续尾窗门控。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "86-brightness-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
