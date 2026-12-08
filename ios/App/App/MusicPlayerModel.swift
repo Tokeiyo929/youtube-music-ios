@@ -1967,6 +1967,24 @@ final class MusicPlayerModel {
         note("playlist \(name) ungrouped")
     }
 
+    /// Reads one list's description (feat 85) straight from the store: the
+    /// playlist page's hero branches on emptiness, so a missing description
+    /// reads "" and the header simply hides the prose line.
+    func playlistDescription(for name: String) -> String {
+        LocalPlaylistDescriptionStore.text(for: name)
+    }
+
+    /// Playlist page's 编辑描述 (feat 85, YTM's playlist prose blurb):
+    /// records the draft (blank clears) and refreshes the mirror so the
+    /// hero re-evaluates. The store trims and caps the draft; unknown and
+    /// blank list names are inert inside the store.
+    func setPlaylistDescription(_ text: String, for name: String) {
+        let cleared = LocalPlaylistDescriptionStore.normalize(text).isEmpty
+        LocalPlaylistDescriptionStore.record(text, for: name)
+        refreshPlaylists()
+        note(cleared ? "playlist \(name) description cleared" : "playlist \(name) description set")
+    }
+
     /// Group section menu's 折叠分组/展开分组 (feat 83): the collapsed
     /// group names ride UserDefaults so a folded block stays folded across
     /// launches — the partition folds a collapsed block's rows under its

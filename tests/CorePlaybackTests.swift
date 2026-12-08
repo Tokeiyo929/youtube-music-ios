@@ -114,6 +114,7 @@ struct CorePlaybackTests {
         artistGroupChecks()
         playlistGroupChecks()
         playlistGroupStoreChecks()
+        playlistDescriptionStoreChecks()
         artistRadioSeedChecks()
         colorSchemeChecks()
         loudnessMathChecks()
@@ -3220,6 +3221,55 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == "音乐"
             && LocalPlaylistGroupStore.group(for: "国风", defaults: defaults) == "音乐",
             "both sides' members land in the merged block")
+    }
+
+    /// 歌单描述 store (LocalPlaylistDescriptionStore, feat 85): drafts trim
+    /// and cap, blanks clear, a blank list name is inert, a rename moves
+    /// the prose, and absent entries stay inert on every path — all
+    /// through an isolated defaults suite.
+    static func playlistDescriptionStoreChecks() {
+        let suite = "coretest.playlistdescriptions.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaylistDescriptionStore.all(defaults: defaults).isEmpty, "a fresh store holds no prose")
+        precondition(LocalPlaylistDescriptionStore.text(for: "夜跑", defaults: defaults) == "", "a list without a description reads empty")
+        precondition(LocalPlaylistDescriptionStore.normalize("  深夜奔跑的歌单。\n") == "深夜奔跑的歌单。", "a draft trims its leading/trailing whitespace")
+        LocalPlaylistDescriptionStore.record("  \n\t ", for: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.all(defaults: defaults).isEmpty, "a whitespace-only draft clears without writing")
+        LocalPlaylistDescriptionStore.record("晚安歌单", for: "", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.all(defaults: defaults).isEmpty, "a blank list name is inert")
+        LocalPlaylistDescriptionStore.record("深夜奔跑的歌单。", for: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.text(for: "夜跑", defaults: defaults) == "深夜奔跑的歌单。", "the description round-trips")
+        LocalPlaylistDescriptionStore.record(String(repeating: "长", count: LocalPlaylistDescriptionStore.maxLength + 7), for: "国风", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.text(for: "国风", defaults: defaults).count == LocalPlaylistDescriptionStore.maxLength, "a draft caps at the ceiling")
+        LocalPlaylistDescriptionStore.record("换一篇简介", for: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.text(for: "夜跑", defaults: defaults) == "换一篇简介", "a second draft replaces the first")
+        LocalPlaylistDescriptionStore.record("", for: "国风", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.text(for: "国风", defaults: defaults) == "", "an empty draft clears the entry")
+        precondition(LocalPlaylistDescriptionStore.all(defaults: defaults) == ["夜跑": "换一篇简介"], "only the untouched description survives the clear")
+
+        // Rename rules: a rename moves the prose, an absent one and a
+        // self-move stay inert, and a move onto an occupied target
+        // replaces it (the list rename already guarantees the target is
+        // fresh, so the store matches its caller's guarantees).
+        LocalPlaylistDescriptionStore.move(from: "不存在的歌单", to: "新名", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.all(defaults: defaults) == ["夜跑": "换一篇简介"], "moving an absent description stays inert")
+        LocalPlaylistDescriptionStore.move(from: "夜跑", to: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.all(defaults: defaults) == ["夜跑": "换一篇简介"], "a self-move stays inert")
+        LocalPlaylistDescriptionStore.move(from: "夜跑", to: " 晚安电台 ", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.text(for: "夜跑", defaults: defaults) == "" && LocalPlaylistDescriptionStore.text(for: "晚安电台", defaults: defaults) == "换一篇简介", "a rename moves the prose verbatim")
+        LocalPlaylistDescriptionStore.record("别撞掉我", for: "在住", defaults: defaults)
+        LocalPlaylistDescriptionStore.move(from: "晚安电台", to: "在住", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.text(for: "在住", defaults: defaults) == "换一篇简介", "a move onto an occupied target replaces its prose")
+
+        // Delete rules: an absent delete is inert, and the one left
+        // behind stays put.
+        LocalPlaylistDescriptionStore.delete("从未存在", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.all(defaults: defaults) == ["在住": "换一篇简介"], "deleting an absent description stays inert")
+        LocalPlaylistDescriptionStore.delete("在住", defaults: defaults)
+        precondition(LocalPlaylistDescriptionStore.all(defaults: defaults).isEmpty, "the delete drops the entry")
     }
 
     /// Appearance choice (LocalColorSchemeStore): the tag trio labels, the

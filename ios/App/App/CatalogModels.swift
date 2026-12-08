@@ -609,6 +609,9 @@ enum LocalPlaylistStore {
         // The group binding (feat 80) dies with the list for the same
         // reason — a deleted list must not keep anchoring a group block.
         LocalPlaylistGroupStore.unassign(name, defaults: defaults)
+        // The description (feat 85) dies with the list too — a deleted
+        // list must not keep writing prose under a dead name.
+        LocalPlaylistDescriptionStore.delete(name, defaults: defaults)
     }
 
     /// Renames a list, keeping its tracks (YTM's playlist edit). The
@@ -643,6 +646,9 @@ enum LocalPlaylistStore {
             LocalPlaylistGroupStore.assign(target, to: group, defaults: defaults)
             LocalPlaylistGroupStore.unassign(oldName, defaults: defaults)
         }
+        // The description (feat 85) moves with the list too — a renamed
+        // list keeps its prose instead of losing it to the name change.
+        LocalPlaylistDescriptionStore.move(from: oldName, to: target, defaults: defaults)
     }
 
     /// Toggles one track's membership: present entries drop out, absent
@@ -741,6 +747,9 @@ enum LocalPlaylistStore {
             // The consumed source's group binding dies with it too (feat
             // 80) — a merged-away list must not keep anchoring a block.
             LocalPlaylistGroupStore.unassign(source, defaults: defaults)
+            // The consumed source's description (feat 85) dies with it for
+            // the same reason — the target keeps whatever prose it had.
+            LocalPlaylistDescriptionStore.delete(source, defaults: defaults)
         }
         defaults.set(lists, forKey: storageKey)
         return added
@@ -868,6 +877,82 @@ enum LocalPlaylistGroupStore {
             groups[name] = trimmed
         }
         defaults.set(groups, forKey: storageKey)
+    }
+}
+
+/// Playlist descriptions (feat 85, YTM's playlist page prose blurb): a
+/// separate key so the playlist dictionary's [name: bvids] shape — and
+/// with it every backup and restore path — stays untouched, exactly like
+/// the pin set and the group map. Stored by name like those, so a
+/// deleted list's description dies with it (LocalPlaylistStore's
+/// delete/rename/merge keep this map in step) and a rename moves it.
+/// Kept here so the Foundation-only core test layer can exercise the
+/// CRUD with an isolated defaults suite.
+enum LocalPlaylistDescriptionStore {
+    static let storageKey = "local_playlist_descriptions"
+
+    /// The longest description kept (characters after trimming) — YTM's
+    /// page blurbs are short prose, and a ceiling keeps one list from
+    /// writing a novel into a key the whole home page reads.
+    static let maxLength = 500
+
+    /// Normalizes one draft: leading/trailing whitespace and newlines go,
+    /// the length ceiling applies to what remains. A blank draft
+    /// normalizes to "" — the caller's clear signal.
+    static func normalize(_ text: String) -> String {
+        String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxLength))
+    }
+
+    /// Every description. The read stays defensive like the playlists'
+    /// read: entries written by another version, or with a blank list
+    /// name, drop out rather than sinking unrelated keys.
+    static func all(defaults: UserDefaults = .standard) -> [String: String] {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        var texts: [String: String] = [:]
+        for (name, value) in raw {
+            if let text = value as? String, !name.isEmpty, !text.isEmpty {
+                texts[name] = text
+            }
+        }
+        return texts
+    }
+
+    /// One list's description, or "" when it has none — callers branch on
+    /// emptiness, so the missing case never needs an Optional.
+    static func text(for name: String, defaults: UserDefaults = .standard) -> String {
+        all(defaults: defaults)[name] ?? ""
+    }
+
+    /// Records one draft for a list: blank or whitespace-only text
+    /// removes the entry (clearing), otherwise the normalized draft is
+    /// stored. A blank list name is inert.
+    static func record(_ text: String, for name: String, defaults: UserDefaults = .standard) {
+        guard !name.isEmpty else { return }
+        var texts = all(defaults: defaults)
+        let value = normalize(text)
+        if value.isEmpty {
+            guard texts.removeValue(forKey: name) != nil else { return }
+        } else {
+            texts[name] = value
+        }
+        defaults.set(texts, forKey: storageKey)
+    }
+
+    /// Moves one description to a renamed list (feat 85): an absent
+    /// description and a self-move stay inert.
+    static func move(from oldName: String, to newName: String, defaults: UserDefaults = .standard) {
+        guard oldName != newName else { return }
+        var texts = all(defaults: defaults)
+        guard let value = texts.removeValue(forKey: oldName) else { return }
+        texts[newName] = value
+        defaults.set(texts, forKey: storageKey)
+    }
+
+    /// Drops one list's description; an absent one is inert.
+    static func delete(_ name: String, defaults: UserDefaults = .standard) {
+        var texts = all(defaults: defaults)
+        guard texts.removeValue(forKey: name) != nil else { return }
+        defaults.set(texts, forKey: storageKey)
     }
 }
 

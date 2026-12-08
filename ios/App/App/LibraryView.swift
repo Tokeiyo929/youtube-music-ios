@@ -962,6 +962,11 @@ struct PlaylistDetailView: View {
     /// flip never reshuffles what the user checked. Actions project it
     /// through the stored order (batchQueueIndices).
     @State private var selection: Set<Int> = []
+    /// 编辑描述 (feat 85): the hero's prose blurb edits through a
+    /// row-local alert — the same @State+alert shape as the rename prompt,
+    /// so the queue List carries zero extra load.
+    @State private var isEditingDescription = false
+    @State private var descriptionDraft = ""
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
@@ -987,7 +992,8 @@ struct PlaylistDetailView: View {
         NavigationStack {
         List {
             // Hero header (YTM's playlist page top): the big collage cover
-            // beside the name and track count.
+            // beside the name and track count — plus the prose blurb
+            // (feat 85) and the pencil that edits it.
             Section {
                 HStack(spacing: 16) {
                     PlaylistCover(covers: covers, size: 92)
@@ -999,8 +1005,28 @@ struct PlaylistDetailView: View {
                         Text(player.runtimeSummary(indices))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(Color.secondary)
+                        let description = player.playlistDescription(for: name)
+                        if !description.isEmpty {
+                            Text(description)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.secondary)
+                                .lineLimit(4)
+                        }
                     }
                     Spacer()
+                    // 编辑描述 (feat 85): the pencil pre-fills the draft with
+                    // the current prose so a cancel lands back where it
+                    // started. borderless keeps the tap target inside the
+                    // icon instead of the whole hero row.
+                    Button {
+                        descriptionDraft = player.playlistDescription(for: name)
+                        isEditingDescription = true
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.vertical, 4)
             }
@@ -1234,6 +1260,15 @@ struct PlaylistDetailView: View {
         }
         .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
         .appColorScheme()
+        .alert("编辑描述", isPresented: $isEditingDescription) {
+            TextField("描述", text: $descriptionDraft)
+            Button("保存") {
+                player.setPlaylistDescription(descriptionDraft, for: name)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("留空则清除描述")
+        }
         .onAppear {
             // 31-playlist-select's drill: the probe arms the flag before
             // the harness sheet presents, so onAppear lands straight in
