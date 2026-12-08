@@ -1624,6 +1624,18 @@ private extension MusicHomeView {
             // (dfef762 契约)。本体在 runM3UImportProbe()。
             print("HARNESS m3uImportProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runM3UImportProbe() }
+        }, favSyncProbe: {
+            // 76-fav-sync: 收藏夹订阅同步探测——等 75 的 restored marker
+            // 串行化 (双门契约), 残留防御删 probe 歌单+绑定后建订阅,
+            // favSyncApply 首轮 (3 共享行已入队 skip 零网络进新歌单 +
+            // 假 bvid cid-hop skip) 断言歌单创建 added=3, 次轮全折出
+            // (零新增仅盖 synced 戳) 断言 added=0 序不变; 开曲库 sheet
+            // (onAppear 静默同步在 CI 空拉腿上零操作) 冻 76-fav-sync;
+            // teardown 删歌单+摘绑定+队列还原, finishSmoke 单点兜底从
+            // 75 移交到本 probe 的自身完成路径 (dfef762 契约)。本体在
+            // runFavSyncProbe()。
+            print("HARNESS favSyncProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFavSyncProbe() }
         })
     }
 
@@ -3455,7 +3467,8 @@ private extension MusicHomeView {
     /// 行 + 导出行带着新歌单文件) 冻 75-m3u-import; ack 后再导出文本经
     /// 纯函数 m3uBvids 回扫得同序 bvid (导入→导出→再扫 E2E 往返)。
     /// teardown 删导入歌单 + 队列还原 + playlistClean 断言, finishSmoke
-    /// 单点兜底 (链尾, 无继任者) 冻 75-m3u-import-restored。本体无网络腿。
+    /// 单点兜底移交 76-fav-sync (dfef762), 本体止步冻 75-m3u-import-restored。
+    /// 本体无网络腿。
     private func runM3UImportProbe() async {
         print("HARNESS m3uImportProbe probe: waiting for 74 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -3538,10 +3551,102 @@ private extension MusicHomeView {
         let playlistClean = !LocalPlaylistStore.playlists().contains { $0.name == "probe 75 m3u" }
         print("HARNESS m3uImportProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) files=\(player.playlistM3UFiles().count)"); fflush(stdout)
         player.note("m3u import probe restored playlistClean=\(playlistClean)")
+        // done.txt 随 finalizer 走: 单点兜底已移交 76-fav-sync (dfef762),
+        // 本 probe 止步于它的 marker。
+        TestHarness.writeMarker(mode: "smoke", name: "75-m3u-import-restored")
+    }
+
+    /// 76-fav-sync (feat 76 收藏夹订阅同步): 绑定→计划→写半链路的净零
+    /// 探测——等 75 的 restored marker 串行化 (双门契约), 残留防御先删
+    /// probe 歌单与订阅绑定 (store+UserDefaults 都活过 app 进程),
+    /// harnessSeedFavImportQueue 种 3 行免挂流队列后 recordFavSubscription
+    /// 建绑定 (favSyncApply 无绑定即折出); 首轮 favSyncApply 歌单不存在,
+    /// 3 共享行走已入队 skip 零网络落进新歌单, 假 bvid 走 cid-hop skip
+    /// (唯一网络腿 ~2s, 65 同款)——断言歌单创建精确序 + added=3 + 队列
+    /// 零增长 + 假 bvid 两头不入; 次轮同条目全折出 (重复行 m3u 扫描同款
+    /// 折叠, 零新增仅盖 synced 戳) 断言 added=0 序不变 + 绑定在场; 开曲库
+    /// sheet (onAppear 静默同步在 CI 空拉腿上为零操作) 冻 76-fav-sync;
+    /// ack 后 teardown 关 sheet+删歌单+摘绑定+队列还原,
+    /// playlistClean+bindingClean 断言, finishSmoke 单点兜底 (链尾, 无
+    /// 继任者) 从 75 移交到本 probe 的自身完成路径 (dfef762 契约) 冻
+    /// 76-fav-sync-restored。
+    private func runFavSyncProbe() async {
+        print("HARNESS favSyncProbe probe: waiting for 75 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("75-m3u-import-restored", retries: 3840) { cont.resume() }
+        }
+        // Residue defense (跨 launch 残留铁律): both the playlist and the
+        // binding persist across launches, so a prior run's leftovers
+        // would flip created into appended and sink the first pass's
+        // addition count. Clear both first; teardown clears them again,
+        // so a healthy chain is a no-op loop either way.
+        let folder = "probe 76 fav"
+        let probeFid = "76favsub"
+        LocalPlaylistStore.delete(folder)
+        player.harnessRefreshPlaylists()
+        player.removeFavSubscription(fid: probeFid)
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedFavImportQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // Binding first — favSyncApply refuses an unbound list. Items
+        // share the seeded rows' bvids so the first pass's newcomers ride
+        // the already-queued skip (zero network); the fake bvid misses
+        // queue and list alike and its cid hop fails, exercising the
+        // skip branch on both ends.
+        player.recordFavSubscription(fid: probeFid, title: folder)
+        let items = (0..<3).map { i in
+            BiliSearchItem(bvid: "BVfav\(i)", title: "fav\(i)", author: "probe",
+                           durationSeconds: 60, pic: nil, play: 0)
+        } + [BiliSearchItem(bvid: "BVfavfake", title: "favfake", author: "probe",
+                            durationSeconds: 60, pic: nil, play: 0)]
+        let added1 = await player.favSyncApply(items: items, playlistName: folder)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let stored1 = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
+        let queueBvids = player.queue.map(\.bvid)
+        let firstOK = added1 == 3
+            && stored1 == ["BVfav0", "BVfav1", "BVfav2"]
+            && queueBvids == ["BVfav0", "BVfav1", "BVfav2"]
+            && !stored1.contains("BVfavfake")
+        // Second pass: every fetched row folds out — the duplicate folds
+        // at the scan like the m3u scan, the rest are listed — so the
+        // sync is a zero-addition pass that only re-stamps the binding.
+        let added2 = await player.favSyncApply(items: items, playlistName: folder)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let stored2 = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
+        let secondOK = added2 == 0 && stored2 == ["BVfav0", "BVfav1", "BVfav2"]
+        let bound = player.favSubscription(for: folder)?.fid == probeFid
+        player.note("fav sync probe first=\(firstOK) added=\(added1) second=\(secondOK) bound=\(bound)")
+        print("HARNESS favSyncProbe probe: first=\(firstOK) added1=\(added1) second=\(secondOK) bound=\(bound), sheets up, writing marker"); fflush(stdout)
+        // The evidence leg: the library sheet whose playlist rows now
+        // hold the synced list. Its onAppear silent sync rides CI's
+        // empty pull legs (a failed pull fetches nothing and folds out
+        // before any write), so the surface stays stable there.
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "76-fav-sync")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("76-fav-sync") { cont.resume() }
+        }
+        // Teardown: drop the sheet, the probe playlist and the binding,
+        // then hand the queue back to what 75's window left.
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        LocalPlaylistStore.delete(folder)
+        player.harnessRefreshPlaylists()
+        player.removeFavSubscription(fid: probeFid)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let playlistClean = !LocalPlaylistStore.playlists().contains { $0.name == folder }
+        let bindingClean = player.favSubscription(for: folder) == nil
+            && !LocalFavSubStore.isSubscribed(probeFid)
+        print("HARNESS favSyncProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) bindingClean=\(bindingClean)"); fflush(stdout)
+        player.note("fav sync probe restored playlistClean=\(playlistClean) bindingClean=\(bindingClean)")
         // done.txt 随 finalizer 走: 本 probe 是链尾, finishSmoke 的自身
         // 完成路径写 (dfef762), 无继任者。
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "75-m3u-import-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "76-fav-sync-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
