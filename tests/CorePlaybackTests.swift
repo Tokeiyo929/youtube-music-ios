@@ -2481,7 +2481,7 @@ struct CorePlaybackTests {
         precondition(merged[0].bvids == ["X", "Y"], "the source survives when deleteSource is false")
         precondition(merged[1].bvids == ["Y", "Z", "X"], "the merged tracks keep source order after the target's own")
         precondition(LocalPlaylistStore.merge(from: "源", into: "目标", deleteSource: false, defaults: defaults) == 0, "re-merging the same source is idempotent")
-        precondition(LocalPlaylistStore.playlists(defaults: defaults)[0].bvids == ["Y", "Z", "X"], "the idempotent re-merge changed nothing")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults)[1].bvids == ["Y", "Z", "X"], "the idempotent re-merge changed nothing")
 
         // Dropping the source happens in the same write as the join.
         LocalPlaylistStore.create("晨跑", defaults: defaults)
