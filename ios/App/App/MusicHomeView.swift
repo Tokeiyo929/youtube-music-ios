@@ -1992,6 +1992,18 @@ private extension MusicHomeView {
             // (dfef762 contract). Body in runAreaProbe().
             print("HARNESS areaProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAreaProbe() }
+        }, adjustProbe: {
+            // 91-adjust/91-adjust-end: the picture-filter window — waits
+            // for 90's restored marker (two-gate contract), mounts the
+            // real-cid queue (62's mount contract — the grading is only
+            // visible on live frames, and the chip rides the 3s auto-hide
+            // controls), cycles 标准→鲜艳 for 91-adjust and 鲜艳→柔和 for
+            // 91-adjust-end through the model's persisted setter (the
+            // chip's own entry), then restores standard + the seed queue
+            // and finishes the chain (dfef762 contract). Body in
+            // runAdjustProbe().
+            print("HARNESS adjustProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAdjustProbe() }
         })
     }
 
@@ -5149,7 +5161,7 @@ private extension MusicHomeView {
         print("HARNESS lockProbe: restored fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("lock probe restored restoredOK=" + String(restoredOK))
         // 单点兜底移交 90 (dfef762): 本窗止步于 restored marker, done.txt
-        // 由 90-area probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
+        // 由 91-adjust probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
         TestHarness.writeMarker(mode: "smoke", name: "89-lock-restored")
     }
 
@@ -5159,8 +5171,8 @@ private extension MusicHomeView {
     // UserDefaults+model 属性同 tick 生效, 全屏 cover 呈现即 overlay 只
     // 渲染 lane 0-2 (mode4 底部固定豁免照常骑 free), 拍 90-area; 还原腿
     // setDanmakuAreaRatio(1.0) 回全屏带六 lane, 拍 90-area-end。ratio 由
-    // 还原腿自身写回种子态 1.0, teardown 只需关 cover; done.txt 落在本
-    // probe 完成路径 (单点兜底 dfef762, 自 89 移交)。
+    // 还原腿自身写回种子态 1.0, teardown 只需关 cover; 单点兜底移交
+    // 91-adjust (dfef762 契约), 本窗止步于 restored marker。
     private func runAreaProbe() async {
         print("HARNESS areaProbe: waiting for 89 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -5191,10 +5203,71 @@ private extension MusicHomeView {
         let restoredOK = player.danmakuAreaRatio == 1.0 && isVideoFullscreen == false
         print("HARNESS areaProbe: restored ratio=" + String(player.danmakuAreaRatio) + " fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("area probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 89 移交)
+        // 单点兜底移交 91 (dfef762): 本窗止步于 restored marker, done.txt
+        // 由 91-adjust probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
+        TestHarness.writeMarker(mode: "smoke", name: "90-area-restored")
+    }
+
+    // 91-adjust: 画面调节尾窗——等 90 restored marker 后走 62 真挂载先例
+    // (harnessSeedShuffleQueue 种 real-cid 队列→playLibraryShuffled 挂流;
+    // 91 的证据面是画面本身, 黑面上三预设不可见, 控件 chip 又随 3s 自动
+    // 隐藏, 只有真帧才拍得出调色差)。全屏呈现后鲜艳腿 nextPictureFilter
+    // 经 model 持久化 setter (与 chip 同一入口) 标准→鲜艳拍 91-adjust,
+    // 柔和腿再进一步鲜艳→柔和拍 91-adjust-end; 还原腿 setPictureFilter
+    // (.standard)+关 cover+harnessRestoreQueue 回种子预态→restoredOK
+    // 断言 (filter==standard 且无 cover 且行数复位)→finishSmoke (单点
+    // 兜底 dfef762, 自 90 移交)→写 91-adjust-restored。
+    private func runAdjustProbe() async {
+        // Serializes with 90's probe (two-gate handoff): the +3s dispatch
+        // fires while 90 still runs, so gate on 90's restored marker — the
+        // capture ack would resume this window at the same instant 90's
+        // teardown started. Deep-drain budget 960s (see runLibrarySelectProbe).
+        print("HARNESS adjustProbe: waiting for 90 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("90-area-restored", retries: 3840) { cont.resume() }
+        }
+        // 挂载腿 (62 真挂载先例): 快照预态→种 real-cid 队列→挂流→全屏。
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        print("HARNESS adjustProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), seeding real-cid queue"); fflush(stdout)
+        player.harnessSeedShuffleQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await player.playLibraryShuffled(indices: Array(0..<player.queue.count))
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 鲜艳腿: 标准→鲜艳, 走 setter 与 chip 同一入口。
+        player.setPictureFilter(PlaybackState.nextPictureFilter(after: player.pictureFilter))
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS adjustProbe: vivid surface up, writing marker"); fflush(stdout)
+        player.note("adjust probe vivid filter=" + player.pictureFilter.rawValue)
+        TestHarness.writeMarker(mode: "smoke", name: "91-adjust")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("91-adjust") { cont.resume() }
+        }
+        // 柔和腿: 鲜艳→柔和。
+        player.setPictureFilter(PlaybackState.nextPictureFilter(after: player.pictureFilter))
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS adjustProbe: soft surface up, writing marker"); fflush(stdout)
+        player.note("adjust probe soft filter=" + player.pictureFilter.rawValue)
+        TestHarness.writeMarker(mode: "smoke", name: "91-adjust-end")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("91-adjust-end") { cont.resume() }
+        }
+        // 还原腿: 回标准、关 cover、队列回种子预态。
+        player.setPictureFilter(.standard)
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.pictureFilter == .standard && isVideoFullscreen == false && player.queue.count == preRows.count
+        print("HARNESS adjustProbe: restored filter=" + player.pictureFilter.rawValue + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("adjust probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 90 移交)
         // ——restored marker 跟在 finishSmoke 后, 链到此终结。
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "90-area-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "91-adjust-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
