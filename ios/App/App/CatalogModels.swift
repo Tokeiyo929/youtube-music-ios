@@ -379,6 +379,69 @@ enum LocalAliasStore {
     }
 }
 
+/// 歌单自定义封面 (YouTube Music's playlist cover override): a
+/// name→artwork-URL map that replaces the automatic collage of the
+/// playlist's first rows. Trim-blank entries are removed instead of
+/// stored (净零), so a stray edit never plants an empty row. Kept here
+/// so the Foundation-only core test layer can exercise it with an
+/// isolated defaults suite, exactly like LocalAliasStore.
+enum LocalPlaylistCoverStore {
+    static let storageKey = "local_playlist_covers"
+
+    /// 缺席/空串条目统一读成 nil，外界写坏不落行。
+    static func cover(for name: String, defaults: UserDefaults = .standard) -> URL? {
+        let raw = all(defaults: defaults)[name] ?? ""
+        return raw.isEmpty ? nil : URL(string: raw)
+    }
+
+    /// 落盘：URL 串 trim 后为空 → 移除该键(净零)；其余覆盖写入。
+    /// 返回生效后的 URL 串（nil = 已移除/从未生效）。
+    @discardableResult
+    static func set(_ urlString: String, for name: String, defaults: UserDefaults = .standard) -> String? {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        var covers = all(defaults: defaults)
+        if trimmed.isEmpty {
+            guard covers[name] != nil else { return nil }
+            covers[name] = nil
+            defaults.set(covers, forKey: storageKey)
+            return nil
+        }
+        covers[name] = trimmed
+        defaults.set(covers, forKey: storageKey)
+        return trimmed
+    }
+
+    /// 摘除自定义封面：缺席键原样返回，重放一次不炸不落盘，同构
+    /// LocalAliasStore.removeAlias 的防御语义。
+    static func remove(for name: String, defaults: UserDefaults = .standard) {
+        var covers = all(defaults: defaults)
+        guard covers[name] != nil else { return }
+        covers[name] = nil
+        defaults.set(covers, forKey: storageKey)
+    }
+
+    static func all(defaults: UserDefaults = .standard) -> [String: String] {
+        (defaults.object(forKey: storageKey) as? [String: String] ?? [:])
+            .filter { !$0.key.isEmpty && !$0.value.isEmpty }
+    }
+
+    /// 歌单改名的封面键迁移：旧名有封面 → 搬到新名（覆盖新名已有），
+    /// 旧名没有 → 原样返回不落盘。renamePlaylist 每次都调用，所以
+    /// 缺席键必须保持 no-op 而不是写空字典。
+    static func renameCover(from oldName: String, to newName: String, defaults: UserDefaults = .standard) {
+        var covers = all(defaults: defaults)
+        guard let url = covers[oldName], !newName.isEmpty, newName != oldName else { return }
+        covers[oldName] = nil
+        covers[newName] = url
+        defaults.set(covers, forKey: storageKey)
+    }
+
+    /// 清空(测试入口防御用)。
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// Local dislikes (YouTube Music's thumbs-down): a bvid set marking
 /// "不感兴趣" tracks — the daily mix drops them and pressing the thumb
 /// on the playing track skips to the next. Kept here so the

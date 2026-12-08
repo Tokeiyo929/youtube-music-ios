@@ -260,6 +260,7 @@ final class MusicPlayerModel {
         likedBvids = LocalLikeStore.liked()
         dislikedBvids = LocalDislikeStore.disliked()
         trackAliases = LocalAliasStore.all()
+        playlistCovers = LocalPlaylistCoverStore.all()
         blockedArtists = LocalBlockedArtistStore.blockedArtists()
         followedArtists = LocalFollowedArtistStore.followedArtists()
         danmakuKeywords = LocalDanmakuKeywordStore.keywords()
@@ -766,6 +767,38 @@ final class MusicPlayerModel {
         LocalAliasStore.clearAll()
         trackAliases = LocalAliasStore.all()
         print("HARNESS aliases cleared: count=\(trackAliases.count)"); fflush(stdout)
+    }
+
+    /// 歌单自定义封面 (feat 68) 单一出口:自定义 URL 优先,缺席回退
+    /// 自动拼贴(nil = 无自定义)。渲染点不各自查 store,改名迁移后
+    /// 镜像刷新让行和 hero 同步重求值。
+    func playlistCoverURL(for name: String) -> URL? {
+        playlistCovers[name].flatMap(URL.init(string:))
+    }
+
+    /// 菜单「自定义封面」:落盘 + 刷镜像。URL 串 trim 后空 → 净零移除
+    /// (store 语义),UI 读回自动拼贴。
+    @discardableResult
+    func setPlaylistCover(_ urlString: String, for name: String) -> String? {
+        let effective = LocalPlaylistCoverStore.set(urlString, for: name)
+        playlistCovers = LocalPlaylistCoverStore.all()
+        note("playlist \(name) cover set")
+        return effective
+    }
+
+    /// 菜单「恢复默认封面」:摘除自定义 + 刷镜像。
+    func removePlaylistCover(for name: String) {
+        LocalPlaylistCoverStore.remove(for: name)
+        playlistCovers = LocalPlaylistCoverStore.all()
+        note("playlist \(name) cover reset")
+    }
+
+    /// Test-only: clears playlist covers before seeding — cross-launch
+    /// residue must not shift the assertions.
+    func harnessClearPlaylistCovers() {
+        LocalPlaylistCoverStore.clearAll()
+        playlistCovers = LocalPlaylistCoverStore.all()
+        print("HARNESS playlist covers cleared: count=\(playlistCovers.count)"); fflush(stdout)
     }
 
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
@@ -1764,6 +1797,9 @@ final class MusicPlayerModel {
     func renamePlaylist(_ name: String, to newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         LocalPlaylistStore.rename(from: name, to: trimmed)
+        // 自定义封面的键跟着歌单名走：改名丢封面是真实回归点(feat 68)。
+        LocalPlaylistCoverStore.renameCover(from: name, to: trimmed)
+        playlistCovers = LocalPlaylistCoverStore.all()
         refreshPlaylists()
         note("playlist \(name) renamed to \(trimmed)")
     }
@@ -2794,6 +2830,11 @@ final class MusicPlayerModel {
     /// changes; every title render site funnels through displayName(for:)
     /// which prefers the alias and falls back to the original title.
     private(set) var trackAliases: [String: String] = [:]
+    /// 歌单自定义封面 (feat 68): mirrors LocalPlaylistCoverStore so
+    /// SwiftUI observes changes; the playlist row and detail hero funnel
+    /// through playlistCoverURL(for:) which prefers the custom URL and
+    /// falls back to the first-rows collage.
+    private(set) var playlistCovers: [String: String] = [:]
     /// feat 54 Followed artists (YTM's subscribed channels → the library's
     /// 我的关注 filter): mirrors LocalFollowedArtistStore so SwiftUI
     /// observes changes; the artist-page chip and the library filter both

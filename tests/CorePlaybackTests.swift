@@ -62,6 +62,7 @@ struct CorePlaybackTests {
         localLikeStoreChecks()
         likeOrderChecks()
         aliasStoreChecks()
+        playlistCoverStoreChecks()
         localDislikeStoreChecks()
         resumePositionChecks()
         playHistoryChecks()
@@ -250,6 +251,44 @@ struct CorePlaybackTests {
         precondition(LocalAliasStore.alias(for: "BVone", defaults: defaults) == "甲" && LocalAliasStore.alias(for: "BVtwo", defaults: defaults) == "乙", "aliases are per-track")
         LocalAliasStore.clearAll(defaults: defaults)
         precondition(LocalAliasStore.all(defaults: defaults).isEmpty, "clearAll empties the table")
+    }
+
+    /// Playlist custom covers (LocalPlaylistCoverStore): a fresh playlist
+    /// has no cover, the set URL round-trips, resetting overwrites, a
+    /// blank URL removes the entry (净零), remove on a missing key is a
+    /// no-op, corrupted empty entries read as nil, per-playlist keys stay
+    /// independent, rename migrates the cover key (a coverless playlist is
+    /// a no-op), and clearAll empties the table.
+    static func playlistCoverStoreChecks() {
+        let suite = "coretest.covers.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let art = "https://i0.hdslb.com/bfs/music/cover1.jpg"
+        let other = "https://i0.hdslb.com/bfs/music/cover2.jpg"
+        precondition(LocalPlaylistCoverStore.cover(for: "夜间歌单", defaults: defaults) == nil, "a fresh playlist has no cover")
+        let first = LocalPlaylistCoverStore.set(art, for: "夜间歌单", defaults: defaults)
+        precondition(first == art, "set returns the effective URL string")
+        precondition(LocalPlaylistCoverStore.cover(for: "夜间歌单", defaults: defaults) == URL(string: art), "the cover persists and decodes to a URL")
+        LocalPlaylistCoverStore.set(other, for: "夜间歌单", defaults: defaults)
+        precondition(LocalPlaylistCoverStore.cover(for: "夜间歌单", defaults: defaults) == URL(string: other), "resetting overwrites the old cover")
+        LocalPlaylistCoverStore.set("   ", for: "夜间歌单", defaults: defaults)
+        precondition(LocalPlaylistCoverStore.cover(for: "夜间歌单", defaults: defaults) == nil, "a blank URL removes the entry")
+        LocalPlaylistCoverStore.remove(for: "夜间歌单", defaults: defaults)
+        precondition(LocalPlaylistCoverStore.all(defaults: defaults).isEmpty, "remove replays as a no-op")
+        defaults.set(["幽灵歌单": ""], forKey: LocalPlaylistCoverStore.storageKey)
+        precondition(LocalPlaylistCoverStore.cover(for: "幽灵歌单", defaults: defaults) == nil, "a corrupted empty entry reads as no cover")
+        precondition(LocalPlaylistCoverStore.all(defaults: defaults).isEmpty, "the defensive read drops the corrupted entry")
+        LocalPlaylistCoverStore.set(art, for: "甲歌单", defaults: defaults)
+        LocalPlaylistCoverStore.set(other, for: "乙歌单", defaults: defaults)
+        precondition(LocalPlaylistCoverStore.cover(for: "甲歌单", defaults: defaults) == URL(string: art) && LocalPlaylistCoverStore.cover(for: "乙歌单", defaults: defaults) == URL(string: other), "covers are per-playlist")
+        LocalPlaylistCoverStore.renameCover(from: "甲歌单", to: "丙歌单", defaults: defaults)
+        precondition(LocalPlaylistCoverStore.cover(for: "甲歌单", defaults: defaults) == nil && LocalPlaylistCoverStore.cover(for: "丙歌单", defaults: defaults) == URL(string: art), "renaming migrates the cover key")
+        LocalPlaylistCoverStore.renameCover(from: "缺席歌单", to: "丁歌单", defaults: defaults)
+        precondition(LocalPlaylistCoverStore.all(defaults: defaults).count == 2, "renaming a coverless playlist is a no-op")
+        LocalPlaylistCoverStore.clearAll(defaults: defaults)
+        precondition(LocalPlaylistCoverStore.all(defaults: defaults).isEmpty, "clearAll empties the table")
     }
 
     /// Local dislikes (LocalDislikeStore): the thumbs-down round-trips

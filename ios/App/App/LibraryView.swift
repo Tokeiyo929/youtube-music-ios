@@ -518,11 +518,16 @@ struct PlaylistRow: View {
     let onOpen: () -> Void
     @State private var isRenaming = false
     @State private var renameDraft = ""
+    @State private var isEditingCover = false
+    @State private var coverDraft = ""
 
     var body: some View {
         let indices = player.playlistIndices(name: name)
         let count = indices.count
-        let covers = indices.prefix(4).map { player.queue[$0].artworkURL }
+        // 自定义封面优先 (feat 68): a single-element array makes the
+        // collage component fill all four quadrants with the one image.
+        let covers = player.playlistCoverURL(for: name).map { [$0] }
+            ?? indices.prefix(4).map { player.queue[$0].artworkURL }
         Button {
             onOpen()
         } label: {
@@ -546,6 +551,16 @@ struct PlaylistRow: View {
                 renameDraft = name
                 isRenaming = true
             }
+            // 自定义封面 (feat 68): same row-local alert shape as the
+            // rename prompt; 恢复默认封面 only shows when a custom URL
+            // exists, like 67's 恢复原名.
+            Button("自定义封面") {
+                coverDraft = player.playlistCovers[name] ?? ""
+                isEditingCover = true
+            }
+            if player.playlistCovers[name] != nil {
+                Button("恢复默认封面") { player.removePlaylistCover(for: name) }
+            }
             Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
         }
         .alert("重命名歌单", isPresented: $isRenaming) {
@@ -556,6 +571,15 @@ struct PlaylistRow: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("重命名不改歌单里的曲目")
+        }
+        .alert("自定义封面", isPresented: $isEditingCover) {
+            TextField("封面图片 URL", text: $coverDraft)
+            Button("保存") {
+                player.setPlaylistCover(coverDraft, for: name)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("粘贴图片链接；留空恢复自动拼贴")
         }
     }
 }
@@ -643,7 +667,10 @@ struct PlaylistDetailView: View {
             PlaybackState.playlistFiltered(rows, query: query),
             key: isReordering ? .custom : sortKey
         )
-        let covers = indices.prefix(4).map { player.queue[$0].artworkURL }
+        // 自定义封面优先 (feat 68): a single-element array makes the
+        // collage component fill all four quadrants with the one image.
+        let covers = player.playlistCoverURL(for: name).map { [$0] }
+            ?? indices.prefix(4).map { player.queue[$0].artworkURL }
         // NavigationStack host: the sheet presents this view bare, and
         // .toolbar needs a navigation context — without the stack the
         // 已选 N/完成 and 编辑/排序/分享 items never rendered (both call

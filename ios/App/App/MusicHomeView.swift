@@ -1515,6 +1515,16 @@ private extension MusicHomeView {
             // (dfef762 契约)。本体在 runAliasProbe()。
             print("HARNESS aliasProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAliasProbe() }
+        }, coverProbe: {
+            // 68-cover: 歌单自定义封面的净零探测——等 67 的 restored marker
+            // 串行化 (双门契约), harnessClearPlaylistCovers 清跨 launch 残留
+            // 后建 probe 歌单, 行菜单同款 setPlaylistCover 路径留痕 (镜像
+            // 1 行 + file:// fixture 加载到 hero 的 PlaylistCover, 零网络
+            // 腿), detail harness sheet 冻结 92pt 封面 marker, ack 后空值
+            // 净零清除 + 删 probe 歌单; finishSmoke 单点兜底从 67 移交到
+            // 本 probe 的自身完成路径 (dfef762 契约)。本体在 runCoverProbe()。
+            print("HARNESS coverProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCoverProbe() }
         })
     }
 
@@ -2630,10 +2640,108 @@ private extension MusicHomeView {
         print("HARNESS aliasProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
         player.note("alias probe restored")
         // 68+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
-        // 本 probe 的 restore, 这个 marker 放行下一窗的 seed——64→65→66
-        // 同款双门分离。done.txt 随 finalizer 走: 由本 probe 的自身完成
-        // 路径写 (dfef762), 66 的 probe 已止步于它的 marker。
+        // 本 probe 的 restore, 这个 marker 放行下一窗的 seed——64→65→66→67
+        // 同款双门分离。done.txt 随 finalizer 走: 由 68 probe 的自身完成
+        // 路径写 (dfef762), 本 probe 止步于它的 marker。
         TestHarness.writeMarker(mode: "smoke", name: "67-alias-restored")
+    }
+
+    /// 68-cover (feat 68 歌单自定义封面): the harness clears stale covers,
+    /// creates a probe playlist through the same LocalPlaylistStore the
+    /// library sheet reads, and sets its cover URL through the row-menu
+    /// path (mirror refresh, zero network legs), then opens the playlist
+    /// detail harness sheet so the capture freezes the hero's 92pt cover
+    /// rendering the custom URL. After the ack the blank-value net-zero
+    /// clear drops the
+    /// entry, the probe playlist is removed, and the queue snapshot is
+    /// restored. 本体无网络腿 (66/67 的免挂流契约)。
+    func runCoverProbe() async {
+        // Same serialization contract as 67: the +3s dispatch fires while
+        // 67 still holds its ack, so the probe waits for 67's restored
+        // marker before touching any model state.
+        print("HARNESS coverProbe probe: waiting for 67 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("67-alias-restored", retries: 3840) { cont.resume() }
+        }
+        // Same stale-state defense as the aliases/likes seeds: a previous
+        // run's cover entries would break the mirror assertions, and
+        // UserDefaults outlives the app process.
+        player.harnessClearPlaylistCovers()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // Create the probe playlist through the store half the library
+        // sheet reads (LocalPlaylistStore.create), then set its cover
+        // through the same store path the row menu drives (setPlaylistCover
+        // → LocalPlaylistCoverStore + mirror refresh), so every cover
+        // render site re-evaluates through the single-element slots fill.
+        let playlistName = "probe 封面歌单"
+        LocalPlaylistStore.create(playlistName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // The cover URL has to render for the capture to prove anything:
+        // a remote URL would show the gray placeholder on a failed fetch
+        // (and adds a network leg), so the probe paints a solid blue PNG
+        // into the app's tmp dir and points the cover at it. AsyncImage
+        // loads file:// URLs through URLSession, so the row's four
+        // quadrants fill with the same image — visually distinct from
+        // both the placeholder and the music.note.list glyph.
+        let fixtureURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("probe-cover.png")
+        let rendered = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        try? rendered.pngData()?.write(to: fixtureURL)
+        let fixtureWritten = FileManager.default.fileExists(atPath: fixtureURL.path)
+        let coverURL = fixtureURL.absoluteString
+        player.setPlaylistCover(coverURL, for: playlistName)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let setOK = fixtureWritten
+            && player.playlistCovers.count == 1
+            && player.playlistCovers[playlistName] == coverURL
+            && player.playlistCoverURL(for: playlistName) == URL(string: coverURL)
+        // Present the detail page through the 31-playlist-select harness
+        // sheet — the hero's 92pt PlaylistCover sits at the top of the
+        // page, guaranteed in frame (the library sheet's 歌单 section sits
+        // below scrolled sections, so its row would capture out of view).
+        player.harnessPlaylistDetailName = playlistName
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("cover probe set=\(setOK) rows=\(player.playlistCovers.count)")
+        print("HARNESS coverProbe probe: set=\(setOK) rows=\(player.playlistCovers.count), detail up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "68-cover")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("68-cover") { cont.resume() }
+        }
+        // Pass 1: net-zero blank clear — the store swallows a blank URL,
+        // so the entry drops and the hero falls back to its default
+        // collage/placeholder. Captured while the sheet is still up: the
+        // hero re-renders from the empty mirror in the same pass.
+        player.setPlaylistCover("", for: playlistName)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let netZeroOK = player.playlistCovers.isEmpty
+            && player.playlistCoverURL(for: playlistName) == nil
+        print("HARNESS coverProbe probe: netZero=\(netZeroOK)"); fflush(stdout)
+        player.note("cover probe netZero=\(netZeroOK)")
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Teardown: remove the probe playlist, then hand the queue back to
+        // exactly what 67's window left behind (same restore contract as
+        // the alias probe).
+        LocalPlaylistStore.delete(playlistName)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS coverProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlists clean=\(player.playlistCovers.isEmpty)"); fflush(stdout)
+        player.note("cover probe restored")
+        // 69+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
+        // 本 probe 的 restore, 这个 marker 放行下一窗的 seed——双门分离
+        // 契约。done.txt 随 finalizer 走: 由本 probe 的自身完成路径写
+        // (dfef762), 67 的 probe 已止步于它的 marker。
+        TestHarness.writeMarker(mode: "smoke", name: "68-cover-restored")
         TestHarness.finishSmoke()
     }
 
