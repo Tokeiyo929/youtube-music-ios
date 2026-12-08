@@ -399,6 +399,32 @@ struct LibraryView: View {
                     .background(.quaternary, in: Capsule())
                 }
                 .disabled(selection.isEmpty)
+                // 79's fourth pill: 加入歌单 over the checked rows — the
+                // queue multiselect's same funnel, append-only semantics
+                // so already-saved rows stay put and the toast counts
+                // only what joined.
+                Menu {
+                    ForEach(player.playlists, id: \.name) { playlist in
+                        Button(playlist.name) {
+                            let added = player.addIndicesToPlaylist(playlist.name, indices: selection)
+                            if added > 0 {
+                                Task { await player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」") }
+                            }
+                            exitSelection()
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "music.note.list")
+                        Text("加入歌单")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(.quaternary, in: Capsule())
+                }
+                .disabled(selection.isEmpty)
                 Button {
                     player.removeQueueIndices(indices: selection)
                     exitSelection()

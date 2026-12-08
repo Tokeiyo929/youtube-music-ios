@@ -1838,6 +1838,22 @@ final class MusicPlayerModel {
         return added
     }
 
+    /// feat 79 多选加入歌单 (YTM's save-to-playlist over a batch): the
+    /// multiselect toolbars' 加入歌单 funnel — append adds only the rows
+    /// the list lacks (queue order wins), so re-saving the same selection
+    /// stays idempotent (+0). Returns how many tracks joined, for the toast.
+    @discardableResult
+    func addIndicesToPlaylist(_ name: String, indices: Set<Int>) -> Int {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        let bvids = indices.filter { queue.indices.contains($0) }.sorted().map { queue[$0].bvid }
+        guard !bvids.isEmpty else { return 0 }
+        let added = LocalPlaylistStore.append(bvids: bvids, name: trimmed)
+        refreshPlaylists()
+        note("added \(added) to \(trimmed)")
+        return added
+    }
+
     func deletePlaylist(_ name: String) {
         LocalPlaylistStore.delete(name)
         refreshPlaylists()

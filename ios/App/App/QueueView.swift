@@ -674,6 +674,24 @@ struct QueueView: View {
                     Label("下载", systemImage: "arrow.down.circle")
                 }
                 .disabled(selection.isEmpty)
+                // 加入歌单 (YTM's save-to-playlist over a batch): every
+                // list appends the checked rows it lacks — already-saved
+                // rows stay put, the toast reports how many joined (+0
+                // keeps the pill silent since nothing changed).
+                Menu {
+                    ForEach(player.playlists, id: \.name) { playlist in
+                        Button(playlist.name) {
+                            let added = player.addIndicesToPlaylist(playlist.name, indices: selection)
+                            if added > 0 {
+                                Task { await player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」") }
+                            }
+                            exitSelection()
+                        }
+                    }
+                } label: {
+                    Label("加入歌单", systemImage: "music.note.list")
+                }
+                .disabled(selection.isEmpty)
                 // 移除所选 rides removeQueueIndices — the same funnel as
                 // the row swipe and the 去重 trim, so 撤销/persistence
                 // stay intact.
