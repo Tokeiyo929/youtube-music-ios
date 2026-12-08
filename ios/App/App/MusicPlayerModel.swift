@@ -55,6 +55,13 @@ final class MusicPlayerModel {
     /// library, entered from the library's 喜欢的歌曲 row — same shape as
     /// the Listen Later flag above.
     var isLikedPresented = false
+    /// The library artists browse sheet (YTM's Library → Artists tab, feat
+    /// 78): a sheet over the library, entered from the library's 艺人 row —
+    /// the artistGroups rows over the queue resolved to ArtistDetailView.
+    var isLibraryArtistsPresented = false
+    /// The library albums browse sheet (YTM's Library → Albums tab, feat
+    /// 78): the albums sibling of the artists flag above.
+    var isLibraryAlbumsPresented = false
     /// 31-playlist-select's harness-only detail sheet: the root presents
     /// PlaylistDetailView directly (the library sheet's own detail state is
     /// unreachable from the probe, and the smoke chain's tail surface is

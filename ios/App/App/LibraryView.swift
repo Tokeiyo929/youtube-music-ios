@@ -163,6 +163,24 @@ struct LibraryView: View {
                             Label("导入收藏夹", systemImage: "square.and.arrow.down")
                                 .foregroundStyle(Color.primary)
                         }
+                        // 艺人 browse entry (YTM's Library → Artists tab,
+                        // feat 78): the artistGroups rows over the queue,
+                        // each tapping through to its artist page — same row
+                        // shape as the collection entries above.
+                        Button {
+                            player.isLibraryArtistsPresented = true
+                        } label: {
+                            Label("艺人", systemImage: "person.3")
+                                .foregroundStyle(Color.primary)
+                        }
+                        // 专辑 browse entry (YTM's Library → Albums tab,
+                        // feat 78): the albums sibling of the 艺人 row above.
+                        Button {
+                            player.isLibraryAlbumsPresented = true
+                        } label: {
+                            Label("专辑", systemImage: "square.stack")
+                                .foregroundStyle(Color.primary)
+                        }
                     }
                     // 电台 (YTM's Library → radio seeds): the tracks 加入
                     // 电台-ed from the row menus, newest first. A seed row
@@ -301,6 +319,16 @@ struct LibraryView: View {
         // page's sibling): the link field page owns its own progress line.
         .sheet(isPresented: $player.isFavImportPresented) {
             FavImportPage().environment(player)
+        }
+        // 艺人 browse sheet over the library (YTM's Library → Artists tab,
+        // feat 78): grouped rows tapping through to the artist page.
+        .sheet(isPresented: $player.isLibraryArtistsPresented) {
+            LibraryArtistsPage().environment(player)
+        }
+        // 专辑 browse sheet over the library (YTM's Library → Albums tab,
+        // feat 78): the albums sibling of the 艺人 sheet above.
+        .sheet(isPresented: $player.isLibraryAlbumsPresented) {
+            LibraryAlbumsPage().environment(player)
         }
     }
 
@@ -1503,6 +1531,86 @@ private struct PlaylistDetailRow: View {
             } label: {
                 Label("从歌单移除", systemImage: "minus.circle")
             }
+        }
+    }
+}
+
+// MARK: - feat 78 library browse (YTM's Library → Artists/Albums tabs)
+
+/// The library artists browse page (YTM's Library → Artists tab): the
+/// artistGroups rows over the queue in first-seen catalog order, each
+/// tapping through to the same artist page the home/queue rows open.
+/// Sheets over the library; the detail resolves the player from the
+/// environment chain like its siblings.
+struct LibraryArtistsPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @State private var artistDetailName = ""
+    @State private var isArtistDetailPresented = false
+
+    private var groups: [(name: String, count: Int)] {
+        PlaybackState.artistGroups(artists: player.queue.map(\.artist))
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(groups, id: \.name) { group in
+                    LibraryGroupRow(icon: "person.3", name: group.name, count: group.count) {
+                        artistDetailName = group.name
+                        isArtistDetailPresented = true
+                    }
+                }
+            }
+            .overlay {
+                if groups.isEmpty {
+                    ContentUnavailableView("暂无艺人", systemImage: "person.3",
+                                           description: Text("播放中的曲目会按艺人归到这里"))
+                }
+            }
+            .navigationTitle("艺人")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $isArtistDetailPresented) {
+                ArtistDetailView(name: artistDetailName)
+            }
+            .appColorScheme()
+        }
+    }
+}
+
+/// The library albums browse page (YTM's Library → Albums tab): the
+/// albums sibling of the 艺人 page above, tapping through to the album
+/// page with its pills and 更多来自 siblings.
+struct LibraryAlbumsPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @State private var albumDetailName = ""
+    @State private var isAlbumDetailPresented = false
+
+    private var groups: [(name: String, count: Int)] {
+        PlaybackState.albumGroups(albums: player.queue.map(\.album))
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(groups, id: \.name) { group in
+                    LibraryGroupRow(icon: "square.stack", name: group.name, count: group.count) {
+                        albumDetailName = group.name
+                        isAlbumDetailPresented = true
+                    }
+                }
+            }
+            .overlay {
+                if groups.isEmpty {
+                    ContentUnavailableView("暂无专辑", systemImage: "square.stack",
+                                           description: Text("播放中的曲目会按专辑归到这里"))
+                }
+            }
+            .navigationTitle("专辑")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $isAlbumDetailPresented) {
+                AlbumDetailView(name: albumDetailName)
+            }
+            .appColorScheme()
         }
     }
 }
