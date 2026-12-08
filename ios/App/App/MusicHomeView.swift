@@ -1957,10 +1957,27 @@ private extension MusicHomeView {
             // while zoom persists past the fingers (Bilibili semantics)
             // for the 88-zoom-end capture. Teardown restores the mode
             // (the audio didSet folds zoom to 1.0 — the fold-back is the
-            // cleanup gate) and the queue; the single finalizer stays in
-            // this window (dfef762 contract). Body in runZoomProbe().
+            // cleanup gate) and the queue; the single finalizer moved on
+            // to 89 (dfef762 contract). Body in runZoomProbe().
             print("HARNESS zoomProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runZoomProbe() }
+        }, lockProbe: {
+            // 89-lock/89-lock-end: the fullscreen-lock window — waits for
+            // 88's restored marker (two-gate contract), arms the
+            // fullscreen_lock_armed drill key (the onAppear-consumed
+            // channel the danmaku drawer drills use) so the fullscreen
+            // cover presents already locked, freezing the locked surface
+            // (the single unlock button over the live picture) for
+            // 89-lock. The second presentation carries no drill, so the
+            // cover comes up unlocked and its controls (top row with the
+            // lock button) freeze for 89-lock-end. The lock flag is the
+            // fullscreen view's session-local @State — closing the cover
+            // discards it; no store or persistent value is touched, so
+            // the teardown is two closes and nothing else can leak. The
+            // single finalizer moved here from 88 (dfef762 contract).
+            // Body in runLockProbe().
+            print("HARNESS lockProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLockProbe() }
         })
     }
 
@@ -5072,10 +5089,55 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && zoomClean
         print("HARNESS zoomProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " zoom=" + String(format: "%.2f", player.videoZoom) + " zoomClean=" + String(zoomClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("zoom probe restored restoredOK=" + String(restoredOK))
+        // 单点兜底移交 89 (dfef762): 本窗止步于 restored marker, done.txt
+        // 由 89-lock probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
+        TestHarness.writeMarker(mode: "smoke", name: "88-zoom-restored")
+    }
+
+    // 89-lock: 全屏锁定尾窗——等 88 restored marker 后武装
+    // fullscreen_lock_armed 钻键, 全屏 cover 呈现即 onAppear 消费钻键直接
+    // 上锁(锁定表面=左上单解锁按钮骑在画面上, 画面/弹幕/字幕继续),
+    // 拍 89-lock; 二次呈现不带钻键, onAppear 无钻键=解锁态, 控件表面
+    // (顶行含 lock.fill 锁定按钮)拍 89-lock-end。锁旗是
+    // VideoFullscreenView 的会话局部 @State, cover 关闭即丢, teardown
+    // 只需关两次 cover; 本窗不碰播放/队列/存储 (37/48 免挂流契约)。
+    private func runLockProbe() async {
+        print("HARNESS lockProbe: waiting for 88 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("88-zoom-restored", retries: 3840) { cont.resume() }
+        }
+        // 锁定腿: 钻键在呈现前武装, cover 的 onAppear 一进门就消费掉。
+        UserDefaults.standard.set(true, forKey: "fullscreen_lock_armed")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS lockProbe: locked surface up, writing marker"); fflush(stdout)
+        player.note("lock probe locked surface")
+        TestHarness.writeMarker(mode: "smoke", name: "89-lock")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("89-lock") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // 解锁腿: 二次呈现不带钻键 (onAppear 已消费, 这里兜底再清一次
+        // 防漏), 控件表面含锁定按钮拍 89-lock-end。
+        UserDefaults.standard.removeObject(forKey: "fullscreen_lock_armed")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS lockProbe: unlocked controls surface, writing marker"); fflush(stdout)
+        player.note("lock probe unlocked controls")
+        TestHarness.writeMarker(mode: "smoke", name: "89-lock-end")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("89-lock-end") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let restoredOK = isVideoFullscreen == false
+        print("HARNESS lockProbe: restored fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("lock probe restored restoredOK=" + String(restoredOK))
         // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762)——restored
         // marker 跟在 finishSmoke 后, 链到此终结。
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "88-zoom-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "89-lock-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
