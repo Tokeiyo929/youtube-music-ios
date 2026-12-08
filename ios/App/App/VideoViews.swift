@@ -1,0 +1,736 @@
+import SwiftUI
+import AVFoundation
+import AVKit
+import UIKit
+
+struct RemoteVideoView: UIViewRepresentable {
+    let player: AVPlayer
+    /// "fill" crops (the inline square), "fit" letterboxes (the fullscreen
+    /// cover seeds this from the model's persisted 画面比例, feat 49).
+    var gravity = "fill"
+    func makeUIView(context: Context) -> VideoPlayerView {
+        let view = VideoPlayerView()
+        view.player = player
+        view.gravityMode = PlaybackState.sanitizedVideoGravity(gravity)
+        return view
+    }
+    func updateUIView(_ view: VideoPlayerView, context: Context) {
+        view.player = player
+        view.gravityMode = PlaybackState.sanitizedVideoGravity(gravity)
+    }
+}
+
+final class VideoPlayerView: UIView {
+    var player: AVPlayer? { didSet { playerLayer.player = player } }
+    private let playerLayer = AVPlayerLayer()
+    /// Picture-in-picture (YouTube Music Premium's floating window): the
+    /// controller wraps this view's own layer, and leaving the app in video
+    /// mode floats the picture automatically — the system owns the
+    /// background transition when the auto flag is on, so no scene-phase
+    /// plumbing is needed. Inert where PiP is unavailable (simulator).
+    /// var: optional lets of classes have no implicit nil, and this one is
+    /// only decided after super.init (CI 47006790938).
+    private var pipController: AVPictureInPictureController?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        layer.addSublayer(playerLayer)
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            let controller = AVPictureInPictureController(playerLayer: playerLayer)
+            controller?.canStartPictureInPictureAutomaticallyFromInline = true
+            pipController = controller
+        } else {
+            pipController = nil
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    /// The picture's ratio mode ("fit" letterboxes, "fill" crops); the
+    /// fullscreen cover's 画面比例 chip writes the model, which flows
+    /// back here on the next updateUIView pass.
+    var gravityMode = "fill" {
+        didSet { applyGravity() }
+    }
+    override func layoutSubviews() { super.layoutSubviews(); playerLayer.frame = bounds; applyGravity() }
+    private func applyGravity() {
+        playerLayer.videoGravity = gravityMode == "fill" ? .resizeAspectFill : .resizeAspect
+    }
+}
+
+/// Bilibili's signature scrolling overlay for the fullscreen video: a
+/// TimelineView samples the player's real clock ~30 times a second and
+/// re-derives the whole comment set from the pure DanmakuLayout contract —
+/// no per-comment timers, no observed per-comment state, so pausing
+/// (frozen clock freezes every comment) and seeking (elapsed re-derives
+/// from the new position) fall out of the clock for free. Mounts on the
+/// fullscreen cover only: the inline artwork square is too cramped for
+/// drifting text. The overlay never intercepts touches, so the tap
+/// toggling the controls keeps working underneath.
+/// feat 57 CC 字幕: YTM captions ride the bottom of the fullscreen
+/// picture — one scrim-backed line, above the controls, only when the
+/// switch is on and the archive carries cues. 15 fps sampling is plenty
+/// for text that changes at word pace and half the cost of danmaku's 30.
+private struct SubtitleOverlayView: View {
+    let player: AVPlayer
+    let cues: [SubtitleCue]
+    /// The probe restores the queue without remounting a stream, so the
+    /// AVPlayer can carry no item and its clock reads non-finite — the
+    /// core query returns nil for a non-finite head. Fall back to the
+    /// model's timeline clock (0 when paused at the top), which a live
+    /// item never diverges from enough to matter for a caption.
+    let fallbackNow: Double
+
+    var body: some View {
+        if cues.isEmpty {
+            Color.clear
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { _ in
+                let t = player.currentTime().seconds
+                let text = PlaybackState.subtitleCueAt(cues, now: t.isFinite ? t : fallbackNow)
+                if let text {
+                    Text(text)
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 86)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .transition(.opacity)
+                        .animation(.easeInOut(duration: 0.2), value: text)
+                } else {
+                    Color.clear
+                }
+            }
+            .ignoresSafeArea(edges: .bottom)
+        }
+    }
+}
+
+private struct DanmakuOverlayView: View {
+    let player: AVPlayer
+    let danmaku: [Danmaku]
+    /// The settings drawer's live values, passed down so the overlay stays
+    /// a pure renderer: the drawer owns the state, this view only obeys.
+    var opacity: Double = 1.0
+    var window: Double = DanmakuLayout.window
+    var allowScrolling = true
+    var allowTop = true
+    var allowBottom = true
+    /// The drawer's 屏蔽词 list, passed down like the other settings so the
+    /// overlay stays a pure renderer: entries whose text contains any of
+    /// these keywords never reach the lane grid.
+    var blockedKeywords: [String] = []
+    /// The drawer's 密度 cap, passed down like the other settings: after
+    /// the mode and keyword filters, only the earliest-arriving entries up
+    /// to this count render. 0 = 不限.
+    var densityCap: Int = 0
+    /// The drawer's 字号 scale, passed down like the other settings: the
+    /// comment glyph renders at fontScaledSize(base 15pt, scale).
+    var fontScale: Double = 1.0
+    /// feat 48 弹幕校时: the whole comment timeline shifts by this offset
+    /// at the sample point (positive delays), passed down like the other
+    /// settings so the overlay stays a pure renderer.
+    var timelineOffset: Double = 0.0
+    /// The lane grid: 15pt text plus breathing room. The view itself sits
+    /// inside the safe area, so lane 0 clears the notch and the bottom
+    /// fixed lane clears the home indicator without extra math; edgeInset
+    /// only adds breathing room inside that frame.
+    private let laneHeight: CGFloat = 26
+    private let edgeInset: CGFloat = 12
+
+    var body: some View {
+        if danmaku.isEmpty {
+            Color.clear
+        } else {
+            // 30 fps is plenty for drifting text and a third of the cost of
+            // animation-rate sampling.
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+                // feat 48 弹幕校时: the offset applies as one clock shift
+                // here — every filter downstream (modes, keywords, density,
+                // lanes) keeps operating on the shifted instant.
+                let seconds = DanmakuSettings.shiftedClock(
+                    player.currentTime().seconds, offset: timelineOffset)
+                GeometryReader { proxy in
+                    let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: window)
+                        .filter { DanmakuSettings.allows(mode: $0.comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom) }
+                        .filter { DanmakuSettings.survivesKeywords($0.comment.text, blocked: blockedKeywords) }
+                    let visible = DanmakuSettings.densityCapped(entries, cap: densityCap)
+                    ZStack {
+                        ForEach(visible, id: \.id) { entry in
+                            commentLabel(for: entry.comment)
+                                .position(position(for: entry, size: proxy.size))
+                        }
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func commentLabel(for comment: Danmaku) -> some View {
+        let channels = DanmakuLayout.colorChannels(for: comment.color)
+        return Text(comment.text)
+            .font(.system(size: DanmakuSettings.fontScaledSize(base: 15, scale: fontScale), weight: .medium))
+            .foregroundStyle(Color(red: channels.red, green: channels.green, blue: channels.blue))
+            .opacity(DanmakuSettings.renderedOpacity(base: 1.0, setting: opacity))
+            .lineLimit(1)
+            .shadow(color: .black.opacity(0.6), radius: 1.5)
+    }
+
+    /// Center coordinates for one entry: scroll modes (1-3) drift right to
+    /// left across exactly the window's span; bottom/top-fixed comments sit
+    /// static in their lane's row, mirrored from the matching edge.
+    private func position(for entry: DanmakuEntry, size: CGSize) -> CGPoint {
+        let laneY = edgeInset + laneHeight * (CGFloat(entry.lane) + 0.5)
+        switch entry.comment.mode {
+        case 4:
+            return CGPoint(x: size.width / 2, y: size.height - laneY)
+        case 5:
+            return CGPoint(x: size.width / 2, y: laneY)
+        default:
+            let progress = DanmakuLayout.progress(elapsed: entry.elapsed, window: window)
+            return CGPoint(x: size.width * (1 - CGFloat(progress)), y: laneY)
+        }
+    }
+}
+
+/// Bilibili's danmaku settings drawer, re-hosted as a bottom card over the
+/// fullscreen picture: the master toggle plus the stepped opacity/speed
+/// cycles and the three display-mode switches. A standalone struct keeps
+/// the fullscreen view's type-check load flat. Chip rows cycle through
+/// DanmakuSettings' steps — tapping 透明度/速度 steps to the next value and
+/// the chip's label announces where in the cycle it sits.
+private struct DanmakuSettingsDrawer: View {
+    @Binding var showsDanmaku: Bool
+    @Binding var opacity: Double
+    @Binding var speed: Double
+    @Binding var allowScrolling: Bool
+    @Binding var allowTop: Bool
+    @Binding var allowBottom: Bool
+    /// The 密度 cap, same session-local family as opacity/speed: tapping
+    /// the chip steps 不限 → ¼屏 → ½屏 → ¾屏 and back.
+    @Binding var densityCap: Int
+    /// The 字号 scale, same session-local family as density: tapping the
+    /// chip cycles 标准 → 大 → 小 → 标准, and the overlay renders at the
+    /// scaled size.
+    @Binding var fontScale: Double
+    /// feat 48 校时 offset: persisted on the model like opacity/speed —
+    /// a corrected sync survives relaunch, so the chip writes through the
+    /// model's setter instead of a session-local channel.
+    @Binding var offset: Double
+    /// The 屏蔽词 list lives on the model (persisted), so the drawer reads a
+    /// snapshot and hands add/remove back through closures — same shape as
+    /// the queue sheet's model handoffs.
+    let keywords: [String]
+    let onAddKeyword: (String) -> Void
+    let onRemoveKeyword: (String) -> Void
+    @State private var keywordDraft = ""
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack {
+                Text("弹幕设置")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { showsDanmaku = false }
+                } label: {
+                    Text(showsDanmaku ? "弹幕开" : "弹幕关")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(showsDanmaku ? .black : .white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(showsDanmaku ? Color.white : Color.white.opacity(0.2), in: Capsule())
+                }
+                .accessibilityLabel(showsDanmaku ? "关闭弹幕" : "打开弹幕")
+            }
+            chipRow(title: "不透明度", label: DanmakuSettings.opacityLabel(for: opacity)) {
+                opacity = DanmakuSettings.nextOpacity(after: opacity)
+            }
+            chipRow(title: "滚动速度", label: DanmakuSettings.speedLabel(for: speed)) {
+                speed = DanmakuSettings.nextSpeed(after: speed)
+            }
+            chipRow(title: "弹幕密度", label: DanmakuSettings.densityLabel(for: densityCap)) {
+                densityCap = DanmakuSettings.nextDensityCap(after: densityCap)
+            }
+            chipRow(title: "弹幕字号", label: DanmakuSettings.fontScaleLabel(for: fontScale)) {
+                fontScale = DanmakuSettings.nextFontScale(after: fontScale)
+            }
+            chipRow(title: "弹幕校时", label: DanmakuSettings.offsetLabel(for: offset)) {
+                offset = DanmakuSettings.nextOffset(after: offset)
+            }
+            HStack(spacing: 10) {
+                modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
+                modeChip("顶部", isOn: allowTop) { allowTop.toggle() }
+                modeChip("底部", isOn: allowBottom) { allowBottom.toggle() }
+                Spacer()
+            }
+            keywordSection
+        }
+        .padding(20)
+        .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+    }
+
+    /// B站's 屏蔽词 block: an input row committing on return or the plus
+    /// button, then the newest-first chips with per-chip ✕. Chips carry
+    /// lineLimit(1) without minimumScaleFactor — that combo evaporates CJK
+    /// glyphs (run 4714…), and a keyword shorter than its capsule never
+    /// needs scaling.
+    private var keywordSection: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("屏蔽词")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer()
+                if !keywords.isEmpty {
+                    Text("\(keywords.count)/\(LocalDanmakuKeywordStore.limit)")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+            }
+            HStack(spacing: 8) {
+                TextField("添加屏蔽词", text: $keywordDraft)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit(commitKeyword)
+                Button(action: commitKeyword) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel("添加屏蔽词")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            if !keywords.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(keywords, id: \.self) { word in
+                        HStack(spacing: 4) {
+                            Text(word)
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Button {
+                                onRemoveKeyword(word)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.6))
+                            }
+                            .accessibilityLabel("移除屏蔽词 \(word)")
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.15), in: Capsule())
+                    }
+                }
+            }
+        }
+    }
+
+    private func commitKeyword() {
+        let word = keywordDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return }
+        onAddKeyword(word)
+        keywordDraft = ""
+    }
+
+    /// One stepped row: the title, then the chip carrying the current
+    /// step's label (stepping cycles, so the chip doubles as the readout).
+    private func chipRow(title: String, label: String, step: @escaping () -> Void) -> some View {
+        HStack {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.7))
+            Spacer()
+            Button(action: step) {
+                Text(label)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(Color.white, in: Capsule())
+            }
+        }
+    }
+
+    private func modeChip(_ title: String, isOn: Bool, toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isOn ? .black : .white.opacity(0.7))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(isOn ? Color.white : Color.white.opacity(0.15), in: Capsule())
+        }
+    }
+}
+
+/// Fullscreen video (YTM's expanded player): the playing AVPlayer
+/// re-presented edge-to-edge over black, letterboxed; a tap toggles the
+/// compact control overlay, which auto-hides like the system player's.
+/// A standalone view keeps the home surface's type-check load flat, and
+/// the model arrives as a plain property because @Observable environment
+/// propagation into presentations has burned this app before (the queue
+/// sheet re-injects for the same reason).
+/// 55-driving 驾驶模式（YTM 的简化车载播放层）：常暗全屏 cover，黑底 +
+/// 当前曲目大封面 + 标题 + 巨型传输键与 ±10s chips（drivingSeek 走 core
+/// 纯函数再交 seek() 单写路径）。独立视图把类型检查载荷挡在 home surface
+/// 之外（同 VideoFullscreenView 的悬崖教训）；模型 @Observable 直引。
+struct DrivingModeView: View {
+    @Bindable var model: MusicPlayerModel
+    let onClose: () -> Void
+    @State private var isDragging = false
+    @State private var dragSeconds: Double = 0
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 28) {
+                // Exit affordance, the layer's only chrome.
+                HStack {
+                    Button(action: onClose) {
+                        Image(systemName: "chevron.down")
+                            .font(.title2.weight(.medium))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("退出驾驶模式")
+                    Spacer()
+                    Text("驾驶模式")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Color.clear.frame(width: 44, height: 44)
+                }
+                Spacer()
+                AsyncImage(url: model.track.artworkURL) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Rectangle().fill(Color.white.opacity(0.12))
+                    }
+                }
+                .frame(width: 260, height: 260)
+                .clipShape(RoundedRectangle(cornerRadius: 24))
+                VStack(spacing: 6) {
+                    Text(model.track.title)
+                        .font(.title2.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(model.track.artist)
+                        .font(.title3)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 24)
+                // Oversized slider: driving's primary gesture. Dragging is
+                // local-only; the single seek commit lands on release, so a
+                // long scrub never chases the players' seek latency.
+                VStack(spacing: 8) {
+                    Slider(value: Binding(
+                        get: { isDragging ? dragSeconds : model.elapsedSeconds },
+                        set: {
+                            if !isDragging { isDragging = true }
+                            dragSeconds = $0
+                        }
+                    ), in: 0...(max(model.duration, 1))) { editing in
+                        if !editing {
+                            isDragging = false
+                            let span = max(model.duration, 1)
+                            model.seek(min(max(dragSeconds, 0), span) / span)
+                        }
+                    }
+                    .tint(.white)
+                    .frame(height: 44)
+                    HStack {
+                        Text(PlaybackState.clockText(isDragging ? dragSeconds : model.elapsedSeconds))
+                        Spacer()
+                        Text(PlaybackState.clockText(model.duration))
+                    }
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.6))
+                }
+                HStack(spacing: 44) {
+                    Button(action: { model.drivingSeek(-10) }) {
+                        Image(systemName: "gobackward.10")
+                            .font(.system(size: 44, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("后退 10 秒")
+                    Button(action: { model.togglePlayback() }) {
+                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 56, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+                    Button(action: { model.drivingSeek(10) }) {
+                        Image(systemName: "goforward.10")
+                            .font(.system(size: 44, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("前进 10 秒")
+                    Button(action: { Task { await model.skipForward() } }) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 44, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("下一首")
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+        }
+        .onDisappear {
+            // Drop the drag session when the layer closes so the next open
+            // starts from the player's own clock, not a stale dragSeconds.
+            isDragging = false
+        }
+    }
+}
+
+struct VideoFullscreenView: View {
+    let model: MusicPlayerModel
+    let onClose: () -> Void
+    @State private var showsControls = true
+    /// Bilibili's danmaku toggle: session-local, defaulting on, so a user
+    /// who wants a clean picture can silence the overlay without touching
+    /// the archive fetch.
+    @State private var showsDanmaku = true
+    /// The settings drawer's live values: opacity/speed live on the model
+    /// (feat 46 — persisted, probe-reachable), the mode switches stay
+    /// session-local, and the overlay reads everything through the mount
+    /// below.
+    @State private var allowScrolling = true
+    @State private var allowTop = true
+    @State private var allowBottom = true
+    @State private var showsDanmakuSettings = false
+    /// The 密度 cap seeds from the persisted probe channel so a probe can
+    /// arm it before this view is first presented (the drawer's own taps
+    /// stay session-local, same family as opacity/speed). Re-presenting
+    /// recreates this state, so the next open re-reads the key.
+    @State private var danmakuDensityCap = UserDefaults.standard.integer(forKey: "danmaku_density_cap")
+    /// The 字号 scale seeds from the persisted probe channel like the
+    /// density cap: a probe can arm it before the first presentation, and a
+    /// missing or foreign value falls back to 标准 so the label and the
+    /// rendered glyph never disagree.
+    @State private var danmakuFontScale = {
+        let stored = UserDefaults.standard.double(forKey: "danmaku_font_scale")
+        return DanmakuSettings.fontScales.contains(stored) ? stored : 1.0
+    }()
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            RemoteVideoView(player: model.videoPlayer, gravity: model.videoGravity)
+                .ignoresSafeArea()
+            // The comments ride above the picture, below the controls, and
+            // only when this track's archive actually has some. Safe-area
+            // respecting on purpose: run 47144469724's 05 capture showed
+            // lane 0 colliding with the status bar when the overlay went
+            // edge-to-edge, so the lanes now start below the notch.
+            if !model.danmaku.isEmpty, showsDanmaku {
+                DanmakuOverlayView(player: model.videoPlayer, danmaku: model.danmaku,
+                                   opacity: model.danmakuOpacity,
+                                   window: DanmakuSettings.travelWindow(speedScale: model.danmakuSpeed),
+                                   allowScrolling: allowScrolling,
+                                   allowTop: allowTop,
+                                   allowBottom: allowBottom,
+                                   blockedKeywords: model.danmakuKeywords,
+                                   densityCap: danmakuDensityCap,
+                                   fontScale: danmakuFontScale,
+                                   timelineOffset: model.danmakuTimelineOffset)
+            }
+            if model.isSubtitlesOn {
+                SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues,
+                                    fallbackNow: model.progress * model.duration)
+            }
+            if showsControls {
+                controls
+                    .transition(.opacity)
+            }
+            if showsDanmakuSettings {
+                DanmakuSettingsDrawer(showsDanmaku: $showsDanmaku,
+                                      // feat 46: opacity/speed round-trip
+                                      // through the model's persisted setters,
+                                      // so every chip tap lands in
+                                      // UserDefaults and survives relaunch.
+                                      opacity: Binding(get: { model.danmakuOpacity },
+                                                       set: { model.setDanmakuOpacity($0) }),
+                                      speed: Binding(get: { model.danmakuSpeed },
+                                                     set: { model.setDanmakuSpeed($0) }),
+                                      allowScrolling: $allowScrolling,
+                                      allowTop: $allowTop,
+                                      allowBottom: $allowBottom,
+                                      densityCap: $danmakuDensityCap,
+                                      fontScale: $danmakuFontScale,
+                                      // feat 48: 校时 rides the same
+                                      // persisted setters as opacity/speed,
+                                      // so the drawer's chip tap lands in
+                                      // UserDefaults and shifts the overlay
+                                      // on the next sample frame.
+                                      offset: Binding(get: { model.danmakuTimelineOffset },
+                                                      set: { model.setDanmakuTimelineOffset($0) }),
+                                      keywords: model.danmakuKeywords,
+                                      onAddKeyword: { model.addDanmakuKeyword($0) },
+                                      onRemoveKeyword: { model.removeDanmakuKeyword($0) })
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onTapGesture {
+            // The drawer takes the tap first: while it is up, a tap
+            // dismisses it instead of toggling the controls, matching how
+            // the site's drawer swallows background taps.
+            if showsDanmakuSettings {
+                withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = false }
+            } else {
+                withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
+            }
+        }
+        .task(id: showsControls) {
+            // The system player's auto-hide: any re-show cancels this and
+            // restarts the countdown.
+            guard showsControls else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            withAnimation(.easeInOut(duration: 0.2)) { showsControls = false }
+        }
+        .onAppear {
+            // feat 46's drill: 37-danmaku-persist arms the persisted
+            // opacity/speed through the model's setters, then sets this
+            // channel before the fullscreen view presents, so onAppear
+            // lands with the drawer already up — the capture freezes the
+            // highlighted 半/慢速 chips without UI automation (the same
+            // onAppear-consumes-the-key pattern as the playlist drill).
+            // The key is cleared here so a user-driven re-presentation
+            // never opens the drawer on its own.
+            if UserDefaults.standard.bool(forKey: "danmaku_drawer_open") {
+                UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+                withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = true }
+                model.note("drawer drill armed")
+            }
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button { onClose() } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("退出全屏")
+                Text(model.track.title)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { showsDanmaku.toggle() }
+                } label: {
+                    Image(systemName: showsDanmaku ? "bubble.left.fill" : "bubble.left")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(showsDanmaku ? "关闭弹幕" : "打开弹幕")
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = true }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("弹幕设置")
+            }
+            .padding(.horizontal, 16)
+            Spacer()
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    // feat 49 画面比例: the cycle chip — fit letterboxes,
+                    // fill crops. The tap writes through the model's
+                    // persisted setter so it survives relaunch, and the
+                    // video layer re-derives its AVPlayerLayer.gravity on
+                    // the next updateUIView pass.
+                    Button {
+                        model.setVideoGravity(PlaybackState.nextVideoGravity(after: model.videoGravity))
+                    } label: {
+                        Text(PlaybackState.videoGravityLabel(for: model.videoGravity))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
+                    }
+                    .accessibilityLabel("画面比例")
+                    // feat 51 A-B 段落循环: the three-state cycle chip —
+                    // unarmed taps arm A at the playhead, armed-A taps arm
+                    // B there (a B at-or-before A re-arms A instead, so a
+                    // mistap never wipes the window), a full loop's tap
+                    // disarms. Armed renders filled so the live window is
+                    // legible against the letterboxed video. The tick gate
+                    // in syncFromPlayer does the actual rewinding.
+                    Button {
+                        if model.abLoopStart == nil, model.abLoopEnd == nil {
+                            model.setABLoop(start: model.progress, end: nil)
+                        } else if model.abLoopStart != nil, model.abLoopEnd == nil {
+                            if let start = model.abLoopStart, model.progress > start {
+                                model.setABLoop(start: start, end: model.progress)
+                            } else {
+                                model.setABLoop(start: model.progress, end: nil)
+                            }
+                        } else {
+                            model.clearABLoop()
+                        }
+                    } label: {
+                        Text(PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(model.abLoopStart == nil && model.abLoopEnd == nil ? .white : Color.black)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background {
+                                if model.abLoopStart != nil || model.abLoopEnd != nil {
+                                    Capsule().fill(Color.white)
+                                } else {
+                                    Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1)
+                                }
+                            }
+                    }
+                    .accessibilityLabel("A-B 循环")
+                    Spacer()
+                }
+                ScrubSlider(model: model)
+                HStack(spacing: 12) {
+                    Text(elapsed).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+                    Spacer()
+                    Button { model.togglePlayback() } label: {
+                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+                    Spacer()
+                    Text(total).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private var elapsed: String { PlaybackState.clockText(model.elapsedSeconds) }
+    private var total: String { PlaybackState.clockText(model.duration) }
+}

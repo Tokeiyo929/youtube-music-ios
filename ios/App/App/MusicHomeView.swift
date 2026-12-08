@@ -1,0 +1,2797 @@
+import SwiftUI
+import UIKit
+import AVKit
+
+struct MusicHomeView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    // 外观 menu row: the ✓ marker mirrors player.appearance, and taps go
+    // through setAppearance (persist + re-tint) like every other setting.
+    // (The first @AppStorage mirror version kept the ✓ honest but couldn't
+    // re-tint the mounted player surface — see AppColorSchemeModifier.)
+
+    /// Stage size for the video/cover square. Portrait keeps the Apple
+    /// Music capped square; landscape video (the rotation round's payoff)
+    /// widens to a full-width 16:9 stage bounded by the height left under
+    /// the chrome, so the sideways screen becomes the player instead of a
+    /// letterboxed square with dead space. iPad stays regular-sized in
+    /// both orientations and keeps the cap.
+    private func stageSize(_ proxy: GeometryProxy) -> CGSize {
+        guard verticalSizeClass == .compact else {
+            let side = min(proxy.size.width - 48, 420)
+            return CGSize(width: side, height: side)
+        }
+        let width = min(proxy.size.width - 48, (proxy.size.height - 240) * 16 / 9)
+        return CGSize(width: width, height: width * 9 / 16)
+    }
+
+    var body: some View {
+        @Bindable var player = player
+        GeometryReader { proxy in
+            if horizontalSizeClass == .regular {
+                // feat 38 iPad split layout: in the regular size class the
+                // player column and the up-next pane stand side by side,
+                // matching YTM's wide layout; compact keeps the single
+                // column (and its strip) untouched.
+                HStack(spacing: 0) {
+                    playerColumn(proxy: proxy)
+                        .frame(maxWidth: .infinity)
+                    PlayerQueuePane()
+                        .frame(width: 340)
+                }
+            } else {
+                playerColumn(proxy: proxy)
+            }
+        }
+        .sheet(isPresented: $player.isLyricsPresented) {
+            #if DEBUG
+            let _ = print("HARNESS lyrics sheet content built")
+            let _ = fflush(stdout)
+            #endif
+            LyricsView().environment(player)
+        }
+        .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
+        .sheet(isPresented: $player.isLibraryPresented) { LibraryView().environment(player) }
+        .sheet(isPresented: $player.isSearchPresented) { MusicSearchView().environment(player) }
+        .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
+        .sheet(isPresented: $player.isShareCardPresented) { ShareCardSheet(player: player) }
+        .sheet(isPresented: $player.isRecapPresented) { RecapSheet().environment(player) }
+        .sheet(isPresented: $player.isNerdStatsPresented) { NerdStatsSheet().environment(player) }
+        .sheet(isPresented: $player.isPlaylistDetailHarnessPresented) {
+            // 31-playlist-select's harness-only detail sheet (the probe
+            // names the seeded list before presenting).
+            PlaylistDetailView(name: player.harnessPlaylistDetailName)
+        }
+        .sheet(isPresented: $isArtistPresented) {
+            ArtistDetailView(name: artistDetailName)
+        }
+        .sheet(isPresented: $isAlbumPresented) {
+            AlbumDetailView(name: albumDetailName)
+        }
+        .sheet(isPresented: $isSeasonPresented) {
+            if let seasonSheetData {
+                SeasonDetailView(season: seasonSheetData)
+            }
+        }
+        .sheet(isPresented: $isPagesPresented) {
+            if let pagesSheetData {
+                PagesDetailView(sheet: pagesSheetData)
+            }
+        }
+        .sheet(isPresented: $isCommentsPresented) {
+            CommentsView(bvid: player.track.bvid)
+        }
+        .sheet(isPresented: $isRelatedPresented) {
+            RelatedVideosView(bvid: relatedBvid)
+        }
+        #if DEBUG
+        .onChange(of: player.isLyricsPresented) { _, up in
+            print("HARNESS onChange lyrics: \(up)"); fflush(stdout)
+        }
+        .task { startSmokeHarness(model: player) }
+        #endif
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button {} label: { Image(systemName: "chevron.down").font(.title3.weight(.medium)) }
+                .accessibilityLabel("关闭播放器")
+            // The mode pill takes the bar's center, YouTube Music's
+            // audio/video segmented control: the flexible middle centers it
+            // between the fixed clusters on both edges.
+            modePicker
+                .frame(maxWidth: .infinity)
+            // Cast route entry, YouTube Music's top-right cast icon; the
+            // volume row sheds its own picker for this.
+            RoutePicker()
+                .frame(width: 28, height: 28)
+                .accessibilityLabel("隔空播放")
+            Menu {
+                // Search/queue/library fold into the overflow menu, YouTube
+                // Music's bar carries only cast + overflow; every entry
+                // stays reachable from the player.
+                Section {
+                    Button { player.isSearchPresented = true } label: { Label("搜索", systemImage: "magnifyingglass") }
+                    Button { player.isQueuePresented = true } label: { Label("播放队列", systemImage: "music.note.list") }
+                    Button { player.isLibraryPresented = true } label: { Label("曲库", systemImage: "books.vertical") }
+                    Button { isDrivingPresented = true } label: { Label("驾驶模式", systemImage: "car.fill") }
+                    Button { player.isNerdStatsPresented = true } label: { Label("播放诊断", systemImage: "stethoscope") }
+                }
+                Section("分享") {
+                    Button("分享歌曲卡片") { player.isShareCardPresented = true }
+                }
+                Section("离线缓存") {
+                    Text("已缓存 \(StreamCache.formattedSize(player.cacheBytesUsed))")
+                    Button("管理缓存") { player.isCacheManagerPresented = true }
+                    Button {
+                        player.isPrecacheWifiOnly.toggle()
+                    } label: {
+                        Label(player.isPrecacheWifiOnly ? "仅 Wi-Fi 预缓存 ✓" : "仅 Wi-Fi 预缓存",
+                              systemImage: "wifi")
+                    }
+                    Button("清除缓存", role: .destructive) { player.clearStreamCache() }
+                }
+                Section("播放历史") {
+                    Button(player.isWatchHistoryPaused ? "暂停记录最近播放 ✓" : "暂停记录最近播放") {
+                        player.setWatchHistoryPaused(!player.isWatchHistoryPaused)
+                    }
+                    Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
+                }
+                Section("听歌统计") {
+                    Button("查看我的回顾") { player.isRecapPresented = true }
+                    Text("累计 \(player.listenStatsTotal) 次播放")
+                    Text("最近 7 天 \(player.listenStatsActiveDays(window: 7)) 天在听")
+                    ForEach(player.listenStatsTop, id: \.bvid) { entry in
+                        Text("\(entry.bvid) · \(entry.count) 次")
+                    }
+                }
+                Section("曲间过渡") {
+                    ForEach(PlaybackState.crossfadeSpans, id: \.self) { span in
+                        if player.crossfadeSeconds == span {
+                            Button("\(PlaybackState.crossfadeLabel(span)) ✓") { player.crossfadeSeconds = span }
+                        } else {
+                            Button(PlaybackState.crossfadeLabel(span)) { player.crossfadeSeconds = span }
+                        }
+                    }
+                }
+                Section("睡眠定时器") {
+                    ForEach(SleepTimer.choices, id: \.self) { minutes in
+                        Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }
+                    }
+                    if player.isStopAfterTrackArmed {
+                        Button("播完本曲停止 ✓") { player.setStopAfterTrack(false) }
+                    } else {
+                        Button("播完本曲停止") { player.setStopAfterTrack(true) }
+                    }
+                }
+                Section("自动连播") {
+                    Toggle("相关视频接续播放", isOn: Binding(
+                        get: { player.isRadioOn },
+                        set: { player.setRadio(on: $0) }
+                    ))
+                }
+                Section("数据节省") {
+                    Toggle("蜂窝网络仅播音频", isOn: Binding(
+                        get: { player.isDataSaverOn },
+                        set: { player.isDataSaverOn = $0 }
+                    ))
+                }
+                Section("视频") {
+                    Toggle("视频", isOn: Binding(
+                        get: { player.isVideoPlaybackOn },
+                        set: { player.setVideoPlayback($0) }
+                    ))
+                }
+                // feat 57 CC 字幕 (YTM's captions switch): persisted through
+                // the model setter so the choice survives relaunch, and the
+                // fullscreen overlay's visibility reads it live.
+                Section("字幕") {
+                    Toggle("字幕", isOn: Binding(
+                        get: { player.isSubtitlesOn },
+                        set: { player.setSubtitlesOn($0) }
+                    ))
+                }
+                // feat 59 响度均衡 (YTM's volume normalization): 对已缓存并
+                // 测量的曲目把响度拉到 -14 LUFS, 未测/播放中的未缓存曲恒等。
+                Section("响度均衡") {
+                    Toggle("响度均衡", isOn: Binding(
+                        get: { player.isLoudnessNormalizationOn },
+                        set: { player.setLoudnessNormalization($0) }
+                    ))
+                    // 切片C 档位: 档位即时重算当前曲 amp, 已测曲目免重分析。
+                    Picker("目标响度", selection: Binding(
+                        get: { LocalLoudnessTargetStore.target() },
+                        set: { player.setLoudnessTarget($0) }
+                    )) {
+                        ForEach(LocalLoudnessTargetStore.choices, id: \.self) { choice in
+                            Text("\(Int(choice)) LUFS").tag(choice)
+                        }
+                    }
+                    .disabled(!player.isLoudnessNormalizationOn)
+                }
+                Section("歌词字号") {
+                    ForEach(LyricScale.steps, id: \.self) { scale in
+                        if player.lyricScale == scale {
+                            Button("\(LyricScale.label(for: scale)) ✓") { player.setLyricScale(scale) }
+                        } else {
+                            Button(LyricScale.label(for: scale)) { player.setLyricScale(scale) }
+                        }
+                    }
+                }
+                // 外观 (YTM's appearance settings row): the selected option
+                // carries ✓, tapping goes through the model (setAppearance
+                // persists) and every mounted root re-tints the moment the
+                // @Observable read invalidates.
+                Section("外观") {
+                    ForEach(LocalColorSchemeStore.Option.allCases, id: \.self) { option in
+                        if player.appearance == option {
+                            Button("\(option.label) ✓") { player.setAppearance(option) }
+                        } else {
+                            Button(option.label) { player.setAppearance(option) }
+                        }
+                    }
+                }
+                if player.isSleepTimerArmed {
+                    Button("关闭定时器", role: .destructive) {
+                        player.setSleepTimer(minutes: nil)
+                        player.setStopAfterTrack(false)
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.body.weight(.bold))
+            }
+            .accessibilityLabel("更多操作")
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.top, 10)
+    }
+
+    private var volumeRow: some View {
+        // The body-level @Bindable doesn't reach computed subviews; this one
+        // owns its own (run 46999354882, "cannot find '$player' in scope").
+        @Bindable var player = player
+        return HStack(spacing: 12) {
+            Image(systemName: "speaker.fill")
+                .font(.footnote)
+                .foregroundStyle(PlayerStyle.muted)
+            Slider(value: $player.volume, in: 0...1)
+                .tint(.white)
+                .accessibilityLabel("音量")
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.footnote)
+                .foregroundStyle(PlayerStyle.muted)
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    /// The tier chip above the album line. With several DASH tiers offered
+    /// it opens the quality menu (YouTube Music's quality selector) with a
+    /// checkmark on the loaded tier and a default escape hatch; otherwise it
+    /// is display-only.
+    private func qualityChip(label: String) -> some View {
+        let chip = Text(label)
+            .font(.caption.weight(.bold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(0.12), in: Capsule())
+            .foregroundStyle(.white.opacity(0.82))
+        guard player.videoTiers.count > 1 else { return AnyView(chip) }
+        return AnyView(Menu {
+            ForEach(player.videoTiers, id: \.id) { tier in
+                Button {
+                    player.setVideoQuality(tier.id)
+                } label: {
+                    let name = BilibiliStreamResolver.qualityLabel(for: tier.id) ?? "\(tier.id)"
+                    if tier.id == player.selectedVideoQuality {
+                        Label(name, systemImage: "checkmark")
+                    } else {
+                        Text(name)
+                    }
+                }
+            }
+            if player.preferredVideoQuality != nil {
+                Button("默认画质") { player.setVideoQuality(nil) }
+            }
+        } label: { chip })
+    }
+
+    private var modePicker: some View {
+        HStack(spacing: 2) {
+            ForEach(MusicPlayerModel.PlaybackMode.allCases) { mode in
+                Button { if player.mode != mode { player.toggleMode() } } label: {
+                    Image(systemName: mode == .audio ? "headphones" : "video")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(player.mode == mode ? .white : .white.opacity(0.42))
+                        .frame(width: 48, height: 32)
+                        .background(player.mode == mode ? Color.white.opacity(0.12) : .clear, in: Capsule())
+                }
+                .accessibilityLabel("切换到\(mode.rawValue)")
+            }
+        }
+        .padding(2)
+        .background(Color.black.opacity(0.12), in: Capsule())
+    }
+
+    private func artwork(proxy: GeometryProxy) -> some View {
+        Group {
+            if player.mode == .video {
+                RemoteVideoView(player: player.videoPlayer)
+            } else {
+                // Audio mode shows the video's own cover (the payload's
+                // cover_url is the Bilibili archive thumbnail; hdslb serves it
+                // without a Referer). A placeholder covers the load window.
+                AsyncImage(url: player.track.artworkURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    ZStack {
+                        PlayerStyle.background
+                        Image(systemName: "music.note")
+                            .font(.system(size: 44).weight(.light))
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+            }
+        }
+        // Apple Music keeps a ~24pt margin on each side and caps the square
+        // on iPad instead of letting it swallow the whole screen.
+        .frame(width: stageSize(proxy).width, height: stageSize(proxy).height)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        // Double-tap seek, YouTube Music's video gesture: the left half
+        // rewinds 10 seconds, the right half jumps 10 seconds forward. The
+        // tap location is artwork-relative, so the split uses the stage
+        // width, not the reader's.
+        .gesture(
+            SpatialTapGesture(count: 2).onEnded { value in
+                let halfWidth = stageSize(proxy).width / 2
+                player.seekRelative(value.location.x < halfWidth ? -10 : 10)
+            }
+        )
+        // Horizontal swipe to skip, YouTube Music's track gesture: left
+        // advances, right goes back. Horizontal must win over vertical or a
+        // lazy vertical drag half-triggers a skip on release.
+        .gesture(
+            DragGesture(minimumDistance: 42)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > abs(dy), abs(dx) > 42 else { return }
+                    Task { dx < 0 ? await player.skipForward() : await player.skipBackward() }
+                }
+        )
+        // Press-and-hold 2x, YouTube Music's hold gesture: pressing the
+        // artwork doubles the rate and releasing restores the persisted
+        // pick. The pressing callback fires on touch-down, so the speed-up
+        // starts without waiting for a duration threshold; a large
+        // minimumDuration keeps the perform closure (which fires only
+        // after it) out of the way, and a 44pt maximumDistance lets the
+        // swipe-to-skip drag cancel the hold on its way out.
+        .onLongPressGesture(minimumDuration: 10, maximumDistance: 44) {
+        } onPressingChanged: { pressing in
+            player.setHoldSpeed(on: pressing)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if player.mode == .audio {
+                Image(systemName: "music.note")
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.42), in: Circle())
+                    .padding(12)
+            } else {
+                // Video mode's expand button (YTM's fullscreen affordance);
+                // the square doubles as the video, so the corner button is
+                // the only way in.
+                Button { isVideoFullscreen = true } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.black.opacity(0.42), in: Circle())
+                }
+                .accessibilityLabel("全屏播放")
+                .padding(12)
+            }
+        }
+        .fullScreenCover(isPresented: $isVideoFullscreen) {
+            VideoFullscreenView(model: player, onClose: { isVideoFullscreen = false })
+        }
+        .fullScreenCover(isPresented: $isDrivingPresented) {
+            DrivingModeView(model: player, onClose: { isDrivingPresented = false })
+        }
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            // Title row carries YouTube Music's navigable chevron: the
+            // arrow marks the song's album page one tap away.
+            HStack(spacing: 6) {
+                Text(player.track.title).font(.title2.bold())
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+            // The artist name is a tappable link (YTM's artist page): one
+            // tap opens the artist's own page.
+            Button {
+                artistDetailName = player.track.artist
+                isArtistPresented = true
+            } label: {
+                Text(player.track.artist)
+                    .font(.subheadline)
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+            // The album line is a second link (YTM's album page): the small
+            // chevron marks it navigable; an empty album name stays inert.
+            if !player.track.album.isEmpty {
+                Button {
+                    albumDetailName = player.track.album
+                    isAlbumPresented = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(player.track.album)
+                            .font(.caption)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+            }
+            // 合集入口（YTM 专辑页的对应物）：视频归属 ugc_season 时
+            // 才出现，一行打开整季列表。
+            if let current = archiveDetail?.season {
+                Button {
+                    seasonSheetData = current
+                    isSeasonPresented = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.stack.3d.up")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text("合集《\(current.title)》 · \(current.items.count) 集")
+                            .font(.caption)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+            }
+            // 分P入口（YTM 碟片多音轨的对应物）：视频带多 P 时才出现。
+            // bvid 取当前正播 track——详情卡本身就是随歌拉取的，tap 时
+            // 把快照拷进 sheet，切歌换详情不惊扰已打开的列表。
+            if let current = archiveDetail, current.pages.count > 1 {
+                Button {
+                    pagesSheetData = PagesSheetData(
+                        bvid: player.track.bvid,
+                        title: current.title.isEmpty ? player.track.title : current.title,
+                        author: current.ownerName,
+                        pic: current.pic,
+                        pages: current.pages
+                    )
+                    isPagesPresented = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.split.2x1")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text("分P · \(current.pages.count) P")
+                            .font(.caption)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+            }
+            // 相关推荐入口（YTM Radio 的对应物）：archive/related 游客
+            // 可达，行自带 cid 入队零请求。不依赖 archiveDetail——所有
+            // 歌都出。tap 时从正播 track 拷 bvid 快照，切歌不惊扰已打开
+            // 的列表（同分P快照语义）。
+            Button {
+                relatedBvid = player.track.bvid
+                isRelatedPresented = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted)
+                    Text("相关推荐 · Radio")
+                        .font(.caption)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+            }
+            // 电台运行态（YTM "Playing from" 的对应物）：radio on 时多
+            // 一行来源指示，右侧 xmark 一键关电台——setRadio(on: false)
+            // 状态层早就在（1810 行），此前 UI 零显示、开关无处可按。
+            if player.isRadioOn {
+                HStack(spacing: 4) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted)
+                    Text("电台播放中")
+                        .font(.caption)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 12)
+                    Button {
+                        player.setRadio(on: false)
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "xmark")
+                                .font(.caption2)
+                            Text("关电台")
+                                .font(.caption)
+                        }
+                        .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    /// YTM 播放页底部的 up-next 条：展示自动接续会播的那首（repeat 感知
+    /// 的 upcomingIndex），tap 打开队列。YTM 在进度条下也放了这条 NEXT
+    /// 提示；队列末尾且不循环时不出，与队列页的 接下来 徽记同源。
+    /// feat 38: the single-column player scroll, extracted verbatim from
+    /// body so the iPad split branch can lay it beside the queue pane.
+    /// The moved block keeps its original indentation (swiftc does not
+    /// care) so the diff is a pure move with zero re-indent churn.
+    private func playerColumn(proxy: GeometryProxy) -> some View {
+            ScrollView {
+                VStack(spacing: 0) {
+                    topBar
+                    // Collapsed-player skeleton, YouTube Music's order: the
+                    // artwork card leads, then title, then the chips row,
+                    // the thin progress bar and the transport with the queue
+                    // peek right after; the info rows (detail card, volume,
+                    // quality) trail below the fold.
+                    artwork(proxy: proxy)
+                        .padding(.top, 10)
+                    titleBlock
+                        .padding(.top, 16)
+                    if player.isResolveFailed {
+                        // Resolve failure surfaces as an actionable chip:
+                        // the playurl gate 403s intermittently and one tap
+                        // usually brings the stream back.
+                        Button {
+                            Task { await player.retryStreams() }
+                        } label: {
+                            Label("重试连接", systemImage: "arrow.clockwise")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .frame(height: 36)
+                                .background(Color.red.opacity(0.25), in: Capsule())
+                        }
+                        .padding(.top, 10)
+                    }
+                    actionRow
+                        .padding(.top, 16)
+                    playbackControls
+                        .padding(.top, 14)
+                    upNextStrip
+                        .padding(.top, 10)
+                    videoDetailCard
+                    volumeRow
+                        .padding(.top, 18)
+                    HStack(spacing: 8) {
+                        if let quality = player.qualityLabel {
+                            qualityChip(label: quality)
+                        }
+                        // 播放倍速 chip (YTM's playback speed): the label
+                        // shows the running rate, the menu picks another.
+                        Menu {
+                            ForEach(PlaybackState.playbackSpeeds, id: \.self) { speed in
+                                Button {
+                                    player.setPlaybackSpeed(speed)
+                                } label: {
+                                    if speed == player.playbackSpeed {
+                                        Label(PlaybackState.playbackSpeedLabel(speed), systemImage: "checkmark")
+                                    } else {
+                                        Text(PlaybackState.playbackSpeedLabel(speed))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(PlaybackState.playbackSpeedLabel(player.playbackSpeed))
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                                .foregroundStyle(.white.opacity(0.82))
+                        }
+                        .accessibilityLabel("播放倍速")
+                    }
+                    .padding(.top, 14)
+                    // The 音质 chip (YTM's audio quality setting): with
+                    // several DASH audio tiers it opens the kbps menu with a
+                    // checkmark on the loaded tier and the default escape
+                    // hatch; a single-tier payload stays display-only.
+                    if player.audioTiers.count > 1 {
+                        Menu {
+                            ForEach(player.audioTiers, id: \.id) { tier in
+                                Button {
+                                    player.setAudioQuality(tier.id)
+                                } label: {
+                                    let name = BilibiliStreamResolver.audioLabel(for: tier.id) ?? "\(tier.id)"
+                                    if tier.id == player.selectedAudioQuality {
+                                        Label(name, systemImage: "checkmark")
+                                    } else {
+                                        Text(name)
+                                    }
+                                }
+                            }
+                            if player.preferredAudioQuality != nil {
+                                Button("默认音质") { player.setAudioQuality(nil) }
+                            }
+                        } label: {
+                            Text(BilibiliStreamResolver.audioLabel(for: player.selectedAudioQuality) ?? "音质")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                                .foregroundStyle(.white.opacity(0.82))
+                        }
+                        .accessibilityLabel("音质")
+                        .padding(.top, 8)
+                    }
+                    if player.sleepDeadline != nil {
+                        // Live countdown: a TimelineView tick, because the
+                        // deadline is a plain Date the UI can't observe.
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            if let text = SleepTimer.remainingText(deadline: player.sleepDeadline, now: context.date) {
+                                Text("定时停止 \(text)")
+                                    .font(.footnote.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.82))
+                            }
+                        }
+                    } else if player.isStopAfterTrackArmed {
+                        Text("播完本曲后停止")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.82))
+                    }
+                    Text(player.diagnostics)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, PlayerStyle.sidePadding)
+                        .padding(.top, 12)
+                }
+                .frame(maxWidth: 520)
+                .padding(.bottom, 24)
+            }
+            .scrollIndicators(.hidden)
+            .task(id: player.track.bvid) {
+                await fetchArchiveDetail(for: player.track.bvid)
+            }
+            .background {
+                // Ambient mode: the artwork blown up, heavily blurred and
+                // pushed behind the thematic tint — the player backdrop
+                // paints from the album art the way YTM's does. The tint
+                // relaxes to a veil once the art decodes; until then (and
+                // on failure) it stays the solid brand background.
+                // feat 50 封面主色渐变: once the sampler lands a dominant
+                // hex the backdrop becomes the cover's own gradient (the
+                // dominant tint darkening toward the bottom) and replaces
+                // the blur-and-veil pair entirely — one backdrop authority
+                // at a time, so the blur never muddies the dominant hue.
+                ZStack {
+                    if player.dominantBackdrop.isEmpty {
+                        if let ambient = player.ambientArtwork {
+                            Image(uiImage: ambient)
+                                .resizable()
+                                .scaledToFill()
+                                .clipped()
+                                .blur(radius: 56)
+                                .scaleEffect(1.35)
+                                .ignoresSafeArea()
+                                .transition(.opacity)
+                        }
+                        (player.themeColor ?? PlayerStyle.background)
+                            .opacity(player.ambientArtwork == nil ? 1 : 0.62)
+                            .ignoresSafeArea()
+                    } else {
+                        PlayerStyle.dominantColor(player.dominantBackdrop)
+                            .ignoresSafeArea()
+                        LinearGradient(
+                            colors: [.black.opacity(0), .black.opacity(0.45)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .ignoresSafeArea()
+                    }
+                }
+                .animation(.easeInOut(duration: 0.5), value: player.themeColor)
+            }
+    }
+
+    @ViewBuilder private var upNextStrip: some View {
+        if horizontalSizeClass != .regular {
+            upNextStripContent
+        }
+    }
+
+    private var upNextStripContent: some View {
+        Group {
+            if let next = player.upcomingIndex, next != player.queueIndex {
+                Button {
+                    player.isQueuePresented = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "list.bullet")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text("下一首")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text(player.queue[next].title)
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(PlayerStyle.surface, in: Capsule())
+                }
+                .accessibilityLabel("打开队列")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    /// 视频详情卡：view(bvid) 的 UP 主与播放/点赞/评论。布局对齐 YTM 后
+    /// 从标题下挪进传输行下的 info 区，主骨架只留到队列 peek。拉取失败
+    /// 或风控拒绝时整卡隐藏——详情是增强不是依赖（这条接口的 WAF 放行
+    /// 本地 curl 探不到，CI 是唯一裁决）。
+    private var videoDetailCard: some View {
+        Group {
+            if let detail = archiveDetail {
+                HStack(spacing: 10) {
+                    if let pic = detail.pic {
+                        AsyncImage(url: pic) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Rectangle().fill(Color.white.opacity(0.12))
+                        }
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(detail.ownerName)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text("\(BiliVideoDetail.countText(detail.view)) 播放 · \(BiliVideoDetail.countText(detail.like)) 点赞 · \(BiliVideoDetail.countText(detail.reply)) 评论")
+                            .font(.caption2)
+                            .foregroundStyle(PlayerStyle.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.top, 14)
+    }
+
+    /// 随歌切换取详情，两腿梯子：view（带 UP 主）→ archive/stat（裸
+    /// 统计，作者名用搜索行的 artist 兜底）→ 整卡隐藏。run 47337938049
+    /// 证实 view 的 WAF 挑战按请求掷骰（同会话四拍全拦），所以第二条腿
+    /// 换端点画像而不是同端点重试。await 期间可能已切歌，旧 bvid 不回填；
+    /// 成败都打 stdout，控制台行是裁决证据（02 截图可能抢在超时前）。
+    private func fetchArchiveDetail(for bvid: String) async {
+        if let detail = try? await BiliDirectClient.shared.view(bvid: bvid) {
+            guard player.track.bvid == bvid else { return }
+            archiveDetail = detail
+            print("VIEW detail ok \(bvid) owner=\(detail.ownerName) view=\(detail.view)"); fflush(stdout)
+            return
+        }
+        if let stats = try? await BiliDirectClient.shared.archiveStat(bvid: bvid),
+           player.track.bvid == bvid {
+            archiveDetail = BiliVideoDetail(
+                title: player.track.title,
+                pic: player.track.artworkURL,
+                ownerName: player.track.artist,
+                view: stats.view,
+                like: stats.like,
+                reply: stats.reply
+            )
+            print("VIEW stat fallback ok \(bvid) artist=\(player.track.artist) view=\(stats.view)"); fflush(stdout)
+            return
+        }
+        print("VIEW detail unavailable for \(bvid)"); fflush(stdout)
+        archiveDetail = nil
+    }
+
+    @State private var archiveDetail: BiliVideoDetail?
+    @State private var isPlaylistPromptPresented = false
+    @State private var newPlaylistName = ""
+    /// The artist page (YTM's artist page), opened from the title block.
+    @State private var isArtistPresented = false
+    @State private var artistDetailName = ""
+    /// The album page (YTM's album page), opened from the title block's
+    /// album line.
+    @State private var isAlbumPresented = false
+    @State private var albumDetailName = ""
+    /// 合集页（YTM 专辑页的对应物）：view 响应里的 ugc_season。tap 时
+    /// 把当下快照拷进 sheet，切歌换详情不惊扰已打开的列表。
+    @State private var isSeasonPresented = false
+    @State private var seasonSheetData: BiliSeason?
+    /// 分P页（YTM 碟片多音轨的对应物）：view 响应里的 data.pages。
+    /// 快照语义同合集；bvid 在 tap 时从正播 track 取。
+    @State private var isPagesPresented = false
+    @State private var pagesSheetData: PagesSheetData?
+    /// Fullscreen video (YTM's video expand), opened from the square's
+    /// corner button and closed from the fullscreen overlay.
+    @State private var isVideoFullscreen = false
+    /// Driving mode (YTM's simplified in-car playback): an always-dark,
+    /// oversize-control layer over the regular player, opened from the
+    /// overflow menu and closed from its own exit button.
+    @State private var isDrivingPresented = false
+    /// Comment sheet (YTM's comment page), opened from the action row's
+    /// comment chip; the view fetches its own pages.
+    @State private var isCommentsPresented = false
+    /// 相关推荐页（YTM Radio 的对应物）：archive/related 游客可达，行
+    /// 自带 cid。bvid 在 tap 时从正播 track 快照。
+    @State private var isRelatedPresented = false
+    @State private var relatedBvid = ""
+
+    private var actionRow: some View {
+        // Horizontally scrollable, YouTube Music's action chips row: the
+        // row grew past five chips (the share chip went icon-only for
+        // exactly this overflow), so scrolling replaces compression.
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                // Like chip, YouTube Music's thumb pair: the up thumb toggles
+            // and persists locally; the down thumb records 不感兴趣 — it
+            // unlikes, drops the track from the daily mix and skips it.
+            HStack(spacing: 0) {
+                Button { player.toggleLike() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
+                        Text("615")
+                    }
+                    .padding(.leading, 12)
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
+                Divider().frame(height: 20)
+                Button { player.toggleDislike() } label: {
+                    Image(systemName: player.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                        .foregroundStyle(player.isDisliked ? Color.yellow : Color.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 40)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(player.isDisliked ? "取消踩" : "踩")
+            }
+            .background(PlayerStyle.surface, in: Capsule())
+            // Lyrics chip, YouTube Music's quote-icon chip: opens the same
+            // lyrics sheet the column's old bottom button did.
+            Button {
+                player.isLyricsPresented = true
+            } label: {
+                HStack(spacing: 6) { Image(systemName: "text.quote"); Text("歌词") }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(PlayerStyle.surface, in: Capsule())
+                    .lineLimit(1)
+            }
+            .accessibilityLabel("歌词")
+            // Comments chip, YouTube Music's comment entry: opens the
+            // comment sheet fetched from reply/main. The count is the real
+            // archive reply total (raw digits — countText's 万/亿 are CJK
+            // and CJK glyphs vanish under minimumScaleFactor chips, CI
+            // 46895213889); without a detail card the chip is icon-only.
+            Button {
+                isCommentsPresented = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "bubble.left.fill")
+                    if let reply = archiveDetail?.reply {
+                        Text(String(reply))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(PlayerStyle.surface, in: Capsule())
+                .lineLimit(1)
+            }
+            .accessibilityLabel("评论")
+            // Bare number: this chip shares the row with four others and
+            // gets compressed, and CJK text under minimumScaleFactor +
+            // lineLimit(1) lost its glyph entirely (CI 46895213889). The
+            // play icon carries the meaning; the queue row shows the unit.
+            actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid))")
+            // Save chip, YouTube Music's save-to-playlist menu: every local
+            // list toggles the playing track's membership; 新建歌单 creates
+            // a list with the track already in it.
+            Menu {
+                ForEach(player.playlists, id: \.name) { playlist in
+                    Button(player.isInPlaylist(playlist.name) ? "\(playlist.name) ✓" : playlist.name) {
+                        player.togglePlaylist(playlist.name)
+                    }
+                }
+                Button("新建歌单…") { isPlaylistPromptPresented = true }
+            } label: {
+                HStack(spacing: 6) { Image(systemName: "plus"); Text("Save") }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(PlayerStyle.surface, in: Capsule())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .accessibilityLabel("保存到歌单")
+            // Share chip, YouTube Music's share menu: plain link, or one
+            // stamped with ?t=<seconds> so Bilibili's web player opens the
+            // recipient straight at this moment.
+            Menu {
+                ShareLink(item: player.track.bilibiliURL) {
+                    Label("分享", systemImage: "arrowshape.turn.up.right.fill")
+                }
+                ShareLink(item: BilibiliLink.timeStamped(player.track.bilibiliURL, at: player.progress * player.duration)) {
+                    Label("从当前进度分享 (\(timeString))", systemImage: "clock")
+                }
+            } label: {
+                // Icon only, YouTube Music's share chip: the share count is
+                // not public there, and the row's five chips overflowed the
+                // screen edge with the padded count (CI 02 captures showed
+                // the chip's right edge clipped since it landed).
+                Image(systemName: "arrowshape.turn.up.right.fill")
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(PlayerStyle.surface, in: Capsule())
+            }
+            .accessibilityLabel("分享")
+            }
+            .padding(.horizontal, PlayerStyle.sidePadding)
+        }
+        .font(.callout.weight(.semibold))
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .alert("新建歌单", isPresented: $isPlaylistPromptPresented) {
+            TextField("歌单名称", text: $newPlaylistName)
+            Button("创建") {
+                player.createPlaylist(named: newPlaylistName.trimmingCharacters(in: .whitespaces))
+                newPlaylistName = ""
+            }
+            Button("取消", role: .cancel) { newPlaylistName = "" }
+        } message: {
+            Text("将当前曲目加入新歌单")
+        }
+    }
+
+    private func actionButton(_ symbol: String, value: String) -> some View {
+        HStack(spacing: 6) { Image(systemName: symbol); Text(value) }
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(PlayerStyle.surface, in: Capsule())
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+    }
+
+    private var playbackControls: some View {
+        VStack(spacing: 12) {
+            ScrubSlider(model: player).padding(.horizontal, PlayerStyle.sidePadding)
+            // No standalone time labels, YouTube Music's collapsed player:
+            // the scrubber alone carries progress, the transport row starts
+            // right under the thin bar.
+            HStack(spacing: 12) {
+                controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
+                controlButton("backward.fill", label: "上一首") { Task { await player.skipBackward() } }
+                Button { player.togglePlayback() } label: {
+                    ZStack {
+                        // Buffering spinner replaces the glyph while AVPlayer
+                        // waits on the CDN, Apple-Music style.
+                        if player.isBuffering {
+                            ProgressView()
+                                .tint(PlayerStyle.background)
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 32, weight: .bold))
+                                .foregroundStyle(PlayerStyle.background)
+                        }
+                    }
+                    .frame(width: 76, height: 76)
+                    .background(.white, in: Circle())
+                }
+                .accessibilityLabel(player.isBuffering ? "缓冲中" : (player.isPlaying ? "暂停" : "播放"))
+                controlButton("forward.fill", label: "下一首") { Task { await player.skipForward() } }
+                controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放", active: player.repeatMode != .off) { player.cycleRepeatMode() }
+            }
+        }
+    }
+
+    private var timeString: String { PlaybackState.clockText(player.elapsedSeconds) }
+
+    /// 44pt touch target per HIG; inactive modes dim like the mode picker.
+    private func controlButton(_ symbol: String, label: String, active: Bool = true, action: (() -> Void)? = nil) -> some View {
+        Button(action: action ?? {}) {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(active ? Color.white : Color.white.opacity(0.42))
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(label)
+    }
+}
+
+/// AirPlay route picker (the system cast button): output can hop to
+/// speakers, TVs and other devices without leaving playback, matching
+/// YouTube Music's cast affordance. SwiftUI has no native equivalent,
+/// so the UIKit view is wrapped by hand; the player row tints it white.
+private struct RoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = .white
+        view.activeTintColor = .white
+        return view
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+#if DEBUG
+private extension MusicHomeView {
+    func startSmokeHarness(model: MusicPlayerModel) {
+        print("HARNESS home task: player=\(ObjectIdentifier(model))"); fflush(stdout)
+        TestHarness.startIfRequested(presentLyrics: {
+            print("HARNESS presentLyrics fired"); fflush(stdout)
+            model.harnessPresentLyrics()
+        }, openQueue: {
+            print("HARNESS openQueue fired"); fflush(stdout)
+            model.harnessOpenQueue()
+        }, scrollHistory: {
+            print("HARNESS scrollHistory fired"); fflush(stdout)
+            model.harnessScrollToHistory()
+        }, presentFullscreen: {
+            print("HARNESS presentFullscreen fired"); fflush(stdout)
+            // The real archive finished loading long ago, so the seed
+            // sticks; the overlay only renders in fullscreen, so this is
+            // exactly the moment it needs to exist.
+            model.harnessSeedDanmaku()
+            isVideoFullscreen = true
+        }, closeFullscreen: {
+            print("HARNESS closeFullscreen fired"); fflush(stdout)
+            isVideoFullscreen = false
+        }, openFilteredQueue: {
+            print("HARNESS openFilteredQueue fired"); fflush(stdout)
+            model.harnessOpenFilteredQueue()
+        }, openSearch: {
+            print("HARNESS openSearch fired"); fflush(stdout)
+            model.harnessOpenSearch()
+        }, enqueueSearchHit: {
+            print("HARNESS enqueueSearchHit fired"); fflush(stdout)
+            model.harnessEnqueueSearchHit()
+        }, playSearchHit: {
+            print("HARNESS playSearchHit fired"); fflush(stdout)
+            model.harnessPlaySearchHit()
+        }, reopenSearch: {
+            print("HARNESS reopenSearch fired"); fflush(stdout)
+            model.harnessOpenSearch()
+        }, presentShare: {
+            print("HARNESS presentShare fired"); fflush(stdout)
+            model.harnessPresentShare()
+        }, presentComments: {
+            print("HARNESS presentComments fired"); fflush(stdout)
+            isCommentsPresented = true
+        }, quickActionProbe: {
+            // 13-quickaction: 进程内模拟一次主屏快捷动作投递, 与真机
+            // 长按图标同链 (deliver→notification→route→sheet)。
+            print("HARNESS quickActionProbe fired"); fflush(stdout)
+            QuickActionRoute.deliver("youtubemusic.search")
+        }, dismissTop: { done in
+            print("HARNESS dismissTop fired"); fflush(stdout)
+            model.harnessDismissTop { done() }
+        }, presentShareCard: {
+            // 14-sharecard: 与菜单入口同链 (isShareCardPresented →
+            // sheet → ImageRenderer 渲染 → 预览)。
+            print("HARNESS presentShareCard fired"); fflush(stdout)
+            model.isShareCardPresented = true
+        }, presentLibrary: {
+            // 15-library: 与曲库按钮同链 (isLibraryPresented →
+            // LibraryView sheet)。
+            print("HARNESS presentLibrary fired"); fflush(stdout)
+            model.isLibraryPresented = true
+        }, restartTrack: {
+            // 16-restart: 先关掉 15 留下的曲库 sheet (不然进度条被盖
+            // 住), 播放头拨到 60% 再从头播放 (与行菜单同链是
+            // restartTrack(), 这里进程内直调), 截图上进度条归零。
+            print("HARNESS restartTrack fired"); fflush(stdout)
+            model.isLibraryPresented = false
+            model.seek(0.6)
+            model.restartTrack()
+        }, suppressVideo: {
+            // 17-videotoggle: 先确保视频挂载 (开→reapply), 再关开关
+            // (挂载门裁决视频流卸载), probe 打印前后硬数据——终态必须
+            // 是 videoOn=false + mode=.audio + qualityLabel=nil, 截图
+            // 显示音频态。
+            print("HARNESS suppressVideo fired"); fflush(stdout)
+            Task {
+                // 直接赋值 + 显式 reapply (setVideoPlayback 会另起
+                // Task, 与这里的 await 并发成两次 resolve): 状态变更
+                // 与挂载裁决严格串行。
+                model.isVideoPlaybackOn = true
+                await model.reapplyMountGate()
+                let before = "videoOn=\(model.isVideoPlaybackOn) mode=\(model.mode) qualityLabel=\(model.qualityLabel ?? "nil")"
+                model.isVideoPlaybackOn = false
+                await model.reapplyMountGate()
+                print("HARNESS videotoggle probe: before[\(before)] after[videoOn=\(model.isVideoPlaybackOn) mode=\(model.mode) qualityLabel=\(model.qualityLabel ?? "nil")]"); fflush(stdout)
+                // 还原持久化 (只写 UserDefaults, 不触发 resolve, 截图
+                // 仍是音频态): 否则下轮 smoke init 读到 false, 02-video
+                // 的视频画面被挂载门压成音频——smoke 必须跨轮幂等。
+                model.isVideoPlaybackOn = true
+            }
+        }, removeHistory: {
+            // 18-history-remove: 取时间戳最新一条历史 → removePlay
+            // History 删单条 → probe 打印删后计数与是否还在 → 原时间戳
+            // 回写还原 (recordPlay 会顺手 +1 播放计数, 走专用 restore),
+            // 跨轮幂等。
+            print("HARNESS removeHistory fired"); fflush(stdout)
+            Task {
+                let all = LocalPlayHistory.all()
+                guard let newest = all.max(by: { $0.value < $1.value }) else {
+                    print("HARNESS removeHistory probe: empty history, skip"); fflush(stdout)
+                    return
+                }
+                let newestTitle = LocalPlayHistory.title(for: newest.key)
+                let newestPic = LocalPlayHistory.pic(for: newest.key)
+                print("HARNESS removeHistory probe: before[bvid=\(newest.key) ts=\(newest.value) count=\(all.count)]"); fflush(stdout)
+                model.removePlayHistory(bvid: newest.key)
+                let mid = LocalPlayHistory.all()
+                print("HARNESS removeHistory probe: afterRemove[count=\(mid.count) hasBvid=\(mid.keys.contains(newest.key))]"); fflush(stdout)
+                model.restorePlayHistory(bvid: newest.key, at: Date(timeIntervalSince1970: newest.value), title: newestTitle, pic: newestPic)
+                print("HARNESS removeHistory probe: restored[count=\(LocalPlayHistory.all().count)]"); fflush(stdout)
+            }
+        }, radioSeedProbe: {
+            // 19-radio-seeds: 曲库行菜单同链——toggle 上一个探测种子
+            // (电台 section 多一行, note "radio seed on"), 再移出
+            // (note "radio seed removed")。净变化为 0, 天然跨轮幂等,
+            // 无需 restore。种子 bvid 取最近播放最新一条的 queue 行
+            // (真实 title 让 section 行可辨)。
+            print("HARNESS radioSeedProbe fired"); fflush(stdout)
+            Task {
+                guard let bvid = model.recentBvids.first,
+                      let track = model.queue.first(where: { $0.bvid == bvid }) else {
+                    print("HARNESS radioSeedProbe probe: no recent queue match, skip"); fflush(stdout)
+                    return
+                }
+                print("HARNESS radioSeedProbe probe: before[seeded=\(LocalRadioSeeds.isSeeded(bvid)) bvid=\(bvid)]"); fflush(stdout)
+                model.toggleRadioSeed(bvid: bvid, title: track.title)
+                let mid = LocalRadioSeeds.all()
+                print("HARNESS radioSeedProbe probe: afterToggle[seeded=\(mid.keys.contains(bvid)) count=\(mid.count)]"); fflush(stdout)
+                model.removeRadioSeed(bvid: bvid)
+                let after = LocalRadioSeeds.all()
+                print("HARNESS radioSeedProbe probe: afterRemove[seeded=\(after.keys.contains(bvid)) count=\(after.count)]"); fflush(stdout)
+            }
+        }, radioStartProbe: {
+            // 20-radio-start: 曲库电台行的「开始电台」同链——种子上池
+            // (note "radio seed on"), startSearchResultRadio 接管队列
+            // (seed 在首 + related 入队 + radio on, note "radio started
+            // from"), 取证后净零还原: 种子移出、该条历史按原时间戳回写
+            // (play(at:) 刷新时间戳), radio 开关关回 (惰性, 队列不还原,
+            // 队列非持久化)。playCounts +1 是真实计数不还原。
+            print("HARNESS radioStartProbe fired"); fflush(stdout)
+            // probe 本体在 runRadioStartProbe()：巨型 async 闭包留在
+            // body 会把 type-checker 推过悬崖（CI 47562399975/47562661459）。
+            Task<Void, Never> { await self.runRadioStartProbe() }
+        }, radioUIProbe: {
+            // 21-radio-ui: 电台运行态 UI 的净零探测——接管链同 20，
+            // 但 probe 内自驱 marker（radio on 状态自打 now-21 截图
+            // 窗口），ack 后再还原；本体在 runRadioUIProbe()（同悬崖
+            // 契约）。
+            print("HARNESS radioUIProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRadioUIProbe() }
+        }, lyricsImmersiveProbe: {
+            // 22-lyrics-immersive: 沉浸歌词的净零探测——演练键种入 →
+            // 歌词 sheet 呈现（onAppear 消费进沉浸态）→ probe 内自驱
+            // marker（沉浸表面跨过截图窗口），ack 后键移出还原；本体
+            // 在 runLyricsImmersiveProbe()（同悬崖契约）。
+            print("HARNESS lyricsImmersiveProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLyricsImmersiveProbe() }
+        }, recapProbe: {
+            // 23-recap: 回顾 sheet 的净零探测——播放计数/历史种入
+            // （bvid 从活队列解析，标题/时长随行渲染）→ 回顾 sheet
+            // 呈现 → probe 内自驱 marker，ack 后两存储还原；本体在
+            // runRecapProbe()（同悬崖契约）。
+            print("HARNESS recapProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRecapProbe() }
+        }, recapShareProbe: {
+            print("HARNESS recapShareProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRecapShareProbe() }
+        }, supermixProbe: {
+            // 25-supermix: 超级混音的净零探测——like + 播放计数种入
+            // (bvid 从活队列解析) → search sheet 呈现 (空 query 头部
+            // 即 SupermixRow) → probe 内自驱 marker，ack 后 sheet 关
+            // + like/计数还原；本体在 runSupermixProbe()（同悬崖
+            // 契约）。
+            print("HARNESS supermixProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSupermixProbe() }
+        }, historyPageProbe: {
+            // 26-history-page: 播放历史页的净零探测——按 今天/昨天/
+            // 本周 分桶伪造播放时间戳（bvid 从活队列解析出标题）→
+            // 曲库 sheet 呈现 → 其上的 History 页呈现（库内「播放
+            // 历史」行驱动的用户路径）→ probe 内自驱 marker（种子
+            // 页面跨过截图窗口），ack 后按呈现顺序关两层 + 存储净
+            // 零还原；本体在 runHistoryPageProbe()（同悬崖契约，
+            // 无网络腿，20s 外窗足够）。
+            print("HARNESS historyPageProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistoryPageProbe() }
+        }, searchHistoryProbe: {
+            // 27-search-history: 搜索历史单条删除的净零探测——两个
+            // 历史词条存入 sheet init 就读的存储 → 搜索 sheet 呈现
+            // （空 query 头部即 最近搜索 行 + 行尾 ✕）→ probe 内自驱
+            // marker，ack 后 sheet 关 + 词条表从保存的预态逐字还原
+            // （前面的搜索步已留下真实词条）；本体在
+            // runSearchHistoryProbe()（同悬崖契约，无网络腿，20s
+            // 外窗足够）。
+            print("HARNESS searchHistoryProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSearchHistoryProbe() }
+        }, historySearchProbe: {
+            // 28-history-search: 播放历史页内搜索过滤的净零探测——先
+            // 按 26 同款种子铺历史（队列分桶 + 队列外孤儿快照行），
+            // 再把 onAppear 就读的 query 预置上（06-queue-filter 模
+            // 式，探针无法对已呈现 sheet 打字）→ 库 sheet 上叠历史页
+            // （搜索框含查询词 + 扁平 结果 列表 + 分桶头消失，快照
+            // 词只命中孤儿行）→ probe 内自驱 marker，ack 后按呈现顺
+            // 序关两层 + 存储净零还原 + query 清位；本体在
+            // runHistorySearchProbe()（同悬崖契约，无网络腿，20s
+            // 外窗足够）。
+            print("HARNESS historySearchProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistorySearchProbe() }
+        }, historyArtistProbe: {
+            // 29-history-artist: 历史搜索按歌手匹配的净零探测——种子
+            // 同 28（队列行 + 孤儿快照行），但 onAppear 预置的 query
+            // 是队列内一行的歌手名（feature 33 的 artist 臂）：扁平
+            // 结果 只剩那行（孤儿行的快照没有歌手，保持只匹配标题）
+            // → probe 内自驱 marker，ack 后按呈现顺序关两层 + 存储
+            // 净零还原 + query 清位；本体在 runHistoryArtistProbe()
+            // （同悬崖契约，无网络腿，20s 外窗足够）。
+            print("HARNESS historyArtistProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistoryArtistProbe() }
+        }, colorSchemeProbe: {
+            // 30-scheme: 外观切换的净零探测——存浅色前先留旧 tag，
+            // @AppStorage 让已挂载根实时重着色（30 截图冻结浅色播放
+            // 器面），ack 后原样写回（nil 即移除，存储净零）；本体在
+            // runColorSchemeProbe()（无网络腿无导航，20s 外窗足够）。
+            print("HARNESS colorSchemeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runColorSchemeProbe() }
+        }, ipadPaneSeed: {
+            print("HARNESS ipad pane seed fired"); fflush(stdout)
+            model.harnessSeedIpadPane()
+        }, playlistSelectProbe: {
+            // 31-playlist-select: 歌单多选的净零探测——drill 键 +
+            // harness sheet + 存储净零还原（本体在
+            // runPlaylistSelectProbe()，同悬崖契约，无网络腿，20s
+            // 外窗足够）。
+            print("HARNESS playlistSelectProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistSelectProbe() }
+        }, queueUndoProbe: {
+            // 32-queue-undo: 队列移出撤销的净零探测——ipadPaneSeed 种
+            // 5 行免挂流队列 + 队列 sheet + removeQueue 武装撤销 pill，
+            // ack 后 undoLastQueueRemoval 插回原位还原（本体在
+            // runQueueUndoProbe()，同悬崖契约，无网络腿，20s 外窗
+            // 覆盖 marker→截图→ack→撤销整段）。
+            print("HARNESS queueUndoProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueUndoProbe() }
+        }, blockedProbe: {
+            // 33-block-artist: 屏蔽歌手的净零探测——ipadPaneSeed 种
+            // 5 行免挂流队列（1/2 行是两个独立歌手）+ toggleBlockedArtist
+            // ×2 + 队列 sheet 带 person.slash 徽标 + blockedAdvance 纯函数
+            // 报点，ack 后双取消还原空集（本体在 runBlockArtistProbe()，
+            // 同悬崖契约，无网络腿，20s 外窗覆盖整段）。
+            print("HARNESS blockedProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runBlockArtistProbe() }
+        }, danmakuBlockProbe: {
+            // 34-danmaku-block: 弹幕关键词屏蔽的净零探测——addDanmakuKeyword
+            // 屏 DM01/DM02（种子 t=0 六条 DM00-05 各占一 lane）+ 全屏视频
+            // overlay 少两 lane，ack 后双解屏蔽关全屏还原（本体在
+            // runDanmakuBlockProbe()，同悬崖契约，无网络腿）。
+            print("HARNESS danmakuBlockProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuBlockProbe() }
+        }, densityProbe: {
+            // 35-danmaku-density: 弹幕密度帽的净零探测——先等 34 的 ack
+            // 串行化，密度通道写 3（种子六条 t=0，帽后只剩最早三条）+
+            // 全屏视频，ack 后通道写 0 关全屏还原（本体在
+            // runDanmakuDensityProbe()，同悬崖契约，无网络腿）。
+            print("HARNESS danmakuDensityProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuDensityProbe() }
+        }, sizeProbe: {
+            // 36-danmaku-size: 弹幕字号的净零探测——先等 35 的 ack 串行化，
+            // 字号通道写 1.4（种子六条 t=0，commentLabel 渲染 21pt 大字）+
+            // 全屏视频，ack 后通道写 1.0 关全屏还原（本体在
+            // runDanmakuSizeProbe()，同悬崖契约，无网络腿）。
+            print("HARNESS danmakuSizeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuSizeProbe() }
+        }, persistProbe: {
+            // 37-danmaku-persist: 弹幕透明度/速度持久化的净零探测——先等
+            // 36 的 ack 串行化，走 model 的持久化 setter（本特性本体）把
+            // opacity 0.5 (淡) + speed 0.75 (慢速) 写进 UserDefaults，再
+            // 用 danmaku_drawer_open 钻键让全屏 onAppear 直接拉起设置抽
+            // 屉（截图冻结高亮 chip），ack 后走同一对 setter 回 1.0/1.0
+            // 关全屏还原（本体在 runDanmakuPersistProbe()，同悬崖契约，
+            // 无网络腿）。
+            print("HARNESS danmakuPersistProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuPersistProbe() }
+        }, lyricCardProbe: {
+            // 38-lyric-card: 歌词分享卡片的净零探测——先等 37 的 ack
+            // 串行化，样例曲头同步 + 歌词 sheet 呈现，卡片 sheet 在其
+            // 上离屏渲染分享卡（截图冻结渲好的卡面），ack 后双层收起
+            // 还原（本体在 runLyricCardProbe()，同悬崖契约，无网络腿）。
+            print("HARNESS lyricCardProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLyricCardProbe() }
+        }, offsetProbe: {
+            // 48-danmaku-offset: 弹幕校时的净零探测——先等 38 的 ack
+            // 串行化，走 model 的持久化 setter（本特性本体）把 +3s 写
+            // 进 UserDefaults + 种子 t=0 弹幕 + danmaku_drawer_open
+            // 钻键让全屏 onAppear 拉起设置抽屉（截图冻结 校时 +3s
+            // chip，chip 后方的 lane 在缓冲时钟 0:00 因 +3s 延迟全空，
+            // 与 34-37 冻结的满 lane 成像素对照），ack 后同 setter 回
+            // 0s 关全屏还原（本体在 runDanmakuOffsetProbe()，同悬崖
+            // 契约，无网络腿）。
+            print("HARNESS danmakuOffsetProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuOffsetProbe() }
+        }, gravityProbe: {
+            // 49-video-gravity: 画面比例的净零探测——先等 48 的 ack
+            // 串行化，走 model 的持久化 setter（本特性本体）把 fill
+            // 裁切填充写进 UserDefaults + 拉起全屏 cover（截图冻结
+            // 画面 裁切填充 chip + 满铺画面，与默认 fit 的黑边成像素
+            // 对照），ack 后同 setter 回 fit 关全屏还原（本体在
+            // runVideoGravityProbe()，同悬崖契约，无网络腿）。
+            print("HARNESS videoGravityProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runVideoGravityProbe() }
+        }, backdropProbe: {
+            // 50-backdrop: 封面主色渐变的净零探测——先等 49 的 ack
+            // 串行化，走 model 的持久化 setter（本特性本体）把饱和橙
+            // #ff6633 写进 UserDefaults 驱动 player column 的背景
+            // 渐变层（截图冻结整列铺满主色，与品牌栗色的默认形态成
+            // 像素对照；无演示栈改动，落在 16-18 同族的裸前景契约
+            // 上），ack 后同 setter 回空串还原种子（本体在
+            // runBackdropProbe()，同悬崖契约，无网络腿）。
+            print("HARNESS backdropProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runBackdropProbe() }
+        }, abLoopProbe: {
+            // 51-abloop: A-B 段落循环的净零探测——先等 50 的 ack 串行
+            // 化，走 model 的 setter（本特性本体）按 chip 的真实两步
+            // 路径武装 A=0.25 → B=0.75，拉起全屏 cover（截图冻结武装
+            // 态的 A-B chip：白底黑字读 A-B 25-75%，与 画面 chip 并排
+            // 成像素对照；tick 门本体由 core 纯函数钉住；会话态不落
+            // 盘），ack 后 clearABLoop 关全屏还原（本体在
+            // runABLoopProbe()，同悬崖契约，无网络腿）。
+            print("HARNESS abLoopProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runABLoopProbe() }
+        }, clearPlayedProbe: {
+            // 52-clear-played: 清除已播的净零探测——先等 51 的 ack 串行
+            // 化，快照队列预态（Any? 不重定型），种 5 行游标停 2，走
+            // model 的 clearPlayed()（本特性本体）裁掉已播前缀，拉起
+            // 队列 sheet（截图冻结裁后 3 行 + toolbar 新 清除已播
+            // 按钮，与 04-queue 的单行队列成像素对照；裁剪数学由 core
+            // 纯函数钉住），ack 后关 sheet 回写预态还原（本体在
+            // runClearPlayedProbe()，同悬崖契约，无网络腿）。
+            print("HARNESS clearPlayedProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runClearPlayedProbe() }
+        }, bufferedBarProbe: {
+            // 53-buffered-bar: 进度条缓冲段的净零探测——先等 52 的 ack
+            // 串行化，armed 0.62 缓冲宽度通道后拉起全屏 cover 截图冻
+            // 结进度条新缓冲段，ack 后关全屏回写还原（本体在
+            // runBufferedBarProbe()，同悬崖契约，无网络腿——47819551512
+            // 轮真挂流生产链在 CI CDN 掷骰失败，失败面污染了 55/56/57
+            // 三个后续窗口，改走 harnessShowSampleHead 的免挂流契约：
+            // 展示态镜像，算术归 core 钉测）。
+            print("HARNESS bufferedBarProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runBufferedBarProbe() }
+        }, drivingProbe: {
+            // 55-driving: 驾驶模式的净零探测——先等 53 的 ack 串行化，拉起
+            // 常暗简化播放层（菜单项本体的 fullScreenCover，无网络腿），
+            // 截图冻结驾驶面（黑底 + 大封面 + 巨型传输键），ack 后关层还
+            // 原（本体在 runDrivingProbe()，同悬崖契约）；finishSmoke 随
+            // 单点兜底铁律移到本 probe 的自身完成路径（dfef762）。
+            print("HARNESS drivingProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDrivingProbe() }
+        }, nerdStatsProbe: {
+            // 56-nerdstats: 诊断 sheet 的净零探测——先等 55 的 ack 串行
+            // 化, 拉起播放诊断 sheet（菜单项本体的 sheet, 无网络腿）,
+            // 截图冻结等宽诊断行, ack 后关 sheet 还原（本体在
+            // runNerdStatsProbe(), 同悬崖契约）。
+            print("HARNESS nerdStatsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runNerdStatsProbe() }
+        }, subtitleProbe: {
+            // 57-captions: CC 字幕的净零探测——先等 56 的 ack 串行化,
+            // 错峰 1.5s 等 56 的 sheet 还原窗收净, 置位字幕开关（模型
+            // setter 持久化通道）+ 种 ASCII 字幕行（样例存档真实 CC
+            // 清单为空, 无网络腿）, 拉起全屏 cover 截图冻结底部黑衬
+            // 字幕行, ack 后清种子还原（本体在 runSubtitleProbe(), 同
+            // 悬崖契约）; finishSmoke 单点兜底移到本 probe 的自身完成
+            // 路径（dfef762）。
+            print("HARNESS subtitleProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSubtitleProbe() }
+        }, librarySelectProbe: {
+            // 60-library-multiselect: 曲库多选的净零探测——先等 57 的
+            // ack 串行化, 快照队列预态后种 5 行免挂流队列 (playing=2),
+            // 拉起曲库 sheet, drill 旗让 onAppear 直接进多选并勾前两行
+            // （截图冻结勾圈+批量 pills, 无网络腿）, ack 后
+            // removeQueueIndices 移出 {0,1} 并还原预态（本体在
+            // runLibrarySelectProbe(), 同悬崖契约）; finishSmoke 单点
+            // 兜底从 57 移交到本 probe 的自身完成路径（dfef762）。
+            print("HARNESS librarySelectProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLibrarySelectProbe() }
+        }, multiselectDownloadProbe: {
+            // 61-multiselect-download: 批量下载的净零探测——先等 60 的
+            // ack 串行化, 复用 60 的 drill 种子 (5 行免挂流队列 playing=2,
+            // 曲库 sheet 直入多选勾前两行), marker 冻结三 pills 后
+            // downloadSelected 走漏斗: cid=0 行在 pending 表之前短路,
+            // 断言 pendingDownloadCount 0->0 (零网络腿) + toast 入 note
+            // 链; finishSmoke 单点兜底从 60 移交到本 probe 的自身完成
+            // 路径（dfef762 契约）。本体在 runMultiselectDownloadProbe()。
+            print("HARNESS multiselectDownloadProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runMultiselectDownloadProbe() }
+        }, shuffleAllProbe: {
+            // 62-shuffle-all: 曲库全部随机播放的净零...真流探测——先等
+            // 61 的 restored marker 串行化 (双门契约), 种 6 行真实 cid
+            // 队列, 曲库 sheet 冻结「随机播放全部」按钮, ack 后
+            // playLibraryShuffled 走真挂载 (真实 cid = 03-lyrics 同一
+            // 挂载路由, 失败连跳不复现), 断言 queueIndex 0 + 行集合守恒
+            // + roll 推进落 note 链; finishSmoke 单点兜底从 61 移交
+            // 到本 probe 的自身完成路径（dfef762 契约）。本体在
+            // runShuffleAllProbe()。
+            print("HARNESS shuffleAllProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runShuffleAllProbe() }
+        }, dedupeProbe: {
+            // 63-dedupe: 队列去重的净零探测——等 62 的 restored marker
+            // 串行化 (双门契约), 种 6 行免挂流队列 (row2 复用 row0 的
+            // bvid, 唯一一处重复), 开队列 sheet 冻结「去重」按钮, ack
+            // 后走 model 漏斗 deduplicateQueue (plan→removeQueueIndices,
+            // 零网络腿), 断言 count-1 + 游标不动 + bvid 无重复落 note
+            // 链; finishSmoke 单点兜底从 62 移交到本 probe 的自身完成
+            // 路径（dfef762 契约）。本体在 runDedupeProbe()。
+            print("HARNESS dedupeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDedupeProbe() }
+        })
+    }
+
+    /// 20-radio-start 的 probe 本体：从 body 的 harness 闭包里抽出来，
+    /// 否则整条 async 推断链压进 body 会让 type-checker 爆炸
+    /// （2823 failed to produce diagnostic, CI 47562661459）。
+    private func runRadioStartProbe() async {
+        guard let bvid = player.recentBvids.first,
+              let track = player.queue.first(where: { $0.bvid == bvid }) else {
+            print("HARNESS radioStartProbe probe: no recent queue match, skip"); fflush(stdout)
+            return
+        }
+        let historyAt = LocalPlayHistory.all()[bvid]
+        let historyTitle = LocalPlayHistory.title(for: bvid)
+        let historyPic = LocalPlayHistory.pic(for: bvid)
+        print("HARNESS radioStartProbe probe: before[bvid=\(bvid) seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map { String($0) } ?? "nil")]"); fflush(stdout)
+        player.toggleRadioSeed(bvid: bvid, title: track.title)
+        player.note("radio start probe \(bvid)")
+        await player.startSearchResultRadio(
+            BiliSearchItem(bvid: bvid, title: track.title, author: "",
+                           durationSeconds: 0, pic: nil, play: 0),
+            album: "电台")
+        print("HARNESS radioStartProbe probe: afterStart[queue=\(player.queue.count) radioOn=\(player.isRadioOn) head=\(player.queue.first?.bvid ?? "nil")]"); fflush(stdout)
+        player.note("radio started q=\(player.queue.count) on=\(player.isRadioOn)")
+        player.removeRadioSeed(bvid: bvid)
+        player.removePlayHistory(bvid: bvid)
+        if let historyAt {
+            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt), title: historyTitle, pic: historyPic)
+        }
+        player.setRadio(on: false)
+        print("HARNESS radioStartProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyCount=\(LocalPlayHistory.all().count) radioOn=\(player.isRadioOn)]"); fflush(stdout)
+        player.note("radio probe restored seeded=\(LocalRadioSeeds.isSeeded(bvid))")
+    }
+
+    /// 21-radio-ui 的 probe 本体：电台接管链与 20 同源，但**开着跨过
+    /// 取证窗口**——标题区「电台播放中」badge 与曲库行「播放中」标记
+    /// 都要求截图冻结在 radio on 状态，而 19/20 的还原-后截图拍不到。
+    /// 时序自驱：取证 → writeMarker(21)（runner 截图 radio on）→
+    /// waitForAck → 净零还原（20 同契约：种子移出 + 原时间戳回写 +
+    /// radio 关回；playCounts +1 真实计数不还原）。本体抽离 body 同
+    /// 20 的悬崖契约。
+    private func runRadioUIProbe() async {
+        guard let bvid = player.recentBvids.first,
+              let track = player.queue.first(where: { $0.bvid == bvid }) else {
+            print("HARNESS radioUIProbe probe: no recent queue match, skip"); fflush(stdout)
+            return
+        }
+        let historyAt = LocalPlayHistory.all()[bvid]
+        let historyTitle = LocalPlayHistory.title(for: bvid)
+        let historyPic = LocalPlayHistory.pic(for: bvid)
+        print("HARNESS radioUIProbe probe: before[seeded=\(LocalRadioSeeds.isSeeded(bvid)) historyAt=\(historyAt.map { String($0) } ?? "nil")]"); fflush(stdout)
+        player.toggleRadioSeed(bvid: bvid, title: track.title)
+        player.note("radio ui on \(bvid)")
+        await player.startSearchResultRadio(
+            BiliSearchItem(bvid: bvid, title: track.title, author: "",
+                           durationSeconds: 0, pic: nil, play: 0),
+            album: "电台")
+        print("HARNESS radioUIProbe probe: on[queue=\(player.queue.count) radioOn=\(player.isRadioOn) head=\(player.queue.first?.bvid ?? "nil")]"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "21-radio-ui")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("21-radio-ui") { cont.resume() }
+        }
+        player.removeRadioSeed(bvid: bvid)
+        player.removePlayHistory(bvid: bvid)
+        if let historyAt {
+            player.restorePlayHistory(bvid: bvid, at: Date(timeIntervalSince1970: historyAt), title: historyTitle, pic: historyPic)
+        }
+        player.setRadio(on: false)
+        print("HARNESS radioUIProbe probe: restored[seeded=\(LocalRadioSeeds.isSeeded(bvid)) radioOn=\(player.isRadioOn)]"); fflush(stdout)
+        player.note("radio ui restored")
+    }
+
+    /// 22-lyrics-immersive 的 probe 本体：种入演练键 → 切回队列头样例曲
+    /// （21 的 radio 演练把当前播放留在电台候选上，而电台/搜索 track 都是
+    /// lyrics: []——沉浸行视图只在自带 LRC 的样例曲上可见）→ presentLyrics
+    /// 呈现 sheet（onAppear 消费键进入沉浸态）→ 自驱 marker（沉浸表面必须
+    /// 跨过截图窗口——键还原后 onAppear 已消费、重开退回普通模式，还原-后
+    /// 截图拍不到）→ ack → 净零还原（键移出，覆盖呈现失败不消费的跨轮泄
+    /// 漏；sheet 留至 finish 进程终止，链尾无后续呈现）。时序沿用 03 的
+    /// 2.5s 呈现 settle；切头走 harnessShowSampleHead 的纯同步侧（47609266479
+    /// 铁证: play 的流 mount 在 CI 门禁下 item failed → failureAdvance 连跳
+    /// 出样例曲），歌词是 track 上的同步属性，呈现即有词。本体抽离 body 同
+    /// 20/21 的悬崖契约。
+    private func runLyricsImmersiveProbe() async {
+        LyricScale.LyricsImmersiveSeed.plant(true)
+        print("HARNESS lyricsImmersiveProbe probe: planted"); fflush(stdout)
+        // 队列头也不可靠：前面的搜索/电台演练让 index 0 停在 lyrics:[] 的
+        // 搜索结果上（47603161461 铁证 TRÍ KHÔN lyrics=0）。直接把自带 LRC
+        // 的样例曲塞回队列头再播——队列无需净零还原（23 的 probe 恰恰从
+        // 活队列种回顾数据），但歌词 sheet 必须收起：23 会在它之上再呈现
+        // 回顾 sheet，叠层呈现会让截图面混入歌词残留。
+        print("HARNESS lyricsImmersiveProbe probe: player=\(ObjectIdentifier(player))"); fflush(stdout)
+        player.harnessShowSampleHead()
+        print("HARNESS lyricsImmersiveProbe probe: reset head track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
+        player.harnessPresentLyrics()
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        print("HARNESS lyricsImmersiveProbe probe: sheet settle elapsed, seeding consumed by onAppear"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "22-lyrics-immersive")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("22-lyrics-immersive") { cont.resume() }
+        }
+        LyricScale.LyricsImmersiveSeed.clear()
+        // 收起歌词 sheet，把呈现面还给播放器：23 的回顾 sheet 从这里
+        // 之后约 15-18s 才呈现，dismissal 动画早已结束，无呈现竞态。
+        player.isLyricsPresented = false
+        print("HARNESS lyricsImmersiveProbe probe: restored seed exists=\(UserDefaults.standard.object(forKey: LyricScale.LyricsImmersiveSeed.key) != nil)"); fflush(stdout)
+        player.note("lyrics immersive probe restored")
+    }
+
+    /// 23-recap: self-driven probe on the recap sheet (YouTube Music's
+    /// Recap). Seeds the play tally and history with queue-resolvable
+    /// bvids (so the rows render real titles, artists and durations, and
+    /// the minutes card counts up), presents the sheet, writes its own
+    /// marker so the capture freezes the seeded sheet, polls the ack, then
+    /// restores both stores net-zero. Same no-reactivation sheet contract
+    /// as 03/14/15: presenting after an in-flight re-activation would tear
+    /// the sheet's composited surface (865df98), so the runner never
+    /// re-launches for this round and the probe owns its marker window.
+    func runRecapProbe() async {
+        print("HARNESS recapProbe probe: seeding tally + history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldCounts = player.playCounts
+        let oldLocal = player.localPlayCounts
+        let oldRecent = player.recentBvids
+        // Seed the tally from the live queue: 12/5/2 plays across up to
+        // three distinct queued bvids. Queue-resolvable ids keep every
+        // card meaningful — titles resolve, durations count into the
+        // minutes estimate (12*duration + 5*duration + 2*duration > 0),
+        // and nothing here depends on which tracks the runner's network
+        // legs left in the queue. Stores and their private(set) mirrors
+        // both go through the model's test-only entries — the view cannot
+        // assign the mirrors directly, and store writes must land through
+        // the same paths recordPlay maintains.
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(3)
+        guard !seedBvids.isEmpty else {
+            print("HARNESS recapProbe probe: empty queue, aborting seed"); fflush(stdout)
+            return
+        }
+        let seedCounts: [Int] = [12, 5, 2]
+        var tally: [String: Int] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            tally[bvid] = seedCounts[index]
+        }
+        // History stamps: today, yesterday, three days back — three
+        // distinct calendar days inside the 7-day activity window.
+        let now = Date()
+        var history: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            history[bvid] = now.addingTimeInterval(Double(index) * -86400).timeIntervalSince1970
+        }
+        player.harnessSeedRecap(tally: tally, history: history)
+        print("HARNESS recapProbe probe: seeded \(tally.count) tracks total=\(player.listenStatsTotal) minutes=\(player.listenStatsMinutes)"); fflush(stdout)
+        // Present over the foreground player and freeze the seeded sheet.
+        player.isRecapPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        print("HARNESS recapProbe probe: sheet settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "23-recap")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("23-recap") { cont.resume() }
+        }
+        player.isRecapPresented = false
+        // Net-zero restore of both stores plus the captured mirror
+        // snapshot, all through the model's test-only entry, so the probe
+        // leaves zero residue on either layer.
+        player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
+                                   mirrorCounts: oldCounts, mirrorLocal: oldLocal, mirrorRecent: oldRecent)
+        print("HARNESS recapProbe probe: restored tally exists=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
+        player.note("recap probe restored")
+    }
+
+    /// 24-recap-share: probe self-driven — re-seeds the same recap data,
+    /// presents the recap sheet, then flips the share-card flag so the
+    /// RecapSheet's own share entry presents the rendered card over it,
+    /// writes the now- marker itself (the capture freezes the share-card
+    /// surface), polls the ack, then dismisses the share sheet, the recap
+    /// sheet, and restores both stores net-zero. The seed reuses
+    /// runRecapProbe's queue-resolved ids so titles/durations resolve; no
+    /// network legs run here (rendering reads local mirrors only), so 20s
+    /// is the outer deadline before the result write.
+    func runRecapShareProbe() async {
+        print("HARNESS recapShareProbe probe: seeding tally + history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldCounts = player.playCounts
+        let oldLocal = player.localPlayCounts
+        let oldRecent = player.recentBvids
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(3)
+        guard !seedBvids.isEmpty else {
+            print("HARNESS recapShareProbe probe: empty queue, aborting seed"); fflush(stdout)
+            return
+        }
+        let seedCounts: [Int] = [12, 5, 2]
+        var tally: [String: Int] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            tally[bvid] = seedCounts[index]
+        }
+        let now = Date()
+        var history: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            history[bvid] = now.addingTimeInterval(Double(index) * -86400).timeIntervalSince1970
+        }
+        player.harnessSeedRecap(tally: tally, history: history)
+        print("HARNESS recapShareProbe probe: seeded \(tally.count) tracks total=\(player.listenStatsTotal) minutes=\(player.listenStatsMinutes) top=\(player.listenStatsTopRows.count)"); fflush(stdout)
+        // Present the recap sheet first, then its own share entry over it
+        // — the user path the toolbar button drives (isRecapSharePresented).
+        player.isRecapPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isRecapSharePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS recapShareProbe probe: share sheet settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "24-recap-share")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("24-recap-share") { cont.resume() }
+        }
+        // Dismiss in presentation order (share over recap) before the
+        // restore, so the seeded sheet is never up while its data reverts.
+        player.isRecapSharePresented = false
+        player.isRecapPresented = false
+        player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
+                                   mirrorCounts: oldCounts, mirrorLocal: oldLocal, mirrorRecent: oldRecent)
+        print("HARNESS recapShareProbe probe: restored tally exists=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
+        player.note("recap share probe restored")
+    }
+
+    /// 25-supermix: probe self-driven — seeds a like and a play tally
+    /// from the live queue through the same stores the UI reads, opens
+    /// the search sheet whose empty-query head shows the SupermixRow,
+    /// writes the now- marker itself so the capture freezes the seeded
+    /// row, polls the ack, then closes the sheet and restores the like
+    /// + tally net-zero inside the probe (a like is its own inverse —
+    /// toggle only if the seed added it; the tally reverts from the
+    /// saved pre-state). No network legs run here, so 20s is the outer
+    /// deadline before the result write.
+    func runSupermixProbe() async {
+        let defaults = UserDefaults.standard
+        let likedBvid = player.queue.first?.bvid ?? ""
+        let tallyBvid = player.queue.count > 1 ? player.queue[1].bvid : likedBvid
+        guard !likedBvid.isEmpty else {
+            print("HARNESS supermixProbe probe: empty queue, aborting seed"); fflush(stdout)
+            return
+        }
+        let wasLiked = player.likedBvids.contains(likedBvid)
+        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
+        let oldCounts = player.playCounts
+        let oldLocal = player.localPlayCounts
+        print("HARNESS supermixProbe probe: pre-state wasLiked=\(wasLiked) tally key=\(oldTally != nil) queue=\(player.queue.count)"); fflush(stdout)
+        player.harnessSeedSupermix(likedBvid: likedBvid, tallyBvid: tallyBvid, tallyCount: 7)
+        print("HARNESS supermixProbe probe: seeded liked=\(likedBvid) tally=\(tallyBvid)x7 pool=\(player.supermixBvids.count) rolls=\(player.supermixRolls)"); fflush(stdout)
+        // 换一批 without UI: the roll counter bumps and the pool stays
+        // non-empty — the model path SupermixRow's context menu drives.
+        player.rerollSupermix()
+        print("HARNESS supermixProbe probe: rerolled rolls=\(player.supermixRolls) pool=\(player.supermixBvids.count)"); fflush(stdout)
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS supermixProbe probe: search sheet settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "25-supermix")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("25-supermix") { cont.resume() }
+        }
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Net-zero restore: the tally reverts from the saved pre-state in
+        // the store first, then the mirrors revert through the model's
+        // harness method — the view cannot write the private(set) mirrors
+        // directly (CI 47618376981).
+        if let oldTally { defaults.set(oldTally, forKey: LocalPlayCounter.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayCounter.storageKey) }
+        player.harnessRestoreSupermix(likedBvid: likedBvid, wasLiked: wasLiked,
+                                      mirrorCounts: oldCounts, mirrorLocal: oldLocal)
+        print("HARNESS supermixProbe probe: restored liked contains=\(player.likedBvids.contains(likedBvid)) tally key=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) rolls=\(player.supermixRolls)"); fflush(stdout)
+        player.note("supermix probe restored")
+    }
+
+    /// 26-history-page: probe self-driven — seeds the play-history store
+    /// with forged timestamps across the 今天/昨天/本周 buckets (from the
+    /// live queue so titles resolve), opens the library sheet then the
+    /// History page over it (the user path the library's 播放历史 row
+    /// drives), writes the now- marker itself so the capture freezes the
+    /// seeded page, polls the ack, then dismisses in presentation order
+    /// and restores the store net-zero through the model's harness method.
+    /// No network legs run here, so 20s is the outer deadline before the
+    /// result write.
+    func runHistoryPageProbe() async {
+        print("HARNESS historyPageProbe probe: seeding history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldRecent = player.recentBvids
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
+        guard seedBvids.count >= 2 else {
+            print("HARNESS historyPageProbe probe: queue too small, aborting seed"); fflush(stdout)
+            return
+        }
+        let now = Date()
+        let offsets: [TimeInterval] = [0, -3600, -86400 - 3600, -3 * 86400]
+        var entries: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
+        }
+        // One queue-orphan entry with a record-time snapshot title AND
+        // cover, so the capture freezes the 快照 branch of historyRow too —
+        // the stored title/pic a track keeps after leaving the queue
+        // (feature 28/29/30). The bvid must stay OFF the queue: BV1d6Et6WE8E
+        // is the sample track's own id, and seeding it here only overwrote
+        // that queue row's timestamp — historyRow kept resolving the entry
+        // through the queue and the snapshot branch never rendered.
+        entries["BV1FT30Orphan0"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
+        LocalPlayHistory.saveTitle("历史快照样例", for: "BV1FT30Orphan0")
+        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
+        player.harnessSeedHistoryPage(entries: entries)
+        let buckets = LocalPlayHistory.groups(from: player.historyTally())
+        print("HARNESS historyPageProbe probe: seeded \(entries.count) entries buckets=\(buckets.map(\.label))"); fflush(stdout)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS historyPageProbe probe: history page settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "26-history-page")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("26-history-page") { cont.resume() }
+        }
+        // Dismiss in presentation order (history over library) before the
+        // restore, so the seeded page is never up while its store reverts.
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        print("HARNESS historyPageProbe probe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) recent=\(player.recentBvids.count)"); fflush(stdout)
+        player.note("history page probe restored")
+    }
+
+    /// 27-search-history: probe self-driven — saves two recent-search terms
+    /// into the store the search sheets read at init, presents the search
+    /// sheet whose empty-query head freezes the 最近搜索 rows with their
+    /// per-row ✕ buttons (feature 31), polls the ack, then closes the
+    /// sheet and restores the store net-zero from the saved pre-state
+    /// (the earlier search steps leave real terms behind, so the restore
+    /// must put them back verbatim). No network legs run in the probe
+    /// body, so 20s is the outer deadline before the result write.
+    func runSearchHistoryProbe() async {
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalSearchHistory.storageKey)
+        print("HARNESS searchHistoryProbe probe: pre-state terms=\(LocalSearchHistory.all().count)"); fflush(stdout)
+        LocalSearchHistory.save(["周杰伦 晴天", "陈奕迅 十年"])
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS searchHistoryProbe probe: search sheet settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "27-search-history")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("27-search-history") { cont.resume() }
+        }
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        if let oldHistory { defaults.set(oldHistory, forKey: LocalSearchHistory.storageKey) }
+        else { defaults.removeObject(forKey: LocalSearchHistory.storageKey) }
+        print("HARNESS searchHistoryProbe probe: restored terms=\(LocalSearchHistory.all().count)"); fflush(stdout)
+        player.note("search history probe restored")
+    }
+
+    /// 28-history-search: probe self-driven — arms the query string the
+    /// History page's onAppear reads into its local search field (the
+    /// 06-queue-filter pattern — the probe can't type into the presented
+    /// sheet), so the capture freezes YTM's flat 结果 list instead of the
+    /// bucketed mode: the search field holding the query, the matching
+    /// rows, the bucket headers gone. Seeding mirrors 26 (bucketed
+    /// history from the queue + the orphan snapshot row, so the filter
+    /// must see the stored snapshot title too — the query 快照 matches
+    /// only that row), polls the ack, then restores net-zero and clears
+    /// the query flag. No network legs, 20s outer window.
+    func runHistorySearchProbe() async {
+        print("HARNESS historySearchProbe probe: seeding history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldRecent = player.recentBvids
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
+        guard seedBvids.count >= 2 else {
+            print("HARNESS historySearchProbe probe: queue too small, aborting seed"); fflush(stdout)
+            return
+        }
+        let now = Date()
+        let offsets: [TimeInterval] = [0, -3600, -86400 - 3600, -3 * 86400]
+        var entries: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
+        }
+        entries["BV1FT30Orphan0"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
+        LocalPlayHistory.saveTitle("历史快照样例", for: "BV1FT30Orphan0")
+        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
+        player.harnessSeedHistoryPage(entries: entries)
+        player.harnessHistorySearchQuery = "快照"
+        print("HARNESS historySearchProbe probe: seeded \(entries.count) entries, query armed"); fflush(stdout)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS historySearchProbe probe: history page settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "28-history-search")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("28-history-search") { cont.resume() }
+        }
+        // Dismiss in presentation order (history over library) before the
+        // restore, so the seeded page is never up while its store reverts.
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        player.harnessHistorySearchQuery = nil
+        print("HARNESS historySearchProbe probe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) query=\(player.harnessHistorySearchQuery ?? "nil")"); fflush(stdout)
+        player.note("history search probe restored")
+    }
+
+    /// 29-history-artist: probe self-driven — the artist arm of the
+    /// History search (feature 33). Seeds the same bucketed history as 28
+    /// (queue rows + the orphan snapshot row), but arms the query with one
+    /// seeded queue row's artist, so the capture freezes the flat 结果
+    /// list holding exactly that row: the artist matched it, while the
+    /// orphan (whose snapshot carries no artist) stays hidden. Polls the
+    /// ack, then restores net-zero and clears the query flag. No network
+    /// legs, 20s outer window.
+    func runHistoryArtistProbe() async {
+        print("HARNESS historyArtistProbe probe: seeding history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldRecent = player.recentBvids
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
+        guard seedBvids.count >= 2 else {
+            print("HARNESS historyArtistProbe probe: queue too small, aborting seed"); fflush(stdout)
+            return
+        }
+        let seedArtist = player.queue.first { $0.bvid == seedBvids.first }?.artist ?? ""
+        guard !seedArtist.isEmpty else {
+            print("HARNESS historyArtistProbe probe: seed artist empty, aborting"); fflush(stdout)
+            return
+        }
+        let now = Date()
+        let offsets: [TimeInterval] = [0, -3600, -86400 - 3600, -3 * 86400]
+        var entries: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
+        }
+        entries["BV1FT30Orphan0"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
+        LocalPlayHistory.saveTitle("历史快照样例", for: "BV1FT30Orphan0")
+        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
+        player.harnessSeedHistoryPage(entries: entries)
+        player.harnessHistorySearchQuery = seedArtist
+        print("HARNESS historyArtistProbe probe: seeded \(entries.count) entries, query armed to artist=\(seedArtist)"); fflush(stdout)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS historyArtistProbe probe: history page settle elapsed, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "29-history-artist")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("29-history-artist") { cont.resume() }
+        }
+        // Dismiss in presentation order (history over library) before the
+        // restore, so the seeded page is never up while its store reverts.
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        player.harnessHistorySearchQuery = nil
+        print("HARNESS historyArtistProbe probe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) query=\(player.harnessHistorySearchQuery ?? "nil")"); fflush(stdout)
+        player.note("history artist probe restored")
+    }
+
+    // 30-scheme: 外观切换的净零探测——setAppearance 存浅色（模型驱动重着色,
+    // 34 的 @AppStorage 版在已挂载面上失活, 30 截图冻在深色）→ probe 内自驱
+    // marker, ack 后把 tag 原样写回并把 player.appearance 拨回同款（nil 即
+    // 移除, 存储净零, 后续快照保持 dark 基线）; 本体无网络腿无导航, 20s 外窗
+    // 足够。浅色是否真的落到像素上由截图目检裁决, 这里先钉模型态。
+    func runColorSchemeProbe() async {
+        print("HARNESS colorSchemeProbe probe: saving old tag, flipping to light"); fflush(stdout)
+        let oldTag = UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey)
+        player.setAppearance(.light)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        // feat 36: the tag alone is not the acceptance — the chrome sheet
+        // must REPAINT. Present the queue sheet while light is live so the
+        // capture freezes its light surface (the same sheet 04 freezes in
+        // the default dark).
+        print("HARNESS colorSchemeProbe probe: light settled model=\(player.appearance.label) tag=\(UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey) ?? "nil"), presenting queue sheet"); fflush(stdout)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        print("HARNESS colorSchemeProbe probe: queue sheet presented, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "30-scheme")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("30-scheme") { cont.resume() }
+        }
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        if let oldTag {
+            UserDefaults.standard.set(oldTag, forKey: LocalColorSchemeStore.storageKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: LocalColorSchemeStore.storageKey)
+        }
+        player.appearance = LocalColorSchemeStore.option(fromTag: oldTag ?? "")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS colorSchemeProbe probe: restored tag=\(UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey) ?? "nil") model=\(player.appearance.label)"); fflush(stdout)
+        player.note("scheme probe restored")
+    }
+
+    // 31-playlist-select: 歌单多选的净零探测——saveQueueAsPlaylist 种"多选演练"
+    // (队列本尊, 碰不到存储里的既有歌单), drill 键让 PlaylistDetailView 的
+    // onAppear 直接进入多选并勾前两行 (31 截图冻结 勾圈+批量 pills+已选 2
+    // 工具栏), ack 后按 batchQueueIndices 投影走 removePlaylistTracks (纯
+    // 存储写, 队列不动) 并删除演练歌单; 本体无网络腿, 20s 外窗足够。
+    func runPlaylistSelectProbe() async {
+        let seedName = "多选演练"
+        print("HARNESS playlistSelectProbe probe: arming drill, seeding playlist"); fflush(stdout)
+        player.harnessPlaylistSelectDrill = true
+        player.harnessPlaylistDetailName = seedName
+        player.saveQueueAsPlaylist(named: seedName)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS playlistSelectProbe probe: playlist \(seedName) rows=\(player.playlistIndices(name: seedName).count), presenting detail"); fflush(stdout)
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        print("HARNESS playlistSelectProbe probe: detail presented drill=\(player.harnessPlaylistSelectDrill), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "31-playlist-select")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("31-playlist-select") { cont.resume() }
+        }
+        let indices = player.playlistIndices(name: seedName)
+        let rows = indices.map { index in
+            (index: index, title: player.queue[index].title, artist: player.queue[index].artist, duration: player.queue[index].duration)
+        }
+        let checked = Set(indices.prefix(2))
+        let removed = player.removePlaylistTracks(name: seedName, indices: PlaybackState.batchQueueIndices(rows: rows, selected: checked))
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.deletePlaylist(seedName)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS playlistSelectProbe probe: removed=\(removed) expected=2, playlist deleted, drill=\(player.harnessPlaylistSelectDrill)"); fflush(stdout)
+        player.note("select probe restored")
+    }
+
+    // 60-library-multiselect: 曲库多选的净零探测——快照预态后 harnessSeedQueue
+    // 种 5 行免挂流队列 (playing=2), 开曲库 sheet, drill 键让 LibraryView 的
+    // onAppear 直接进入多选并勾前两行 (60 截图冻结 勾圈+批量 pills), ack 后
+    // removeQueueIndices 移出 {0,1} (playing=2 剔除保护, count 5→3, 游标
+    // 2→0), harnessRestoreQueue 还原预态, finishSmoke 随单点兜底铁律移到本
+    // probe 的自身完成路径 (dfef762, 57 的终写移交); 本体无网络腿。
+    func runLibrarySelectProbe() async {
+        // Same serialization contract as 61/49: the +3s dispatch fires while
+        // 57 still runs, so the probe gates on 57 before touching the
+        // queue. 47928957776 proved the wait is load-bearing: without it
+        // 60+61 raced ahead of the 49-57 chain, done.txt landed early and
+        // exit(0) killed the eight in-flight tail windows (41/49
+        // screenshots, missing 49-video-gravity .. 57-captions).
+        // Two-gate handoff (CI 47941000118): the capture ack
+        // ack-57-captions is the same file 57's own waitForAck polls, so
+        // gating on it resumed 60 at the same instant 57's restore leg
+        // started — 60's seed raced 57's restore across await points. 57
+        // writes the 57-captions-restored marker after its restore, and
+        // this probe gates on that instead.
+        print("HARNESS librarySelectProbe probe: waiting for 57 restored"); fflush(stdout)
+        // Budget: all three tail windows anchor at 56's +3 dispatch, so this
+        // wait starts while the whole 37→56 middle chain (~60s and growing
+        // with chain length) is still draining — the default 240-retry (60s)
+        // budget expired marginally in CI 47933830335 and 60/61 degraded
+        // into parallel queue mutation at the same instant (Index out of
+        // range, done.txt never landed). 900s (3600×0.25s) outruns the
+        // runner's 820s loop, so degradation is unreachable within a run; a
+        // true stall fails cleanly via done.txt-never-appeared forensics.
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("57-captions-restored", retries: 3600) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS librarySelectProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), arming drill"); fflush(stdout)
+        player.harnessLibrarySelectDrill = true
+        player.harnessSeedQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS librarySelectProbe probe: queue seeded count=\(player.queue.count) playing=\(player.queueIndex), presenting library"); fflush(stdout)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        print("HARNESS librarySelectProbe probe: library presented drill=\(player.harnessLibrarySelectDrill), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "60-library-multiselect")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("60-library-multiselect") { cont.resume() }
+        }
+        player.removeQueueIndices(indices: [0, 1])
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: nil)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessLibrarySelectDrill = false
+        let finalCount = player.queue.count
+        print("HARNESS librarySelectProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
+        player.note("library select probe restored")
+        // Gate 1 of the two-gate handoff (see runSubtitleProbe): 61 gates on
+        // this restored marker, not on ack-60-library-multiselect, which
+        // would resume both windows at once (61's gate vs this restore leg).
+        TestHarness.writeMarker(mode: "smoke", name: "60-library-multiselect-restored")
+        // 61's tail window owns done.txt now (smoke-tail-window rule:
+        // single-point finalizer) — this probe just reports its restore.
+    }
+
+    // 61-multiselect-download: 批量下载 pill 的净零探测——复用 60 的 drill
+    // 种子 (harnessSeedQueue 种 5 行免挂流队列 playing=2 → 曲库 sheet 直入
+    // 多选勾前两行), marker 冻结三 pills 后 probe 调 player.downloadSelected
+    // ([0,1]):下载漏斗 downloadAudio 对 cid=0 行 has=false→惰性 false, 在
+    // pendingAudioDownloads 之前短路, 断言 pendingDownloadCount 全程 0
+    // (net-zero 网络证据) + toast 计尝试数入 note 链; 还原预态后 finishSmoke
+    // 从 60 移交 (TestHarness 三签名契约, 单点兜底)。
+    func runMultiselectDownloadProbe() async {
+        // Serializes with 60's probe: both tail windows fight over the
+        // same drill sheet, and rewriting the queue under 60's live drill
+        // left the earlier probe's restore leg fighting a shifted queue
+        // (CI 47671551568's cross-probe race). Waiting for 60's restored
+        // marker makes the tail probes strictly sequential.
+        print("HARNESS multiselectDownloadProbe probe: waiting for 60 restored"); fflush(stdout)
+        // Same deep-drain budget as 60 (see runLibrarySelectProbe): this
+        // wait also anchors at 56's block, and both tail waits expiring
+        // together is what ran the two probes in parallel in
+        // CI 47933830335 (Index out of range crash). Two-gate handoff
+        // (CI 47941000118): the capture ack would resume 61 at the same
+        // instant 60's restore leg starts — gate on 60's restored marker
+        // instead so the seed below never races it.
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("60-library-multiselect-restored", retries: 3600) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS multiselectDownloadProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), arming drill"); fflush(stdout)
+        player.harnessLibrarySelectDrill = true
+        player.harnessSeedQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        let pendingBefore = player.pendingDownloadCount
+        print("HARNESS multiselectDownloadProbe probe: library presented drill=\(player.harnessLibrarySelectDrill), pending=\(pendingBefore), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "61-multiselect-download")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("61-multiselect-download") { cont.resume() }
+        }
+        // The funnel over the drill's checked rows: both are cid=0 seeded
+        // rows, so each downloadAudio call returns false lazily before the
+        // pending table — the batch must not grow it (zero network legs).
+        player.downloadSelected(indices: [0, 1])
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let pendingAfter = player.pendingDownloadCount
+        print("HARNESS multiselectDownloadProbe probe: downloaded 2, pending \(pendingBefore)->\(pendingAfter) expected 0->0, toast=已加入 2 首下载"); fflush(stdout)
+        player.note("download probe pending \(pendingBefore)->\(pendingAfter)")
+        player.removeQueueIndices(indices: [0, 1])
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: nil)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessLibrarySelectDrill = false
+        let finalCount = player.queue.count
+        print("HARNESS multiselectDownloadProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
+        player.note("download probe restored")
+        // Gate 1 of the two-gate handoff (see runLibrarySelectProbe): 62
+        // gates on this restored marker, not on ack-61-multiselect-download,
+        // which would resume both windows at once (61's gate vs this restore
+        // leg).
+        TestHarness.writeMarker(mode: "smoke", name: "61-multiselect-download-restored")
+        // 62's tail window owns done.txt now (smoke-tail-window rule:
+        // single-point finalizer) — this probe just reports its restore.
+    }
+
+    // 62-shuffle-all: 曲库「随机播放全部」按钮的真流探测——种 6 行同真实
+    // cid 的种子队列 (同 03-lyrics 的挂载路由, 首行挂载必成, 无曲终无失败
+    // 连跳), 曲库 sheet 冻结按钮 marker 后 ack, probe 走真路径
+    // playLibraryShuffled (队列接管同构 supermix/热门 50): 断言 queueIndex
+    // 0 + 行集合守恒 (种子 6 行打乱只换序不增减) + roll 推进全落 note 链;
+    // 还原预态 (track 快照回挂) 后 finishSmoke 从 61 移交 (TestHarness 签名
+    // 契约, 单点兜底)。
+    func runShuffleAllProbe() async {
+        // Serializes with 61's probe (two-gate handoff, CI 47941000118):
+        // the +3s dispatch fires while 61 still runs, so gate on 61's
+        // restored marker — the capture ack would resume this window at the
+        // same instant 61's restore leg started. Deep-drain budget 900s
+        // (see runLibrarySelectProbe).
+        print("HARNESS shuffleAllProbe probe: waiting for 61 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("61-multiselect-download-restored", retries: 3600) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS shuffleAllProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), seeding real-cid queue"); fflush(stdout)
+        player.harnessSeedShuffleQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let seededTitles = Set(player.queue.map(\.title))
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        let seededCount = player.queue.count
+        print("HARNESS shuffleAllProbe probe: library presented queue=\(seededCount), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "62-shuffle-all")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("62-shuffle-all") { cont.resume() }
+        }
+        // Real mount leg: playLibraryShuffled takes over with a real-cid
+        // track via the same resolve path as 03-lyrics (trackEnd failure
+        // advance has never reproduced in-device; if it did, the network leg
+        // budget here is the existing chain timeout, not a new one).
+        let preTrack = player.track
+        let beforeCount = player.queue.count
+        await player.playLibraryShuffled(indices: Array(0..<beforeCount))
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let afterCount = player.queue.count
+        let idx = player.queueIndex
+        let rolls = player.libraryShuffleRolls
+        let sameSet = Set(player.queue.map(\.title)) == seededTitles
+        print("HARNESS shuffleAllProbe probe: index=\(idx) expected 0, rows \(beforeCount)->\(afterCount) expected equal, sameSet=\(sameSet) rolls=\(rolls), track=\(player.track.title)"); fflush(stdout)
+        player.note("shuffle all probe idx=\(idx) rows=\(afterCount) sameSet=\(sameSet) rolls=\(rolls)")
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let finalCount = player.queue.count
+        print("HARNESS shuffleAllProbe probe: restored rows=\(finalCount) expected=\(preRows.count)"); fflush(stdout)
+        player.note("shuffle all probe restored")
+        // Two-gate handoff: 63's probe gates on this marker instead of the
+        // capture ack, so its seed can't race this restore leg (CI
+        // 47941000118). The single finalizer moved to runDedupeProbe
+        // (dfef762 contract) — done.txt only after the last window's own
+        // restore, never from a concurrent timer (47722516304).
+        TestHarness.writeMarker(mode: "smoke", name: "62-shuffle-all-restored")
+    }
+
+    // 63-dedupe: 队列去重的净零探测——等 62 的 restored marker 串行化 (双门
+    // 契约), 种 6 行免挂流队列 (row2 复用 row0 的 bvid, 唯一一处重复), 开
+    // 队列 sheet 冻结「去重」按钮 marker 后 ack, 走 model 漏斗
+    // deduplicateQueue (plan→removeQueueIndices, 零网络腿): 断言 count 6→5、
+    // 游标不动 (在播行保留槽位)、移除后 bvid 无重复 (移走的是首现之外的那
+    // 份) + toast 落 note 链; 还原预态 (track 快照回挂) 后 finishSmoke 从
+    // 62 移交 (TestHarness 签名契约, 单点兜底)。
+    func runDedupeProbe() async {
+        // Serializes with 62's probe (two-gate handoff, CI 47941000118):
+        // the +3s dispatch fires while 62 still runs, so gate on 62's
+        // restored marker — the capture ack would resume this window at
+        // the same instant 62's restore leg started. Deep-drain budget
+        // 900s (see runLibrarySelectProbe).
+        print("HARNESS dedupeProbe probe: waiting for 62 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("62-shuffle-all-restored", retries: 3600) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS dedupeProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), seeding duplicate queue"); fflush(stdout)
+        player.harnessSeedDedupeQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let seededCount = player.queue.count
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        print("HARNESS dedupeProbe probe: queue presented count=\(seededCount), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "63-dedupe")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("63-dedupe") { cont.resume() }
+        }
+        let preTrack = player.track
+        let toast = player.deduplicateQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let afterCount = player.queue.count
+        let idx = player.queueIndex
+        let bvids = player.queue.map(\.bvid)
+        let unique = Set(bvids).count == bvids.count
+        print("HARNESS dedupeProbe probe: rows \(seededCount)->\(afterCount) expected \(seededCount - 1), index=\(idx) expected 0, unique=\(unique), toast=\(toast ?? "nil")"); fflush(stdout)
+        player.note("dedupe probe rows=\(afterCount) idx=\(idx) unique=\(unique) toast=\(toast ?? "nil")")
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let finalCount = player.queue.count
+        print("HARNESS dedupeProbe probe: restored rows=\(finalCount) expected=\(preRows.count)"); fflush(stdout)
+        player.note("dedupe probe restored")
+        // Evidence complete: done.txt only after this final probe's own
+        // restore — never from a concurrent timer (47722516304).
+        TestHarness.finishSmoke()
+    }
+
+    // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
+    // 免挂流队列 (1 在播+4 接续), 开队列 sheet 稳定后 removeQueue(at: 2)
+    // (撤销 pill 就地武装), 移出与 marker 同一 tick 落笔, 让 pill 的 5s
+    // 自动退役窗口整段留给截图 (31 截图无导航栏的教训: 判据别赌时序);
+    // ack 后 undoLastQueueRemoval 把行插回原位 (playing 游标不动), 队列
+    // 回到 5 行, note 链报 count/index/armed 三元判据; 本体无网络腿。
+    func runQueueUndoProbe() async {
+        // Serializes with 31's probe: the +3s dispatch fires while 31 still
+        // holds its ack, and seeding a fresh queue under 31's live drill
+        // sheet left 31's restore leg fighting a rewritten queue (CI
+        // 47671551568: 31 captured, then silence to the 440s ceiling — 32's
+        // marker never surfaced). Waiting for 31's ack before touching any
+        // model state makes the tail probes strictly sequential.
+        print("HARNESS queueUndoProbe probe: waiting for 31 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("31-playlist-select") { cont.resume() }
+        }
+        print("HARNESS queueUndoProbe probe: seeding 5-row queue"); fflush(stdout)
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS queueUndoProbe probe: queue count=\(player.queue.count) index=\(player.queueIndex), presenting sheet"); fflush(stdout)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.removeQueue(at: 2)
+        print("HARNESS queueUndoProbe probe: removed index=2 count=\(player.queue.count) armed=\(player.queueRemovalUndo != nil), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "32-queue-undo")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("32-queue-undo") { cont.resume() }
+        }
+        let restored = player.undoLastQueueRemoval()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS queueUndoProbe probe: undo=\(restored ?? "nil") count=\(player.queue.count) expected=5 index=\(player.queueIndex) expected=0 armed=\(player.queueRemovalUndo != nil)"); fflush(stdout)
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.note("undo probe restored")
+    }
+
+    /// 33-block-artist (feat 42 屏蔽歌手): the harness seeds the same 5-row
+    /// free-stream queue, blocks rows 1 and 2's two distinct artists, and
+    /// captures the queue sheet with both rows wearing the person.slash
+    /// badge. The probe then runs the pure blockedAdvance from row 1 (the
+    /// auto-advance's first candidate) and reports the landing row through
+    /// the note chain, un-blocks both artists, and reports the restored
+    /// empty set. 本体无网络腿 (31/32 的免挂流契约)。
+    func runBlockArtistProbe() async {
+        // Same serialization contract as 32: the +3s dispatch fires while 32
+        // still holds its ack, so the probe waits for 32's ack before any
+        // seed or block toggle touches the model.
+        print("HARNESS blockArtistProbe probe: waiting for 32 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("32-queue-undo") { cont.resume() }
+        }
+        print("HARNESS blockArtistProbe probe: seeding 5-row queue"); fflush(stdout)
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let blockedNames = [player.queue[1].artist, player.queue[2].artist]
+        for name in blockedNames where !player.blockedArtists.contains(name) {
+            player.toggleBlockedArtist(name)
+        }
+        print("HARNESS blockArtistProbe probe: blocked count=\(player.blockedArtists.count) expected=2, presenting sheet"); fflush(stdout)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let advance = PlaybackState.blockedAdvance(
+            startingAt: 1,
+            count: player.queue.count,
+            artists: player.queue.map(\.artist),
+            blocked: player.blockedArtists
+        )
+        print("HARNESS blockArtistProbe probe: advance from 1 = \(advance ?? -1) expected=3, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "33-block-artist")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("33-block-artist") { cont.resume() }
+        }
+        for name in blockedNames { player.toggleBlockedArtist(name) }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS blockArtistProbe probe: restored blocked=\(player.blockedArtists.count) expected=0"); fflush(stdout)
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.note("block artist probe restored")
+    }
+
+    /// 34-danmaku-block (feat 43 弹幕关键词屏蔽): the harness blocks the
+    /// DM01/DM02 keywords while the seeded danmaku's t=0 row fills all six
+    /// lanes, then presents the fullscreen video so the capture freezes the
+    /// overlay with the two blocked lanes gone (DM00..DM05 minus DM01/02 —
+    /// 4 of 6 lanes). Un-blocks and closes fullscreen net-zero. 本体无网络腿
+    /// (31-33 的免挂流契约; harnessSeedDanmaku 整体替换幂等, 重调安全)。
+    func runDanmakuBlockProbe() async {
+        // Same serialization contract as 33: the +3s dispatch fires while 33
+        // still holds its ack, so the probe waits for 33's ack before any
+        // keyword or fullscreen state changes.
+        print("HARNESS danmakuBlockProbe probe: waiting for 33 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("33-block-artist") { cont.resume() }
+        }
+        print("HARNESS danmakuBlockProbe probe: blocking DM01/DM02"); fflush(stdout)
+        player.addDanmakuKeyword("DM01")
+        player.addDanmakuKeyword("DM02")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        print("HARNESS danmakuBlockProbe probe: keywords=\(player.danmakuKeywords), seeding danmaku, presenting fullscreen"); fflush(stdout)
+        player.harnessSeedDanmaku()
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuBlockProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "34-danmaku-block")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("34-danmaku-block") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.removeDanmakuKeyword("DM01")
+        player.removeDanmakuKeyword("DM02")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuBlockProbe probe: restored keywords=\(player.danmakuKeywords.count) expected=0"); fflush(stdout)
+        player.note("danmaku block probe restored")
+    }
+
+    /// 35-danmaku-density: the drawer's 密度 cap, probed with the same
+    /// net-zero contract as 34. The cap arms through the persisted probe
+    /// channel ("danmaku_density_cap") that VideoFullscreenView's state
+    /// seeds from, so the freshly presented fullscreen view renders with
+    /// cap 3 — the t=0 seed has six comments across the lane grid, and
+    /// only the earliest three survive the cap in the capture. Restore
+    /// rewrites the channel to 0 so the next open re-reads 不限.
+    func runDanmakuDensityProbe() async {
+        // Same serialization contract as 34: the +3s dispatch fires while
+        // 34 still holds its ack, so the probe waits for 34's ack before
+        // touching the density channel or fullscreen state.
+        print("HARNESS danmakuDensityProbe probe: waiting for 34 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("34-danmaku-block") { cont.resume() }
+        }
+        print("HARNESS danmakuDensityProbe probe: arming cap=3, seeding danmaku, presenting fullscreen"); fflush(stdout)
+        UserDefaults.standard.set(3, forKey: "danmaku_density_cap")
+        player.harnessSeedDanmaku()
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuDensityProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "35-danmaku-density")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("35-danmaku-density") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        UserDefaults.standard.set(0, forKey: "danmaku_density_cap")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuDensityProbe probe: restored cap=\(UserDefaults.standard.integer(forKey: "danmaku_density_cap")) expected=0"); fflush(stdout)
+        player.note("danmaku density probe restored")
+    }
+
+    /// 36-danmaku-size: the drawer's 字号 scale, probed with the same
+    /// net-zero contract as 35. The scale arms through the persisted probe
+    /// channel ("danmaku_font_scale") that VideoFullscreenView's state
+    /// seeds from, so the freshly presented fullscreen view renders the
+    /// comment glyphs at 大 (15pt → 21pt) in the capture. Restore
+    /// rewrites the channel to 1.0 so the next open re-reads 标准.
+    func runDanmakuSizeProbe() async {
+        // Same serialization contract as 35: the +3s dispatch fires while
+        // 35 still holds its ack, so the probe waits for 35's ack before
+        // touching the scale channel or fullscreen state.
+        print("HARNESS danmakuSizeProbe probe: waiting for 35 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("35-danmaku-density") { cont.resume() }
+        }
+        print("HARNESS danmakuSizeProbe probe: arming scale=1.4, seeding danmaku, presenting fullscreen"); fflush(stdout)
+        UserDefaults.standard.set(1.4, forKey: "danmaku_font_scale")
+        player.harnessSeedDanmaku()
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuSizeProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "36-danmaku-size")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("36-danmaku-size") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        UserDefaults.standard.set(1.0, forKey: "danmaku_font_scale")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuSizeProbe probe: restored scale=\(UserDefaults.standard.double(forKey: "danmaku_font_scale")) expected=1.0"); fflush(stdout)
+        player.note("danmaku size probe restored")
+    }
+
+    /// 37-danmaku-persist: the drawer's opacity/speed persistence, probed
+    /// with the same net-zero contract as 35/36. Unlike those channel-only
+    /// probes, the arm here walks the model's own persisted setters (the
+    /// feature under test): opacity 0.5 (淡) and speed 0.75 (慢速) land in
+    /// UserDefaults, then the "danmaku_drawer_open" drill key makes the
+    /// fullscreen onAppear present the drawer, so the capture freezes the
+    /// highlighted 淡/慢速 chips. Restore walks the same setters back to
+    /// 1.0/1.0, proving the round-trip ends net-zero.
+    func runDanmakuPersistProbe() async {
+        // Same serialization contract as 36: the +3s dispatch fires while
+        // 36 still holds its ack, so the probe waits for 36's ack before
+        // touching the model's values or fullscreen state.
+        print("HARNESS danmakuPersistProbe probe: waiting for 36 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("36-danmaku-size") { cont.resume() }
+        }
+        print("HARNESS danmakuPersistProbe probe: arming opacity=0.5 speed=0.75, opening drawer via drill"); fflush(stdout)
+        player.setDanmakuOpacity(0.5)
+        player.setDanmakuSpeed(0.75)
+        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuPersistProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "37-danmaku-persist")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("37-danmaku-persist") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.setDanmakuOpacity(1.0)
+        player.setDanmakuSpeed(1.0)
+        // Belt-and-suspenders: onAppear already consumes the drill key,
+        // but clearing it here keeps a failed arm from leaking into the
+        // next smoke run's first fullscreen presentation.
+        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuPersistProbe probe: restored opacity=\(UserDefaults.standard.double(forKey: "danmaku_opacity")) speed=\(UserDefaults.standard.double(forKey: "danmaku_speed")) expected=1.0/1.0"); fflush(stdout)
+        player.note("danmaku persist probe restored")
+    }
+
+    /// 38-lyric-card: the lyric share card, probed with the same net-zero
+    /// contract as 22/24. The sample head re-syncs (its built-in LRC keeps
+    /// the lyrics sheet meaningful — 47603161461 proved search/radio tracks
+    /// carry lyrics: []), the lyrics sheet presents, then the card sheet
+    /// renders the ImageRenderer share card over it — the capture freezes
+    /// the rendered card. Restore closes both sheets; no stores are
+    /// touched, so nothing else can leak.
+    func runLyricCardProbe() async {
+        // Same serialization contract as 37: the +3s dispatch fires while
+        // 37 still holds its ack, so the probe waits before presenting.
+        print("HARNESS lyricCardProbe probe: waiting for 37 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("37-danmaku-persist") { cont.resume() }
+        }
+        print("HARNESS lyricCardProbe probe: sample head + lyrics sheet"); fflush(stdout)
+        player.harnessShowSampleHead()
+        player.harnessPresentLyrics()
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        print("HARNESS lyricCardProbe probe: presenting card sheet, track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
+        player.isLyricCardPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS lyricCardProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "38-lyric-card")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("38-lyric-card") { cont.resume() }
+        }
+        player.isLyricCardPresented = false
+        player.isLyricsPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS lyricCardProbe probe: card=\(player.isLyricCardPresented) lyrics=\(player.isLyricsPresented) restored"); fflush(stdout)
+        player.note("lyric card probe restored")
+    }
+
+    /// 48-danmaku-offset: the drawer's 校时 timeline offset, probed with
+    /// the same net-zero contract as 37. The arm walks the model's own
+    /// persisted setter (the feature under test): +3s lands in
+    /// UserDefaults, the "danmaku_drawer_open" drill key presents the
+    /// drawer so the capture freezes the 校时 +3s chip, and the t=0 seeds'
+    /// lanes sit empty behind it — at the buffered clock 0:00 a +3s delay
+    /// holds every comment three seconds into the future, so the shifted
+    /// sample point re-derives nothing to draw (runs 34-37 froze the same
+    /// seeds filling the lanes, the pixel contrast). Restore walks the same
+    /// setter back to 0s. 本体无网络腿 (31-33 的免挂流契约)。
+    func runDanmakuOffsetProbe() async {
+        // Same serialization contract as 38: the +3s dispatch fires while
+        // 38 still holds its ack, so the probe waits for 38's ack before
+        // touching the model's offset or fullscreen state.
+        print("HARNESS danmakuOffsetProbe probe: waiting for 38 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("38-lyric-card") { cont.resume() }
+        }
+        print("HARNESS danmakuOffsetProbe probe: arming offset=+3s, seeding danmaku, opening drawer via drill"); fflush(stdout)
+        player.setDanmakuTimelineOffset(3.0)
+        player.harnessSeedDanmaku()
+        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS danmakuOffsetProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "48-danmaku-offset")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("48-danmaku-offset") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.setDanmakuTimelineOffset(0)
+        // Belt-and-suspenders: onAppear already consumes the drill key,
+        // but clearing it here keeps a failed arm from leaking into the
+        // next smoke run's first fullscreen presentation.
+        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS danmakuOffsetProbe probe: restored offset=\(UserDefaults.standard.double(forKey: "danmaku_offset")) expected=0"); fflush(stdout)
+        player.note("danmaku offset probe restored")
+    }
+
+    func runVideoGravityProbe() async {
+        // Same serialization contract as 48: the +3s dispatch fires while
+        // 48 still holds its ack, so the probe waits for 48's ack before
+        // touching the model's gravity or fullscreen state.
+        print("HARNESS videoGravityProbe probe: waiting for 48 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("48-danmaku-offset") { cont.resume() }
+        }
+        print("HARNESS videoGravityProbe probe: arming gravity=fill, opening fullscreen"); fflush(stdout)
+        player.setVideoGravity("fill")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS videoGravityProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "49-video-gravity")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("49-video-gravity") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.setVideoGravity("fit")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS videoGravityProbe probe: restored gravity=\(UserDefaults.standard.string(forKey: "video_gravity") ?? "") expected=fit"); fflush(stdout)
+        player.note("video gravity probe restored")
+    }
+
+    func runBackdropProbe() async {
+        // Same serialization contract as 49: the +3s dispatch fires while
+        // 49 still holds its ack, so the probe waits before touching the
+        // model's persisted backdrop. No fullscreen presentation here — the
+        // feature's body is the player column's own backdrop, so the
+        // capture freezes it in place (the plain-foreground contract the
+        // 16-18 family already rides). A saturated orange (#ff6633) sits
+        // far from the brand maroon, so the gradient's pixel verdict is
+        // unambiguous, and the restore writes the neutral seed back.
+        print("HARNESS backdropProbe probe: waiting for 49 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("49-video-gravity") { cont.resume() }
+        }
+        print("HARNESS backdropProbe probe: arming backdrop=#ff6633"); fflush(stdout)
+        player.setDominantBackdrop("#ff6633")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS backdropProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "50-backdrop")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("50-backdrop") { cont.resume() }
+        }
+        player.setDominantBackdrop("")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS backdropProbe probe: restored backdrop=\(UserDefaults.standard.string(forKey: "dominant_backdrop") ?? "") expected=empty"); fflush(stdout)
+        player.note("dominant backdrop probe restored")
+    }
+
+    func runABLoopProbe() async {
+        // Same serialization contract as 50: the +3s dispatch fires while
+        // 50 still holds its ack, so the probe waits before touching the
+        // model's loop window. The arming walks the chip's real two-step
+        // path (A first, then B) through the same setter the chip drives,
+        // then the fullscreen cover freezes the armed chip — filled white
+        // reading A-B 25-75% next to the 画面 chip — while the tick gate
+        // underneath is core-pinned. The restore clears the window and
+        // closes the cover: session state only, nothing persisted.
+        print("HARNESS abLoopProbe probe: waiting for 50 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("50-backdrop") { cont.resume() }
+        }
+        print("HARNESS abLoopProbe probe: arming A=0.25"); fflush(stdout)
+        player.setABLoop(start: 0.25, end: nil)
+        print("HARNESS abLoopProbe probe: arming B=0.75"); fflush(stdout)
+        player.setABLoop(start: 0.25, end: 0.75)
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS abLoopProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "51-abloop")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("51-abloop") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        player.clearABLoop()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS abLoopProbe probe: restored a=\(String(describing: player.abLoopStart)) b=\(String(describing: player.abLoopEnd)) expected=nil nil"); fflush(stdout)
+        player.note("a-b loop probe restored")
+    }
+
+    func runClearPlayedProbe() async {
+        // Same serialization contract as 51: the +3s dispatch fires while 51
+        // still holds its ack, so the probe waits before touching the queue.
+        // The trim walks the feature's own path: snapshot the pre-state
+        // queue, seed five rows with the cursor parked on row 2, run the
+        // model's clearPlayed() (removing the two played rows), and the
+        // queue sheet freezes the POST-trim list — three rows with the
+        // cursor on the former row 2, its toolbar reading the new 清除已播
+        // button (disabled at index 0) beside its tail-clear sibling. The
+        // restore writes the captured Any? pre-state back untouched; the
+        // trim math itself is core-pinned.
+        print("HARNESS clearPlayedProbe probe: waiting for 51 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("51-abloop") { cont.resume() }
+        }
+        let snap = player.harnessSnapshotQueue()
+        print("HARNESS clearPlayedProbe probe: pre-state index=\(snap.index) rowsCaptured=\(snap.rows != nil)"); fflush(stdout)
+        player.harnessSeedQueue()
+        print("HARNESS clearPlayedProbe probe: seeded, trimming played prefix"); fflush(stdout)
+        let toast = player.clearPlayed()
+        print("HARNESS clearPlayedProbe probe: toast=\(toast ?? "nil") count=\(player.queue.count) index=\(player.queueIndex) expected=3/0"); fflush(stdout)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS clearPlayedProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "52-clear-played")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("52-clear-played") { cont.resume() }
+        }
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: snap.rows, storedIndex: snap.index, storedTrack: snap.track)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS clearPlayedProbe probe: restored index=\(player.queueIndex) count=\(player.queue.count) expected=\(snap.index)/\(snap.rows.map { (($0 as? [DemoTrack])?.count ?? -1) } ?? -1)"); fflush(stdout)
+        player.note("clear played probe restored")
+    }
+
+    func runBufferedBarProbe() async {
+        // The buffered-bar probe used to be the lane's one production mount:
+        // it planted the sample bvid as a search hit and rode the
+        // playSearchResult chain, polling loadedTimeRanges for a nonzero
+        // bufferedProgress. Under the CI CDN gauntlet that resolve is a
+        // WAF dice roll — run 47819551512 landed a dead stream, and the
+        // failure surface (retry banner over a dark player) survived the
+        // data-only restore and contaminated 55/56/57. The lane now rides
+        // the no-stream contract (harnessShowSampleHead): the queue and the
+        // sounding track stay exactly as 52's restore left them, the
+        // harness pins the bar's rendered width at 0.62, and the capture
+        // freezes the ScrubSlider's trailing buffered capsule. The fraction
+        // arithmetic behind the width is core-pinned (bufferedFraction),
+        // so the screenshot only has to prove the render, not re-derive the
+        // number from a live stream.
+        print("HARNESS bufferedBarProbe probe: waiting for 52 ack"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("52-clear-played") { cont.resume() }
+        }
+        print("HARNESS bufferedBarProbe probe: pre-state index=\(player.queueIndex) count=\(player.queue.count)"); fflush(stdout)
+        player.harnessBufferedOverride = 0.62
+        // The bar refreshes on the 0.5s sync tick's progress write, so hold
+        // slightly past one tick before presenting.
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS bufferedBarProbe probe: buffered=\(Int(player.bufferedProgress * 100))% pinned, presenting cover"); fflush(stdout)
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS bufferedBarProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "53-buffered-bar")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("53-buffered-bar") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessBufferedOverride = nil
+        print("HARNESS bufferedBarProbe probe: restored override=nil buffered=\(Int(player.bufferedProgress * 100))%"); fflush(stdout)
+        player.note("buffered bar probe restored")
+        // done.txt rides the final probe's own completion
+        // (runDrivingProbe), never a concurrent timer (47722516304).
+    }
+
+    /// 55-driving smoke lane: waits for 53's ack (serial ack chain), lifts
+    /// the always-dark simplified player (the menu item's own cover — no
+    /// network leg), freezes the driving surface at the marker and restores
+    /// the base player after the ack. Zero-state: presentation toggle only.
+    func runDrivingProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("53-buffered-bar") { cont.resume() }
+        }
+        isDrivingPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS drivingProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "55-driving")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("55-driving") { cont.resume() }
+        }
+        isDrivingPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS drivingProbe probe: restored"); fflush(stdout)
+        player.note("driving mode probe restored")
+        // done.txt no longer lands here — the single finalizer moved to the
+        // next lane's own completion (runNerdStatsProbe, dfef762 contract).
+    }
+
+    /// 56-nerdstats smoke lane: waits for 55's ack (serial ack chain),
+    /// lifts the stats-for-nerds sheet (the menu item's own sheet — no
+    /// network leg), freezes the diagnostic rows at the marker and closes
+    /// the sheet after the ack. Zero-state: presentation toggle only.
+    func runNerdStatsProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("55-driving") { cont.resume() }
+        }
+        // Both this probe and runDrivingProbe resume on the same ack-55, so
+        // the sheet request must wait out the cover's dismissal (run 47801218688:
+        // presenting into a live dismissal swallowed the sheet and the capture
+        // froze the bare player) before it can attach.
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isNerdStatsPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS nerdStatsProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "56-nerdstats")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("56-nerdstats") { cont.resume() }
+        }
+        player.isNerdStatsPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS nerdStatsProbe probe: restored"); fflush(stdout)
+        player.note("stats for nerds probe restored")
+    }
+
+    /// 57-captions smoke lane: waits for 56's ack (serial ack chain),
+    /// staggers out the stats sheet's restore window, arms the persisted
+    /// subtitle switch through the model setter and seeds ASCII cues every
+    /// 2.5s (the sample archive's real CC list is empty — no network leg),
+    /// presents the fullscreen cover (the overlay mounts there only —
+    /// 11360: the inline artwork square is too cramped — and the restored
+    /// surface here is the standard player, so run 47828336936's capture
+    /// showed artwork with no caption despite a live seed), freezes the
+    /// bottom scrim caption at the marker and clears the seed after the
+    /// ack. Zero-state: switch flip + in-memory seed only; the cover is
+    /// closed before the seed clears so the final window ends drained.
+    func runSubtitleProbe() async {
+        // Deep-drain budget (see runLibrarySelectProbe): this wait also
+        // anchors at 56's +3 dispatch and spans the whole 37→56 chain
+        // (~60s — razor-thin against the default 60s timeout in
+        // CI 47933830335, one added middle window from expiring too).
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("56-nerdstats", retries: 3600) { cont.resume() }
+        }
+        // runNerdStatsProbe closes its sheet ~0.8s after this same ack
+        // (47801218688: presenting into a live dismissal window swallows
+        // the next presentation), so stagger before arming.
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        if !player.isSubtitlesOn { player.setSubtitlesOn(true) }
+        player.harnessSeedSubtitles()
+        // Same affordance presentFullscreen uses: the caption overlay only
+        // mounts inside the fullscreen cover, so present it or the capture
+        // lands on the artwork surface with nothing to show.
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS subtitleProbe probe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "57-captions")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("57-captions") { cont.resume() }
+        }
+        // Drain the cover before the seed clears (smoke-final-window
+        // contract: the last window must end with an empty stack).
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessClearSubtitles()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS subtitleProbe probe: restored"); fflush(stdout)
+        player.note("captions probe restored")
+        // Gate 1 of the two-gate handoff (see TestHarness.waitForMarker):
+        // 60 gates on this restored marker instead of ack-57-captions,
+        // which would resume 60 at the same instant this restore leg runs.
+        TestHarness.writeMarker(mode: "smoke", name: "57-captions-restored")
+    }
+}
+#endif

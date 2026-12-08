@@ -8,11 +8,22 @@
 
 /* Begin PBXBuildFile section */
 		AA00002000000000000000AAB /* YouTubeMusicApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00002000000000000000AAA /* YouTubeMusicApp.swift */; };
+		AACC0200000000000000000C /* VideoViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000C /* VideoViews.swift */; };
+		AACC0200000000000000000B /* CacheView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000B /* CacheView.swift */; };
+		AACC0200000000000000000A /* QueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000A /* QueueView.swift */; };
+		AACC02000000000000000009 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000009 /* LibraryView.swift */; };
+		AACC02000000000000000008 /* MusicSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000008 /* MusicSearchView.swift */; };
+		AACC02000000000000000007 /* CommentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000007 /* CommentsView.swift */; };
+		AACC02000000000000000006 /* PlaybackStatsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000006 /* PlaybackStatsViews.swift */; };
+		AACC02000000000000000005 /* LyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000005 /* LyricsView.swift */; };
+		AACC02000000000000000004 /* PlayerComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000004 /* PlayerComponents.swift */; };
+		AACC02000000000000000003 /* MusicHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000003 /* MusicHomeView.swift */; };
+		AACC02000000000000000002 /* MusicCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000002 /* MusicCatalog.swift */; };
+		AACC02000000000000000001 /* MusicPlayerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000001 /* MusicPlayerModel.swift */; };
 		AA00001200000000000000AAB /* TestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00001200000000000000AAA /* TestHarness.swift */; };
 		AA00003000000000000000AAB /* PlaybackState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00003000000000000000AAA /* PlaybackState.swift */; };
 		AA00004000000000000000AAB /* BilibiliStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00004000000000000000AAA /* BilibiliStream.swift */; };
 		AA00004000000000000000AAF /* BiliDirect.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00004000000000000000AAE /* BiliDirect.swift */; };
-		AA00004000000000000000AAD /* BilibiliRelated.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00004000000000000000AAC /* BilibiliRelated.swift */; };
 		AA00005000000000000000AAB /* StreamProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00005000000000000000AAA /* StreamProxy.swift */; };
 		AA00006000000000000000AAB /* Lyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00006000000000000000AAA /* Lyrics.swift */; };
 		AA00009000000000000000AAH /* PlayMusicIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00009000000000000000AAG /* PlayMusicIntents.swift */; };
@@ -55,11 +66,22 @@
 
 /* Begin PBXFileReference section */
 		AA00002000000000000000AAA /* YouTubeMusicApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeMusicApp.swift; sourceTree = "<group>"; };
+		AACC0100000000000000000C /* VideoViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoViews.swift; sourceTree = "<group>"; };
+		AACC0100000000000000000B /* CacheView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheView.swift; sourceTree = "<group>"; };
+		AACC0100000000000000000A /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueView.swift; sourceTree = "<group>"; };
+		AACC01000000000000000009 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		AACC01000000000000000008 /* MusicSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSearchView.swift; sourceTree = "<group>"; };
+		AACC01000000000000000007 /* CommentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsView.swift; sourceTree = "<group>"; };
+		AACC01000000000000000006 /* PlaybackStatsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackStatsViews.swift; sourceTree = "<group>"; };
+		AACC01000000000000000005 /* LyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsView.swift; sourceTree = "<group>"; };
+		AACC01000000000000000004 /* PlayerComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerComponents.swift; sourceTree = "<group>"; };
+		AACC01000000000000000003 /* MusicHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeView.swift; sourceTree = "<group>"; };
+		AACC01000000000000000002 /* MusicCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicCatalog.swift; sourceTree = "<group>"; };
+		AACC01000000000000000001 /* MusicPlayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayerModel.swift; sourceTree = "<group>"; };
 		AA00001200000000000000AAA /* TestHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestHarness.swift; sourceTree = "<group>"; };
 		AA00003000000000000000AAA /* PlaybackState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackState.swift; sourceTree = "<group>"; };
 		AA00004000000000000000AAA /* BilibiliStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliStream.swift; sourceTree = "<group>"; };
 		AA00004000000000000000AAE /* BiliDirect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiliDirect.swift; sourceTree = "<group>"; };
-		AA00004000000000000000AAC /* BilibiliRelated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliRelated.swift; sourceTree = "<group>"; };
 		AA00005000000000000000AAA /* StreamProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamProxy.swift; sourceTree = "<group>"; };
 		AA00006000000000000000AAA /* Lyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lyrics.swift; sourceTree = "<group>"; };
 		AA00009000000000000000AAG /* PlayMusicIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayMusicIntents.swift; sourceTree = "<group>"; };
@@ -119,11 +141,22 @@
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
 				AA00002000000000000000AAA /* YouTubeMusicApp.swift */,
+				AACC0100000000000000000C /* VideoViews.swift */,
+				AACC0100000000000000000B /* CacheView.swift */,
+				AACC0100000000000000000A /* QueueView.swift */,
+				AACC01000000000000000009 /* LibraryView.swift */,
+				AACC01000000000000000008 /* MusicSearchView.swift */,
+				AACC01000000000000000007 /* CommentsView.swift */,
+				AACC01000000000000000006 /* PlaybackStatsViews.swift */,
+				AACC01000000000000000005 /* LyricsView.swift */,
+				AACC01000000000000000004 /* PlayerComponents.swift */,
+				AACC01000000000000000003 /* MusicHomeView.swift */,
+				AACC01000000000000000002 /* MusicCatalog.swift */,
+				AACC01000000000000000001 /* MusicPlayerModel.swift */,
 				AA00001200000000000000AAA /* TestHarness.swift */,
 				AA00003000000000000000AAA /* PlaybackState.swift */,
 				AA00004000000000000000AAA /* BilibiliStream.swift */,
 				AA00004000000000000000AAE /* BiliDirect.swift */,
-				AA00004000000000000000AAC /* BilibiliRelated.swift */,
 				AA00005000000000000000AAA /* StreamProxy.swift */,
 				AA00006000000000000000AAA /* Lyrics.swift */,
 				AA00009000000000000000AAG /* PlayMusicIntents.swift */,
@@ -241,11 +274,22 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA00002000000000000000AAB /* YouTubeMusicApp.swift in Sources */,
+				AACC0200000000000000000C /* VideoViews.swift in Sources */,
+				AACC0200000000000000000B /* CacheView.swift in Sources */,
+				AACC0200000000000000000A /* QueueView.swift in Sources */,
+				AACC02000000000000000009 /* LibraryView.swift in Sources */,
+				AACC02000000000000000008 /* MusicSearchView.swift in Sources */,
+				AACC02000000000000000007 /* CommentsView.swift in Sources */,
+				AACC02000000000000000006 /* PlaybackStatsViews.swift in Sources */,
+				AACC02000000000000000005 /* LyricsView.swift in Sources */,
+				AACC02000000000000000004 /* PlayerComponents.swift in Sources */,
+				AACC02000000000000000003 /* MusicHomeView.swift in Sources */,
+				AACC02000000000000000002 /* MusicCatalog.swift in Sources */,
+				AACC02000000000000000001 /* MusicPlayerModel.swift in Sources */,
 				AA00001200000000000000AAB /* TestHarness.swift in Sources */,
 				AA00003000000000000000AAB /* PlaybackState.swift in Sources */,
 				AA00004000000000000000AAB /* BilibiliStream.swift in Sources */,
 				AA00004000000000000000AAF /* BiliDirect.swift in Sources */,
-				AA00004000000000000000AAD /* BilibiliRelated.swift in Sources */,
 				AA00005000000000000000AAB /* StreamProxy.swift in Sources */,
 				AA00006000000000000000AAB /* Lyrics.swift in Sources */,
 				AA00009000000000000000AAH /* PlayMusicIntents.swift in Sources */,

@@ -7,3 +7,7 @@ autotest/
 __pycache__/
 build/
 ci3[0-9]*/
+/evidence/
+/evidence[0-9]*/
+/ipad31/
+/*-console.txt

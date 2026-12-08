@@ -1,0 +1,1304 @@
+import SwiftUI
+
+/// The Songs library sheet (YTM's Library → Songs): every queue track
+/// under search, liked-only, and one of three sort orders. The ordering
+/// lives in the pure `PlaybackState.libraryRows` so the core test layer
+/// pins it.
+struct LibraryView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @State private var query = ""
+    @State private var likedOnly = false
+    /// feat 54 (YTM's subscribed channels): the 我的关注 filter keeps only
+    /// the rows whose artist is followed, layered after the query + liked
+    /// filters like the liked-only toggle.
+    @State private var followedOnly = false
+    @State private var sort: PlaybackState.LibrarySort = .title
+    /// feat 60 (YTM's multi-select): the 曲库 batch mode, mirroring the
+    /// playlist detail's checked rows — the selection holds queue indices,
+    /// so actions ride the same pure batch helpers.
+    @State private var isSelecting = false
+    @State private var selection: Set<Int> = []
+
+    /// Queue indices surviving the query + liked filters, the followed
+    /// pass and the chosen sort — through the shared pure composite, so
+    /// the row list and the 全部随机播放 button see one ordering (62).
+    private var visibleIndices: [Int] {
+        PlaybackState.libraryVisibleIndices(
+            rows: player.queue.enumerated().map { row in
+                (index: row.offset,
+                 title: row.element.title,
+                 artist: row.element.artist,
+                 duration: row.element.duration)
+            },
+            bvids: player.queue.map(\.bvid),
+            counts: player.playCounts,
+            recentBvids: player.recentBvids,
+            likedBvids: player.likedBvids,
+            followedArtists: player.followedArtists,
+            query: query,
+            likedOnly: likedOnly,
+            followedOnly: followedOnly,
+            sort: sort)
+    }
+
+    var body: some View {
+        let visible = visibleIndices
+        @Bindable var player = player
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(Color.secondary)
+                    TextField("搜索曲库", text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(.quaternary, in: Capsule())
+                .padding(.horizontal, PlayerStyle.sidePadding)
+                .padding(.top, 8)
+                // The batch pills live in their own @ViewBuilder var: the
+                // 15-era body sat at the type-check cliff and the
+                // multiselect additions pushed the whole-body constraint
+                // graph over (CI 47926227294 timed out at `var body` and
+                // cascaded bogus scope errors into exitSelection).
+                batchPills
+                // 62's 全部随机播放 pill (YTM's Library Songs shuffle):
+                // a fresh roll over exactly the rows the sheet shows —
+                // hidden in batch mode, where selection owns the rows.
+                if !isSelecting {
+                    LibraryShuffleButton(disabled: visible.isEmpty) {
+                        Task { await player.playLibraryShuffled(indices: visibleIndices) }
+                    }
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.top, 8)
+                }
+                // Sort chips (YTM's 排序依据 row) plus the liked-only
+                // toggle. Fixed size: squeezed CJK glyphs vanish.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(PlaybackState.LibrarySort.allCases, id: \.self) { candidate in
+                            Button {
+                                sort = candidate
+                            } label: {
+                                Text(candidate.label)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(sort == candidate ? Color.primary : Color.secondary)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 32)
+                                    .background(sort == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
+                                    .fixedSize()
+                            }
+                        }
+                        Button {
+                            likedOnly.toggle()
+                        } label: {
+                            Text(likedOnly ? "仅收藏 ✓" : "仅收藏")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(likedOnly ? Color.primary : Color.secondary)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(likedOnly ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
+                                .fixedSize()
+                        }
+                        Button {
+                            followedOnly.toggle()
+                        } label: {
+                            Text(followedOnly ? "我的关注 ✓" : "我的关注")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(followedOnly ? Color.primary : Color.secondary)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(followedOnly ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
+                                .fixedSize()
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                }
+                .padding(.top, 6)
+                List {
+                    // 播放历史 entry (YTM's History page lives in the
+                    // library): opens the History sheet over this sheet,
+                    // every store entry bucketed by day.
+                    Section {
+                        Button {
+                            player.isHistoryPresented = true
+                        } label: {
+                            Label("播放历史", systemImage: "clock.arrow.circlepath")
+                                .foregroundStyle(Color.primary)
+                        }
+                    }
+                    // 电台 (YTM's Library → radio seeds): the tracks 加入
+                    // 电台-ed from the row menus, newest first. A seed row
+                    // taps through the same playSearchResult lane the search
+                    // sheet uses — firstCID resolution covers the bvid-only
+                    // shape, and a seed already queued plays in place.
+                    if !player.radioSeedBvids.isEmpty {
+                        Section("电台 · \(player.radioSeedBvids.count)") {
+                            ForEach(player.radioSeedBvids, id: \.self) { bvid in
+                                if let seed = player.radioSeeds[bvid] {
+                                    Button {
+                                        Task {
+                                            await player.playSearchResult(
+                                                BiliSearchItem(bvid: bvid, title: seed.title, author: "",
+                                                               durationSeconds: 0, pic: nil, play: 0),
+                                                album: "电台")
+                                        }
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(seed.title)
+                                                .font(.body)
+                                                .foregroundStyle(Color.primary)
+                                                .lineLimit(1)
+                                            Text(Date(timeIntervalSince1970: seed.at), style: .relative)
+                                                .font(.footnote)
+                                                .foregroundStyle(Color.secondary)
+                                                .lineLimit(1)
+                                            // 播放中标记：radio on 且队列头就是
+                                            // 这颗种子时点亮（与 titleBlock 的
+                                            // 电台运行态行同源条件）。
+                                            if player.isRadioOn && player.queue.first?.bvid == bvid {
+                                                HStack(spacing: 4) {
+                                                    Image(systemName: "dot.radiowaves.left.and.right")
+                                                        .font(.caption2)
+                                                        .foregroundStyle(Color.secondary)
+                                                    Text("播放中")
+                                                        .font(.footnote)
+                                                        .foregroundStyle(Color.secondary)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        // 开始电台 (YTM's Start radio): the
+                                        // seed rides startSearchResultRadio —
+                                        // the bvid-only shape resolves its cid
+                                        // through the same firstCID lane the
+                                        // row tap uses, then seedRadio takes
+                                        // the queue over with related songs
+                                        // behind it and the radio toggle on.
+                                        Button {
+                                            Task {
+                                                await player.startSearchResultRadio(
+                                                    BiliSearchItem(bvid: bvid, title: seed.title, author: "",
+                                                                   durationSeconds: 0, pic: nil, play: 0),
+                                                    album: "电台")
+                                            }
+                                        } label: {
+                                            Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
+                                        }
+                                        Button {
+                                            player.removeRadioSeed(bvid: bvid)
+                                        } label: {
+                                            Label("从电台移出", systemImage: "dot.radiowaves.left.and.right.slash")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ForEach(visible, id: \.self) { index in
+                        LibraryRowButton(
+                            index: index,
+                            isSelecting: isSelecting,
+                            isChecked: selection.contains(index),
+                            onToggle: {
+                                if selection.contains(index) {
+                                    selection.remove(index)
+                                } else {
+                                    selection.insert(index)
+                                }
+                            },
+                            onPlay: { Task { await player.play(at: index) } },
+                            onEnterSelection: {
+                                isSelecting = true
+                                selection.insert(index)
+                            })
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle("曲库")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // feat 60: while selecting the trailing 完成 ends the batch
+                // mode instead of the sheet (the playlist detail's exit).
+                ToolbarItem(placement: .topBarTrailing) {
+                    if isSelecting {
+                        Button("完成") { exitSelection() }
+                    } else {
+                        Button("完成") { player.isLibraryPresented = false }
+                    }
+                }
+            }
+            .onAppear {
+                // 60-library-multiselect's净零 probe drill: the harness
+                // lands directly in the batch mode with the first two
+                // visible rows checked (31-playlist-select's pattern).
+                if player.harnessLibrarySelectDrill && !isSelecting {
+                    isSelecting = true
+                    selection = Set(visibleIndices.prefix(2))
+                }
+            }
+        }
+        // The History sheet lives over the 曲库 sheet (its 播放历史 entry is
+        // the opener), on the view that actually holds a @Bindable player —
+        // QueueView's @Environment has no $player projection (CI 47619089459).
+        .sheet(isPresented: $player.isHistoryPresented) {
+            HistoryPage().environment(player)
+        }
+    }
+
+    /// 60's batch pills (extracted from the sheet body: the whole-body
+    /// constraint graph blew the type-check budget in CI 47926227294).
+    /// A @ViewBuilder var keeps the if-branching legal outside `body`.
+    @ViewBuilder
+    private var batchPills: some View {
+        if isSelecting {
+            // Multi-select action pills (the playlist detail's
+            // checked-row toolbar, over queue indices): the batch
+            // runs through the same pure helpers, and the removal
+            // pill silently drops the sounding row on the model
+            // side.
+            HStack(spacing: 10) {
+                Button {
+                    if selection.count == visibleIndices.count {
+                        selection = []
+                    } else {
+                        selection = Set(visibleIndices)
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: selection.count == visibleIndices.count ? "circle" : "checkmark.circle")
+                        Text(selection.count == visibleIndices.count ? "取消全选" : "全选")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(.quaternary, in: Capsule())
+                }
+                Button {
+                    let rows = player.queue.enumerated().map { row in
+                        (index: row.offset, title: row.element.title,
+                         artist: row.element.artist, duration: row.element.duration)
+                    }
+                    let indices = PlaybackState.batchQueueIndices(rows: rows, selected: selection)
+                    Task { await player.appendIndicesToQueue(indices: indices) }
+                    exitSelection()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "text.badge.plus")
+                        Text("加队列")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(.quaternary, in: Capsule())
+                }
+                .disabled(selection.isEmpty)
+                // 61's third pill: batch-download the checked rows.
+                // Unlike the other two it stays in the batch mode —
+                // a multi-stop run must not cancel the next checked
+                // row's picking, and the toasts arrive per attempt.
+                Button {
+                    player.downloadSelected(indices: selection)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle")
+                        Text("下载")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(.quaternary, in: Capsule())
+                }
+                .disabled(selection.isEmpty)
+                Button {
+                    player.removeQueueIndices(indices: selection)
+                    exitSelection()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "trash")
+                        Text("移出")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.red)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(.quaternary, in: Capsule())
+                }
+                .disabled(selection.isEmpty)
+            }
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.top, 4)
+        }
+    }
+
+    /// feat 60: one exit path for the batch mode — both pills and the
+    /// trailing 完成 drop the selection so a re-entry starts clean.
+    private func exitSelection() {
+        isSelecting = false
+        selection = []
+    }
+}
+
+/// 62's 全部随机播放 pill (YTM's Library Songs shuffle button): a dumb
+/// capsule the sheet arms with the visible row count — the roll and the
+/// queue takeover live on the model. A standalone struct keeps the
+/// sheet's cliff-edge body light (the 47926227294 lesson).
+private struct LibraryShuffleButton: View {
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "shuffle")
+                Text("全部随机播放")
+            }
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(Color.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 42)
+            .background(.quaternary, in: Capsule())
+        }
+        .disabled(disabled)
+    }
+}
+
+/// 60's library row (extracted from the sheet body: CI 47926227294 timed
+/// out on the whole-body constraint graph at `var body` and cascaded
+/// bogus scope errors into exitSelection — this row Button + contextMenu
+/// was the heaviest sub-expression). The check column exists only while
+/// selecting (YTM's selection UI swaps the row's leading space for the
+/// mark); outside it a tap starts playback.
+private struct LibraryRowButton: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let index: Int
+    let isSelecting: Bool
+    let isChecked: Bool
+    let onToggle: () -> Void
+    let onPlay: () -> Void
+    let onEnterSelection: () -> Void
+
+    /// The row's track, resolved with a bounds guard. The queue can shrink
+    /// underneath this row while the sheet is up — the 移出 pill itself
+    /// removes on a presented sheet — and @Observable invalidation may
+    /// re-evaluate a row with its captured index before ForEach's diff
+    /// removes it (CI 47947552650 Index out of range after the drill's
+    /// removeQueueIndices), so blind queue[index] here is a crash, not
+    /// just a stale render.
+    private var row: DemoTrack? {
+        player.queue.indices.contains(index) ? player.queue[index] : nil
+    }
+
+    var body: some View {
+        if let row {
+            Button {
+                // In the batch mode a row tap flips its check instead of
+                // starting playback, like the playlist detail's checked rows.
+                if isSelecting {
+                    onToggle()
+                } else {
+                    onPlay()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    if isSelecting {
+                        Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                            .font(.body)
+                            .foregroundStyle(isChecked ? Color.primary : Color.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.title)
+                            .font(.body)
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                        Text("\(row.artist) · \(PlaybackState.clockText(row.duration)) · \(player.playCount(for: row.bvid)) 次")
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            // 加入电台 (YTM's radio membership in the row menu): flips the
+            // bvid's seed membership; ✓ marks the ones already in the pool.
+            .contextMenu {
+                Button {
+                    // The batch entry — the playlist detail's multi-select arm,
+                    // here over the visible rows' queue indices.
+                    onEnterSelection()
+                } label: {
+                    Label("多选", systemImage: "checkmark.circle")
+                }
+                Button {
+                    player.toggleRadioSeed(bvid: row.bvid, title: row.title)
+                } label: {
+                    Label(player.isSeededRadio(row.bvid) ? "从电台移出" : "加入电台",
+                          systemImage: player.isSeededRadio(row.bvid) ? "dot.radiowaves.left.and.right.slash" : "dot.radiowaves.left.and.right")
+                }
+            }
+        }
+    }
+}
+
+/// One playlist row in the queue sheet's 歌单 section: tap opens the list's
+/// detail page, long-press renames or deletes it. A standalone view keeps
+/// the method-call interpolation out of the queue List's type-check load;
+/// the rename prompt is row-local (own @State + alert) so the queue List
+/// carries zero extra load — the alert pushed over the cliff when it lived
+/// on the sheet (run 47125986540).
+struct PlaylistRow: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let name: String
+    let onOpen: () -> Void
+    @State private var isRenaming = false
+    @State private var renameDraft = ""
+
+    var body: some View {
+        let indices = player.playlistIndices(name: name)
+        let count = indices.count
+        let covers = indices.prefix(4).map { player.queue[$0].artworkURL }
+        Button {
+            onOpen()
+        } label: {
+            HStack(spacing: 14) {
+                PlaylistCover(covers: covers)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    Text("\(count) 首")
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
+        .contextMenu {
+            Button("重命名歌单") {
+                renameDraft = name
+                isRenaming = true
+            }
+            Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
+        }
+        .alert("重命名歌单", isPresented: $isRenaming) {
+            TextField("歌单名称", text: $renameDraft)
+            Button("保存") {
+                player.renamePlaylist(name, to: renameDraft)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("重命名不改歌单里的曲目")
+        }
+    }
+}
+
+/// A playlist row's cover (YTM's collage): the list's first tracks'
+/// artwork tiled two-by-two, repeated to fill all four quadrants; a list
+/// with no catalog rows falls back to the placeholder glyph. Standalone
+/// view, same type-check-cliff rule as PlaylistRow.
+private struct PlaylistCover: View {
+    let covers: [URL]
+    /// Rows wear the compact 34pt tile; the detail header scales the same
+    /// collage up (YTM's playlist page hero).
+    var size: CGFloat = 34
+
+    var body: some View {
+        Group {
+            if covers.isEmpty {
+                Image(systemName: "music.note.list")
+                    .font(size >= 64 ? .largeTitle : .body)
+                    .foregroundStyle(Color.primary)
+            } else {
+                let slots = (0..<4).map { covers[$0 % covers.count] }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 1), GridItem(.flexible(), spacing: 1)], spacing: 1) {
+                    ForEach(slots.indices, id: \.self) { index in
+                        AsyncImage(url: slots[index]) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color(uiColor: .tertiarySystemFill)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: size * 0.18))
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.18))
+    }
+}
+
+/// 每日混合's single row (YTM's Daily Mix card): the mix's count and a
+/// play action that takes the queue over in scored order. Standalone
+/// view, same type-check-cliff rule as PlaylistRow.
+
+/// 歌单 detail (YTM's playlist page): the list's own tracks in playlist
+/// order behind a 播放全部 header; 加入队列 lines the rows up without
+/// touching playback, and long-press removes a row from the list.
+/// Standalone view, same type-check-cliff rule as PlaylistRow.
+
+struct PlaylistDetailView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let name: String
+    /// Edit mode (YTM's playlist page 编辑 button): drag handles move rows
+    /// through the stored playlist order. Explicit cases — the ternary
+    /// inference chokes the app target's compiler.
+    @State private var isReordering = false
+    /// 缓存全部 runs the row cache loop one track at a time; the pill
+    /// disables itself until the sweep ends (cached rows short-circuit).
+    @State private var isCachingAll = false
+    /// 排序 (YTM's playlist "Sort by" menu): display-only reordering; the
+    /// stored order stays intact and drag reordering pins back to custom.
+    @State private var sortKey: PlaylistSortKey = .custom
+    /// 内搜索 (YTM's 在此播放列表中搜索): filters the displayed rows only;
+    /// the stored playlist order stays untouched. Search and drag reordering
+    /// are mutually exclusive — a filtered subset can't map moves back to
+    /// the stored order.
+    @State private var query = ""
+    /// 多选 (YTM's playlist long-press multi-select): rows show checkmark
+    /// circles and taps toggle membership. Explicit case — the ternary
+    /// inference chokes the app target's compiler.
+    @State private var isSelecting = false
+    /// The checked queue indices — stable identity, so a sort or filter
+    /// flip never reshuffles what the user checked. Actions project it
+    /// through the stored order (batchQueueIndices).
+    @State private var selection: Set<Int> = []
+
+    var body: some View {
+        let indices = player.playlistIndices(name: name)
+        let rows = indices.map { index in
+            (index: index, title: player.queue[index].title, artist: player.queue[index].artist, duration: player.queue[index].duration)
+        }
+        // Filter the row tuples (title/artist match), then sort — the sort
+        // is a permutation, so filtering first lands on the same subset in
+        // the same order as filtering the sorted display.
+        let visible = PlaybackState.playlistSorted(
+            PlaybackState.playlistFiltered(rows, query: query),
+            key: isReordering ? .custom : sortKey
+        )
+        let covers = indices.prefix(4).map { player.queue[$0].artworkURL }
+        // NavigationStack host: the sheet presents this view bare, and
+        // .toolbar needs a navigation context — without the stack the
+        // 已选 N/完成 and 编辑/排序/分享 items never rendered (both call
+        // sites present the view directly; CI 47665606429's capture froze
+        // no bar at all).
+        NavigationStack {
+        List {
+            // Hero header (YTM's playlist page top): the big collage cover
+            // beside the name and track count.
+            Section {
+                HStack(spacing: 16) {
+                    PlaylistCover(covers: covers, size: 92)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(name)
+                            .font(.title3.bold())
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(3)
+                        Text(player.runtimeSummary(indices))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+            }
+            if !indices.isEmpty {
+                // 内搜索 (YTM's 在此播放列表中搜索): a queue-page-style capsule
+                // over the rows. Typing is locked out during 编辑 so the drag
+                // handles always see the full stored order.
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(Color.secondary)
+                        TextField("搜索此歌单", text: $query)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .disabled(isReordering || isSelecting)
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(Color.secondary)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(.quaternary, in: Capsule())
+                }
+                .listRowBackground(Color.clear)
+            }
+            Section {
+                if isSelecting {
+                    // 多选's action pills (YTM's checked-row toolbar): the
+                    // batch runs in the playlist's stored order through
+                    // batchQueueIndices, and either action ends the mode.
+                    HStack(spacing: 10) {
+                        Button {
+                            if selection.count == indices.count {
+                                selection = []
+                            } else {
+                                selection = Set(indices)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: selection.count == indices.count ? "circle" : "checkmark.circle")
+                                Text(selection.count == indices.count ? "取消全选" : "全选")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        Button {
+                            Task {
+                                await player.appendIndicesToQueue(indices: PlaybackState.batchQueueIndices(rows: rows, selected: selection))
+                                exitSelection()
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "text.badge.plus")
+                                Text("加队列")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(selection.isEmpty)
+                        Button(role: .destructive) {
+                            player.removePlaylistTracks(name: name, indices: PlaybackState.batchQueueIndices(rows: rows, selected: selection))
+                            exitSelection()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "trash")
+                                Text("移除")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.red)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(selection.isEmpty)
+                    }
+                } else {
+                // Three pills overflow narrow phones; the row scrolls
+                // sideways instead of clipping.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                    Button {
+                        Task { await player.playPlaylist(name) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "play.fill")
+                            Text("播放全部")
+                        }
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 42)
+                        .background(.quaternary, in: Capsule())
+                    }
+                    .disabled(indices.isEmpty)
+                    // 随机播放 (YTM's playlist page second button): same
+                    // takeover with shuffle armed.
+                    Button {
+                        Task { await player.playPlaylistShuffled(name) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "shuffle")
+                            Text("随机播放")
+                        }
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 42)
+                        .background(.quaternary, in: Capsule())
+                    }
+                    .disabled(indices.isEmpty)
+                    // 加入队列 (YTM's playlist add-to-queue): the list's rows
+                    // line up at the queue's tail without touching playback.
+                    Button {
+                        Task { await player.appendPlaylist(name) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "text.badge.plus")
+                            Text("加入队列")
+                        }
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 42)
+                        .background(.quaternary, in: Capsule())
+                    }
+                    .disabled(indices.isEmpty)
+                    // 缓存全部 (YTM's playlist download): sweeps every row
+                    // through cacheTrack; rows already on disk skip out.
+                    Button {
+                        Task {
+                            isCachingAll = true
+                            for index in indices { await player.cacheTrack(at: index) }
+                            isCachingAll = false
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle")
+                            Text("缓存全部")
+                        }
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 42)
+                        .background(.quaternary, in: Capsule())
+                    }
+                    .disabled(indices.isEmpty || isCachingAll)
+                    }
+                }
+                }
+                ForEach(Array(visible.enumerated()), id: \.offset) { _, index in
+                    PlaylistDetailRow(index: index, playlist: name,
+                                      isSelecting: isSelecting,
+                                      isChecked: selection.contains(index),
+                                      onEnterSelection: { enterSelection(at: index) },
+                                      onToggle: { toggleSelection(at: index) })
+                }
+                .onMove { source, destination in
+                    // A filtered subset can't map moves back to the stored
+                    // order; 编辑 and search are kept mutually exclusive.
+                    guard query.isEmpty else { return }
+                    player.reorderPlaylist(name: name, from: source, to: destination)
+                }
+                if !query.isEmpty, visible.isEmpty {
+                    Text("没有匹配的歌曲")
+                        .font(.callout)
+                        .foregroundStyle(Color.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isSelecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("已选 \(selection.count)")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(Color.secondary)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { exitSelection() }
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // 编辑 re-enters the stored order first (YTM's custom order):
+                    // drag handles only make sense over the real sequence, so it
+                    // waits for any search filter to clear first.
+                    Button(isReordering ? "完成" : "编辑") {
+                        isReordering.toggle()
+                        if isReordering {
+                            sortKey = .custom
+                            query = ""
+                        }
+                    }
+                    .disabled(!isReordering && !query.isEmpty)
+                }
+                // 排序 (YTM's playlist "Sort by" menu): a display-only reorder;
+                // the stored order and edit mode stay untouched.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("排序方式", selection: $sortKey) {
+                            Text("自定义顺序").tag(PlaylistSortKey.custom)
+                            Text("标题").tag(PlaylistSortKey.title)
+                            Text("艺人").tag(PlaylistSortKey.artist)
+                            Text("时长").tag(PlaylistSortKey.duration)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
+                    .disabled(indices.isEmpty || isReordering)
+                }
+                // 分享 (YTM's playlist share): plain-text export through the
+                // system sheet.
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink(item: player.playlistShareText(name)) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .disabled(indices.isEmpty)
+                }
+            }
+        }
+        .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
+        .appColorScheme()
+        .onAppear {
+            // 31-playlist-select's drill: the probe arms the flag before
+            // the harness sheet presents, so onAppear lands straight in
+            // 多选 with the first two rows checked — the capture freezes
+            // the mode surface without UI automation (the same
+            // onAppear-consumes-the-key pattern as the History page).
+            if player.harnessPlaylistSelectDrill {
+                player.harnessPlaylistSelectDrill = false
+                isSelecting = true
+                selection = Set(player.playlistIndices(name: name).prefix(2))
+                player.note("select drill armed")
+            }
+        }
+    }
+
+    /// Enters 多选 from a row's context menu with that row checked. A no-op
+    /// when already selecting — the context menu stays reachable under the
+    /// checkmarks and re-firing it must not reset the selection.
+    private func enterSelection(at index: Int) {
+        guard !isSelecting else { return }
+        isSelecting = true
+        selection = [index]
+    }
+
+    private func toggleSelection(at index: Int) {
+        if selection.contains(index) {
+            selection.remove(index)
+        } else {
+            selection.insert(index)
+        }
+    }
+
+    private func exitSelection() {
+        isSelecting = false
+        selection = []
+    }
+}
+
+/// The artist page (YTM's artist page): a big icon hero beside the name
+/// and track count, the 播放全部/随机播放/加入队列 pills, then every catalog
+/// track by that artist in catalog order. QueueRow keeps the generic row menu.
+struct ArtistDetailView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let name: String
+    /// 专辑 section's tap-through (YTM's artist-page albums): a row opens
+    /// the album page as a sheet over this one.
+    @State private var isAlbumDetailPresented = false
+    @State private var albumDetailName = ""
+    /// UP主投稿入口（B站空间页的对应物）：sheet 自解析 UP主 mid 并拉
+    /// 投稿（同 CommentsView 自取分页）。四门禁客户端早已备好，失败
+    /// 整页降级——详情是增强不是依赖。
+    @State private var isSpaceVideosPresented = false
+
+    var body: some View {
+        let indices = player.artistIndices(name)
+        let albumGroups = PlaybackState.albumGroups(albums: indices.map { player.queue[$0].album })
+        let popular = PlaybackState.popularTracks(indices.map { index in
+            (index: index, plays: player.playCount(for: player.queue[index].bvid))
+        }, limit: 5)
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    Image(systemName: "music.person")
+                        .font(.system(size: 44))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 92, height: 92)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("艺人")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                        Text(name)
+                            .font(.title3.bold())
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(3)
+                        Text(player.runtimeSummary(indices))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+            }
+            Section {
+                // Same sideways pills as the playlist page; the takeover
+                // plays this artist's rows only.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { await player.playArtist(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "play.fill")
+                                Text("播放全部")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                        Button {
+                            Task { await player.playArtistShuffled(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "shuffle")
+                                Text("随机播放")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                        Button {
+                            Task { await player.appendArtist(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "text.badge.plus")
+                                Text("加入队列")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                        // feat 54 关注 (YTM's artist-page subscribe): the
+                        // third pill marks the follow state in place.
+                        Button {
+                            player.toggleFollowedArtist(name)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: player.followedArtists.contains(name) ? "person.checkmark" : "person.badge.plus")
+                                Text(player.followedArtists.contains(name) ? "已关注" : "关注")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                    }
+                }
+            }
+            if popular.count >= 2 {
+                // 热门 (YTM's artist-page popular tracks): the artist's most
+                // played rows up front, place numbers via the chart row.
+                Section("热门") {
+                    ForEach(Array(popular.enumerated()), id: \.offset) { place, index in
+                        HotChartRow(rank: place + 1, index: index)
+                    }
+                }
+            }
+            Section {
+                ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
+                    QueueRow(index: index, icon: "music.person", highlightsPlaying: true)
+                }
+            } header: {
+                Text("\(indices.count) 首")
+            }
+            if albumGroups.count > 1 {
+                // 专辑 (YTM's artist-page albums): this artist's own
+                // releases, same group rows as the library's 专辑 section.
+                Section("专辑") {
+                    ForEach(albumGroups, id: \.name) { group in
+                        LibraryGroupRow(icon: "music.note.list", name: group.name, count: group.count) {
+                            albumDetailName = group.name
+                            isAlbumDetailPresented = true
+                        }
+                    }
+                }
+            }
+            // UP主投稿（B站空间页的对应物）：sheet 自解析 UP主 mid 再拉
+            // 投稿列表（x/space/wbi/arc/search 四门禁客户端已备好）。
+            // 失败整页降级文案——详情是增强不是依赖。
+            Section {
+                Button {
+                    isSpaceVideosPresented = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.crop.square")
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 44, height: 44)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                        Text("UP主投稿")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $isAlbumDetailPresented) {
+            AlbumDetailView(name: albumDetailName)
+        }
+        .sheet(isPresented: $isSpaceVideosPresented) {
+            SpaceVideosView(artistName: name)
+        }
+        .appColorScheme()
+    }
+}
+
+/// The album page (YTM's album page): the same shape as the artist page —
+/// a big icon hero beside the name and track count, the 播放全部/随机播放/
+/// 加入队列 pills, then every catalog track from that album in catalog order,
+/// and the hero artist's other albums as sibling rows. QueueRow keeps the
+/// generic row menu.
+struct AlbumDetailView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let name: String
+    /// Artist-link tap-through (YTM's album page): the artist line under
+    /// the runtime opens the artist page as a sheet over this one.
+    @State private var isArtistDetailPresented = false
+    @State private var artistDetailName = ""
+    /// Sibling tap-through (YTM's "more from the artist"): a row opens
+    /// that album's page as a sheet over this one.
+    @State private var isSiblingAlbumPresented = false
+    @State private var siblingAlbumName = ""
+
+    var body: some View {
+        let indices = player.albumIndices(name)
+        let albumArtist = indices.first.map { player.queue[$0].artist }
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 40))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 92, height: 92)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("专辑")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                        Text(name)
+                            .font(.title3.bold())
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(3)
+                        Text(player.runtimeSummary(indices))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.secondary)
+                        if let artist = albumArtist {
+                            // YTM's album-page artist link: the page's one
+                            // way out to the artist side.
+                            Button {
+                                artistDetailName = artist
+                                isArtistDetailPresented = true
+                            } label: {
+                                Text(artist)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Color.secondary)
+                            }
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+            }
+            Section {
+                // Same sideways pills as the artist page; the takeover
+                // plays this album's rows only.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { await player.playAlbum(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "play.fill")
+                                Text("播放全部")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                        Button {
+                            Task { await player.playAlbumShuffled(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "shuffle")
+                                Text("随机播放")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                        Button {
+                            Task { await player.appendAlbum(name) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "text.badge.plus")
+                                Text("加入队列")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
+                    }
+                }
+                ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
+                    QueueRow(index: index, icon: "music.note.list", highlightsPlaying: true)
+                }
+            } header: {
+                Text("\(indices.count) 首")
+            }
+            // 更多来自 the artist (YTM's album-page siblings): the hero
+            // artist's other releases, each opening its own album page.
+            if let artist = albumArtist {
+                let siblings = player.albumSiblings(name, artist: artist)
+                if !siblings.isEmpty {
+                    Section("更多来自 \(artist)") {
+                        ForEach(siblings, id: \.name) { group in
+                            LibraryGroupRow(icon: "music.note.list", name: group.name, count: group.count) {
+                                siblingAlbumName = group.name
+                                isSiblingAlbumPresented = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $isArtistDetailPresented) {
+            ArtistDetailView(name: artistDetailName)
+        }
+        .sheet(isPresented: $isSiblingAlbumPresented) {
+            AlbumDetailView(name: siblingAlbumName)
+        }
+        .appColorScheme()
+    }
+}
+
+/// One row of the 歌单 detail: tap plays that track, long-press folds it
+/// out of the list (YTM's remove from playlist).
+private struct PlaylistDetailRow: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let index: Int
+    let playlist: String
+    /// 多选 state from the parent page: checkmark circles replace the
+    /// note/speaker icon and a tap toggles membership instead of playing.
+    let isSelecting: Bool
+    let isChecked: Bool
+    let onEnterSelection: () -> Void
+    let onToggle: () -> Void
+
+    var body: some View {
+        // Stale-input hardening: index is a queue subscript handed down by
+        // the parent's render pass. A queue rewrite between parent renders
+        // (harness probe 32 seeds a 5-row queue under the still-live drill
+        // sheet — CI 47675115703's ContiguousArrayBuffer.swift:690 fatal,
+        // reproduced across the 44UI/45/46/47 runs) left this row's next
+        // body pass subscripting past the new count. Render nothing; the
+        // parent drops the row on its own next pass.
+        if index < player.queue.count {
+            rowContent
+        } else {
+            EmptyView()
+        }
+    }
+
+    private var rowContent: some View {
+        // View.body is implicitly @ViewBuilder, so the icon/tint picks must
+        // be declarative lets with ternaries — bare if/else assignment
+        // statements fail buildExpression (CI 47665339883). rowContent is a
+        // plain computed view: single return, no builder needed.
+        let item = player.queue[index]
+        let isCurrent = index == player.queueIndex
+        let leadingIcon = isSelecting
+            ? (isChecked ? "checkmark.circle.fill" : "circle")
+            : (isCurrent ? "speaker.wave.2.fill" : "music.note")
+        let leadingTint: Color = (isSelecting || isCurrent) ? .primary : .secondary
+        return Button {
+            if isSelecting {
+                onToggle()
+            } else {
+                player.isQueuePresented = false
+                Task { await player.play(at: index) }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: leadingIcon)
+                    .foregroundStyle(leadingTint)
+                VStack(alignment: .leading, spacing: 2) {
+                    // Version badge (the queue row's release-form pill):
+                    // playlist pages carry it too, so 翻唱/DJ版 stay visible
+                    // wherever the row lives. Fixed size — squeezed CJK
+                    // glyphs vanish (minimumScaleFactor lesson).
+                    HStack(spacing: 6) {
+                        Text(item.title)
+                            .font(index == player.queueIndex ? .body.bold() : .body)
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                        if let badge = TrackVersion(raw: item.version) {
+                            Text(badge.label)
+                                .font(.caption2)
+                                .foregroundStyle(Color.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.15)))
+                                .fixedSize()
+                        }
+                    }
+                    Text(item.artist)
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                }
+                if player.isAudioCached(item) {
+                    // Smart Downloads badge, same one the queue rows show:
+                    // this row plays from disk even with no network.
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                }
+                Spacer()
+            }
+        }
+        .contextMenu {
+            // 多选 entry (YTM's long-press multi-select): the context menu
+            // is already the row's learned long-press gesture, so the mode
+            // hangs off it instead of fighting it with a second gesture.
+            Button {
+                onEnterSelection()
+            } label: {
+                Label("多选", systemImage: "checkmark.circle")
+            }
+            Button(role: .destructive) {
+                player.togglePlaylist(playlist, bvid: item.bvid)
+            } label: {
+                Label("从歌单移除", systemImage: "minus.circle")
+            }
+        }
+    }
+}

@@ -623,42 +623,85 @@ struct BiliRelatedRow {
 }
 
 enum BiliRelated {
-    /// related 混"视频已失效"行（title 恒为该文案、其余字段看似正常
-    /// ——探针实证 view/duration 都非零），解析期按 title 精确剔除
-    /// 外加 duration<=0/bvid/cid 兜底。纯函数，core 测试用探针钉住的
-    /// 真实响应 fixture 验证剔除与形状映射。
-    static func decodeRows(_ data: Data) -> [BiliRelatedRow]? {
-        struct Owner: Decodable { let name: String }
-        struct Stat: Decodable { let view: Int }
-        struct Row: Decodable {
-            let bvid: String
-            let title: String
-            let cid: UInt64
-            let duration: Int
-            let pic: String?
-            let owner: Owner
-            let stat: Stat
-        }
-        struct Payload: Decodable { let data: [Row]? }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              let rows = payload.data else { return nil }
-        return rows.compactMap { row in
-            guard row.title != "视频已失效",
-                  row.duration > 0,
-                  !row.bvid.isEmpty,
-                  row.cid != 0 else { return nil }
-            return BiliRelatedRow(
-                item: BiliSearchItem(
-                    bvid: row.bvid,
-                    title: row.title,
-                    author: row.owner.name,
-                    durationSeconds: row.duration,
-                    pic: row.pic.flatMap(BiliSearch.httpsPic),
-                    play: row.stat.view
-                ),
-                cid: row.cid
+    struct Archive: Decodable {
+        let bvid: String?
+        let title: String?
+        let duration: Int?
+        let pic: String?
+        private let cid: CID?
+        private let owner: Owner?
+        private let stat: Stat?
+
+        private struct Owner: Decodable { let name: String? }
+        private struct Stat: Decodable { let view: Int? }
+
+        var item: BiliSearchItem? {
+            guard let bvid, !bvid.isEmpty, title != "视频已失效" else { return nil }
+            return BiliSearchItem(
+                bvid: bvid, title: title ?? "", author: owner?.name ?? "",
+                durationSeconds: duration ?? 0, pic: pic.flatMap(BiliSearch.httpsPic),
+                play: stat?.view ?? 0
             )
         }
+
+        var playbackCID: UInt64? { cid?.value }
+    }
+
+    private struct CID: Decodable {
+        let value: UInt64?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let parsed = (try? container.decode(UInt64.self))
+                ?? (try? container.decode(String.self)).flatMap { UInt64($0) }
+            value = parsed.flatMap { $0 > 0 ? $0 : nil }
+        }
+    }
+
+    static func decodeArchives(_ data: Data) -> [Archive]? {
+        struct Payload: Decodable {
+            let code: Int
+            let data: [Archive]?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              payload.code == 0 else { return nil }
+        return payload.data
+    }
+
+    static func decodeRows(_ data: Data) -> [BiliRelatedRow]? {
+        decodeArchives(data)?.compactMap { archive in
+            guard let item = archive.item, item.durationSeconds > 0,
+                  let cid = archive.playbackCID else { return nil }
+            return BiliRelatedRow(item: item, cid: cid)
+        }
+    }
+
+    static func parseViewCid(_ data: Data) -> UInt64? {
+        struct Payload: Decodable {
+            struct Body: Decodable { let cid: CID? }
+            let code: Int
+            let data: Body?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              payload.code == 0 else { return nil }
+        return payload.data?.cid?.value
+    }
+
+    static func requestURL(bvid: String, limit: Int) -> URL? {
+        var components = URLComponents(string: "https://api.bilibili.com/x/web-interface/archive/related")
+        components?.queryItems = [
+            URLQueryItem(name: "bvid", value: bvid),
+            URLQueryItem(name: "pn", value: "1"),
+            URLQueryItem(name: "ps", value: String(limit)),
+        ]
+        return components?.url
+    }
+
+    /// Fallback for an archive whose related row omits its cid.
+    static func viewRequestURL(bvid: String) -> URL? {
+        var components = URLComponents(string: "https://api.bilibili.com/x/web-interface/view")
+        components?.queryItems = [URLQueryItem(name: "bvid", value: bvid)]
+        return components?.url
     }
 }
 
@@ -998,16 +1041,40 @@ final class BiliDirectClient {
     /// 剔除。gaia 若拦只会给空载荷——行数 0 即降级信号，调用方按空
     /// 态提示而非"没有相关"。
     func relatedVideos(bvid: String) async throws -> [BiliRelatedRow] {
-        let url = URL(string: "https://api.bilibili.com/x/web-interface/archive/related?bvid=\(bvid)&pn=1&ps=20")!
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/video/\(bvid)/")
-        )
+        let data = try await relatedData(bvid: bvid, limit: 20)
         guard let rows = BiliRelated.decodeRows(data) else {
             print("RELATED decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badRelatedResponse
         }
         return rows
     }
+
+    func radioArchives(bvid: String) async throws -> [BiliRelated.Archive] {
+        let data = try await relatedData(bvid: bvid, limit: 8, cookie: radioCookie())
+        guard let archives = BiliRelated.decodeArchives(data) else { throw BiliDirectError.badRelatedResponse }
+        return archives
+    }
+
+    func radioCID(for archive: BiliRelated.Archive) async -> UInt64? {
+        if let cid = archive.playbackCID { return cid }
+        guard let bvid = archive.bvid, let url = BiliRelated.viewRequestURL(bvid: bvid),
+              let (data, response) = try? await session.data(for: request(
+                url: url, referer: "https://www.bilibili.com", cookie: radioCookie())),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return BiliRelated.parseViewCid(data)
+    }
+
+    private func relatedData(bvid: String, limit: Int, cookie: String? = nil) async throws -> Data {
+        guard let url = BiliRelated.requestURL(bvid: bvid, limit: limit) else {
+            throw BiliDirectError.badRelatedResponse
+        }
+        let referer = cookie == nil ? "https://www.bilibili.com/video/\(bvid)/" : "https://www.bilibili.com"
+        let (data, response) = try await session.data(for: request(url: url, referer: referer, cookie: cookie))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BiliDirectError.badRelatedResponse }
+        return data
+    }
+
+    private func radioCookie() -> String { "buvid3=\(LocalBuvidStore.ensure())" }
 
     /// 热门榜：ranking/v2 音乐区（rid=3）免签可达（2026-12-05 探针 97
     /// 行，cid 内联）。榜单与 related 的 decode 契约同款：行数 0 即降级

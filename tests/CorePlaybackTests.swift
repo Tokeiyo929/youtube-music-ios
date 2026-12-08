@@ -78,7 +78,7 @@ struct CorePlaybackTests {
         rankingDecodeChecks()
         pendingPlaysChecks()
         catalogRefreshChecks()
-        relatedRadioChecks()
+        await relatedRadioChecks()
         playbackModeChecks()
         volumeChecks()
         lyricScaleChecks()
@@ -1809,36 +1809,50 @@ struct CorePlaybackTests {
         precondition(translated.lyricsTranslation[0].text == "translated", "the translated line carries its own text")
     }
 
-    /// 自动连播 (BilibiliRelated + the radio/buvid stores): the related rail's
+    /// 自动连播 (BiliRelated + the radio/buvid stores): the related rail's
     /// real shape (bvid/title/duration/pic/owner.name), bvid-less rows drop
     /// out, the view payload's cid accepts both spellings, and the persisted
     /// toggle and device cookie round-trip on an isolated defaults suite.
-    static func relatedRadioChecks() {
+    static func relatedRadioChecks() async {
         let related = """
         {"code":0,"data":[
-          {"bvid":"BV12eA8znEqj","title":"金玉良缘 完整版","duration":214,"pic":"http://i0.hdslb.com/bfs/archive/14ae3046064b1d7bdc654b2f0a02045ed909c56d.jpg","owner":{"mid":1387087474,"name":"养一只狸猫"}},
+          {"bvid":"BV12eA8znEqj","title":"金玉良缘 完整版","cid":"38935396652","duration":214,"pic":"http://i0.hdslb.com/bfs/archive/14ae3046064b1d7bdc654b2f0a02045ed909c56d.jpg","owner":{"mid":1387087474,"name":"养一只狸猫"}},
           {"bvid":"","title":"缺 bvid 的行","duration":10,"pic":"","owner":{"mid":1,"name":"x"}}
         ]}
         """
-        let candidates = BilibiliRelated.parse(Data(related.utf8))
+        let archives = BiliRelated.decodeArchives(Data(related.utf8)) ?? []
+        let candidates = archives.compactMap(\.item)
         precondition(candidates.count == 1, "bvid-less rows must drop out")
         precondition(candidates[0].bvid == "BV12eA8znEqj", "the row's bvid must survive")
-        precondition(candidates[0].artist == "养一只狸猫", "owner.name is the artist")
-        precondition(candidates[0].duration == 214, "duration is seconds")
-        precondition(candidates[0].coverURL.contains("hdslb.com"), "the rail's pic is the cover")
-        precondition(BilibiliRelated.parse(Data("{\"code\":-503}".utf8)).isEmpty, "a rejected payload parses empty")
-        precondition(BilibiliRelated.parse(Data("{\"data\":[{\"bvid\":\"BV1\"}]}".utf8)).isEmpty, "code != 0 is rejected even with rows")
+        precondition(candidates[0].author == "养一只狸猫", "owner.name is the artist")
+        precondition(candidates[0].durationSeconds == 214, "duration is seconds")
+        precondition(candidates[0].pic?.host?.hasSuffix("hdslb.com") == true, "the rail's pic is the cover")
+        precondition(BiliRelated.decodeArchives(Data("{\"code\":-503}".utf8)) == nil, "a rejected payload fails decoding")
+        precondition(BiliRelated.decodeArchives(Data("{\"data\":[{\"bvid\":\"BV1\"}]}".utf8)) == nil, "code is required even with rows")
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RadioCIDFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = BiliDirectClient(session: session)
+        let direct = await client.radioCID(for: archives[0])
+        precondition(direct == 38935396652, "a related row with a cid needs no view lookup")
+        let missing = Data(#"{"code":0,"data":[{"bvid":"BVFallback","title":"fallback","cid":0}]}"#.utf8)
+        let fallbackArchives = BiliRelated.decodeArchives(missing) ?? []
+        precondition(fallbackArchives.first?.item?.bvid == "BVFallback", "missing cid keeps a radio candidate")
+        let fallback = await client.radioCID(for: fallbackArchives[0])
+        precondition(fallback == 123, "missing cid resolves via the view API")
 
         // The view payload's cid: this API spells numbers, Postgres int8
         // spells quoted strings — both must decode.
-        precondition(BilibiliRelated.parseViewCid(Data("{\"code\":0,\"data\":{\"cid\":38935396652}}".utf8)) == 38935396652, "numeric cid decodes")
-        precondition(BilibiliRelated.parseViewCid(Data("{\"code\":0,\"data\":{\"cid\":\"38935396652\"}}".utf8)) == 38935396652, "quoted cid decodes")
-        precondition(BilibiliRelated.parseViewCid(Data("{\"code\":0}".utf8)) == nil, "a missing cid stays nil")
-        precondition(BilibiliRelated.parseViewCid(Data("{\"code\":-503}".utf8)) == nil, "a rejected view payload stays nil")
+        precondition(BiliRelated.parseViewCid(Data("{\"code\":0,\"data\":{\"cid\":38935396652}}".utf8)) == 38935396652, "numeric cid decodes")
+        precondition(BiliRelated.parseViewCid(Data("{\"code\":0,\"data\":{\"cid\":\"38935396652\"}}".utf8)) == 38935396652, "quoted cid decodes")
+        precondition(BiliRelated.parseViewCid(Data("{\"code\":0}".utf8)) == nil, "a missing cid stays nil")
+        precondition(BiliRelated.parseViewCid(Data("{\"code\":-503}".utf8)) == nil, "a rejected view payload stays nil")
 
-        let relatedURL = BilibiliRelated.requestURL(bvid: "BV1d6Et6WE8E")?.absoluteString ?? ""
+        let relatedURL = BiliRelated.requestURL(bvid: "BV1d6Et6WE8E", limit: 8)?.absoluteString ?? ""
         precondition(relatedURL.contains("archive/related") && relatedURL.contains("bvid=BV1d6Et6WE8E") && relatedURL.contains("ps=8"), "related URL shape")
-        let viewURL = BilibiliRelated.viewRequestURL(bvid: "BV1d6Et6WE8E")?.absoluteString ?? ""
+        let viewURL = BiliRelated.viewRequestURL(bvid: "BV1d6Et6WE8E")?.absoluteString ?? ""
         precondition(viewURL.contains("x/web-interface/view") && viewURL.contains("bvid=BV1d6Et6WE8E"), "view URL shape")
 
         let suite = "coretest.radio.\(UUID().uuidString)"
@@ -3414,6 +3428,23 @@ struct CorePlaybackTests {
 
 /// Minimal HTTP origin for the proxy test: answers GET with a fixed body and
 /// echoes the header values the proxy was supposed to inject.
+private final class RadioCIDFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, url.path == "/x/web-interface/view", url.query == "bvid=BVFallback",
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+            preconditionFailure("Unexpected radio request: \(String(describing: request.url))")
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"code":0,"data":{"cid":123}}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 final class EchoOriginServer {
     let listener: NWListener
     let queue = DispatchQueue(label: "core.test.origin")
