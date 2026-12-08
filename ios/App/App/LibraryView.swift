@@ -759,7 +759,8 @@ struct PlaylistsSection: View {
     var body: some View {
         let partition = PlaybackState.playlistGroupsPartition(
             playlists: player.playlists,
-            groups: player.playlistGroups)
+            groups: player.playlistGroups,
+            collapsed: player.collapsedPlaylistGroups)
         Group {
             ForEach(partition.grouped, id: \.group) { block in
                 Section {
@@ -785,6 +786,12 @@ struct PlaylistsSection: View {
                                 isRenamingGroup = true
                             } label: {
                                 Label("重命名分组", systemImage: "pencil")
+                            }
+                            Button {
+                                player.togglePlaylistGroupCollapsed(block.group)
+                            } label: {
+                                Label(player.collapsedPlaylistGroups.contains(block.group) ? "展开分组" : "折叠分组",
+                                      systemImage: player.collapsedPlaylistGroups.contains(block.group) ? "chevron.up" : "chevron.down")
                             }
                             Divider()
                             Button(role: .destructive) {

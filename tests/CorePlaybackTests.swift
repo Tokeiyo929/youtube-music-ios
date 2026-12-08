@@ -3068,6 +3068,26 @@ struct CorePlaybackTests {
         precondition(stale.ungrouped == ["夜跑", "Pinned", "Zebra"], "stale bindings never invent group blocks or rows")
         precondition(PlaybackState.playlistGroupsPartition(playlists: [], groups: ["任意": "组"]).grouped.isEmpty, "no live lists, no groups")
 
+        // 折叠 (feat 83): a collapsed block keeps its slot and header but
+        // folds its rows away; the other blocks' rows and the ungrouped
+        // tail are untouched, and an unknown collapsed name stays inert.
+        let folded = PlaybackState.playlistGroupsPartition(
+            playlists: page,
+            groups: ["夜跑": "运动", "Zebra": "英文", "国风": "运动", "Pinned": "默认"],
+            collapsed: ["运动", "幽灵组"]
+        )
+        precondition(folded.grouped.map(\.group) == ["英文", "运动", "默认"], "collapsing keeps every block's slot and order")
+        precondition(folded.grouped[0].names == ["Zebra"], "an uncollapsed block keeps its rows")
+        precondition(folded.grouped[1].names.isEmpty, "a collapsed block folds its rows under its header")
+        precondition(folded.grouped[2].names == ["Pinned"], "collapsing one group leaves the others' rows")
+        precondition(folded.ungrouped.isEmpty, "collapsing never touches the ungrouped tail")
+        let unfolded = PlaybackState.playlistGroupsPartition(
+            playlists: page,
+            groups: ["夜跑": "运动"],
+            collapsed: []
+        )
+        precondition(unfolded.grouped[0].names == ["夜跑"], "no collapsed names reads like the bare partition")
+
         /// 组内播放's flatten (PlaybackState.playlistGroupBvids, feat 81):
         /// members in page order with each member's list order kept, the
         /// blank group name and unknown groups fold to [], and duplicates

@@ -1967,12 +1967,38 @@ final class MusicPlayerModel {
         note("playlist \(name) ungrouped")
     }
 
+    /// Group section menu's 折叠分组/展开分组 (feat 83): the collapsed
+    /// group names ride UserDefaults so a folded block stays folded across
+    /// launches — the partition folds a collapsed block's rows under its
+    /// header. Renaming a group carries the flag to the new name; deleting
+    /// one clears it.
+    private(set) var collapsedPlaylistGroups: Set<String> =
+        Set(UserDefaults.standard.stringArray(forKey: "collapsedPlaylistGroups") ?? [])
+
+    func togglePlaylistGroupCollapsed(_ group: String) {
+        if collapsedPlaylistGroups.contains(group) {
+            collapsedPlaylistGroups.remove(group)
+        } else {
+            collapsedPlaylistGroups.insert(group)
+        }
+        persistCollapsedPlaylistGroups()
+        note("playlist group \(group) \(collapsedPlaylistGroups.contains(group) ? "collapsed" : "expanded")")
+    }
+
+    private func persistCollapsedPlaylistGroups() {
+        UserDefaults.standard.set(Array(collapsedPlaylistGroups), forKey: "collapsedPlaylistGroups")
+    }
+
     /// Group section menu's 删除分组 (feat 80): every member folds back to
     /// ungrouped and the block vanishes, while the lists themselves stay.
     /// An unknown group is inert.
     func deletePlaylistGroup(_ group: String) {
         guard LocalPlaylistGroupStore.names().contains(group) else { return }
         LocalPlaylistGroupStore.remove(group)
+        if collapsedPlaylistGroups.contains(group) {
+            collapsedPlaylistGroups.remove(group)
+            persistCollapsedPlaylistGroups()
+        }
         refreshPlaylists()
         note("playlist group \(group) deleted")
     }
@@ -1986,6 +2012,11 @@ final class MusicPlayerModel {
         let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != group else { return }
         LocalPlaylistGroupStore.rename(group, to: new)
+        if collapsedPlaylistGroups.contains(group) {
+            collapsedPlaylistGroups.remove(group)
+            collapsedPlaylistGroups.insert(trimmed)
+            persistCollapsedPlaylistGroups()
+        }
         refreshPlaylists()
         note("playlist group \(group) renamed to \(trimmed)")
     }

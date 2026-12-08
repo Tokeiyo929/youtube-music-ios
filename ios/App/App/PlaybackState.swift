@@ -1103,12 +1103,15 @@ struct PlaybackState {
     /// name-ascending so every render agrees, members inside a block keep
     /// the page's own order (pins leading, then name-ascending), and
     /// everything ungrouped (or bound to a group no live list remembers,
-    /// which folds out of the read) keeps that order too. Pure so the
-    /// core test layer pins both partitions' orders and the stale-binding
-    /// fold.
+    /// which folds out of the read) keeps that order too. A collapsed
+    /// group (feat 83) keeps its block slot and header but folds its
+    /// member rows away; an unknown collapsed name is inert. Pure so the
+    /// core test layer pins both partitions' orders, the stale-binding
+    /// fold, and the collapse.
     static func playlistGroupsPartition(
         playlists: [(name: String, bvids: [String])],
-        groups: [String: String]
+        groups: [String: String],
+        collapsed: Set<String> = []
     ) -> (grouped: [(group: String, names: [String])], ungrouped: [String]) {
         var byGroup: [String: [String]] = [:]
         var ungrouped: [String] = []
@@ -1120,7 +1123,9 @@ struct PlaybackState {
             }
         }
         return (
-            grouped: byGroup.keys.sorted().map { (group: $0, names: byGroup[$0] ?? []) },
+            grouped: byGroup.keys.sorted().map {
+                (group: $0, names: collapsed.contains($0) ? [] : (byGroup[$0] ?? []))
+            },
             ungrouped: ungrouped
         )
     }
