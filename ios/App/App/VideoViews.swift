@@ -745,6 +745,18 @@ struct VideoFullscreenView: View {
                 withAnimation(.easeInOut(duration: 0.2)) { isLocked = true }
                 model.note("lock drill armed")
             }
+            // 92's scrub drill: the same onAppear-consumes-the-key pattern
+            // as the drawer and lock drills — a probe arms the channel
+            // with a Double second-offset payload before the fullscreen
+            // view presents, so onAppear lands with the scrub bubble
+            // already riding the mid-drag surface (no UI automation can
+            // hold a finger down for a capture). The key is cleared here
+            // so a user-driven re-presentation never bubbles on its own.
+            if let armed = UserDefaults.standard.object(forKey: "fullscreen_scrub_armed") as? Double {
+                UserDefaults.standard.removeObject(forKey: "fullscreen_scrub_armed")
+                withAnimation(.easeInOut(duration: 0.2)) { scrubOffset = armed }
+                model.note("scrub drill armed")
+            }
         }
     }
 

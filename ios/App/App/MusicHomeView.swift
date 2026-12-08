@@ -2000,10 +2000,23 @@ private extension MusicHomeView {
             // controls), cycles 标准→鲜艳 for 91-adjust and 鲜艳→柔和 for
             // 91-adjust-end through the model's persisted setter (the
             // chip's own entry), then restores standard + the seed queue
-            // and finishes the chain (dfef762 contract). Body in
-            // runAdjustProbe().
+            // (the single finalizer moved on to 92, dfef762 contract).
+            // Body in runAdjustProbe().
             print("HARNESS adjustProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAdjustProbe() }
+        }, scrubProbe: {
+            // 92-scrub/92-scrub-end: the scrub-bubble window — waits for
+            // 91's restored marker (two-gate contract), mounts the
+            // real-cid queue (62's mount contract — the bubble's 'current
+            // → target' text needs real elapsed/duration), arms the
+            // fullscreen_scrub_armed drill key and presents fullscreen
+            // for the mid-drag surface (92-scrub), then closes and
+            // re-presents without the key — the session-local scrubOffset
+            // returns to nil — for the idle surface (92-scrub-end),
+            // restores the seed queue and finishes the chain (dfef762
+            // contract). Body in runScrubProbe().
+            print("HARNESS scrubProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runScrubProbe() }
         })
     }
 
@@ -5215,8 +5228,8 @@ private extension MusicHomeView {
     // 经 model 持久化 setter (与 chip 同一入口) 标准→鲜艳拍 91-adjust,
     // 柔和腿再进一步鲜艳→柔和拍 91-adjust-end; 还原腿 setPictureFilter
     // (.standard)+关 cover+harnessRestoreQueue 回种子预态→restoredOK
-    // 断言 (filter==standard 且无 cover 且行数复位)→finishSmoke (单点
-    // 兜底 dfef762, 自 90 移交)→写 91-adjust-restored。
+    // 断言 (filter==standard 且无 cover 且行数复位)→写 91-adjust-restored
+    // (单点兜底移交 92, dfef762)。
     private func runAdjustProbe() async {
         // Serializes with 90's probe (two-gate handoff): the +3s dispatch
         // fires while 90 still runs, so gate on 90's restored marker — the
@@ -5264,10 +5277,74 @@ private extension MusicHomeView {
         let restoredOK = player.pictureFilter == .standard && isVideoFullscreen == false && player.queue.count == preRows.count
         print("HARNESS adjustProbe: restored filter=" + player.pictureFilter.rawValue + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("adjust probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 90 移交)
+        // 单点兜底移交 92 (dfef762): 本窗止步于 restored marker, done.txt
+        // 由 92-scrub probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
+        TestHarness.writeMarker(mode: "smoke", name: "91-adjust-restored")
+    }
+
+    // 92-scrub: 滑动进度尾窗——等 91 restored marker 后走 62 真挂载先例
+    // (气泡的 '当前 → 目标' 文本需要真实 elapsed/duration, 免挂流态时钟
+    // 非有限只拍得出退化 0:00)。全屏呈现走 89 锁定同款 onAppear 钻键
+    // (fullscreen_scrub_armed 带秒偏移载荷), 呈现即气泡骑屏拍 92-scrub
+    // (拖动中面, UI 自动化握不住); 解泡腿关 cover 再裸呈现——会话局部
+    // scrubOffset 随重新呈现归 nil——拍 92-scrub-end; 还原腿关 cover+
+    // harnessRestoreQueue 回种子预态→restoredOK 断言 (无 cover 且行数
+    // 复位)→finishSmoke (单点兜底 dfef762, 自 91 移交)→写
+    // 92-scrub-restored。
+    private func runScrubProbe() async {
+        // Serializes with 91's probe (two-gate handoff): the +3s dispatch
+        // fires while 91 still runs, so gate on 91's restored marker — the
+        // capture ack would resume this window at the same instant 91's
+        // teardown started. Deep-drain budget 960s (see runLibrarySelectProbe).
+        print("HARNESS scrubProbe: waiting for 91 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("91-adjust-restored", retries: 3840) { cont.resume() }
+        }
+        // 挂载腿 (62 真挂载先例): 快照预态→种 real-cid 队列→挂流→全屏。
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        print("HARNESS scrubProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), seeding real-cid queue"); fflush(stdout)
+        player.harnessSeedShuffleQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await player.playLibraryShuffled(indices: Array(0..<player.queue.count))
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        // 气泡腿: 钻键带 15s 偏移, onAppear 落地即拖动中面; note 链记录
+        // 同一算式落点 (core scrubTarget, 气泡文本的另一半判据)。
+        UserDefaults.standard.set(15.0, forKey: "fullscreen_scrub_armed")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS scrubProbe: bubble surface up, writing marker"); fflush(stdout)
+        player.note("scrub probe bubble target=" + PlaybackState.clockText(PlaybackState.scrubTarget(elapsed: player.elapsedSeconds, offset: 15, duration: player.duration)))
+        TestHarness.writeMarker(mode: "smoke", name: "92-scrub")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("92-scrub") { cont.resume() }
+        }
+        // 解泡腿: 关 cover 再裸呈现——scrubOffset 是会话局部旗, 重新呈现
+        // 即回 nil 空闲面 (89 解锁同款)。
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS scrubProbe: idle surface up, writing marker"); fflush(stdout)
+        player.note("scrub probe idle surface")
+        TestHarness.writeMarker(mode: "smoke", name: "92-scrub-end")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("92-scrub-end") { cont.resume() }
+        }
+        // 还原腿: 关 cover、队列回种子预态 (气泡无持久化面, teardown
+        // 只有 cover 与队列)。
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = isVideoFullscreen == false && player.queue.count == preRows.count
+        print("HARNESS scrubProbe: restored fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("scrub probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 91 移交)
         // ——restored marker 跟在 finishSmoke 后, 链到此终结。
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "91-adjust-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "92-scrub-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
