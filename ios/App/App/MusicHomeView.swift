@@ -1978,6 +1978,20 @@ private extension MusicHomeView {
             // Body in runLockProbe().
             print("HARNESS lockProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLockProbe() }
+        }, areaProbe: {
+            // 90-area/90-area-end: the danmaku display-area window — waits
+            // for 89's restored marker (two-gate contract), seeds the t=0
+            // danmaku stream (the 35 net-zero contract) and drives the
+            // model's persisted setter setDanmakuAreaRatio(0.5), the same
+            // entry the drawer chip taps, so the presented fullscreen
+            // cover renders the overlay squeezed into the upper half band
+            // for 90-area; the restore leg reopens the full six lanes for
+            // 90-area-end. The ratio returns to the seed state by the
+            // restore leg itself, so the teardown is one cover close and
+            // nothing else. The single finalizer moved here from 89
+            // (dfef762 contract). Body in runAreaProbe().
+            print("HARNESS areaProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAreaProbe() }
         })
     }
 
@@ -5134,10 +5148,53 @@ private extension MusicHomeView {
         let restoredOK = isVideoFullscreen == false
         print("HARNESS lockProbe: restored fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("lock probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762)——restored
-        // marker 跟在 finishSmoke 后, 链到此终结。
-        TestHarness.finishSmoke()
+        // 单点兜底移交 90 (dfef762): 本窗止步于 restored marker, done.txt
+        // 由 90-area probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
         TestHarness.writeMarker(mode: "smoke", name: "89-lock-restored")
+    }
+
+    // 90-area: 弹幕显示区域尾窗——等 89 restored marker 后种 t=0 弹幕
+    // (harnessSeedDanmaku 整体替换幂等, 35 同款免挂流契约), ½屏腿走 model
+    // 持久化 setter setDanmakuAreaRatio(0.5)——与抽屉 chip 同一入口,
+    // UserDefaults+model 属性同 tick 生效, 全屏 cover 呈现即 overlay 只
+    // 渲染 lane 0-2 (mode4 底部固定豁免照常骑 free), 拍 90-area; 还原腿
+    // setDanmakuAreaRatio(1.0) 回全屏带六 lane, 拍 90-area-end。ratio 由
+    // 还原腿自身写回种子态 1.0, teardown 只需关 cover; done.txt 落在本
+    // probe 完成路径 (单点兜底 dfef762, 自 89 移交)。
+    private func runAreaProbe() async {
+        print("HARNESS areaProbe: waiting for 89 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("89-lock-restored", retries: 3840) { cont.resume() }
+        }
+        // ½屏腿: 种子先落, ratio 走 setter (持久化+note 同 tick), 呈现即裁带。
+        player.harnessSeedDanmaku()
+        player.setDanmakuAreaRatio(0.5)
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS areaProbe: half band surface up, writing marker"); fflush(stdout)
+        player.note("area probe half band ratio=" + String(player.danmakuAreaRatio))
+        TestHarness.writeMarker(mode: "smoke", name: "90-area")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("90-area") { cont.resume() }
+        }
+        // 还原腿: 回全屏带 (六 lane 全渲染), 拍对照面。
+        player.setDanmakuAreaRatio(1.0)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS areaProbe: fullscreen band restored, writing marker"); fflush(stdout)
+        player.note("area probe fullscreen band")
+        TestHarness.writeMarker(mode: "smoke", name: "90-area-end")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("90-area-end") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let restoredOK = player.danmakuAreaRatio == 1.0 && isVideoFullscreen == false
+        print("HARNESS areaProbe: restored ratio=" + String(player.danmakuAreaRatio) + " fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("area probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 89 移交)
+        // ——restored marker 跟在 finishSmoke 后, 链到此终结。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "90-area-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
