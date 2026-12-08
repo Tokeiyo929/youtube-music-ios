@@ -259,6 +259,7 @@ final class MusicPlayerModel {
         localPlayCounts = playCounts
         likedBvids = LocalLikeStore.liked()
         dislikedBvids = LocalDislikeStore.disliked()
+        trackAliases = LocalAliasStore.all()
         blockedArtists = LocalBlockedArtistStore.blockedArtists()
         followedArtists = LocalFollowedArtistStore.followedArtists()
         danmakuKeywords = LocalDanmakuKeywordStore.keywords()
@@ -738,6 +739,33 @@ final class MusicPlayerModel {
         LocalLikeStore.clearAll()
         likedBvids = LocalLikeStore.liked()
         print("HARNESS likes cleared: count=\(likedBvids.count)"); fflush(stdout)
+    }
+
+    /// 本地歌曲别名 (feat 67) 单一出口:别名优先,缺席回退原名。渲染点
+    /// 不再各自查 store,改名后镜像刷新让所有挂着的行重求值。
+    func displayName(for bvid: String, fallback: String) -> String {
+        trackAliases[bvid] ?? fallback
+    }
+
+    /// 行菜单「重命名」:落盘 + 刷镜像。别名与原名相同或 trim 后空串 →
+    /// 净零移除(store 语义),UI 读回原名。
+    func setTrackAlias(_ alias: String, for bvid: String, original: String) {
+        LocalAliasStore.setAlias(alias, for: bvid, original: original)
+        trackAliases = LocalAliasStore.all()
+    }
+
+    /// 行菜单「恢复原名」:摘除别名 + 刷镜像。
+    func removeTrackAlias(for bvid: String) {
+        LocalAliasStore.removeAlias(for: bvid)
+        trackAliases = LocalAliasStore.all()
+    }
+
+    /// Test-only: clears aliases before seeding — cross-launch residue must
+    /// not shift the assertions.
+    func harnessClearAliases() {
+        LocalAliasStore.clearAll()
+        trackAliases = LocalAliasStore.all()
+        print("HARNESS aliases cleared: count=\(trackAliases.count)"); fflush(stdout)
     }
 
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
@@ -2762,6 +2790,10 @@ final class MusicPlayerModel {
     /// LocalBlockedArtistStore so SwiftUI observes changes. The auto-advance
     /// drops their queue rows; a manual skip is never intercepted.
     private(set) var blockedArtists: Set<String> = []
+    /// 本地歌曲别名 (feat 67): mirrors LocalAliasStore so SwiftUI observes
+    /// changes; every title render site funnels through displayName(for:)
+    /// which prefers the alias and falls back to the original title.
+    private(set) var trackAliases: [String: String] = []
     /// feat 54 Followed artists (YTM's subscribed channels → the library's
     /// 我的关注 filter): mirrors LocalFollowedArtistStore so SwiftUI
     /// observes changes; the artist-page chip and the library filter both

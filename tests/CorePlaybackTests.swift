@@ -61,6 +61,7 @@ struct CorePlaybackTests {
         localPlayCounterChecks()
         localLikeStoreChecks()
         likeOrderChecks()
+        aliasStoreChecks()
         localDislikeStoreChecks()
         resumePositionChecks()
         playHistoryChecks()
@@ -215,6 +216,40 @@ struct CorePlaybackTests {
         LocalLikeStore.clearAll(defaults: defaults)
         precondition(LocalLikeStore.ordered(defaults: defaults).isEmpty, "clearAll empties the entries")
         precondition(LocalLikeStore.liked(defaults: defaults).isEmpty, "clearAll empties the set view")
+    }
+
+    /// 本地歌曲别名 (LocalAliasStore): setting an alias persists and
+    /// reads back, resetting overwrites, a blank alias or one identical
+    /// to the original title removes the entry (净零), removeAlias on a
+    /// missing key is a no-op, corrupted empty entries read as nil, keys
+    /// stay independent, and clearAll empties the table.
+    static func aliasStoreChecks() {
+        let suite = "coretest.aliases.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "fresh track has no alias")
+        let first = LocalAliasStore.setAlias("顺眼的名字", for: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(first == "顺眼的名字", "setAlias returns the effective alias")
+        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == "顺眼的名字", "the alias persists in the store")
+        LocalAliasStore.setAlias("更好的名字", for: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == "更好的名字", "resetting overwrites the old alias")
+        LocalAliasStore.setAlias("   ", for: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "a blank alias removes the entry")
+        defaults.set(["BV1d6Et6WE8E": "现名"], forKey: LocalAliasStore.storageKey)
+        LocalAliasStore.setAlias("现名", for: "BV1d6Et6WE8E", original: "现名", defaults: defaults)
+        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "an alias equal to the original removes the entry")
+        LocalAliasStore.removeAlias(for: "BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalAliasStore.all(defaults: defaults).isEmpty, "removeAlias replays as a no-op")
+        defaults.set(["BVghost": ""], forKey: LocalAliasStore.storageKey)
+        precondition(LocalAliasStore.alias(for: "BVghost", defaults: defaults) == nil, "a corrupted empty entry reads as no alias")
+        precondition(LocalAliasStore.all(defaults: defaults).isEmpty, "the defensive read drops the corrupted entry")
+        LocalAliasStore.setAlias("甲", for: "BVone", defaults: defaults)
+        LocalAliasStore.setAlias("乙", for: "BVtwo", defaults: defaults)
+        precondition(LocalAliasStore.alias(for: "BVone", defaults: defaults) == "甲" && LocalAliasStore.alias(for: "BVtwo", defaults: defaults) == "乙", "aliases are per-track")
+        LocalAliasStore.clearAll(defaults: defaults)
+        precondition(LocalAliasStore.all(defaults: defaults).isEmpty, "clearAll empties the table")
     }
 
     /// Local dislikes (LocalDislikeStore): the thumbs-down round-trips

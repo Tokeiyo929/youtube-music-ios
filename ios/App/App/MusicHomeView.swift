@@ -407,7 +407,9 @@ struct MusicHomeView: View {
             // Title row carries YouTube Music's navigable chevron: the
             // arrow marks the song's album page one tap away.
             HStack(spacing: 6) {
-                Text(player.track.title).font(.title2.bold())
+                // feat 67 别名优先: the playing card shows the local alias
+                // when one exists, the catalog title otherwise.
+                Text(player.displayName(for: player.track.bvid, fallback: player.track.title)).font(.title2.bold())
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.bold))
                     .foregroundStyle(PlayerStyle.muted)
@@ -735,7 +737,7 @@ struct MusicHomeView: View {
                         Text("下一首")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(PlayerStyle.muted)
-                        Text(player.queue[next].title)
+                        Text(player.displayName(for: player.queue[next].bvid, fallback: player.queue[next].title))
                             .font(.footnote)
                             .foregroundStyle(.white.opacity(0.9))
                             .lineLimit(1)
@@ -1502,6 +1504,17 @@ private extension MusicHomeView {
             // 完成路径 (dfef762 契约)。本体在 runLikedProbe()。
             print("HARNESS likedProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLikedProbe() }
+        }, aliasProbe: {
+            // 67-alias: 本地歌曲别名的净零探测——等 66 的 restored marker
+            // 串行化 (双门契约), harnessClearAliases 清跨 launch 残留后种
+            // 3 行真 cid 免挂流队列, 行菜单同款 setTrackAlias 路径逐条
+            // 留痕 (镜像 2 行 + displayName 覆盖, 零网络腿), 开队列 sheet
+            // 冻结别名行 marker, ack 后 remove/同原值净零/再设回往返断言
+            // 镜像同步; 清别名 + 快照还原 + 写 restored marker +
+            // finishSmoke 单点兜底从 66 移交到本 probe 的自身完成路径
+            // (dfef762 契约)。本体在 runAliasProbe()。
+            print("HARNESS aliasProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAliasProbe() }
         })
     }
 
@@ -2537,8 +2550,90 @@ private extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS likedProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
         player.note("liked probe restored")
-        // Evidence complete: done.txt only after this final probe's own
-        // teardown — never from a concurrent timer (47722516304).
+        // 67's tail window gates on this restored marker (two-gate
+        // contract): the ack file released this probe's restore above, and
+        // this marker releases 67's seed — same handoff split as 64→65.
+        // done.txt moves with the finalizer: 67's probe writes it on its
+        // own teardown path (dfef762), so this probe ends at the marker.
+        TestHarness.writeMarker(mode: "smoke", name: "66-liked-page-restored")
+    }
+
+    // 67-alias: 本地歌曲别名的净零探测——等 66 的 restored marker 串行化
+    // (双门契约), harnessClearAliases 清跨 launch 残留 (UserDefaults 活过
+    // app 进程) 后快照队列预态, harnessSeedLikedQueue 种 3 行真 cid 免挂流
+    // 队列 (bvid BVlike0/1/2 复用 66 的种子, 零挂载腿), 行菜单同款 store
+    // 路径逐条 setTrackAlias 留痕: 镜像 2 行 + displayName 覆盖 + 未命名
+    // 行回退原值; 开队列 sheet 冻结别名行 marker (零网络腿); ack 后净零
+    // 三连: removeTrackAlias 摘除回退 + 同原值落盘即移除 (store 语义) +
+    // 再设回往返断言镜像同步; harnessClearAliases + 快照还原 (track 回挂)
+    // 后写 67-alias-restored, finishSmoke 单点兜底从 66 移交到本 probe
+    // 的自身完成路径 (dfef762 契约)。
+    func runAliasProbe() async {
+        print("HARNESS aliasProbe probe: waiting for 66 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("66-liked-page-restored", retries: 3840) { cont.resume() }
+        }
+        // Same stale-state defense as the queue seeds: a previous run's
+        // aliases would break the mirror assertions, and UserDefaults
+        // outlives the app process.
+        player.harnessClearAliases()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // Set through the store half the row menu drives (setTrackAlias):
+        // two rows get aliases and the mirror refresh rides the same
+        // write, so every title render site re-evaluates through
+        // displayName(for:).
+        player.setTrackAlias("顺眼的名字", for: "BVlike0", original: "like0")
+        player.setTrackAlias("改名后的歌名", for: "BVlike1", original: "like1")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let setOK = player.trackAliases.count == 2
+            && player.displayName(for: "BVlike0", fallback: "like0") == "顺眼的名字"
+            && player.displayName(for: "BVlike2", fallback: "like2") == "like2"
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.note("alias probe set=\(setOK) rows=\(player.trackAliases.count)")
+        print("HARNESS aliasProbe probe: set=\(setOK) rows=\(player.trackAliases.count), queue up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "67-alias")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("67-alias") { cont.resume() }
+        }
+        // Pass 1: remove — the store row drops and the mirror follows, so
+        // the row falls back to its original title.
+        player.removeTrackAlias(for: "BVlike1")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let removeOK = player.trackAliases.count == 1
+            && player.displayName(for: "BVlike1", fallback: "like1") == "like1"
+        // Pass 2: net-zero same-as-original save — the store swallows an
+        // alias equal to the original title, so BVlike0 drops too.
+        player.setTrackAlias("like0", for: "BVlike0", original: "like0")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let netZeroOK = player.trackAliases.isEmpty
+        // Pass 3: re-alias round trip — the entry comes back through the
+        // same path the menu button re-seeds the draft.
+        player.setTrackAlias("顺眼的名字", for: "BVlike0", original: "like0")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let reAliasOK = player.trackAliases.count == 1
+            && player.trackAliases["BVlike0"] == "顺眼的名字"
+        print("HARNESS aliasProbe probe: remove=\(removeOK) netZero=\(netZeroOK) reAlias=\(reAliasOK)"); fflush(stdout)
+        player.note("alias probe remove=\(removeOK) netZero=\(netZeroOK) reAlias=\(reAliasOK)")
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Teardown: clear the aliases, then hand the queue back to exactly
+        // what 66's window left behind (same restore contract as the
+        // liked probe).
+        player.harnessClearAliases()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS aliasProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
+        player.note("alias probe restored")
+        // 68+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
+        // 本 probe 的 restore, 这个 marker 放行下一窗的 seed——64→65→66
+        // 同款双门分离。done.txt 随 finalizer 走: 由本 probe 的自身完成
+        // 路径写 (dfef762), 66 的 probe 已止步于它的 marker。
+        TestHarness.writeMarker(mode: "smoke", name: "67-alias-restored")
         TestHarness.finishSmoke()
     }
 

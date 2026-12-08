@@ -182,7 +182,7 @@ struct LibraryView: View {
                                         }
                                     } label: {
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(seed.title)
+                                            Text(player.displayName(for: bvid, fallback: seed.title))
                                                 .font(.body)
                                                 .foregroundStyle(Color.primary)
                                                 .lineLimit(1)
@@ -464,7 +464,7 @@ private struct LibraryRowButton: View {
                             .foregroundStyle(isChecked ? Color.primary : Color.secondary)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(row.title)
+                        Text(player.displayName(for: row.bvid, fallback: row.title))
                             .font(.body)
                             .foregroundStyle(Color.primary)
                             .lineLimit(1)
@@ -1307,7 +1307,7 @@ private struct PlaylistDetailRow: View {
                     // wherever the row lives. Fixed size — squeezed CJK
                     // glyphs vanish (minimumScaleFactor lesson).
                     HStack(spacing: 6) {
-                        Text(item.title)
+                        Text(player.displayName(for: item.bvid, fallback: item.title))
                             .font(index == player.queueIndex ? .body.bold() : .body)
                             .foregroundStyle(Color.primary)
                             .lineLimit(1)

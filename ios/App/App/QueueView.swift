@@ -796,10 +796,13 @@ struct HistoryPage: View {
     /// and then the raw id — the filter must see exactly what the row
     /// shows, so a query that matches the visible text matches the row.
     private func effectiveTitle(_ bvid: String) -> String {
+        // feat 67 别名在阶梯最外层: alias wins over the queue item's
+        // title, the record-time snapshot, and the raw id alike, so the
+        // filter sees exactly what the row shows.
         if let index = player.queue.firstIndex(where: { $0.bvid == bvid }) {
-            return player.queue[index].title
+            return player.displayName(for: bvid, fallback: player.queue[index].title)
         }
-        return LocalPlayHistory.title(for: bvid) ?? bvid
+        return player.displayName(for: bvid, fallback: LocalPlayHistory.title(for: bvid) ?? bvid)
     }
 
     /// One history row: a queue-resolved bvid reuses QueueRow verbatim
@@ -844,7 +847,7 @@ struct HistoryPage: View {
                         Image(systemName: "music.note")
                             .foregroundStyle(Color.secondary)
                     }
-                    Text(snapshot)
+                    Text(player.displayName(for: bvid, fallback: snapshot))
                         .font(.footnote)
                         .foregroundStyle(Color.secondary)
                         .lineLimit(1)
@@ -960,7 +963,7 @@ struct ListenLaterPage: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(player.displayName(for: bvid, fallback: title))
                     .font(.body)
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
@@ -1069,7 +1072,7 @@ struct LikedSongsPage: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(player.displayName(for: bvid, fallback: title))
                     .font(.body)
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
@@ -1396,7 +1399,7 @@ struct PlayerQueuePane: View {
                     .font(.footnote)
                     .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted.opacity(0.7))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
+                    Text(player.displayName(for: track.bvid, fallback: track.title))
                         .font(index == player.queueIndex ? .body.bold() : .body)
                         .lineLimit(1)
                         .foregroundStyle(Color.white)
@@ -1433,6 +1436,10 @@ struct QueueRow: View {
     // playlist, artist and album pages) gets the entries for free.
     @State private var isRowArtistPresented = false
     @State private var isRowAlbumPresented = false
+    // feat 67 行级重命名 prompt (歌单重命名的 row-local 同款): the alias
+    // edit lives on the row itself, so every host page gets it for free.
+    @State private var isRowRenamePresented = false
+    @State private var rowRenameDraft = ""
 
     var body: some View {
         // Same stale-input hardening as PlaylistDetailRow: a parent-supplied
@@ -1461,7 +1468,7 @@ struct QueueRow: View {
                     // title line; fixed font and no scale-to-fit — squeezed
                     // CJK glyphs vanish (minimumScaleFactor lesson).
                     HStack(spacing: 6) {
-                        Text(item.title)
+                        Text(player.displayName(for: item.bvid, fallback: item.title))
                             .font(isPlaying ? .body.bold() : .body)
                             .foregroundStyle(Color.primary)
                         if let badge = TrackVersion(raw: item.version) {
@@ -1579,6 +1586,24 @@ struct QueueRow: View {
                 Label(player.followedArtists.contains(item.artist) ? "取消关注歌手" : "关注歌手",
                       systemImage: player.followedArtists.contains(item.artist) ? "person.checkmark" : "person.badge.plus")
             }
+            // feat 67 重命名 (本地歌曲别名): the row's displayed title
+            // overrides with the alias everywhere; the original title
+            // seeds the draft so a no-change save stays 净零.
+            Button {
+                rowRenameDraft = player.displayName(for: item.bvid, fallback: item.title)
+                isRowRenamePresented = true
+            } label: {
+                Label("重命名", systemImage: "pencil")
+            }
+            // 恢复原名 only shows when an alias exists: dropping the store
+            // row is 净零, so the entry mirrors the override's own presence.
+            if player.trackAliases[item.bvid] != nil {
+                Button {
+                    player.removeTrackAlias(for: item.bvid)
+                } label: {
+                    Label("恢复原名", systemImage: "arrow.uturn.backward")
+                }
+            }
             if !item.album.isEmpty {
                 Button {
                     isRowAlbumPresented = true
@@ -1624,6 +1649,18 @@ struct QueueRow: View {
             Button("取消", role: .cancel) { rowPlaylistName = "" }
         } message: {
             Text("将该曲目加入新歌单")
+        }
+        .alert("重命名歌曲", isPresented: $isRowRenamePresented) {
+            TextField("歌曲名称", text: $rowRenameDraft)
+            Button("保存") {
+                // The store's 净零 semantics swallow blank drafts and
+                // no-change saves, so the alias never plants an empty row.
+                player.setTrackAlias(rowRenameDraft, for: item.bvid, original: item.title)
+                rowRenameDraft = ""
+            }
+            Button("取消", role: .cancel) { rowRenameDraft = "" }
+        } message: {
+            Text("仅在本地显示,原视频标题不变")
         }
         .sheet(isPresented: $isRowArtistPresented) {
             ArtistDetailView(name: item.artist)

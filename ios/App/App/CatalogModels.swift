@@ -326,6 +326,59 @@ enum LocalLikeStore {
     }
 }
 
+/// 本地歌曲别名（B 站投稿标题常乱，单曲可改个顺眼的名字）：a
+/// bvid→alias dictionary overriding the displayed title everywhere the
+/// row renders. Empty/trim-blank aliases and aliases identical to the
+/// original title are removed instead of stored (净零), so a stray edit
+/// never plants an empty row. Kept here so the Foundation-only core
+/// test layer can exercise it with an isolated defaults suite, exactly
+/// like LocalLikeStore.
+enum LocalAliasStore {
+    static let storageKey = "local_track_aliases"
+
+    /// 缺席/空串条目统一读成 nil，外界写坏不落行。
+    static func alias(for bvid: String, defaults: UserDefaults = .standard) -> String? {
+        let alias = all(defaults: defaults)[bvid] ?? ""
+        return alias.isEmpty ? nil : alias
+    }
+
+    /// 落盘：别名 trim 后为空或与原名相同 → 移除该键(净零)；其余
+    /// 覆盖写入。返回生效后的别名（nil = 已移除/从未生效）。
+    @discardableResult
+    static func setAlias(_ alias: String, for bvid: String, original: String? = nil, defaults: UserDefaults = .standard) -> String? {
+        let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        var aliases = all(defaults: defaults)
+        if trimmed.isEmpty || trimmed == (original ?? "") {
+            guard aliases[bvid] != nil else { return nil }
+            aliases[bvid] = nil
+            defaults.set(aliases, forKey: storageKey)
+            return nil
+        }
+        aliases[bvid] = trimmed
+        defaults.set(aliases, forKey: storageKey)
+        return trimmed
+    }
+
+    /// 摘除别名：缺席键原样返回，重放一次不炸不落盘，同构
+    /// LocalLikeStore.removing 的防御语义。
+    static func removeAlias(for bvid: String, defaults: UserDefaults = .standard) {
+        var aliases = all(defaults: defaults)
+        guard aliases[bvid] != nil else { return }
+        aliases[bvid] = nil
+        defaults.set(aliases, forKey: storageKey)
+    }
+
+    static func all(defaults: UserDefaults = .standard) -> [String: String] {
+        (defaults.object(forKey: storageKey) as? [String: String] ?? [:])
+            .filter { !$0.key.isEmpty && !$0.value.isEmpty }
+    }
+
+    /// 清空(测试入口防御用)。
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// Local dislikes (YouTube Music's thumbs-down): a bvid set marking
 /// "不感兴趣" tracks — the daily mix drops them and pressing the thumb
 /// on the playing track skips to the next. Kept here so the
