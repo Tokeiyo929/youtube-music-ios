@@ -3088,6 +3088,58 @@ struct CorePlaybackTests {
         )
         precondition(unfolded.grouped[0].names == ["夜跑"], "no collapsed names reads like the bare partition")
 
+        // 自定义排序 (feat 84): the order leads the blocks — live names in
+        // order order first, unnamed groups trail in code-point order,
+        // unknown/duplicate order entries stay inert, and the bare default
+        // [] reads exactly like the pre-84 sort.
+        let orderedBare = PlaybackState.playlistGroupsPartition(
+            playlists: page,
+            groups: ["夜跑": "运动", "Zebra": "英文", "国风": "运动", "Pinned": "默认"],
+            order: []
+        )
+        precondition(orderedBare.grouped.map(\.group) == ["英文", "运动", "默认"], "an empty order reads like the bare partition")
+        let ordered = PlaybackState.playlistGroupsPartition(
+            playlists: page,
+            groups: ["夜跑": "运动", "Zebra": "英文", "国风": "运动", "Pinned": "默认"],
+            order: ["默认", "运动"]
+        )
+        precondition(ordered.grouped.map(\.group) == ["默认", "运动", "英文"], "ordered names lead in order order, the unnamed trail by code point")
+        let orderedStale = PlaybackState.playlistGroupsPartition(
+            playlists: page,
+            groups: ["夜跑": "运动", "Zebra": "英文", "国风": "运动", "Pinned": "默认"],
+            order: ["英文", "幽灵组", "默认", "英文"]
+        )
+        precondition(orderedStale.grouped.map(\.group) == ["英文", "默认", "运动"], "unknown order names stay inert and duplicates keep their first slot")
+        let orderedFolded = PlaybackState.playlistGroupsPartition(
+            playlists: page,
+            groups: ["夜跑": "运动", "Zebra": "英文", "国风": "运动", "Pinned": "默认"],
+            collapsed: ["运动"],
+            order: ["运动", "默认"]
+        )
+        precondition(orderedFolded.grouped.map(\.group) == ["运动", "默认", "英文"], "the order leads through a collapse too")
+        precondition(orderedFolded.grouped[0].names.isEmpty && orderedFolded.grouped[1].names == ["Pinned"], "an ordered collapsed block still folds its rows")
+
+        // 排序的移动 (feat 84): one step up/down the effective order —
+        // stored live names first, unnamed groups code-point order —
+        // materialized to a full order; blank/unknown groups and edge
+        // moves stay inert with nil.
+        let solo = ["运动"]
+        precondition(PlaybackState.playlistGroupsMovedOrder(order: [], allGroups: solo, group: "运动", up: true) == nil, "a lone group cannot move")
+        precondition(PlaybackState.playlistGroupsMovedOrder(order: [], allGroups: solo, group: "运动", up: false) == nil, "a lone group cannot move down either")
+        precondition(PlaybackState.playlistGroupsMovedOrder(order: [], allGroups: solo, group: "", up: true) == nil, "a blank group name never moves")
+        precondition(PlaybackState.playlistGroupsMovedOrder(order: [], allGroups: solo, group: "幽灵组", up: true) == nil, "an unknown group never moves")
+        let trio = ["默认", "运动", "英文"]
+        precondition(PlaybackState.playlistGroupsMovedOrder(order: [], allGroups: trio, group: "英文", up: true) == nil, "the first group cannot move up")
+        precondition(PlaybackState.playlistGroupsMovedOrder(order: [], allGroups: trio, group: "默认", up: false) == nil, "the last group cannot move down")
+        let emptyUp = PlaybackState.playlistGroupsMovedOrder(order: [], allGroups: trio, group: "运动", up: true)
+        precondition(emptyUp == ["运动", "英文", "默认"], "an empty order still moves along the code-point line")
+        let leadingSwap = PlaybackState.playlistGroupsMovedOrder(order: ["英文", "运动", "默认"], allGroups: trio, group: "运动", up: true)
+        precondition(leadingSwap == ["运动", "英文", "默认"], "an up move swaps with the previous effective slot")
+        let trailingSwap = PlaybackState.playlistGroupsMovedOrder(order: ["英文"], allGroups: trio, group: "运动", up: false)
+        precondition(trailingSwap == ["英文", "默认", "运动"], "a down move crosses the lead/trail boundary too")
+        let staleDrop = PlaybackState.playlistGroupsMovedOrder(order: ["幽灵组", "默认"], allGroups: trio, group: "运动", up: true)
+        precondition(staleDrop == ["默认", "运动", "英文"], "the materialized order drops names no live group remembers")
+
         /// 组内播放's flatten (PlaybackState.playlistGroupBvids, feat 81):
         /// members in page order with each member's list order kept, the
         /// blank group name and unknown groups fold to [], and duplicates

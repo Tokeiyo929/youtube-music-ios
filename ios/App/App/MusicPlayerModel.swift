@@ -1989,6 +1989,32 @@ final class MusicPlayerModel {
         UserDefaults.standard.set(Array(collapsedPlaylistGroups), forKey: "collapsedPlaylistGroups")
     }
 
+    /// Group section menu's 上移分组/下移分组 (feat 84): the custom order
+    /// rides UserDefaults so the blocks keep their arrangement across
+    /// launches — the partition leads the ordered blocks ahead of the
+    /// code-point tail. Renaming a group carries the entry to the new
+    /// name; deleting one clears it; an inert move (edge, unknown group)
+    /// never rewrites the store.
+    private(set) var playlistGroupOrder: [String] =
+        UserDefaults.standard.stringArray(forKey: "playlistGroupOrder") ?? []
+
+    func movePlaylistGroup(_ group: String, up: Bool) {
+        guard let moved = PlaybackState.playlistGroupsMovedOrder(
+            order: playlistGroupOrder,
+            allGroups: LocalPlaylistGroupStore.names(),
+            group: group,
+            up: up
+        ) else { return }
+        playlistGroupOrder = moved
+        persistPlaylistGroupOrder()
+        refreshPlaylists()
+        note("playlist group \(group) moved \(up ? "up" : "down")")
+    }
+
+    private func persistPlaylistGroupOrder() {
+        UserDefaults.standard.set(playlistGroupOrder, forKey: "playlistGroupOrder")
+    }
+
     /// Group section menu's 删除分组 (feat 80): every member folds back to
     /// ungrouped and the block vanishes, while the lists themselves stay.
     /// An unknown group is inert.
@@ -1998,6 +2024,10 @@ final class MusicPlayerModel {
         if collapsedPlaylistGroups.contains(group) {
             collapsedPlaylistGroups.remove(group)
             persistCollapsedPlaylistGroups()
+        }
+        if playlistGroupOrder.contains(group) {
+            playlistGroupOrder.removeAll { $0 == group }
+            persistPlaylistGroupOrder()
         }
         refreshPlaylists()
         note("playlist group \(group) deleted")
@@ -2016,6 +2046,10 @@ final class MusicPlayerModel {
             collapsedPlaylistGroups.remove(group)
             collapsedPlaylistGroups.insert(trimmed)
             persistCollapsedPlaylistGroups()
+        }
+        if playlistGroupOrder.contains(group) {
+            playlistGroupOrder = playlistGroupOrder.map { $0 == group ? trimmed : $0 }
+            persistPlaylistGroupOrder()
         }
         refreshPlaylists()
         note("playlist group \(group) renamed to \(trimmed)")

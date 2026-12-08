@@ -1105,13 +1105,18 @@ struct PlaybackState {
     /// everything ungrouped (or bound to a group no live list remembers,
     /// which folds out of the read) keeps that order too. A collapsed
     /// group (feat 83) keeps its block slot and header but folds its
-    /// member rows away; an unknown collapsed name is inert. Pure so the
-    /// core test layer pins both partitions' orders, the stale-binding
-    /// fold, and the collapse.
+    /// member rows away; an unknown collapsed name is inert. A custom
+    /// order (feat 84) leads the blocks: only names that actually exist,
+    /// duplicate order entries keep their first slot, and the unnamed
+    /// groups trail in code-point order — the bare default [] reads
+    /// exactly like the pre-84 sort. Pure so the core test layer pins
+    /// both partitions' orders, the stale-binding fold, the collapse,
+    /// and the order lead.
     static func playlistGroupsPartition(
         playlists: [(name: String, bvids: [String])],
         groups: [String: String],
-        collapsed: Set<String> = []
+        collapsed: Set<String> = [],
+        order: [String] = []
     ) -> (grouped: [(group: String, names: [String])], ungrouped: [String]) {
         var byGroup: [String: [String]] = [:]
         var ungrouped: [String] = []
@@ -1122,12 +1127,49 @@ struct PlaybackState {
                 ungrouped.append(list.name)
             }
         }
+        var seen = Set<String>()
+        let leading = order.filter { byGroup[$0] != nil && seen.insert($0).inserted }
+        let trailing = byGroup.keys.sorted().filter { !seen.contains($0) }
         return (
-            grouped: byGroup.keys.sorted().map {
+            grouped: (leading + trailing).map {
                 (group: $0, names: collapsed.contains($0) ? [] : (byGroup[$0] ?? []))
             },
             ungrouped: ungrouped
         )
+    }
+
+    /// The custom group order's move (feat 84): one step up or down the
+    /// *effective* order — the stored order's live names first, then the
+    /// unnamed groups in code-point order — materialized back to a full
+    /// order array. Unknown/blank groups and an edge move (first up, last
+    /// down, a lone group) stay inert with nil; nil never rewrites the
+    /// store. Pure so the core test layer pins the effective-order build
+    /// and every inert case.
+    static func playlistGroupsMovedOrder(
+        order: [String],
+        allGroups: [String],
+        group: String,
+        up: Bool
+    ) -> [String]? {
+        let trimmed = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, allGroups.contains(trimmed) else { return nil }
+        let live = allGroups.sorted()
+        var seen = Set<String>()
+        let leading = order.filter { live.contains($0) && seen.insert($0).inserted }
+        let trailing = live.filter { !seen.contains($0) }
+        let effective = leading + trailing
+        guard let index = effective.firstIndex(of: trimmed) else { return nil }
+        if up {
+            guard index > 0 else { return nil }
+            var moved = effective
+            moved.swapAt(index, index - 1)
+            return moved
+        } else {
+            guard index < effective.count - 1 else { return nil }
+            var moved = effective
+            moved.swapAt(index, index + 1)
+            return moved
+        }
     }
 
     /// 组内播放's wanted-list (feat 81): one playlist group's members'
