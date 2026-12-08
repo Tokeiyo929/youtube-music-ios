@@ -127,6 +127,7 @@ struct CorePlaybackTests {
         loudnessMathChecks()
         loudnessStoreChecks()
         widgetCommandChecks()
+        trackLinkChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -4438,6 +4439,46 @@ struct CorePlaybackTests {
                      "foreign scheme is refused")
         precondition(cmd("youtubemusic://") == nil,
                      "hostless URL is refused")
+    }
+
+    /// feat 94: 链接直达 (youtubemusic://track?bvid=...) 的解析钉测与
+    /// TrackLink.url 分享串格式。nil = 只前台化不做事, 与 93 的未知入口
+    /// 同一契约; bvid 值保持原大小写, 只 trim 空白。
+    static func trackLinkChecks() {
+        func cmd(_ raw: String) -> WidgetCommand? {
+            guard let url = URL(string: raw) else {
+                preconditionFailure("fixture URL must construct: \(raw)")
+            }
+            return WidgetCommand.parse(url)
+        }
+        precondition(cmd("youtubemusic://track?bvid=BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0"),
+                     "track host with bvid resolves to .track")
+        precondition(cmd("youtubemusic://track") == nil,
+                     "missing bvid query is refused")
+        precondition(cmd("youtubemusic://track?bvid=") == nil,
+                     "empty bvid is refused")
+        precondition(cmd("youtubemusic://track?bvid=%20") == nil,
+                     "whitespace-only bvid trims to empty and is refused")
+        precondition(cmd("youtubemusic://track?bvid=%20BV1x%20") == .track(bvid: "BV1x"),
+                     "bvid is trimmed of surrounding whitespace")
+        precondition(cmd("youtubemusic://track?p=1&bvid=BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0"),
+                     "extra query params before bvid do not disturb the match")
+        precondition(cmd("youtubemusic://track?bvid=BV1FT30Orphan0&vd_source=probe") == .track(bvid: "BV1FT30Orphan0"),
+                     "extra query params after bvid do not disturb the match")
+        precondition(cmd("youtubemusic://track?BVID=BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0"),
+                     "query item name is case-insensitive")
+        precondition(cmd("youtubemusic://TRACK?bvid=BV1x") == .track(bvid: "BV1x"),
+                     "host is case-insensitive")
+        precondition(cmd("youtubemusic://track?bvid=bv1xyz") == .track(bvid: "bv1xyz"),
+                     "bvid value keeps its original casing")
+        precondition(cmd("youtubemusic://tracks?bvid=BV1x") == nil,
+                     "near-miss host stays a foreground-only no-op")
+        precondition(cmd("http://track?bvid=BV1x") == nil,
+                     "foreign scheme is refused")
+        precondition(TrackLink.url(for: "BV1FT30Orphan0") == "https://www.bilibili.com/video/BV1FT30Orphan0",
+                     "share URL is the bare watch page")
+        precondition(TrackLink.url(for: "bv1abc") == "https://www.bilibili.com/video/bv1abc",
+                     "share URL passes the bvid through unchanged")
     }
 }
 

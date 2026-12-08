@@ -1803,6 +1803,14 @@ struct QueueRow: View {
             ShareLink(item: item.bilibiliURL) {
                 Label("分享", systemImage: "square.and.arrow.up")
             }
+            // 复制链接 (feat 94, YTM's share copy link): the canonical
+            // watch URL straight to the clipboard — no share sheet hop —
+            // and the bottom toast confirms it.
+            Button {
+                player.copyTrackLink(bvid: item.bvid)
+            } label: {
+                Label("复制链接", systemImage: "link")
+            }
             // 删除 (YouTube Music's History-page row removal): only the
             // 最近播放 host passes this in — the row drops out of the
             // history record while the queue and its own play tally stay.

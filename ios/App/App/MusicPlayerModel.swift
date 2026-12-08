@@ -1592,7 +1592,21 @@ final class MusicPlayerModel {
             Task { await skipForward() }
         case .previous:
             Task { await skipBackward() }
+        case .track(let bvid):
+            // feat 94 链接直达: Spotlight 续播同一入口 — 队内命中就地播,
+            // 未命中补行再播 (title 空 → 行名回退 bvid)。
+            Task { await acceptSpotlight(bvid: bvid, title: "") }
         }
+    }
+
+    /// feat 94 分享链接: row menu's 复制链接 — clipboard gets the canonical
+    /// watch URL (TrackLink.url) and the shared bottom toast confirms it.
+    /// The pasteboard write is synchronous, so the copy lands even when the
+    /// toast is swallowed by a presented sheet above it.
+    func copyTrackLink(bvid: String) {
+        UIPasteboard.general.string = TrackLink.url(for: bvid)
+        note("track link copied: \(bvid)")
+        Task { await showAppendToast("链接已复制") }
     }
 
     /// Queue drag-to-reorder from the sheet's List (Up Next style). The

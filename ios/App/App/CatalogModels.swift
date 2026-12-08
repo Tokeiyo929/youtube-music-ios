@@ -2131,9 +2131,14 @@ enum LocalLoudnessTargetStore {
 /// action/缺参数回 nil (nil = 只前台化, 不做事, 同老入口的 open)。
 enum WidgetCommand: Equatable {
     case playPause, next, previous, openQueue, openSearch
+    /// feat 94 链接直达: a shared youtubemusic://track?bvid=BV... URL drops
+    /// the recipient straight onto the track, the same contract Spotlight
+    /// continuation rides (queue hit plays in place, else appends+plays).
+    case track(bvid: String)
 
     static let scheme = "youtubemusic"
     static let commandHost = "command"
+    static let trackHost = "track"
 
     static func parse(_ url: URL) -> WidgetCommand? {
         guard url.scheme?.lowercased() == scheme else { return nil }
@@ -2155,8 +2160,29 @@ enum WidgetCommand: Equatable {
             case "previous": return .previous
             default: return nil
             }
+        case trackHost:
+            // 链接直达: the bvid query value is the whole command. A missing
+            // or empty value parses nil = front-only, exactly like an
+            // unknown action — the app surface never fakes a track.
+            let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first { $0.name.lowercased() == "bvid" }?
+                .value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let bvid, !bvid.isEmpty else { return nil }
+            return .track(bvid: bvid)
         default:
             return nil
         }
+    }
+}
+
+/// feat 94 分享链接: the canonical share URL for a track. Bilibili's watch
+/// page needs no query suffix — the bare bvid URL plays the first 分P, and
+/// copy targets (clipboard, share sheet, other apps) all resolve it the
+/// same way, so the string here is the single share contract.
+enum TrackLink {
+    static func url(for bvid: String) -> String {
+        "https://www.bilibili.com/video/\(bvid)"
     }
 }

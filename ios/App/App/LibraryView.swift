@@ -247,6 +247,14 @@ struct LibraryView: View {
                                         } label: {
                                             Label("从电台移出", systemImage: "dot.radiowaves.left.and.right.slash")
                                         }
+                                        // 复制链接 (feat 94, YTM's share copy
+                                        // link): bare watch URL to the
+                                        // clipboard; the bottom toast confirms.
+                                        Button {
+                                            player.copyTrackLink(bvid: bvid)
+                                        } label: {
+                                            Label("复制链接", systemImage: "link")
+                                        }
                                     }
                                 }
                             }
@@ -558,6 +566,14 @@ private struct LibraryRowButton: View {
                 } label: {
                     Label(player.isInListenLater(row.bvid) ? "从稍后听移出" : "加入稍后听",
                           systemImage: player.isInListenLater(row.bvid) ? "bookmark.slash" : "bookmark")
+                }
+                // 复制链接 (feat 94, YTM's share copy link): the canonical
+                // watch URL straight to the clipboard; the bottom toast
+                // confirms it.
+                Button {
+                    player.copyTrackLink(bvid: row.bvid)
+                } label: {
+                    Label("复制链接", systemImage: "link")
                 }
             }
         }

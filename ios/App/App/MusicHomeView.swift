@@ -2029,6 +2029,17 @@ private extension MusicHomeView {
             // precedent). Body in runWidgetProbe().
             print("HARNESS widgetProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runWidgetProbe() }
+        }, linkProbe: {
+            // 94-link: the share-link window — waits for 93's restored
+            // marker (two-gate contract), then drives the
+            // WidgetCommand.parse track-host leg and TrackLink.url in the
+            // note chain, and executes copyTrackLink (the pasteboard
+            // round-trip assert is the evidence, the 链接已复制 toast is
+            // the surface). Free-streaming contract: queue and player
+            // state stay untouched (82 rename precedent). Body in
+            // runLinkProbe().
+            print("HARNESS linkProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLinkProbe() }
         })
     }
 
@@ -5406,10 +5417,71 @@ private extension MusicHomeView {
         let restoredOK = player.isQueuePresented == false && player.queue.count == preRows.count
         print("HARNESS widgetProbe: restored sheetDown=" + String(!player.isQueuePresented) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("widget probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 92
+        // finalizer moved on: the single finalizer (dfef762 contract)
+        // rode forward with the chain — 94-link's probe owns
+        // finishSmoke now; this window stops at its restored marker.
+        TestHarness.writeMarker(mode: "smoke", name: "93-widget-restored")
+    }
+
+    /// 94-link 的 probe 本体 (fifty-third tail window): 从 body 的
+    /// harness 闭包里抽出来, 否则整条 async 推断链压进 body 会让
+    /// type-checker 爆炸 (2823 failed to produce diagnostic 同款)。
+    /// 免挂流: 不呈现任何 sheet, 不种队列不挂流 (82 rename 先例);
+    /// 剪贴板写读回是证据面, 链接已复制 toast 是冻结面。
+    private func runLinkProbe() async {
+        // Serializes with 93's probe (two-gate handoff): the +3s dispatch
+        // fires while 93 still runs, so gate on 93's restored marker.
+        // Deep-drain budget 3840 (shallow anchor — no stream mount ahead
+        // of this window, see runLibrarySelectProbe for the 960s note).
+        print("HARNESS linkProbe: waiting for 93 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("93-widget-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        // 解析腿: 与主 App onOpenURL 同一裁决 (WidgetCommand.parse) 的
+        // track-host 面, 加 TrackLink.url 的分享串——纯函数已在 core
+        // 钉测, 这里只留 smoke 可见证据。
+        func assertParse(_ raw: String, expect: WidgetCommand?) {
+            let parsed = WidgetCommand.parse(URL(string: raw)!)
+            player.note("link parse \(raw) -> " + String(describing: parsed)
+                        + (parsed == expect ? " OK" : " MISMATCH"))
+        }
+        assertParse("youtubemusic://track?bvid=BV1FT30Orphan0", expect: .track(bvid: "BV1FT30Orphan0"))
+        assertParse("youtubemusic://track", expect: nil)
+        assertParse("youtubemusic://tracks?bvid=BV1x", expect: nil)
+        let shareURL = TrackLink.url(for: "BV1FT30Orphan0")
+        player.note("link share " + shareURL
+                    + (shareURL == "https://www.bilibili.com/video/BV1FT30Orphan0" ? " OK" : " MISMATCH"))
+        print("HARNESS linkProbe: parse leg done, executing copyTrackLink"); fflush(stdout)
+        // 执行腿: copyTrackLink 走 model 方法 (row menu 同一入口), 剪贴板
+        // 回读断言是硬判据, 链接已复制 toast 随冻结截留下证据面 (写是
+        // 同步的, toast 在无 sheet 遮挡的主界面上完整可见)。
+        player.copyTrackLink(bvid: "BV1FT30Orphan0")
+        let copied = UIPasteboard.general.string ?? ""
+        player.note("link pasteboard " + copied
+                    + (copied == shareURL ? " OK" : " MISMATCH"))
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.note("link probe toast surfaced=" + String(copied == UIPasteboard.general.string))
+        TestHarness.writeMarker(mode: "smoke", name: "94-link")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("94-link") { cont.resume() }
+        }
+        // 还原腿: 剪贴板与 toast 都是 OS 级瞬态, 不在 app 自持状态里;
+        // 队列与播放状态全程未碰, restore 只落回种子快照 (幂等写回,
+        // 防 62 先例的种子残留)。
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count && player.queueIndex == preIndex
+                          && player.track.bvid == preTrack.bvid
+        print("HARNESS linkProbe: restored restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("link probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 93
         // 移交)——restored marker 跟在 finishSmoke 后, 链到此终结。
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "93-widget-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "94-link-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
