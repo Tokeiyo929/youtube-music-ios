@@ -441,8 +441,11 @@ struct CorePlaybackTests {
         // Repeats of the playing row's key from both sides: both twins go.
         precondition(PlaybackState.queueDeduplicationPlan(keys: ["a", "a", "a"], current: 1) == [0, 2], "every twin of the playing key drops")
 
-        // Mid repeats of a non-playing key keep the first occurrence.
-        precondition(PlaybackState.queueDeduplicationPlan(keys: ["b", "a", "b", "a", "b"], current: 1) == [2, 4], "later repeats of an idle key keep the first occurrence")
+        // Mid repeats of a non-playing key keep the first occurrence — and
+        // the playing key's own later repeat folds too (the same rule the
+        // tail-repeat and all-twins pins hold), so the post-dedupe queue
+        // carries every key exactly once.
+        precondition(PlaybackState.queueDeduplicationPlan(keys: ["b", "a", "b", "a", "b"], current: 1) == [2, 3, 4], "later repeats drop on every key: idle keys keep the first occurrence, the playing key keeps only its sounding row")
 
         // A single-row queue and a defensive out-of-range cursor are no-ops.
         precondition(PlaybackState.queueDeduplicationPlan(keys: ["a"], current: 0) == [], "a single row plans nothing")
