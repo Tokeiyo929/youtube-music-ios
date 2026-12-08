@@ -42,6 +42,11 @@ struct QueueView: View {
     /// Reorder mode (Up Next's drag handles). Kept explicit — tapping a row
     /// plays it, so drag and tap must never fight for the same gesture.
     @State private var isReordering = false
+    /// 72's queue multiselect (the library multiselect's batch mode over
+    /// queue rows): the checked indices live in a Set and the batch pills
+    /// act on them. Entering from a row's menu pre-checks that row.
+    @State private var isSelecting = false
+    @State private var selection: Set<Int> = []
     /// 歌单 detail sheet (YTM's playlist page): tapping a 歌单 row browses
     /// the list's own tracks, with 播放全部 and per-row removal.
     @State private var isPlaylistDetailPresented = false
@@ -146,6 +151,10 @@ struct QueueView: View {
                 .background(.quaternary, in: Capsule())
                 .padding(.horizontal, PlayerStyle.sidePadding)
                 .padding(.top, 8)
+                // 72's batch pills live in their own @ViewBuilder var (the
+                // library multiselect's toolbar over queue rows — the 60
+                // body type-check cliff lesson, same extraction).
+                batchPills
                 if !player.queue.isEmpty {
                     // YouTube Music's playlist duration line under the
                     // queue title: how long the whole queue runs.
@@ -263,12 +272,22 @@ struct QueueView: View {
                     // 46932753651). Filtered offsets are not queue offsets,
                     // so reordering is nil while searching.
                     ForEach(visible, id: \.self) { index in
-                        QueueRow(index: index, icon: "music.note", highlightsPlaying: true)
+                        QueueRow(index: index, icon: "music.note", highlightsPlaying: true,
+                                 isSelecting: isSelecting,
+                                 isChecked: selection.contains(index),
+                                 onToggleSelect: {
+                                     if selection.contains(index) {
+                                         selection.remove(index)
+                                     } else {
+                                         selection.insert(index)
+                                     }
+                                 },
+                                 onEnterSelection: { enterSelection(first: index) })
                             // Row identity for the reader: the playing row
                             // scrolls into view on open and on track advance.
                             .id(index)
                     }
-                    .onMove(perform: isReordering && query.isEmpty ? { source, destination in
+                    .onMove(perform: isReordering && !isSelecting && query.isEmpty ? { source, destination in
                         player.moveQueue(from: source, to: destination)
                     } : nil)
                     // 历史暂停 (YTM's "History is paused" notice): the pause
@@ -472,6 +491,9 @@ struct QueueView: View {
                         isReordering.toggle()
                         if isReordering { player.note("queue reorder mode on") }
                     }
+                    // Batch mode owns the rows while it is up; handles
+                    // inside a selection would fight the checkmarks.
+                    .disabled(isSelecting)
                 }
                 // YTM's Up Next "jump to current": one tap recenters the
                 // sheet on the playing row after scrolling away. Inert with
@@ -552,7 +574,16 @@ struct QueueView: View {
                     .accessibilityLabel("清空队列")
                     .disabled(player.queue.count <= 1)
                 }
-                ToolbarItem(placement: .topBarTrailing) { Button("完成") { player.isQueuePresented = false } }
+                // 72's dual branch (the library multiselect's trailing
+                // contract): batch mode's 完成 exits the selection instead
+                // of the sheet, so a re-entry starts clean.
+                ToolbarItem(placement: .topBarTrailing) {
+                    if isSelecting {
+                        Button("完成") { exitSelection() }
+                    } else {
+                        Button("完成") { player.isQueuePresented = false }
+                    }
+                }
             }
             .alert("保存为歌单", isPresented: $isSaveQueuePrompted) {
                 TextField("歌单名称", text: $saveQueueName)
@@ -568,6 +599,15 @@ struct QueueView: View {
             } message: {
                 Text("当前队列的 \(player.queue.count) 首会进入这个歌单；已有的歌会跳过。")
             }
+            .onAppear {
+                // 72's net-zero probe drill: the harness lands directly in
+                // the batch mode with the first two queue rows checked (the
+                // library multiselect drill's contract).
+                if player.harnessQueueSelectDrill && !isSelecting {
+                    isSelecting = true
+                    selection = Set(player.queue.indices.prefix(2))
+                }
+            }
             .onChange(of: query) { _, newValue in
                 if !newValue.isEmpty { isReordering = false }
             }
@@ -580,6 +620,76 @@ struct QueueView: View {
         // pill's own task keyed by the snapshot token, so a newer removal
         // restarts the window and an undone one cancels it outright.
         .overlay(alignment: .bottom) { removalUndoPill }
+    }
+
+    /// 72's one pair of selection paths: entering from a row menu
+    /// pre-checks that row (the library multiselect's contract); both the
+    /// trailing 完成 and the acting pills drop the selection so the next
+    /// entry starts clean.
+    private func enterSelection(first index: Int) {
+        isSelecting = true
+        selection = [index]
+    }
+
+    private func exitSelection() {
+        isSelecting = false
+        selection = []
+    }
+
+    /// 72's queue multiselect pills (the library multiselect's batch
+    /// toolbar over queue rows): 全选 lives on the sheet's own visible
+    /// range — the exact rows the list shows — the batch actions act on
+    /// exactly the checked indices, and every action but 下载 drops the
+    /// selection afterwards. Own @ViewBuilder var: the 60 body
+    /// type-check cliff lesson, same extraction the library made.
+    @ViewBuilder
+    private var batchPills: some View {
+        if isSelecting {
+            HStack(spacing: 10) {
+                Button {
+                    if selection.count == visibleIndices.count {
+                        selection = []
+                    } else {
+                        selection = Set(visibleIndices)
+                    }
+                } label: {
+                    Label(selection.count == visibleIndices.count ? "取消全选" : "全选",
+                          systemImage: selection.count == visibleIndices.count ? "circle" : "checkmark.circle")
+                }
+                // 收藏所选 (the library batch like): the model funnel is
+                // the core batchLikePlan — only-add semantics, so rows
+                // already liked stay liked and nothing flips to a dislike.
+                Button {
+                    player.likeQueueBvids(indices: selection)
+                    exitSelection()
+                } label: {
+                    Label("收藏", systemImage: "hand.thumbsup")
+                }
+                .disabled(selection.isEmpty)
+                // 下载所选 keeps the selection up (the library batch
+                // download's contract) so more pills can follow.
+                Button {
+                    player.downloadSelected(indices: selection)
+                } label: {
+                    Label("下载", systemImage: "arrow.down.circle")
+                }
+                .disabled(selection.isEmpty)
+                // 移除所选 rides removeQueueIndices — the same funnel as
+                // the row swipe and the 去重 trim, so 撤销/persistence
+                // stay intact.
+                Button(role: .destructive) {
+                    player.removeQueueIndices(indices: selection)
+                    exitSelection()
+                } label: {
+                    Label("移除", systemImage: "minus.circle")
+                }
+                .disabled(selection.isEmpty)
+            }
+            .font(.footnote)
+            .buttonStyle(.bordered)
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.top, 4)
+        }
     }
 
     /// The 撤销 snackbar (YTM's remove-from-queue): the removed row's
@@ -1426,6 +1536,12 @@ struct QueueRow: View {
     // The 最近播放 host's per-row 删除 (YouTube Music's History page row
     // menu): nil for every other host, so the menu stays identical there.
     var removeFromHistory: (() -> Void)? = nil
+    // 72's queue multiselect (the library multiselect's row contract): nil
+    // for every other host, so non-queue call sites stay untouched.
+    var isSelecting: Bool = false
+    var isChecked: Bool = false
+    var onToggleSelect: (() -> Void)? = nil
+    var onEnterSelection: (() -> Void)? = nil
     // The row's own save-to-playlist prompt (YTM's track menu): creating a
     // new list from a queue row drops that row's track in, not the playing
     // one.
@@ -1457,10 +1573,21 @@ struct QueueRow: View {
         let item = player.queue[index]
         let isPlaying = highlightsPlaying && index == player.queueIndex
         return Button {
-            player.isQueuePresented = false
-            Task { await player.play(at: index) }
+            // The batch mode owns the tap: a checked row toggles instead
+            // of playing (the library multiselect's tap semantics).
+            if isSelecting {
+                onToggleSelect?()
+            } else {
+                player.isQueuePresented = false
+                Task { await player.play(at: index) }
+            }
         } label: {
             HStack(spacing: 12) {
+                if isSelecting {
+                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                        .font(.body)
+                        .foregroundStyle(isChecked ? Color.primary : Color.secondary)
+                }
                 Image(systemName: isPlaying ? "speaker.wave.2.fill" : icon)
                     .foregroundStyle(isPlaying ? Color.primary : Color.secondary)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1513,6 +1640,15 @@ struct QueueRow: View {
         // YouTube Music's Up Next long-press menu; the playing
         // row and the already-next row are no-ops.
         .contextMenu {
+            // 72's batch entry (the library multiselect's menu contract):
+            // entering pre-checks this row, so the pills act from row one.
+            if let onEnterSelection {
+                Button {
+                    onEnterSelection()
+                } label: {
+                    Label("多选", systemImage: "checkmark.circle")
+                }
+            }
             // 从头播放 (YTM's Restart song): only the row that is actually
             // playing has a playhead worth resetting.
             if player.track.bvid == item.bvid {
