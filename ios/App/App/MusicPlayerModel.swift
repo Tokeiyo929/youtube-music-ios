@@ -758,6 +758,32 @@ final class MusicPlayerModel {
         print("HARNESS liked queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// Test-only seed for 78-library browse: 4 rows in 2 artists x 2
+    /// albums so both LibraryArtistsPage and LibraryAlbumsPage show two
+    /// grouped rows. No play() is ever called in the probe, so the cids
+    /// need no mount leg — they are offset per row for distinctness.
+    func harnessSeedBrowseQueue() {
+        let base = DemoTrack.bilibiliSample
+        queue = (0..<4).map { i -> DemoTrack in
+            DemoTrack(
+                title: "browse\(i)",
+                artist: i < 2 ? "Seed Artist One" : "Seed Artist Two",
+                album: i % 2 == 0 ? "Seed Album One" : "Seed Album Two",
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid + UInt64(i),
+                duration: base.duration,
+                playCount: base.playCount,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        queueIndex = 0
+        print("HARNESS browse queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
     /// Test-only defense for 66-liked-page: the like store (entries + title
     /// snapshots) persists across launches, so the probe wipes both tables
     /// and resets the mirror before seeding — cross-launch residue must not

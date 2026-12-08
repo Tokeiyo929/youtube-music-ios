@@ -1648,6 +1648,18 @@ private extension MusicHomeView {
             // runArtistRadioProbe()。
             print("HARNESS artistRadioProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runArtistRadioProbe() }
+        }, libraryBrowseProbe: {
+            // 78-library-artists/albums: two-capture window - waits for
+            // 77's restored marker (two-gate contract), seeds a 4-row
+            // browse queue (2 artists x 2 albums, no mount leg), pins
+            // artistGroups/albumGroups pre-marker, presents the library
+            // sheet and freezes 78-library-artists over it; the albums
+            // page swaps in after that capture (78-library-albums).
+            // Teardown closes both sheets and restores the queue;
+            // finishSmoke's single finalizer moved here from 77
+            // (dfef762 contract). Body in runLibraryBrowseProbe().
+            print("HARNESS libraryBrowseProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLibraryBrowseProbe() }
         })
     }
 
@@ -3714,10 +3726,73 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count
         print("HARNESS artistRadioProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("artist radio probe restored restoredOK=\(restoredOK)")
-        // done.txt 随 finalizer 走: 本 probe 是链尾, finishSmoke 的自身
-        // 完成路径写 (dfef762), 无继任者。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: finishSmoke 已移交 78-library (dfef762),
+        // 本 probe 止步 restored marker (76 同契, 短停车)。
         TestHarness.writeMarker(mode: "smoke", name: "77-artist-radio-restored")
+    }
+
+    // 78-library browse: two-capture window — seeds a 4-row free-stream
+    // queue (2 artists x 2 albums), pins the artistGroups/albumGroups
+    // projections pre-marker (note chain, no stdout reliance), presents
+    // the library sheet and freezes 78-library-artists over it, then
+    // swaps the albums page in after that capture (78-library-albums).
+    // No play() call, so no mount leg; teardown closes both sheets and
+    // restores the queue byte-for-byte. finishSmoke rides this probe
+    // (the single finalizer moved here from 77, dfef762 contract), and
+    // 78-library-artists-restored is written on its own completion path.
+    private func runLibraryBrowseProbe() async {
+        print("HARNESS libraryBrowseProbe: waiting for 77 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("77-artist-radio-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedBrowseQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let artistGroups = PlaybackState.artistGroups(artists: player.queue.map(\.artist))
+        let albumGroups = PlaybackState.albumGroups(albums: player.queue.map(\.album))
+        let artistNames = artistGroups.map(\.name)
+        let albumNames = albumGroups.map(\.name)
+        let artistsOK = artistNames == ["Seed Artist One", "Seed Artist Two"]
+            && artistGroups.map(\.count) == [2, 2]
+        let albumsOK = albumNames == ["Seed Album One", "Seed Album Two"]
+            && albumGroups.map(\.count) == [2, 2]
+        print("HARNESS libraryBrowseProbe: artists=\(artistNames) albums=\(albumNames) artistsOK=\(artistsOK) albumsOK=\(albumsOK)"); fflush(stdout)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isLibraryArtistsPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("library browse artists=\(artistNames.count)x2 albums=\(albumNames.count)x2 ok=\(artistsOK && albumsOK)")
+        TestHarness.writeMarker(mode: "smoke", name: "78-library-artists")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("78-library-artists") { cont.resume() }
+        }
+        print("HARNESS libraryBrowseProbe: artists acked"); fflush(stdout)
+        player.isLibraryArtistsPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.isLibraryAlbumsPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("library browse albums ok=\(albumsOK)")
+        TestHarness.writeMarker(mode: "smoke", name: "78-library-albums")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("78-library-albums") { cont.resume() }
+        }
+        print("HARNESS libraryBrowseProbe: albums acked"); fflush(stdout)
+        player.isLibraryAlbumsPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count
+        print("HARNESS libraryBrowseProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("library browse probe restored restoredOK=\(restoredOK)")
+        // done.txt lands on this probe's own completion path (the single
+        // finalizer, dfef762) — the restored marker follows finishSmoke
+        // so a later window could gate on it.
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "78-library-artists-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
