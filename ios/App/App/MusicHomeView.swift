@@ -1882,11 +1882,24 @@ private extension MusicHomeView {
             // the 86-brightness capture; the release leg drops it for
             // the 86-brightness-end capture. Teardown restores the
             // screen brightness (simulator brightness is not
-            // persistent) and the queue; finishSmoke's single
-            // finalizer moved here from 85 (dfef762 contract). Body in
-            // runBrightnessProbe().
+            // persistent) and the queue; the single finalizer moved on
+            // to 87 (dfef762 contract). Body in runBrightnessProbe().
             print("HARNESS brightnessProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runBrightnessProbe() }
+        }, volumeProbe: {
+            // 87-volume/87-volume-end: the volume-drag window — waits
+            // for 86's restored marker (two-gate contract), seeds the
+            // 3-row liked queue (no mount leg), drives one qualifying
+            // half-height stroke through the model (the same call the
+            // view's onChanged makes) so the trailing indicator rides
+            // player.isVolumeAdjusting for the 87-volume capture; the
+            // release leg drops it for the 87-volume-end capture.
+            // Teardown restores the user volume (the anchor is the
+            // drag-start volume) and the queue; finishSmoke's single
+            // finalizer moved here from 86 (dfef762 contract). Body in
+            // runVolumeProbe().
+            print("HARNESS volumeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runVolumeProbe() }
         })
     }
 
@@ -4811,10 +4824,11 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && listsClean && descClean
         print("HARNESS descriptionProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " listsClean=" + String(listsClean) + " descClean=" + String(descClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("description probe restored restoredOK=" + String(restoredOK))
-        // done.txt lands on this probe's own completion path (the single
-        // finalizer, dfef762) — the restored marker follows finishSmoke
-        // for any later window to gate on.
-        TestHarness.finishSmoke()
+        // done.txt lands on the LAST window's completion path (the single
+        // finalizer, dfef762) — this probe's main path just writes the
+        // restored marker for the next window to gate on. (0b42c8f claimed
+        // this handoff but left finishSmoke on the main path, killing the
+        // 86 window before its captures; removed here with the 87 handoff.)
         TestHarness.writeMarker(mode: "smoke", name: "85-description-restored")
     }
 
@@ -4825,7 +4839,8 @@ private extension MusicHomeView {
     // applyBrightnessDrag 拉起指示器冻 86-brightness, ack 后
     // endBrightnessDrag 收指示器冻 86-brightness-end; teardown 还原屏幕
     // 亮度(模拟器亮度非持久语义, 还原防跨窗口污染)+队列还原;
-    // finishSmoke 单点兜底从 85 移交 (dfef762 契约), 本体无网络腿。
+    // finishSmoke 单点兜底移交 87 (dfef762 契约), 本体止步 restored
+    // marker, 无网络腿。
     private func runBrightnessProbe() async {
         print("HARNESS brightnessProbe: waiting for 85 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -4873,10 +4888,71 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && brightnessClean
         print("HARNESS brightnessProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " brightnessClean=" + String(brightnessClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("brightness probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762)——restored
-        // marker 跟在 finishSmoke 后供后续尾窗门控。
-        TestHarness.finishSmoke()
+        // done.txt 落在 87 的完成路径 (单点兜底 dfef762)——本 probe 主路
+        // 径只写 restored marker 供音量尾窗门控。
         TestHarness.writeMarker(mode: "smoke", name: "86-brightness-restored")
+    }
+
+    // 87-volume/87-volume-end: 音量滑动手势的净零探测——trailing 指示器
+    // overlay 挂 player.isVolumeAdjusting, probe 经 model 方法直呼 (拖动
+    // 起点锚 volumeAnchor=用户当前音量, volume didSet 自动持久化
+    // LocalVolumeStore+双 player 同步, 与音量滑条同写路), 免挂流免
+    // video mode (指示器与 mode 无关, 音量探测全程不碰播放)。种子后
+    // applyVolumeDrag 拉起指示器冻 87-volume, ack 后 endVolumeDrag 收
+    // 指示器冻 87-volume-end; teardown 把音量还给 preVolume (didSet 同
+    // 路持久化, 防跨窗口污染)+队列还原; finishSmoke 单点兜底从 86 移交
+    // (dfef762 契约), 本体无网络腿。
+    private func runVolumeProbe() async {
+        print("HARNESS volumeProbe: waiting for 86 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("86-brightness-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        let preVolume = Double(player.volume)
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map({ $0.bvid })
+        guard seedBvids.count >= 3 else {
+            print("HARNESS volumeProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
+            player.note("volume probe seed short=" + String(seedBvids.count))
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "87-volume-restored")
+            return
+        }
+        // 拖动腿: 一笔合格的半高上滑走 model (视图 onChanged 过 gate 后的
+        // 同一调用), 指示器骑 player.isVolumeAdjusting, 任意 mode 可见。
+        player.applyVolumeDrag(gateActive: true, translationY: -250, containerHeight: 500)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS volumeProbe: indicator up level=" + String(Int(player.volume * 100)) + "%, writing marker"); fflush(stdout)
+        player.note("volume probe indicator up at " + String(Int(player.volume * 100)) + "%")
+        TestHarness.writeMarker(mode: "smoke", name: "87-volume")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("87-volume") { cont.resume() }
+        }
+        // 松手腿: 指示器落下 (guard 让冗余 end 成 no-op); teardown 把音
+        // 量还给 preVolume (与音量滑条同写路, 防 anchor 跨窗口污染)。
+        player.endVolumeDrag()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.volume = Float(preVolume)
+        print("HARNESS volumeProbe: indicator down, writing marker"); fflush(stdout)
+        player.note("volume probe indicator down")
+        TestHarness.writeMarker(mode: "smoke", name: "87-volume-end")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("87-volume-end") { cont.resume() }
+        }
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let volumeClean = abs(Double(player.volume) - preVolume) < 0.001
+        let restoredOK = player.queue.count == preRows.count && volumeClean
+        print("HARNESS volumeProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " volumeClean=" + String(volumeClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
+        player.note("volume probe restored restoredOK=" + String(restoredOK))
+        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762)——restored
+        // marker 跟在 finishSmoke 后, 链到此终结。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "87-volume-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
