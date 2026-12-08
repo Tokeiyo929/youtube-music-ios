@@ -9466,50 +9466,63 @@ private struct LibraryRowButton: View {
     let onPlay: () -> Void
     let onEnterSelection: () -> Void
 
+    /// The row's track, resolved with a bounds guard. The queue can shrink
+    /// underneath this row while the sheet is up — the 移出 pill itself
+    /// removes on a presented sheet — and @Observable invalidation may
+    /// re-evaluate a row with its captured index before ForEach's diff
+    /// removes it (CI 47947552650 Index out of range after the drill's
+    /// removeQueueIndices), so blind queue[index] here is a crash, not
+    /// just a stale render.
+    private var row: DemoTrack? {
+        player.queue.indices.contains(index) ? player.queue[index] : nil
+    }
+
     var body: some View {
-        Button {
-            // In the batch mode a row tap flips its check instead of
-            // starting playback, like the playlist detail's checked rows.
-            if isSelecting {
-                onToggle()
-            } else {
-                onPlay()
-            }
-        } label: {
-            HStack(spacing: 10) {
+        if let row {
+            Button {
+                // In the batch mode a row tap flips its check instead of
+                // starting playback, like the playlist detail's checked rows.
                 if isSelecting {
-                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                        .font(.body)
-                        .foregroundStyle(isChecked ? Color.primary : Color.secondary)
+                    onToggle()
+                } else {
+                    onPlay()
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(player.queue[index].title)
-                        .font(.body)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                    Text("\(player.queue[index].artist) · \(PlaybackState.clockText(player.queue[index].duration)) · \(player.playCount(for: player.queue[index].bvid)) 次")
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
+            } label: {
+                HStack(spacing: 10) {
+                    if isSelecting {
+                        Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                            .font(.body)
+                            .foregroundStyle(isChecked ? Color.primary : Color.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.title)
+                            .font(.body)
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                        Text("\(row.artist) · \(PlaybackState.clockText(row.duration)) · \(player.playCount(for: row.bvid)) 次")
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
-        }
-        .buttonStyle(.plain)
-        // 加入电台 (YTM's radio membership in the row menu): flips the
-        // bvid's seed membership; ✓ marks the ones already in the pool.
-        .contextMenu {
-            Button {
-                // The batch entry — the playlist detail's multi-select arm,
-                // here over the visible rows' queue indices.
-                onEnterSelection()
-            } label: {
-                Label("多选", systemImage: "checkmark.circle")
-            }
-            Button {
-                player.toggleRadioSeed(bvid: player.queue[index].bvid, title: player.queue[index].title)
-            } label: {
-                Label(player.isSeededRadio(player.queue[index].bvid) ? "从电台移出" : "加入电台",
-                      systemImage: player.isSeededRadio(player.queue[index].bvid) ? "dot.radiowaves.left.and.right.slash" : "dot.radiowaves.left.and.right")
+            .buttonStyle(.plain)
+            // 加入电台 (YTM's radio membership in the row menu): flips the
+            // bvid's seed membership; ✓ marks the ones already in the pool.
+            .contextMenu {
+                Button {
+                    // The batch entry — the playlist detail's multi-select arm,
+                    // here over the visible rows' queue indices.
+                    onEnterSelection()
+                } label: {
+                    Label("多选", systemImage: "checkmark.circle")
+                }
+                Button {
+                    player.toggleRadioSeed(bvid: row.bvid, title: row.title)
+                } label: {
+                    Label(player.isSeededRadio(row.bvid) ? "从电台移出" : "加入电台",
+                          systemImage: player.isSeededRadio(row.bvid) ? "dot.radiowaves.left.and.right.slash" : "dot.radiowaves.left.and.right")
+                }
             }
         }
     }
