@@ -881,6 +881,120 @@ struct HistoryPage: View {
     }
 }
 
+/// The 稍后听 page (YTM's Listen Later, feat 64): a non-deletable system
+/// collection rendered as one flat list in stored order — new adds sit on
+/// top. A queued row taps through in place; an orphan (its track left the
+/// queue) rides the same playSearchResult lane the radio-seed row uses,
+/// bootstrapping from the record-time title snapshot. The mirror
+/// (listenLaterBvids) drives the list so a row-menu removal re-renders:
+/// the store lives in defaults, not @Observable.
+struct ListenLaterPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        @Bindable var player = player
+        let entries = player.listenLaterBvids
+        NavigationStack {
+            List {
+                if entries.isEmpty {
+                    Section {
+                        Label("还没有稍后听曲目", systemImage: "bookmark")
+                            .foregroundStyle(Color.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                Section {
+                    ForEach(entries, id: \.self) { bvid in
+                        listenLaterRow(bvid)
+                    }
+                }
+            }
+            .navigationTitle("稍后听")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // YTM's page menu: play all (the queue takeover) and the
+                // whole-list clear live right here.
+                if !entries.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            Task { await player.playListenLater() }
+                        } label: {
+                            Image(systemName: "play.circle")
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("清空稍后听", role: .destructive) { player.clearListenLater() }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { player.isListenLaterPresented = false }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func listenLaterRow(_ bvid: String) -> some View {
+        // Queue-resolved rows render the live item; orphans fall back to
+        // the record-time snapshot, then the raw id — the History page's
+        // effectiveTitle ladder, minus the search layer.
+        let queuedIndex = player.queue.firstIndex(where: { $0.bvid == bvid })
+        let title = queuedIndex.map { player.queue[$0].title }
+            ?? LocalListenLater.title(for: bvid)
+            ?? bvid
+        Button {
+            if let queuedIndex {
+                Task { await player.play(at: queuedIndex) }
+            } else {
+                Task {
+                    await player.playSearchResult(
+                        BiliSearchItem(bvid: bvid, title: title, author: "",
+                                       durationSeconds: 0, pic: nil, play: 0),
+                        album: "稍后听")
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                if queuedIndex == nil {
+                    Text("不在当前队列")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                }
+                // 播放中标记：队列头就是这条时点亮（the radio-seed
+                // row's same-source condition）。
+                if player.queue.first?.bvid == bvid {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(Color.secondary)
+                        Text("播放中")
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                player.removeListenLater(bvid: bvid)
+            } label: {
+                Label("从稍后听移出", systemImage: "bookmark.slash")
+            }
+        }
+    }
+}
+
 private struct DailyMixRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let count: Int

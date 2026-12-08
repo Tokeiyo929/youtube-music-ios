@@ -1218,6 +1218,99 @@ enum LocalPlayHistory {
     }
 }
 
+/// 稍后听（YTM 的 Listen Later）：一个不可删的系统集合，有序数组存
+/// bvid、新加入置顶——页面即数组序，播放也按数组序接管队列。标题与
+/// 封面快照双表同构 LocalPlayHistory（record-time 捕获，曲目离开队列
+/// 后行仍完整渲染）。独立于 LocalPlaylistStore 是因为 Listen Later
+/// 不能被删除或改名，是系统语义不是用户集合。
+enum LocalListenLater {
+    static let storageKey = "local_listen_later"
+    static let titlesKey = "local_listen_later_titles"
+    static let picsKey = "local_listen_later_pics"
+
+    /// 加入的纯函数：已存在的条目从原位抽出置顶（YTM 的重复加入即
+    /// 移动到顶），新条目直接置顶。Core test layer 钉三臂：空库、
+    /// 重复置顶、全新前置。
+    static func upserting(_ bvid: String, into entries: [String]) -> [String] {
+        guard !bvid.isEmpty else { return entries }
+        var entries = entries.filter { $0 != bvid }
+        entries.insert(bvid, at: 0)
+        return entries
+    }
+
+    /// 单条移出的纯函数，同一契约同构 LocalPlayHistory.removing：
+    /// 缺席键原样返回，重放一次移出不炸不碰邻行。
+    static func removing(_ bvid: String, from entries: [String]) -> [String] {
+        guard entries.contains(bvid) else { return entries }
+        var entries = entries
+        entries.removeAll { $0 == bvid }
+        return entries
+    }
+
+    /// 加入落盘：置顶 + 标题/封面快照随行捕获。
+    static func add(bvid: String, title: String? = nil, pic: String? = nil, defaults: UserDefaults = .standard) {
+        let updated = upserting(bvid, into: entries(defaults: defaults))
+        defaults.set(updated, forKey: storageKey)
+        if let title { saveTitle(title, for: bvid, defaults: defaults) }
+        if let pic { savePic(pic, for: bvid, defaults: defaults) }
+    }
+
+    static func remove(bvid: String, defaults: UserDefaults = .standard) {
+        let entries = entries(defaults: defaults)
+        let updated = removing(bvid, from: entries)
+        guard updated.count != entries.count else { return }
+        defaults.set(updated, forKey: storageKey)
+        // 快照双表各自独立剥离：缺一张表不得连坐另一张。
+        var titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
+        if titles[bvid] != nil {
+            titles[bvid] = nil
+            defaults.set(titles, forKey: titlesKey)
+        }
+        var pics = defaults.object(forKey: picsKey) as? [String: String] ?? [:]
+        if pics[bvid] != nil {
+            pics[bvid] = nil
+            defaults.set(pics, forKey: picsKey)
+        }
+    }
+
+    /// 防御读：外界写坏的条目（空串、非字符串元素已由 as? 兜住）不落行。
+    static func entries(defaults: UserDefaults = .standard) -> [String] {
+        (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty }
+    }
+
+    static func contains(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
+        entries(defaults: defaults).contains(bvid)
+    }
+
+    /// 清空（YTM 稍后听页菜单）：条目与两张快照表一起走。
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+        defaults.removeObject(forKey: titlesKey)
+        defaults.removeObject(forKey: picsKey)
+    }
+
+    // 标题/封面快照双表，读写形状同构 LocalPlayHistory 的同名表。
+    static func title(for bvid: String, defaults: UserDefaults = .standard) -> String? {
+        (defaults.object(forKey: titlesKey) as? [String: Any])?[bvid] as? String
+    }
+
+    static func saveTitle(_ title: String, for bvid: String, defaults: UserDefaults = .standard) {
+        var table = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
+        table[bvid] = title
+        defaults.set(table, forKey: titlesKey)
+    }
+
+    static func pic(for bvid: String, defaults: UserDefaults = .standard) -> String? {
+        (defaults.object(forKey: picsKey) as? [String: Any])?[bvid] as? String
+    }
+
+    static func savePic(_ pic: String, for bvid: String, defaults: UserDefaults = .standard) {
+        var table = defaults.object(forKey: picsKey) as? [String: String] ?? [:]
+        table[bvid] = pic
+        defaults.set(table, forKey: picsKey)
+    }
+}
+
 /// 收藏电台种子（YTM 对电台的持久化缺口在 B 站侧的一等化）：一个种子
 /// = 一个 bvid + 重建电台所需的标题快照。标题落存储是因为重播入口
 /// startSearchResultRadio 只吃最小 item（firstCID 兜底拉 cid），不回查

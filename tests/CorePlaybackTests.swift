@@ -18,6 +18,7 @@ struct CorePlaybackTests {
         libraryRowsChecks()
         libraryVisibleIndicesChecks()
         queueDeduplicationChecks()
+        listenLaterChecks()
         dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
@@ -453,6 +454,62 @@ struct CorePlaybackTests {
 
         // Wording pin.
         precondition(PlaybackState.deduplicationToast(count: 3) == "已去重 3 首", "the toast names the removed count")
+    }
+
+    /// 稍后听 store: the pure upsert/removal pair, the snapshot tables
+    /// riding along, and the defensive read. Each rule pins with its own
+    /// minimal key set — no mixed groups.
+    static func listenLaterChecks() {
+        // Pure upsert: three arms, one rule each.
+        precondition(LocalListenLater.upserting("a", into: []) == ["a"], "an empty list takes the entry")
+        precondition(LocalListenLater.upserting("d", into: ["a", "b", "c"]) == ["d", "a", "b", "c"], "a fresh entry prepends")
+        precondition(LocalListenLater.upserting("b", into: ["a", "b", "c"]) == ["b", "a", "c"], "a repeat moves to the top")
+        precondition(LocalListenLater.upserting("", into: ["a"]) == ["a"], "a blank bvid is inert")
+
+        // Pure removal: present and absent.
+        precondition(LocalListenLater.removing("b", from: ["a", "b", "c"]) == ["a", "c"], "a present entry drops out")
+        precondition(LocalListenLater.removing("z", from: ["a", "b", "c"]) == ["a", "b", "c"], "an absent entry is a no-op")
+
+        // Store round-trip: order, snapshots, repeat-to-top.
+        let suite = "coretest.listenlater.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalListenLater.entries(defaults: defaults).isEmpty, "no listen-later entries stored yet")
+
+        LocalListenLater.add(bvid: "A", title: "夜跑", pic: "https://pic/a", defaults: defaults)
+        LocalListenLater.add(bvid: "B", defaults: defaults)
+        LocalListenLater.add(bvid: "C", title: "晨骑", defaults: defaults)
+        precondition(LocalListenLater.entries(defaults: defaults) == ["C", "B", "A"], "adds stack newest-first")
+        precondition(LocalListenLater.title(for: "A", defaults: defaults) == "夜跑", "the title snapshot rides the add")
+        precondition(LocalListenLater.pic(for: "A", defaults: defaults) == "https://pic/a", "the cover snapshot rides the add")
+        precondition(LocalListenLater.title(for: "B", defaults: defaults) == nil, "a snapshot-less entry reads nil, not a guess")
+
+        LocalListenLater.add(bvid: "A", title: "夜跑新版", defaults: defaults)
+        precondition(LocalListenLater.entries(defaults: defaults) == ["A", "C", "B"], "re-adding moves the entry to the top")
+        precondition(LocalListenLater.title(for: "A", defaults: defaults) == "夜跑新版", "the title snapshot refreshes on re-add")
+
+        // Single-entry removal strips the snapshots; a second removal is
+        // a no-op that leaves the rest untouched.
+        LocalListenLater.remove(bvid: "A", defaults: defaults)
+        precondition(LocalListenLater.entries(defaults: defaults) == ["C", "B"], "the removal drops the entry")
+        precondition(LocalListenLater.title(for: "A", defaults: defaults) == nil, "the title strip goes with the entry")
+        precondition(LocalListenLater.pic(for: "A", defaults: defaults) == nil, "the cover strip goes with the entry")
+        LocalListenLater.remove(bvid: "A", defaults: defaults)
+        precondition(LocalListenLater.entries(defaults: defaults) == ["C", "B"], "a repeated removal is inert")
+        precondition(LocalListenLater.title(for: "C", defaults: defaults) == "晨骑", "an unrelated snapshot survives the removal")
+
+        // Contains and the defensive read.
+        precondition(LocalListenLater.contains("C", defaults: defaults), "contains sees membership")
+        defaults.set(["C", "", "B"], forKey: LocalListenLater.storageKey)
+        precondition(LocalListenLater.entries(defaults: defaults) == ["C", "B"], "blank entries never reach the rows")
+
+        // Clear-all takes the entries and both snapshot tables.
+        LocalListenLater.clearAll(defaults: defaults)
+        precondition(LocalListenLater.entries(defaults: defaults).isEmpty, "the clear empties the list")
+        precondition(LocalListenLater.title(for: "C", defaults: defaults) == nil, "the title table clears with the list")
+        precondition(LocalListenLater.pic(for: "C", defaults: defaults) == nil, "the cover table clears with the list")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's

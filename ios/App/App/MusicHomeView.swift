@@ -1467,6 +1467,17 @@ private extension MusicHomeView {
             // 路径（dfef762 契约）。本体在 runDedupeProbe()。
             print("HARNESS dedupeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDedupeProbe() }
+        }, listenLaterProbe: {
+            // 64-listen-later: 稍后听收藏夹的净零探测——等 63 的
+            // restored marker 串行化 (双门契约), 依次 toggle 三行免挂流
+            // 曲目进 LocalListenLater (本地存储, 零网络腿), 断言镜像
+            // listenLaterBvids 与 storage 一致; 开曲库 sheet 冻结「稍后听」
+            // 入口 + 计数, ack 后 toggle 回头去 + remove + 再 add (upsert
+            // 顶到首位顺序断言), clearAll + harnessRestoreQueue 回预态;
+            // finishSmoke 单点兜底从 63 移交到本 probe 的自身完成路径
+            // (dfef762 契约)。本体在 runListenLaterProbe()。
+            print("HARNESS listenLaterProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runListenLaterProbe() }
         })
     }
 
@@ -2032,11 +2043,11 @@ private extension MusicHomeView {
         // with chain length) is still draining — the default 240-retry (60s)
         // budget expired marginally in CI 47933830335 and 60/61 degraded
         // into parallel queue mutation at the same instant (Index out of
-        // range, done.txt never landed). 900s (3600×0.25s) outruns the
-        // runner's 820s loop, so degradation is unreachable within a run; a
+        // range, done.txt never landed). 960s (3840×0.25s) outruns the
+        // runner's 900s loop, so degradation is unreachable within a run; a
         // true stall fails cleanly via done.txt-never-appeared forensics.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("57-captions-restored", retries: 3600) { cont.resume() }
+            TestHarness.waitForMarker("57-captions-restored", retries: 3840) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2092,7 +2103,7 @@ private extension MusicHomeView {
         // instant 60's restore leg starts — gate on 60's restored marker
         // instead so the seed below never races it.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("60-library-multiselect-restored", retries: 3600) { cont.resume() }
+            TestHarness.waitForMarker("60-library-multiselect-restored", retries: 3840) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2146,11 +2157,11 @@ private extension MusicHomeView {
         // Serializes with 61's probe (two-gate handoff, CI 47941000118):
         // the +3s dispatch fires while 61 still runs, so gate on 61's
         // restored marker — the capture ack would resume this window at the
-        // same instant 61's restore leg started. Deep-drain budget 900s
+        // same instant 61's restore leg started. Deep-drain budget 960s
         // (see runLibrarySelectProbe).
         print("HARNESS shuffleAllProbe probe: waiting for 61 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("61-multiselect-download-restored", retries: 3600) { cont.resume() }
+            TestHarness.waitForMarker("61-multiselect-download-restored", retries: 3840) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2200,17 +2211,18 @@ private extension MusicHomeView {
     // 队列 sheet 冻结「去重」按钮 marker 后 ack, 走 model 漏斗
     // deduplicateQueue (plan→removeQueueIndices, 零网络腿): 断言 count 6→5、
     // 游标不动 (在播行保留槽位)、移除后 bvid 无重复 (移走的是首现之外的那
-    // 份) + toast 落 note 链; 还原预态 (track 快照回挂) 后 finishSmoke 从
-    // 62 移交 (TestHarness 签名契约, 单点兜底)。
+    // 份) + toast 落 note 链; 还原预态 (track 快照回挂) 后双门分离写
+    // 63-dedupe-restored marker, finishSmoke 从 62 再移交到 64
+    // (dfef762 契约, 单点兜底)。
     func runDedupeProbe() async {
         // Serializes with 62's probe (two-gate handoff, CI 47941000118):
         // the +3s dispatch fires while 62 still runs, so gate on 62's
         // restored marker — the capture ack would resume this window at
         // the same instant 62's restore leg started. Deep-drain budget
-        // 900s (see runLibrarySelectProbe).
+        // 960s (see runLibrarySelectProbe).
         print("HARNESS dedupeProbe probe: waiting for 62 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("62-shuffle-all-restored", retries: 3600) { cont.resume() }
+            TestHarness.waitForMarker("62-shuffle-all-restored", retries: 3840) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2241,8 +2253,95 @@ private extension MusicHomeView {
         let finalCount = player.queue.count
         print("HARNESS dedupeProbe probe: restored rows=\(finalCount) expected=\(preRows.count)"); fflush(stdout)
         player.note("dedupe probe restored")
+        // Two-gate handoff: 64's probe gates on this marker instead of
+        // the capture ack, so its seed can't race this restore leg (CI
+        // 47941000118). The single finalizer moved to runListenLaterProbe
+        // (dfef762 contract) — done.txt only after the last window's own
+        // teardown, never from a concurrent timer (47722516304).
+        TestHarness.writeMarker(mode: "smoke", name: "63-dedupe-restored")
+    }
+
+    // 64-listen-later: 稍后听收藏夹的净零探测——等 63 的 restored marker
+    // 串行化 (双门契约), 依次 toggle 三行免挂流曲目进 LocalListenLater
+    // (toggle→store+镜像 reload, 零网络腿, 队列零触碰), 断言镜像置顶顺序
+    // [2,1,0]; 开曲库 sheet 冻结「稍后听」入口+计数 marker 后 ack, 再走
+    // toggle 回头去 + 重复 add (upsert 顶到首位顺序断言) + 单条 remove +
+    // clearAll 全落 note 链; finishSmoke 单点兜底从 63 移交到本 probe 的
+    // 自身完成路径 (dfef762 契约)。
+    func runListenLaterProbe() async {
+        // Serializes with 63's probe (two-gate handoff, CI 47941000118):
+        // the +3s dispatch fires while 63 still runs, so gate on 63's
+        // restored marker — the capture ack would resume this window at
+        // the same instant 63's restore leg started. Deep-drain budget
+        // 960s (see runLibrarySelectProbe).
+        print("HARNESS listenLaterProbe probe: waiting for 63 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("63-dedupe-restored", retries: 3840) { cont.resume() }
+        }
+        func laterRow(_ i: Int) -> DemoTrack {
+            let base = DemoTrack.bilibiliSample
+            return DemoTrack(
+                title: "later\(i)",
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVlater\(i)",
+                cid: 0,
+                duration: base.duration,
+                playCount: base.playCount,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        // UserDefaults outlives the app process, so a previous smoke run's
+        // leftovers would poison the mirror-order assertion — wipe the
+        // collection before seeding (same stale-state defense as the
+        // queue seeds' harnessSeed* contract).
+        player.clearListenLater()
+        player.toggleListenLater(track: laterRow(0))
+        player.toggleListenLater(track: laterRow(1))
+        player.toggleListenLater(track: laterRow(2))
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let mirror = player.listenLaterBvids
+        let seededOK = mirror == ["BVlater2", "BVlater1", "BVlater0"]
+        print("HARNESS listenLaterProbe probe: seeded mirror=\(mirror) ok=\(seededOK), presenting library"); fflush(stdout)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.note("listen later probe seeded=\(seededOK) count=\(mirror.count)")
+        print("HARNESS listenLaterProbe probe: library presented, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "64-listen-later")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("64-listen-later") { cont.resume() }
+        }
+        // Toggle round-trip: row0 out (removal contract), then back in —
+        // the store's upsert re-adds at top, so the mirror's head must be
+        // row0 again. Then single-entry removal and the whole-list clear;
+        // every step routes through the model so sheet count and store
+        // agree (probe-mutates-via-model-methods contract).
+        player.toggleListenLater(track: laterRow(0))
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let afterOut = player.listenLaterBvids
+        let outOK = !afterOut.contains("BVlater0") && afterOut.count == 2
+        player.toggleListenLater(track: laterRow(0))
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let afterBack = player.listenLaterBvids
+        let backOK = afterBack.first == "BVlater0" && afterBack.count == 3
+        player.removeListenLater(bvid: "BVlater2")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let afterRemove = player.listenLaterBvids
+        let removeOK = afterRemove == ["BVlater0", "BVlater1"]
+        player.clearListenLater()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let cleared = player.listenLaterBvids.isEmpty
+        print("HARNESS listenLaterProbe probe: out=\(outOK) back=\(backOK) remove=\(removeOK) cleared=\(cleared)"); fflush(stdout)
+        player.note("listen later probe out=\(outOK) back=\(backOK) remove=\(removeOK) cleared=\(cleared)")
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.note("listen later probe restored")
         // Evidence complete: done.txt only after this final probe's own
-        // restore — never from a concurrent timer (47722516304).
+        // teardown — never from a concurrent timer (47722516304).
         TestHarness.finishSmoke()
     }
 
@@ -2762,7 +2861,7 @@ private extension MusicHomeView {
         // (~60s — razor-thin against the default 60s timeout in
         // CI 47933830335, one added middle window from expiring too).
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("56-nerdstats", retries: 3600) { cont.resume() }
+            TestHarness.waitForAck("56-nerdstats", retries: 3840) { cont.resume() }
         }
         // runNerdStatsProbe closes its sheet ~0.8s after this same ack
         // (47801218688: presenting into a live dismissal window swallows

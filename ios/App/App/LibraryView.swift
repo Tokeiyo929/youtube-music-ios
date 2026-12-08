@@ -135,6 +135,15 @@ struct LibraryView: View {
                             Label("播放历史", systemImage: "clock.arrow.circlepath")
                                 .foregroundStyle(Color.primary)
                         }
+                        // 稍后听 entry (YTM's Listen Later, a system
+                        // collection): opens its page with the entry count.
+                        Button {
+                            player.isListenLaterPresented = true
+                        } label: {
+                            Label(player.listenLaterBvids.isEmpty ? "稍后听" : "稍后听 · \(player.listenLaterBvids.count)",
+                                  systemImage: "bookmark")
+                                .foregroundStyle(Color.primary)
+                        }
                     }
                     // 电台 (YTM's Library → radio seeds): the tracks 加入
                     // 电台-ed from the row menus, newest first. A seed row
@@ -256,6 +265,9 @@ struct LibraryView: View {
         // QueueView's @Environment has no $player projection (CI 47619089459).
         .sheet(isPresented: $player.isHistoryPresented) {
             HistoryPage().environment(player)
+        }
+        .sheet(isPresented: $player.isListenLaterPresented) {
+            ListenLaterPage().environment(player)
         }
     }
 
@@ -450,6 +462,15 @@ private struct LibraryRowButton: View {
                 } label: {
                     Label(player.isSeededRadio(row.bvid) ? "从电台移出" : "加入电台",
                           systemImage: player.isSeededRadio(row.bvid) ? "dot.radiowaves.left.and.right.slash" : "dot.radiowaves.left.and.right")
+                }
+                // 加入/移出稍后听 (YTM's row-menu Listen Later): the
+                // ✓ marks the ones already collected, same language as
+                // the radio menu above.
+                Button {
+                    player.toggleListenLater(track: row)
+                } label: {
+                    Label(player.isInListenLater(row.bvid) ? "从稍后听移出" : "加入稍后听",
+                          systemImage: player.isInListenLater(row.bvid) ? "bookmark.slash" : "bookmark")
                 }
             }
         }

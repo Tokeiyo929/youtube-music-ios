@@ -43,6 +43,10 @@ final class MusicPlayerModel {
     /// The History page (YTM's History) presenting flag: a sheet over the
     /// library, entered from the library's 播放历史 row.
     var isHistoryPresented = false
+    /// The 稍后听 page (YTM's Listen Later) presenting flag: a sheet over
+    /// the library, entered from the library's 稍后听 row — same shape as
+    /// the History flag above.
+    var isListenLaterPresented = false
     /// 31-playlist-select's harness-only detail sheet: the root presents
     /// PlaylistDetailView directly (the library sheet's own detail state is
     /// unreachable from the probe, and the smoke chain's tail surface is
@@ -251,6 +255,7 @@ final class MusicPlayerModel {
         followedArtists = LocalFollowedArtistStore.followedArtists()
         danmakuKeywords = LocalDanmakuKeywordStore.keywords()
         recentBvids = LocalPlayHistory.recentBvids()
+        listenLaterBvids = LocalListenLater.entries()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
         reloadRadioSeeds()
         preferredVideoQuality = LocalQualityStore.quality()
@@ -1447,6 +1452,65 @@ final class MusicPlayerModel {
         note("radio seed removed \(bvid)")
     }
 
+    /// 稍后听 toggle (the row menus): the store upserts on add (repeat
+    /// add moves to top) and is a silent no-op on remove of an absent
+    /// key. The title/cover snapshots are captured at add time — same
+    /// record-time pattern as play history — so a later Listen-Later row
+    /// whose track left the queue still renders fully.
+    func toggleListenLater(track: DemoTrack) {
+        let bvid = track.bvid
+        if isInListenLater(bvid) {
+            LocalListenLater.remove(bvid: bvid)
+        } else {
+            LocalListenLater.add(bvid: bvid,
+                                 title: track.title,
+                                 pic: track.artworkURL.absoluteString)
+        }
+        reloadListenLater()
+        note("listen later \(isInListenLater(bvid) ? "on" : "off") \(bvid)")
+    }
+
+    /// Single-entry removal (the 稍后听 page row menu): absent key is a
+    /// silent no-op, same contract as the radio-seed removal.
+    func removeListenLater(bvid: String) {
+        LocalListenLater.remove(bvid: bvid)
+        reloadListenLater()
+        note("listen later removed \(bvid)")
+    }
+
+    /// The whole-list clear (the 稍后听 page menu): entries and both
+    /// snapshot tables go together, mirroring the store's clearAll.
+    func clearListenLater() {
+        LocalListenLater.clearAll()
+        reloadListenLater()
+        note("listen later cleared")
+    }
+
+    func isInListenLater(_ bvid: String) -> Bool {
+        listenLaterBvids.contains(bvid)
+    }
+
+    private func reloadListenLater() {
+        listenLaterBvids = LocalListenLater.entries()
+    }
+
+    /// 稍后听's play action: the same queue takeover as the daily mix —
+    /// entries that are still in the queue land in stored order, play
+    /// starts at 0. Entries that have left the queue are kept in the
+    /// collection (a page without playback bootstrap is slice-3 scope);
+    /// an all-missed collection takes over nothing.
+    func playListenLater() async {
+        let indices = PlaybackState.playlistOrder(catalogBvids: queue.map(\.bvid), wanted: listenLaterBvids)
+        guard !indices.isEmpty else {
+            note("listen later has no queued tracks yet")
+            return
+        }
+        queue = indices.map { queue[$0] }
+        queueIndex = 0
+        await play(at: 0)
+        note("listen later started q=\(queue.count)")
+    }
+
     private func reloadRadioSeeds() {
         let all = LocalRadioSeeds.all()
         radioSeeds = all
@@ -2102,6 +2166,11 @@ final class MusicPlayerModel {
     /// store stays the source of truth across launches. The inline default
     /// keeps init's early self-calls legal before the load line.
     private(set) var recentBvids: [String] = []
+
+    /// Mirrors LocalListenLater's ordered entries so the library entry and
+    /// the 稍后听 page observe changes; array order IS the page order and
+    /// the play order. Same inline-default pattern as recentBvids.
+    private(set) var listenLaterBvids: [String] = []
 
     // MARK: Catalog refresh (Up Next pull to refresh)
 
