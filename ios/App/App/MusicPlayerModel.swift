@@ -2950,6 +2950,16 @@ final class MusicPlayerModel {
         syncFeedbackActive()
     }
 
+    /// 73's double-tap-cover like (音频封面双击): only-add — a tap over an
+    /// already-liked cover keeps the like instead of flipping it off, the
+    /// same only-add promise as 72's batch pill, so accidental double taps
+    /// never silently unlike. A fresh tap rides the single-row like path
+    /// (store flip + thumbs-down clear + precache kick) untouched.
+    func doubleTapLike() {
+        guard !isLiked else { note("like already on"); return }
+        toggleLike()
+    }
+
     /// Like toggle from the queue row's long-press menu: flips any queue
     /// track, not just the playing one (YouTube Music's Up Next row menu).
     /// Same store, same Smart Downloads bump as the playing-row button.

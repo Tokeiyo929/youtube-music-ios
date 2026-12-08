@@ -97,6 +97,7 @@ struct CorePlaybackTests {
         playlistPinChecks()
         incognitoGateChecks()
         batchLikeChecks()
+        doubleTapCoverChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2615,6 +2616,17 @@ struct CorePlaybackTests {
         let emptyToast = PlaybackState.batchLikeToast(count: 0)
         precondition(emptyToast == "已收藏 0 首", "the batch-like toast names the size even at zero")
         precondition(PlaybackState.batchLikeToast(count: 3) == "已收藏 3 首", "the batch-like toast counts the fresh likes")
+    }
+
+    /// Double-tap artwork (PlaybackState.doubleTapCoverAction): the mode
+    /// gate owns the routing — the audio cover likes from either half
+    /// (position-blind), video mode keeps the seek split, left back and
+    /// right forward.
+    static func doubleTapCoverChecks() {
+        precondition(PlaybackState.doubleTapCoverAction(isAudio: true, inLeftHalf: true) == .like, "the audio cover likes from the left half")
+        precondition(PlaybackState.doubleTapCoverAction(isAudio: true, inLeftHalf: false) == .like, "the audio cover likes from the right half too — like is position-blind")
+        precondition(PlaybackState.doubleTapCoverAction(isAudio: false, inLeftHalf: true) == .seekBack, "the video surface keeps the left-half rewind")
+        precondition(PlaybackState.doubleTapCoverAction(isAudio: false, inLeftHalf: false) == .seekForward, "the video surface keeps the right-half forward jump")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round

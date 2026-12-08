@@ -346,14 +346,22 @@ struct MusicHomeView: View {
         // on iPad instead of letting it swallow the whole screen.
         .frame(width: stageSize(proxy).width, height: stageSize(proxy).height)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        // Double-tap seek, YouTube Music's video gesture: the left half
-        // rewinds 10 seconds, the right half jumps 10 seconds forward. The
-        // tap location is artwork-relative, so the split uses the stage
-        // width, not the reader's.
+        // Double-tap, routed by mode (feat 73): the audio cover likes the
+        // playing track — only-add, an already-liked cover keeps quiet —
+        // while video mode keeps the double-tap seek, YouTube Music's
+        // video gesture: the left half rewinds 10 seconds, the right half
+        // jumps 10 seconds forward. The tap location is artwork-relative,
+        // so the split uses the stage width, not the reader's; the mode
+        // gate is what lets both gestures share the artwork.
         .gesture(
             SpatialTapGesture(count: 2).onEnded { value in
                 let halfWidth = stageSize(proxy).width / 2
-                player.seekRelative(value.location.x < halfWidth ? -10 : 10)
+                switch PlaybackState.doubleTapCoverAction(isAudio: player.mode == .audio,
+                                                          inLeftHalf: value.location.x < halfWidth) {
+                case .like: player.doubleTapLike()
+                case .seekBack: player.seekRelative(-10)
+                case .seekForward: player.seekRelative(10)
+                }
             }
         )
         // Horizontal swipe to skip, YouTube Music's track gesture: left

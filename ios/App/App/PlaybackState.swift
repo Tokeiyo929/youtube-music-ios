@@ -804,6 +804,22 @@ struct PlaybackState {
         return plan
     }
 
+    /// 73's double-tap on the now-playing artwork: audio mode likes the
+    /// playing track no matter which half was tapped, while video mode
+    /// keeps YouTube Music's double-tap seek, the left half rewinding 10
+    /// seconds and the right jumping 10 forward. The mode gate is what
+    /// lets both gestures share the artwork without colliding. Pure so
+    /// the core test layer pins the routing.
+    enum DoubleTapCoverAction: Equatable {
+        case like
+        case seekBack
+        case seekForward
+    }
+
+    static func doubleTapCoverAction(isAudio: Bool, inLeftHalf: Bool) -> DoubleTapCoverAction {
+        isAudio ? .like : (inLeftHalf ? .seekBack : .seekForward)
+    }
+
     /// The Songs library sheet's sort orders (YTM's Library → Songs):
     /// title, most-recent play, or play count.
     enum LibrarySort: String, CaseIterable {
