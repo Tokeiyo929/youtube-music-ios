@@ -674,6 +674,13 @@ final class MusicPlayerModel {
         print("HARNESS fav import queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// Test-only reload for 65-fav-import: the probe deletes its playlist
+    /// straight through LocalPlaylistStore, so the in-memory playlists need
+    /// the private reload path rerun after those direct store mutations.
+    func harnessRefreshPlaylists() {
+        refreshPlaylists()
+    }
+
     /// Test-only restore for 52-clear-played: writes the captured Any?
     /// pre-state back (falling back to the default queue when nothing was
     /// captured), reinstates the cursor, and re-mounts the sounding track's

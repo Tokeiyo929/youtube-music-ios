@@ -2381,7 +2381,7 @@ private extension MusicHomeView {
         // UserDefaults outlives the app process.
         let folder = "收藏夹 favprobe"
         LocalPlaylistStore.delete(folder)
-        player.refreshPlaylists()
+        player.harnessRefreshPlaylists()
         let preRows = player.queue
         let preIndex = player.queueIndex
         let preTrack = player.track
@@ -2434,7 +2434,7 @@ private extension MusicHomeView {
         // exactly what 64's window left behind (same restore contract as
         // the dedupe probe).
         LocalPlaylistStore.delete(folder)
-        player.refreshPlaylists()
+        player.harnessRefreshPlaylists()
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS favImportProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
