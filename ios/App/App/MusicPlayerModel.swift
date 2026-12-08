@@ -2026,6 +2026,11 @@ final class MusicPlayerModel {
     /// goes.
     private(set) var favImportStatus: String?
 
+    /// feat 76 订阅: the last successful fav import's (fid, title), so the
+    /// sheet can offer the subscription toggle without re-parsing the
+    /// field — only the funnel knows which folder actually landed.
+    private(set) var lastFavImport: (fid: String, title: String)?
+
     /// The playlists page's B 站收藏夹导入: a shared folder link or bare
     /// fid pulls page by page, and every valid row joins the catalog and
     /// the new playlist. Unrecognized input and a pull that returns
@@ -2058,6 +2063,7 @@ final class MusicPlayerModel {
         }
         let added = await applyFavImport(items: all, folderTitle: title)
         favImportStatus = nil
+        lastFavImport = (fid: fid, title: title)
         note("fav import \(added) into \(title) (folder total \(total))")
         return "已导入 \(added) 首到《\(title)》"
     }
@@ -2103,6 +2109,91 @@ final class MusicPlayerModel {
             note("fav import \(bvids.count - joined) already listed")
         }
         return bvids.count
+    }
+
+    // MARK: 收藏夹订阅同步 (feat 76, YTM's auto-synced playlist)
+
+    /// The import sheet's 订阅 toggle (via the funnel's lastFavImport) and
+    /// the playlist menu's 取消订阅 row both land here — the store is the
+    /// only state, so the wrappers stay one line each.
+    func recordFavSubscription(fid: String, title: String) {
+        LocalFavSubStore.record(fid: fid, playlistName: title)
+        note("fav subscribe \(fid) → \(title)")
+    }
+
+    func removeFavSubscription(fid: String) {
+        LocalFavSubStore.remove(fid)
+        note("fav unsubscribe \(fid)")
+    }
+
+    /// The playlist menu's binding lookup (by name, since the menu only
+    /// holds the list's name).
+    func favSubscription(for name: String) -> LocalFavSubStore.Binding? {
+        LocalFavSubStore.binding(for: name)
+    }
+
+    /// The sync's plan+write half, callable without the network leg (the
+    /// smoke probe drives it directly): plans a folder pull against the
+    /// playlist's rows, feeds the newcomers through applyFavImport (the
+    /// same queue join + cid hop + create/append chain the first import
+    /// used), and re-stamps the binding so a zero-addition pass still
+    /// marks the list synced. A binding whose list vanished (renamed off
+    /// store, deleted by hand) folds out here instead of re-creating a
+    /// list — the delete/rename cascades normally move or drop it.
+    @discardableResult
+    func favSyncApply(items: [BiliSearchItem], playlistName: String) async -> Int {
+        guard let binding = LocalFavSubStore.binding(for: playlistName) else {
+            note("fav sync no binding \(playlistName)")
+            return 0
+        }
+        let existing = LocalPlaylistStore.playlists()
+            .first(where: { $0.name == playlistName })?.bvids ?? []
+        let plan = PlaybackState.favSyncPlan(existing: existing, fetched: items)
+        guard !plan.newItems.isEmpty else {
+            LocalFavSubStore.record(fid: binding.fid, playlistName: playlistName)
+            note("fav sync \(playlistName) nothing new (skipped \(plan.skippedCount))")
+            return 0
+        }
+        let resolved = await applyFavImport(items: plan.newItems, folderTitle: playlistName)
+        LocalFavSubStore.record(fid: binding.fid, playlistName: playlistName)
+        note("fav sync \(playlistName) +\(resolved) (skipped \(plan.skippedCount))")
+        return resolved
+    }
+
+    /// One full sync pass over every binding: pull the folder pages (the
+    /// import's same 5-page cap), plan against the bound list, apply the
+    /// newcomers. Returns the toast line for a manual sync; the library's
+    /// appear runs the same pass silently (its nil/failure both note).
+    /// CI's empty pull legs make each pass a no-op there, so the appear
+    /// hook is smoke-safe.
+    @discardableResult
+    func syncFavSubscriptions() async -> String? {
+        let bindings = LocalFavSubStore.all()
+        guard !bindings.isEmpty else { return nil }
+        var addedTotal = 0
+        var syncedCount = 0
+        for binding in bindings {
+            guard LocalPlaylistStore.playlists().contains(where: { $0.name == binding.playlistName }) else {
+                LocalFavSubStore.remove(binding.fid)
+                note("fav sync stale binding \(binding.fid) → \(binding.playlistName)")
+                continue
+            }
+            var fetched: [BiliSearchItem] = []
+            for page in 1...5 {
+                guard let leg = try? await BiliDirectClient.shared.favFolderItems(fid: binding.fid, page: page) else {
+                    note("fav sync page \(page) failed \(binding.fid)")
+                    break
+                }
+                fetched.append(contentsOf: leg.items)
+                if fetched.count >= leg.total { break }
+            }
+            guard !fetched.isEmpty else { continue }
+            addedTotal += await favSyncApply(items: fetched, playlistName: binding.playlistName)
+            syncedCount += 1
+        }
+        let summary = syncedCount == 0 ? nil : "已同步 \(syncedCount) 个收藏夹，新增 \(addedTotal) 首"
+        note("fav sync pass \(addedTotal) added over \(syncedCount)/\(bindings.count)")
+        return summary
     }
 
     /// The artist page's rows: catalog indices whose artist matches the

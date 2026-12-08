@@ -277,6 +277,10 @@ struct LibraryView: View {
                     isSelecting = true
                     selection = Set(visibleIndices.prefix(2))
                 }
+                // 收藏夹订阅 (feat 76): one silent sync pass when the
+                // library opens — no bindings (or CI's empty pull legs)
+                // make it a no-op, on device it pulls the newcomers.
+                Task { _ = await player.syncFavSubscriptions() }
             }
         }
         // The History sheet lives over the 曲库 sheet (its 播放历史 entry is
@@ -583,6 +587,26 @@ struct PlaylistRow: View {
             // exists to merge into; the picker lives in a row-local sheet.
             if player.playlists.count >= 2 {
                 Button("合并到其他歌单…") { isMerging = true }
+            }
+            // 收藏夹订阅 (feat 76): a bound list gets its manual sync row
+            // (the toast says what landed) plus the unsubscribe row — both
+            // ride the model's store wrappers, the sync reusing the import
+            // funnel's write chain.
+            if let sub = player.favSubscription(for: name) {
+                Button {
+                    Task {
+                        if let summary = await player.syncFavSubscriptions() {
+                            await player.showAppendToast(summary)
+                        }
+                    }
+                } label: {
+                    Label("同步收藏夹新增", systemImage: "arrow.triangle.2.circlepath")
+                }
+                Button(role: .destructive) {
+                    player.removeFavSubscription(fid: sub.fid)
+                } label: {
+                    Label("取消订阅收藏夹", systemImage: "bell.slash")
+                }
             }
             Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
         }

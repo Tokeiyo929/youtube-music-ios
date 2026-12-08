@@ -992,6 +992,34 @@ struct PlaybackState {
         return nil
     }
 
+    /// Fav subscription sync (feat 76, the recurring sibling of the 65
+    /// import): partitions one folder pull against a playlist's current
+    /// rows. Fetched rows already in the list fold out — they are the
+    /// sync's no-ops — and intra-folder repeats keep their first
+    /// occurrence like the m3u scan, so one bvid can never join a list
+    /// twice through two passes. Pure so the core test layer pins the
+    /// split and the dedup.
+    struct FavSyncPlan: Equatable {
+        var newItems: [BiliSearchItem]
+        var skippedCount: Int
+    }
+
+    static func favSyncPlan(existing: [String], fetched: [BiliSearchItem]) -> FavSyncPlan {
+        let listed = Set(existing)
+        var seen = Set<String>()
+        var newItems: [BiliSearchItem] = []
+        var skipped = 0
+        for item in fetched {
+            guard seen.insert(item.bvid).inserted else { continue }
+            if listed.contains(item.bvid) {
+                skipped += 1
+            } else {
+                newItems.append(item)
+            }
+        }
+        return FavSyncPlan(newItems: newItems, skippedCount: skipped)
+    }
+
     /// One lyric line's share card (YTM's long-press-a-line share): the
     /// quoted line, then the track identity, then a "listen at m:ss" stamp
     /// so the recipient knows where in the song the line lands. Pure so

@@ -1233,6 +1233,12 @@ struct FavImportPage: View {
     /// in-flight progress.
     @State private var outcome: String?
     @State private var isImporting = false
+    /// feat 76 订阅: the folder the last successful import landed, plus
+    /// the toggle's rendered state — captured from the funnel's
+    /// lastFavImport once the import returns, since the sheet itself only
+    /// sees the outcome line.
+    @State private var lastSub: (fid: String, title: String)?
+    @State private var subscribedNow = false
 
     var body: some View {
         NavigationStack {
@@ -1253,6 +1259,10 @@ struct FavImportPage: View {
                         Task {
                             let result = await player.importBiliFavorites(input: input)
                             outcome = result ?? "导入失败：检查链接或网络"
+                            if result != nil, let last = player.lastFavImport {
+                                lastSub = last
+                                subscribedNow = LocalFavSubStore.isSubscribed(last.fid)
+                            }
                             isImporting = false
                         }
                     } label: {
@@ -1269,6 +1279,22 @@ struct FavImportPage: View {
                         Text(outcome)
                             .font(.footnote)
                             .foregroundStyle(Color.secondary)
+                    }
+                    // 收藏夹订阅 (feat 76): offered only after a successful
+                    // import, over the funnel's lastFavImport binding; the
+                    // label flips so the row is its own confirmation.
+                    if let last = lastSub {
+                        Button {
+                            if subscribedNow {
+                                player.removeFavSubscription(fid: last.fid)
+                            } else {
+                                player.recordFavSubscription(fid: last.fid, title: last.title)
+                            }
+                            subscribedNow.toggle()
+                        } label: {
+                            Label(subscribedNow ? "已订阅（点按取消）" : "订阅此收藏夹，自动同步新增",
+                                  systemImage: subscribedNow ? "bell.fill" : "bell")
+                        }
                     }
                 }
             }

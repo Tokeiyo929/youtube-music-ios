@@ -597,9 +597,14 @@ enum LocalPlaylistStore {
         lists.removeValue(forKey: name)
         defaults.set(lists, forKey: storageKey)
         // Dropping a list also drops its pin, so the pin set never
-        // outlives the names it refers to.
+        // outlives the names it refers to. The fav subscription (feat 76)
+        // drops with it for the same reason — a deleted list must not
+        // keep pulling pages on every sync pass.
         if PinnedPlaylistStore.isPinned(name, defaults: defaults) {
             PinnedPlaylistStore.toggle(name, defaults: defaults)
+        }
+        if let sub = LocalFavSubStore.binding(for: name, defaults: defaults) {
+            LocalFavSubStore.remove(sub.fid, defaults: defaults)
         }
     }
 
@@ -619,10 +624,15 @@ enum LocalPlaylistStore {
         defaults.set(lists, forKey: storageKey)
         // A pinned list keeps its seat through a rename: the pin moves to
         // the new name in the same flow (the taken-target guard above
-        // already rules out renaming onto itself).
+        // already rules out renaming onto itself). A fav subscription
+        // (feat 76) moves with it too — the binding's next sync pass must
+        // append into the list under its new name, not fold out.
         if PinnedPlaylistStore.isPinned(oldName, defaults: defaults) {
             PinnedPlaylistStore.toggle(target, defaults: defaults)
             PinnedPlaylistStore.toggle(oldName, defaults: defaults)
+        }
+        if let sub = LocalFavSubStore.binding(for: oldName, defaults: defaults) {
+            LocalFavSubStore.record(fid: sub.fid, playlistName: target, defaults: defaults)
         }
     }
 
@@ -766,6 +776,67 @@ enum PinnedPlaylistStore {
 
     static func pinnedNames(defaults: UserDefaults = .standard) -> [String] {
         defaults.stringArray(forKey: storageKey) ?? []
+    }
+}
+
+/// Fav folder subscriptions (feat 76, YTM's auto-synced playlist): fid →
+/// (playlist name, last sync time) persisted in UserDefaults, so an
+/// imported 收藏夹 keeps pulling its newcomers on later sync passes. The
+/// name keying has the pins' limitation — a rename re-points the binding
+/// (LocalPlaylistStore.rename moves it), a delete drops it, and any
+/// binding whose list vanished folds out on the next sync instead of
+/// re-creating a list. Kept here so the Foundation-only core test layer
+/// can exercise the CRUD with an isolated defaults suite.
+enum LocalFavSubStore {
+    static let storageKey = "local_fav_subscriptions"
+
+    struct Binding: Equatable {
+        var fid: String
+        var playlistName: String
+        var syncedAt: Date
+    }
+
+    /// Every binding, fid-ascending for a deterministic sync order. The
+    /// read stays defensive like the playlists read: entries written by
+    /// another version, or missing a usable name, drop out rather than
+    /// sink unrelated keys. A binding without a recorded sync reads
+    /// distantPast (never yet synced).
+    static func all(defaults: UserDefaults = .standard) -> [Binding] {
+        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        return raw.compactMap { fid, value in
+            guard let entry = value as? [String: Any],
+                  let name = entry["name"] as? String, !name.isEmpty else { return nil }
+            let synced = (entry["synced"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? .distantPast
+            return Binding(fid: fid, playlistName: name, syncedAt: synced)
+        }
+        .sorted { $0.fid < $1.fid }
+    }
+
+    /// Records or re-points a binding and stamps it as just-synced; a
+    /// blank fid or name is inert so a failed pull can never write an
+    /// unresolvable entry.
+    static func record(fid: String, playlistName: String, defaults: UserDefaults = .standard) {
+        guard !fid.isEmpty, !playlistName.isEmpty else { return }
+        var raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        raw[fid] = ["name": playlistName, "synced": Date().timeIntervalSince1970]
+        defaults.set(raw, forKey: storageKey)
+    }
+
+    /// The binding for one list (the menu needs fid + subscribed state by
+    /// playlist name, not fid).
+    static func binding(for name: String, defaults: UserDefaults = .standard) -> Binding? {
+        all(defaults: defaults).first(where: { $0.playlistName == name })
+    }
+
+    static func isSubscribed(_ fid: String, defaults: UserDefaults = .standard) -> Bool {
+        all(defaults: defaults).contains(where: { $0.fid == fid })
+    }
+
+    static func remove(_ fid: String, defaults: UserDefaults = .standard) {
+        var raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
+        guard raw[fid] != nil else { return }
+        raw.removeValue(forKey: fid)
+        defaults.set(raw, forKey: storageKey)
     }
 }
 

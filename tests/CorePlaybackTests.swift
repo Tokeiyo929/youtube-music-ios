@@ -108,6 +108,8 @@ struct CorePlaybackTests {
         shareTextChecks()
         m3uChecks()
         m3uImportChecks()
+        favSubStoreChecks()
+        favSyncPlanChecks()
         hotChartChecks()
         artistGroupChecks()
         colorSchemeChecks()
@@ -2850,6 +2852,93 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistM3U(name: "夜跑", rows: negative).contains("#EXTINF:-1,"), "a negative duration counts as unknown too")
         let flat = [(title: "上\n篇", artist: "A\nB", duration: 60.0, url: "https://www.bilibili.com/video/BV5")]
         precondition(PlaybackState.playlistM3U(name: "夜跑", rows: flat).contains("#EXTINF:60,A B - 上 篇\n"), "a newline inside a name flattens to a space")
+    }
+
+    /// Fav subscription sync (feat 76): the store round-trips bindings in
+    /// an isolated defaults suite (record, re-point, remove, defensive
+    /// read), and the list cascades keep a deleted list from pulling
+    /// pages while a renamed list keeps its binding under the new name.
+    static func favSubStoreChecks() {
+        let suite = "coretest.favsub.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty, "a fresh store holds no bindings")
+        precondition(!LocalFavSubStore.isSubscribed("BV1FavSub", defaults: defaults))
+        precondition(LocalFavSubStore.binding(for: "夜跑", defaults: defaults) == nil)
+
+        LocalFavSubStore.record(fid: "", playlistName: "夜跑", defaults: defaults)
+        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty, "a blank fid is inert")
+        LocalFavSubStore.record(fid: "9", playlistName: "  ", defaults: defaults)
+        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty, "a blank name is inert")
+
+        LocalFavSubStore.record(fid: "9", playlistName: "夜跑", defaults: defaults)
+        let first = LocalFavSubStore.binding(for: "夜跑", defaults: defaults)
+        precondition(first?.fid == "9")
+        precondition(first!.syncedAt > Date(timeIntervalSinceNow: -5), "recording stamps a fresh sync time")
+        precondition(LocalFavSubStore.isSubscribed("9", defaults: defaults))
+
+        // Re-pointing the same fid moves the binding to the new list name;
+        // the old name no longer resolves.
+        LocalFavSubStore.record(fid: "9", playlistName: "夜跑 2", defaults: defaults)
+        precondition(LocalFavSubStore.binding(for: "夜跑", defaults: defaults) == nil)
+        precondition(LocalFavSubStore.binding(for: "夜跑 2", defaults: defaults)?.fid == "9")
+
+        LocalFavSubStore.record(fid: "3", playlistName: "晨跑", defaults: defaults)
+        precondition(LocalFavSubStore.all(defaults: defaults).map(\.fid) == ["3", "9"], "bindings list fid-ascending regardless of insert order")
+
+        // The defensive read drops an entry another version may have
+        // written without a usable name.
+        var raw = defaults.object(forKey: LocalFavSubStore.storageKey) as? [String: Any] ?? [:]
+        raw["7"] = ["synced": 1_000.0]
+        defaults.set(raw, forKey: LocalFavSubStore.storageKey)
+        precondition(LocalFavSubStore.all(defaults: defaults).map(\.fid) == ["3", "9"], "a nameless entry drops out instead of sinking the rest")
+        precondition(LocalFavSubStore.isSubscribed("9", defaults: defaults))
+
+        LocalFavSubStore.remove("7", defaults: defaults)
+        precondition(LocalFavSubStore.all(defaults: defaults).map(\.fid) == ["3", "9"], "removing an absent fid is a no-op")
+        LocalFavSubStore.remove("9", defaults: defaults)
+        precondition(LocalFavSubStore.binding(for: "夜跑 2", defaults: defaults) == nil, "the removed binding is gone")
+        precondition(LocalFavSubStore.binding(for: "晨跑", defaults: defaults) != nil, "the other binding stays independent")
+
+        // List cascades: delete drops the binding, rename moves it.
+        let cascadeSuite = "coretest.favsubcascade.\(UUID().uuidString)"
+        guard let lists = UserDefaults(suiteName: cascadeSuite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { lists.removePersistentDomain(forName: cascadeSuite) }
+        LocalPlaylistStore.create("夜跑", defaults: lists)
+        LocalPlaylistStore.append(bvids: ["BV1", "BV2"], name: "夜跑", defaults: lists)
+        LocalFavSubStore.record(fid: "9", playlistName: "夜跑", defaults: lists)
+        LocalPlaylistStore.delete("夜跑", defaults: lists)
+        precondition(!LocalFavSubStore.isSubscribed("9", defaults: lists), "a deleted list cannot keep pulling pages")
+
+        LocalPlaylistStore.create("晨跑", defaults: lists)
+        LocalPlaylistStore.append(bvids: ["BV3"], name: "晨跑", defaults: lists)
+        LocalFavSubStore.record(fid: "3", playlistName: "晨跑", defaults: lists)
+        LocalPlaylistStore.rename(from: "晨跑", to: "晝跑", defaults: lists)
+        precondition(LocalFavSubStore.binding(for: "晝跑", defaults: lists)?.fid == "3", "a rename moves the binding to the new name")
+        precondition(LocalFavSubStore.binding(for: "晨跑", defaults: lists) == nil)
+    }
+
+    /// Fav sync plan (PlaybackState.favSyncPlan): the fetched pull
+    /// partitions against the list's rows — already-listed rows fold out
+    /// to the skip count, intra-folder repeats keep the first occurrence
+    /// so a bvid never joins twice through two passes, and newcomer order
+    /// follows the pull's order.
+    static func favSyncPlanChecks() {
+        func item(_ bvid: String) -> BiliSearchItem {
+            BiliSearchItem(bvid: bvid, title: "t \(bvid)", author: "a", durationSeconds: 60, pic: nil, play: 1)
+        }
+        let plan = PlaybackState.favSyncPlan(existing: ["BV1", "BV3"], fetched: [item("BV1"), item("BV2"), item("BV1"), item("BV3"), item("BV2")])
+        precondition(plan.newItems.map(\.bvid) == ["BV2"], "listed rows fold out and intra-folder repeats keep the first occurrence")
+        precondition(plan.skippedCount == 2, "one listed bvid skips once per folder pull no matter how often it repeats")
+        precondition(PlaybackState.favSyncPlan(existing: [], fetched: []).newItems.isEmpty, "an empty pull plans nothing")
+        let fresh = PlaybackState.favSyncPlan(existing: ["BV9"], fetched: [item("BV2"), item("BV1")])
+        precondition(fresh.newItems.map(\.bvid) == ["BV2", "BV1"], "newcomers keep the pull's order")
+        precondition(fresh.skippedCount == 0, "an unrelated list skips nothing")
+        precondition(PlaybackState.favSyncPlan(existing: ["BV2"], fetched: [item("BV2")]).newItems.isEmpty, "a fully-synced folder plans zero")
     }
 
     /// m3u import (PlaybackState.bvid(fromURL:)/m3uBvids/m3uPlaylistName):
