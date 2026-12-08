@@ -547,6 +547,12 @@ struct VideoFullscreenView: View {
         let stored = UserDefaults.standard.double(forKey: "danmaku_font_scale")
         return DanmakuSettings.fontScales.contains(stored) ? stored : 1.0
     }()
+    /// 92's scrub bubble: non-nil while a horizontal drag is live — the
+    /// drag's current offset in seconds. The bubble rides center-screen
+    /// even with the chrome hidden (the drag never re-shows the controls),
+    /// the seek only lands on release, and a locked surface swallows the
+    /// drag like it swallows every tap.
+    @State private var scrubOffset: Double?
 
     var body: some View {
         ZStack {
@@ -582,6 +588,20 @@ struct VideoFullscreenView: View {
             if model.isSubtitlesOn {
                 SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues,
                                     fallbackNow: model.progress * model.duration)
+            }
+            if let offset = scrubOffset {
+                // 92 滑动进度: B站's drag bubble rides center-screen while
+                // the finger is down — current time → landing time in the
+                // shared clock format. Hit-testing off so the drag keeps
+                // flowing underneath it.
+                Text(PlaybackState.scrubBubble(elapsed: model.elapsedSeconds,
+                                               offset: offset,
+                                               duration: model.duration))
+                    .font(.title3.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .background(Capsule().fill(Color.black.opacity(0.55)))
+                    .allowsHitTesting(false)
             }
             if isLocked {
                 // The lock's own button is the only thing on screen: B站's
@@ -648,6 +668,34 @@ struct VideoFullscreenView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .gesture(
+            // 92 滑动进度: a horizontal drag scrubs — B站同族手势的收尾。
+            // The offset maps screen distance to seconds (one full width =
+            // the whole video, anchored at the touch-down x), the bubble
+            // previews the landing time while dragging, and the seek lands
+            // once on release (drag-through without a jump is the site's
+            // feel). minimumDistance keeps short taps on the tap policy
+            // above; the lock swallows the drag exactly like its taps.
+            DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    guard !isLocked else { return }
+                    scrubOffset = PlaybackState.dragSeconds(
+                        anchorX: value.startLocation.x,
+                        currentX: value.startLocation.x + value.translation.width,
+                        width: max(UIScreen.main.bounds.width, 1),
+                        duration: model.duration)
+                }
+                .onEnded { _ in
+                    guard let offset = scrubOffset, !isLocked else {
+                        scrubOffset = nil
+                        return
+                    }
+                    model.seek(PlaybackState.scrubTarget(elapsed: model.elapsedSeconds,
+                                                         offset: offset,
+                                                         duration: model.duration))
+                    scrubOffset = nil
+                }
+        )
         .onTapGesture {
             // The tap policy: the lock takes the tap first (a locked
             // surface never changes any overlay state, not even an open

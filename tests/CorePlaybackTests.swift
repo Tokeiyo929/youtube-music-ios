@@ -104,6 +104,7 @@ struct CorePlaybackTests {
         fullscreenLockChecks()
         danmakuAreaChecks()
         pictureFilterChecks()
+        seekScrubChecks()
         playlistBackupChecks()
         cloudBackupChecks()
         searchScopeChecks()
@@ -2762,6 +2763,23 @@ struct CorePlaybackTests {
         precondition(PlaybackState.PictureFilter.standard.params == (0.0, 1.0, 1.0), "standard grades nothing")
         precondition(PlaybackState.PictureFilter.vivid.params == (0.0, 1.1, 1.5), "vivid boosts contrast and saturation")
         precondition(PlaybackState.PictureFilter.soft.params == (0.05, 0.92, 0.85), "soft lifts brightness and softens the rest")
+    }
+
+    /// 92's fullscreen scrub: the drag maps screen distance to seconds
+    /// (one full width = the whole video, anchored at the touch-down x),
+    /// the landing time clamps to [0, duration] both ways, and the bubble
+    /// reads "elapsed → target" through the shared clock format.
+    static func seekScrubChecks() {
+        precondition(PlaybackState.dragSeconds(anchorX: 100, currentX: 250, width: 400, duration: 300) == 112.5, "a quarter-screen drag covers a quarter of the duration")
+        precondition(PlaybackState.dragSeconds(anchorX: 250, currentX: 100, width: 400, duration: 300) == -112.5, "a leftward drag rewinds")
+        precondition(PlaybackState.dragSeconds(anchorX: 0, currentX: 100, width: 0, duration: 300) == 0, "a zero width degenerates to no offset")
+        precondition(PlaybackState.dragSeconds(anchorX: 0, currentX: 100, width: 400, duration: 0) == 0, "a zero duration degenerates to no offset")
+        precondition(PlaybackState.scrubTarget(elapsed: 60, offset: 30, duration: 300) == 90, "a forward drag lands ahead")
+        precondition(PlaybackState.scrubTarget(elapsed: 10, offset: -60, duration: 300) == 0, "an overshoot before the head clamps to zero")
+        precondition(PlaybackState.scrubTarget(elapsed: 290, offset: 60, duration: 300) == 300, "an overshoot past the tail clamps to the end")
+        precondition(PlaybackState.scrubTarget(elapsed: 60, offset: 30, duration: 0) == 0, "a zero duration always lands at zero")
+        precondition(PlaybackState.scrubBubble(elapsed: 12, offset: 13, duration: 300) == "0:12 → 0:25", "the bubble reads the shared clock format")
+        precondition(PlaybackState.scrubBubble(elapsed: 3600, offset: 0, duration: 3660) == "1:00:00 → 1:01:00", "an hour-long bubble rolls into h:mm:ss")
     }
 
     /// 89's fullscreen lock: the tap policy swallows everything while

@@ -949,6 +949,29 @@ struct PlaybackState {
         PictureFilter(rawValue: raw) ?? .standard
     }
 
+    /// B站同族手势收尾: 全屏横向拖动调节进度。拖动中画面中央弹时间气泡
+    /// (当前 → 目标), 松手才落地一次 seek — 拖动中不跳变是站面手感。
+    /// - dragSeconds: 接触点→秒的映射, 锚在按下的 x, 整屏宽拖满 =
+    ///   整条视频时长 (与起始进度无关, B站手感); 零宽/零时长退化 0。
+    /// - scrubTarget: elapsed+offset 夹回 [0, duration] 的落点, 片头片尾
+    ///   越界静默钳边界 (同 sanitized 家族); 非有限时长退化 0。
+    /// - scrubBubble: 气泡文本, 负偏移正向共用 "0:12 → 0:25" 一套, 走
+    ///   共享 clockText (过小时滚 h:mm:ss)。
+    static func dragSeconds(anchorX: Double, currentX: Double, width: Double, duration: Double) -> Double {
+        guard width > 0, duration > 0 else { return 0 }
+        return (currentX - anchorX) / width * duration
+    }
+
+    static func scrubTarget(elapsed: Double, offset: Double, duration: Double) -> Double {
+        let duration = duration.isFinite ? max(duration, 0) : 0
+        let elapsed = elapsed.isFinite ? max(elapsed, 0) : 0
+        return min(max(elapsed + offset, 0), duration)
+    }
+
+    static func scrubBubble(elapsed: Double, offset: Double, duration: Double) -> String {
+        clockText(elapsed) + " → " + clockText(scrubTarget(elapsed: elapsed, offset: offset, duration: duration))
+    }
+
     /// The Songs library sheet's sort orders (YTM's Library → Songs):
     /// title, most-recent play, or play count.
     enum LibrarySort: String, CaseIterable {
