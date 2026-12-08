@@ -2608,7 +2608,7 @@ struct CorePlaybackTests {
         precondition(allLiked.isEmpty, "a selection over already-liked rows plans nothing — only-add, never flip")
 
         let mixed = PlaybackState.batchLikePlan(bvids: bvids, selected: [0, 1, 4], liked: ["A"])
-        precondition(mixed == ["D"], "the mixed batch plans just the fresh tracks, the liked one drops")
+        precondition(mixed == ["B", "D"], "the mixed batch plans just the fresh checked tracks in queue order, the liked one drops")
 
         let stale = PlaybackState.batchLikePlan(bvids: bvids, selected: [1, 9], liked: [])
         precondition(stale == ["B"], "an out-of-range index drops silently instead of crashing")
