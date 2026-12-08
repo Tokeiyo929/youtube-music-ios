@@ -772,6 +772,34 @@ final class MusicPlayerModel {
         print("HARNESS shuffle queue seed: index=\(queueIndex) count=\(queue.count) cid=\(base.cid)"); fflush(stdout)
     }
 
+    /// Test-only seed for 63-dedupe: six stream-free rows (cid=0, distinct
+    /// ASCII titles) where row 2 repeats row 0's bvid — the single duplicate
+    /// the 去重 plan collapses. The playing cursor parks at 0 so the
+    /// surviving copy is the sounding row and the removal never touches the
+    /// player; the rest of the rows carry throwaway bvids so the post-dedupe
+    /// uniqueness assertion has exactly five distinct keys after the fold.
+    func harnessSeedDedupeQueue() {
+        let base = DemoTrack.bilibiliSample
+        queue = (0..<6).map { i -> DemoTrack in
+            DemoTrack(
+                title: "row\(i)",
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: (i == 0 || i == 2) ? base.bvid : "BVdedupe\(i)",
+                cid: 0,
+                duration: base.duration,
+                playCount: base.playCount,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        queueIndex = 0
+        print("HARNESS dedupe queue seed: index=\(queueIndex) count=\(queue.count) dupAt=2"); fflush(stdout)
+    }
+
     /// Test-only restore for 52-clear-played: writes the captured Any?
     /// pre-state back (falling back to the default queue when nothing was
     /// captured), reinstates the cursor, and re-mounts the sounding track's
@@ -2312,6 +2340,27 @@ final class MusicPlayerModel {
         queue = survivors.map { queue[$0] }
         queueIndex = survivors.firstIndex(of: queueIndex) ?? queueIndex
         note(PlaybackState.batchRemovalToast(count: titles.count))
+    }
+
+    /// 63's dedupe (the queue sheet's 去重 button): the pure plan names the
+    /// duplicate rows and the 60 removeQueueIndices funnel does the actual
+    /// removal — cursor remap, playing-row guard, persistence and the 撤销
+    /// contract all stay in one place instead of a second removal path.
+    /// A unique queue (or a single row) notes and returns nil so the button
+    /// still gives feedback through the note chain.
+    @discardableResult
+    func deduplicateQueue() -> String? {
+        guard !queue.isEmpty else { return nil }
+        let plan = PlaybackState.queueDeduplicationPlan(
+            keys: queue.map(\.bvid), current: queueIndex)
+        guard !plan.isEmpty else {
+            note("队列没有重复曲目")
+            return nil
+        }
+        removeQueueIndices(indices: plan)
+        let toast = PlaybackState.deduplicationToast(count: plan.count)
+        note(toast)
+        return toast
     }
 
     /// 61's batch download (the 曲库 multi-select 下载 pill): the same
@@ -4909,6 +4958,60 @@ struct MusicHomeView: View {
         let finalCount = player.queue.count
         print("HARNESS shuffleAllProbe probe: restored rows=\(finalCount) expected=\(preRows.count)"); fflush(stdout)
         player.note("shuffle all probe restored")
+        // Two-gate handoff: 63's probe gates on this marker instead of the
+        // capture ack, so its seed can't race this restore leg (CI
+        // 47941000118). The single finalizer moved to runDedupeProbe
+        // (dfef762 contract) — done.txt only after the last window's own
+        // restore, never from a concurrent timer (47722516304).
+        TestHarness.writeMarker(mode: "smoke", name: "62-shuffle-all-restored")
+    }
+
+    // 63-dedupe: 队列去重的净零探测——等 62 的 restored marker 串行化 (双门
+    // 契约), 种 6 行免挂流队列 (row2 复用 row0 的 bvid, 唯一一处重复), 开
+    // 队列 sheet 冻结「去重」按钮 marker 后 ack, 走 model 漏斗
+    // deduplicateQueue (plan→removeQueueIndices, 零网络腿): 断言 count 6→5、
+    // 游标不动 (在播行保留槽位)、移除后 bvid 无重复 (移走的是首现之外的那
+    // 份) + toast 落 note 链; 还原预态 (track 快照回挂) 后 finishSmoke 从
+    // 62 移交 (TestHarness 签名契约, 单点兜底)。
+    func runDedupeProbe() async {
+        // Serializes with 62's probe (two-gate handoff, CI 47941000118):
+        // the +3s dispatch fires while 62 still runs, so gate on 62's
+        // restored marker — the capture ack would resume this window at
+        // the same instant 62's restore leg started. Deep-drain budget
+        // 900s (see runLibrarySelectProbe).
+        print("HARNESS dedupeProbe probe: waiting for 62 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("62-shuffle-all-restored", retries: 3600) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS dedupeProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), seeding duplicate queue"); fflush(stdout)
+        player.harnessSeedDedupeQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let seededCount = player.queue.count
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        print("HARNESS dedupeProbe probe: queue presented count=\(seededCount), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "63-dedupe")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("63-dedupe") { cont.resume() }
+        }
+        let preTrack = player.track
+        let toast = player.deduplicateQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let afterCount = player.queue.count
+        let idx = player.queueIndex
+        let bvids = player.queue.map(\.bvid)
+        let unique = Set(bvids).count == bvids.count
+        print("HARNESS dedupeProbe probe: rows \(seededCount)->\(afterCount) expected \(seededCount - 1), index=\(idx) expected 0, unique=\(unique), toast=\(toast ?? "nil")"); fflush(stdout)
+        player.note("dedupe probe rows=\(afterCount) idx=\(idx) unique=\(unique) toast=\(toast ?? "nil")")
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let finalCount = player.queue.count
+        print("HARNESS dedupeProbe probe: restored rows=\(finalCount) expected=\(preRows.count)"); fflush(stdout)
+        player.note("dedupe probe restored")
         // Evidence complete: done.txt only after this final probe's own
         // restore — never from a concurrent timer (47722516304).
         TestHarness.finishSmoke()
@@ -5934,6 +6037,16 @@ struct MusicHomeView: View {
                 // runShuffleAllProbe()。
                 print("HARNESS shuffleAllProbe fired"); fflush(stdout)
                 Task<Void, Never> { await self.runShuffleAllProbe() }
+            }, dedupeProbe: {
+                // 63-dedupe: 队列去重的净零探测——等 62 的 restored marker
+                // 串行化 (双门契约), 种 6 行免挂流队列 (row2 复用 row0 的
+                // bvid, 唯一一处重复), 开队列 sheet 冻结「去重」按钮, ack
+                // 后走 model 漏斗 deduplicateQueue (plan→removeQueueIndices,
+                // 零网络腿), 断言 count-1 + 游标不动 + bvid 无重复落 note
+                // 链; finishSmoke 单点兜底从 62 移交到本 probe 的自身完成
+                // 路径（dfef762 契约）。本体在 runDedupeProbe()。
+                print("HARNESS dedupeProbe fired"); fflush(stdout)
+                Task<Void, Never> { await self.runDedupeProbe() }
             })
         }
     }
@@ -10184,6 +10297,23 @@ struct QueueView: View {
                     }
                     .accessibilityLabel("清除已播")
                     .disabled(player.queueIndex <= 0)
+                }
+                // 63's 去重 (the queue dedupe): one tap collapses every
+                // repeated bvid to its surviving copy — the playing row
+                // always keeps its slot, and the removal rides the same
+                // funnel as the 移出 pill, so 撤销/persistence stay intact.
+                // Non-destructive: it only trims redundant rows.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        let toast = player.deduplicateQueue()
+                        if let toast {
+                            Task { await player.showAppendToast(toast) }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
+                    .accessibilityLabel("去重")
+                    .disabled(player.queue.count <= 1)
                 }
                 // 48's 清空队列 (YTM's clear queue): only the playing row
                 // survives — the sounding track never drops, and the

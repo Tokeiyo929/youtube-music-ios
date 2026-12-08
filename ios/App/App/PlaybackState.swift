@@ -239,6 +239,35 @@ struct PlaybackState {
         return [playing]
     }
 
+    /// 63's queue dedupe plan (the queue sheet's 去重 button): duplicate row
+    /// indices to remove, keyed on bvid. Every key keeps one surviving
+    /// copy, and the playing row always keeps its slot — if the sounding
+    /// track repeats an earlier row, the earlier twin is the redundant one
+    /// and goes instead. Later repeats of any other key drop on the usual
+    /// first-occurrence rule. Empty set for a single-row queue, a unique
+    /// queue, or a defensive out-of-range cursor. Pure index math so the
+    /// core test layer pins the matrix; the removal itself rides the 60
+    /// removeQueueIndices funnel, which remaps the cursor and guards the
+    /// playing row on its own.
+    static func queueDeduplicationPlan(keys: [String], current: Int) -> Set<Int> {
+        guard keys.count > 1, (0..<keys.count).contains(current) else { return [] }
+        var seen: Set<String> = [keys[current]]
+        var duplicates = Set<Int>()
+        for (index, key) in keys.enumerated() where index != current {
+            if key == keys[current] || !seen.insert(key).inserted {
+                duplicates.insert(index)
+            }
+        }
+        return duplicates
+    }
+
+    /// 63's dedupe wording: names the removed-row count (the removal itself
+    /// already notes 已移出 N 首 through the 60 funnel). Pure so the core
+    /// test layer pins the wording.
+    static func deduplicationToast(count: Int) -> String {
+        "已去重 \(count) 首"
+    }
+
     /// 48's clear-queue toast wording (YTM's queue-cleared toast): names
     /// how many rows left. Pure so the core test layer pins the wording.
     static func clearQueueToast(removed: Int) -> String {

@@ -185,3 +185,35 @@ probe 开头深锚 `waitForMarker("61-multiselect-download-restored", retries: 3
 - CI core 车道：libraryVisibleIndices 全不变量（复合过滤矩阵）。
 - smoke 车道：按钮存在性冻结 + shuffle 置位/queueIndex/集合守恒断言（note 链）；随机性本身不可截图——advance 跳曲语义已由 isShuffle 机制背书（与 playlist/artist 同构）。
 - 真机车道：真实随机播放体验不可自动化，靠语义同构背书。
+
+# 队列去重设计（feat 63, 2026-12-08 盘点基线 43de810）
+
+电台漫游 + 手动加歌 + 队列接管(supixmix/歌单/电台)混用的长队列里同一首歌可以出现多次(YTM 队列本就允许重复, radio 重复 seed 时更甚)——队列 sheet 目前只有清头/清尾/清空, 没有"把重复行收走"的口。候选词排重结论: 艺人页(LocalFollowedArtistStore)、启动队列恢复(LocalQueueStore+didSet)、倍速/中断处理(interruptionNotification+routeChangeNotification 拔耳机暂停)均已实现; 主屏静态 widget 卡 App Group entitlement 外部门禁(同 CarPlay 拒); 收藏时间戳书签非 YTM 域。
+
+## 行级契约: PlaybackState.queueDeduplicationPlan(纯函数, 下沉)
+- **签名**: `(keys: [String], current: Int) -> Set<Int>`。
+- **语义**: 保留每个 key 的**首次出现**; 其余重复行全部移出; 在播行(current)永不入移除集——即使它是重复(首次出现在更早处), 也保留在播、移走更早的那份。键 = DemoTrack.bvid(流的真实身份, title 相同 bvid 不同不算重复)。
+- **不变量**: 空队列/无重复返回空集(调用侧 no-op note); 单元素空集; current 越界(防御)不参与; 结果不包含负值; 移除集大小 = 行数 − 保留数。
+- **复用**: model 侧走现成 `removeQueueIndices(indices:)` 漏斗——它已做 current 行保护 + `survivors.firstIndex(of: queueIndex)` 的游标重映射, 去重只负责算出移除集, 不发明第二套移除语义(撤销 pill 单移除不接 batch, 同 60 契约)。
+
+## model 执行: deduplicateQueue() -> String? (toast)
+guard 队列空 → nil; plan 空 → note「没有重复曲目」返回 nil 不发 toast; 否则 removeQueueIndices(plan) + note「已去重 N 行」——N = plan.count。cursor 移动/撤销/持久化全部由漏斗既有路径背书, 本函数零新增状态。
+
+## UI: 队列 sheet toolbar 加一枚「去重」
+- **落点**: 清除已播与清空队列之间(同 .topBarTrailing 组, `arrow.triangle.2.circlepath` 图标, accessibilityLabel「去重」), `.disabled(player.queue.count <= 1)`。
+- **悬崖防御**: 不动 QueueView body 现有结构, 只插一枚独立 ToolbarItem(52 清除已播已验证此面)。
+- 非破坏性按钮(无 role: .destructive)——移除的都是重复行, 且漏斗保护在播行。
+
+## smoke 63-dedupe(第二十三尾窗, 接替 62 成链尾单点兜底)
+probe 开头深锚 `waitForMarker("62-shuffle-all-restored", retries: 3600)`(双门契约; 62 尾窗 restore 末尾写 -restored marker) → 种免挂流队列(harnessSeedQueue 基础上把 2 号行 bvid 改成与 0 号相同, 构造一处重复; 经 harness 方法注入, 不裸赋值) → 调 `player.deduplicateQueue()` → 断言: count 减一、queueIndex 不动(在播行保留)、被移走的是首次出现之外的那份(bvid 集合守恒: 移除后队列 bvid 无重复) → 曲库 sheet 冻结去重按钮 → ack 后净零还原(harnessRestoreQueue, 不走 recordPlay) → finishSmoke 从 62 移交。runner names 白名单 + 禁再激活名单 + 860s 注释块续写。
+
+## 切分
+- **切片 1（core）**: queueDeduplicationPlan 落 PlaybackState.swift, 钉测(无重复空集/一段重复/重复含 current 保留在播/全同键留一/单行/越界防御)注册 runsAllChecks。
+- **切片 2（model）**: deduplicateQueue(note/toast/漏斗调用)。
+- **切片 3（UI）**: queue sheet toolbar 独立 ToolbarItem。
+- **切片 4（smoke）**: 第二十三尾窗 + TestHarness 签名契约 + runner 名单/预算块。
+
+## 车道边界
+- CI core 车道: queueDeduplicationPlan 全不变量(键矩阵含 current 重复)。
+- smoke 车道: 按钮存在性冻结 + count/cursor/键守恒断言(note 链)。
+- 真机车道: 真实长队列去重体验不可自动化, 靠 core 钉测背书。

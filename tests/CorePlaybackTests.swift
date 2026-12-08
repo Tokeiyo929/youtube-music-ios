@@ -17,6 +17,7 @@ struct CorePlaybackTests {
         playlistSearchChecks()
         libraryRowsChecks()
         libraryVisibleIndicesChecks()
+        queueDeduplicationChecks()
         dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
@@ -418,6 +419,37 @@ struct CorePlaybackTests {
         let rolled = PlaybackState.libraryShuffleOrder(indices: [2, 0, 1], seed: 99)
         precondition(rolled.sorted() == [0, 1, 2], "every roll is a permutation of the pool")
         precondition(PlaybackState.libraryShuffleOrder(indices: [], seed: 1) == [], "an empty pool rolls empty")
+    }
+
+    /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key
+    /// keeps one copy, the playing row keeps its slot, and the removal
+    /// rides the 60 funnel — so the pin only covers the index math.
+    static func queueDeduplicationChecks() {
+        // A fully unique queue plans nothing — the button is a no-op.
+        precondition(PlaybackState.queueDeduplicationPlan(keys: ["a", "b", "c"], current: 0) == [], "a unique queue plans no removals")
+
+        // One tail repeat: the later copy goes, first occurrence stays.
+        precondition(PlaybackState.queueDeduplicationPlan(keys: ["a", "b", "a"], current: 0) == [2], "a tail repeat drops the later copy")
+
+        // The playing row repeats an earlier row: the earlier twin is the
+        // redundant one — the sounding track never leaves the plan.
+        precondition(PlaybackState.queueDeduplicationPlan(keys: ["a", "b", "a", "c"], current: 2) == [0], "a playing-row repeat drops the earlier twin instead")
+
+        // The same queue from row 0: now the tail copy is redundant.
+        precondition(PlaybackState.queueDeduplicationPlan(keys: ["a", "b", "a", "c"], current: 0) == [2], "the same keys from row 0 drop the tail copy")
+
+        // Repeats of the playing row's key from both sides: both twins go.
+        precondition(PlaybackState.queueDeduplicationPlan(keys: ["a", "a", "a"], current: 1) == [0, 2], "every twin of the playing key drops")
+
+        // Mid repeats of a non-playing key keep the first occurrence.
+        precondition(PlaybackState.queueDeduplicationPlan(keys: ["b", "a", "b", "a", "b"], current: 1) == [2, 4], "later repeats of an idle key keep the first occurrence")
+
+        // A single-row queue and a defensive out-of-range cursor are no-ops.
+        precondition(PlaybackState.queueDeduplicationPlan(keys: ["a"], current: 0) == [], "a single row plans nothing")
+        precondition(PlaybackState.queueDeduplicationPlan(keys: ["a", "a"], current: 5) == [], "an out-of-range cursor plans nothing")
+
+        // Wording pin.
+        precondition(PlaybackState.deduplicationToast(count: 3) == "已去重 3 首", "the toast names the removed count")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's
