@@ -2475,9 +2475,11 @@ struct CorePlaybackTests {
         LocalPlaylistStore.append(bvids: ["X", "", "Y", "X"], name: "源", defaults: defaults)
         precondition(LocalPlaylistStore.merge(from: "源", into: "目标", deleteSource: false, defaults: defaults) == 1, "only the newcomer actually joins")
         let merged = LocalPlaylistStore.playlists(defaults: defaults)
-        precondition(merged.map { $0.name } == ["目标", "源"], "both lists survive a keep-source merge")
-        precondition(merged[0].bvids == ["Y", "Z", "X"], "the merged tracks keep source order after the target's own")
-        precondition(merged[1].bvids == ["X", "Y"], "the source survives when deleteSource is false")
+        // 源 (U+6E90) sorts before 目 (U+76EE) — name-ascending puts the
+        // source list first even though the target was created earlier.
+        precondition(merged.map { $0.name } == ["源", "目标"], "both lists survive a keep-source merge")
+        precondition(merged[0].bvids == ["X", "Y"], "the source survives when deleteSource is false")
+        precondition(merged[1].bvids == ["Y", "Z", "X"], "the merged tracks keep source order after the target's own")
         precondition(LocalPlaylistStore.merge(from: "源", into: "目标", deleteSource: false, defaults: defaults) == 0, "re-merging the same source is idempotent")
         precondition(LocalPlaylistStore.playlists(defaults: defaults)[0].bvids == ["Y", "Z", "X"], "the idempotent re-merge changed nothing")
 
