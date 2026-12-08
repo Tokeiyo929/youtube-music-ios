@@ -1674,6 +1674,21 @@ private extension MusicHomeView {
             // runMultiSaveProbe().
             print("HARNESS multiSaveProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runMultiSaveProbe() }
+        }, playlistGroupsProbe: {
+            // 80-playlist-groups: the playlist-grouping window - waits for
+            // 79's restored marker (two-gate contract), seeds the 3-row
+            // liked queue (BVlike0-2, no mount leg), deletes any probe
+            // list/binding residue, builds gA/gB/solo (1 row each), groups
+            // gA+gB into probe 80 rock (names/mirror pinned), scrolls the
+            // queue sheet's List to the bottom and freezes
+            // 80-playlist-groups over the group block; the move leg then
+            // reassigns gB into probe 80 jazz for the 80-groups-move
+            // capture. Teardown closes the sheet, deletes the probe lists
+            // and restores the queue; finishSmoke's single finalizer moved
+            // here from 79 (dfef762 contract). Body in
+            // runPlaylistGroupsProbe().
+            print("HARNESS playlistGroupsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistGroupsProbe() }
         })
     }
 
@@ -3882,11 +3897,140 @@ private extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && playlistClean
         print("HARNESS multiSaveProbe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("multi save probe restored restoredOK=\(restoredOK)")
+        // The single finalizer moved to 80 (dfef762 contract): this probe
+        // now stops at its restored marker, which opens the next window's
+        // gate directly.
+        TestHarness.writeMarker(mode: "smoke", name: "79-multi-save-restored")
+    }
+
+    /// 80-playlist-groups 的 probe 本体：歌单分组的净零探测——等 79 的
+    /// restored marker 串行化 (双门契约), harnessSeedLikedQueue 种 3 行
+    /// 免挂流队列 (BVlike0-2, 无 play 零挂载腿), 残留防御先删三张 probe
+    /// 歌单+孤儿绑定显式摘除, 建 gA/gB/solo 三张各 1 行 (ASCII 名防
+    /// Edit CJK 截断); assignPlaylist 两张进 probe 80 rock
+    /// (playlistGroupNames/mirror 钉测), 队列 sheet 底部爬物化 歌单 末节
+    /// 冻 80-playlist-groups (组名 Section 头+成员行+未分组折回 歌单 头);
+    /// ack 后 assignPlaylist 把 gB 挪进 probe 80 jazz (换组语义, jazz
+    /// U+006A < rock U+0072), 冻 80-groups-move 双拍。teardown 关 sheet+
+    /// 删三张 probe 歌单+队列还原; finishSmoke 单点兜底从 79 移交到本
+    /// probe 的自身完成路径 (dfef762 契约)。
+    private func runPlaylistGroupsProbe() async {
+        print("HARNESS playlistGroupsProbe: waiting for 79 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("79-multi-save-restored", retries: 3840) { cont.resume() }
+        }
+        // Residue defense (跨 launch 残留铁律): leftover probe lists would
+        // break the group assertions and orphan bindings would poison the
+        // section order — the delete cascade drops each list's binding
+        // with it, and the explicit sweep catches bindings whose list
+        // vanished some other way.
+        let listA = "probe 80 gA"
+        let listB = "probe 80 gB"
+        let listSolo = "probe 80 solo"
+        for name in [listA, listB, listSolo] {
+            LocalPlaylistStore.delete(name)
+            LocalPlaylistGroupStore.unassign(name)
+        }
+        player.harnessRefreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 3 else {
+            // Same parking contract as 70/79: restore, write the restored
+            // marker and stop — this probe owns the finalizer since the
+            // handover (dfef762 contract).
+            player.note("playlist groups probe seed short=\(seedBvids.count)")
+            print("HARNESS playlistGroupsProbe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "80-playlist-groups-restored")
+            return
+        }
+        // One row each through the store the 歌单 section reads; the rows
+        // share the seeded queue's real cid, so the never-mounted rows stay
+        // mount-safe (66/69 的免挂流契约).
+        LocalPlaylistStore.create(listA)
+        LocalPlaylistStore.append(bvids: [seedBvids[0]], name: listA)
+        LocalPlaylistStore.create(listB)
+        LocalPlaylistStore.append(bvids: [seedBvids[1]], name: listB)
+        LocalPlaylistStore.create(listSolo)
+        LocalPlaylistStore.append(bvids: [seedBvids[2]], name: listSolo)
+        // Group two lists through the model wrapper the row menu drives:
+        // the store flips and the mirror refreshes, so the section re-runs
+        // the partition with the group block leading.
+        let rockGroup = "probe 80 rock"
+        player.assignPlaylist(listA, to: rockGroup)
+        player.assignPlaylist(listB, to: rockGroup)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let names1 = player.playlistGroupNames
+        let mirror1 = player.playlistGroups
+        let assignOK = names1 == [rockGroup]
+            && mirror1 == [listA: rockGroup, listB: rockGroup]
+            && player.playlistGroup(for: listSolo) == nil
+        print("HARNESS playlistGroupsProbe: names1=\(names1) assignOK=\(assignOK)"); fflush(stdout)
+        // Present the queue sheet (clear the flag first — a stale true from
+        // a drained presentation stack would no-op), then hard-scroll the
+        // sheet's List to the bottom: the trailing 歌单 section never
+        // materializes in a lazy List outside the viewport (70 的爬物化
+        // 契约).
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("playlist groups names=\(names1.joined(separator: "＞")) ok=\(assignOK)")
+        print("HARNESS playlistGroupsProbe: group block up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "80-playlist-groups")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("80-playlist-groups") { cont.resume() }
+        }
+        // The round-trip half: moving a member to a second group proves
+        // the one-group-per-list semantics — gB folds out of the rock
+        // block into a new jazz block (jazz U+006A < rock U+0072, so the
+        // jazz block leads), and the group names re-sort.
+        let jazzGroup = "probe 80 jazz"
+        player.assignPlaylist(listB, to: jazzGroup)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let names2 = player.playlistGroupNames
+        let moveOK = names2 == [jazzGroup, rockGroup]
+            && player.playlistGroup(for: listA) == rockGroup
+            && player.playlistGroup(for: listB) == jazzGroup
+            && player.playlistGroup(for: listSolo) == nil
+        player.note("playlist groups moved names=\(names2.joined(separator: "＞")) ok=\(moveOK)")
+        print("HARNESS playlistGroupsProbe: moved names2=\(names2) moveOK=\(moveOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "80-groups-move")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("80-groups-move") { cont.resume() }
+        }
+        // Teardown: drop the sheet, remove the probe lists (their group
+        // bindings die with them), then hand the queue back to exactly
+        // what 79's window left behind (same restore contract).
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(listA)
+        LocalPlaylistStore.delete(listB)
+        LocalPlaylistStore.delete(listSolo)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let listsClean = !player.playlists.contains(where: { $0.name == listA || $0.name == listB || $0.name == listSolo })
+        let bindingsClean = LocalPlaylistGroupStore.group(for: listA) == nil
+            && LocalPlaylistGroupStore.group(for: listB) == nil
+            && LocalPlaylistGroupStore.group(for: listSolo) == nil
+        let restoredOK = player.queue.count == preRows.count && listsClean && bindingsClean
+        print("HARNESS playlistGroupsProbe: restored rows=\(player.queue.count) expected=\(preRows.count) listsClean=\(listsClean) bindingsClean=\(bindingsClean) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("playlist groups probe restored restoredOK=\(restoredOK)")
         // done.txt lands on this probe's own completion path (the single
         // finalizer, dfef762) — the restored marker follows finishSmoke
         // so a later window could gate on it.
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "79-multi-save-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "80-playlist-groups-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
