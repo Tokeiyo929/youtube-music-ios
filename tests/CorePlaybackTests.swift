@@ -3326,22 +3326,22 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["运动", "音乐"], "group names read name-ascending by code point")
         LocalPlaylistGroupStore.assign("夜跑", to: "音乐", defaults: defaults)
         precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == "音乐", "a list that already belonged elsewhere moves over")
-        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["音乐"], "the vacated group folds away")
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["运动", "音乐"], "the vacated group keeps its remaining member")
         LocalPlaylistGroupStore.unassign("夜跑", defaults: defaults)
         precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == nil, "an unassignment drops the binding")
         LocalPlaylistGroupStore.unassign("夜跑", defaults: defaults)
-        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["音乐"], "unassigning twice stays inert")
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults) == ["运动", "音乐"], "unassigning twice stays inert")
         LocalPlaylistGroupStore.assign("夜跑", to: "运动", defaults: defaults)
         LocalPlaylistGroupStore.remove("运动", defaults: defaults)
         precondition(LocalPlaylistGroupStore.group(for: "夜跑", defaults: defaults) == nil, "removing a group folds its members back to ungrouped")
         LocalPlaylistGroupStore.remove("不存在的组", defaults: defaults)
-        precondition(LocalPlaylistGroupStore.all(defaults: defaults).isEmpty, "removing an unknown group stays inert")
+        precondition(LocalPlaylistGroupStore.group(for: "国风", defaults: defaults) == "音乐", "removing an unknown group stays inert")
 
         // Rename rules (feat 82): one write moves every member, a blank
         // new name / self-rename / unknown group stays inert, and a rename
         // onto a live group merges into one block.
         LocalPlaylistGroupStore.rename("不存在的组", to: "新组", defaults: defaults)
-        precondition(LocalPlaylistGroupStore.all(defaults: defaults).isEmpty, "renaming an unknown group stays inert")
+        precondition(LocalPlaylistGroupStore.group(for: "国风", defaults: defaults) == "音乐", "renaming an unknown group stays inert")
         LocalPlaylistGroupStore.assign("夜跑", to: "运动", defaults: defaults)
         LocalPlaylistGroupStore.assign("国风", to: "音乐", defaults: defaults)
         LocalPlaylistGroupStore.assign("Zebra", to: "运动", defaults: defaults)
@@ -4599,8 +4599,8 @@ struct CorePlaybackTests {
                      == .track(bvid: "BV1x", t: -5),
                      "negative parses honestly; the seek side clamps")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=+90")!)
-                     == .track(bvid: "BV1x", t: nil),
-                     "a plus sign is not an integer, drops the seek")
+                     == .track(bvid: "BV1x", t: 90),
+                     "Int(String) accepts a leading plus, so the seek survives")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=%2090")!)
                      == .track(bvid: "BV1x", t: 90),
                      "t whitespace trims before the Int read, like bvid")

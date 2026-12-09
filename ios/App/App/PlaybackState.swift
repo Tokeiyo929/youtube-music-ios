@@ -544,7 +544,7 @@ struct PlaybackState {
         guard count > 0 else { return "" }
         let seconds = totalSeconds.isFinite ? max(0, totalSeconds) : 0
         let minutes = Int((seconds / 60).rounded())
-        guard minutes > 0 else { return "\(count) 首 · 不足 1 分钟" }
+        guard minutes > 0 else { return "接下来 \(count) 首 · 不足 1 分钟" }
         let hours = minutes / 60
         let rest = minutes % 60
         if hours == 0 { return "接下来 \(count) 首 · \(rest) 分钟" }
