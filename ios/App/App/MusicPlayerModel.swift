@@ -866,10 +866,15 @@ final class MusicPlayerModel {
     func harnessSeedBrowseQueue() {
         let base = DemoTrack.bilibiliSample
         queue = (0..<4).map { i -> DemoTrack in
-            DemoTrack(
+            // 显式类型注解的 let 切断闭包泛型上下文:裸尾表达式 DemoTrack(
+            // ...) 与 map 重载组合把类型检查拖进指数爆炸 (CI 868:9 超时),
+            // 括号分治救不了,声明式分治才是铁招。
+            let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
+            let album: String = (i % 2 == 0 ? "Seed Album One" : "Seed Album Two")
+            return DemoTrack(
                 title: "browse\(i)",
-                artist: (i < 2 ? "Seed Artist One" : "Seed Artist Two"),
-                album: (i % 2 == 0 ? "Seed Album One" : "Seed Album Two"),
+                artist: artist,
+                album: album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1663,7 +1668,7 @@ final class MusicPlayerModel {
             return nil
         }
         let now = videoPlayer.currentTime()
-        guard let buffer = output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: now) else {
+        guard let buffer = output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: nil) else {
             note("frame capture failed: no buffer")
             return nil
         }
