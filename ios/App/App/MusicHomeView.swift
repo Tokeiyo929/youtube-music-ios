@@ -5565,7 +5565,7 @@ private extension MusicHomeView {
         // 执行腿: 截帧硬判据——非空 UIImage 才算过。
         let frame = player.captureVideoFrame()
         if let frame = frame {
-            print("HARNESS frameProbe: captured size=" + String(frame.size.width) + "x" + String(frame.size.height)); fflush(stdout)
+            print("HARNESS frameProbe: captured size=\(frame.size.width)x\(frame.size.height)"); fflush(stdout)
             player.capturedFrame = frame
         } else {
             print("HARNESS frameProbe: capture returned nil"); fflush(stdout)
