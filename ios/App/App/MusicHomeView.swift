@@ -590,6 +590,18 @@ struct MusicHomeView: View {
                     .font(.subheadline)
                     .foregroundStyle(PlayerStyle.muted)
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    /// The player page's secondary link rows (album / 合集 / 分P /
+    /// 相关推荐 / radio state). YTM's collapsed player keeps the title
+    /// block down to title + artist only — every deeper link lives in the
+    /// song menu or below the fold — so these rows moved out of
+    /// titleBlock into the below-fold info area, all functionality kept.
+    private var playerLinkRows: some View {
+        VStack(alignment: .leading, spacing: 4) {
             // The album line is a second link (YTM's album page): the small
             // chevron marks it navigable; an empty album name stays inert.
             if !player.track.album.isEmpty {
@@ -751,6 +763,10 @@ struct MusicHomeView: View {
                     upNextStrip
                         .padding(.top, 10)
                     videoDetailCard
+                    // YTM 骨架外的次级链接行（专辑/合集/分P/相关推荐/
+                    // 电台态）：折叠进 info 区，主骨架到队列 peek 为止。
+                    playerLinkRows
+                        .padding(.top, 10)
                     volumeRow
                         .padding(.top, 18)
                     HStack(spacing: 8) {
@@ -1087,11 +1103,6 @@ struct MusicHomeView: View {
                 .lineLimit(1)
             }
             .accessibilityLabel("评论")
-            // Bare number: this chip shares the row with four others and
-            // gets compressed, and CJK text under minimumScaleFactor +
-            // lineLimit(1) lost its glyph entirely (CI 46895213889). The
-            // play icon carries the meaning; the queue row shows the unit.
-            actionButton("play.fill", value: "\(player.playCount(for: player.track.bvid))")
             // Save chip, YouTube Music's save-to-playlist menu: every local
             // list toggles the playing track's membership; 新建歌单 creates
             // a list with the track already in it.
@@ -1148,15 +1159,6 @@ struct MusicHomeView: View {
         } message: {
             Text("将当前曲目加入新歌单")
         }
-    }
-
-    private func actionButton(_ symbol: String, value: String) -> some View {
-        HStack(spacing: 6) { Image(systemName: symbol); Text(value) }
-            .padding(.horizontal, 14)
-            .frame(height: 40)
-            .background(PlayerStyle.surface, in: Capsule())
-            .lineLimit(1)
-            .minimumScaleFactor(0.6)
     }
 
     private var playbackControls: some View {

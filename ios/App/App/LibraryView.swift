@@ -64,6 +64,16 @@ struct LibraryView: View {
                 .background(.quaternary, in: Capsule())
                 .padding(.horizontal, PlayerStyle.sidePadding)
                 .padding(.top, 8)
+                // YTM's Library primary chips (Downloads/Playlists/Songs/
+                // Albums/Artists): quick entries to the library's other
+                // faces. Playlists has no target here — playlist browsing
+                // lives in the queue page (QueueView:420), and re-mounting
+                // that surface over this sheet would double its presentation
+                // site — so the row covers the four faces this sheet opens;
+                // 歌曲 stays selected because it is this page.
+                libraryFaceChips
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.top, 6)
                 // The batch pills live in their own @ViewBuilder var: the
                 // 15-era body sat at the type-check cliff and the
                 // multiselect additions pushed the whole-body constraint
@@ -338,6 +348,58 @@ struct LibraryView: View {
         .sheet(isPresented: $player.isLibraryAlbumsPresented) {
             LibraryAlbumsPage().environment(player)
         }
+        // 缓存 sheet over the library (the chip row's opener): like the
+        // History/Artists sheets above, the flag is double-mounted with
+        // the root — while this sheet is up the local site wins, after
+        // dismissal the root's takes over.
+        .sheet(isPresented: $player.isCacheManagerPresented) {
+            CacheView().environment(player)
+        }
+    }
+
+    /// The chip row above: kept out of body like batchPills — the whole
+    /// body's constraint graph sat at the type-check cliff (CI
+    /// 47926227294), so each added row is one identifier there.
+    @ViewBuilder
+    private var libraryFaceChips: some View {
+        HStack(spacing: 8) {
+            Button {
+                player.isCacheManagerPresented = true
+            } label: {
+                chipLabel("缓存", selected: false)
+            }
+            // 歌曲 is this sheet itself: rendered selected, not tappable
+            // noise that resets filters.
+            Text("歌曲")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.primary)
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(Color.primary.opacity(0.15), in: Capsule())
+                .fixedSize()
+            Button {
+                player.isLibraryAlbumsPresented = true
+            } label: {
+                chipLabel("专辑", selected: false)
+            }
+            Button {
+                player.isLibraryArtistsPresented = true
+            } label: {
+                chipLabel("艺人", selected: false)
+            }
+            Spacer()
+        }
+    }
+
+    /// One chip's capsule styling, the sort chips' visual contract.
+    private func chipLabel(_ text: String, selected: Bool) -> some View {
+        Text(text)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(selected ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
+            .fixedSize()
     }
 
     /// 60's batch pills (extracted from the sheet body: the whole-body
