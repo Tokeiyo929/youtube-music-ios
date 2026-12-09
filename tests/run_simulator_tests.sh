@@ -291,7 +291,10 @@ for ((second=0; second<900; second++)); do
 # (so nothing lingers into the next fullscreen presentation), closes
 # the cover and harnessRestoreQueue's the seed queue snapshot — the
 # single finalizer moved on with the chain — 96-remain's probe owns
-# finishSmoke now; this window stops at its restored marker) --
+# finishSmoke now; this window stops at its restored marker; fa90ceb
+# removed this window's normal-path finishSmoke call (the handoff note
+# had shipped without the code change, and the stale call exit(0)'d
+# the app before 96's marker could surface, 48283568190) --
 # 96-remain rides a fifty-fifth tail window (3s after 95's probe
 # starts: the remain probe waits for 95's restored marker (two-gate
 # contract, shallow anchor — no stream mount ahead of this window),
@@ -304,9 +307,10 @@ for ((second=0; second<900; second++)); do
 # line is hard-asserted as 接下来 4 首 · 12 分钟 by the model-side
 # recompute (5 rows × 181s = 724s → 12 分钟); the restore leg closes
 # the sheet and harnessRestoreQueue's the seed snapshot idempotently
-# (the pane queue is the only app state this probe touches) — done.txt
-# lands on this probe's completion, the single finalizer moved here
-# from 95 per the dfef762 contract, then moved on to 97-ts --
+# (the pane queue is the only app state this probe touches) — this
+# window stops at its restored marker: the dfef762 note claimed the
+# finalizer moved here from 95, but 95's call was never removed until
+# fa90ceb (48283568190) — 98-dedup is the sole owner --
 # 97-ts rides a fifty-sixth tail window (3s after 96's probe
 # starts: the ts probe waits for 96's restored marker (two-gate
 # contract, shallow anchor — no stream mount ahead of this window),
@@ -320,9 +324,9 @@ for ((second=0; second<900; second++)); do
 # surface, the 94-link precedent); the restore leg is the idempotent
 # harnessRestoreQueue writeback only — clipboard and toast are
 # OS-transient state the app does not own, and the queue/playback
-# state is never touched (free-streaming contract) — done.txt
-# lands on this probe's completion, the single finalizer moved here
-# from 96 per the dfef762 contract --
+# state is never touched (free-streaming contract) — this window stops
+# at its restored marker (97 never owned the finalizer; the earlier
+# "moved here from 96" note was narrative, not code) --
 # 98-dedup rides a fifty-seventh tail window (3s after 97's probe
 # starts: the dedup probe waits for 97's restored marker (two-gate
 # contract, shallow anchor — no stream mount ahead of this window),
