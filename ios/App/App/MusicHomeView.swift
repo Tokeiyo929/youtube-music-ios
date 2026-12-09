@@ -5588,9 +5588,9 @@ private extension MusicHomeView {
                           && player.track.bvid == preTrack.bvid
         print("HARNESS frameProbe: restored fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("frame probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 94
-        // 移交)——restored marker 跟在 finishSmoke 后, 链到此终结。
-        TestHarness.finishSmoke()
+        // done.txt 不落本 probe (单点兜底 dfef762 已随链移交 98): 96 起
+        // 中间窗止步于 restored marker——marker 是 96 双门的后门 (放行
+        // 下一窗的 seed), finishSmoke 残留会让本窗抢跑 exit(0) 杀链。
         TestHarness.writeMarker(mode: "smoke", name: "95-frame-restored")
     }
 
@@ -5652,9 +5652,9 @@ private extension MusicHomeView {
                           && player.track.bvid == preTrack.bvid
         print("HARNESS remainProbe: restored sheetDown=" + String(!player.isQueuePresented) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("remain probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 95
-        // 移交 96)——restored marker 跟在 finishSmoke 后, 自 96 移交 97。
-        TestHarness.finishSmoke()
+        // done.txt 不落本 probe (单点兜底 dfef762 已随链移交 98):
+        // restored marker 是 97 双门的后门 (放行下一窗的 seed),
+        // finishSmoke 残留会让本窗抢跑 exit(0) 杀链。
         TestHarness.writeMarker(mode: "smoke", name: "96-remain-restored")
     }
 
