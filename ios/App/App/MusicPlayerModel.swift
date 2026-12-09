@@ -3168,6 +3168,21 @@ final class MusicPlayerModel {
         note("play next: \(queue[min(queueIndex + 1, queue.count - 1)].title)")
     }
 
+    /// YouTube Music's "Add to queue" from the track context menu (图3): one
+    /// more copy of the row's track lands at the queue's tail, playback
+    /// untouched — YTM lets the same track wait twice, duplicates play once
+    /// each. The row's own cid rides along, so zero resolution work; the
+    /// shared append toast confirms the tail.
+    func appendQueueItem(at index: Int) {
+        guard queue.indices.contains(index) else { return }
+        queue.append(queue[index])
+        // Sync function: the toast rides a detached-look task like the
+        // copy-link ones do (1616/1626).
+        if let toast = PlaybackState.appendedToast(count: 1) {
+            Task { await showAppendToast(toast) }
+        }
+    }
+
     /// YouTube Music's remove-from-queue (the Up Next swipe): drops one
     /// upcoming row without disturbing playback. The playing row is not
     /// removable — the queue always keeps the track that's sounding. Each

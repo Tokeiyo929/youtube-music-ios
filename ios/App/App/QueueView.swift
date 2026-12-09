@@ -1709,6 +1709,10 @@ struct QueueRow: View {
         // YouTube Music's Up Next long-press menu; the playing
         // row and the already-next row are no-ops.
         .contextMenu {
+            // 图3 spine: YTM's sheet opens with the three tiles (Play next
+            // / Save to playlist / Share) then the row list starting Start
+            // mix. The contextMenu is the iOS-native peer, so the tiles
+            // become the head rows in the same order.
             // 72's batch entry (the library multiselect's menu contract):
             // entering pre-checks this row, so the pills act from row one.
             if let onEnterSelection {
@@ -1732,6 +1736,37 @@ struct QueueRow: View {
             } label: {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
+            // 加入歌单 (YTM's Save to playlist in the track menu): every
+            // local list toggles this row's membership; ✓ marks current ones.
+            Menu {
+                ForEach(player.playlists, id: \.name) { playlist in
+                    Button(player.isInPlaylist(playlist.name, bvid: item.bvid) ? "\(playlist.name) ✓" : playlist.name) {
+                        player.togglePlaylist(playlist.name, bvid: item.bvid)
+                    }
+                }
+                Button("新建歌单…") { isRowPlaylistPromptPresented = true }
+            } label: {
+                Label("加入歌单", systemImage: "music.note.list")
+            }
+            ShareLink(item: item.bilibiliURL) {
+                Label("分享", systemImage: "square.and.arrow.up")
+            }
+            // 开始电台 (YTM's Start radio in the track menu): the queued
+            // track takes the queue over with its related songs queued
+            // behind; the row's cid rides along, so zero resolution.
+            Button {
+                Task { await player.seedRadio(from: item) }
+            } label: {
+                Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
+            }
+            // 加入队列 (YTM's Add to queue in the track menu): the row's
+            // track waits once more at the tail, playback untouched;
+            // duplicates play once each. The row's cid rides along.
+            Button {
+                player.appendQueueItem(at: index)
+            } label: {
+                Label("加入队列", systemImage: "text.badge.plus")
+            }
             Button {
                 player.toggleLike(bvid: item.bvid)
             } label: {
@@ -1746,29 +1781,22 @@ struct QueueRow: View {
                 Label(player.dislikedBvids.contains(item.bvid) ? "取消踩" : "踩",
                       systemImage: player.dislikedBvids.contains(item.bvid) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
             }
-            // 开始电台 (YTM's Start radio in the track menu): the queued
-            // track takes the queue over with its related songs queued
-            // behind; the row's cid rides along, so zero resolution.
+            // 立即缓存 (YTM's Download), then the track menu navigation:
+            // 查看专辑 → 查看艺人 open the row's own metadata pages; an
+            // empty album name (some catalog rows carry none) hides the
+            // album entry.
             Button {
-                Task { await player.seedRadio(from: item) }
+                Task { await player.cacheTrack(at: index) }
             } label: {
-                Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
+                Label("立即缓存", systemImage: "arrow.down.circle")
             }
-            // 加入歌单 (YTM's Save to playlist in the track menu): every
-            // local list toggles this row's membership; ✓ marks current ones.
-            Menu {
-                ForEach(player.playlists, id: \.name) { playlist in
-                    Button(player.isInPlaylist(playlist.name, bvid: item.bvid) ? "\(playlist.name) ✓" : playlist.name) {
-                        player.togglePlaylist(playlist.name, bvid: item.bvid)
-                    }
+            if !item.album.isEmpty {
+                Button {
+                    isRowAlbumPresented = true
+                } label: {
+                    Label("查看专辑", systemImage: "music.note.list")
                 }
-                Button("新建歌单…") { isRowPlaylistPromptPresented = true }
-            } label: {
-                Label("加入歌单", systemImage: "music.note.list")
             }
-            // 查看艺人/查看专辑 (YTM's track menu navigation): the row's
-            // own metadata opens the matching page. An empty album name
-            // (some catalog rows carry none) hides the entry.
             Button {
                 isRowArtistPresented = true
             } label: {
@@ -1809,21 +1837,6 @@ struct QueueRow: View {
                     Label("恢复原名", systemImage: "arrow.uturn.backward")
                 }
             }
-            if !item.album.isEmpty {
-                Button {
-                    isRowAlbumPresented = true
-                } label: {
-                    Label("查看专辑", systemImage: "music.note.list")
-                }
-            }
-            Button {
-                Task { await player.cacheTrack(at: index) }
-            } label: {
-                Label("立即缓存", systemImage: "arrow.down.circle")
-            }
-            ShareLink(item: item.bilibiliURL) {
-                Label("分享", systemImage: "square.and.arrow.up")
-            }
             // 复制链接 (feat 94, YTM's share copy link): the canonical
             // watch URL straight to the clipboard — no share sheet hop —
             // and the bottom toast confirms it.
@@ -1841,6 +1854,21 @@ struct QueueRow: View {
                 } label: {
                     Label("复制进度链接", systemImage: "link.circle.fill")
                 }
+            }
+            // 睡眠定时器 (YTM's Sleep Timer, the track menu's last row):
+            // the overflow menu's same duration choices, restarted per
+            // pick, with 播完本曲停止 riding along as the armed marker.
+            Menu {
+                ForEach(SleepTimer.choices, id: \.self) { minutes in
+                    Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }
+                }
+                if player.isStopAfterTrackArmed {
+                    Button("播完本曲停止 ✓") { player.setStopAfterTrack(false) }
+                } else {
+                    Button("播完本曲停止") { player.setStopAfterTrack(true) }
+                }
+            } label: {
+                Label("睡眠定时器", systemImage: "moon.zzz")
             }
             // 删除 (YouTube Music's History-page row removal): only the
             // 最近播放 host passes this in — the row drops out of the
