@@ -868,8 +868,8 @@ final class MusicPlayerModel {
         queue = (0..<4).map { i -> DemoTrack in
             DemoTrack(
                 title: "browse\(i)",
-                artist: i < 2 ? "Seed Artist One" : "Seed Artist Two",
-                album: i % 2 == 0 ? "Seed Album One" : "Seed Album Two",
+                artist: (i < 2 ? "Seed Artist One" : "Seed Artist Two"),
+                album: (i % 2 == 0 ? "Seed Album One" : "Seed Album Two"),
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1663,7 +1663,7 @@ final class MusicPlayerModel {
             return nil
         }
         let now = videoPlayer.currentTime()
-        guard let buffer = output.copyPixelBuffer(forItemTime: now, atItemTime: now) else {
+        guard let buffer = output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: now) else {
             note("frame capture failed: no buffer")
             return nil
         }
