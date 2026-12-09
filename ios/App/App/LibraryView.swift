@@ -297,11 +297,11 @@ struct LibraryView: View {
             .toolbar {
                 // feat 60: while selecting the trailing 完成 ends the batch
                 // mode instead of the sheet (the playlist detail's exit).
+                // sheet 时代普通模式的"完成"(isLibraryPresented=false)已摘 —
+                // 曲库升为根 tab 后退出由 tab 栏完成(YTM 图4 顶栏无按钮)。
                 ToolbarItem(placement: .topBarTrailing) {
                     if isSelecting {
                         Button("完成") { exitSelection() }
-                    } else {
-                        Button("完成") { player.isLibraryPresented = false }
                     }
                 }
             }

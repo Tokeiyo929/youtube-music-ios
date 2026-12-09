@@ -95,14 +95,19 @@ struct MusicHomeView: View {
         }
         .tag(MusicTab.home)
         .tabItem { Label("首页", systemImage: "house.fill") }
+        // mini bar 挂各 tab 内容的 safeAreaInset: tab 内容的 bottom 安全区
+        // 本就含 tab bar 高度, bar 落在 tab bar 上沿(YTM 图4 位置)。挂在
+        // TabView 外层则压不住 UIKit 层的 UITabBar — CI 实证 bar 盖在
+        // tab bar 上同色消失(48336127648 四窗)。
         MusicSearchView().environment(player)
+            .safeAreaInset(edge: .bottom) { MiniPlayerBar() }
             .tag(MusicTab.search)
             .tabItem { Label("搜索", systemImage: "magnifyingglass") }
         LibraryView().environment(player)
+            .safeAreaInset(edge: .bottom) { MiniPlayerBar() }
             .tag(MusicTab.library)
             .tabItem { Label("曲库", systemImage: "bookmark") }
         }
-        .safeAreaInset(edge: .bottom) { MiniPlayerBar() }
         .sheet(isPresented: $player.isLyricsPresented) {
             #if DEBUG
             let _ = print("HARNESS lyrics sheet content built")

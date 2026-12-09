@@ -233,11 +233,8 @@ struct MusicSearchView: View {
             }
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
-            }
+            // sheet 时代残留的"完成"已摘 — 搜索升为根 tab 后退出由 tab 栏完成
+            // (YTM 图4 参考图搜索页顶栏无按钮)。
         }
         .appColorScheme()
         .sheet(isPresented: $isSpacePresented) {
