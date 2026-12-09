@@ -8,6 +8,14 @@ import Combine
 import CoreImage.CIFilterBuiltins
 import Network
 
+/// Root navigation tabs (YTM's bottom tab bar: 首页/搜索/曲库, 图4). The
+/// old library/search sheets became tabs; the original presenting flags
+/// survive as computed bridges so the smoke harness, menus, quick actions
+/// and widget commands keep driving the same flags untouched.
+enum MusicTab: Hashable {
+    case home, search, library
+}
+
 @MainActor @Observable
 final class MusicPlayerModel {
     enum PlaybackMode: String, CaseIterable, Identifiable {
@@ -44,8 +52,15 @@ final class MusicPlayerModel {
     private var lyricOffset: Double = 0
     var isLyricsPresented = false
     var isQueuePresented = false
-    /// The Songs library sheet (YTM's Library → Songs) presenting flag.
-    var isLibraryPresented = false
+    /// Root tab selection (YTM bottom tab bar, 图4).
+    var selectedTab: MusicTab = .home
+    /// The Songs library presenting flag — now the root 曲库 tab. The
+    /// guarded setter keeps "dismiss" from yanking the user off a tab
+    /// they are not on (probe restore order runs flags in sequence).
+    var isLibraryPresented: Bool {
+        get { selectedTab == .library }
+        set { if newValue { selectedTab = .library } else if selectedTab == .library { selectedTab = .home } }
+    }
     /// The History page (YTM's History) presenting flag: a sheet over the
     /// library, entered from the library's 播放历史 row.
     var isHistoryPresented = false
@@ -522,9 +537,12 @@ final class MusicPlayerModel {
         harnessOpenQueue()
     }
 
-    /// 搜索页 sheet（YTM top bar 的放大镜）。和队列一样挂在 model 上，
-    /// harness 才能从注入闭包驱动呈现。
-    var isSearchPresented = false
+    /// 搜索页 presenting flag（YTM top bar 的放大镜）— 现在是根 搜索 tab，
+    /// 桥到 selectedTab；harness 注入闭包依旧驱动同一个旗。
+    var isSearchPresented: Bool {
+        get { selectedTab == .search }
+        set { if newValue { selectedTab = .search } else if selectedTab == .search { selectedTab = .home } }
+    }
 
     /// Test-only: the seventh capture seeds a real query, so the smoke
     /// shot shows the wbi-signed result list rather than the empty state.

@@ -26,8 +26,57 @@ struct MusicHomeView: View {
         return CGSize(width: width, height: width * 9 / 16)
     }
 
+    // 图4 常驻 mini player: tab 面上方深色条。首页(播放页本体)不渲染,
+    // 避免与全屏播放器双层堆叠。tap 整条回播放页; 右侧独立播放/暂停键。
+    private struct MiniPlayerBar: View {
+        @Environment(MusicPlayerModel.self) private var player
+        @Environment(\.colorScheme) private var colorScheme
+
+        var body: some View {
+            if player.selectedTab != .home {
+                HStack(spacing: 12) {
+                    AsyncImage(url: player.track.artworkURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.gray.opacity(0.3)
+                    }
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(player.track.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                        Text(player.track.artist)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        player.togglePlayback()
+                    } label: {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 18))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(colorScheme == .dark
+                    ? Color(red: 0.11, green: 0.11, blue: 0.12)
+                    : Color(.secondarySystemBackground))
+                .contentShape(Rectangle())
+                .onTapGesture { player.selectedTab = .home }
+            }
+        }
+    }
+
     var body: some View {
         @Bindable var player = player
+        // 图4 根架构: 底部 tab 栏(首页/搜索/曲库)。曲库/搜索从 sheet 升为
+        // tab; 原 presenting 旗以计算属性桥接在 MusicPlayerModel 上,
+        // harness 探针、菜单、快捷动作与组件命令的驱动点零改动。
+        TabView(selection: $player.selectedTab) {
         GeometryReader { proxy in
             if horizontalSizeClass == .regular {
                 // feat 38 iPad split layout: in the regular size class the
@@ -44,6 +93,16 @@ struct MusicHomeView: View {
                 playerColumn(proxy: proxy)
             }
         }
+        .tag(MusicTab.home)
+        .tabItem { Label("首页", systemImage: "house.fill") }
+        MusicSearchView().environment(player)
+            .tag(MusicTab.search)
+            .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+        LibraryView().environment(player)
+            .tag(MusicTab.library)
+            .tabItem { Label("曲库", systemImage: "bookmark") }
+        }
+        .safeAreaInset(edge: .bottom) { MiniPlayerBar() }
         .sheet(isPresented: $player.isLyricsPresented) {
             #if DEBUG
             let _ = print("HARNESS lyrics sheet content built")
@@ -52,8 +111,8 @@ struct MusicHomeView: View {
             LyricsView().environment(player)
         }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
-        .sheet(isPresented: $player.isLibraryPresented) { LibraryView().environment(player) }
-        .sheet(isPresented: $player.isSearchPresented) { MusicSearchView().environment(player) }
+        // 曲库/搜索 sheet 已摘除 — 升为根 tab(isLibraryPresented/
+        // isSearchPresented 旗桥接到 selectedTab,调用点零改动)。
         .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
         .sheet(isPresented: $player.isShareCardPresented) { ShareCardSheet(player: player) }
         .sheet(isPresented: $player.isRecapPresented) { RecapSheet().environment(player) }
