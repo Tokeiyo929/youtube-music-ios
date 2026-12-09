@@ -45,9 +45,14 @@ struct CacheView: View {
                     // m3u 互通导出 (feat 74): one .m3u per playlist so
                     // outside readers (VLC, foobar2000) can rebuild the
                     // lists; the JSON backup stays the app's own format.
-                    if !m3uURLs.isEmpty {
-                        ShareLink(item: m3uURLs, preview: SharePreview("歌单 m3u 导出")) {
-                            Label("导出歌单 m3u", systemImage: "list.bullet.rectangle")
+                    // Per-URL rows — [URL] does not conform to
+                    // Transferable on this SDK (runner probe dab187f s3:
+                    // ShareLink(item: [URL]) is the sole trigger of the
+                    // 39:17 V-inference failure; s2 without it compiles),
+                    // so the share is one ShareLink per file.
+                    ForEach(m3uURLs, id: \.self) { url in
+                        ShareLink(item: url, preview: SharePreview(url.deletingPathExtension().lastPathComponent)) {
+                            Label("导出歌单 m3u · \(url.lastPathComponent)", systemImage: "list.bullet.rectangle")
                         }
                     }
                     Button {
