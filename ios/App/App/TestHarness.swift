@@ -1310,6 +1310,8 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 3) { lockProbe() }
             }
         }
     }
+    }
+    }
 
     /// Polls for the runner's capture acknowledgement so the next chain step
     /// starts only after the previous screenshot is actually taken.
