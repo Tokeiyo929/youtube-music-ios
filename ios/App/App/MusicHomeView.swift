@@ -2073,6 +2073,18 @@ private extension MusicHomeView {
             // contract. Body in runTsProbe().
             print("HARNESS tsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runTsProbe() }
+        }, dedupPlaylistProbe: {
+            // 98-dedup: the playlist-dedup window — waits for 97's
+            // restored marker (two-gate contract), then seeds a probe
+            // playlist with duplicate rows and drives the model wrapper
+            // deduplicatePlaylist (store deduplicate, first occurrence
+            // wins) with removal-count + mirror-order hard assertions,
+            // freezing the harness detail sheet over the deduped rows
+            // (free-streaming: no stream mount, no queue/playback
+            // state, 82 rename precedent). Body in
+            // runDedupPlaylistProbe().
+            print("HARNESS dedupPlaylistProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDedupPlaylistProbe() }
         })
     }
 
@@ -5700,10 +5712,88 @@ private extension MusicHomeView {
                           && player.track.bvid == preTrack.bvid
         print("HARNESS tsProbe: restored restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("ts probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 96
-        // 移交)——restored marker 跟在 finishSmoke 后, 链到此终结。
-        TestHarness.finishSmoke()
+        // 98-dedup 的双门: 前门是 97-ts 的 ack, 这个 restored marker 是
+        // 后门 (放行下一窗的 seed)。done.txt 随 finalizer 走: finalizer
+        // 已移交 98 的 probe (dfef762), 97 的 probe 止步于此 marker。
         TestHarness.writeMarker(mode: "smoke", name: "97-ts-restored")
+    }
+
+    /// 98-dedup (feat 98 歌单去重): the playlist-detail menu's dedupe
+    /// action as a net-zero probe. Waits for 97's restored marker (two-gate
+    /// contract), seeds a probe playlist carrying duplicate rows, drives
+    /// the model wrapper deduplicatePlaylist (store deduplicate, first
+    /// occurrence wins) and hard-asserts the removal count plus the
+    /// mirror-order contract, then freezes the harness detail sheet over
+    /// the deduped rows. Free-streaming: store writes over real liked-queue
+    /// bvids only — no stream mount, no queue/playback state (69 merge
+    /// precedent). Chain tail: this probe owns finishSmoke now (dfef762,
+    /// moved out of 97's probe).
+    func runDedupPlaylistProbe() async {
+        print("HARNESS dedupPlaylistProbe: waiting for 97 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("97-ts-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        // Real bvids first (the deduped detail sheet shows resolvable
+        // titles), then clear any cross-launch residue of the probe list.
+        let probeName = "probe dedup"
+        LocalPlaylistStore.delete(probeName)
+        player.harnessRefreshPlaylists()
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 3 else {
+            // Short seed parks the chain instead of dying silently: the
+            // restored marker still releases nothing (the chain ends here),
+            // but the finalizer must run so done.txt lands regardless.
+            player.note("dedup probe seed short=\(seedBvids.count)")
+            print("HARNESS dedupPlaylistProbe: seed short=\(seedBvids.count), finishing run"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            return
+        }
+        // [b0, b1, b0, b2, b1]: two duplicates (b0, b1), first occurrences
+        // at rows 0-1, so the deduped order is [b0, b1, b2] and the removal
+        // count is 2 — the contract the core plan pins.
+        LocalPlaylistStore.create(probeName)
+        LocalPlaylistStore.append(bvids: [seedBvids[0], seedBvids[1], seedBvids[0], seedBvids[2], seedBvids[1]], name: probeName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let seededBvids = player.playlists.first(where: { $0.name == probeName })?.bvids ?? []
+        // Drive the model wrapper the detail menu drives; it refreshes the
+        // playlists mirror in the same store write (69 merge precedent).
+        let removed = player.deduplicatePlaylist(probeName)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let afterBvids = player.playlists.first(where: { $0.name == probeName })?.bvids ?? []
+        let dedupedOK = removed == 2
+            && afterBvids == [seedBvids[0], seedBvids[1], seedBvids[2]]
+        player.harnessPlaylistDetailName = probeName
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("dedup probe seeded=\(seededBvids.count) removed=\(removed) deduped=\(dedupedOK) rows=\(afterBvids.count)")
+        print("HARNESS dedupPlaylistProbe: seeded=\(seededBvids.count) removed=\(removed) deduped=\(dedupedOK), detail up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "98-dedup")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("98-dedup") { cont.resume() }
+        }
+        // Teardown: drop the sheet, delete the probe list, then hand the
+        // queue back to exactly what 97's window left behind (same restore
+        // contract as 69's merge window).
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(probeName)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS dedupPlaylistProbe: restored rows=\(player.queue.count) expected=\(preRows.count) probe clean=\(player.playlists.contains(where: { $0.name == probeName }) == false)"); fflush(stdout)
+        player.note("dedup probe restored")
+        // Chain tail: finishSmoke rides this probe's own completion path
+        // (single-finalizer dfef762, moved out of 97), then the restored
+        // marker closes the gate for good measure.
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "98-dedup-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

@@ -2117,6 +2117,19 @@ final class MusicPlayerModel {
         return added
     }
 
+    /// Playlist edit's 去重: runs the core plan (feat 98) through the
+    /// store — first occurrence wins, later duplicates dropped — and
+    /// returns the removal count for the toast. The queue never
+    /// reorders; only stored rows shrink, so refreshed indices stay
+    /// valid.
+    @discardableResult
+    func deduplicatePlaylist(_ name: String) -> Int {
+        let removed = LocalPlaylistStore.deduplicate(name)
+        refreshPlaylists()
+        note("playlist \(name) deduplicated -\(removed)")
+        return removed
+    }
+
     /// Reads one list's pin flag straight from the store: the row menu's
     /// label and the row's badge both branch on it, and every toggle
     /// refreshes the mirror so row bodies re-evaluate.

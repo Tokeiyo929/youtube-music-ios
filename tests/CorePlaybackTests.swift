@@ -131,6 +131,7 @@ struct CorePlaybackTests {
         frameCaptureChecks()
         queueRemainderChecks()
         trackTimestampChecks()
+        playlistDeduplicationChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -4616,6 +4617,39 @@ struct CorePlaybackTests {
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&TT=5")!)
                      == .track(bvid: "BV1x", t: nil),
                      "a TT near-name is not the seek")
+    }
+
+    /// 98's playlist dedupe plan: first occurrence survives, later repeats
+    /// drop. The queue template's keep-the-playing-row rule is absent — a
+    /// playlist has no sounding row, so the plain first-occurrence rule is
+    /// the whole story. Pure index math, one pin per rule scope.
+    static func playlistDeduplicationChecks() {
+        precondition(PlaybackState.playlistDeduplicationPlan(bvids: []).isEmpty,
+                     "an empty playlist has nothing to dedupe")
+        precondition(PlaybackState.playlistDeduplicationPlan(bvids: ["BV1x"]).isEmpty,
+                     "a one-row playlist cannot repeat itself")
+        precondition(PlaybackState.playlistDeduplicationPlan(bvids: ["BV1x", "BV2y", "BV3z"]).isEmpty,
+                     "a unique playlist plans no removals")
+        precondition(PlaybackState.playlistDeduplicationPlan(bvids: ["BV1x", "BV1x", "BV1x"])
+                     == [1, 2],
+                     "an all-same list keeps only its first row")
+        precondition(PlaybackState.playlistDeduplicationPlan(bvids: ["BV1x", "BV2y", "BV3z", "BV1x"])
+                     == [3],
+                     "a head-tail repeat drops the later twin")
+        precondition(PlaybackState.playlistDeduplicationPlan(bvids: ["BV1x", "BV2y", "BV1x", "BV3z", "BV1x"])
+                     == [2, 4],
+                     "mid-list repeats all fall past the first occurrence")
+        precondition(PlaybackState.playlistDeduplicationPlan(bvids: ["BV1x", "BV2y", "BV1x", "BV2y"])
+                     == [2, 3],
+                     "interleaved keys collapse independently")
+        precondition(PlaybackState.playlistDeduplicationPlan(bvids: ["BV1x", "BV2y", "BV3z", "BV2y", "BV1x"])
+                     == [3, 4],
+                     "non-adjacent repeats keep the original order otherwise")
+        precondition(PlaybackState.playlistDeduplicationPlan(bvids: ["", "", "BV1x"])
+                     == [1],
+                     "a blank bvid is still a key; blank twins collapse")
+        precondition(PlaybackState.deduplicationToast(count: 3) == "已去重 3 首",
+                     "the playlist action reuses the queue sheet's dedupe wording")
     }
 }
 

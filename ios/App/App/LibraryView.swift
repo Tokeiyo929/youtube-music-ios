@@ -663,6 +663,18 @@ struct PlaylistRow: View {
             if player.playlists.count >= 2 {
                 Button("合并到其他歌单…") { isMerging = true }
             }
+            // 去重 (feat 98, YTM's playlist edit dedupe): keeps the first
+            // occurrence of every track, reports the drop count in a
+            // toast; an empty list folds to zero and the toast still
+            // lands.
+            Button {
+                Task {
+                    let removed = player.deduplicatePlaylist(name)
+                    await player.showAppendToast("去重完成：移除 \(removed) 首重复")
+                }
+            } label: {
+                Label("移除重复歌曲", systemImage: "square.on.square.intersection.dashed")
+            }
             // 收藏夹订阅 (feat 76): a bound list gets its manual sync row
             // (the toast says what landed) plus the unsubscribe row — both
             // ride the model's store wrappers, the sync reusing the import

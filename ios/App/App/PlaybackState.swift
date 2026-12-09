@@ -298,6 +298,25 @@ struct PlaybackState {
         "已去重 \(count) 首"
     }
 
+    /// 98's playlist dedupe plan (the playlist detail menu's 去重 action):
+    /// duplicate row indices to remove from one playlist's bvids, keyed on
+    /// the bvid string itself. The queue template's keep-the-playing-row
+    /// rule does not apply — a playlist is decoupled from the playback
+    /// queue (the dedupe touches the store's array only, never the queue),
+    /// so every key keeps its first occurrence and later repeats drop on
+    /// the plain first-occurrence rule. Empty set for a one-row or empty
+    /// playlist, a unique list, or anything that has nothing to collapse.
+    /// Pure index math so the core test layer pins the matrix; the removal
+    /// itself rides LocalPlaylistStore.deduplicate, which notes the count.
+    static func playlistDeduplicationPlan(bvids: [String]) -> Set<Int> {
+        var seen: Set<String> = []
+        var duplicates = Set<Int>()
+        for (index, bvid) in bvids.enumerated() where !seen.insert(bvid).inserted {
+            duplicates.insert(index)
+        }
+        return duplicates
+    }
+
     /// 48's clear-queue toast wording (YTM's queue-cleared toast): names
     /// how many rows left. Pure so the core test layer pins the wording.
     static func clearQueueToast(removed: Int) -> String {

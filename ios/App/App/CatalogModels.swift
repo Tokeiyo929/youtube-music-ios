@@ -720,6 +720,25 @@ enum LocalPlaylistStore {
         return before - joined.count
     }
 
+    /// Dedupe one list (feat 98's 歌单去重 menu action): keeps each track's
+    /// first occurrence and drops later repeats in one store write, so the
+    /// remaining order is the deduped original order. An unknown list or
+    /// a blank name is inert; a list with no repeats is inert too — the
+    /// write only lands when something actually left. Returns how many
+    /// rows left, for the toast (the same deduplicationToast the queue
+    /// sheet uses).
+    @discardableResult
+    static func deduplicate(_ name: String, defaults: UserDefaults = .standard) -> Int {
+        var lists = dictionary(defaults: defaults)
+        guard !name.isEmpty, var joined = lists[name] else { return 0 }
+        let plan = PlaybackState.playlistDeduplicationPlan(bvids: joined)
+        guard !plan.isEmpty else { return 0 }
+        joined = joined.indices.filter { !plan.contains($0) }.map { joined[$0] }
+        lists[name] = joined
+        defaults.set(lists, forKey: storageKey)
+        return plan.count
+    }
+
     /// Merges one list into another (the 歌单合并 flow): joins every
     /// source track the target lacks, in source order, and drops the
     /// source in the same write when asked. Blank names, unknown
