@@ -46,7 +46,7 @@ struct CacheView: View {
                     // outside readers (VLC, foobar2000) can rebuild the
                     // lists; the JSON backup stays the app's own format.
                     if !m3uURLs.isEmpty {
-                        ShareLink(item: m3uURLs) {
+                        ShareLink(item: m3uURLs, preview: SharePreview("歌单 m3u 导出")) {
                             Label("导出歌单 m3u", systemImage: "list.bullet.rectangle")
                         }
                     }
