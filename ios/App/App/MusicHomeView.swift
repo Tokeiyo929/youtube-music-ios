@@ -2192,6 +2192,19 @@ private extension MusicHomeView {
             // runDedupPlaylistProbe().
             print("HARNESS dedupPlaylistProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDedupPlaylistProbe() }
+        }, homeFeedProbe: {
+            // 99-homefeed: the home-feed window — waits for 98's
+            // restored marker (two-gate contract), then flips the
+            // presentation flag down to freeze the YTM feed surface
+            // (快乐开始 tiles + shelves + mini bar over the home tab,
+            // leg A), hops to the search tab and drives the mini-bar
+            // round trip back to the player column (leg B — the note
+            // chain records both legs from the restored player, the
+            // feed capture's pixels are the surface evidence).
+            // Presentation-only: no queue or playback state (82 rename
+            // precedent). Body in runHomeFeedProbe().
+            print("HARNESS homeFeedProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHomeFeedProbe() }
         })
     }
 
@@ -5833,8 +5846,8 @@ private extension MusicHomeView {
     /// mirror-order contract, then freezes the harness detail sheet over
     /// the deduped rows. Free-streaming: store writes over real liked-queue
     /// bvids only — no stream mount, no queue/playback state (69 merge
-    /// precedent). Chain tail: this probe owns finishSmoke now (dfef762,
-    /// moved out of 97's probe).
+    /// precedent). The single finalizer moved on to 99-homefeed per the
+    /// dfef762 contract.
     func runDedupPlaylistProbe() async {
         print("HARNESS dedupPlaylistProbe: waiting for 97 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -5853,12 +5866,12 @@ private extension MusicHomeView {
         let seedBvids = player.queue.map(\.bvid)
         guard seedBvids.count >= 3 else {
             // Short seed parks the chain instead of dying silently: the
-            // restored marker still releases nothing (the chain ends here),
-            // but the finalizer must run so done.txt lands regardless.
+            // restored marker still releases 99 (the finalizer moved
+            // there, dfef762), whose completion lands done.txt regardless.
             player.note("dedup probe seed short=\(seedBvids.count)")
-            print("HARNESS dedupPlaylistProbe: seed short=\(seedBvids.count), finishing run"); fflush(stdout)
+            print("HARNESS dedupPlaylistProbe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "98-dedup-restored")
             return
         }
         // [b0, b1, b0, b2, b1]: two duplicates (b0, b1), first occurrences
@@ -5896,11 +5909,70 @@ private extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS dedupPlaylistProbe: restored rows=\(player.queue.count) expected=\(preRows.count) probe clean=\(player.playlists.contains(where: { $0.name == probeName }) == false)"); fflush(stdout)
         player.note("dedup probe restored")
+        // The single finalizer moved on to 99's probe (dfef762), so this
+        // window stops at its restored marker — the restored marker is
+        // 99's two-gate contract.
+        TestHarness.writeMarker(mode: "smoke", name: "98-dedup-restored")
+    }
+
+    /// 99-homefeed (feat 99 首页真 feed): the YTM feed surface as a
+    /// net-zero probe. Waits for 98's restored marker (two-gate
+    /// contract), then flips isPlayerPresented down to freeze the feed
+    /// (快乐开始 tiles + shelves + mini bar over the home tab — the feed
+    /// capture's pixels are the surface evidence; the diagnostics bar
+    /// only renders in the player column, so this leg's note lands on
+    /// leg B), hops to the search tab and drives the mini-bar round trip
+    /// back to the player column (bare assignments like every probe:
+    /// deterministic pixels, no transition race to guess), records both
+    /// legs in one note line over the restored player, then returns the
+    /// presented player over the home tab — exactly the steady state the
+    /// chain's earlier windows left, so nothing to restore (free-streaming
+    /// contract). Presentation-only: no queue or playback state (82
+    /// rename precedent). Chain tail: this probe owns finishSmoke now
+    /// (dfef762, moved out of 98's probe).
+    func runHomeFeedProbe() async {
+        print("HARNESS homeFeedProbe: waiting for 98 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("98-dedup-restored", retries: 3840) { cont.resume() }
+        }
+        let preRecent = player.recentBvids.filter { bvid in
+            player.queue.contains(where: { $0.bvid == bvid })
+        }.count
+        // Leg A — the feed. The flag flip is presentation-only state; the
+        // player column stays mounted underneath (5bb25db's ZStack).
+        player.note("homefeed probe recent=\(preRecent) playlists=\(player.playlists.count), presenting feed")
+        player.isPlayerPresented = false
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS homeFeedProbe: feed up tab=\(player.selectedTab), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "99-homefeed")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("99-homefeed") { cont.resume() }
+        }
+        // Leg B — the mini-bar round trip: search-tab hop (mini bar stays
+        // visible off-home, 511a07a's per-tab inset), then the bar's tap
+        // contract (home + present) back to the player column.
+        player.selectedTab = .search
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.selectedTab = .home
+        player.isPlayerPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("homefeed probe feed→search→home roundtrip presented=\(player.isPlayerPresented) tab=\(player.selectedTab)")
+        print("HARNESS homeFeedProbe: roundtrip presented=\(player.isPlayerPresented) tab=\(player.selectedTab), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "99-homefeed-back")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("99-homefeed-back") { cont.resume() }
+        }
+        // Restore: the presented player over the home tab is exactly what
+        // the chain's earlier windows froze, so the steady state is already
+        // back — nothing to write back (free-streaming contract).
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS homeFeedProbe: restored presented=\(player.isPlayerPresented) tab=\(player.selectedTab)"); fflush(stdout)
+        player.note("homefeed probe restored")
         // Chain tail: finishSmoke rides this probe's own completion path
-        // (single-finalizer dfef762, moved out of 97), then the restored
+        // (single-finalizer dfef762, moved out of 98), then the restored
         // marker closes the gate for good measure.
         TestHarness.finishSmoke()
-        TestHarness.writeMarker(mode: "smoke", name: "98-dedup-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "99-homefeed-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
