@@ -787,6 +787,10 @@ struct QueueRow: View {
         ShareLink(item: item.bilibiliURL) {
             Label("分享", systemImage: "square.and.arrow.up")
         }
+        // feat 132 出站深链: 收件人装有本 App 点开直达这首歌。
+        ShareLink(item: AppDeepLink.track(item.bvid)) {
+            Label("App 内链接", systemImage: "app")
+        }
         // 开始电台 (YTM's Start radio in the track menu): the queued
         // track takes the queue over with its related songs queued
         // behind; the row's cid rides along, so zero resolution.

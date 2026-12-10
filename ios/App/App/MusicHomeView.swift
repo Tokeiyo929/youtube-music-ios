@@ -1059,6 +1059,11 @@ struct MusicHomeView: View {
                 ShareLink(item: TrackLink.timeStamped(url, at: player.elapsedSeconds)) {
                     Label("从当前进度分享", systemImage: "clock")
                 }
+                // feat 132 outbound deep link: recipients with the app
+                // installed open the track in-app directly.
+                ShareLink(item: AppDeepLink.track(player.track.bvid)) {
+                    Label("App 内链接", systemImage: "app")
+                }
             } label: {
                 // Icon only, YouTube Music's share chip: the share count is
                 // not public there, and the row's five chips overflowed the

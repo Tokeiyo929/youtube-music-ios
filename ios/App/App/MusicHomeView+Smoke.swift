@@ -1059,6 +1059,12 @@ extension MusicHomeView {
             // (不弹单不起播), applyWidgetCommand 直注 (免挂流), 净零还原。
             print("HARNESS shareDeepLinkProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runShareDeepLinkProbe() }
+        }, shareOutboundProbe: {
+            // 132-share-outbound (feat 132 出站深链生成器) 尾窗: 生成→
+            // parse→路由闭环拍 (AppDeepLink 产 URL 原路消费落详情 sheet)
+            // + 空名负拍, 免挂流, 净零还原; finishSmoke 终局在此链尾。
+            print("HARNESS shareOutboundProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runShareOutboundProbe() }
         })
     }
 
@@ -5720,10 +5726,77 @@ extension MusicHomeView {
         player.harnessRefreshPlaylists()
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("deeplink probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (131 移交自 130)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局已移交 132 (fa90ceb 契约: 移交=摘调用)。
         TestHarness.writeMarker(mode: "smoke", name: "131-share-deeplink-restored")
     }
+
+    // 132-share-outbound (feat 132 出站深链生成器) 的净零双拍——
+    // 拍1 正 playlist 出站链接闭环: AppDeepLink.playlist 生成 →
+    // WidgetCommand.parse 原路折回命令 → applyWidgetCommand 落详情
+    // sheet (生成/解析/路由一条龙, share 面递出去的 URL 收件人 open
+    // 即复刻), 拍2 负面旁证: 空名走生成器不过滤, parse 原路拒 (守门
+    // 归 parse 的分工), sheet 保持关。track/source 出站正拍落起播面
+    // 是挂流腿, smoke 免挂流契约下不起播——往返契约由
+    // roundTripDeepLinkChecks 钉测盖。finishSmoke 单点终局从 131
+    // 移交到此 (fa90ceb 契约: 移交=摘调用)。
+    private func runShareOutboundProbe() async {
+        // 链门: 131 的 restored marker (双门分离契约)。
+        print("HARNESS shareOutboundProbe: waiting for 131 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("131-share-deeplink-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        let listName = "probe 132"
+        LocalPlaylistStore.delete(listName)
+        LocalPlaylistStore.create(listName)
+        // 合成 bvid 行: sheet 呈现走 store 域, 不挂流不起播, 行数判据
+        // 在 playlistTracks (model 层) 不赌详情行标题渲染。
+        LocalPlaylistStore.append(bvids: ["BVdl0", "BVdl1"], name: listName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preTracks = player.playlistTracks(name: listName).count
+        print("HARNESS shareOutboundProbe: seeded tracks=\(preTracks)"); fflush(stdout)
+
+        // 拍1: 出站链接闭环——生成器产 URL, parse 原路折回命令, 直注
+        // 路由落详情 sheet (与 Spotlight 曲库路由/歌单行点击同一落点)。
+        let outbound = AppDeepLink.playlist(listName)
+        let roundTrip = WidgetCommand.parse(outbound)
+        print("HARNESS shareOutboundProbe: url=\(outbound.absoluteString) roundTrip=\(String(describing: roundTrip))"); fflush(stdout)
+        if let command = roundTrip {
+            player.applyWidgetCommand(command)
+        }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let sheet1 = player.presentedSheet
+        print("HARNESS shareOutboundProbe: sheet=\(String(describing: sheet1))"); fflush(stdout)
+        player.note("outbound sheet=\(String(describing: sheet1))")
+        TestHarness.writeMarker(mode: "smoke", name: "132-share-outbound")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("132-share-outbound") { cont.resume() }
+        }
+
+        // 拍2: 负面旁证——空名过生成器不过滤, parse 原路拒 (钉测已盖,
+        // 这里是运行态旁证), 不弹单: sheet 保持关。
+        let negNil = WidgetCommand.parse(AppDeepLink.playlist("")) == nil
+        let sheetStillNil = player.presentedSheet == nil
+        print("HARNESS shareOutboundProbe: neg nil=\(negNil) sheetNil=\(sheetStillNil)"); fflush(stdout)
+        player.note("neg nil=\(negNil) sheetNil=\(sheetStillNil)")
+        TestHarness.writeMarker(mode: "smoke", name: "132-share-outbound-negative")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("132-share-outbound-negative") { cont.resume() }
+        }
+
+        // 还原: 关 sheet + 删单 (合成行随死) + 刷新, 净零。队列/播放
+        // 本 probe 全程未碰。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        LocalPlaylistStore.delete(listName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("outbound probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (132 移交自 131)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "132-share-outbound-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

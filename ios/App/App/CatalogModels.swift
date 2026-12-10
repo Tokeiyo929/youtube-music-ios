@@ -2555,6 +2555,48 @@ enum TrackLink {
     }
 }
 
+/// feat 132 出站深链: 分享面递出去的 App 内直开链接（收件人装有本
+/// App 时点开直达对象，没装则系统回落浏览器）。生成侧与
+/// WidgetCommand.parse 严格同一套 host/参数契约——track 的 bvid+t、
+/// playlist 的 name、source 的 raw——往返由 CorePlaybackTests 钉住。
+/// 输入裁决不做在这里：trim/非空/未知 raw 的守门全部留在 parse，
+/// 生成器只负责忠实地把值编进 URL。
+enum AppDeepLink {
+    /// youtubemusic://track?bvid=<bv>[&t=<秒>]——t 只在正整数秒时带上
+    /// （0/负秒不带，同 TrackLink.timeStamped 的守门）。
+    static func track(_ bvid: String, at seconds: Double? = nil) -> URL {
+        var components = URLComponents()
+        components.scheme = WidgetCommand.scheme
+        components.host = WidgetCommand.trackHost
+        var items = [URLQueryItem(name: "bvid", value: bvid)]
+        if let seconds, let time = Int(exactly: seconds.rounded(.down)), time > 0 {
+            items.append(URLQueryItem(name: "t", value: String(time)))
+        }
+        components.queryItems = items
+        return components.url!
+    }
+
+    /// youtubemusic://playlist?name=<名>——CJK 由 URLComponents 自动
+    /// percent 编码，parse 侧解码+trim，往返净效果一致。
+    static func playlist(_ name: String) -> URL {
+        var components = URLComponents()
+        components.scheme = WidgetCommand.scheme
+        components.host = WidgetCommand.playlistHost
+        components.queryItems = [URLQueryItem(name: "name", value: name)]
+        return components.url!
+    }
+
+    /// youtubemusic://source?raw=<rawValue>——raw 就是 ShortcutSource
+    /// 的 rawValue，未知/改动 raw 由 parse 侧折 nil。
+    static func source(_ source: ShortcutSource) -> URL {
+        var components = URLComponents()
+        components.scheme = WidgetCommand.scheme
+        components.host = WidgetCommand.sourceHost
+        components.queryItems = [URLQueryItem(name: "raw", value: source.rawValue)]
+        return components.url!
+    }
+}
+
 /// feat 95 视频画面截图: the share filename for one captured frame. The
 /// name is the capture's only user-visible surface, so the formatter lives
 /// in the Foundation-only core test layer next to TrackLink. A negative or

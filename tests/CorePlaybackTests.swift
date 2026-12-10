@@ -139,6 +139,7 @@ struct CorePlaybackTests {
         trackTimestampChecks()
         importCommandParseChecks()
         deepLinkBrowseParseChecks()
+        roundTripDeepLinkChecks()
         playlistDeduplicationChecks()
         shortcutRouteChecks()
         carplayCatalogChecks()
@@ -5035,6 +5036,30 @@ struct CorePlaybackTests {
                      "a queryless source host is not a command")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://source?raw=")!) == nil,
                      "an empty raw parses nil, not a default source")
+    }
+
+    /// feat 132 outbound deep-link generators: AppDeepLink and
+    /// WidgetCommand.parse must stay the same contract both ways — a
+    /// generated URL reparses to the command the sender meant, so the
+    /// share surfaces hand out links without a parallel decoder.
+    static func roundTripDeepLinkChecks() {
+        precondition(WidgetCommand.parse(AppDeepLink.track("BV1abc")) == .track(bvid: "BV1abc", t: nil),
+                     "a plain track link round-trips to the track command without a seek")
+        precondition(WidgetCommand.parse(AppDeepLink.track("BV1abc", at: 204.7)) == .track(bvid: "BV1abc", t: 204),
+                     "a fractional second floors to the integer seek")
+        precondition(WidgetCommand.parse(AppDeepLink.track("BV1abc", at: 0)) == .track(bvid: "BV1abc", t: nil),
+                     "a zero timestamp is omitted, same as TrackLink.timeStamped's gate")
+        let playlistURL = AppDeepLink.playlist("华语经典")
+        precondition(WidgetCommand.parse(playlistURL) == .openPlaylist(name: "华语经典"),
+                     "a CJK playlist link percent-encodes out and decodes to the store key")
+        precondition(playlistURL.absoluteString.contains("%E5%8D%8E"),
+                     "the outbound URL is wire-encoded, not raw CJK")
+        precondition(WidgetCommand.parse(AppDeepLink.playlist("")) == nil,
+                     "the generator does not pre-filter — the parse side keeps the empty-name refusal")
+        precondition(WidgetCommand.parse(AppDeepLink.source(.libraryShuffle)) == .openSource(.libraryShuffle),
+                     "a source link round-trips through its raw value")
+        precondition(WidgetCommand.parse(AppDeepLink.source(.listenLater)) == .openSource(.listenLater),
+                     "every raw routes by its declared value, no defaulting")
     }
 
     /// 98's playlist dedupe plan: first occurrence survives, later repeats
