@@ -1028,6 +1028,12 @@ extension MusicHomeView {
             // 26-history-page 的免挂流种子/还原契约 + 双拍 (day → week)。
             print("HARNESS historyBucketProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHistoryBucketProbe() }
+        }, favFolderPickerProbe: {
+            // 111-fav-folder-picker (feat 111 账号收藏夹 picker) 尾窗:
+            // 曲库 sheet → 导入收藏夹 → picker sheet 的三层呈现双拍,
+            // CI 无 SESSDATA 走 needLogin 提示面 (零网络腿), 净零还原。
+            print("HARNESS favFolderPickerProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFavFolderPickerProbe() }
         })
     }
 
@@ -5356,8 +5362,7 @@ extension MusicHomeView {
         let oldBucket = defaults.object(forKey: "historyBucket")
         let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
         guard seedBvids.count >= 2 else {
-            // 裸底也要终结链: 本窗持 done.txt 兜底 (finishSmoke 单点),
-            // 只拍默认态不种子。
+            // 裸底也照契约收尾 (done.txt 单点已移交 111), 只拍默认态不种子。
             print("HARNESS historyBucketProbe probe: queue too small, bare capture"); fflush(stdout)
             player.isLibraryPresented = true
             try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -5371,7 +5376,6 @@ extension MusicHomeView {
             player.isLibraryPresented = false
             try? await Task.sleep(nanoseconds: 500_000_000)
             player.note("history bucket probe bare (queue too small)")
-            TestHarness.finishSmoke()
             TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket-restored")
             return
         }
@@ -5424,10 +5428,50 @@ extension MusicHomeView {
         player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
         print("HARNESS historyBucketProbe probe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) recent=\(player.recentBvids.count)"); fflush(stdout)
         player.note("history bucket probe done restored")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
-        // 自身完成路径 (从 109 移交), restored marker 收尾——链到此终结。
-        TestHarness.finishSmoke()
+        // done.txt 单点移交 111 (restored marker 仍是 111 的链门)。
         TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket-restored")
+    }
+
+    // 111-fav-folder-picker (feat 111 账号收藏夹 picker): 三层呈现双拍
+    // 尾窗——曲库 sheet → 导入收藏夹 → picker sheet。第一拍冻结导入面
+    // (输入框 + 「从账号收藏夹选择」入口行, 65-fav-import 的输入面契约);
+    // 第二拍置 isFavPickerPresented 叠 picker sheet, CI 无 SESSDATA,
+    // fetchFavFolders 走 needLogin 短路 (零网络腿), picker 冻结
+    // 「未登录 B 站」提示面。无种子无持久态改动, 还原纯关三层净零。
+    private func runFavFolderPickerProbe() async {
+        // 链门: 110 的 restored marker (双门分离契约)。
+        print("HARNESS favFolderPickerProbe: waiting for 110 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("110-history-bucket-restored", retries: 3840) { cont.resume() }
+        }
+        // 第一拍: 曲库 → 导入收藏夹 sheet, 冻结输入面 + 入口行。
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isFavImportPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "111-fav-folder-picker")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("111-fav-folder-picker") { cont.resume() }
+        }
+        // 第二拍: 叠 picker sheet。CI 无 SESSDATA → needLogin 提示面
+        // (零网络腿), note 报 picker 状态机落位做执行判据。
+        player.isFavPickerPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        player.note("fav picker state=\(String(describing: player.favFolderPickerState))")
+        TestHarness.writeMarker(mode: "smoke", name: "111-fav-folder-picker-login")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("111-fav-folder-picker-login") { cont.resume() }
+        }
+        // 还原: 关 picker → 关导入 → 关曲库, 净零 (无种子无存储改动)。
+        player.isFavPickerPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.isFavImportPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("fav folder picker probe done restored")
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "111-fav-folder-picker-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
