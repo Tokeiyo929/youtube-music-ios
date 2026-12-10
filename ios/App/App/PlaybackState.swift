@@ -1127,7 +1127,7 @@ struct PlaybackState {
         func scopedIdentifier(after marker: String, in source: String) -> String? {
             guard let range = source.range(of: marker, options: .caseInsensitive) else { return nil }
             let rest = source[range.upperBound...]
-            let end = rest.firstIndex(where: { !idCharset.contains($0) }) ?? rest.endIndex
+            let end = rest.firstIndex(where: { !$0.unicodeScalars.allSatisfy(idCharset.contains) }) ?? rest.endIndex
             return String(rest[..<end])
         }
         if let segment = scopedIdentifier(after: "bvid=", in: text), segment.count == 12, segment.hasPrefix("BV") {
@@ -1142,7 +1142,7 @@ struct PlaybackState {
         }
         for token in text.components(separatedBy: separators)
         where token.count == 12 && token.hasPrefix("BV")
-            && token.dropFirst(2).allSatisfy({ idCharset.contains($0) }) {
+            && token.dropFirst(2).allSatisfy({ $0.unicodeScalars.allSatisfy(idCharset.contains) }) {
             return token
         }
         return nil
