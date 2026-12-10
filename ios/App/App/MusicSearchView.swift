@@ -1181,10 +1181,15 @@ struct SpaceVideosView: View {
             await refreshRelation()
         } catch {
             guard !Task.isCancelled else { return }
-            failureDetail = String(describing: error)
-            // CI 免网络腿: 货架种子已直注时门禁失败(-403)不吞货架——
-            // loadSeasonShelf 的种子优先消费与成功路径同门, seed 在就渲染。
-            if let seeded = TestHarness.harnessSpaceSeasons { seasons = seeded }
+            // CI 免网络腿: 货架种子已直注时门禁失败(-403)不吞货架也不落
+            // 失败页——failureDetail 分支独占 body 会盖住 else 里的货架区
+            // (seasons 填了也拍不到), 种子消费与 loadSeasonShelf 同门,
+            // seed 在就按成功路径渲染货架+空投稿, 失败页仅生产腿生效。
+            if let seeded = TestHarness.harnessSpaceSeasons {
+                seasons = seeded
+            } else {
+                failureDetail = String(describing: error)
+            }
         }
     }
 
