@@ -19,13 +19,9 @@ struct QueueView: View {
 
     private var isSelecting: Bool { mode == .select }
 
-    private var upcomingStart: Int {
-        min(player.queueIndex + 1, player.queue.count)
-    }
-
     private var visibleIndices: [Int] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return player.queue.indices.filter { index in
+        return player.queuePlaybackOrder.filter { index in
             let item = player.queue[index]
             let title = player.displayName(for: item.bvid, fallback: item.title)
             return PlaybackState.searchPasses(scope: searchScope, title: title, artist: item.artist, query: term)
@@ -34,7 +30,7 @@ struct QueueView: View {
     }
 
     private var selectableIndices: [Int] {
-        let source = selectionOrigin == .search ? visibleIndices : Array(player.queue.indices)
+        let source = selectionOrigin == .search ? visibleIndices : player.queuePlaybackOrder
         return source.filter { $0 != player.queueIndex }
     }
 
@@ -94,7 +90,10 @@ struct QueueView: View {
     }
 
     private var queueList: some View {
-        let start = upcomingStart
+        let upcoming = player.upNextQueueIndices
+        let played = player.playedQueueIndices
+        let next = player.upcomingIndex
+        let revision = player.queueRevision
         return List {
             switch mode {
             case .search:
@@ -102,28 +101,29 @@ struct QueueView: View {
                 if matches.isEmpty {
                     ContentUnavailableView("没有匹配的曲目", systemImage: "magnifyingglass")
                 } else {
-                    ForEach(matches, id: \.self, content: queueRow)
+                    ForEach(matches, id: \.self) { queueRow($0, upcomingIndex: next) }
                 }
             case .select:
-                ForEach(selectableIndices, id: \.self, content: queueRow)
+                ForEach(selectableIndices, id: \.self) { queueRow($0, upcomingIndex: nil) }
             case .browse, .reorder:
                 Section {
-                    if start == player.queue.count {
-                        Text("没有下一首")
+                    if upcoming.isEmpty {
+                        Text(queueEndLabel(current: player.queueIndex, next: next))
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(start..<player.queue.count, id: \.self, content: queueRow)
+                    ForEach(upcoming, id: \.self) { queueRow($0, upcomingIndex: next) }
                         .onMove(perform: mode == .reorder ? { offsets, destination in
-                            guard start == upcomingStart else { return }
+                            guard revision == player.queueRevision, upcoming == player.upNextQueueIndices else { return }
+                            let start = played.count + 1
                             player.moveQueue(from: IndexSet(offsets.map { start + $0 }), to: start + destination)
                         } : nil)
                 } header: {
                     Text("接下来播放")
                 }
-                if mode == .browse && player.queueIndex > 0 {
+                if mode == .browse && !played.isEmpty {
                     Section {
-                        DisclosureGroup("已播 \(player.queueIndex) 首", isExpanded: $showsPlayed) {
-                            ForEach(0..<player.queueIndex, id: \.self, content: queueRow)
+                        DisclosureGroup("已播 \(played.count) 首", isExpanded: $showsPlayed) {
+                            ForEach(played, id: \.self) { queueRow($0, upcomingIndex: nil) }
                         }
                     }
                 }
@@ -141,7 +141,7 @@ struct QueueView: View {
         }
     }
 
-    private func queueRow(_ index: Int) -> some View {
+    private func queueRow(_ index: Int, upcomingIndex: Int?) -> some View {
         let interaction: QueueRow.Interaction
         switch mode {
         case .browse, .search:
@@ -153,7 +153,8 @@ struct QueueView: View {
                 if !selection.insert(index).inserted { selection.remove(index) }
             }
         }
-        return QueueRow(index: index, icon: "music.note", highlightsPlaying: true, interaction: interaction)
+        return QueueRow(index: index, icon: "music.note", highlightsPlaying: true,
+                        interaction: interaction, isUpcoming: index == upcomingIndex && index != player.queueIndex)
     }
 
     private var nowPlaying: some View {
@@ -221,7 +222,7 @@ struct QueueView: View {
         Menu {
             Section {
                 Button("排序接下来的歌曲", systemImage: "arrow.up.arrow.down") { mode = .reorder }
-                    .disabled(player.queue.count - upcomingStart < 2)
+                    .disabled(player.upNextQueueIndices.count < 2)
                 Button("选择歌曲", systemImage: "checkmark.circle") {
                     selectionOrigin = .browse
                     mode = .select
@@ -245,13 +246,13 @@ struct QueueView: View {
                 } label: {
                     Label("清除接下来播放", systemImage: "text.badge.minus")
                 }
-                .disabled(upcomingStart == player.queue.count)
+                .disabled(player.upNextQueueIndices.isEmpty)
                 Button(role: .destructive) {
                     player.clearPlayed()
                 } label: {
                     Label("清除已播", systemImage: "clock.badge.xmark")
                 }
-                .disabled(player.queueIndex <= 0)
+                .disabled(player.playedQueueIndices.isEmpty)
                 Button(role: .destructive) {
                     player.clearQueue()
                 } label: {
@@ -411,18 +412,23 @@ struct QueueView: View {
 /// palette under the feat 36 contract, and the rows use the player-face
 /// white/gray ladder instead of QueueRow's scheme-adaptive absolute
 /// colors (which would render black-on-dark in light mode).
+private func queueEndLabel(current: Int, next: Int?) -> String {
+    guard let next else { return "没有下一首" }
+    return next == current ? "将继续循环当前曲目" : "将从队列开头继续播放"
+}
+
 struct PlayerQueuePane: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
+        let upcoming = player.upNextQueueIndices
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                let remaining = player.queue.dropFirst(player.queueIndex + 1)
                 Text("接下来播放")
                     .font(.footnote.weight(.bold))
                 Text(PlaybackState.queueRemainder(
-                    count: remaining.count,
-                    totalSeconds: remaining.reduce(0) { $0 + $1.duration }
+                    count: upcoming.count,
+                    totalSeconds: upcoming.reduce(0) { $0 + player.queue[$1].duration }
                 ))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(PlayerStyle.muted)
@@ -440,9 +446,9 @@ struct PlayerQueuePane: View {
             .foregroundStyle(Color.white)
             .padding(.horizontal, 16)
             .frame(height: 44)
-            if player.queueIndex + 1 < player.queue.count {
-                List(Array(player.queue.enumerated().dropFirst(player.queueIndex + 1)), id: \.offset) { pair in
-                    paneRow(index: pair.offset, track: pair.element)
+            if !upcoming.isEmpty {
+                List(upcoming, id: \.self) { index in
+                    paneRow(index: index, track: player.queue[index])
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -450,7 +456,7 @@ struct PlayerQueuePane: View {
                 VStack(spacing: 10) {
                     Image(systemName: "music.note.list")
                         .font(.title2)
-                    Text("没有下一首")
+                    Text(queueEndLabel(current: player.queueIndex, next: player.upcomingIndex))
                         .font(.footnote.weight(.semibold))
                 }
                 .foregroundStyle(PlayerStyle.muted)
@@ -505,6 +511,7 @@ struct QueueRow: View {
     let highlightsPlaying: Bool
     var isLibraryTrack = false
     var interaction = Interaction.standard
+    var isUpcoming = false
     var removeFromHistory: (() -> Void)? = nil
 
     private var showsMenuButton: Bool {
@@ -673,7 +680,7 @@ struct QueueRow: View {
                         .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                 }
-                if !isLibraryTrack, index == player.upcomingIndex, index != player.queueIndex {
+                if isUpcoming {
                     Text("接下来")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color.secondary)

@@ -1079,6 +1079,7 @@ struct MusicHomeView: View {
                 .padding(.horizontal, PlayerStyle.sidePadding)
             HStack(spacing: 0) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
+                    .accessibilityValue(player.isShuffle ? "开启" : "关闭")
                 controlButton("backward.end.fill", label: "上一首") { Task { await player.skipBackward() } }
                 Spacer(minLength: 4)
                 PlaybackToggleButton(model: player, size: 76, iconSize: 32,
