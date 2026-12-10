@@ -540,6 +540,24 @@ struct MusicHomeView: View {
                     .font(.subheadline)
                     .foregroundStyle(PlayerStyle.muted)
             }
+            if let detail = archiveDetail, detail.pages.count > 1 {
+                Button {
+                    player.presentedSheet = .pages(PagesSheetData(
+                        bvid: player.track.bvid,
+                        title: detail.title.isEmpty ? player.track.title : detail.title,
+                        author: detail.ownerName,
+                        pic: detail.pic,
+                        pages: detail.pages
+                    ))
+                } label: {
+                    Label("分 P 播放列表 · \(detail.pages.count) 首", systemImage: "music.note.list")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(PlayerStyle.muted)
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlayerStyle.sidePadding)
@@ -563,33 +581,6 @@ struct MusicHomeView: View {
                             .font(.caption2)
                             .foregroundStyle(PlayerStyle.muted)
                         Text("合集《\(current.title)》 · \(current.items.count) 集")
-                            .font(.caption)
-                            .foregroundStyle(PlayerStyle.muted)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(PlayerStyle.muted)
-                    }
-                }
-            }
-            // 分P入口（YTM 碟片多音轨的对应物）：视频带多 P 时才出现。
-            // bvid 取当前正播 track——详情卡本身就是随歌拉取的，tap 时
-            // 把快照拷进 sheet，切歌换详情不惊扰已打开的列表。
-            if let current = archiveDetail, current.pages.count > 1 {
-                Button {
-                    player.presentedSheet = .pages(PagesSheetData(
-                        bvid: player.track.bvid,
-                        title: current.title.isEmpty ? player.track.title : current.title,
-                        author: current.ownerName,
-                        pic: current.pic,
-                        pages: current.pages
-                    ))
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "square.split.2x1")
-                            .font(.caption2)
-                            .foregroundStyle(PlayerStyle.muted)
-                        Text("分P · \(current.pages.count) P")
                             .font(.caption)
                             .foregroundStyle(PlayerStyle.muted)
                             .lineLimit(1)

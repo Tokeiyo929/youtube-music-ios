@@ -1900,10 +1900,21 @@ final class MusicPlayerModel {
         }
     }
 
-    func playTracks(_ rows: [DemoTrack], startingAt index: Int = 0) async {
+    func playTracks(_ rows: [DemoTrack], startingAt index: Int = 0,
+                    shuffle: Bool? = nil, keepCurrentItem: Bool = false) async {
         guard rows.indices.contains(index) else { return }
+        let keepPlaying = keepCurrentItem && !queue.isEmpty && track.mediaID == rows[index].mediaID
+        playbackLookup = nil
+        if let shuffle, shuffle != isShuffle {
+            isShuffle = shuffle
+            LocalPlaybackModeStore.save(shuffle: shuffle)
+        }
         replaceQueue(with: rows, at: index)
-        await play(at: index)
+        if keepPlaying {
+            if !isPlaying { togglePlayback() }
+        } else {
+            await play(at: index)
+        }
     }
 
     func play(at index: Int, startAt seconds: Double? = nil) async {
@@ -2575,8 +2586,9 @@ final class MusicPlayerModel {
     /// so every advance jumps inside the list. Toggling off later is the
     /// player screen's own shuffle chip.
     func playPlaylistShuffled(_ name: String) async {
-        if !isShuffle { toggleShuffle() }
-        await playPlaylist(name)
+        let tracks = playlistIndices(name: name).map { libraryTracks[$0] }
+        guard let start = tracks.indices.randomElement() else { return }
+        await playTracks(tracks, startingAt: start, shuffle: true)
     }
 
     /// The playlist page's 加入队列: the list's own rows line up at the
@@ -3024,7 +3036,7 @@ final class MusicPlayerModel {
     /// The track shape shared by both search-page actions (row tap plays,
     /// plus-button queues). Search hits come from bilibili, not the
     /// classified catalog — no badge until a real one exists.
-    private static func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String = "搜索") -> DemoTrack {
+    static func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String = "搜索") -> DemoTrack {
         let sample = DemoTrack.bilibiliSample
         return DemoTrack(
             title: item.title,

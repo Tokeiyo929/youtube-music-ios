@@ -575,28 +575,63 @@ struct PagesSheetData {
 }
 
 struct PagesDetailView: View {
+    @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     let sheet: PagesSheetData
 
     var body: some View {
-        List {
+        var seen: Set<UInt64> = []
+        let pages = sheet.pages.sorted { $0.page < $1.page }
+            .filter { $0.cid != 0 && seen.insert($0.cid).inserted }
+        let items = pages.map { page in
+            BiliSearchItem(bvid: sheet.bvid, title: page.title.isEmpty ? "P\(page.page)" : page.title,
+                           author: sheet.author, durationSeconds: page.seconds, pic: sheet.pic, play: 0)
+        }
+        let known = Dictionary(player.libraryTracks.lazy.filter { $0.bvid == sheet.bvid }.map { ($0.cid, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        let tracks = zip(pages, items).map { page, item in
+            known[page.cid] ?? MusicPlayerModel.searchTrack(item, cid: page.cid, album: sheet.title)
+        }
+        return List {
             Section {
-                ForEach(sheet.pages, id: \.page) { page in
-                    let title = page.title.isEmpty ? "P\(page.page)" : page.title
-                    let item = BiliSearchItem(bvid: sheet.bvid, title: title, author: sheet.author,
-                                              durationSeconds: page.seconds, pic: sheet.pic, play: 0)
-                    RemoteTrackRow(item: item, cid: page.cid, album: sheet.title,
-                                   displayTitle: "P\(page.page)  \(title)", showsPlayCount: false,
-                                   afterPlay: { dismiss() })
+                PlaylistPlaybackActions(tracks: tracks) {
+                    play(tracks, startingAt: 0, shuffle: false)
+                } shuffle: {
+                    if let start = tracks.indices.randomElement() { play(tracks, startingAt: start, shuffle: true) }
                 }
-            } header: {
-                Text("\(sheet.pages.count) P")
+            }
+            Section("\(tracks.count) 首") {
+                ForEach(Array(pages.enumerated()), id: \.element.cid) { index, page in
+                    let item = items[index]
+                    RemoteTrackRow(item: item, cid: page.cid, album: sheet.title,
+                                   displayTitle: page.title.isEmpty ? item.title : "P\(page.page)  \(item.title)",
+                                   showsPlayCount: false, playOverride: {
+                        if tracks[index].mediaID == player.track.mediaID,
+                           player.queue.map(\.mediaID) == tracks.map(\.mediaID) {
+                            player.togglePlayback()
+                            dismiss()
+                        } else {
+                            play(tracks, startingAt: index, shuffle: false)
+                        }
+                    })
+                }
             }
         }
         .listStyle(.plain)
+        .overlay {
+            if tracks.isEmpty { ContentUnavailableView("没有可播放的分 P", systemImage: "music.note.list") }
+        }
         .navigationTitle(sheet.title)
         .navigationBarTitleDisplayMode(.inline)
         .appColorScheme()
+    }
+
+    private func play(_ tracks: [DemoTrack], startingAt index: Int, shuffle: Bool) {
+        guard tracks.indices.contains(index) else { return }
+        Task {
+            dismiss()
+            await player.playTracks(tracks, startingAt: index, shuffle: shuffle, keepCurrentItem: true)
+        }
     }
 }
 
@@ -858,6 +893,7 @@ private struct RemoteTrackRow: View {
     var showsMenu = false
     var onPlay: (() -> Void)? = nil
     var afterPlay: (() -> Void)? = nil
+    var playOverride: (() -> Void)? = nil
 
     @State private var pending = false
 
@@ -879,6 +915,10 @@ private struct RemoteTrackRow: View {
         let isQueued = player.queue.contains(where: matches)
         HStack(spacing: 8) {
             Button {
+                if let playOverride {
+                    playOverride()
+                    return
+                }
                 onPlay?()
                 if isCurrent {
                     player.togglePlayback()

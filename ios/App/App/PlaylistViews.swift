@@ -381,7 +381,6 @@ struct PlaylistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
     @State private var isReordering = false
-    @State private var isCachingAll = false
     @State private var sortKey: PlaylistSortKey = .custom
     @State private var isSearching = false
     @State private var query = ""
@@ -502,50 +501,11 @@ struct PlaylistDetailView: View {
     }
 
     private func playbackActions(_ tracks: [DemoTrack]) -> some View {
-        HStack {
-            Button {
-                Task { await player.playPlaylist(name) }
-            } label: {
-                Label("播放全部", systemImage: "play.fill")
-                    .frame(minHeight: 44)
-            }
-            .disabled(tracks.isEmpty)
-            Spacer()
-            Button {
-                Task { await player.playPlaylistShuffled(name) }
-            } label: {
-                Image(systemName: "shuffle")
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("随机播放")
-            .disabled(tracks.isEmpty)
-            Menu {
-                Button {
-                    Task { await player.appendPlaylist(name) }
-                } label: {
-                    Label("加入队列", systemImage: "text.badge.plus")
-                }
-                Button {
-                    isCachingAll = true
-                    Task {
-                        defer { isCachingAll = false }
-                        for track in tracks { await player.cacheTrack(track) }
-                    }
-                } label: {
-                    Label("缓存全部", systemImage: "arrow.down.circle")
-                }
-                .disabled(isCachingAll)
-            } label: {
-                if isCachingAll {
-                    ProgressView().frame(width: 44, height: 44)
-                } else {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
-                }
-            }
-            .accessibilityLabel("歌单操作")
-            .disabled(tracks.isEmpty)
+        PlaylistPlaybackActions(tracks: tracks) {
+            Task { await player.playPlaylist(name) }
+        } shuffle: {
+            Task { await player.playPlaylistShuffled(name) }
         }
-        .buttonStyle(.borderless)
     }
 
     @ToolbarContentBuilder
@@ -703,5 +663,56 @@ struct PlaylistDetailView: View {
     private func exitSelection() {
         isSelecting = false
         selection.removeAll()
+    }
+}
+
+struct PlaylistPlaybackActions: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @State private var isCachingAll = false
+    let tracks: [DemoTrack]
+    let play: () -> Void
+    let shuffle: () -> Void
+
+    var body: some View {
+        HStack {
+            Button(action: play) {
+                Label("播放全部", systemImage: "play.fill")
+                    .frame(minHeight: 44)
+            }
+            .disabled(tracks.isEmpty)
+            Spacer()
+            Button(action: shuffle) {
+                Image(systemName: "shuffle")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("随机播放")
+            .disabled(tracks.isEmpty)
+            Menu {
+                Button {
+                    Task { await player.appendToQueue(tracks) }
+                } label: {
+                    Label("加入队列", systemImage: "text.badge.plus")
+                }
+                Button {
+                    isCachingAll = true
+                    Task {
+                        defer { isCachingAll = false }
+                        for track in tracks { await player.cacheTrack(track) }
+                    }
+                } label: {
+                    Label("缓存全部", systemImage: "arrow.down.circle")
+                }
+                .disabled(isCachingAll)
+            } label: {
+                if isCachingAll {
+                    ProgressView().frame(width: 44, height: 44)
+                } else {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                }
+            }
+            .accessibilityLabel("歌单操作")
+            .disabled(tracks.isEmpty)
+        }
+        .buttonStyle(.borderless)
     }
 }
