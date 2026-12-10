@@ -78,7 +78,7 @@
 		AACC01000000000000000005 /* LyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsView.swift; sourceTree = "<group>"; };
 		AACC01000000000000000004 /* PlayerComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerComponents.swift; sourceTree = "<group>"; };
 		AACC01000000000000000003 /* MusicHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeView.swift; sourceTree = "<group>"; };
-		AACC0100000000000000000D /* MusicHomeView+Smoke.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeView+Smoke.swift; sourceTree = "<group>"; };
+		AACC0100000000000000000D /* MusicHomeView+Smoke.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MusicHomeView+Smoke.swift"; sourceTree = "<group>"; };
 		AACC01000000000000000002 /* MusicCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicCatalog.swift; sourceTree = "<group>"; };
 		AACC01000000000000000001 /* MusicPlayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayerModel.swift; sourceTree = "<group>"; };
 		AA00001200000000000000AAA /* TestHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestHarness.swift; sourceTree = "<group>"; };
