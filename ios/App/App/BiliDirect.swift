@@ -1578,6 +1578,25 @@ final class BiliDirectClient {
         return key
     }
 
+    /// feat 112 账号页：x/web-interface/nav 的账户域二次消费（wbi key
+    /// 腿在 wbiKeyWithRefresh）。cookie 带 SESSDATA 才能识别已登录，
+    /// 没有就 buvidCookie 兜底（未登录形状）。decode 不看 code——未登录
+    /// 是 code=-101 但 data 仍在；挑战 HTML（按请求掷骰 WAF 同款）解不
+    /// 开，抛 badNavResponse 由 UI 侧区分「未登录」与「查询失败」。
+    func navInfo() async throws -> BiliNavAccount {
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://www.bilibili.com/", cookie: subtitleCookie())
+        )
+        if let info = BiliNavAccount.decode(data) {
+            return info
+        }
+        // 与 COMMENTS/SEARCH 同款证据：响应头 600 字节进 stdout，WAF
+        // HTML 中间页在 CI 控制台一眼可辨。
+        print("NAV decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        throw BiliDirectError.badNavResponse
+    }
+
     /// 评论列表：x/v2/reply/main 的 cursor 翻页。老分页接口 x/v2/reply
     /// 现在只回热评 3 条且 pn/ps 翻页全空（2026-12-05 探针），main 是
     /// 现行端点且免 wbi 签名。oid 只认 aid，而端上全链路只携带 bvid，

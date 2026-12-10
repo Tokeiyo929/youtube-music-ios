@@ -111,6 +111,7 @@ struct CorePlaybackTests {
         seekScrubChecks()
         playlistBackupChecks()
         cloudBackupChecks()
+        biliNavDecodeChecks()
         searchScopeChecks()
         versionFilterChecks()
         queueStoreChecks()
@@ -3166,6 +3167,31 @@ struct CorePlaybackTests {
 
         precondition(PlaylistCloudBackup.uploadResult(from: Data("not json".utf8)) == nil, "garbage upload bytes are nil")
         precondition(PlaylistCloudBackup.storedBackup(from: Data("{\"size\":1}".utf8)) == nil, "a wire shape without payload is nil")
+    }
+
+    /// Bilibili nav wire decode (BiliNavAccount): the logged-in shape
+    /// reads face straight off "data", the code=-101 logged-out shape
+    /// still hands back its data node with the WBI secret, and gaia
+    /// challenge HTML decodes nil.
+    static func biliNavDecodeChecks() {
+        let loggedIn = Data("""
+        {"code":0,"message":"0","data":{"isLogin":true,"mid":6610942,"uname":"tuqingyu","face":"http://i0.hdslb.com/bfs/face/abc.jpg","wbi_img":{"img_url":"a1b2c3","sub_url":"d4e5f6"}}}
+        """.utf8)
+        let account = BiliNavAccount.decode(loggedIn)
+        precondition(account != nil, "the logged-in wire decodes")
+        precondition(account?.isLogin == true, "the logged-in wire reports isLogin")
+        precondition(account?.uname == "tuqingyu", "the logged-in wire carries the nickname")
+        precondition(account?.face == "http://i0.hdslb.com/bfs/face/abc.jpg", "the face reads straight off the data node")
+        precondition(account?.wbiImg == "a1b2c3", "the WBI img_url is lifted into wbiImg")
+
+        let loggedOut = Data("""
+        {"code":-101,"message":"账号未登录","data":{"isLogin":false,"uname":"","face":"","wbi_img":{"img_url":"ff99aa","sub_url":"1122"}}}
+        """.utf8)
+        let anon = BiliNavAccount.decode(loggedOut)
+        precondition(anon != nil && anon?.isLogin == false, "the code=-101 wire still decodes its data node")
+        precondition(anon?.wbiImg == "ff99aa", "the logged-out wire still carries the WBI secret")
+
+        precondition(BiliNavAccount.decode(Data("<html>gaia challenge</html>".utf8)) == nil, "challenge HTML decodes nil")
     }
 
     /// Search filter chips (PlaybackState.searchPasses + labels): a blank

@@ -1161,6 +1161,43 @@ enum BiliJctKey {
     }
 }
 
+/// feat 112 (账号页): x/web-interface/nav 的账户域消费 —— isLogin/uname/
+/// face/mid。未登录该端点回 code=-101 但仍带 data.isLogin=false（wbi
+/// key 腿同款形状实证），所以 decode 不看 code，只看 data 是否成形。
+/// 字段全宽容：头像可空、mid 数字/字符串双兼容（B站各端点漂移同款）。
+/// decode 保持 Foundation 纯，core 钉测零网络可钉。
+struct BiliNavAccount: Equatable {
+    var isLogin: Bool
+    var uname: String
+    var faceURL: URL?
+    var mid: Int64?
+
+    static func decode(_ data: Data) -> BiliNavAccount? {
+        struct Payload: Decodable {
+            struct NavData: Decodable {
+                let isLogin: Bool?
+                let uname: String?
+                let face: String?
+            }
+            let data: NavData?
+        }
+        // mid 双兼容独立解码：数字与字符串各试一次，漂移不炸整体。
+        struct MidPayload: Decodable { let mid: Int? }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let navData = payload.data else { return nil }
+        var mid: Int64?
+        if let midPayload = try? JSONDecoder().decode(MidPayload.self, from: data), let n = midPayload.mid {
+            mid = Int64(n)
+        }
+        return BiliNavAccount(
+            isLogin: navData.isLogin ?? false,
+            uname: navData.uname ?? "",
+            faceURL: navData.face.flatMap(URL.init(string:)),
+            mid: mid
+        )
+    }
+}
+
 /// The cloud backup wire shapes (myfood-worker 的
 /// /api/music/playlists/backup): the upload posts {"payload": <backup
 /// text>} and answers {size, lists, tracks, updated_at}; the restore GET
