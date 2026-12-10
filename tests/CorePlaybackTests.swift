@@ -52,6 +52,7 @@ struct CorePlaybackTests {
         drivingSeekChecks()
         nerdStatsChecks()
         subtitleChecks()
+        subtitleLyricLinesChecks()
         lyricCardChecks()
         streamCacheChecks()
         precacheOrderChecks()
@@ -1538,6 +1539,33 @@ struct CorePlaybackTests {
         precondition(PlaybackState.subtitleCueAt(disordered, now: 2) == "early", "the later covering cue wins in archive order")
         precondition(PlaybackState.subtitleCueAt(disordered, now: 5) == "late", "the trailing window still covers past the nested one")
         precondition(PlaybackState.subtitleCueAt([cue], now: .nan) == nil, "a non-finite playhead reads nil")
+    }
+
+    /// feat 100 (B站 CC 字幕当歌词): the cue → lyric-line conversion
+    /// spells each start time in the same `[mm:ss.xx]` LRC format the
+    /// timestamp parser accepts, so every produced line re-parses to its
+    /// own cue start — the active-line timeline and the displayed rows
+    /// stay one array. Pure math on integer hundredths, no float drift.
+    static func subtitleLyricLinesChecks() {
+        let lines = LyricLine.lines(fromSubtitleCues: [
+            SubtitleCue(from: 8.34, to: 12, text: "第一行"),
+            SubtitleCue(from: 75, to: 78, text: "第二行"),
+        ])
+        precondition(lines.count == 2, "one cue becomes one lyric line")
+        precondition(lines[0].time == "00:08.34", "a sub-minute start spells mm:ss.xx")
+        precondition(lines[0].seconds == 8.34, "the spelled time re-parses to the cue start")
+        precondition(lines[0].text == "第一行", "cue text passes through verbatim")
+        precondition(lines[1].time == "01:15.00", "a past-minute start carries the minute")
+        precondition(lines[1].seconds == 75, "the minute spelling re-parses exactly")
+        precondition(LyricLine.lines(fromSubtitleCues: []).isEmpty, "an empty archive yields empty lyrics")
+        // 0.999s rounds up into the next hundredth — the format stays
+        // parseable rather than bleeding a float artifact into the text.
+        let rounded = LyricLine.lines(fromSubtitleCues: [SubtitleCue(from: 0.999, to: 2, text: "x")])
+        precondition(rounded[0].time == "00:01.00", "hundredth rounding keeps the format parseable")
+        precondition(rounded[0].seconds == 1.0, "the rounded spelling re-parses to the rounded start")
+        let late = LyricLine.lines(fromSubtitleCues: [SubtitleCue(from: 3599.999, to: 3600, text: "x")])
+        precondition(late[0].time == "60:00.00", "the hour mark spills into the minute field (%02d has no 59 cap)")
+        precondition(late[0].seconds == 3600.0, "the spilled-minute spelling still re-parses exactly")
     }
 
     /// Lyric share card (LyricShareCard): the window math keeps the active

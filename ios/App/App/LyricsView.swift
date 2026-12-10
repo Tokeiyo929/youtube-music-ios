@@ -167,15 +167,17 @@ struct LyricsView: View {
                             HStack {
                                 lyricCalibrationRow
                                 Spacer()
-                                if !player.track.lyrics.isEmpty { lyricCardButton }
+                                if !player.lyricsFace.isEmpty { lyricCardButton }
                                 if !player.track.lyricsTranslation.isEmpty { translationToggle }
                                 immersiveToggle
                             }
                         }
-                        if player.track.lyrics.isEmpty {
+                        if player.lyricsFace.isEmpty {
                             Text("暂无歌词").foregroundStyle(PlayerStyle.muted)
                         }
-                        ForEach(Array(player.track.lyrics.enumerated()), id: \.element.id) { index, line in
+                        // feat 100: 种子歌词空时回落 B站 CC 字幕行(lyricsFace),
+                        // active-line 与行数组同源。
+                        ForEach(Array(player.lyricsFace.enumerated()), id: \.element.id) { index, line in
                             LyricLineRow(
                                 line: line,
                                 isActive: index == player.currentLyricIndex,
@@ -192,9 +194,9 @@ struct LyricsView: View {
                     DragGesture(minimumDistance: 8).onChanged { _ in lastUserScroll = Date() }
                 )
                 .onChange(of: player.currentLyricIndex) { _, index in
-                    guard player.track.lyrics.indices.contains(index) else { return }
+                    guard player.lyricsFace.indices.contains(index) else { return }
                     guard Date().timeIntervalSince(lastUserScroll) > 3 else { return }
-                    withAnimation { proxy.scrollTo(player.track.lyrics[index].id, anchor: .center) }
+                    withAnimation { proxy.scrollTo(player.lyricsFace[index].id, anchor: .center) }
                 }.onAppear {
                 // 22 的演练键在此消费即清：smoke probe 呈现前种入，正常
                 // 打开键不存在读到 false——产品语义仍是会话态（重开退回

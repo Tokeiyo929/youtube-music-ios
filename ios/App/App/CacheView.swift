@@ -22,6 +22,8 @@ struct CacheView: View {
     @State private var importNote: String?
     @State private var cloudToken = ""
     @State private var cloudNote: String?
+    /// feat 100: B站 SESSDATA cookie 值，CC/AI 字幕歌词的登录墙钥匙。
+    @State private var sessdata = ""
     /// feat 59 切片C: bvid → 测得 LUFS, 徽标一次 load, 删除/onAppear 刷新。
     @State private var lufsByBvid: [String: Double] = [:]
 
@@ -104,6 +106,19 @@ struct CacheView: View {
                             .font(.footnote)
                             .foregroundStyle(Color.secondary)
                     }
+                }
+                // feat 100 (B站 CC 字幕歌词): player/v2 的字幕清单对未登录
+                // 请求回 need_login_subtitle=true 且 subtitles 恒空；粘贴
+                // 登录 cookie 里的 SESSDATA 值即解锁。回车或离开本页时落盘
+                // ——没有按钮，字段即开关。
+                Section("B 站字幕登录") {
+                    TextField("SESSDATA", text: $sessdata)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit { BiliSessdataKey.save(sessdata) }
+                    Text("从浏览器登录 cookie 粘贴 SESSDATA 值，用于拉取 B 站 CC/AI 字幕歌词；留空则歌词仅来自云端数据。")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
                 }
                 // Total usage (YTM's downloads page totals): count and byte
                 // sum over the same grouped rows.
@@ -189,6 +204,11 @@ struct CacheView: View {
                 rebuildBackupFile()
                 rebuildM3UFiles()
                 cloudToken = CloudBackupKey.token() ?? ""
+                sessdata = BiliSessdataKey.value() ?? ""
+            }
+            .onDisappear {
+                // 粘贴后不点回车直接离开也落盘——字段即开关，无独立保存钮。
+                BiliSessdataKey.save(sessdata)
             }
         }
         .appColorScheme()

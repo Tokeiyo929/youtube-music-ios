@@ -1315,13 +1315,14 @@ final class BiliDirectClient {
     /// 不算错误。
     func subtitles(bvid: String, cid cidIn: UInt64) async throws -> [SubtitleCue] {
         let cid = cidIn != 0 ? cidIn : try await firstCID(bvid: bvid)
+        let cookie = subtitleCookie()
         let key = try? await wbiKeyWithRefresh()
         if let key {
             var params = ["bvid": bvid, "cid": String(cid)]
             params["wts"] = String(Int(Date().timeIntervalSince1970))
             let query = WbiSign.signedQuery(params, key: key)
             let url = URL(string: "https://api.bilibili.com/x/player/wbi/v2?\(query)")!
-            let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+            let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/", cookie: cookie))
             if let list = Self.decodeSubtitleList(data) {
                 return try await pickAndLoad(list)
             }
@@ -1329,12 +1330,20 @@ final class BiliDirectClient {
             print("SUBTITLE signed decode fail challenge=\(challenge): \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         }
         let fallbackURL = URL(string: "https://api.bilibili.com/x/player/v2?bvid=\(bvid)&cid=\(cid)")!
-        let (fallbackData, _) = try await session.data(for: request(url: fallbackURL, referer: "https://www.bilibili.com/"))
+        let (fallbackData, _) = try await session.data(for: request(url: fallbackURL, referer: "https://www.bilibili.com/", cookie: cookie))
         guard let list = Self.decodeSubtitleList(fallbackData) else {
             print("SUBTITLE fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badSubtitleResponse
         }
         return try await pickAndLoad(list)
+    }
+
+    /// feat 100: CC 字幕的登录墙腿 — 未登录 player/v2 回 need_login_subtitle
+    /// 且 subtitles 恒空(实测+yt-dlp 互证), 已填 SESSDATA 时把 cookie 拼上
+    /// (buvid 保底)。nil 退回 request 的默认 buvidCookie, 与未填行为一致。
+    private func subtitleCookie() -> String? {
+        guard let sessdata = BiliSessdataKey.value() else { return nil }
+        return "\(buvidCookie); SESSDATA=\(sessdata)"
     }
 
     private func pickAndLoad(_ list: [(lan: String, subtitleURL: String)]) async throws -> [SubtitleCue] {

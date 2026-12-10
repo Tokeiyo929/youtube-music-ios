@@ -43,6 +43,21 @@ struct LyricLine: Identifiable {
         let text = String(body).trimmingCharacters(in: .whitespaces)
         return timestamps.map { LyricLine(time: String($0.tag), text: text, seconds: $0.seconds) }
     }
+
+    /// feat 100 (B站 CC/AI 字幕当歌词): converts subtitle cues into timed
+    /// lyric lines, mirroring the worker `lyrics_text` path. Each cue's
+    /// start time is spelled in the same `[mm:ss.xx]` LRC format the
+    /// timestamp parser accepts, so the resulting line re-parses to its
+    /// own cue start exactly (pure math on integer hundredths — no float
+    /// formatting drift). Blank cues were already dropped upstream by
+    /// PlaybackState.sanitizedSubtitles.
+    static func lines(fromSubtitleCues cues: [SubtitleCue]) -> [LyricLine] {
+        cues.map { cue in
+            let total = Int((cue.from * 100).rounded())
+            let time = String(format: "%02d:%02d.%02d", total / 6000, (total % 6000) / 100, total % 100)
+            return LyricLine(time: time, text: cue.text)
+        }
+    }
 }
 
 /// Codable for queue persistence: only the timestamp and text round-trip —

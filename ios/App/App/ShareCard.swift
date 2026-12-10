@@ -412,7 +412,9 @@ struct LyricShareCardSheet: View {
     }
 
     private func render() {
-        let lyrics = player.track.lyrics
+        // feat 100: 歌词面真源与歌词页同源(lyricsFace), 字幕生成的兜底行
+        // 一样能进分享卡; activeIndex 走的就是同一时间轴。
+        let lyrics = player.lyricsFace
         let window = LyricShareCard.window(count: lyrics.count,
                                            activeIndex: player.currentLyricIndex,
                                            context: Self.context)

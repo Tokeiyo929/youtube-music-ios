@@ -1136,6 +1136,32 @@ enum CloudBackupKey {
     }
 }
 
+/// feat 100 (B站 CC 字幕登录墙): the user's SESSDATA cookie value, pasted
+/// into 缓存设置 like the cloud backup token. The player/CC subtitle list
+/// (player/wbi/v2) returns `data.need_login_subtitle=true` and an empty
+/// subtitles array for unauthenticated requests — app-direct requests on
+/// a residential IP with this cookie are the only egress that gets real
+/// CC lyrics (the worker's egress IP is 412-blocked by bilibili, so
+/// proxying through it is dead).
+enum BiliSessdataKey {
+    static let storageKey = "bilibili_sessdata"
+
+    static func value(defaults: UserDefaults = .standard) -> String? {
+        let raw = defaults.string(forKey: storageKey) ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func save(_ value: String, defaults: UserDefaults = .standard) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            defaults.removeObject(forKey: storageKey)
+        } else {
+            defaults.set(trimmed, forKey: storageKey)
+        }
+    }
+}
+
 /// The cloud backup wire shapes (myfood-worker 的
 /// /api/music/playlists/backup): the upload posts {"payload": <backup
 /// text>} and answers {size, lists, tracks, updated_at}; the restore GET
