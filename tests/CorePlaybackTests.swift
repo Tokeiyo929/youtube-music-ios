@@ -142,6 +142,8 @@ struct CorePlaybackTests {
         carplayCatalogChecks()
         keyboardRouteChecks()
         splitSidebarChecks()
+        spotlightRouteChecks()
+        spotlightCatalogChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -5087,6 +5089,85 @@ struct CorePlaybackTests {
                      "an unmapped key resolves to nothing")
         precondition(KeyboardRoute.action(forKey: "", shift: false) == nil,
                      "an empty key resolves to nothing")
+    }
+
+    /// feat 119 Spotlight 曲库索引: the identifier scheme keeps feat 94's
+    /// plain-bvid donations routing as tracks, routes the three kind
+    /// prefixes, and rejects malformed prefixes and blanks.
+    static func spotlightRouteChecks() {
+        precondition(SpotlightRoute.route("BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0"),
+                     "a plain identifier stays feat 94's track donation")
+        precondition(SpotlightRoute.route(" 深夜电台 ") == .track(bvid: "深夜电台"),
+                     "surrounding blanks trim before the track falls through")
+        precondition(SpotlightRoute.route("playlist:深夜电台") == .playlist("深夜电台"),
+                     "the playlist prefix names its list")
+        precondition(SpotlightRoute.route("album:Rush!") == .album("Rush!"),
+                     "the album prefix names its album")
+        precondition(SpotlightRoute.route("artist:ヨルシカ") == .artist("ヨルシカ"),
+                     "the artist prefix names its artist")
+        precondition(SpotlightRoute.route("album: Rush! ") == .album("Rush!"),
+                     "prefix blanks strip off the name too")
+        precondition(SpotlightRoute.route("") == nil,
+                     "an empty identifier routes to nothing")
+        precondition(SpotlightRoute.route("playlist:") == nil,
+                     "an empty playlist name routes to nothing")
+        precondition(SpotlightRoute.route("album:  ") == nil,
+                     "a blank album name routes to nothing")
+        precondition(SpotlightRoute.route("junk:whatever") == nil,
+                     "an unknown prefix rejects instead of starting a garbage search")
+    }
+
+    /// feat 119 Spotlight 曲库索引: the catalog builder's order (tracks,
+    /// playlists, liked, listen later, albums, artists), its dedupe
+    /// (repeated bvids and repeated album/artist names keep first), its
+    /// blank filters, and the cap.
+    static func spotlightCatalogChecks() {
+        let base = DemoTrack.bilibiliSample
+        func row(_ title: String, _ bvid: String) -> DemoTrack {
+            DemoTrack(title: title, artist: base.artist, album: base.album, artworkURL: base.artworkURL,
+                      lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: bvid, cid: base.cid,
+                      duration: base.duration, version: base.version, lyricsTranslation: base.lyricsTranslation)
+        }
+        let noAlbum = DemoTrack(title: "裸曲", artist: "浪人", album: "", artworkURL: base.artworkURL,
+                                lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: "BVnoalbum000",
+                                cid: base.cid, duration: base.duration, version: base.version,
+                                lyricsTranslation: base.lyricsTranslation)
+        let snapshot = SpotlightCatalog.Snapshot(
+            tracks: [row("甲", "BVoNE000001"), row("甲", "BVoNE000001"), row("乙", "BVoNE000002"), noAlbum],
+            playlists: [("深夜电台", 7), ("", 3), ("拉丁选集", 2)],
+            likedCount: 12,
+            listenLaterCount: 0,
+            albums: ["国风大慢摇", "国风大慢摇", ""],
+            artists: ["守家老锤石", "守家老锤石"]
+        )
+        let entries = SpotlightCatalog.entries(snapshot)
+        precondition(entries.count == 8, "dupes and blanks drop before the order is fixed")
+        precondition(entries[0].identifier == "BVoNE000001" && entries[0].kind == "audio",
+                     "the first track wins the bvid dedupe")
+        precondition(entries[0].subtitle == "\(base.artist) · \(base.album)",
+                     "a track with an album reads artist · album")
+        precondition(entries[2].identifier == "BVnoalbum000" && entries[2].subtitle == "浪人",
+                     "an album-less track falls back to the artist alone")
+        precondition(entries[3] == SpotlightCatalog.Entry(identifier: "playlist:深夜电台", title: "深夜电台",
+                                                          subtitle: "7 首", kind: "playlist"),
+                     "playlists follow the tracks with their count line")
+        precondition(entries[5].identifier == "playlist:喜欢的歌曲" && entries[5].subtitle == "12 首",
+                     "the liked row indexes only when it holds songs")
+        precondition(!entries.contains { $0.identifier == "playlist:稍后听" },
+                     "an empty listen-later row stays out of the index")
+        precondition(entries[6] == SpotlightCatalog.Entry(identifier: "album:国风大慢摇", title: "国风大慢摇",
+                                                          subtitle: "专辑", kind: "album"),
+                     "albums dedupe to one row each")
+        precondition(entries[7] == SpotlightCatalog.Entry(identifier: "artist:守家老锤石", title: "守家老锤石",
+                                                          subtitle: "艺人", kind: "artist"),
+                     "artists close the catalog")
+        // The cap: 600 unique tracks yield exactly maxEntries rows, all of
+        // them tracks (the catalog tails never outrank the head).
+        let flood = (0..<600).map { row("洪\($0)", String(format: "BVflood%06d", $0)) }
+        let flooded = SpotlightCatalog.entries(SpotlightCatalog.Snapshot(tracks: flood))
+        precondition(flooded.count == SpotlightCatalog.maxEntries, "the cap clamps the flood")
+        precondition(flooded.last?.identifier == String(format: "BVflood%06d", SpotlightCatalog.maxEntries - 1),
+                     "the cap keeps the head of the order")
     }
 
     /// feat 117 iPad 分栏侧栏: the sidebar's item list is the single

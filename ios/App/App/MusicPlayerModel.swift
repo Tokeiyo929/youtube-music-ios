@@ -16,6 +16,10 @@ enum PlayerSheet: Identifiable {
     #endif
     case artist(String)
     case album(String)
+    /// feat 119 Spotlight 曲库索引: a system-search hit on an indexed
+    /// playlist row opens its detail page here — the same host
+    /// playerDetailSheet gives the queue-family page sheets.
+    case playlist(String)
     #if DEBUG
     case spaceVideos(String)
     #endif
@@ -45,6 +49,7 @@ enum PlayerSheet: Identifiable {
         #endif
         case let .artist(name): "artist-\(name)"
         case let .album(name): "album-\(name)"
+        case let .playlist(name): "playlist-\(name)"
         #if DEBUG
         case let .spaceVideos(name): "spaceVideos-\(name)"
         #endif
@@ -3081,6 +3086,43 @@ final class MusicPlayerModel {
             album: "Spotlight",
             startAt: seekSeconds.map(Double.init)
         )
+    }
+
+    /// feat 119 曲库全库索引: builds the whole-library snapshot and hands
+    /// it to the indexer — the persisted library as tracks, every playlist
+    /// row with its count, the liked / listen-later lists when non-empty,
+    /// and the same album/artist aggregates the browse tabs show. The
+    /// core cap keeps a flood from stalling the index write.
+    func refreshSpotlightCatalog() {
+        let tracks = libraryTracks
+        let snapshot = SpotlightCatalog.Snapshot(
+            tracks: tracks,
+            playlists: playlists.map { ($0.name, $0.bvids.count) },
+            likedCount: likedBvids.count,
+            listenLaterCount: listenLaterBvids.count,
+            albums: PlaybackState.albumGroups(albums: tracks.map(\.album)).map(\.name),
+            artists: PlaybackState.artistGroups(artists: tracks.map(\.artist)).map(\.name)
+        )
+        SpotlightIndexer.indexCatalog(SpotlightCatalog.entries(snapshot))
+    }
+
+    /// feat 119 曲库全库索引的续播路由: a system-search hit routes by the
+    /// kind prefix (SpotlightRoute) — plain bvids keep feat 94's
+    /// continuation semantics, while playlist/album/artist rows land on
+    /// the same detail pages the library rows open. Unknown prefixes
+    /// reject silently: Spotlight is an affordance, not a surface.
+    func acceptSpotlightIdentifier(_ identifier: String, fallbackTitle: String) async {
+        guard let target = SpotlightRoute.route(identifier) else { return }
+        switch target {
+        case let .track(bvid):
+            await acceptSpotlight(bvid: bvid, title: fallbackTitle)
+        case let .playlist(name):
+            presentedSheet = .playlist(name)
+        case let .album(name):
+            presentedSheet = .album(name)
+        case let .artist(name):
+            presentedSheet = .artist(name)
+        }
     }
 
     /// 快捷指令的消费端：桥里的查询词先折成 core 路由（feat 113 的

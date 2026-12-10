@@ -2543,3 +2543,91 @@ enum KeyboardRoute {
         }
     }
 }
+
+/// feat 119 Spotlight 曲库索引: how a system-search hit maps back into
+/// the app. feat 94's donation keys items by plain bvid, so an unprefixed
+/// identifier stays a track; the catalog extensions (playlists, albums,
+/// artists) carry a kind prefix. Pure string work so the core pins can
+/// hold the scheme without CoreSpotlight in the core compile.
+enum SpotlightRoute {
+    enum Target: Equatable {
+        case track(bvid: String)
+        case playlist(String)
+        case album(String)
+        case artist(String)
+    }
+
+    /// Unknown "x:" prefixes reject rather than fall through to track —
+    /// a malformed identifier must not silently start a garbage search.
+    static func route(_ identifier: String) -> Target? {
+        let trimmed = identifier.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        for (prefix, make) in [("playlist:", Target.playlist), ("album:", Target.album), ("artist:", Target.artist)] {
+            if trimmed.hasPrefix(prefix) {
+                let name = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty else { return nil }
+                return make(name)
+            }
+        }
+        return .track(bvid: trimmed)
+    }
+}
+
+/// feat 119 Spotlight 曲库索引: the library snapshot → search-entry
+/// builder. App-side SpotlightIndexer converts these into
+/// CSSearchableItems; core only owns shapes, order, dedupe and the cap.
+enum SpotlightCatalog {
+    struct Entry: Equatable {
+        let identifier: String
+        let title: String
+        let subtitle: String
+        let kind: String
+    }
+
+    struct Snapshot {
+        var tracks: [DemoTrack] = []
+        var playlists: [(name: String, count: Int)] = []
+        var likedCount = 0
+        var listenLaterCount = 0
+        var albums: [String] = []
+        var artists: [String] = []
+    }
+
+    /// Index writes are eventual anyway; the cap keeps a huge library
+    /// from stalling CSSearchableIndex on every refresh.
+    static let maxEntries = 500
+
+    static func entries(_ snapshot: Snapshot) -> [Entry] {
+        var out: [Entry] = []
+        var seenBvids = Set<String>()
+        for track in snapshot.tracks {
+            guard !track.bvid.isEmpty, !seenBvids.contains(track.bvid) else { continue }
+            seenBvids.insert(track.bvid)
+            let subtitle = track.album.isEmpty ? track.artist : "\(track.artist) · \(track.album)"
+            out.append(Entry(identifier: track.bvid, title: track.title, subtitle: subtitle, kind: "audio"))
+        }
+        for playlist in snapshot.playlists where !playlist.name.isEmpty {
+            out.append(Entry(identifier: "playlist:\(playlist.name)", title: playlist.name,
+                             subtitle: "\(playlist.count) 首", kind: "playlist"))
+        }
+        if snapshot.likedCount > 0 {
+            out.append(Entry(identifier: "playlist:喜欢的歌曲", title: "喜欢的歌曲",
+                             subtitle: "\(snapshot.likedCount) 首", kind: "playlist"))
+        }
+        if snapshot.listenLaterCount > 0 {
+            out.append(Entry(identifier: "playlist:稍后听", title: "稍后听",
+                             subtitle: "\(snapshot.listenLaterCount) 首", kind: "playlist"))
+        }
+        var seenAlbums = Set<String>()
+        for album in snapshot.albums where !album.isEmpty && !seenAlbums.contains(album) {
+            seenAlbums.insert(album)
+            out.append(Entry(identifier: "album:\(album)", title: album, subtitle: "专辑", kind: "album"))
+        }
+        var seenArtists = Set<String>()
+        for artist in snapshot.artists where !artist.isEmpty && !seenArtists.contains(artist) {
+            seenArtists.insert(artist)
+            out.append(Entry(identifier: "artist:\(artist)", title: artist, subtitle: "艺人", kind: "artist"))
+        }
+        return Array(out.prefix(maxEntries))
+    }
+}

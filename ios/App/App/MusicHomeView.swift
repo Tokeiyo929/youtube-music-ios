@@ -155,6 +155,7 @@ struct MusicHomeView: View {
         #endif
         case let .artist(name): ArtistDetailView(name: name)
         case let .album(name): AlbumDetailView(name: name)
+        case let .playlist(name): playerDetailSheet { PlaylistDetailView(name: name) }
         #if DEBUG
         case let .spaceVideos(name): playerDetailSheet {
             // feat 106 smoke 面直呈现投稿页:knownMID 非零免 resolve 网络腿,

@@ -64,6 +64,34 @@ enum SpotlightIndexer {
         )
         CSSearchableIndex.default().indexSearchableItems([item]) { _ in }
     }
+
+    /// feat 119 曲库全库索引: the library snapshot (tracks + playlists +
+    /// liked + listen later + albums + artists) rides the same donation
+    /// domain as the per-play items; catalog rows carry the kind prefixes
+    /// SpotlightRoute routes back. Failures stay silent like donate's —
+    /// Spotlight is an affordance, not a surface.
+    static func indexCatalog(_ entries: [SpotlightCatalog.Entry]) {
+        guard !entries.isEmpty else { return }
+        let items = entries.map { entry -> CSSearchableItem in
+            let attributes = CSSearchableItemAttributeSet(contentType: contentType(for: entry.kind))
+            attributes.title = entry.title
+            attributes.contentDescription = entry.subtitle
+            return CSSearchableItem(
+                uniqueIdentifier: entry.identifier,
+                domainIdentifier: "youtube-music-ios",
+                attributeSet: attributes
+            )
+        }
+        CSSearchableIndex.default().indexSearchableItems(items) { _ in }
+    }
+
+    private static func contentType(for kind: String) -> UTType {
+        switch kind {
+        case "playlist": .playlist
+        case "album": .album
+        default: .audio
+        }
+    }
 }
 
 /// Replaces the hardcoded `.preferredColorScheme(.dark)` on every surface
@@ -117,6 +145,11 @@ struct YouTubeMusicApp: App {
                     if ProcessInfo.processInfo.arguments.contains("-autoTest") { return }
                     #endif
                     player.schedulePlayCountSync()
+                    // feat 119 曲库全库索引: refresh at cold start — the
+                    // persisted library, playlists and lists are the
+                    // snapshot, so the catalog donation covers the whole
+                    // 曲库 without waiting for a per-play hit.
+                    player.refreshSpotlightCatalog()
                 }
                 .task(id: player.mode == .video ? player.trackSelection : nil) {
                     guard player.mode == .video else { return }
@@ -126,11 +159,14 @@ struct YouTubeMusicApp: App {
                     guard player.shouldLoadSubtitles else { return }
                     await player.loadSubtitlesIfNeeded()
                 }
-                // Spotlight 续播 (YTM's search-entry continuity): tapping an
-                // indexed track in system search re-enters it here.
+                // Spotlight 续播 (YTM's search-entry continuity): tapping
+                // an indexed item in system search routes back by its
+                // identifier — plain bvids replay a track (feat 94), the
+                // 曲库 catalog's kind prefixes open playlist/album/artist
+                // pages (feat 119).
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
-                    guard let bvid = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }
-                    Task { await player.acceptSpotlight(bvid: bvid, title: activity.title ?? "") }
+                    guard let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }
+                    Task { await player.acceptSpotlightIdentifier(identifier, fallbackTitle: activity.title ?? "") }
                 }
                 // 快捷指令消费 (AppIntents 桥): 冷启动出现即吃一次; 已在
                 // 运行的 App 被 openAppWhenRun 前台化时 .task 不重跑, 由
@@ -139,6 +175,9 @@ struct YouTubeMusicApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         player.schedulePlayCountSync()
+                        // feat 119: 同一条 foreground 腿也刷曲库索引,
+                        // 会话内新增的歌单/收藏/列表在下次前台入库。
+                        player.refreshSpotlightCatalog()
                         Task { await player.consumeShortcutQuery() }
                         // 冷启动快捷动作的补刀: delegate 先醒, pending
                         // 在这里被 SwiftUI 侧消费。
