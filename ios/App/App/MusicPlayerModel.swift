@@ -939,6 +939,16 @@ final class MusicPlayerModel {
         refreshPlaylists()
     }
 
+    /// Test-only intro-skip probe (140): writes the preference, re-arms the
+    /// one-shot start-position policy on the sounding track, and lets the
+    /// resume/intro branch run — the resulting seek (or its requestedStart
+    /// deferral) is the evidence the diagnostic note records.
+    func harnessApplyIntroSkip(seconds: Int) {
+        LocalIntroSkip.set(seconds: seconds)
+        shouldRestoreResume = true
+        applyStoredResumeIfNeeded()
+    }
+
     /// Test-only restore for 52-clear-played: writes the captured Any?
     /// pre-state back (falling back to the default queue when nothing was
     /// captured), reinstates the cursor, and re-mounts the sounding track's
@@ -1736,9 +1746,20 @@ final class MusicPlayerModel {
             !libraryTracks.contains { $0.bvid == id.bvid && $0.cid != id.cid }
                 && !queue.contains { $0.bvid == id.bvid && $0.cid != id.cid }
         })
-        guard let resume = LocalResumePosition.resumeOffset(saved: saved, duration: duration) else { return }
-        note("resume at \(Int(resume))s")
-        seek(to: resume)
+        let resume = LocalResumePosition.resumeOffset(saved: saved, duration: duration)
+        if let resume {
+            note("resume at \(Int(resume))s")
+            seek(to: resume)
+            return
+        }
+        // Intro skip rides the same one-shot start-position policy: only
+        // mounts with no surviving resume point honor it, and an explicit
+        // seek afterwards clears the armed flag as before.
+        let offset = LocalIntroSkip.startOffset(resume: resume, seconds: LocalIntroSkip.seconds(), duration: duration)
+        if let offset {
+            note("intro skip at \(Int(offset))s")
+            seek(to: offset)
+        }
     }
 
     private var activePlaybackRate: Float { Float(isHoldSpeedActive ? 2 : playbackSpeed) }

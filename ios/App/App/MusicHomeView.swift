@@ -253,6 +253,26 @@ struct MusicHomeView: View {
                 } label: {
                     Label("睡眠定时器", systemImage: player.isSleepTimerArmed ? "moon.zzz.fill" : "moon.zzz")
                 }
+                // 跳过片头 (YTM's podcast skip intro): a global preference —
+                // every mount whose start position has no surviving resume
+                // point starts at the chosen offset. Applies from the next
+                // mount on; writing here never re-seeks the sounding track.
+                Menu {
+                    ForEach(LocalIntroSkip.allowedChoices, id: \.self) { seconds in
+                        Button {
+                            LocalIntroSkip.set(seconds: seconds)
+                        } label: {
+                            let title = seconds == 0 ? "关闭" : "\(seconds) 秒"
+                            if LocalIntroSkip.seconds() == seconds {
+                                Label(title, systemImage: "checkmark")
+                            } else {
+                                Text(title)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("跳过片头", systemImage: LocalIntroSkip.seconds() > 0 ? "forward.end.fill" : "forward.end")
+                }
                 // 开始电台 (YTM's Start radio in the player overflow): the
                 // now-playing track takes the queue over with its related
                 // songs queued behind; playback keeps its position.

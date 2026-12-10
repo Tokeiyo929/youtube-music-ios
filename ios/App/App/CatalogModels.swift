@@ -1415,6 +1415,39 @@ enum LocalResumePosition {
     }
 }
 
+/// Global intro-skip preference (YouTube Music's podcast "skip intro"):
+/// every mount whose start-position policy has no surviving resume point
+/// begins at the configured offset. 0 encodes "off", so one key carries the
+/// whole setting; reads clamp out-of-family values back to off. Kept here
+/// so the Foundation-only core test layer can exercise the policy with an
+/// isolated defaults suite, exactly like LocalResumePosition.
+enum LocalIntroSkip {
+    static let secondsKey = "local_intro_skip_seconds"
+    static let allowedChoices = [0, 10, 15, 30, 60]
+
+    static func seconds(defaults: UserDefaults = .standard) -> Int {
+        let stored = defaults.integer(forKey: secondsKey)
+        return allowedChoices.contains(stored) ? stored : 0
+    }
+
+    static func set(seconds: Int, defaults: UserDefaults = .standard) {
+        guard allowedChoices.contains(seconds) else { return }
+        defaults.set(seconds, forKey: secondsKey)
+    }
+
+    /// Start-position policy mirroring the resume clamp: a surviving resume
+    /// point wins; otherwise the offset applies only when the tail margin
+    /// still leaves room. An unknown duration (<= 0) applies unclamped —
+    /// the seek defers through requestedStartTime until the item is ready,
+    /// same as resume.
+    static func startOffset(resume: Double?, seconds: Int, duration: Double,
+                            tailMargin: Double = 10) -> Double? {
+        guard resume == nil, seconds > 0 else { return nil }
+        guard duration <= 0 || Double(seconds) <= duration - tailMargin else { return nil }
+        return Double(seconds)
+    }
+}
+
 /// Persisted video quality preference: the qn id of the tier the user picked
 /// in the quality menu, so it survives relaunches (YouTube Music remembers
 /// your quality). An absent entry reads as nil — "no preference", the

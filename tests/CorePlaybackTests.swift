@@ -70,6 +70,7 @@ struct CorePlaybackTests {
         playlistCoverStoreChecks()
         localDislikeStoreChecks()
         resumePositionChecks()
+        introSkipChecks()
         resumeCandidatesChecks()
         playHistoryChecks()
         playHistoryRemoveChecks()
@@ -343,6 +344,37 @@ struct CorePlaybackTests {
         LocalResumePosition.remove(part1, defaults: defaults)
         precondition(LocalResumePosition.position(for: part1, defaults: defaults) == nil, "the finished part restarts")
         precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 20, "removal leaves other parts intact")
+    }
+
+    /// Intro skip (LocalIntroSkip): the start-position policy is resume
+    /// first — a surviving resume point (even a clamped-out nil from
+    /// resumeOffset means "no surviving point") defers to intro skip only
+    /// when the choice is armed, and the tail margin keeps short tracks
+    /// whole. An unknown duration applies unclamped like resume. The store
+    /// persists the single integer key, reads clamp out-of-family values to
+    /// off, and writes outside the choice family are refused.
+    static func introSkipChecks() {
+        precondition(LocalIntroSkip.startOffset(resume: 120, seconds: 15, duration: 300) == nil, "a resume point outranks intro skip")
+        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 0, duration: 300) == nil, "the off choice skips nothing")
+        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 15, duration: 300) == 15, "a mid-track offset applies")
+        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 15, duration: 24.9) == nil, "a short track keeps its tail margin")
+        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 15, duration: 25) == 15, "the margin boundary exactly applies")
+        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 60, duration: 300) == 60, "the largest offset applies")
+        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 15, duration: 0) == 15, "an unknown duration applies unclamped")
+        let suite = "coretest.introskip.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalIntroSkip.seconds(defaults: defaults) == 0, "a fresh install reads off")
+        LocalIntroSkip.set(seconds: 30, defaults: defaults)
+        precondition(LocalIntroSkip.seconds(defaults: defaults) == 30, "a family choice persists")
+        defaults.set(99, forKey: LocalIntroSkip.secondsKey)
+        precondition(LocalIntroSkip.seconds(defaults: defaults) == 0, "an out-of-family value clamps to off")
+        LocalIntroSkip.set(seconds: 45, defaults: defaults)
+        precondition(LocalIntroSkip.seconds(defaults: defaults) == 0, "a refused write leaves the clamp in place")
+        LocalIntroSkip.set(seconds: 10, defaults: defaults)
+        precondition(LocalIntroSkip.seconds(defaults: defaults) == 10, "the smallest armed choice persists")
     }
 
     /// Continue-playing shelf (LocalResumePosition.candidates): the offset

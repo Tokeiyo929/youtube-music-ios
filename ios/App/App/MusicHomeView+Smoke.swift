@@ -1123,6 +1123,13 @@ extension MusicHomeView {
             // 种子净零; finishSmoke 终局自 138 移交。
             print("HARNESS searchPopularProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchPopularProbe() }
+        }, introSkipProbe: {
+            // 140-intro-skip (feat 140 跳过片头) 尾窗: 139 移交链尾后走单
+            // 拍——清在播曲 resume 点后 harnessApplyIntroSkip(15) 重挂一次
+            // start-position 政策 (接线内部 note "intro skip at 15s" 是判
+            // 据), 还原偏好归 0+resume 点原样归还; done.txt 终局自 139 移交。
+            print("HARNESS introSkipProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runIntroSkipProbe() }
         })
     }
 
@@ -6300,9 +6307,42 @@ extension MusicHomeView {
         player.harnessPreciousRows = nil
         player.harnessSearchResults = nil
         player.note("popular probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (139 移交自 138)。
-        TestHarness.finishSmoke()
         TestHarness.writeMarker(mode: "smoke", name: "139-search-precious-restored")
+    }
+
+    // 140-intro-skip (feat 140 跳过片头): 链尾单拍净零探测——
+    // harnessApplyIntroSkip(15) 在在播曲上重挂一次 start-position 政策
+    // (先清该曲 resume 点, 断 resume 胜出旁路), 接线内部 note "intro skip
+    // at 15s" 是判据; 免挂流态时钟非有限, seek 走 requestedStartTime 延迟
+    // 落位不构成画面证据, 判据走 note 链; 还原偏好归 0 (关) 并把该曲
+    // resume 点原样摘除; done.txt 终局自 139 移交。
+    func runIntroSkipProbe() async {
+        // 链门: 139 的 restored marker (双门分离契约)。
+        print("HARNESS introSkipProbe: waiting for 139 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("139-search-precious-restored", retries: 3840) { cont.resume() }
+        }
+
+        // 拍1: 重挂政策——清在播曲 resume 点 (防既有断点抢跑), 15s 直注。
+        let mounted = player.track.mediaID
+        let savedResume = LocalResumePosition.position(for: mounted)
+        LocalResumePosition.remove(mounted)
+        player.harnessApplyIntroSkip(seconds: 15)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        print("HARNESS introSkipProbe: applied seconds=15 hadResume=\(savedResume != nil) elapsed=\(player.elapsedSeconds)"); fflush(stdout)
+        player.note("intro skip probe applied seconds=15 hadResume=\(savedResume != nil)")
+        TestHarness.writeMarker(mode: "smoke", name: "140-intro-skip")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("140-intro-skip") { cont.resume() }
+        }
+
+        // 还原: 偏好归 0 (关), resume 点原样归还, 不再重挂政策 (免二次 seek)。
+        LocalIntroSkip.set(seconds: 0)
+        if let savedResume { LocalResumePosition.save(mounted, seconds: savedResume) }
+        player.note("intro skip probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (140 移交自 139)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "140-intro-skip-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

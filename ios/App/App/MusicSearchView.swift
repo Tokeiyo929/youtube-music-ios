@@ -40,6 +40,9 @@ struct MusicSearchView: View {
     /// 135 音乐区分区榜（ranking/region rid=28）：三态榜单的第三面。
     /// 旗与 chartShowsLatest 互斥（chip 三选一），由各 chip 点击点同步。
     @State private var chartShowsRegion = false
+    /// 139 综合热门 / 入站必刷：榜单族的第四、五面，与前三面互斥。
+    @State private var chartShowsPopular = false
+    @State private var chartShowsPrecious = false
     @State private var regionRows: [BiliSearchItem] = []
     @State private var regionLoaded = false
     @State private var regionLoading = false
@@ -619,7 +622,7 @@ struct MusicSearchView: View {
                 return
             }
             do {
-                let rows = try await player.bili.popularList()
+                let rows = try await BiliDirectClient.shared.popularList()
                 guard !Task.isCancelled else { return }
                 popularRows = rows
                 popularLoaded = true
@@ -643,7 +646,7 @@ struct MusicSearchView: View {
                 return
             }
             do {
-                let rows = try await player.bili.preciousPopular()
+                let rows = try await BiliDirectClient.shared.preciousPopular()
                 guard !Task.isCancelled else { return }
                 preciousRows = rows
                 preciousLoaded = true
