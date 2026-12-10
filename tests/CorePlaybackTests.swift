@@ -88,6 +88,7 @@ struct CorePlaybackTests {
         playHistoryArtistChecks()
         biliDirectChecks()
         coinChecks()
+        tagChecks()
         relatedDecodeChecks()
         rankingDecodeChecks()
         catalogRefreshChecks()
@@ -4882,6 +4883,37 @@ struct CorePlaybackTests {
         precondition(BiliCoin.status(from: Data("{\"v_voucher\":\"challenge\"}".utf8)) == nil
                      && BiliCoin.status(from: Data("not-json".utf8)) == nil,
                      "a challenge body or garbage decodes nil")
+    }
+
+    /// feat 143 话题标签解码：view 响应的 data.tags[] 走 BiliPage 同款宽容
+    /// 行——数字/字符串 id 双兼容、id=0 与空白名行剔除、键缺失/形状漂移
+    /// 只丢 chips 不陪葬详情卡（降级腿构造点默认空数组）。
+    static func tagChecks() {
+        let owner = "\"owner\":{\"name\":\"示例UP主\",\"mid\":123}"
+        let healthyJSON = """
+        {"code":0,"data":{\(owner),"stat":{"view":100},"tags":[{"tag_id":177,"tag_name":"钢琴"},{"tag_id":"2848","tag_name":"音乐现场"}]}}
+        """
+        let healthy = BiliVideoDetail.decode(Data(healthyJSON.utf8))
+        precondition(healthy?.tags.count == 2, "two healthy tag rows decode")
+        precondition(healthy?.tags[0].tagId == 177 && healthy?.tags[0].tagName == "钢琴", "a numeric tag id with a CJK name decodes")
+        precondition(healthy?.tags[1].tagId == 2848, "a string-shaped tag id decodes")
+        let culledJSON = """
+        {"code":0,"data":{\(owner),"stat":{"view":100},"tags":[{"tag_id":0,"tag_name":"零id"},{"tag_id":9},{"tag_name":"无名"},{"tag_id":10,"tag_name":"   "},{"tag_id":11,"tag_name":"  演奏  "},{"tag_id":"52","tag_name":" 无伴奏 "}]}}
+        """
+        let culled = BiliVideoDetail.decode(Data(culledJSON.utf8))
+        precondition(culled?.tags.count == 2, "zero-id, nameless, id-less and blank-name rows are culled")
+        precondition(culled?.tags[0].tagId == 11 && culled?.tags[0].tagName == "  演奏  ", "surviving rows keep decoded order and raw names (trim is only the cull gate)")
+        precondition(culled?.tags[1].tagId == 52 && culled?.tags[1].tagName == " 无伴奏 ", "a string-shaped id survives the cull gate with its raw name")
+        let degradedJSON = """
+        {"code":0,"data":{\(owner),"stat":{"view":100}}}
+        """
+        let degraded = BiliVideoDetail.decode(Data(degradedJSON.utf8))
+        precondition(degraded?.tags.isEmpty == true, "an absent tags key reads as no chips")
+        let shiftedJSON = """
+        {"code":0,"data":{\(owner),"stat":{"view":100},"tags":{"tag_id":1,"tag_name":"对象形状"}}}
+        """
+        let shifted = BiliVideoDetail.decode(Data(shiftedJSON.utf8))
+        precondition(shifted?.tags.isEmpty == true && shifted?.ownerName == "示例UP主", "a shifted tags shape drops the chips without sinking the card")
     }
 
     static func relatedDecodeChecks() {

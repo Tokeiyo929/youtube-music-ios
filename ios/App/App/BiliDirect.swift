@@ -320,6 +320,26 @@ enum BiliSearch {
 /// 视频详情：view(bvid) 的 UP 主与播放/点赞/评论。搜索结果只带作者名，
 /// 详情卡要的是观看数——对齐 YouTube Music 播放页的频道行。字段全部
 /// 宽容解码（数字或字符串形状都收），缺一项只归零该项，不炸整体。
+/// view 响应 data.tags[] 的一行:B 站话题标签(feat 143 详情卡 chips)。
+/// BiliPage 同款宽容行:坏形状归零值(id=0/名空),由解码侧行门卫剔除
+/// ——单个 chip 的形状漂移不陪葬整张详情卡。
+struct BiliVideoTag: Equatable, Decodable {
+    let tagId: UInt64
+    let tagName: String
+
+    enum CodingKeys: String, CodingKey { case tagId = "tag_id", tagName = "tag_name" }
+
+    init(from decoder: Decoder) throws {
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self) else {
+            tagId = 0
+            tagName = ""
+            return
+        }
+        tagId = BiliVideoDetail.flexibleUInt64(c, .tagId) ?? 0
+        tagName = (try? c.decodeIfPresent(String.self, forKey: .tagName)) ?? ""
+    }
+}
+
 struct BiliVideoDetail: Equatable {
     let title: String
     let pic: URL?
@@ -336,6 +356,9 @@ struct BiliVideoDetail: Equatable {
     /// UP 主 mid（feat 106 关注入口寻址）。archive/stat 降级腿没有
     /// owner，默认 nil 让构造点零改动；sheet 缺 mid 时隐藏关注按钮。
     var ownerMid: UInt64? = nil
+    /// 话题标签（view 响应的 data.tags，feat 143 详情卡 chips）。
+    /// 降级腿没有 tags，默认空数组让构造点零改动。
+    var tags: [BiliVideoTag] = []
 
     /// B 站播放页的计数格式：万/亿缩放，不足一万原样。与
     /// stripEmTags 同级纯函数，core 测试钉住边界。
@@ -377,9 +400,10 @@ struct BiliVideoDetail: Equatable {
                 // var：空 items 的合集要在 init 里归 nil（let 二次赋值非法）
                 var season: BiliSeason?
                 var pages: [BiliPage]
+                var tags: [BiliVideoTag]?
 
                 enum CodingKeys: String, CodingKey {
-                    case title, pic, owner, stat, pages
+                    case title, pic, owner, stat, pages, tags
                     case season = "ugc_season"
                 }
 
@@ -400,6 +424,10 @@ struct BiliVideoDetail: Equatable {
                     // 值恰被滤掉——单 P 视频保留一行，入口判 count > 1。
                     let rawPages = (try? c.decodeIfPresent([BiliPage].self, forKey: .pages)) ?? []
                     pages = rawPages.filter { $0.cid != 0 && $0.seconds > 0 }
+                    // 话题标签同分P解耦：tags 形状漂移只丢 chips 行。
+                    // 行门卫（id≠0 + 名非空白）在这里过。
+                    let rawTags = (try? c.decodeIfPresent([BiliVideoTag].self, forKey: .tags)) ?? []
+                    tags = rawTags.filter { $0.tagId != 0 && !$0.tagName.trimmingCharacters(in: .whitespaces).isEmpty }
                 }
             }
             let data: PayloadData?
@@ -416,7 +444,8 @@ struct BiliVideoDetail: Equatable {
             reply: detail.stat?.reply ?? 0,
             season: detail.season,
             pages: detail.pages,
-            ownerMid: detail.owner?.mid.flatMap { UInt64(max(0, $0)) }
+            ownerMid: detail.owner?.mid.flatMap { UInt64(max(0, $0)) },
+            tags: detail.tags ?? []
         )
     }
 

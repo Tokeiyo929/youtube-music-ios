@@ -1141,9 +1141,15 @@ extension MusicHomeView {
             // 142-outro-skip (feat 142 跳过片尾) 尾窗: 141 移交链尾后走单拍
             // ——清残留后种 30s, note 链报在播曲真实时长下的 cutPoint 判据
             // (CI 免挂流时钟恒 0:00 走不到 tick 门, 判据全走 note), 还原
-            // 归 0; done.txt 终局自 141 移交。
+            // 归 0; done.txt 终局移交 143。
             print("HARNESS outroSkipProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runOutroSkipProbe() }
+        }, tagsProbe: {
+            // 143-tags (feat 143 话题标签) 尾窗: 142 移交链尾后走单拍——
+            // harnessSetArchiveDetailJSON 直注在播曲详情快照 (零网络腿),
+            // 详情卡话题 chips 成稳定截图表面; done.txt 终局移交 143。
+            print("HARNESS tagsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runTagsProbe() }
         })
     }
 
@@ -6420,9 +6426,43 @@ extension MusicHomeView {
         // 还原: 偏好归 0 净零。
         LocalOutroSkip.set(seconds: 0)
         player.note("outro probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (142 移交自 141)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局移交 143 (链尾铁律: 只留最后一只)。
         TestHarness.writeMarker(mode: "smoke", name: "142-outro-skip-restored")
+    }
+
+    // 143-tags (feat 143 话题标签): 链尾单拍净零探测——CI 免挂流没有详情
+    // 网络腿, 详情卡 chips 走 harnessSetArchiveDetailJSON 直注的 detail 快
+    // 照 (fixture 形与 core 钉测同源: 3 个合法 tag 行)。note 链报 tag 行
+    // 数是执行判据 (跨包装器渲染存疑教训: 截图诊断栏顶行 note 才算数);
+    // 还原 = 重注 tags 为空的 detail 快照, chips 行消失回到净零, 队列/播
+    // 放全程未碰。本体零网络腿。
+    func runTagsProbe() async {
+        // 链门: 142 的 restored marker (双门分离契约)。
+        print("HARNESS tagsProbe: waiting for 142 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("142-outro-skip-restored", retries: 3840) { cont.resume() }
+        }
+        let fixture = """
+        {"code":0,"data":{"owner":{"name":"tags","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[{"tag_id":101,"tag_name":"guitar"},{"tag_id":102,"tag_name":"piano"},{"tag_id":"103","tag_name":"cover"}]}}
+        """
+        player.harnessSetArchiveDetailJSON(fixture)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.note("tags probe planted 3")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        print("HARNESS tagsProbe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "143-tags")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("143-tags") { cont.resume() }
+        }
+        // 还原: tags 空的 detail 快照, chips 行消失净零。
+        let bare = """
+        {"code":0,"data":{"owner":{"name":"tags","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[]}}
+        """
+        player.harnessSetArchiveDetailJSON(bare)
+        player.note("tags probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (143 移交自 142)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "143-tags-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

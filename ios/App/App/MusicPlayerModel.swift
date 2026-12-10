@@ -120,6 +120,9 @@ final class MusicPlayerModel {
     var lyricsFace: [LyricLine] { track.lyrics.isEmpty ? subtitleLyrics : track.lyrics }
     var selectedTab: MusicTab = .home
     var isPlayerPresented = false
+    /// feat 143 话题 chip 点击的带词跳转：置词后 showTab(.search)，搜索页
+    /// 以 .task(id:) consume-on-read —— 消费即清，避免重复提交。
+    var pendingSearchSeed: String?
 
     func showTab(_ tab: MusicTab) {
         presentedSheet = nil
@@ -950,6 +953,19 @@ final class MusicPlayerModel {
         LocalIntroSkip.set(seconds: seconds)
         shouldRestoreResume = true
         applyStoredResumeIfNeeded()
+    }
+
+    /// Test-only detail probe (143): decodes the caller-supplied view-response
+    /// JSON and plants it on the sounding track's archive snapshot — CI has no
+    /// network leg, so the detail card (and its topic chips) read from this
+    /// snapshot instead of a live view call.
+    func harnessSetArchiveDetailJSON(_ json: String) {
+        guard let detail = BiliVideoDetail.decode(Data(json.utf8)) else {
+            print("HARNESS archive detail decode failed"); fflush(stdout)
+            return
+        }
+        archiveSnapshot = (track.bvid, MusicService.PlayingArchive(detail: detail, pages: detail.pages))
+        print("HARNESS archive detail planted: tags=\(detail.tags.count)"); fflush(stdout)
     }
 
     /// Test-only restore for 52-clear-played: writes the captured Any?

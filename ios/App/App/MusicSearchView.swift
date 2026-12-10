@@ -235,6 +235,12 @@ struct MusicSearchView: View {
                 }
                 runSearch(seed)
             }
+            // feat 143 话题 chip 点击走同一 consume-on-read 契约（product
+            // 面）：置词后切 tab，搜索页出现时触发一次真搜索并清词。
+            if let seed = player.pendingSearchSeed {
+                player.pendingSearchSeed = nil
+                runSearch(seed)
+            }
         }
     }
 

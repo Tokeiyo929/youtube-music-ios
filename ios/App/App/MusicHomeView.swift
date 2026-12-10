@@ -946,31 +946,59 @@ struct MusicHomeView: View {
     private var videoDetailCard: some View {
         Group {
             if let detail = archiveDetail {
-                HStack(spacing: 10) {
-                    if let pic = detail.pic {
-                        AsyncImage(url: pic) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Rectangle().fill(Color.white.opacity(0.12))
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        if let pic = detail.pic {
+                            AsyncImage(url: pic) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Rectangle().fill(Color.white.opacity(0.12))
+                            }
+                            .frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
-                        .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(detail.ownerName)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text("\(BiliVideoDetail.countText(detail.view)) 播放 · \(BiliVideoDetail.countText(detail.like)) 点赞 · \(BiliVideoDetail.countText(detail.reply)) 评论")
+                                .font(.caption2)
+                                .foregroundStyle(PlayerStyle.muted)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(detail.ownerName)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text("\(BiliVideoDetail.countText(detail.view)) 播放 · \(BiliVideoDetail.countText(detail.like)) 点赞 · \(BiliVideoDetail.countText(detail.reply)) 评论")
-                            .font(.caption2)
-                            .foregroundStyle(PlayerStyle.muted)
-                            .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    // feat 143 话题 chips：view 响应的 data.tags[]，点击
+                    // 带词跳搜索 tab。CJK 走自然宽度，不碰
+                    // minimumScaleFactor（窄 chip 里中文字形会直接消失）。
+                    if !detail.tags.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(detail.tags, id: \.tagId) { tag in
+                                    Button {
+                                        player.pendingSearchSeed = tag.tagName
+                                        player.showTab(.search)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "tag")
+                                            Text(tag.tagName)
+                                        }
+                                        .font(.caption)
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(Color.white.opacity(0.08), in: Capsule())
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                        }
                     }
-                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
             }
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
