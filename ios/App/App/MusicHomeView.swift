@@ -1071,7 +1071,10 @@ struct MusicHomeView: View {
                 PlaybackToggleButton(model: player, size: 76, iconSize: 32,
                                      tint: PlayerStyle.background, background: .white)
                 Spacer(minLength: 4)
-                controlButton("forward.end.fill", label: "下一首") { Task { await player.skipForward() } }
+                controlButton("forward.end.fill", label: "下一首", active: player.canSkipForward) {
+                    Task { await player.skipForward() }
+                }
+                .disabled(!player.canSkipForward)
                 controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放", active: player.repeatMode != .off) { player.cycleRepeatMode() }
                     .accessibilityValue(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .all ? "列表循环" : "关闭"))
             }

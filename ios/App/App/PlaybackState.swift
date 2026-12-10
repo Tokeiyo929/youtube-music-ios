@@ -140,8 +140,7 @@ struct PlaybackState {
 
     /// Pure end-of-track decision: which queue index to play when the active
     /// item finishes, or nil to stop. Repeat-one answers the same index —
-    /// meaning restart in place, not a full reload. Manual skips wrap
-    /// regardless; only the automatic advance consults the repeat mode.
+    /// meaning restart in place. Transport skips use `.off` or `.all`.
     static func repeatAdvance(mode: RepeatMode, index: Int, count: Int) -> Int? {
         switch mode {
         case .one: return count > 0 ? index : nil

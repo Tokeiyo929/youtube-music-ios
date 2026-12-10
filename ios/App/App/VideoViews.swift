@@ -469,6 +469,8 @@ struct DrivingModeView: View {
                             .foregroundStyle(.white)
                     }
                     .accessibilityLabel("下一首")
+                    .disabled(!model.canSkipForward)
+                    .opacity(model.canSkipForward ? 1 : 0.42)
                 }
                 Spacer()
             }

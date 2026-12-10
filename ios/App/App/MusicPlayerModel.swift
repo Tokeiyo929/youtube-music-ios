@@ -1634,20 +1634,30 @@ final class MusicPlayerModel {
 
     // MARK: Queue navigation (shuffle / repeat / previous / next)
 
+    private var playbackOrderPosition: Int { shuffledOrder?.firstIndex(of: queueIndex) ?? queueIndex }
+
+    private var nextSkipIndex: Int? {
+        guard queue.count > 1,
+              let next = PlaybackState.repeatAdvance(mode: repeatMode == .all ? .all : .off,
+                                                     index: playbackOrderPosition, count: queue.count) else { return nil }
+        return shuffledOrder?[next] ?? next
+    }
+
+    var canSkipForward: Bool { nextSkipIndex != nil }
+
     func skipForward() async {
-        let order = queuePlaybackOrder
-        guard let position = order.firstIndex(of: queueIndex) else { return }
-        await play(at: order[(position + 1) % order.count])
+        guard let next = nextSkipIndex else { return }
+        await play(at: next)
     }
 
     func skipBackward() async {
-        let order = queuePlaybackOrder
-        guard let position = order.firstIndex(of: queueIndex) else { return }
-        if elapsedSeconds > 3 || (isShuffle && position == 0) {
-            seek(0)
+        let position = playbackOrderPosition
+        if elapsedSeconds > 3 || (position == 0 && (repeatMode != .all || queue.count < 2)) {
+            restartTrack()
             return
         }
-        await play(at: order[(position - 1 + order.count) % order.count])
+        let previous = position == 0 ? queue.count - 1 : position - 1
+        await play(at: shuffledOrder?[previous] ?? previous)
     }
 
     /// feat 93: 播放控制 Widget 的命令落地 (YTM widget transport tap)。
@@ -1824,6 +1834,7 @@ final class MusicPlayerModel {
         queueRevision += 1
         queueUndoSnapshot = nil
         persistQueue()
+        syncNextTrackCommand()
     }
 
     private func persistQueue() {
@@ -1836,6 +1847,7 @@ final class MusicPlayerModel {
         } else {
             persistQueue()
         }
+        syncNextTrackCommand()
     }
 
     private func selectQueueIndex(_ index: Int) {
@@ -1846,6 +1858,7 @@ final class MusicPlayerModel {
         } else {
             persistQueue()
         }
+        syncNextTrackCommand()
     }
 
     func clearUpNext() {
@@ -1871,6 +1884,7 @@ final class MusicPlayerModel {
         case .one: .off
         }
         LocalPlaybackModeStore.save(repeat: repeatMode)
+        syncNextTrackCommand()
         note("repeat \(repeatMode)")
     }
 
@@ -3749,8 +3763,16 @@ final class MusicPlayerModel {
         if disliked {
             if likedBvids.contains(bvid) { toggleLike(bvid: bvid) }
             if bvid == track.bvid {
-                note("dislike on, skipping")
-                Task { await skipForward() }
+                let rowID = currentQueueRowID
+                note("dislike on for current track")
+                Task {
+                    guard currentQueueRowID == rowID, dislikedBvids.contains(bvid) else { return }
+                    if canSkipForward {
+                        await skipForward()
+                    } else {
+                        remotePause()
+                    }
+                }
             } else {
                 note("disliked a row")
             }
@@ -4802,9 +4824,6 @@ extension MusicPlayerModel {
             Task { @MainActor in self?.seekToSeconds(seconds) }
             return .success
         }
-        // Lock-screen and headphone prev/next: the same wrap semantics as
-        // the transport row's 上一首/下一首, so a press past the queue ends
-        // up wrapped like Apple Music.
         center.nextTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in await self?.skipForward() }
             return .success
@@ -4813,6 +4832,7 @@ extension MusicPlayerModel {
             Task { @MainActor in await self?.skipBackward() }
             return .success
         }
+        syncNextTrackCommand()
         // Lock-screen and headphone ±10s: the same clip the double-tap
         // artwork gesture drives, so headphone wearers get the nudge too.
         center.skipForwardCommand.preferredIntervals = [10]
@@ -4836,6 +4856,10 @@ extension MusicPlayerModel {
             Task { @MainActor in self?.toggleDislike() }
             return .success
         }
+    }
+
+    private func syncNextTrackCommand() {
+        MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = canSkipForward
     }
 
     /// Mirrors the thumbs into the remote commands' active flags so the
