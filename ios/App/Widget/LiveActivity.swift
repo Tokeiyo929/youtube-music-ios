@@ -31,14 +31,17 @@ struct PlaybackLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    ActivityProgress(state: context.state)
+                    HStack(spacing: 10) {
+                        ActivityProgress(state: context.state)
+                        ActivityControls(state: context.state)
+                    }
                 }
             } compactLeading: {
                 Image(systemName: "waveform")
                     .foregroundStyle(Color(red: 0.95, green: 0.25, blue: 0.30))
             } compactTrailing: {
-                // 只做状态指示不做按钮: 锁屏顶部与耳机端已有系统播放控制,
-                // activity 内的 AppIntent 按钮是后续增强。
+                // 只做状态指示不做按钮: compact 槽太小, 播控按钮在锁屏卡
+                // 与灵动岛展开区 (feat 120)。
                 Image(systemName: context.state.rate > 0 ? "pause.fill" : "play.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.white)
@@ -121,7 +124,31 @@ private struct LockScreenPlaybackView: View {
                 Spacer(minLength: 0)
             }
             ActivityProgress(state: state)
+            ActivityControls(state: state)
         }
         .padding(4)
+    }
+}
+
+/// feat 120 播控按钮 (YTM 锁屏卡片的播放/下一首): intent 面在
+/// PlaybackControlIntent (双 target 编译), 点击经 AudioPlaybackIntent
+/// 在 App 进程内执行——不前台化, 后台也能续播。命令走线串
+/// "activity:<cmd>", App 侧 ActivityCommand.route 折叠。
+private struct ActivityControls: View {
+    let state: PlaybackActivityAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 22) {
+            Button(intent: PlaybackControlIntent(command: "playPause")) {
+                Image(systemName: state.rate > 0 ? "pause.fill" : "play.fill")
+                    .font(.system(size: 18, weight: .semibold))
+            }
+            Button(intent: PlaybackControlIntent(command: "next")) {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 16, weight: .semibold))
+            }
+        }
+        .foregroundStyle(.white)
+        .buttonStyle(.plain)
     }
 }

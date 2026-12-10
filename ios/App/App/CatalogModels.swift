@@ -2573,6 +2573,23 @@ enum SpotlightRoute {
     }
 }
 
+/// feat 120 锁屏/灵动岛播控: the Live Activity control buttons ride one
+/// NotificationCenter wire string ("activity:<cmd>"), routed by the same
+/// prefix scheme as SpotlightRoute. Pure string work so the core pins
+/// hold the wire without AppIntents in the core compile.
+enum ActivityCommand: String {
+    case playPause
+    case next
+
+    /// Unknown suffixes reject — a stale widget payload must not fire a
+    /// random command; an unprefixed string stays unrouted (Spotlight's
+    /// plain-bvid channel lives on its own wire).
+    static func route(_ raw: String?) -> ActivityCommand? {
+        guard let raw, raw.hasPrefix("activity:") else { return nil }
+        return ActivityCommand(rawValue: String(raw.dropFirst("activity:".count)))
+    }
+}
+
 /// feat 119 Spotlight 曲库索引: the library snapshot → search-entry
 /// builder. App-side SpotlightIndexer converts these into
 /// CSSearchableItems; core only owns shapes, order, dedupe and the cap.

@@ -518,6 +518,22 @@ final class MusicPlayerModel {
                       self.seekRequest == nil else { return }
                 self.handleTrackEnd()
             }.store(in: &watchers)
+        // feat 120 锁屏/灵动岛播控桥: 进程一起来就把播控命令接上本模型——
+        // AudioPlaybackIntent 后台执行不依赖视图挂载, 冷进程被按钮拉起时
+        // 也是 App 结构体先构造、intent 后执行, 主线程串行保证 bind 先行。
+        ActivityCommandBus.shared.bind { [weak self] raw in
+            guard let self, let command = ActivityCommand.route(raw) else { return }
+            applyActivityCommand(command)
+        }
+    }
+
+    /// feat 120: Live Activity 按钮命令与锁屏系统遥控落同一批入口——
+    /// play/pause 共享 togglePlayback, 下一首共享 skipForward。
+    func applyActivityCommand(_ command: ActivityCommand) {
+        switch command {
+        case .playPause: togglePlayback()
+        case .next: Task { await skipForward() }
+        }
     }
 
     /// Prepends a timestamped diagnostics line, keeping the overlay bounded.

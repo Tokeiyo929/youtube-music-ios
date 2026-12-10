@@ -144,6 +144,7 @@ struct CorePlaybackTests {
         splitSidebarChecks()
         spotlightRouteChecks()
         spotlightCatalogChecks()
+        activityCommandChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -5187,6 +5188,24 @@ struct CorePlaybackTests {
                      "sidebar glyphs match the tab bar icons verbatim")
         precondition(Set([MusicTab.home, .search, .library]).count == 3,
                      "MusicTab stays Hashable and distinct for selection keys")
+    }
+
+    /// feat 120 锁屏/灵动岛播控: the ActivityCommand wire parse — same
+    /// prefix discipline as SpotlightRoute, unknown prefixes and suffixes
+    /// reject so a stale widget payload fires nothing.
+    static func activityCommandChecks() {
+        precondition(ActivityCommand.route("activity:playPause") == .playPause,
+                     "the wire form routes to the play/pause command")
+        precondition(ActivityCommand.route("activity:next") == .next,
+                     "the wire form routes to the next-track command")
+        precondition(ActivityCommand.route("activity:prev") == nil,
+                     "an unknown suffix rejects instead of firing a random command")
+        precondition(ActivityCommand.route("activity:") == nil,
+                     "a bare prefix routes to nothing")
+        precondition(ActivityCommand.route("playPause") == nil,
+                     "an unprefixed string stays unrouted — Spotlight's plain bvids live on another wire")
+        precondition(ActivityCommand.route(nil) == nil,
+                     "a nil object routes to nothing")
     }
 }
 
