@@ -289,11 +289,7 @@ enum BiliSearch {
 
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
-                        if let n = try? c.decodeIfPresent(UInt64.self, forKey: .mid) {
-                            mid = n
-                        } else {
-                            mid = (try? c.decodeIfPresent(String.self, forKey: .mid))?.flatMap(UInt64.init)
-                        }
+                        mid = BiliVideoDetail.flexibleUInt64(c, .mid)
                         uname = try c.decodeIfPresent(String.self, forKey: .uname)
                         usign = try c.decodeIfPresent(String.self, forKey: .usign)
                         upic = try c.decodeIfPresent(String.self, forKey: .upic)
@@ -447,6 +443,12 @@ struct BiliVideoDetail: Equatable {
         if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s) }
         return nil
     }
+
+    fileprivate static func flexibleUInt64<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> UInt64? {
+        if let n = try? c.decodeIfPresent(UInt64.self, forKey: key) { return n }
+        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return UInt64(s) }
+        return nil
+    }
 }
 
 // MARK: - 合集
@@ -484,11 +486,7 @@ struct BiliSeason: Equatable, Decodable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             // bvid/cid 是播放链必需键；cid 形状漂移同 mid，字符串也收
             bvid = (try? c.decodeIfPresent(String.self, forKey: .bvid)) ?? ""
-            if let n = try? c.decodeIfPresent(UInt64.self, forKey: .cid) {
-                cid = n
-            } else {
-                cid = (try? c.decodeIfPresent(String.self, forKey: .cid))?.flatMap(UInt64.init) ?? 0
-            }
+            cid = BiliVideoDetail.flexibleUInt64(c, .cid) ?? 0
             title = try? c.decodeIfPresent(String.self, forKey: .title)
             // 封面/时长/UP主/播放数都在 arc 里（实测 ep 顶层只有
             // aid/bvid/cid/title/page...），任一缺失只归空，不陪葬
@@ -598,14 +596,15 @@ struct BiliPage: Equatable, Decodable {
     enum CodingKeys: String, CodingKey { case page, cid, duration, part }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        page = BiliVideoDetail.flexibleInt(c, .page) ?? 0
-        // cid 形状漂移同合集剧集：数字或字符串都收
-        if let n = try? c.decodeIfPresent(UInt64.self, forKey: .cid) {
-            cid = n
-        } else {
-            cid = (try? c.decodeIfPresent(String.self, forKey: .cid))?.flatMap(UInt64.init) ?? 0
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self) else {
+            page = 0
+            cid = 0
+            title = ""
+            seconds = 0
+            return
         }
+        page = BiliVideoDetail.flexibleInt(c, .page) ?? 0
+        cid = BiliVideoDetail.flexibleUInt64(c, .cid) ?? 0
         // part 走 stripEmTags：搜索词高亮的 <em> 标签同样会出现在分P标题里
         title = (try? c.decodeIfPresent(String.self, forKey: .part)).map(BiliSearch.stripEmTags) ?? ""
         seconds = BiliVideoDetail.flexibleInt(c, .duration) ?? 0
@@ -1300,12 +1299,20 @@ final class BiliDirectClient {
     /// pagelist(bvid) 取第一个分 P 的 cid。搜索结果不带 cid，这是
     /// 入队播放前唯一缺的键。
     func firstCID(bvid: String) async throws -> UInt64 {
-        let url = URL(string: "https://api.bilibili.com/x/player/pagelist?bvid=\(bvid)")!
-        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
-        guard let cid = Self.decodePagelistCID(data) else {
+        let pages = try await pageList(bvid: bvid)
+        guard let first = pages.first else {
             throw BiliDirectError.badPageListResponse
         }
-        return cid
+        return first.cid
+    }
+
+    func pageList(bvid: String) async throws -> [BiliPage] {
+        var components = URLComponents(string: "https://api.bilibili.com/x/player/pagelist")
+        components?.queryItems = [URLQueryItem(name: "bvid", value: bvid)]
+        guard let url = components?.url else { throw BiliDirectError.badBvid }
+        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        guard let pages = Self.decodePageList(data) else { throw BiliDirectError.badPageListResponse }
+        return pages
     }
 
     /// feat 57 CC 字幕: x/player/wbi/v2 报回 data.subtitle.subtitles[]
@@ -1404,16 +1411,14 @@ final class BiliDirectClient {
         return lines.map { SubtitleCue(from: $0.from, to: $0.to, text: $0.content) }
     }
 
-    /// 解析 pagelist 响应（core 测试用 fixture 走同一入口）。
-    /// 内嵌类型避开 Foundation.Data 同名遮蔽。
-    static func decodePagelistCID(_ data: Data) -> UInt64? {
+    static func decodePageList(_ data: Data) -> [BiliPage]? {
         struct Payload: Decodable {
-            struct Page: Decodable { let cid: UInt64 }
-            let pages: [Page]
-            enum CodingKeys: String, CodingKey { case pages = "data" }
+            let code: Int?
+            let data: [BiliPage]
         }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
-        return payload.pages.first?.cid
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data), (payload.code ?? 0) == 0 else { return nil }
+        var seen = Set<UInt64>()
+        return payload.data.filter { $0.cid != 0 && seen.insert($0.cid).inserted }
     }
 
     /// view(bvid)：详情卡的 UP 主与统计。与 pagelist 同 referer 族；

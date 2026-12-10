@@ -372,6 +372,20 @@ final class MusicPlayerModel {
     /// failing build debuggable without Xcode attached.
     var diagnostics = "boot"
     private let musicService = MusicService()
+    private var archiveSnapshot: (bvid: String, archive: MusicService.PlayingArchive)?
+
+    var playingArchive: MusicService.PlayingArchive? {
+        guard archiveSnapshot?.bvid == track.bvid else { return nil }
+        return archiveSnapshot?.archive
+    }
+
+    func loadPlayingArchive(bvid: String) async {
+        guard !Task.isCancelled, bvid == track.bvid else { return }
+        if let archive = playingArchive, !archive.pages.isEmpty { return }
+        guard let archive = await musicService.loadPlayingArchive(for: track),
+              !Task.isCancelled, bvid == track.bvid else { return }
+        archiveSnapshot = (bvid, archive)
+    }
     private var watchers: Set<AnyCancellable> = []
     private var itemWatchers: [String: Set<AnyCancellable>] = [:]
     private var backups: [String: [URL]] = [:]

@@ -100,6 +100,38 @@ import Foundation
         return PlaybackState.sanitizedSubtitles(cues)
     }
 
+    struct PlayingArchive {
+        let detail: BiliVideoDetail?
+        let pages: [BiliPage]
+
+        init(detail: BiliVideoDetail?, pages: [BiliPage]) {
+            self.detail = detail
+            var seen = Set<UInt64>()
+            self.pages = pages.sorted { $0.page < $1.page }.filter { seen.insert($0.cid).inserted }
+        }
+    }
+
+    func loadPlayingArchive(for track: DemoTrack) async -> PlayingArchive? {
+        let client = BiliDirectClient.shared
+        if let detail = try? await client.view(bvid: track.bvid) {
+            if !detail.pages.isEmpty { return PlayingArchive(detail: detail, pages: detail.pages) }
+            guard !Task.isCancelled else { return nil }
+            let pages = (try? await client.pageList(bvid: track.bvid)) ?? []
+            return PlayingArchive(detail: detail, pages: pages)
+        }
+        guard !Task.isCancelled else { return nil }
+
+        async let stats = try? client.archiveStat(bvid: track.bvid)
+        async let pages = try? client.pageList(bvid: track.bvid)
+        let (counts, pageList) = await (stats, pages)
+        let detail = counts.map {
+            BiliVideoDetail(title: track.title, pic: track.artworkURL, ownerName: track.artist,
+                            view: $0.view, like: $0.like, reply: $0.reply)
+        }
+        guard detail != nil || pageList?.isEmpty == false else { return nil }
+        return PlayingArchive(detail: detail, pages: pageList ?? [])
+    }
+
     /// Uploads one backup text to the worker's playlist backup route (the
     /// token rides the x-backup-token header, the payload as JSON body).
     /// Same failure doctrine as load: nil on any transport/status/decode

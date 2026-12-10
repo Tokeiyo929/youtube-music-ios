@@ -3936,10 +3936,13 @@ struct CorePlaybackTests {
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """
-        {"code":0,"message":"0","data":[{"cid":279787336,"part":"晴天","duration":269}]}
+        {"code":0,"message":"0","data":[{"cid":279787336,"page":1,"part":"晴天","duration":269},
+        null,{"cid":"279787337","page":"2","part":"现场版","duration":"212"},{"cid":279787336}]}
         """
-        precondition(BiliDirectClient.decodePagelistCID(Data(pageJSON.utf8)) == 279787336, "pagelist yields the first cid")
-        precondition(BiliDirectClient.decodePagelistCID(Data("{}".utf8)) == nil, "empty pagelist yields nothing")
+        let pageList = BiliDirectClient.decodePageList(Data(pageJSON.utf8))
+        precondition(pageList?.map(\.cid) == [279787336, 279787337], "pagelist keeps valid parts in order")
+        precondition(pageList?.last?.page == 2 && pageList?.last?.title == "现场版", "pagelist retains the part metadata")
+        precondition(BiliDirectClient.decodePageList(Data("{}".utf8)) == nil, "a missing pagelist yields nothing")
 
         // View decode: the detail card's owner and stats. Numeric and
         // string stat shapes both decode; ownerless or rejected bodies

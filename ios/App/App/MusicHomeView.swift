@@ -510,7 +510,8 @@ struct MusicHomeView: View {
     }
 
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let track = player.track
+        return VStack(alignment: .leading, spacing: 4) {
             // Title row carries YouTube Music's navigable chevron: the
             // arrow marks the song's album page one tap away.
             Button {
@@ -540,17 +541,20 @@ struct MusicHomeView: View {
                     .font(.subheadline)
                     .foregroundStyle(PlayerStyle.muted)
             }
-            if let detail = archiveDetail, detail.pages.count > 1 {
+            if let archive = player.playingArchive, archive.pages.count > 1 {
                 Button {
+                    let detail = archive.detail
+                    let title: String = detail.flatMap { $0.title.isEmpty ? nil : $0.title } ?? track.title
+                    let author: String = detail.flatMap { $0.ownerName.isEmpty ? nil : $0.ownerName } ?? track.artist
                     player.presentedSheet = .pages(PagesSheetData(
-                        bvid: player.track.bvid,
-                        title: detail.title.isEmpty ? player.track.title : detail.title,
-                        author: detail.ownerName,
-                        pic: detail.pic,
-                        pages: detail.pages
+                        bvid: track.bvid,
+                        title: title,
+                        author: author,
+                        pic: detail?.pic ?? track.artworkURL,
+                        pages: archive.pages
                     ))
                 } label: {
-                    Label("分 P 播放列表 · \(detail.pages.count) 首", systemImage: "music.note.list")
+                    Label("分 P 播放列表 · \(archive.pages.count) 首", systemImage: "music.note.list")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(PlayerStyle.muted)
                         .frame(minHeight: 44, alignment: .leading)
@@ -642,7 +646,8 @@ struct MusicHomeView: View {
     }
 
     private func playerColumn(proxy: GeometryProxy, showsQueuePane: Bool) -> some View {
-        VStack(spacing: 0) {
+        let bvid = player.track.bvid
+        return VStack(spacing: 0) {
             topBar
             ScrollView {
                 VStack(spacing: 14) {
@@ -677,7 +682,7 @@ struct MusicHomeView: View {
             playbackControls
             playerBottomActions(showsQueuePeek: !showsQueuePane)
         }
-        .task(id: player.track.bvid) { await fetchArchiveDetail(for: player.track.bvid) }
+        .task(id: bvid) { await player.loadPlayingArchive(bvid: bvid) }
         .background { trackBackdrop }
     }
 
@@ -843,10 +848,6 @@ struct MusicHomeView: View {
         )
     }
 
-    /// 视频详情卡：view(bvid) 的 UP 主与播放/点赞/评论。布局对齐 YTM 后
-    /// 从标题下挪进传输行下的 info 区，主骨架只留到队列 peek。拉取失败
-    /// 或风控拒绝时整卡隐藏——详情是增强不是依赖（这条接口的 WAF 放行
-    /// 本地 curl 探不到，CI 是唯一裁决）。
     private var videoDetailCard: some View {
         Group {
             if let detail = archiveDetail {
@@ -881,46 +882,12 @@ struct MusicHomeView: View {
         .padding(.top, 14)
     }
 
-    /// 随歌切换取详情，两腿梯子：view（带 UP 主）→ archive/stat（裸
-    /// 统计，作者名用搜索行的 artist 兜底）→ 整卡隐藏。run 47337938049
-    /// 证实 view 的 WAF 挑战按请求掷骰（同会话四拍全拦），所以第二条腿
-    /// 换端点画像而不是同端点重试。await 期间可能已切歌，旧 bvid 不回填；
-    /// 成败都打 stdout，控制台行是裁决证据（02 截图可能抢在超时前）。
-    private func fetchArchiveDetail(for bvid: String) async {
-        if let detail = try? await BiliDirectClient.shared.view(bvid: bvid) {
-            guard !Task.isCancelled, player.track.bvid == bvid else { return }
-            archiveSnapshot = (bvid, detail)
-            print("VIEW detail ok \(bvid) owner=\(detail.ownerName) view=\(detail.view)"); fflush(stdout)
-            return
-        }
-        guard !Task.isCancelled, player.track.bvid == bvid else { return }
-        if let stats = try? await BiliDirectClient.shared.archiveStat(bvid: bvid),
-           !Task.isCancelled, player.track.bvid == bvid {
-            archiveSnapshot = (bvid, BiliVideoDetail(
-                title: player.track.title,
-                pic: player.track.artworkURL,
-                ownerName: player.track.artist,
-                view: stats.view,
-                like: stats.like,
-                reply: stats.reply
-            ))
-            print("VIEW stat fallback ok \(bvid) artist=\(player.track.artist) view=\(stats.view)"); fflush(stdout)
-            return
-        }
-        print("VIEW detail unavailable for \(bvid)"); fflush(stdout)
-    }
-
-    @State private var archiveSnapshot: (bvid: String, detail: BiliVideoDetail)?
-
-    private var archiveDetail: BiliVideoDetail? {
-        guard archiveSnapshot?.bvid == player.track.bvid else { return nil }
-        return archiveSnapshot?.detail
-    }
+    private var archiveDetail: BiliVideoDetail? { player.playingArchive?.detail }
 
     private var trackShareURL: URL {
         let track = player.track
-        guard let detail = archiveDetail, detail.pages.count > 1,
-              let page = detail.pages.first(where: { $0.cid == track.cid && $0.page > 0 }) else { return track.bilibiliURL }
+        guard let pages = player.playingArchive?.pages, pages.count > 1,
+              let page = pages.first(where: { $0.cid == track.cid && $0.page > 0 }) else { return track.bilibiliURL }
         return TrackLink.url(for: track.bvid, page: page.page)
     }
 

@@ -580,9 +580,7 @@ struct PagesDetailView: View {
     let sheet: PagesSheetData
 
     var body: some View {
-        var seen: Set<UInt64> = []
-        let pages = sheet.pages.sorted { $0.page < $1.page }
-            .filter { $0.cid != 0 && seen.insert($0.cid).inserted }
+        let pages = sheet.pages
         let items = pages.map { page in
             BiliSearchItem(bvid: sheet.bvid, title: page.title.isEmpty ? "P\(page.page)" : page.title,
                            author: sheet.author, durationSeconds: page.seconds, pic: sheet.pic, play: 0)
