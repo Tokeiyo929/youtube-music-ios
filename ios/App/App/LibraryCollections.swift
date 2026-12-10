@@ -403,68 +403,100 @@ struct FavFolderPickerSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                switch player.favFolderPickerState {
-                case .idle, .loading:
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("正在加载收藏夹…")
-                            .foregroundStyle(Color.secondary)
-                    }
-                case .needLogin:
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("未登录 B 站")
-                            .font(.headline)
-                        Text("在「B 站字幕登录」里填入 SESSDATA 后重试。")
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
-                    }
-                case .failed:
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("加载失败")
-                            .font(.headline)
-                        Button("重试") { player.loadFavFolders() }
-                    }
-                case .loaded:
-                    // List+switch 深上下文里 ForEach 对成员属性的泛型推断悬崖:
-                    // keypath \.id 推不出 → Data 重载淘汰,级联飘到 Binding 重载。
-                    // 局部 let 提取具体数组类型一刀切开(同 QueueView 悬崖家族)。
-                    let folders = player.favFolders
-                    if folders.isEmpty {
-                        Text("没有自建收藏夹")
-                            .foregroundStyle(Color.secondary)
-                    }
-                    ForEach(folders, id: \.id) { folder in
-                        Button {
-                            onPick(folder.id)
-                            player.isFavPickerPresented = false
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(folder.title)
-                                    Text("\(folder.mediaCount) 个视频")
-                                        .font(.footnote)
-                                        .foregroundStyle(Color.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.tertiaryLabel)
-                            }
-                        }
-                        .foregroundStyle(Color.primary)
+            favPickerList
+                .navigationTitle("选择收藏夹")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("取消") { player.isFavPickerPresented = false }
                     }
                 }
-            }
-            .navigationTitle("选择收藏夹")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("取消") { player.isFavPickerPresented = false }
-                }
-            }
-            .onAppear { player.loadFavFolders() }
+                .onAppear { player.loadFavFolders() }
         }
+    }
+
+    // List+switch 深上下文整表达式 type-check 超时(run 48566762504):
+    // switch 四 case 内联大表达式+ForEach 嵌套把 body 撑爆。拆层——
+    // switch 只分发,每个 case 一条成员引用。
+    @ViewBuilder
+    private var favPickerList: some View {
+        List {
+            switch player.favFolderPickerState {
+            case .idle, .loading:
+                favPickerLoadingRow
+            case .needLogin:
+                favPickerNeedLoginView
+            case .failed:
+                favPickerFailedView
+            case .loaded:
+                favPickerLoadedRows
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var favPickerLoadingRow: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text("正在加载收藏夹…")
+                .foregroundStyle(Color.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var favPickerNeedLoginView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("未登录 B 站")
+                .font(.headline)
+            Text("在「B 站字幕登录」里填入 SESSDATA 后重试。")
+                .font(.footnote)
+                .foregroundStyle(Color.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var favPickerFailedView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("加载失败")
+                .font(.headline)
+            Button("重试") { player.loadFavFolders() }
+        }
+    }
+
+    @ViewBuilder
+    private var favPickerLoadedRows: some View {
+        // List+switch 深上下文里 ForEach 对成员属性的泛型推断悬崖:
+        // keypath \.id 推不出 → Data 重载淘汰,级联飘到 Binding 重载。
+        // 局部 let 提取具体数组类型一刀切开(同 QueueView 悬崖家族)。
+        let folders = player.favFolders
+        if folders.isEmpty {
+            Text("没有自建收藏夹")
+                .foregroundStyle(Color.secondary)
+        }
+        ForEach(folders, id: \.id) { folder in
+            favFolderRow(folder)
+        }
+    }
+
+    private func favFolderRow(_ folder: BiliFavFolderSummary) -> some View {
+        Button {
+            onPick(folder.id)
+            player.isFavPickerPresented = false
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folder.title)
+                    Text("\(folder.mediaCount) 个视频")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote)
+                    .foregroundStyle(Color.tertiaryLabel)
+            }
+        }
+        .foregroundStyle(Color.primary)
     }
 }
 
