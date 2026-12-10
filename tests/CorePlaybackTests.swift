@@ -141,6 +141,7 @@ struct CorePlaybackTests {
         shortcutRouteChecks()
         carplayCatalogChecks()
         keyboardRouteChecks()
+        splitSidebarChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -5086,6 +5087,25 @@ struct CorePlaybackTests {
                      "an unmapped key resolves to nothing")
         precondition(KeyboardRoute.action(forKey: "", shift: false) == nil,
                      "an empty key resolves to nothing")
+    }
+
+    /// feat 117 iPad 分栏侧栏: the sidebar's item list is the single
+    /// source both presentations render — row order must equal tab order
+    /// (the tab bar and the sidebar are the same navigation), titles and
+    /// glyphs are the literals smoke screenshots and accessibility read,
+    /// and MusicTab stays Hashable because TabView's selection binding
+    /// and the sidebar's ForEach id both key on it.
+    static func splitSidebarChecks() {
+        precondition(SplitSidebar.items.count == 3,
+                     "the sidebar carries exactly the three root tabs")
+        precondition(SplitSidebar.items.map(\.tab) == [.home, .search, .library],
+                     "sidebar rows keep the tab bar's order: home, search, library")
+        precondition(SplitSidebar.items.map(\.title) == ["首页", "搜索", "曲库"],
+                     "sidebar titles match the tab bar labels verbatim")
+        precondition(SplitSidebar.items.map(\.icon) == ["house.fill", "magnifyingglass", "bookmark"],
+                     "sidebar glyphs match the tab bar icons verbatim")
+        precondition(Set([MusicTab.home, .search, .library]).count == 3,
+                     "MusicTab stays Hashable and distinct for selection keys")
     }
 }
 

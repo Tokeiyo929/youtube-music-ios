@@ -47,27 +47,56 @@ struct MusicHomeView: View {
         }
     }
 
+    /// feat 117 分栏详情列: the selected tab's content view, reused
+    /// verbatim from the TabView legs — the mini player rides this column
+    /// only, so the sidebar stays full height.
+    private var detailPane: some View {
+        Group {
+            switch player.selectedTab {
+            case .home: HomeFeedView()
+            case .search: MusicSearchView()
+            case .library: LibraryView()
+            }
+        }
+        .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+    }
+
     var body: some View {
         @Bindable var player = player
         ZStack {
-            TabView(selection: $player.selectedTab) {
-                HomeFeedView()
-                    .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
-                    .tag(MusicTab.home)
-                    .tabItem { Label("首页", systemImage: "house.fill") }
+            if horizontalSizeClass == .regular {
+                // feat 117 iPad 分栏壳: regular 横向宽度把底部 tab 栏换成
+                // 左侧侧栏——行清单与底部 tab 栏同序同源 (SplitSidebar.items),
+                // 选中态走同一 selectedTab 绑定; 详情列就是原 tab 的内容
+                // 视图原样复用, MiniPlayerBar 只挂详情列 (YTM web: 侧栏
+                // 通高, 播放条只压内容)。irregular (iPhone) 原样走底部 tab
+                // 栏, 零变化。
+                HStack(spacing: 0) {
+                    SplitSidebarColumn(player: player)
+                    detailPane
+                }
+                .allowsHitTesting(!player.isPlayerPresented)
+                .accessibilityHidden(player.isPlayerPresented)
+            } else {
+                TabView(selection: $player.selectedTab) {
+                    HomeFeedView()
+                        .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+                        .tag(MusicTab.home)
+                        .tabItem { Label("首页", systemImage: "house.fill") }
 
-                MusicSearchView()
-                    .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
-                    .tag(MusicTab.search)
-                    .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+                    MusicSearchView()
+                        .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+                        .tag(MusicTab.search)
+                        .tabItem { Label("搜索", systemImage: "magnifyingglass") }
 
-                LibraryView()
-                    .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
-                    .tag(MusicTab.library)
-                    .tabItem { Label("曲库", systemImage: "bookmark") }
+                    LibraryView()
+                        .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+                        .tag(MusicTab.library)
+                        .tabItem { Label("曲库", systemImage: "bookmark") }
+                }
+                .allowsHitTesting(!player.isPlayerPresented)
+                .accessibilityHidden(player.isPlayerPresented)
             }
-            .allowsHitTesting(!player.isPlayerPresented)
-            .accessibilityHidden(player.isPlayerPresented)
 
             if player.isPlayerPresented {
                 playerSurface
@@ -1146,5 +1175,45 @@ private struct KeyboardProxy: View {
         .opacity(0)
         .frame(width: 0, height: 0)
         .allowsHitTesting(false)
+    }
+}
+
+/// feat 117 分栏侧栏: the regular-width navigation column (YTM web's
+/// left sidebar). Rows are the same tab list the bottom bar shows
+/// (SplitSidebar.items) in the same order; selection writes the same
+/// selectedTab the tab bar's binding writes, so the smoke harness and
+/// quick actions keep driving identical state. Chrome colors are
+/// absolute (PlayerStyle parity) — no tint-relative styles inside a
+/// Button (hierarchy-foreground lesson).
+private struct SplitSidebarColumn: View {
+    let player: MusicPlayerModel
+
+    private let accent = Color(red: 0.80, green: 0.11, blue: 0.15)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(SplitSidebar.items, id: \.tab) { item in
+                let isSelected = player.selectedTab == item.tab
+                Button {
+                    player.selectedTab = item.tab
+                } label: {
+                    Label(item.title, systemImage: item.icon)
+                        .font(.system(size: 16, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? accent : Color(uiColor: .label))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(isSelected ? accent.opacity(0.12) : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.title)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 16)
+        .padding(.horizontal, 10)
+        .frame(width: 220, alignment: .topLeading)
     }
 }

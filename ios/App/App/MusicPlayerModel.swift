@@ -8,14 +8,6 @@ import Combine
 import CoreImage.CIFilterBuiltins
 import Network
 
-/// Root navigation tabs (YTM's bottom tab bar: 首页/搜索/曲库, 图4). The
-/// old library/search sheets became tabs; the original presenting flags
-/// survive as computed bridges so the smoke harness, menus, quick actions
-/// and widget commands keep driving the same flags untouched.
-enum MusicTab: Hashable {
-    case home, search, library
-}
-
 enum PlayerSheet: Identifiable {
     case queue, lyrics, cache, shareCard, recap, diagnostics, preferences, account
     case history, listenLater, liked, favoritesImport, artists, albums
