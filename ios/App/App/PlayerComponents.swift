@@ -547,3 +547,114 @@ struct DanmakuHeatStrip: View {
         }
     }
 }
+
+/// feat 141 投币 sheet（B 站 web 端投币面板的同源简化）：预检
+/// archive/coins 读已投枚数，1/2 枚双档 POST coin/add。未登录（无
+/// SESSDATA）与拒绝都有确定性降级面——CI 无凭据，未登录面就是
+/// smoke 的稳定截图表面。成功后留在 sheet 内推进本地计数并提示，
+/// 与 B 站 web 端一致不自动关闭。自包 NavigationStack（工具栏只有
+/// 包在 NavigationStack 里才渲染，sheet-bare-presentation 教训）。
+struct CoinSheetView: View {
+    let bvid: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var status: BiliCoinStatus?
+    @State private var hint: String?
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Image(systemName: "bitcoinsign.circle.fill")
+                    .font(.system(size: 44))
+                    .foregroundStyle(Color.yellow)
+                Text("投币支持这个视频").font(.title3.bold())
+                statusLine
+                HStack(spacing: 12) {
+                    coinButton(multiply: 1, title: "投 1 枚")
+                    coinButton(multiply: 2, title: "投 2 枚")
+                }
+                if let hint {
+                    Text(hint)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                Spacer()
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .navigationTitle("投币")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await preflight() }
+        }
+    }
+
+    @ViewBuilder private var statusLine: some View {
+        switch status {
+        case .coined(let n):
+            Text(n == 0 ? "还没有给这个视频投过硬币" : "已投 \(n) 枚硬币")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        case .notLoggedIn:
+            Text("登录后才能投币：到「设置 → 账号」填入 B 站凭据")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        case .rejected:
+            Text("投币状态获取失败，稍后再试")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        case nil:
+            Text("正在查询投币状态…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func coinButton(multiply: Int, title: String) -> some View {
+        let remaining = BiliCoin.remaining(status: status)
+        let enabled = !busy && remaining >= multiply
+        return Button(title) {
+            guard enabled else { return }
+            busy = true
+            Haptics.tap()
+            Task { await coin(multiply: multiply) }
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(Color.yellow)
+        .foregroundStyle(Color.black)
+        .disabled(!enabled)
+    }
+
+    private func preflight() async {
+        do {
+            status = try await BiliDirectClient.shared.coinStatus(bvid: bvid)
+        } catch {
+            status = .rejected
+        }
+    }
+
+    private func coin(multiply: Int) async {
+        do {
+            switch try await BiliDirectClient.shared.coinVideo(bvid: bvid, multiply: multiply) {
+            case .ok:
+                Haptics.success()
+                if case let .coined(n) = status { status = .coined(n + multiply) }
+                else { status = .coined(multiply) }
+                hint = "投币成功，谢谢支持！"
+            case .notLoggedIn:
+                status = .notLoggedIn
+                hint = "登录后才能投币"
+            case .rejected:
+                hint = "投币失败，稍后再试"
+            }
+        } catch {
+            hint = "投币失败，稍后再试"
+        }
+        busy = false
+    }
+}

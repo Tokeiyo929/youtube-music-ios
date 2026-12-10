@@ -1130,6 +1130,13 @@ extension MusicHomeView {
             // 据), 还原偏好归 0+resume 点原样归还; done.txt 终局自 139 移交。
             print("HARNESS introSkipProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runIntroSkipProbe() }
+        }, coinProbe: {
+            // 141-coin-sheet (feat 141 投币) 尾窗: 140 移交链尾后走单拍——
+            // presentedSheet = .coin(在播曲) 打开投币 sheet, CI 无凭据
+            // preflight 确定性落 .notLoggedIn 降级面 (零网络腿), 双钮禁点
+            // 是稳定截图表面; 还原关 sheet 净零; done.txt 终局自 140 移交。
+            print("HARNESS coinProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCoinProbe() }
         })
     }
 
@@ -6340,9 +6347,42 @@ extension MusicHomeView {
         LocalIntroSkip.set(seconds: 0)
         if let savedResume { LocalResumePosition.save(mounted, seconds: savedResume) }
         player.note("intro skip probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (140 移交自 139)。
-        TestHarness.finishSmoke()
+        // done.txt 终局移交 141 (单点随链生长迁移, 链尾唯一持有者)。
         TestHarness.writeMarker(mode: "smoke", name: "140-intro-skip-restored")
+    }
+
+    // 141-coin-sheet (feat 141 投币): 链尾单拍净零探测——presentedSheet
+    // = .coin(在播曲 bvid) 打开投币 sheet。CI 无 SESSDATA, preflight 在
+    // coinStatus 守门处确定性短路成 .notLoggedIn (零网络腿), sheet 落
+    // 「登录后才能投币」降级面且双钮禁点 (remaining=0), 这是本拍的稳定
+    // 截图表面; note 链报呈现态; ack 后关 sheet 还原净零; done.txt 终局
+    // 自 140 移交 (单点随链生长迁移)。
+    func runCoinProbe() async {
+        // 链门: 140 的 restored marker (双门分离契约)。
+        print("HARNESS coinProbe: waiting for 140 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("140-intro-skip-restored", retries: 3840) { cont.resume() }
+        }
+
+        // 拍1: 打开投币 sheet——镜像投币 chip 的直注路径 (presentedSheet
+        // = .coin), 免走 UI 命中。
+        let bvid = player.track.bvid
+        player.presentedSheet = .coin(bvid)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS coinProbe: presented coin sheet bvid=\(bvid)"); fflush(stdout)
+        player.note("coin probe presented bvid=\(bvid)")
+        TestHarness.writeMarker(mode: "smoke", name: "141-coin-sheet")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("141-coin-sheet") { cont.resume() }
+        }
+
+        // 还原: 关 sheet 净零。队列/播放本 probe 全程未碰。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("coin probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (141 移交自 140)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "141-coin-sheet-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

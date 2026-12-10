@@ -167,6 +167,7 @@ struct MusicHomeView: View {
         case let .season(season): playerDetailSheet { SeasonDetailView(season: season) }
         case let .pages(data): playerDetailSheet { PagesDetailView(sheet: data) }
         case let .comments(bvid): CommentsView(bvid: bvid)
+        case let .coin(bvid): CoinSheetView(bvid: bvid)
         case let .related(bvid): playerDetailSheet { RelatedVideosView(bvid: bvid) }
         }
     }
@@ -1046,6 +1047,21 @@ struct MusicHomeView: View {
                 .lineLimit(1)
             }
             .accessibilityLabel("评论")
+            // feat 141 Coin chip, bilibili's coin entry: opens the coin
+            // sheet (archive/coins preflight + coin/add POST). Icon-only —
+            // CJK glyphs vanish under minimumScaleFactor chips (CI
+            // 46895213889), same reason the comments count is raw digits.
+            Button {
+                Haptics.tap()
+                player.presentedSheet = .coin(player.track.bvid)
+            } label: {
+                Image(systemName: "bitcoinsign.circle.fill")
+                    .padding(.horizontal, 14)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(PlayerStyle.surface, in: Capsule())
+                    .lineLimit(1)
+            }
+            .accessibilityLabel("投币")
             // Save chip, YouTube Music's save-to-playlist menu: every local
             // list toggles the playing track's membership; 新建歌单 creates
             // a list with the track already in it.

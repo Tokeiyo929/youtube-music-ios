@@ -86,6 +86,7 @@ struct CorePlaybackTests {
         playHistorySearchChecks()
         playHistoryArtistChecks()
         biliDirectChecks()
+        coinChecks()
         relatedDecodeChecks()
         rankingDecodeChecks()
         catalogRefreshChecks()
@@ -4814,6 +4815,39 @@ struct CorePlaybackTests {
         precondition(thread?.comments.count == 2 && thread?.comments[0].id == "888", "thread rows decode in order")
         precondition(thread?.comments[1].message == "第二条", "the second thread row decodes")
         precondition(BiliThreadPage.decode(Data("{\"code\":12006}".utf8)) == nil, "a thread rejection body decodes nil")
+    }
+
+    /// feat 141 投币纯函数面：multiply 只许 1/2、payload 与评论族同门禁、
+    /// remaining 驱动双钮禁点面（未登录/拒绝/超额全 0，服务端历史值 >2
+    /// 钳 0），archive/coins 的 multiply 数字/字符串双兼容、缺省视 0、
+    /// -101 未登录、其他 code 拒绝、无 code 挑战归 nil。
+    static func coinChecks() {
+        precondition(BiliCoin.validMultiply(1) == 1 && BiliCoin.validMultiply(2) == 2, "the two official multiplies pass")
+        precondition(BiliCoin.validMultiply(0) == nil && BiliCoin.validMultiply(3) == nil
+                     && BiliCoin.validMultiply(-1) == nil, "out-of-family multiplies are refused")
+        let knownAid: UInt64 = 116708824058879
+        precondition(BiliCoin.payload(aid: knownAid, multiply: 2, csrf: "jct-token") == "aid=116708824058879&multiply=2&sel=1&csrf=jct-token",
+                     "the coin/add body keeps the aid/multiply/sel/csrf order")
+        precondition(BiliCoin.remaining(status: .coined(0)) == 2 && BiliCoin.remaining(status: .coined(1)) == 1
+                     && BiliCoin.remaining(status: .coined(2)) == 0, "remaining counts down from the coined total")
+        precondition(BiliCoin.remaining(status: .coined(3)) == 0 && BiliCoin.remaining(status: .coined(9)) == 0,
+                     "a coined total above the cap clamps to zero")
+        precondition(BiliCoin.remaining(status: .notLoggedIn) == 0 && BiliCoin.remaining(status: .rejected) == 0
+                     && BiliCoin.remaining(status: nil) == 0, "undetermined statuses leave nothing to spend")
+        precondition(BiliCoin.status(from: Data("{\"code\":0,\"data\":{\"multiply\":1}}".utf8)) == .coined(1),
+                     "a numeric multiply decodes")
+        precondition(BiliCoin.status(from: Data("{\"code\":0,\"data\":{\"multiply\":\"2\"}}".utf8)) == .coined(2),
+                     "a string-shaped multiply decodes")
+        precondition(BiliCoin.status(from: Data("{\"code\":0,\"data\":{}}".utf8)) == .coined(0)
+                     && BiliCoin.status(from: Data("{\"code\":0}".utf8)) == .coined(0),
+                     "an absent multiply reads as never coined")
+        precondition(BiliCoin.status(from: Data("{\"code\":-101,\"message\":\"账号未登录\"}".utf8)) == .notLoggedIn,
+                     "an unauthenticated body maps to notLoggedIn")
+        precondition(BiliCoin.status(from: Data("{\"code\":-412,\"message\":\"请求被拦截\"}".utf8)) == .rejected,
+                     "a rejection body maps to rejected")
+        precondition(BiliCoin.status(from: Data("{\"v_voucher\":\"challenge\"}".utf8)) == nil
+                     && BiliCoin.status(from: Data("not-json".utf8)) == nil,
+                     "a challenge body or garbage decodes nil")
     }
 
     static func relatedDecodeChecks() {

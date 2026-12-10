@@ -26,6 +26,8 @@ enum PlayerSheet: Identifiable {
     case season(BiliSeason)
     case pages(PagesSheetData)
     case comments(String)
+    /// feat 141 投币:B 站 web 端投币面板,参数是该视频 bvid。
+    case coin(String)
     case related(String)
 
     var id: String {
@@ -56,6 +58,7 @@ enum PlayerSheet: Identifiable {
         case .season: "season"
         case let .pages(data): "pages-\(data.bvid)"
         case let .comments(bvid): "comments-\(bvid)"
+        case let .coin(bvid): "coin-\(bvid)"
         case let .related(bvid): "related-\(bvid)"
         }
     }
