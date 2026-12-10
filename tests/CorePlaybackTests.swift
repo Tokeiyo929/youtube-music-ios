@@ -4494,7 +4494,7 @@ struct CorePlaybackTests {
         let popularJSON = """
         {"code":0,"data":{"list":[
         {"bvid":"BV1GJ411x7h7","title":"晴天","author":"周杰伦","play":181731286,
-         "duration":269,"pic":"http://i0.hdslb.com/bfs/archive/p.jpg"},
+         "duration":269,"pic":"//i0.hdslb.com/bfs/archive/p.jpg"},
         {"bvid":"BV1numSec","title":"秒","author":"x","play":5,"duration":688,"pic":""},
         {"bvid":"BV1strSec","title":"串","author":"x","play":6,"duration":"3:08","pic":""},
         {"bvid":"","title":"no bvid","author":"x","play":1,"duration":60,"pic":""},
@@ -4511,7 +4511,7 @@ struct CorePlaybackTests {
                      && popularRows?.first?.play == 181731286, "flat numeric seconds and author/play land in the item")
         precondition(popularRows?[1].durationSeconds == 688 && popularRows?[2].durationSeconds == 188,
                      "numeric 688 stays flat; the m:ss string 3:08 parses to 188")
-        precondition(popularRows?.last?.pic?.absoluteString == "https://i0.hdslb.com/bfs/archive/p.jpg",
+        precondition(popularRows?.first?.pic?.absoluteString == "https://i0.hdslb.com/bfs/archive/p.jpg",
                      "protocol-relative pic gains https")
         // The precious envelope wraps extra title/explain fields before the
         // list; the decode must survive and read the same list.
