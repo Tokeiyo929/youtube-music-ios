@@ -5345,8 +5345,9 @@ extension MusicHomeView {
     }
 
     // 110-history-bucket: 历史页日/周/月聚合粒度的净零尾窗——26-history-page
-    // 的免挂流种子/还原契约加双拍。种子从播放队列前 4 行派生 (孤儿行保底,
-    // 覆盖标题/封面快照分支), 时间戳按 [今天, -26天, -27天, -400天] 铺:
+    // 的免挂流种子/还原契约加双拍。种子键全程合成 (历史页按 bvid 键渲染
+    // 快照标题/封面, 孤儿行同款 saveTitle/savePic), 时间戳按 [今天,
+    // -26天, -27天, -400天] 铺:
     // day 模式拆五节 (含孤儿行的昨天); week 模式把 -26/-27 两天折进同一
     // 自然周 (周一起算)、孤儿行折进本周; month 模式把同月两天折进上个月
     // ——一处种子同时钉三种聚合的折叠与节序。先拍默认 day, 再写
@@ -5360,31 +5361,18 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("109-resume-row-restored", retries: 3840) { cont.resume() }
         }
-        print("HARNESS historyBucketProbe probe: seeding history from queue"); fflush(stdout)
+        print("HARNESS historyBucketProbe probe: seeding history page (synthetic keys)"); fflush(stdout)
         let defaults = UserDefaults.standard
         let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
         let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
         let oldRecent = player.recentBvids
         let oldBucket = defaults.object(forKey: "historyBucket")
-        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
-        guard seedBvids.count >= 2 else {
-            // 裸底也照契约收尾 (done.txt 单点已移交 111), 只拍默认态不种子。
-            print("HARNESS historyBucketProbe probe: queue too small, bare capture"); fflush(stdout)
-            player.isLibraryPresented = true
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            player.isHistoryPresented = true
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket")
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                TestHarness.waitForAck("110-history-bucket") { cont.resume() }
-            }
-            player.isHistoryPresented = false
-            player.isLibraryPresented = false
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            player.note("history bucket probe bare (queue too small)")
-            TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket-restored")
-            return
-        }
+        // 种子键全程合成: CI 尾窗的队列是 harnessSeedQueue 的 5 行共用
+        // bilibiliSample bvid, 队列派生去重恒 1 行, 原版 guard 裸底在 CI
+        // 必走 (48577326511: -week marker 永不落笔 → png 缺 → 判定链
+        // 静默 exit 1)。历史页按 bvid 键渲染快照标题/封面 (孤儿行同款
+        // saveTitle/savePic), 合成键即确定表面, 不依赖队列。
+        let seedBvids = ["BV1FT30Bucket0", "BV1FT30Bucket1", "BV1FT30Bucket2", "BV1FT30Bucket3"]
         let now = Date()
         let offsets: [TimeInterval] = [0, -26 * 86400, -27 * 86400, -400 * 86400]
         var entries: [String: Double] = [:]
@@ -5394,6 +5382,12 @@ extension MusicHomeView {
         entries["BV1FT30Orphan0"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
         LocalPlayHistory.saveTitle("历史快照样例", for: "BV1FT30Orphan0")
         LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
+        // 合成种子键无库内行可借标题/封面, 各自落快照 (ASCII 名防 CJK
+        // 截断契约), 页面渲染与孤儿行同构。
+        for (index, bvid) in seedBvids.enumerated() {
+            LocalPlayHistory.saveTitle("bucket\(index)", for: bvid)
+            LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: bvid)
+        }
         player.harnessSeedHistoryPage(entries: entries)
         let dayBuckets = LocalPlayHistory.groups(from: player.historyTally())
         print("HARNESS historyBucketProbe probe: seeded \(entries.count) entries day=\(dayBuckets.map(\.label))"); fflush(stdout)

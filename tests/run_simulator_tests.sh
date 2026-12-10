@@ -646,10 +646,29 @@ if [ ! -f "$directory/done.txt" ]; then
   tail -60 "$mode-console.txt" || true
   exit 1
 fi
-test -f "$directory/done.txt"
-test "$(cat "$directory/done.txt")" = PASS
-grep -qx 'RESULT: ALL PASS' "$directory/result.txt"
-for name in $names; do test -s "$mode/$name.png"; done
+# done.txt exists but says FAIL, the result verdict mismatches, or any
+# expected png is missing/empty: each of these exits 1 silently under
+# set -e today. Name the failure and dump the console tail so a failing
+# probe/verdict reports itself the way the done.txt-MISSING branch does.
+if [ "$(cat "$directory/done.txt")" != PASS ]; then
+  echo "== done.txt=$(cat "$directory/done.txt"); smoke-console tail =="
+  tail -60 "$mode-console.txt" || true
+  exit 1
+fi
+grep -qx 'RESULT: ALL PASS' "$directory/result.txt" || {
+  echo "== result.txt verdict mismatch: $(cat "$directory/result.txt"); smoke-console tail =="
+  tail -60 "$mode-console.txt" || true
+  exit 1
+}
+missing=""
+for name in $names; do
+  if [ ! -s "$mode/$name.png" ]; then missing="$missing $name"; fi
+done
+if [ -n "$missing" ]; then
+  echo "== smoke png missing/empty:$missing =="
+  tail -60 "$mode-console.txt" || true
+  exit 1
+fi
 # The app may keep the SwiftUI run loop alive after writing the evidence files.
 # Evidence completion is the contract for this runner, so terminate that test-only process.
 if kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null || true; fi
