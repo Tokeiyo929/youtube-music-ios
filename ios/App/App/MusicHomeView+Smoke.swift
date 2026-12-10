@@ -1062,9 +1062,16 @@ extension MusicHomeView {
         }, shareOutboundProbe: {
             // 132-share-outbound (feat 132 出站深链生成器) 尾窗: 生成→
             // parse→路由闭环拍 (AppDeepLink 产 URL 原路消费落详情 sheet)
-            // + 空名负拍, 免挂流, 净零还原; finishSmoke 终局在此链尾。
+            // + 空名负拍, 免挂流, 净零还原。
             print("HARNESS shareOutboundProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runShareOutboundProbe() }
+        }, searchDurationProbe: {
+            // 133-search-duration (feat 133 搜索时长筛选) 尾窗: harness
+            // 种子自驱双拍 (06-queue-filter 模式) — 全部时长缺省拍 +
+            // 10分钟内带参拍, chips 激活态+行数经 harnessSearchResults
+            // 侧门走 note 链, 净零还原; finishSmoke 终局自 132 移交。
+            print("HARNESS searchDurationProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSearchDurationProbe() }
         })
     }
 
@@ -5794,9 +5801,71 @@ extension MusicHomeView {
         player.harnessRefreshPlaylists()
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("outbound probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (132 移交自 131)。
-        TestHarness.finishSmoke()
+        // done.txt 终局移交 133 (fa90ceb 契约: 移交=摘调用)。
         TestHarness.writeMarker(mode: "smoke", name: "132-share-outbound-restored")
+    }
+
+    // 133-search-duration (feat 133 搜索时长筛选) 的净零双拍——06-queue
+    // -filter 自驱种子模式 (probe 打不进 MusicSearchView 的内部 @State):
+    // 拍1 全部时长 (rawValue 0, 不带 duration 参数) 起搜, 拍2 10分钟内
+    // (rawValue 1, search/type 带 duration=1) 重呈现重搜; chips 激活态
+    // 与结果行数经 harnessSearchResults 侧门走 note 链判据, 截图冻结
+    // 两拍的 chips 行+结果列表。还原=清种子+清侧门+关 sheet, 队列/播放
+    // 全程未碰。finishSmoke 单点终局从 132 移交到此 (fa90ceb 契约:
+    // 移交=摘调用)。
+    private func runSearchDurationProbe() async {
+        // 链门: 132 的 restored marker (双门分离契约)。
+        print("HARNESS searchDurationProbe: waiting for 132 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("132-share-outbound-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.harnessSearchResults = nil
+
+        // 拍1: 全部时长——0 是空参数缺省, 种子只武装查询词。
+        print("HARNESS searchDurationProbe: beat1 seed query duration=all"); fflush(stdout)
+        player.harnessSearchQuery = "陈奕迅"
+        player.harnessSearchDuration = 0
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        let beat1Rows = player.harnessSearchResults?.count ?? -1
+        print("HARNESS searchDurationProbe: beat1 rows=\(beat1Rows)"); fflush(stdout)
+        player.note("duration all rows=\(beat1Rows)")
+        TestHarness.writeMarker(mode: "smoke", name: "133-search-duration")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("133-search-duration") { cont.resume() }
+        }
+
+        // 拍2: 10分钟内——重呈现先关后开 (sheet-and-cover 铁律), 同查询
+        // 换时长档, 行数差异只走 note 不做硬断言 (网络侧结果集不归
+        // probe 裁决, 参数映射由 core 钉测盖)。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS searchDurationProbe: beat2 seed query duration=under10"); fflush(stdout)
+        player.harnessSearchQuery = "陈奕迅"
+        player.harnessSearchDuration = 1
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        let beat2Rows = player.harnessSearchResults?.count ?? -1
+        print("HARNESS searchDurationProbe: beat2 rows=\(beat2Rows)"); fflush(stdout)
+        player.note("duration under10 rows=\(beat2Rows)")
+        TestHarness.writeMarker(mode: "smoke", name: "133-search-duration-narrow")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("133-search-duration-narrow") { cont.resume() }
+        }
+
+        // 还原: 关 sheet + 清种子 + 清侧门, 净零。队列/播放本 probe
+        // 全程未碰。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSearchQuery = nil
+        player.harnessSearchDuration = nil
+        player.harnessSearchResults = nil
+        player.note("duration probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (133 移交自 132)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "133-search-duration-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

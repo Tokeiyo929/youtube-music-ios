@@ -1057,9 +1057,9 @@ final class BiliDirectClient {
         buvidCookie = "buvid3=\(uuid)infoc"
     }
 
-    func search(keyword: String, page: Int = 1, order: String = "") async throws -> [BiliSearchItem] {
+    func search(keyword: String, page: Int = 1, order: String = "", duration: Int = 0) async throws -> [BiliSearchItem] {
         let key = try await wbiKeyWithRefresh()
-        let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key, order: order)
+        let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key, order: order, duration: duration)
         if let items = BiliSearch.decode(signedData), !items.isEmpty { return items }
         let challenge = BiliSearch.isChallenge(signedData)
         // The response body is the only evidence of which shape broke the
@@ -1347,7 +1347,7 @@ final class BiliDirectClient {
 
     /// signed 走 wbi/search/type（query 自带 w_rid），unsigned 走老接口。
     /// searchType 缺省 video；用户搜索传 bili_user。
-    private func searchData(keyword: String, page: Int, signed: Bool, key: String?, searchType: String = "video", order: String = "", tids: UInt64? = nil) async throws -> Data {
+    private func searchData(keyword: String, page: Int, signed: Bool, key: String?, searchType: String = "video", order: String = "", tids: UInt64? = nil, duration: Int = 0) async throws -> Data {
         var params: [String: String] = [
             "search_type": searchType,
             "keyword": keyword,
@@ -1363,6 +1363,11 @@ final class BiliDirectClient {
         // 依赖下面的检索词兜底）。
         if let tids {
             params["tids"] = String(tids)
+        }
+        // 时长筛选：0（全部）是空参数缺省，只有显式选档才带 duration
+        // 参数；签名腿与降级腿同享（与 order 同构）。
+        if duration > 0 {
+            params["duration"] = String(duration)
         }
         var path = "search/type"
         if signed {

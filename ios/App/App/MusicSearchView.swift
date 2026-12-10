@@ -19,6 +19,7 @@ struct MusicSearchView: View {
     @State private var users: [BiliSearchUser] = []
     @State private var kind: MusicSearchKind = .videos
     @State private var sort: MusicSearchSort = .comprehensive
+    @State private var durationFilter: MusicSearchDuration = .all
     @State private var isSearching = false
     @State private var failure = false
     @State private var paginationFailed = false
@@ -115,7 +116,7 @@ struct MusicSearchView: View {
             do {
                 switch scope {
                 case .videos:
-                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, order: order)
+                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, order: order, duration: durationFilter.rawValue)
                     guard !Task.isCancelled, searchGeneration == generation else { return }
                     results = hits
                     hasMoreResults = !hits.isEmpty
@@ -148,7 +149,7 @@ struct MusicSearchView: View {
             do {
                 switch scope {
                 case .videos:
-                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, page: nextPage, order: order)
+                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, page: nextPage, order: order, duration: durationFilter.rawValue)
                     guard !Task.isCancelled, searchGeneration == generation else { return }
                     var known = Set(results.map(\.bvid))
                     let fresh = hits.filter { known.insert($0.bvid).inserted }
@@ -199,6 +200,14 @@ struct MusicSearchView: View {
             // wbi-signed result list instead of the empty state.
             if let seed = player.harnessSearchQuery {
                 player.harnessSearchQuery = nil
+                // 133-search-duration rides the same seed contract: the
+                // probe can't reach this sheet's internal @State, so the
+                // duration chip is armed before presentation and consumed
+                // exactly once here.
+                if let duration = player.harnessSearchDuration {
+                    durationFilter = MusicSearchDuration(rawValue: max(0, duration)) ?? .all
+                    player.harnessSearchDuration = nil
+                }
                 runSearch(seed)
             }
         }
@@ -510,6 +519,18 @@ struct MusicSearchView: View {
                 }
                 .accessibilityLabel("搜索结果排序，\(sort.label)")
                 .onChange(of: sort) { _, _ in runSearch(query) }
+                Menu {
+                    Picker("时长", selection: $durationFilter) {
+                        ForEach(MusicSearchDuration.allCases, id: \.self) { candidate in
+                            Text(candidate.label).tag(candidate)
+                        }
+                    }
+                } label: {
+                    Label(durationFilter.label, systemImage: "clock")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityLabel("搜索结果时长筛选，\(durationFilter.label)")
+                .onChange(of: durationFilter) { _, _ in runSearch(query) }
             }
         }
         .padding(.horizontal, PlayerStyle.sidePadding)

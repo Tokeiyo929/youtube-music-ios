@@ -4393,6 +4393,25 @@ struct CorePlaybackTests {
                                                         MusicSearchSort.byDate.label]).count == 3,
                      "chip labels are non-empty and distinct")
 
+        // Duration filter (YouTube Music's duration chip): rawValue IS the
+        // search/type `duration` API value with 0 = omit the param (same
+        // default-omission idiom as the empty order string). Pin all five
+        // documented values — a typo here silently filters nothing while
+        // the chip claims it did.
+        precondition(MusicSearchDuration.allCases.count == 5, "five duration chips")
+        precondition(MusicSearchDuration.all.rawValue == 0 && MusicSearchDuration.under10.rawValue == 1
+                     && MusicSearchDuration.mid10to30.rawValue == 2
+                     && MusicSearchDuration.long30to60.rawValue == 3
+                     && MusicSearchDuration.over60.rawValue == 4,
+                     "rawValues match the search/type duration param spellings")
+        precondition([MusicSearchDuration.all.label, MusicSearchDuration.under10.label,
+                      MusicSearchDuration.mid10to30.label, MusicSearchDuration.long30to60.label,
+                      MusicSearchDuration.over60.label].allSatisfy { !$0.isEmpty }
+                     && Set([MusicSearchDuration.all.label, MusicSearchDuration.under10.label,
+                             MusicSearchDuration.mid10to30.label, MusicSearchDuration.long30to60.label,
+                             MusicSearchDuration.over60.label]).count == 5,
+                     "duration chip labels are non-empty and distinct")
+
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """

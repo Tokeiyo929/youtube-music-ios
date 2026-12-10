@@ -643,6 +643,12 @@ final class MusicPlayerModel {
     /// view's own + button is unreachable from the harness.
     var harnessSearchResults: [BiliSearchItem]?
 
+    /// Test-only: 133-search-duration's duration-filter seed (the
+    /// harnessSearchQuery contract — state exists before presentation,
+    /// consumed exactly once at the search view's onAppear). nil leaves
+    /// the 全部时长 default untouched.
+    var harnessSearchDuration: Int?
+
     /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
     /// the live AVPlayer as always). The bar's fraction arithmetic is
     /// core-pinned via bufferedFraction, so the smoke capture only needs to

@@ -2212,6 +2212,28 @@ enum MusicSearchSort: String, CaseIterable {
     }
 }
 
+/// 搜索时长筛选（B站 search/type 的 `duration` 免签参数）：0 是空参数
+/// 缺省（全部），1/2/3/4 对应 10分钟内/10-30分/30-60分/60分以上。
+/// rawValue 即 API 值，客户端层只在非 0 时带参——与 MusicSearchSort
+/// 的空串缺省同构；core 测试钉住五组值。
+enum MusicSearchDuration: Int, CaseIterable {
+    case all = 0
+    case under10 = 1
+    case mid10to30 = 2
+    case long30to60 = 3
+    case over60 = 4
+
+    var label: String {
+        switch self {
+        case .all: return "全部时长"
+        case .under10: return "10分钟内"
+        case .mid10to30: return "10-30分"
+        case .long30to60: return "30-60分"
+        case .over60: return "60分以上"
+        }
+    }
+}
+
 /// Recent search terms (YouTube Music's search history): the queries this
 /// install ran, most recent first, shown as tappable suggestions whenever
 /// the queue search field is empty. Pure helpers so the core test layer
