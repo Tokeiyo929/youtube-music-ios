@@ -137,6 +137,7 @@ struct CorePlaybackTests {
         frameCaptureChecks()
         queueRemainderChecks()
         trackTimestampChecks()
+        importCommandParseChecks()
         playlistDeduplicationChecks()
         shortcutRouteChecks()
         carplayCatalogChecks()
@@ -4954,6 +4955,36 @@ struct CorePlaybackTests {
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&TT=5")!)
                      == .track(bvid: "BV1x", t: nil),
                      "a TT near-name is not the seek")
+    }
+
+    /// 126's import host: the same non-empty-only contract as track — a
+    /// bare BV and a percent-encoded share URL both ride through raw,
+    /// because shape normalization is the model layer's job (the 125
+    /// extractor), not the URL layer's. A missing or empty value parses
+    /// nil; the bare import host with no query parses nil like any
+    /// unknown host payload.
+    static func importCommandParseChecks() {
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=BV1FT30Orphan0")!)
+                     == .importListenLater(bvid: "BV1FT30Orphan0"),
+                     "a bare BV rides through unchanged")
+        precondition(WidgetCommand.parse(URL(string:
+            "youtubemusic://import?bvid=https%3A%2F%2Fwww.bilibili.com%2Fvideo%2FBV1FT30Orphan0%3Fp%3D1")!)
+                     == .importListenLater(bvid: "https://www.bilibili.com/video/BV1FT30Orphan0?p=1"),
+                     "a percent-encoded share URL decodes to its raw shape")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=https%3A%2F%2Fb23.tv%2FBV1FT30Orphan0")!)
+                     == .importListenLater(bvid: "https://b23.tv/BV1FT30Orphan0"),
+                     "a short-link value rides through raw too")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=%20%20BV1x%20%20")!)
+                     == .importListenLater(bvid: "BV1x"),
+                     "bvid whitespace trims before the command lands")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import")!) == nil,
+                     "a queryless import host is not a command")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=")!) == nil,
+                     "an empty bvid value parses nil, like track")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=%20")!) == nil,
+                     "whitespace-only trims to empty and parses nil")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?foo=BV1x")!) == nil,
+                     "a stray query is not the bvid")
     }
 
     /// 98's playlist dedupe plan: first occurrence survives, later repeats

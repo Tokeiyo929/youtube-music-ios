@@ -2413,10 +2413,18 @@ enum WidgetCommand: Equatable {
     /// still lands on the track (the timestamp is a decoration, not the
     /// command).
     case track(bvid: String, t: Int?)
+    /// feat 126 无 extension 分享面: youtubemusic://import?bvid=<链接或BV号>
+    /// 把一个 B 站视频置顶进稍后听——用户自建 Shortcut 收到 B 站链接后
+    /// open 这条 URL 即复刻「添加到 YouTube Music」的分享面。bvid 参数值
+    /// 允许裸 BV 号或完整分享 URL（Shortcuts 侧原样透传）；parse 只守
+    /// 非空，形状归一在模型层复用 feat 125 的四腿提取，URL 层不做形状
+    /// 裁决。
+    case importListenLater(bvid: String)
 
     static let scheme = "youtubemusic"
     static let commandHost = "command"
     static let trackHost = "track"
+    static let importHost = "import"
 
     static func parse(_ url: URL) -> WidgetCommand? {
         guard url.scheme?.lowercased() == scheme else { return nil }
@@ -2462,6 +2470,19 @@ enum WidgetCommand: Equatable {
                 .value
                 .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             return .track(bvid: bvid, t: t)
+        case importHost:
+            // 导入面 (feat 126): the bvid query value is the whole command
+            // — same non-empty-only contract as track, and the same honest
+            // nil for a missing or empty value. 形状 (裸 BV vs 完整 URL)
+            // 不在此裁决: the model layer normalizes through the shared
+            // text extractor, so a Shortcut can pass the share URL as-is.
+            let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first { $0.name.lowercased() == "bvid" }?
+                .value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let bvid, !bvid.isEmpty else { return nil }
+            return .importListenLater(bvid: bvid)
         default:
             return nil
         }

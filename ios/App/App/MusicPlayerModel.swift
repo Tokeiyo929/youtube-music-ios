@@ -1787,6 +1787,16 @@ final class MusicPlayerModel {
             // 分享: t 是顺路的寻址装饰 — 命中且带 t 时落秒跳转, 其余形态
             // 照旧落轨 (装饰不该拦下 94 的命令)。
             Task { await acceptSpotlight(bvid: bvid, title: "", seekSeconds: t) }
+        case .importListenLater(let raw):
+            // feat 126 无 extension 分享面: parse 只守非空, 形状归一在这
+            // 侧——raw 允许裸 BV 号或完整分享 URL（Shortcuts 原样透传），
+            // 复用 feat 125 的四腿文本提取。落点与剪贴板导入同体：置顶
+            // 加入 + toast；提取不中报原因不装成功。
+            guard let bvid = PlaybackState.bvid(fromClipboard: raw) else {
+                Task { await showAppendToast("链接里没有 B 站视频") }
+                return
+            }
+            importListenLater(bvid)
         }
     }
 
@@ -2225,6 +2235,12 @@ final class MusicPlayerModel {
             Task { await showAppendToast("剪贴板里没有 B 站视频链接") }
             return
         }
+        importListenLater(bvid)
+    }
+
+    /// feat 125/126 共享导入体：置顶加入 + 重载 + note + toast，剪贴板
+    /// 按钮与 import URL 路由（applyWidgetCommand）两条腿落同一处。
+    private func importListenLater(_ bvid: String) {
         LocalListenLater.add(bvid: bvid)
         reloadListenLater()
         note("listen later imported \(bvid)")
