@@ -6222,7 +6222,11 @@ extension MusicHomeView {
                 if !chipResumed { chipResumed = true; cont.resume(returning: ()) }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-                if !chipResumed { chipResumed = true; chipReports.append("shelf-missing-fallback") }
+                if !chipResumed {
+                    chipResumed = true
+                    chipReports.append("shelf-missing-fallback")
+                    cont.resume(returning: ())
+                }
             }
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -6254,7 +6258,11 @@ extension MusicHomeView {
                 if !openResumed { openResumed = true; cont.resume(returning: ()) }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-                if !openResumed { openResumed = true; openReport = "open-missing-fallback" }
+                if !openResumed {
+                    openResumed = true
+                    openReport = "open-missing-fallback"
+                    cont.resume(returning: ())
+                }
             }
             TestHarness.seasonShelfTrigger?()
         }

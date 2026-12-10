@@ -1182,6 +1182,9 @@ struct SpaceVideosView: View {
         } catch {
             guard !Task.isCancelled else { return }
             failureDetail = String(describing: error)
+            // CI 免网络腿: 货架种子已直注时门禁失败(-403)不吞货架——
+            // loadSeasonShelf 的种子优先消费与成功路径同门, seed 在就渲染。
+            if let seeded = TestHarness.harnessSpaceSeasons { seasons = seeded }
         }
     }
 
