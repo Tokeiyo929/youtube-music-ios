@@ -2420,11 +2420,23 @@ enum WidgetCommand: Equatable {
     /// 非空，形状归一在模型层复用 feat 125 的四腿提取，URL 层不做形状
     /// 裁决。
     case importListenLater(bvid: String)
+    /// feat 131 分享面浏览深链: youtubemusic://playlist?name=X 落歌单
+    /// 详情 sheet（同 feat 119 Spotlight 曲库路由的落点），share 到
+    /// Shortcuts 的歌单页链接 open 即复刻。name 只守非空（同 track/
+    /// import 契约）；匹配不到的歌单是 presentedSheet 的既有语义，不
+    /// 在 URL 层另设防。
+    case openPlaylist(name: String)
+    /// feat 131 的电台侧: youtubemusic://source?raw=Y 起播固定源电台
+    /// （supermix/liked/listenLater/libraryShuffle），raw 走 ShortcutSource
+    /// 解析——未命中回 nil，不脑补成默认源（同 unknownSource 哲学）。
+    case openSource(ShortcutSource)
 
     static let scheme = "youtubemusic"
     static let commandHost = "command"
     static let trackHost = "track"
     static let importHost = "import"
+    static let playlistHost = "playlist"
+    static let sourceHost = "source"
 
     static func parse(_ url: URL) -> WidgetCommand? {
         guard url.scheme?.lowercased() == scheme else { return nil }
@@ -2483,6 +2495,29 @@ enum WidgetCommand: Equatable {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let bvid, !bvid.isEmpty else { return nil }
             return .importListenLater(bvid: bvid)
+        case playlistHost:
+            // feat 131 浏览深链: the name query value is the whole
+            // command — same non-empty-only contract as track/import. A
+            // missing or empty value parses nil = front-only; resolving
+            // the name against the store stays the model layer's job.
+            let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first { $0.name.lowercased() == "name" }?
+                .value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let name, !name.isEmpty else { return nil }
+            return .openPlaylist(name: name)
+        case sourceHost:
+            // feat 131 电台深链: raw 解析走 ShortcutSource 枚举——只有
+            // 真命中的源落命令，未知 raw 回 nil 不脑补成默认源（同
+            // SpotlightRoute 未知前缀拒绝的哲学）。
+            let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first { $0.name.lowercased() == "raw" }?
+                .value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let raw, let source = ShortcutSource(rawValue: raw) else { return nil }
+            return .openSource(source)
         default:
             return nil
         }

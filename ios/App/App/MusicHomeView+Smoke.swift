@@ -1053,6 +1053,12 @@ extension MusicHomeView {
             // 走 store 追加零网络, 净零还原 (probe 单随拍随删)。
             print("HARNESS playlistSuggestionProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistSuggestionProbe() }
+        }, shareDeepLinkProbe: {
+            // 131-share-deeplink (feat 131 分享面浏览深链) 尾窗: 正拍
+            // playlist 深链落歌单详情 sheet + 负拍空名/未知 raw 双 nil
+            // (不弹单不起播), applyWidgetCommand 直注 (免挂流), 净零还原。
+            print("HARNESS shareDeepLinkProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runShareDeepLinkProbe() }
         })
     }
 
@@ -5652,9 +5658,71 @@ extension MusicHomeView {
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("suggestion probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (130 移交自 112/113 双病灶拆除)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局已移交 131 (fa90ceb 契约: 移交=摘调用)。
         TestHarness.writeMarker(mode: "smoke", name: "130-playlist-suggestion-restored")
+
+    // 131-share-deeplink (feat 131 分享面浏览深链) 的净零三拍——
+    // 拍1 正 playlist 深链落歌单详情 sheet (applyWidgetCommand 直注,
+    // 同 UI 点行一条路), 拍2 负面双 nil (空名/未知 raw 解析 nil 不弹单
+    // 不起播), 拍3 还原删单。source 正拍起播面是挂流腿, smoke 免挂流
+    // 契约下不起播——正拍路由由 deepLinkBrowseParseChecks 钉测盖,
+    // 起播终点 playShortcutSource 已有 shortcutSourceProbe 车道。
+    // finishSmoke 单点终局从 130 移交到此 (fa90ceb 契约: 移交=摘调用)。
+    private func runShareDeepLinkProbe() async {
+        // 链门: 130 的 restored marker (双门分离契约)。
+        print("HARNESS shareDeepLinkProbe: waiting for 130 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("130-playlist-suggestion-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        let listName = "probe 131"
+        LocalPlaylistStore.delete(listName)
+        LocalPlaylistStore.create(listName)
+        // 合成 bvid 行: sheet 呈现走 store 域, 不挂流不起播, 行数判据
+        // 在 playlistTracks (model 层) 不赌详情行标题渲染。
+        LocalPlaylistStore.append(bvids: ["BVdl0", "BVdl1"], name: listName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preTracks = player.playlistTracks(name: listName).count
+        print("HARNESS shareDeepLinkProbe: seeded tracks=\(preTracks)"); fflush(stdout)
+
+        // 拍1: 正 playlist 深链——详情 sheet 落在 .playlist(name) (与
+        // Spotlight 曲库路由/歌单行点击同一落点)。
+        player.applyWidgetCommand(.openPlaylist(name: listName))
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let sheet1 = player.presentedSheet
+        print("HARNESS shareDeepLinkProbe: sheet=\(String(describing: sheet1))"); fflush(stdout)
+        player.note("deeplink sheet=\(String(describing: sheet1))")
+        TestHarness.writeMarker(mode: "smoke", name: "131-share-deeplink")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("131-share-deeplink") { cont.resume() }
+        }
+
+        // 拍2: 负面双 nil——空名与未知 raw 都解析 nil (钉测已盖, 这里
+        // 是运行态旁证), 不弹单不起播: sheet 保持关。
+        let negEmpty = WidgetCommand.parse(URL(string: "youtubemusic://playlist?name=")!) == nil
+        let negRaw = WidgetCommand.parse(URL(string: "youtubemusic://source?raw=LIKE")!) == nil
+        let sheetStillNil = player.presentedSheet == nil
+        print("HARNESS shareDeepLinkProbe: neg empty=\(negEmpty) raw=\(negRaw) sheetNil=\(sheetStillNil)"); fflush(stdout)
+        player.note("neg empty=\(negEmpty) raw=\(negRaw) sheetNil=\(sheetStillNil)")
+        TestHarness.writeMarker(mode: "smoke", name: "131-share-deeplink-negative")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("131-share-deeplink-negative") { cont.resume() }
+        }
+
+        // 还原: 关 sheet + 删单 (合成行随死) + 刷新, 净零。队列/播放
+        // 本 probe 全程未碰。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        LocalPlaylistStore.delete(listName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("deeplink probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (131 移交自 130)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "131-share-deeplink-restored")
+    }
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

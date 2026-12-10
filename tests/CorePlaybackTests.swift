@@ -138,6 +138,7 @@ struct CorePlaybackTests {
         queueRemainderChecks()
         trackTimestampChecks()
         importCommandParseChecks()
+        deepLinkBrowseParseChecks()
         playlistDeduplicationChecks()
         shortcutRouteChecks()
         carplayCatalogChecks()
@@ -5000,6 +5001,40 @@ struct CorePlaybackTests {
                      "whitespace-only trims to empty and parses nil")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?foo=BV1x")!) == nil,
                      "a stray query is not the bvid")
+    }
+
+    /// 131's browse deep links: playlist rides the same non-empty-only
+    /// contract as track/import; source resolves through the ShortcutSource
+    /// enum, so an unknown raw refuses rather than guessing a default (the
+    /// unknownSource philosophy). Both commands carry the source layer's
+    /// semantics — the URL layer never resolves names against the store.
+    static func deepLinkBrowseParseChecks() {
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?name=%E5%8D%8E%E8%AF%AD%E7%BB%8F%E5%85%B8")!)
+                     == .openPlaylist(name: "华语经典"),
+                     "a percent-encoded CJK name decodes to the store key")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?name=%20MyList%20")!)
+                     == .openPlaylist(name: "MyList"),
+                     "name whitespace trims before the command lands")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist")!) == nil,
+                     "a queryless playlist host is not a command")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?name=")!) == nil,
+                     "an empty name parses nil, like track")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?foo=MyList")!) == nil,
+                     "a stray query is not the name")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://source?raw=liked")!)
+                     == .openSource(.liked),
+                     "a known source raw lands the enum")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://source?raw=supermix")!)
+                     == .openSource(.supermix),
+                     "each ShortcutSource raw routes by its declared value")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://source?raw=LIKE")!) == nil,
+                     "raw matching is case-sensitive — an unknown raw refuses")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://source?raw=playlist")!) == nil,
+                     "a host-name as raw is not a source")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://source")!) == nil,
+                     "a queryless source host is not a command")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://source?raw=")!) == nil,
+                     "an empty raw parses nil, not a default source")
     }
 
     /// 98's playlist dedupe plan: first occurrence survives, later repeats

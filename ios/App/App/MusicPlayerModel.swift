@@ -1779,6 +1779,15 @@ final class MusicPlayerModel {
             presentedSheet = .liked
         case .openListenLater:
             presentedSheet = .listenLater
+        case .openPlaylist(let name):
+            // feat 131 分享面浏览深链: 落点同 feat 119 Spotlight 曲库
+            // 路由的 playlist 分支——歌单详情 sheet 由 store 域按名解析,
+            // 匹配不到是既有呈现语义, URL 层不加防。
+            presentedSheet = .playlist(name)
+        case .openSource(let source):
+            // feat 131 电台深链: 直接落 ShortcutRoute 分派后的终点
+            // playShortcutSource, 与快捷指令/CarPlay 同一批播放入口。
+            Task { await playShortcutSource(source) }
         case .playPause:
             togglePlayback()
         case .next:
