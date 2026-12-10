@@ -2614,6 +2614,9 @@ enum ActivityCommand: String {
     /// playPause，这两个新命令只给语音入口。
     case play
     case pause
+    /// feat 128 Siri 收藏面：语音"收藏这首歌"——对当前播放曲 toggleLike，
+    /// 语义本就是切换（再喊一次取消收藏），无态短路问题。
+    case like
 
     /// Unknown suffixes reject — a stale widget payload must not fire a
     /// random command; an unprefixed string stays unrouted (Spotlight's

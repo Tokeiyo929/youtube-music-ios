@@ -539,6 +539,7 @@ final class MusicPlayerModel {
         case .prev: Task { await skipBackward() }
         case .play: if !isPlaying { togglePlayback() }
         case .pause: if isPlaying { togglePlayback() }
+        case .like: toggleLike()
         }
     }
 
