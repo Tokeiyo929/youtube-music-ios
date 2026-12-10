@@ -545,11 +545,21 @@ struct MusicSearchView: View {
 }
 
 struct SeasonDetailView: View {
+    @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     let season: BiliSeason
 
     var body: some View {
         List {
+            Section {
+                // feat 127 合集批量动作：分P页 (PagesDetailView) 同款
+                // PlaylistPlaybackActions——播放全部/随机/电台/入队/缓存
+                // 一排全给。合集=专辑对应物，行 cids 在 view 响应里现成，
+                // 动作面零新增网络。
+                PlaylistPlaybackActions(tracks: tracks) {
+                    dismiss()
+                }
+            }
             Section {
                 ForEach(season.items, id: \.bvid) { item in
                     RemoteTrackRow(item: item, cid: season.cids[item.bvid], album: season.title,
@@ -563,6 +573,10 @@ struct SeasonDetailView: View {
         .navigationTitle(season.title)
         .navigationBarTitleDisplayMode(.inline)
         .appColorScheme()
+    }
+
+    private var tracks: [DemoTrack] {
+        season.items.map { player.searchTrack($0, cid: season.cids[$0.bvid] ?? 0, album: season.title, page: nil) }
     }
 }
 
