@@ -23,7 +23,7 @@ enum QuickActionRoute {
     @MainActor
     static func route(_ type: String?, into player: MusicPlayerModel) {
         switch type?.lowercased() {
-        case "youtubemusic.queue": player.isQueuePresented = true
+        case "youtubemusic.queue": player.presentedSheet = .queue
         case "youtubemusic.search": player.isSearchPresented = true
         default: break
         }

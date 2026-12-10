@@ -30,7 +30,6 @@ struct CorePlaybackTests {
         insertNextChecks()
         removeQueueChecks()
         clearQueueChecks()
-        undoRemovalChecks()
         removalToastChecks()
         queueRemovalPlanChecks()
         batchDownloadPlanChecks()
@@ -57,7 +56,6 @@ struct CorePlaybackTests {
         streamCacheChecks()
         precacheOrderChecks()
         cachedAudioCidsChecks()
-        catalogDecodeChecks()
         trackVersionChecks()
         localPlayCounterChecks()
         localLikeStoreChecks()
@@ -82,7 +80,6 @@ struct CorePlaybackTests {
         biliDirectChecks()
         relatedDecodeChecks()
         rankingDecodeChecks()
-        pendingPlaysChecks()
         catalogRefreshChecks()
         await relatedRadioChecks()
         playbackModeChecks()
@@ -96,7 +93,6 @@ struct CorePlaybackTests {
         localPlaylistStoreChecks()
         playlistMergeChecks()
         playlistPinChecks()
-        incognitoGateChecks()
         batchLikeChecks()
         doubleTapCoverChecks()
         brightnessDragChecks()
@@ -134,55 +130,6 @@ struct CorePlaybackTests {
         trackTimestampChecks()
         playlistDeduplicationChecks()
         print("CORE PLAYBACK PASS")
-    }
-
-    /// Catalog decode: the worker serializes Postgres int8 columns as JSON
-    /// strings, and strict `cid: UInt64` decoding once failed the whole
-    /// payload — every fetch silently fell back to the sample's unsplash
-    /// cover. Both spellings must decode and demoTrack() must keep the
-    /// remote hdslb artwork, not the sample's placeholder.
-    static func catalogDecodeChecks() {
-        let hdslb = "https://i0.hdslb.com/bfs/archive/867de4ade1db0354563a0177204fcf6080a283ae.jpg"
-        // Exact worker shape: cid quoted, duration_seconds numeric, page
-        // present but unused, play_count the server tally that seeds the UI.
-        let stringCid = """
-        {"items":[{"title":"金玉良缘 DJ 降调版","artist":"守家老锤石","album":"国风大慢摇","bilibili_url":"https://www.bilibili.com/video/BV1d6Et6WE8E","bvid":"BV1d6Et6WE8E","page":1,"cid":"38935396652","cover_url":"\(hdslb)","audio_url":"","video_url":"","lyrics_url":"","subtitle_url":"s","lyrics_text":"[00:00.00]就算是天定的良缘\\n[00:08.00]也会有辛苦","duration_seconds":181,"play_count":3}]}
-        """
-        let payload = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(stringCid.utf8))
-        precondition(payload.items.count == 1, "worker payload must decode when cid is a JSON string")
-        let remote = payload.items[0]
-        precondition(remote.cid == 38935396652, "quoted int8 cid must parse")
-        precondition(remote.duration_seconds == 181)
-        precondition(remote.cover_url == hdslb)
-
-        let demo = remote.demoTrack()
-        precondition(demo.title == "金玉良缘 DJ 降调版")
-        precondition(demo.cid == 38935396652, "demoTrack must adopt the parsed cid")
-        precondition(demo.duration == 181)
-        // The regression this file exists to guard: the remote hdslb cover
-        // must win over the sample's unsplash placeholder artwork.
-        precondition(demo.artworkURL.absoluteString == hdslb, "remote hdslb cover must replace the sample placeholder")
-        precondition(demo.bilibiliURL.absoluteString == "https://www.bilibili.com/video/BV1d6Et6WE8E")
-        precondition(demo.playCount == 3, "demoTrack must adopt the server play_count")
-        precondition(demo.lyrics.count == 2, "lyrics_text lines must parse into lyric entries")
-        precondition(abs(demo.lyrics[0].seconds) < 0.001, "lyrics must be sorted by time")
-
-        // Numeric spellings stay supported in both fields; play_count also
-        // accepts the quoted spelling and decodes to zero when absent.
-        let numericCid = """
-        {"items":[{"title":"t","artist":"a","album":"al","bilibili_url":"u","bvid":"BV1","cover_url":"","audio_url":"","video_url":"","lyrics_url":"","subtitle_url":"","lyrics_text":"","duration_seconds":"200","cid":42,"play_count":"7"}]}
-        """
-        let alt = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(numericCid.utf8))
-        precondition(alt.items[0].cid == 42, "numeric cid must still decode")
-        precondition(alt.items[0].duration_seconds == 200, "quoted duration_seconds must parse")
-        precondition(alt.items[0].play_count == 7, "quoted play_count must parse")
-        precondition(alt.items[0].demoTrack().lyrics.isEmpty, "empty lyrics_text yields no lyric entries")
-
-        let noCount = """
-        {"items":[{"title":"t","artist":"a","album":"al","bilibili_url":"u","bvid":"BV1","cover_url":"","audio_url":"","video_url":"","lyrics_url":"","subtitle_url":"","lyrics_text":"","duration_seconds":1,"cid":9}]}
-        """
-        let legacy = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(noCount.utf8))
-        precondition(legacy.items[0].play_count == 0, "older seeds without play_count must decode to zero")
     }
 
     /// Local play tally: increments are per-track, isolated to the injected
@@ -932,31 +879,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.clearQueueToast(removed: 4) == "已清空队列：移出 4 首", "the toast counts the rows that left")
     }
 
-    /// Undo one removal (PlaybackState.undoRemoval): the row re-enters at
-    /// its original post-removal index and the playing cursor keeps
-    /// pointing at the row that was sounding — inserts at or before the
-    /// cursor shift it one row down, inserts after leave it alone.
-    static func undoRemovalChecks() {
-        // The inverse of the removed() pin above: pre-state 5 rows, playing
-        // 3, target 1 left a 4-row queue with playing 2. Re-inserting at 1
-        // shifts the cursor back to 3.
-        precondition(PlaybackState.undoRemoval(count: 4, playing: 2, removedIndex: 1)!.insertAt == 1, "the row re-enters at its original index")
-        precondition(PlaybackState.undoRemoval(count: 4, playing: 2, removedIndex: 1)!.playing == 3, "an insert before the cursor shifts it down one")
-        // Boundary: removing the row directly before the playing row put the
-        // cursor exactly at the re-insertion slot; the cursor still moves.
-        precondition(PlaybackState.undoRemoval(count: 4, playing: 2, removedIndex: 2)!.playing == 3, "an insert exactly at the cursor still shifts it")
-        // A row removed after the playing row re-enters behind the cursor.
-        precondition(PlaybackState.undoRemoval(count: 4, playing: 1, removedIndex: 3)!.playing == 1, "an insert after the cursor leaves it alone")
-        // Re-insertion at the tail keeps the cursor.
-        precondition(PlaybackState.undoRemoval(count: 3, playing: 2, removedIndex: 3)!.playing == 2, "a tail re-insert keeps the cursor")
-        precondition(PlaybackState.undoRemoval(count: 3, playing: 0, removedIndex: 3)!.insertAt == 3, "a tail re-insert lands at count")
-        // Invalid post-states are refused.
-        precondition(PlaybackState.undoRemoval(count: 3, playing: 3, removedIndex: 1) == nil, "a cursor past the last row is refused")
-        precondition(PlaybackState.undoRemoval(count: 0, playing: 0, removedIndex: 0) == nil, "an empty post-removal queue is refused")
-        precondition(PlaybackState.undoRemoval(count: 3, playing: 1, removedIndex: -1) == nil, "a negative removed index is refused")
-        precondition(PlaybackState.undoRemoval(count: 3, playing: 1, removedIndex: 4) == nil, "a removed index past count is refused")
-    }
-
     /// The removal snackbar wording (PlaybackState.removalToast): names the
     /// row that left.
     static func removalToastChecks() {
@@ -1472,24 +1394,12 @@ struct CorePlaybackTests {
         precondition(PlaybackState.bufferedFraction(ranges: [(0, 180), (240, 300)], duration: 240) == 0.75, "a past-duration range drops while the covering one counts")
     }
 
-    /// 52's clear-played: the played-prefix trim returns the POST-trim
-    /// index order into the original queue — protected played rows first,
-    /// then everything from the cursor on — and refuses when no played
-    /// prefix exists (playing at 0, a single-row queue, or an out-of-range
-    /// cursor); the toast names both the removed and kept counts because
-    /// the keep set makes them asymmetric.
     static func clearPlayedChecks() {
-        precondition(PlaybackState.playedSurvivors(count: 5, playing: 2, keep: []) == [2, 3, 4], "an unprotected prefix drops whole")
-        precondition(PlaybackState.playedSurvivors(count: 5, playing: 2, keep: [0]) == [0, 2, 3, 4], "a protected played row keeps its place ahead of the cursor")
-        precondition(PlaybackState.playedSurvivors(count: 5, playing: 2, keep: [0, 1]) == [0, 1, 2, 3, 4], "a fully protected prefix keeps everything")
-        precondition(PlaybackState.playedSurvivors(count: 5, playing: 4, keep: [1, 3]) == [1, 3, 4], "scattered protection keeps exactly the kept rows")
-        precondition(PlaybackState.playedSurvivors(count: 5, playing: 4, keep: []) == [4], "a full played prefix leaves only the playing row")
-        precondition(PlaybackState.playedSurvivors(count: 5, playing: 0, keep: [0]) == nil, "a cursor at the head means no played prefix to trim")
-        precondition(PlaybackState.playedSurvivors(count: 1, playing: 0, keep: []) == nil, "a single-row queue has nothing to trim")
-        precondition(PlaybackState.playedSurvivors(count: 5, playing: 5, keep: []) == nil, "an out-of-range cursor refuses")
-        precondition(PlaybackState.playedSurvivors(count: 5, playing: -1, keep: []) == nil, "a negative cursor refuses")
-        precondition(PlaybackState.clearPlayedToast(removed: 2, kept: 0) == "已清除已播：移出 2 首，保留 0 首", "the toast names a bare removal")
-        precondition(PlaybackState.clearPlayedToast(removed: 3, kept: 1) == "已清除已播：移出 3 首，保留 1 首", "the toast names the protected survivor")
+        precondition(PlaybackState.playedPrefix(count: 5, playing: 2) == 0..<2)
+        precondition(PlaybackState.playedPrefix(count: 5, playing: 4) == 0..<4)
+        precondition(PlaybackState.playedPrefix(count: 1, playing: 0) == nil)
+        precondition(PlaybackState.playedPrefix(count: 5, playing: 5) == nil)
+        precondition(PlaybackState.playedPrefix(count: 5, playing: -1) == nil)
     }
 
     /// 55's driving mode: the seek chips move the playhead by a fixed
@@ -1720,21 +1630,6 @@ struct CorePlaybackTests {
         precondition(TrackVersion(raw: "") == nil, "empty renders no badge")
         precondition(TrackVersion(raw: "instrumental") == nil, "unknown spellings render no badge")
         precondition(TrackVersion(raw: nil) == nil)
-
-        // The live worker payload shape: version rides the item; older
-        // deployments without the column omit the key and read empty.
-        let hdslb = "https://i0.hdslb.com/bfs/archive/867de4ade1db0354563a0177204fcf6080a283ae.jpg"
-        let withVersion = """
-        {"items":[{"title":"金玉良缘 DJ 降调版","artist":"守家老锤石","album":"国风大慢摇","bilibili_url":"https://www.bilibili.com/video/BV1d6Et6WE8E","bvid":"BV1d6Et6WE8E","page":1,"cid":"38935396652","cover_url":"\(hdslb)","audio_url":"","video_url":"","lyrics_url":"","subtitle_url":"","lyrics_text":"","duration_seconds":181,"play_count":3,"version":"remix"}]}
-        """
-        let remote = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(withVersion.utf8)).items[0]
-        precondition(remote.version == "remix", "the version column decodes from the live shape")
-        precondition(remote.demoTrack().version == "remix", "demoTrack carries the release form")
-        let withoutVersion = """
-        {"items":[{"title":"t","artist":"a","album":"al","bilibili_url":"u","bvid":"BV1","cover_url":"","audio_url":"","video_url":"","lyrics_url":"","subtitle_url":"","lyrics_text":"","duration_seconds":1,"cid":9}]}
-        """
-        let legacy = try! JSONDecoder().decode(MusicCatalogResponse.self, from: Data(withoutVersion.utf8)).items[0]
-        precondition(legacy.version == "", "pre-version payloads decode to no badge")
 
         // Queue cache round-trip: the badge survives a save/restore, and a
         // snapshot written before the field existed restores without it —
@@ -2100,54 +1995,21 @@ struct CorePlaybackTests {
         precondition(LocalPlayHistory.filtering(bvids: bvids, titles: titles, artists: artists, query: "  ") == bvids, "a blank query still hands back the recency order untouched")
     }
 
-    /// Play-report outbox (LocalPendingPlays): one entry per unreported
-    /// play, duplicates preserve multiplicity, and each delivered report
-    /// removes exactly one.
-    static func pendingPlaysChecks() {
-        let suite = "coretest.pendingplays.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalPendingPlays.pending(defaults: defaults).isEmpty, "a fresh outbox is empty")
-        LocalPendingPlays.enqueue(bvid: "BV1d6Et6WE8E", defaults: defaults)
-        LocalPendingPlays.enqueue(bvid: "BV11113zgENH", defaults: defaults)
-        LocalPendingPlays.enqueue(bvid: "BV1d6Et6WE8E", defaults: defaults)
-        precondition(LocalPendingPlays.pending(defaults: defaults) == ["BV1d6Et6WE8E", "BV11113zgENH", "BV1d6Et6WE8E"], "duplicates park as separate entries")
-        LocalPendingPlays.removeOne(bvid: "BV1d6Et6WE8E", defaults: defaults)
-        precondition(LocalPendingPlays.pending(defaults: defaults) == ["BV11113zgENH", "BV1d6Et6WE8E"], "one delivery removes exactly one entry")
-        LocalPendingPlays.removeOne(bvid: "BV11113zgENH", defaults: defaults)
-        LocalPendingPlays.removeOne(bvid: "BV1d6Et6WE8E", defaults: defaults)
-        precondition(LocalPendingPlays.pending(defaults: defaults).isEmpty, "delivering every entry empties the outbox")
-        // Removing an unknown bvid must not disturb the survivors.
-        LocalPendingPlays.enqueue(bvid: "BV1d6Et6WE8E", defaults: defaults)
-        LocalPendingPlays.removeOne(bvid: "BV99999NOTHERE", defaults: defaults)
-        precondition(LocalPendingPlays.pending(defaults: defaults) == ["BV1d6Et6WE8E"], "an unknown bvid leaves the outbox alone")
-    }
-
     static func catalogRefreshChecks() {
         let current = DemoTrack.bilibiliSample
-        let payload = Data(#"{"bvid":"BVother","title":"Other"}"#.utf8)
-        let other = try! JSONDecoder().decode(RemoteTrack.self, from: payload).demoTrack()
-        precondition(other.cid == 0, "a missing cid must never resolve another video's stream")
-        precondition(other.bilibiliURL.absoluteString == "https://www.bilibili.com/video/BVother")
+        func copy(_ title: String, bvid: String, cid: UInt64) -> DemoTrack {
+            DemoTrack(title: title, artist: current.artist, album: current.album, artworkURL: current.artworkURL,
+                      lyrics: current.lyrics, bilibiliURL: current.bilibiliURL, bvid: bvid, cid: cid,
+                      duration: current.duration, version: current.version, lyricsTranslation: current.lyricsTranslation)
+        }
+        let other = copy("Other", bvid: "BVother", cid: 0)
+        let newer = copy("Updated", bvid: current.bvid, cid: current.cid)
+        let secondPage = copy("Page two", bvid: current.bvid, cid: current.cid + 1)
         let existing = [current, other, current]
-        let metadata = Data(#"{"bvid":"BV1d6Et6WE8E","cid":38935396652,"title":"Updated"}"#.utf8)
-        let refreshed = try! JSONDecoder().decode(RemoteTrack.self, from: metadata).demoTrack()
-        let secondPage = try! JSONDecoder().decode(RemoteTrack.self, from: Data(#"{"bvid":"BV1d6Et6WE8E","cid":38935396653,"title":"Page two"}"#.utf8)).demoTrack()
-        let updated = DemoTrack.mergingCatalog([refreshed, secondPage, secondPage], into: existing, addingNewTracks: false)
-        precondition(updated.map(\.mediaID) == existing.map(\.mediaID))
-        precondition(updated.map(\.title) == ["Updated", other.title, "Updated"])
-        let expanded = DemoTrack.mergingCatalog([refreshed, secondPage, secondPage], into: existing, addingNewTracks: true)
-        precondition(expanded.map(\.mediaID) == existing.map(\.mediaID) + [secondPage.mediaID])
-        // The translation column decodes in the same LRC shape as
-        // lyrics_text, pairing each original with one translated line;
-        // workers older than the column leave the list empty so the toggle
-        // stays hidden.
-        let lyricPayload = Data(#"{"bvid":"BVtrans","lyrics_text":"[00:01.00]原文","lyrics_translation_text":"[00:01.00]translated"}"#.utf8)
-        let translated = try! JSONDecoder().decode(RemoteTrack.self, from: lyricPayload).demoTrack()
-        precondition(translated.lyrics.count == 1 && translated.lyricsTranslation.count == 1, "translation lines parse in parallel with originals")
-        precondition(translated.lyricsTranslation[0].text == "translated", "the translated line carries its own text")
+        let updated = DemoTrack.mergingCatalog([newer, secondPage, secondPage], into: existing, addingNewTracks: true)
+        precondition(updated.map(\.mediaID) == existing.map(\.mediaID) + [secondPage.mediaID])
+        precondition(updated.map(\.title) == ["Updated", other.title, "Updated", "Page two"])
+        precondition(updated[0].lyricsTranslation.count == current.lyricsTranslation.count)
     }
 
     /// 自动连播 (BiliRelated + the radio/buvid stores): the related rail's
@@ -2639,32 +2501,6 @@ struct CorePlaybackTests {
         // 目 (U+76EE) sorts before 通 (U+901A), so the unpinned tail is
         // codepoint order, not the lists' creation order.
         precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "目标B", "通勤"], "a stale pin name never invents a row")
-    }
-
-    /// feat 71 无痕播放 (IncognitoGate): the record gate is all-or-nothing
-    /// across the three channels — incognito on stops tally, history and
-    /// the server report together, off hands all three back, and the
-    /// decision table itself carries the no-retroactive-record contract
-    /// (the caller never gets a "back-fill" channel to replay past starts).
-    static func incognitoGateChecks() {
-        let all = IncognitoGate.RecordChannel.allCases
-        precondition(all.count == 3, "the gate knows exactly the three record channels")
-
-        precondition(IncognitoGate.recordChannels(incognito: false) == Set(all), "a normal start records through every channel")
-        precondition(IncognitoGate.recordChannels(incognito: true).isEmpty, "an incognito start records through none — all three stop together")
-
-        // Channel identity: the set's members are exactly the three
-        // distinct writes, so a future rename or added channel must update
-        // this expectation rather than silently widening the gate.
-        let named = IncognitoGate.recordChannels(incognito: false)
-        precondition(named.contains(.localTally) && named.contains(.history) && named.contains(.serverReport), "the open gate names the tally, the history row and the server report")
-
-        // Idempotence: the gate is a pure table, so repeated reads of one
-        // mode return equal sets — the caller can gate per-start without
-        // mode-capture side effects.
-        precondition(IncognitoGate.recordChannels(incognito: true) == IncognitoGate.recordChannels(incognito: true), "the on-gate is stable across starts")
-        precondition(IncognitoGate.recordChannels(incognito: false) == IncognitoGate.recordChannels(incognito: false), "the off-gate is stable across starts")
-        precondition(IncognitoGate.recordChannels(incognito: true).isDisjoint(with: IncognitoGate.recordChannels(incognito: false)), "the two modes never overlap — no half-recorded start")
     }
 
     /// Queue multi-select's 收藏 pill (PlaybackState.batchLikePlan): the

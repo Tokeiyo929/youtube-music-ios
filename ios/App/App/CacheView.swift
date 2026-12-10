@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 /// bvid, since the client can't resolve titles for anything else.
 struct CacheView: View {
     @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
     @State private var entries: [StreamCache.Entry] = []
     @State private var backupURL: URL?
     /// feat 74 m3u: one temp .m3u per non-empty playlist, rebuilt on
@@ -21,6 +22,7 @@ struct CacheView: View {
     @State private var isM3UImporting = false
     @State private var importNote: String?
     @State private var cloudToken = ""
+    @AppStorage(CloudBackupKey.devicePlaySyncKey) private var syncPlaybackOnThisDevice = false
     @State private var cloudNote: String?
     /// feat 100: B站 SESSDATA cookie 值，CC/AI 字幕歌词的登录墙钥匙。
     @State private var sessdata = ""
@@ -84,7 +86,7 @@ struct CacheView: View {
                 // saves on either button press, so editing and acting is
                 // one tap.
                 Section("云端备份") {
-                    TextField("云端口令", text: $cloudToken)
+                    SecureField("云端口令", text: $cloudToken)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Button {
@@ -101,6 +103,25 @@ struct CacheView: View {
                     } label: {
                         Label("从云端恢复", systemImage: "icloud.and.arrow.down")
                     }
+                    Toggle("同步此设备的播放次数", isOn: $syncPlaybackOnThisDevice)
+                        .onChange(of: syncPlaybackOnThisDevice) { _, enabled in
+                            guard enabled else { return }
+                            guard saveCloudToken() else {
+                                syncPlaybackOnThisDevice = false
+                                return
+                            }
+                            player.schedulePlayCountSync()
+                        }
+                    Button {
+                        guard saveCloudToken() else { return }
+                        cloudNote = "同步中…"
+                        Task {
+                            cloudNote = await player.syncDevicePlayCounts() ? "已同步本机播放次数" : "同步失败"
+                        }
+                    } label: {
+                        Label("立即同步播放次数", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(!syncPlaybackOnThisDevice)
                     if let cloudNote {
                         Text(cloudNote)
                             .font(.footnote)
@@ -116,7 +137,7 @@ struct CacheView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit { BiliSessdataKey.save(sessdata) }
-                    Text("从浏览器登录 cookie 粘贴 SESSDATA 值，用于拉取 B 站 CC/AI 字幕歌词；留空则歌词仅来自云端数据。")
+                    Text("从浏览器登录 cookie 粘贴 SESSDATA 值，用于拉取 B 站 CC/AI 字幕歌词；留空时仍可显示已有的本地歌词。")
                         .font(.footnote)
                         .foregroundStyle(Color.secondary)
                 }
@@ -170,7 +191,7 @@ struct CacheView: View {
             .navigationTitle("离线缓存")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { player.isCacheManagerPresented = false }
+                    Button("完成") { dismiss() }
                 }
             }
             .fileImporter(
@@ -215,7 +236,7 @@ struct CacheView: View {
     }
 
     private func title(for bvid: String) -> String {
-        player.queue.first(where: { $0.bvid == bvid })?.title ?? bvid
+        player.libraryTrack(bvid: bvid)?.title ?? bvid
     }
 
     /// feat 59 徽标: `<测得 LUFS> LU → <当前档位增益> dB`, 换算走

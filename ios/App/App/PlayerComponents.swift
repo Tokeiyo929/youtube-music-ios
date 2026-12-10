@@ -154,6 +154,7 @@ struct ScrubSlider: View {
 struct MiniPlayerBar: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.colorScheme) private var colorScheme
+    var allowsSwipeToOpen = true
     let openPlayer: () -> Void
 
     var body: some View {
@@ -205,7 +206,7 @@ struct MiniPlayerBar: View {
         .overlay(alignment: .bottom) { MiniPlayerProgress() }
         .simultaneousGesture(
             DragGesture(minimumDistance: 22).onEnded { value in
-                guard value.translation.height < -32,
+                guard allowsSwipeToOpen, value.translation.height < -32,
                       -value.translation.height > abs(value.translation.width) else { return }
                 openPlayer()
             }

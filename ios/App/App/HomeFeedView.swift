@@ -31,28 +31,6 @@ struct HomeFeedView: View {
 
     // MARK: - 快乐开始 (YTM's Start radio tiles)
 
-    /// The library's canonical default ordering — the same pure composite
-    /// the 曲库 tab's 全部随机播放 rides, with every filter off, so the
-    /// feed tile and the library button shuffle one identical sequence.
-    private var libraryIndices: [Int] {
-        PlaybackState.libraryVisibleIndices(
-            rows: player.queue.enumerated().map { row in
-                (index: row.offset,
-                 title: row.element.title,
-                 artist: row.element.artist,
-                 duration: row.element.duration)
-            },
-            bvids: player.queue.map(\.bvid),
-            counts: player.playCounts,
-            recentBvids: player.recentBvids,
-            likedBvids: player.likedBvids,
-            followedArtists: player.followedArtists,
-            query: "",
-            likedOnly: false,
-            followedOnly: false,
-            sort: .title)
-    }
-
     private struct RadioTile: Identifiable {
         let id: String
         let title: String
@@ -80,8 +58,8 @@ struct HomeFeedView: View {
             },
             RadioTile(id: "shuffled", title: "曲库随机",
                       colors: [Color(red: 0.18, green: 0.42, blue: 0.74), Color(red: 0.11, green: 0.62, blue: 0.75)],
-                      enabled: !player.queue.isEmpty) {
-                Task { await player.playLibraryShuffled(indices: libraryIndices) }
+                      enabled: !player.libraryTracks.isEmpty) {
+                Task { await player.playLibraryShuffled(indices: player.visibleLibraryIndices()) }
             },
         ]
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
@@ -122,8 +100,7 @@ struct HomeFeedView: View {
     // MARK: - 最近播放 shelf
 
     private var recentTracks: [DemoTrack] {
-        let tracks = Dictionary(player.queue.map { ($0.bvid, $0) }, uniquingKeysWith: { first, _ in first })
-        return Array(player.recentBvids.lazy.compactMap { tracks[$0] }.prefix(12))
+        Array(player.recentBvids.lazy.compactMap { player.libraryTrack(bvid: $0) }.prefix(12))
     }
 
     private func recentShelf(_ tracks: [DemoTrack]) -> some View {
@@ -134,10 +111,7 @@ struct HomeFeedView: View {
                 LazyHStack(spacing: 12) {
                     ForEach(tracks, id: \.bvid) { track in
                         Button {
-                            Task {
-                                guard let index = player.queue.firstIndex(where: { $0.mediaID == track.mediaID }) else { return }
-                                await player.play(at: index)
-                            }
+                            Task { await player.playLibraryTrack(track) }
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 AsyncImage(url: track.artworkURL) { image in
@@ -177,8 +151,8 @@ struct HomeFeedView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
                     ForEach(player.playlists, id: \.name) { playlist in
-                        Button {
-                            Task { await player.playPlaylist(playlist.name) }
+                        NavigationLink {
+                            PlaylistDetailView(name: playlist.name)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 AsyncImage(url: player.playlistCoverURL(for: playlist.name)) { image in

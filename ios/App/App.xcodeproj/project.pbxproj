@@ -12,6 +12,8 @@
 		AACC0200000000000000000B /* CacheView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000B /* CacheView.swift */; };
 		AACC0200000000000000000A /* QueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000A /* QueueView.swift */; };
 		AACC02000000000000000009 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000009 /* LibraryView.swift */; };
+		AACC0200000000000000000E /* LibraryCollections.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000E /* LibraryCollections.swift */; };
+		AACC0200000000000000000F /* PlaylistViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000F /* PlaylistViews.swift */; };
 		AACC02000000000000000008 /* MusicSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000008 /* MusicSearchView.swift */; };
 		AACC02000000000000000007 /* CommentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000007 /* CommentsView.swift */; };
 		AACC02000000000000000006 /* PlaybackStatsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000006 /* PlaybackStatsViews.swift */; };
@@ -19,7 +21,7 @@
 		AACC02000000000000000004 /* PlayerComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000004 /* PlayerComponents.swift */; };
 		AACC02000000000000000003 /* MusicHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000003 /* MusicHomeView.swift */; };
 		AACC0200000000000000000D /* MusicHomeView+Smoke.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000D /* MusicHomeView+Smoke.swift */; };
-		AACC02000000000000000002 /* MusicCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000002 /* MusicCatalog.swift */; };
+		AACC02000000000000000002 /* MusicService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000002 /* MusicService.swift */; };
 		AACC02000000000000000001 /* MusicPlayerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000001 /* MusicPlayerModel.swift */; };
 		AA00001200000000000000AAB /* TestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00001200000000000000AAA /* TestHarness.swift */; };
 		AA00003000000000000000AAB /* PlaybackState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00003000000000000000AAA /* PlaybackState.swift */; };
@@ -72,6 +74,8 @@
 		AACC0100000000000000000B /* CacheView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheView.swift; sourceTree = "<group>"; };
 		AACC0100000000000000000A /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueView.swift; sourceTree = "<group>"; };
 		AACC01000000000000000009 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		AACC0100000000000000000E /* LibraryCollections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCollections.swift; sourceTree = "<group>"; };
+		AACC0100000000000000000F /* PlaylistViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistViews.swift; sourceTree = "<group>"; };
 		AACC01000000000000000008 /* MusicSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSearchView.swift; sourceTree = "<group>"; };
 		AACC01000000000000000007 /* CommentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsView.swift; sourceTree = "<group>"; };
 		AACC01000000000000000006 /* PlaybackStatsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackStatsViews.swift; sourceTree = "<group>"; };
@@ -79,7 +83,7 @@
 		AACC01000000000000000004 /* PlayerComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerComponents.swift; sourceTree = "<group>"; };
 		AACC01000000000000000003 /* MusicHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeView.swift; sourceTree = "<group>"; };
 		AACC0100000000000000000D /* MusicHomeView+Smoke.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MusicHomeView+Smoke.swift"; sourceTree = "<group>"; };
-		AACC01000000000000000002 /* MusicCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicCatalog.swift; sourceTree = "<group>"; };
+		AACC01000000000000000002 /* MusicService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicService.swift; sourceTree = "<group>"; };
 		AACC01000000000000000001 /* MusicPlayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayerModel.swift; sourceTree = "<group>"; };
 		AA00001200000000000000AAA /* TestHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestHarness.swift; sourceTree = "<group>"; };
 		AA00003000000000000000AAA /* PlaybackState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackState.swift; sourceTree = "<group>"; };
@@ -149,6 +153,8 @@
 				AACC0100000000000000000B /* CacheView.swift */,
 				AACC0100000000000000000A /* QueueView.swift */,
 				AACC01000000000000000009 /* LibraryView.swift */,
+				AACC0100000000000000000E /* LibraryCollections.swift */,
+				AACC0100000000000000000F /* PlaylistViews.swift */,
 				99FEED00000000000000FEE9 /* HomeFeedView.swift */,
 				AACC01000000000000000008 /* MusicSearchView.swift */,
 				AACC01000000000000000007 /* CommentsView.swift */,
@@ -157,7 +163,7 @@
 				AACC01000000000000000004 /* PlayerComponents.swift */,
 				AACC01000000000000000003 /* MusicHomeView.swift */,
 				AACC0100000000000000000D /* MusicHomeView+Smoke.swift */,
-				AACC01000000000000000002 /* MusicCatalog.swift */,
+				AACC01000000000000000002 /* MusicService.swift */,
 				AACC01000000000000000001 /* MusicPlayerModel.swift */,
 				AA00001200000000000000AAA /* TestHarness.swift */,
 				AA00003000000000000000AAA /* PlaybackState.swift */,
@@ -284,6 +290,8 @@
 				AACC0200000000000000000B /* CacheView.swift in Sources */,
 				AACC0200000000000000000A /* QueueView.swift in Sources */,
 				AACC02000000000000000009 /* LibraryView.swift in Sources */,
+				AACC0200000000000000000E /* LibraryCollections.swift in Sources */,
+				AACC0200000000000000000F /* PlaylistViews.swift in Sources */,
 				99FEED00000000000000FEEA /* HomeFeedView.swift in Sources */,
 				AACC02000000000000000008 /* MusicSearchView.swift in Sources */,
 				AACC02000000000000000007 /* CommentsView.swift in Sources */,
@@ -292,7 +300,7 @@
 				AACC02000000000000000004 /* PlayerComponents.swift in Sources */,
 				AACC02000000000000000003 /* MusicHomeView.swift in Sources */,
 				AACC0200000000000000000D /* MusicHomeView+Smoke.swift in Sources */,
-				AACC02000000000000000002 /* MusicCatalog.swift in Sources */,
+				AACC02000000000000000002 /* MusicService.swift in Sources */,
 				AACC02000000000000000001 /* MusicPlayerModel.swift in Sources */,
 				AA00001200000000000000AAB /* TestHarness.swift in Sources */,
 				AA00003000000000000000AAB /* PlaybackState.swift in Sources */,

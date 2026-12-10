@@ -108,14 +108,14 @@ struct YouTubeMusicApp: App {
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-autoTest") { return }
                     #endif
-                    await player.loadCatalog()
+                    player.schedulePlayCountSync()
                 }
                 .task(id: player.mode == .video ? player.trackSelection : nil) {
                     guard player.mode == .video else { return }
                     await player.loadDanmakuIfNeeded()
                 }
-                .task(id: player.mode == .video || player.isLyricsPresented ? player.trackSelection : nil) {
-                    guard player.mode == .video || player.isLyricsPresented else { return }
+                .task(id: player.shouldLoadSubtitles ? player.trackSelection : nil) {
+                    guard player.shouldLoadSubtitles else { return }
                     await player.loadSubtitlesIfNeeded()
                 }
                 // Spotlight 续播 (YTM's search-entry continuity): tapping an
@@ -130,6 +130,7 @@ struct YouTubeMusicApp: App {
                 .task { await player.consumeShortcutQuery() }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
+                        player.schedulePlayCountSync()
                         Task { await player.consumeShortcutQuery() }
                         // 冷启动快捷动作的补刀: delegate 先醒, pending
                         // 在这里被 SwiftUI 侧消费。

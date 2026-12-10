@@ -13,10 +13,6 @@ struct DemoTrack {
     let bvid: String
     let cid: UInt64
     let duration: Double
-    /// Server-side mirror of the play tally (POST /api/music/plays); the
-    /// displayed count prefers the local tally and falls back to this when
-    /// this device has never played the track.
-    let playCount: Int
     /// Release form (TrackVersion's raw spelling) from the catalog seed;
     /// empty when unclassified, which renders no badge.
     let version: String
@@ -42,7 +38,6 @@ struct DemoTrack {
         bvid: "BV1d6Et6WE8E",
         cid: 38935396652,
         duration: 181,
-        playCount: 0,
         version: "remix",
         // 内置中→英样例翻译:歌词翻译功能的数据流演示,时间戳与原文逐行
         // 相同,让 LyricsView 的 seconds 对齐在 smoke 03-lyrics 里可见。
@@ -80,7 +75,7 @@ struct DemoTrack {
 /// Old queue snapshots can still carry the prototype's media URLs. Codable
 /// ignores those keys because streams now resolve from bvid and cid.
 extension DemoTrack: Codable {
-    private enum CodingKeys: String, CodingKey { case title, artist, album, artworkURL, lyrics, lyricsTranslation, bilibiliURL, bvid, cid, duration, playCount, version }
+    private enum CodingKeys: String, CodingKey { case title, artist, album, artworkURL, lyrics, lyricsTranslation, bilibiliURL, bvid, cid, duration, version }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -96,85 +91,12 @@ extension DemoTrack: Codable {
         bvid = try c.decode(String.self, forKey: .bvid)
         cid = try c.decode(UInt64.self, forKey: .cid)
         duration = try c.decode(Double.self, forKey: .duration)
-        playCount = try c.decode(Int.self, forKey: .playCount)
         // Pre-badge caches lack the key; decodeIfPresent keeps them loading
         // (the strict-decode lesson: one missing key must not sink the
         // whole restored queue into the sample fallback).
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
     }
 
-}
-
-struct MusicCatalogResponse: Decodable { let items: [RemoteTrack] }
-struct RemoteTrack: Decodable {
-    private enum Keys: String, CodingKey { case title, artist, album, bilibili_url, bvid, cover_url, lyrics_text, lyrics_translation_text, duration_seconds, cid, play_count, version }
-    let title: String; let artist: String; let album: String; let bilibili_url: String; let bvid: String; let cover_url: String; let lyrics_text: String; let lyrics_translation_text: String; let duration_seconds: Int?; let cid: UInt64?; let play_count: Int; let version: String
-
-    /// The worker serializes Postgres int8 columns (id, cid, …) as JSON
-    /// strings — strict decoding of `cid: UInt64` failed the whole payload
-    /// and every catalog load silently fell back to the sample. Accept the
-    /// value as either a number or a numeric string so one column's
-    /// representation can't sink the fetch again.
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: Keys.self)
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-        artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
-        album = try c.decodeIfPresent(String.self, forKey: .album) ?? ""
-        bilibili_url = try c.decodeIfPresent(String.self, forKey: .bilibili_url) ?? ""
-        bvid = try c.decodeIfPresent(String.self, forKey: .bvid) ?? ""
-        cover_url = try c.decodeIfPresent(String.self, forKey: .cover_url) ?? ""
-        lyrics_text = try c.decodeIfPresent(String.self, forKey: .lyrics_text) ?? ""
-        // Parallel LRC text shipped by seeds that carry a translation;
-        // workers older than the column omit the key entirely.
-        lyrics_translation_text = try c.decodeIfPresent(String.self, forKey: .lyrics_translation_text) ?? ""
-        cid = Self.number(c, .cid)
-        duration_seconds = Self.number(c, .duration_seconds)
-        // INTEGER (not int8) so Supabase sends a JSON number, but accept the
-        // string spelling too for symmetry with cid; absent = zero plays.
-        play_count = Self.number(c, .play_count) ?? 0
-        // Release form straight from the seed's classification; workers
-        // older than the version column omit the key entirely.
-        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
-    }
-
-    private static func number<T: FixedWidthInteger & Decodable>(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) -> T? {
-        if let text = try? c.decodeIfPresent(String.self, forKey: key), let value = T(text) { return value }
-        return try? c.decodeIfPresent(T.self, forKey: key)
-    }
-
-    func demoTrack() -> DemoTrack {
-        let base = DemoTrack.bilibiliSample
-        // Sorted so display order matches PlaybackState's index lookup even
-        // when the file lists lines out of order. No sample substitution: an
-        // unparsable payload shows nothing rather than another song's lyrics.
-        let lines = lyrics_text
-            .split(separator: "\n")
-            .flatMap { LyricLine.parse($0) }
-            .sorted { $0.seconds < $1.seconds }
-        let cover = URL(string: cover_url).flatMap { $0.host == nil ? nil : $0 }
-        let link = URL(string: bilibili_url).flatMap { $0.host == nil ? nil : $0 }
-        let videoPage = URL(string: "https://www.bilibili.com/video/\(bvid)") ?? base.bilibiliURL
-        return DemoTrack(
-            title: title.isEmpty ? base.title : title,
-            artist: artist.isEmpty ? base.artist : artist,
-            album: album.isEmpty ? base.album : album,
-            artworkURL: cover ?? base.artworkURL,
-            lyrics: lines,
-            bilibiliURL: link ?? videoPage,
-            bvid: bvid,
-            cid: cid ?? (bvid == base.bvid ? base.cid : 0),
-            duration: Double(duration_seconds ?? Int(base.duration)),
-            playCount: play_count,
-            version: version,
-            // Same shape as `lines`, same no-substitution rule: an
-            // unparsable translation shows nothing rather than another
-            // song's text; empty column keeps the toggle hidden.
-            lyricsTranslation: lyrics_translation_text
-                .split(separator: "\n")
-                .flatMap { LyricLine.parse($0) }
-                .sorted { $0.seconds < $1.seconds }
-        )
-    }
 }
 
 /// Local playback tally: every on-device play of a track bumps its count in
@@ -1128,6 +1050,9 @@ enum PlaylistBackup {
 /// never lingers. Kept here so the core test layer can pin it with an
 /// isolated defaults suite.
 enum CloudBackupKey {
+    static let devicePlaySyncKey = "sync_device_play_counts"
+    static var isDevicePlaySyncEnabled: Bool { UserDefaults.standard.bool(forKey: devicePlaySyncKey) }
+
     static let storageKey = "playlist_cloud_backup_token"
 
     static func token(defaults: UserDefaults = .standard) -> String? {
@@ -1538,6 +1463,27 @@ enum LocalColorSchemeStore {
 
 /// An unparsable snapshot reads as nil and the app falls back to its
 /// catalog-seeded state. Isolated-suite testable like the other stores.
+enum LocalLibraryStore {
+    private static let file = URL.applicationSupportDirectory.appendingPathComponent("music-library.json")
+    private static let writer = DispatchQueue(label: "music-library-write", qos: .utility)
+
+    static func load() -> [DemoTrack]? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode([DemoTrack].self, from: data)
+    }
+
+    static func save(_ tracks: [DemoTrack]) {
+        writer.async {
+            do {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(tracks).write(to: file, options: .atomic)
+            } catch {
+                print("library save failed: \(error.localizedDescription)")
+            }
+        }
+    }
+}
+
 enum LocalQueueStore {
     static let tracksKey = "local_queue_tracks"
     static let indexKey = "local_queue_index"
@@ -1998,38 +1944,9 @@ enum LocalSearchHistory {
     }
 }
 
-/// Play-report outbox: a server report that failed (offline blip, app kill)
-/// parks here and retries on the next launch or catalog refresh, so the
-/// shared tally eventually catches up with the local one. One entry = one
-/// unreported play, so duplicates preserve multiplicity. Kept here so the
-/// Foundation-only core test layer can exercise it with an isolated
-/// defaults suite, exactly like LocalPlayCounter.
-enum LocalPendingPlays {
-    static let storageKey = "local_pending_play_reports"
-
-    static func pending(defaults: UserDefaults = .standard) -> [String] {
-        defaults.stringArray(forKey: storageKey) ?? []
-    }
-
-    static func enqueue(bvid: String, defaults: UserDefaults = .standard) {
-        var list = pending(defaults: defaults)
-        list.append(bvid)
-        defaults.set(list, forKey: storageKey)
-    }
-
-    /// One delivered report removes exactly one entry: a bvid played twice
-    /// before going offline must retry twice.
-    static func removeOne(bvid: String, defaults: UserDefaults = .standard) {
-        var list = pending(defaults: defaults)
-        guard let index = list.firstIndex(of: bvid) else { return }
-        list.remove(at: index)
-        defaults.set(list, forKey: storageKey)
-    }
-}
-
 /// 自动连播 (YouTube Music's Start radio) persisted toggle, default off.
 /// Kept here so the Foundation-only core test layer can exercise it with an
-/// isolated defaults suite, exactly like LocalPendingPlays.
+/// isolated defaults suite.
 enum LocalRadioStore {
     static let storageKey = "local_radio_on"
 

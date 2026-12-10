@@ -68,44 +68,8 @@ struct MusicHomeView: View {
                     .zIndex(1)
             }
         }
-        .sheet(isPresented: $player.isLyricsPresented) {
-            #if DEBUG
-            let _ = print("HARNESS lyrics sheet content built")
-            let _ = fflush(stdout)
-            #endif
-            LyricsView().environment(player)
-        }
-        .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
-        .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
-        .sheet(isPresented: $player.isShareCardPresented) { ShareCardSheet(player: player) }
-        .sheet(isPresented: $player.isRecapPresented) { RecapSheet().environment(player) }
-        .sheet(isPresented: $player.isNerdStatsPresented) { NerdStatsSheet().environment(player) }
-        .sheet(isPresented: $player.isPlaylistDetailHarnessPresented) {
-            // 31-playlist-select's harness-only detail sheet (the probe
-            // names the seeded list before presenting).
-            PlaylistDetailView(name: player.harnessPlaylistDetailName)
-        }
-        .sheet(isPresented: $isArtistPresented) {
-            ArtistDetailView(name: artistDetailName)
-        }
-        .sheet(isPresented: $isAlbumPresented) {
-            AlbumDetailView(name: albumDetailName)
-        }
-        .sheet(isPresented: $isSeasonPresented) {
-            if let seasonSheetData {
-                SeasonDetailView(season: seasonSheetData)
-            }
-        }
-        .sheet(isPresented: $isPagesPresented) {
-            if let pagesSheetData {
-                PagesDetailView(sheet: pagesSheetData)
-            }
-        }
-        .sheet(isPresented: $isCommentsPresented) {
-            CommentsView(bvid: player.track.bvid)
-        }
-        .sheet(isPresented: $isRelatedPresented) {
-            RelatedVideosView(bvid: relatedBvid)
+        .sheet(item: $player.presentedSheet) { sheet in
+            sheetContent(sheet).environment(player)
         }
         #if DEBUG
         .onChange(of: player.isLyricsPresented) { _, up in
@@ -113,6 +77,47 @@ struct MusicHomeView: View {
         }
         .task { startSmokeHarness(model: player) }
         #endif
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ sheet: PlayerSheet) -> some View {
+        switch sheet {
+        case .queue: QueueView()
+        case .lyrics: LyricsView()
+        case .cache: CacheView()
+        case .shareCard: ShareCardSheet(player: player)
+        case .recap: RecapSheet()
+        case .diagnostics: NerdStatsSheet()
+        case .history: HistoryPage()
+        case .listenLater: ListenLaterPage()
+        case .liked: LikedSongsPage()
+        case .favoritesImport: FavImportPage()
+        case .artists: LibraryArtistsPage()
+        case .albums: LibraryAlbumsPage()
+        #if DEBUG
+        case .fixturePlaylist:
+            NavigationStack {
+                PlaylistDetailView(name: player.harnessPlaylistDetailName)
+            }
+        #endif
+        case let .artist(name): ArtistDetailView(name: name)
+        case let .album(name): AlbumDetailView(name: name)
+        case let .season(season): playerDetailSheet { SeasonDetailView(season: season) }
+        case let .pages(data): playerDetailSheet { PagesDetailView(sheet: data) }
+        case let .comments(bvid): CommentsView(bvid: bvid)
+        case let .related(bvid): playerDetailSheet { RelatedVideosView(bvid: bvid) }
+        }
+    }
+
+    private func playerDetailSheet<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        NavigationStack {
+            content()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("完成") { player.presentedSheet = nil }
+                    }
+                }
+        }
     }
 
     private var playerSurface: some View {
@@ -155,17 +160,17 @@ struct MusicHomeView: View {
                 // stays reachable from the player.
                 Section {
                     Button { player.isSearchPresented = true } label: { Label("搜索", systemImage: "magnifyingglass") }
-                    Button { player.isQueuePresented = true } label: { Label("播放队列", systemImage: "music.note.list") }
+                    Button { player.presentedSheet = .queue } label: { Label("播放队列", systemImage: "music.note.list") }
                     Button { player.isLibraryPresented = true } label: { Label("曲库", systemImage: "books.vertical") }
                     Button { isDrivingPresented = true } label: { Label("驾驶模式", systemImage: "car.fill") }
-                    Button { player.isNerdStatsPresented = true } label: { Label("播放诊断", systemImage: "stethoscope") }
+                    Button { player.presentedSheet = .diagnostics } label: { Label("播放诊断", systemImage: "stethoscope") }
                 }
                 Section("分享") {
-                    Button("分享歌曲卡片") { player.isShareCardPresented = true }
+                    Button("分享歌曲卡片") { player.presentedSheet = .shareCard }
                 }
                 Section("离线缓存") {
                     Text("已缓存 \(StreamCache.formattedSize(player.cacheBytesUsed))")
-                    Button("管理缓存") { player.isCacheManagerPresented = true }
+                    Button("管理缓存") { player.presentedSheet = .cache }
                     Button {
                         player.isPrecacheWifiOnly.toggle()
                     } label: {
@@ -181,7 +186,7 @@ struct MusicHomeView: View {
                     Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
                 }
                 Section("听歌统计") {
-                    Button("查看我的回顾") { player.isRecapPresented = true }
+                    Button("查看我的回顾") { player.presentedSheet = .recap }
                     Text("累计 \(player.listenStatsTotal) 次播放")
                     Text("最近 7 天 \(player.listenStatsActiveDays(window: 7)) 天在听")
                     ForEach(player.listenStatsTop, id: \.bvid) { entry in
@@ -604,8 +609,7 @@ struct MusicHomeView: View {
             // Title row carries YouTube Music's navigable chevron: the
             // arrow marks the song's album page one tap away.
             Button {
-                albumDetailName = player.track.album
-                isAlbumPresented = true
+                player.presentedSheet = .album(player.track.album)
             } label: {
                 HStack(spacing: 6) {
                     Text(player.displayName(for: player.track.bvid, fallback: player.track.title))
@@ -625,8 +629,7 @@ struct MusicHomeView: View {
             // The artist name is a tappable link (YTM's artist page): one
             // tap opens the artist's own page.
             Button {
-                artistDetailName = player.track.artist
-                isArtistPresented = true
+                player.presentedSheet = .artist(player.track.artist)
             } label: {
                 Text(player.track.artist)
                     .font(.subheadline)
@@ -644,30 +647,11 @@ struct MusicHomeView: View {
     /// titleBlock into the below-fold info area, all functionality kept.
     private var playerLinkRows: some View {
         VStack(alignment: .leading, spacing: 4) {
-            // The album line is a second link (YTM's album page): the small
-            // chevron marks it navigable; an empty album name stays inert.
-            if !player.track.album.isEmpty {
-                Button {
-                    albumDetailName = player.track.album
-                    isAlbumPresented = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(player.track.album)
-                            .font(.caption)
-                            .foregroundStyle(PlayerStyle.muted)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(PlayerStyle.muted)
-                    }
-                }
-            }
             // 合集入口（YTM 专辑页的对应物）：视频归属 ugc_season 时
             // 才出现，一行打开整季列表。
             if let current = archiveDetail?.season {
                 Button {
-                    seasonSheetData = current
-                    isSeasonPresented = true
+                    player.presentedSheet = .season(current)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "square.stack.3d.up")
@@ -688,14 +672,13 @@ struct MusicHomeView: View {
             // 把快照拷进 sheet，切歌换详情不惊扰已打开的列表。
             if let current = archiveDetail, current.pages.count > 1 {
                 Button {
-                    pagesSheetData = PagesSheetData(
+                    player.presentedSheet = .pages(PagesSheetData(
                         bvid: player.track.bvid,
                         title: current.title.isEmpty ? player.track.title : current.title,
                         author: current.ownerName,
                         pic: current.pic,
                         pages: current.pages
-                    )
-                    isPagesPresented = true
+                    ))
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "square.split.2x1")
@@ -716,8 +699,7 @@ struct MusicHomeView: View {
             // 歌都出。tap 时从正播 track 拷 bvid 快照，切歌不惊扰已打开
             // 的列表（同分P快照语义）。
             Button {
-                relatedBvid = player.track.bvid
-                isRelatedPresented = true
+                player.presentedSheet = .related(player.track.bvid)
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "dot.radiowaves.left.and.right")
@@ -802,7 +784,7 @@ struct MusicHomeView: View {
             }
             actionRow
             playbackControls
-            if horizontalSizeClass != .regular { upNextStrip }
+            playerBottomActions
         }
         .task(id: player.track.bvid) { await fetchArchiveDetail(for: player.track.bvid) }
         .background { trackBackdrop }
@@ -909,9 +891,27 @@ struct MusicHomeView: View {
         .animation(.easeInOut(duration: 0.5), value: player.themeColor)
     }
 
+    private var playerBottomActions: some View {
+        HStack(spacing: 8) {
+            if horizontalSizeClass != .regular { upNextStrip }
+            Button {
+                player.presentedSheet = .lyrics
+            } label: {
+                Label("歌词", systemImage: "text.quote")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .frame(minWidth: 70, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
     private var upNextStrip: some View {
         Button {
-            player.isQueuePresented = true
+            player.presentedSheet = .queue
         } label: {
             VStack(spacing: 5) {
                 Capsule()
@@ -937,12 +937,11 @@ struct MusicHomeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, PlayerStyle.sidePadding)
         .simultaneousGesture(
             DragGesture(minimumDistance: 24).onEnded { value in
                 guard -value.translation.height > abs(value.translation.width),
                       value.translation.height < -36 else { return }
-                player.isQueuePresented = true
+                player.presentedSheet = .queue
             }
         )
     }
@@ -991,48 +990,37 @@ struct MusicHomeView: View {
     /// 换端点画像而不是同端点重试。await 期间可能已切歌，旧 bvid 不回填；
     /// 成败都打 stdout，控制台行是裁决证据（02 截图可能抢在超时前）。
     private func fetchArchiveDetail(for bvid: String) async {
-        archiveDetail = nil
         if let detail = try? await BiliDirectClient.shared.view(bvid: bvid) {
             guard !Task.isCancelled, player.track.bvid == bvid else { return }
-            archiveDetail = detail
+            archiveSnapshot = (bvid, detail)
             print("VIEW detail ok \(bvid) owner=\(detail.ownerName) view=\(detail.view)"); fflush(stdout)
             return
         }
         guard !Task.isCancelled, player.track.bvid == bvid else { return }
         if let stats = try? await BiliDirectClient.shared.archiveStat(bvid: bvid),
            !Task.isCancelled, player.track.bvid == bvid {
-            archiveDetail = BiliVideoDetail(
+            archiveSnapshot = (bvid, BiliVideoDetail(
                 title: player.track.title,
                 pic: player.track.artworkURL,
                 ownerName: player.track.artist,
                 view: stats.view,
                 like: stats.like,
                 reply: stats.reply
-            )
+            ))
             print("VIEW stat fallback ok \(bvid) artist=\(player.track.artist) view=\(stats.view)"); fflush(stdout)
             return
         }
         print("VIEW detail unavailable for \(bvid)"); fflush(stdout)
     }
 
-    @State private var archiveDetail: BiliVideoDetail?
+    @State private var archiveSnapshot: (bvid: String, detail: BiliVideoDetail)?
+
+    private var archiveDetail: BiliVideoDetail? {
+        guard archiveSnapshot?.bvid == player.track.bvid else { return nil }
+        return archiveSnapshot?.detail
+    }
     @State private var isPlaylistPromptPresented = false
     @State private var newPlaylistName = ""
-    /// The artist page (YTM's artist page), opened from the title block.
-    @State private var isArtistPresented = false
-    @State private var artistDetailName = ""
-    /// The album page (YTM's album page), opened from the title block's
-    /// album line.
-    @State private var isAlbumPresented = false
-    @State private var albumDetailName = ""
-    /// 合集页（YTM 专辑页的对应物）：view 响应里的 ugc_season。tap 时
-    /// 把当下快照拷进 sheet，切歌换详情不惊扰已打开的列表。
-    @State private var isSeasonPresented = false
-    @State private var seasonSheetData: BiliSeason?
-    /// 分P页（YTM 碟片多音轨的对应物）：view 响应里的 data.pages。
-    /// 快照语义同合集；bvid 在 tap 时从正播 track 取。
-    @State private var isPagesPresented = false
-    @State private var pagesSheetData: PagesSheetData?
     /// Fullscreen video (YTM's video expand), opened from the square's
     /// corner button and closed from the fullscreen overlay.
     @State var isVideoFullscreen = false
@@ -1040,14 +1028,6 @@ struct MusicHomeView: View {
     /// oversize-control layer over the regular player, opened from the
     /// overflow menu and closed from its own exit button.
     @State var isDrivingPresented = false
-    /// Comment sheet (YTM's comment page), opened from the action row's
-    /// comment chip; the view fetches its own pages.
-    @State var isCommentsPresented = false
-    /// 相关推荐页（YTM Radio 的对应物）：archive/related 游客可达，行
-    /// 自带 cid。bvid 在 tap 时从正播 track 快照。
-    @State private var isRelatedPresented = false
-    @State private var relatedBvid = ""
-
     private var actionRow: some View {
         // Horizontally scrollable, YouTube Music's action chips row: the
         // row grew past five chips (the share chip went icon-only for
@@ -1082,25 +1062,13 @@ struct MusicHomeView: View {
                 .accessibilityLabel(player.isDisliked ? "取消踩" : "踩")
             }
             .background(PlayerStyle.surface, in: Capsule())
-            // Lyrics chip, YouTube Music's quote-icon chip: opens the same
-            // lyrics sheet the column's old bottom button did.
-            Button {
-                player.isLyricsPresented = true
-            } label: {
-                HStack(spacing: 6) { Image(systemName: "text.quote"); Text("歌词") }
-                    .padding(.horizontal, 14)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .background(PlayerStyle.surface, in: Capsule())
-                    .lineLimit(1)
-            }
-            .accessibilityLabel("歌词")
             // Comments chip, YouTube Music's comment entry: opens the
             // comment sheet fetched from reply/main. The count is the real
             // archive reply total (raw digits — countText's 万/亿 are CJK
             // and CJK glyphs vanish under minimumScaleFactor chips, CI
             // 46895213889); without a detail card the chip is icon-only.
             Button {
-                isCommentsPresented = true
+                player.presentedSheet = .comments(player.track.bvid)
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "bubble.left.fill")

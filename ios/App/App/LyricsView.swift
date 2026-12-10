@@ -18,6 +18,25 @@ private struct LyricLineRow: View {
     let translated: String?
 
     var body: some View {
+        Button {
+            player.seekToLyric(seconds: line.seconds)
+        } label: {
+            content
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityHint("跳到这一句")
+        .contextMenu {
+            ShareLink(item: PlaybackState.lyricShareText(line: line.text, track: player.track.title, artist: player.track.artist, at: line.seconds)) {
+                Label("分享歌词", systemImage: "square.and.arrow.up")
+            }
+            Button("复制歌词", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
+        }
+    }
+
+    private var content: some View {
         HStack(alignment: .firstTextBaseline, spacing: immersive ? 0 : 16) {
             if !immersive {
                 Text(line.time)
@@ -40,27 +59,14 @@ private struct LyricLineRow: View {
                 }
             }
         }
-        // Tap a line to jump there (YTM lyrics); the currentLyricIndex
-        // change drives the auto-scroll. Long-press opens YTM's line share
-        // card: the quoted line plus where in the song it lands.
-        .contentShape(Rectangle())
-        .onTapGesture { player.seekToLyric(seconds: line.seconds) }
-        .contextMenu {
-            ShareLink(item: PlaybackState.lyricShareText(line: line.text, track: player.track.title, artist: player.track.artist, at: line.seconds)) {
-                Label("分享歌词", systemImage: "square.and.arrow.up")
-            }
-            Button { UIPasteboard.general.string = line.text } label: {
-                Label("复制歌词", systemImage: "doc.on.doc")
-            }
-        }
     }
 }
 
 struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
-    /// YTMD's pause-on-manual-scroll (docs/player-architecture.md): a drag
-    /// within the resume window suppresses the auto-center so reading isn't
-    /// yanked back to the active line.
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var isDraggingLyrics = false
     @State private var lastUserScroll = Date.distantPast
 
     /// 翻译显隐,初值读持久开关;切换时先写 UserDefaults 再同步内存,
@@ -152,63 +158,96 @@ struct LyricsView: View {
 
     var body: some View {
         @Bindable var player = player
+        let lines = player.lyricsFace
         let translations = translationOn ? translationBySeconds : [:]
-        ZStack {
-            (player.themeColor ?? PlayerStyle.background).ignoresSafeArea()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        if immersive {
-                            // 沉浸态的顶行只留退出钮 (右上角);标题与校准/
-                            // 翻译行全部隐去 (YTM 的 immersive lyrics)。
-                            HStack { Spacer(); immersiveToggle }
-                        } else {
-                            Text("歌词").font(.title2.bold())
-                            HStack {
-                                lyricCalibrationRow
-                                Spacer()
-                                if !player.lyricsFace.isEmpty { lyricCardButton }
-                                if !player.track.lyricsTranslation.isEmpty { translationToggle }
-                                immersiveToggle
+        VStack(spacing: 0) {
+            lyricToolbar
+            if lines.isEmpty {
+                Text("暂无歌词")
+                    .foregroundStyle(PlayerStyle.muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 22) {
+                            ForEach(lines.indices, id: \.self) { index in
+                                let line = lines[index]
+                                LyricLineRow(
+                                    line: line,
+                                    isActive: index == player.currentLyricIndex,
+                                    distance: abs(index - player.currentLyricIndex),
+                                    immersive: immersive,
+                                    scale: player.lyricScale,
+                                    translated: translations[line.seconds]
+                                )
+                                .id(index)
                             }
                         }
-                        if player.lyricsFace.isEmpty {
-                            Text("暂无歌词").foregroundStyle(PlayerStyle.muted)
-                        }
-                        // feat 100: 种子歌词空时回落 B站 CC 字幕行(lyricsFace),
-                        // active-line 与行数组同源。
-                        ForEach(Array(player.lyricsFace.enumerated()), id: \.element.id) { index, line in
-                            LyricLineRow(
-                                line: line,
-                                isActive: index == player.currentLyricIndex,
-                                distance: abs(index - player.currentLyricIndex),
-                                immersive: immersive,
-                                scale: player.lyricScale,
-                                translated: translations[line.seconds])
-                                .id(line.id)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 20)
+                    }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 8)
+                            .updating($isDraggingLyrics) { _, isDragging, _ in isDragging = true }
+                    )
+                    .onChange(of: isDraggingLyrics) { _, dragging in
+                        if !dragging { lastUserScroll = .now }
+                    }
+                    .task(id: player.trackSelection) {
+                        lastUserScroll = .distantPast
+                        await Task.yield()
+                        guard !Task.isCancelled, lines.indices.contains(player.currentLyricIndex) else { return }
+                        proxy.scrollTo(player.currentLyricIndex, anchor: .center)
+                    }
+                    .onChange(of: player.currentLyricIndex) { _, index in
+                        guard lines.indices.contains(index), !isDraggingLyrics,
+                              Date().timeIntervalSince(lastUserScroll) > 3 else { return }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(index, anchor: .center)
                         }
                     }
-                    .padding(28)
                 }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 8).onChanged { _ in lastUserScroll = Date() }
-                )
-                .onChange(of: player.currentLyricIndex) { _, index in
-                    guard player.lyricsFace.indices.contains(index) else { return }
-                    guard Date().timeIntervalSince(lastUserScroll) > 3 else { return }
-                    withAnimation { proxy.scrollTo(player.lyricsFace[index].id, anchor: .center) }
-                }.onAppear {
-                // 22 的演练键在此消费即清：smoke probe 呈现前种入，正常
-                // 打开键不存在读到 false——产品语义仍是会话态（重开退回
-                // 普通模式），smoke 层唯一的受控入口。
-                immersive = LyricScale.LyricsImmersiveSeed.consume()
-                player.note("lyrics view appeared")
-            } }
+            }
         }
-        // 歌词卡片锚在本 LyricsView 的 ZStack 上 (sheet 叠 sheet 必须挂
-        // 在被呈现层自身, 跨上下文唤起会静默失效——22/24 的同一铁律)。
+        .foregroundStyle(.white)
+        .background((player.themeColor ?? PlayerStyle.background).ignoresSafeArea())
+        #if DEBUG
+        .onAppear {
+            immersive = LyricScale.LyricsImmersiveSeed.consume()
+            player.note("lyrics view appeared")
+        }
+        #endif
         .sheet(isPresented: $player.isLyricCardPresented) {
             LyricShareCardSheet(player: player)
         }
+    }
+
+    private var lyricToolbar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if !immersive { Text("歌词").font(.title2.bold()) }
+                Spacer()
+                immersiveToggle
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("关闭歌词")
+            }
+            if !immersive, !player.lyricsFace.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        lyricCalibrationRow
+                        if !player.track.lyricsTranslation.isEmpty { translationToggle }
+                        lyricCardButton
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
     }
 }

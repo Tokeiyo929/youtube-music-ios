@@ -61,29 +61,6 @@ enum SleepTimer {
     }
 }
 
-/// feat 71 无痕播放 (YTM's incognito-style off-record mode): while on, a
-/// track start records nothing. The gate is a pure decision table so the
-/// core test layer can pin the whole contract — all three record channels
-/// stop together while on, resume together when off, and nothing plays back
-/// retroactively: the start that happened under incognito stays off the
-/// books even after the mode turns off.
-enum IncognitoGate {
-    /// The three channels `recordPlay` writes through. Suppression is
-    /// all-or-nothing by design: a half gate (tally but no history) would
-    /// leave stats disagreeing with the visible history.
-    enum RecordChannel: CaseIterable, Equatable {
-        case localTally
-        case history
-        case serverReport
-    }
-
-    /// Channels that see one track start. The only caller is
-    /// `MusicPlayerModel.recordPlay`, which iterates the returned set.
-    static func recordChannels(incognito: Bool) -> Set<RecordChannel> {
-        incognito ? [] : Set(RecordChannel.allCases)
-    }
-}
-
 struct PlaybackState {
     private(set) var progress: Double = 0
     private(set) var lyricIndex = 0
@@ -303,9 +280,9 @@ struct PlaybackState {
     /// core test layer pins the matrix; the removal itself rides the 60
     /// removeQueueIndices funnel, which remaps the cursor and guards the
     /// playing row on its own.
-    static func queueDeduplicationPlan(keys: [String], current: Int) -> Set<Int> {
+    static func queueDeduplicationPlan<Key: Hashable>(keys: [Key], current: Int) -> Set<Int> {
         guard keys.count > 1, (0..<keys.count).contains(current) else { return [] }
-        var seen: Set<String> = [keys[current]]
+        var seen: Set<Key> = [keys[current]]
         var duplicates = Set<Int>()
         for (index, key) in keys.enumerated() where index != current {
             if key == keys[current] || !seen.insert(key).inserted {
@@ -347,40 +324,9 @@ struct PlaybackState {
         "已清空队列：移出 \(removed) 首"
     }
 
-    /// 52's 清除已播 (the queue toolbar's played-prefix trim, the mirror
-    /// of clearUpNext): every played row (0..<playing) leaves, except rows
-    /// the keep set protects — 歌单/我喜欢的音乐 pages map onto the queue
-    /// by bvid, so dropping their rows would fold the page out of itself,
-    /// exactly the tail-clear invariant mirrored onto the head. Returns
-    /// the POST-trim index order into the ORIGINAL queue (the same
-    /// contract removed() honors), or nil when there is nothing to trim:
-    /// playing == 0 means no played prefix exists. Pure index math so the
-    /// core test layer pins the survivors and the refusals.
-    static func playedSurvivors(count: Int, playing: Int, keep: Set<Int>) -> [Int]? {
-        guard count > 1, (0..<count).contains(playing), playing > 0 else { return nil }
-        var order = Array(0..<playing).filter { keep.contains($0) }
-        order += Array(playing..<count)
-        return order
-    }
-
-    /// 52's clear-played toast wording: names how many played rows left
-    /// and how many protected rows survived — the keep set makes the two
-    /// counts asymmetric, so the toast reports both. Pure for the core
-    /// test layer.
-    static func clearPlayedToast(removed: Int, kept: Int) -> String {
-        "已清除已播：移出 \(removed) 首，保留 \(kept) 首"
-    }
-
-    /// The inverse of removed() for the snackbar's 撤销: the index one
-    /// removed row re-enters at, and where the playing cursor lands so it
-    /// keeps pointing at the row that was sounding — an insert at or before
-    /// the cursor shifts it one row down. Inputs are the POST-removal state
-    /// plus the removed row's original index; nil when that state is
-    /// unusable. Pure so the core test layer can pin both outcomes.
-    static func undoRemoval(count: Int, playing: Int, removedIndex: Int) -> (insertAt: Int, playing: Int)? {
-        guard count > 0, (0..<count).contains(playing),
-              removedIndex >= 0, removedIndex <= count else { return nil }
-        return (removedIndex, removedIndex <= playing ? playing + 1 : playing)
+    static func playedPrefix(count: Int, playing: Int) -> Range<Int>? {
+        guard (0..<count).contains(playing), playing > 0 else { return nil }
+        return 0..<playing
     }
 
     /// Foundation-only equivalent of SwiftUI's move. The destination is an
@@ -1053,10 +999,12 @@ struct PlaybackState {
                             likedBvids: Set<String>,
                             query: String,
                             likedOnly: Bool,
-                            sort: LibrarySort) -> [Int] {
-        var candidates = playlistFiltered(rows, query: query).map(\.index)
-        if likedOnly {
-            candidates = candidates.filter { likedBvids.contains(bvids[$0]) }
+                            sort: LibrarySort,
+                            followedArtists: Set<String>? = nil) -> [Int] {
+        let candidates = playlistFiltered(rows, query: query).compactMap { row -> Int? in
+            if likedOnly && !likedBvids.contains(bvids[row.index]) { return nil }
+            if let followedArtists, !followedArtists.contains(row.artist) { return nil }
+            return row.index
         }
         switch sort {
         case .title:
@@ -1079,11 +1027,6 @@ struct PlaybackState {
         }
     }
 
-    /// The Songs library sheet's full visible projection (feat 62): the
-    /// libraryRows sort/filter pass followed by the followed-artists
-    /// second pass, so the row list and the 全部随机播放 button share one
-    /// ordering — the button acts on exactly the rows the user sees.
-    /// Pure so the core test layer pins the composite filter matrix.
     static func libraryVisibleIndices(rows: [(index: Int, title: String, artist: String, duration: Double)],
                                       bvids: [String],
                                       counts: [String: Int],
@@ -1094,11 +1037,9 @@ struct PlaybackState {
                                       likedOnly: Bool,
                                       followedOnly: Bool,
                                       sort: LibrarySort) -> [Int] {
-        let visible = libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recentBvids,
-                                  likedBvids: likedBvids, query: query, likedOnly: likedOnly, sort: sort)
-        guard followedOnly else { return visible }
-        return followedIndices(artists: visible.map { rows[$0].artist }, followed: followedArtists)
-            .map { visible[$0] }
+        libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recentBvids,
+                    likedBvids: likedBvids, query: query, likedOnly: likedOnly, sort: sort,
+                    followedArtists: followedOnly ? followedArtists : nil)
     }
 
     /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows

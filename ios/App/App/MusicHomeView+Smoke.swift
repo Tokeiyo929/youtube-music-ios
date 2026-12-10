@@ -55,7 +55,7 @@ extension MusicHomeView {
             model.harnessPresentShare()
         }, presentComments: {
             print("HARNESS presentComments fired"); fflush(stdout)
-            isCommentsPresented = true
+            model.presentedSheet = .comments(model.track.bvid)
         }, quickActionProbe: {
             // 13-quickaction: 进程内模拟一次主屏快捷动作投递, 与真机
             // 长按图标同链 (deliver→notification→route→sheet)。
@@ -250,7 +250,7 @@ extension MusicHomeView {
         }, queueUndoProbe: {
             // 32-queue-undo: 队列移出撤销的净零探测——ipadPaneSeed 种
             // 5 行免挂流队列 + 队列 sheet + removeQueue 武装撤销 pill，
-            // ack 后 undoLastQueueRemoval 插回原位还原（本体在
+            // ack 后 undoQueueChange 插回原位还原（本体在
             // runQueueUndoProbe()，同悬崖契约，无网络腿，20s 外窗
             // 覆盖 marker→截图→ack→撤销整段）。
             print("HARNESS queueUndoProbe fired"); fflush(stdout)
@@ -1014,7 +1014,6 @@ extension MusicHomeView {
         let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
         let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
         let oldCounts = player.playCounts
-        let oldLocal = player.localPlayCounts
         let oldRecent = player.recentBvids
         // Seed the tally from the live queue: 12/5/2 plays across up to
         // three distinct queued bvids. Queue-resolvable ids keep every
@@ -1057,7 +1056,7 @@ extension MusicHomeView {
         // snapshot, all through the model's test-only entry, so the probe
         // leaves zero residue on either layer.
         player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
-                                   mirrorCounts: oldCounts, mirrorLocal: oldLocal, mirrorRecent: oldRecent)
+                                   mirrorCounts: oldCounts, mirrorRecent: oldRecent)
         print("HARNESS recapProbe probe: restored tally exists=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
         player.note("recap probe restored")
     }
@@ -1077,7 +1076,6 @@ extension MusicHomeView {
         let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
         let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
         let oldCounts = player.playCounts
-        let oldLocal = player.localPlayCounts
         let oldRecent = player.recentBvids
         let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(3)
         guard !seedBvids.isEmpty else {
@@ -1112,7 +1110,7 @@ extension MusicHomeView {
         player.isRecapSharePresented = false
         player.isRecapPresented = false
         player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
-                                   mirrorCounts: oldCounts, mirrorLocal: oldLocal, mirrorRecent: oldRecent)
+                                   mirrorCounts: oldCounts, mirrorRecent: oldRecent)
         print("HARNESS recapShareProbe probe: restored tally exists=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
         player.note("recap share probe restored")
     }
@@ -1137,7 +1135,6 @@ extension MusicHomeView {
         let wasLiked = player.likedBvids.contains(likedBvid)
         let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
         let oldCounts = player.playCounts
-        let oldLocal = player.localPlayCounts
         print("HARNESS supermixProbe probe: pre-state wasLiked=\(wasLiked) tally key=\(oldTally != nil) queue=\(player.queue.count)"); fflush(stdout)
         player.harnessSeedSupermix(likedBvid: likedBvid, tallyBvid: tallyBvid, tallyCount: 7)
         print("HARNESS supermixProbe probe: seeded liked=\(likedBvid) tally=\(tallyBvid)x7 pool=\(player.supermixBvids.count) rolls=\(player.supermixRolls)"); fflush(stdout)
@@ -1161,7 +1158,7 @@ extension MusicHomeView {
         if let oldTally { defaults.set(oldTally, forKey: LocalPlayCounter.storageKey) }
         else { defaults.removeObject(forKey: LocalPlayCounter.storageKey) }
         player.harnessRestoreSupermix(likedBvid: likedBvid, wasLiked: wasLiked,
-                                      mirrorCounts: oldCounts, mirrorLocal: oldLocal)
+                                      mirrorCounts: oldCounts)
         print("HARNESS supermixProbe probe: restored liked contains=\(player.likedBvids.contains(likedBvid)) tally key=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) rolls=\(player.supermixRolls)"); fflush(stdout)
         player.note("supermix probe restored")
     }
@@ -1418,7 +1415,7 @@ extension MusicHomeView {
         }
         let indices = player.playlistIndices(name: seedName)
         let rows = indices.map { index in
-            (index: index, title: player.queue[index].title, artist: player.queue[index].artist, duration: player.queue[index].duration)
+            (index: index, title: player.libraryTracks[index].title, artist: player.libraryTracks[index].artist, duration: player.libraryTracks[index].duration)
         }
         let checked = Set(indices.prefix(2))
         let removed = player.removePlaylistTracks(name: seedName, indices: PlaybackState.batchQueueIndices(rows: rows, selected: checked))
@@ -1702,7 +1699,6 @@ extension MusicHomeView {
                 bvid: "BVlater\(i)",
                 cid: 0,
                 duration: base.duration,
-                playCount: base.playCount,
                 version: base.version,
                 lyricsTranslation: base.lyricsTranslation
             )
@@ -2355,7 +2351,6 @@ extension MusicHomeView {
         let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
         let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
         let mCounts = player.playCounts
-        let mLocal = player.localPlayCounts
         let mRecent = player.recentBvids
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2420,7 +2415,7 @@ extension MusicHomeView {
         player.isQueuePresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
-                                   mirrorCounts: mCounts, mirrorLocal: mLocal, mirrorRecent: mRecent)
+                                   mirrorCounts: mCounts, mirrorRecent: mRecent)
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS incognitoProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) tally=\(player.playCount(for: seedBvids[0])) incognito=\(player.isIncognitoOn)"); fflush(stdout)
@@ -4662,7 +4657,7 @@ extension MusicHomeView {
     // 免挂流队列 (1 在播+4 接续), 开队列 sheet 稳定后 removeQueue(at: 2)
     // (撤销 pill 就地武装), 移出与 marker 同一 tick 落笔, 让 pill 的 5s
     // 自动退役窗口整段留给截图 (31 截图无导航栏的教训: 判据别赌时序);
-    // ack 后 undoLastQueueRemoval 把行插回原位 (playing 游标不动), 队列
+    // ack 后 undoQueueChange 把行插回原位 (playing 游标不动), 队列
     // 回到 5 行, note 链报 count/index/armed 三元判据; 本体无网络腿。
     func runQueueUndoProbe() async {
         // Serializes with 31's probe: the +3s dispatch fires while 31 still
@@ -4682,14 +4677,14 @@ extension MusicHomeView {
         player.isQueuePresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         player.removeQueue(at: 2)
-        print("HARNESS queueUndoProbe probe: removed index=2 count=\(player.queue.count) armed=\(player.queueRemovalUndo != nil), writing marker"); fflush(stdout)
+        print("HARNESS queueUndoProbe probe: removed index=2 count=\(player.queue.count) armed=\(player.queueUndoOffer != nil), writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "32-queue-undo")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("32-queue-undo") { cont.resume() }
         }
-        let restored = player.undoLastQueueRemoval()
+        let restored = player.undoQueueChange()
         try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS queueUndoProbe probe: undo=\(restored ?? "nil") count=\(player.queue.count) expected=5 index=\(player.queueIndex) expected=0 armed=\(player.queueRemovalUndo != nil)"); fflush(stdout)
+        print("HARNESS queueUndoProbe probe: undo=\(restored) count=\(player.queue.count) expected=5 index=\(player.queueIndex) expected=0 armed=\(player.queueUndoOffer != nil)"); fflush(stdout)
         player.isQueuePresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.note("undo probe restored")

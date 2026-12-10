@@ -1,27 +1,25 @@
 import Foundation
 
-@MainActor final class MusicCatalog {
-    static let playsEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/plays")!
-    private let endpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/tracks")!
-    static let playlistsBackupEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/playlists/backup")!
-    func load(note: @escaping (String) -> Void = { _ in }) async -> [DemoTrack] {
-        var request = URLRequest(url: endpoint)
+@MainActor final class MusicService {
+    private let playsEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/device-plays")!
+    private let playlistsBackupEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/playlists/backup")!
+
+    func syncPlayCounts(_ counts: [(key: String, value: Int)], token: String) async -> Bool {
+        struct Count: Encodable {
+            let video_id: String
+            let play_count: Int
+        }
+
+        let items = counts.map { Count(video_id: $0.key, play_count: $0.value) }
+        var request = URLRequest(url: playsEndpoint)
+        request.httpMethod = "POST"
         request.timeoutInterval = 8
-        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-            note("catalog transport failed")
-            return []
-        }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-        guard status == 200 else {
-            note("catalog http \(status)")
-            return []
-        }
-        guard let payload = try? JSONDecoder().decode(MusicCatalogResponse.self, from: data) else {
-            note("catalog decode failed, bytes=\(data.count)")
-            return []
-        }
-        note("catalog loaded \(payload.items.count)")
-        return payload.items.map { $0.demoTrack() }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(token, forHTTPHeaderField: "x-backup-token")
+        guard let body = try? JSONEncoder().encode(["items": items]) else { return false }
+        request.httpBody = body
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
     /// Prefer one muxed file in Video mode and the audio rendition in Song mode.
@@ -125,7 +123,7 @@ import Foundation
             note("backup upload body failed")
             return nil
         }
-        var request = URLRequest(url: MusicCatalog.playlistsBackupEndpoint)
+        var request = URLRequest(url: playlistsBackupEndpoint)
         request.timeoutInterval = 8
         request.httpMethod = "POST"
         request.httpBody = body
@@ -154,7 +152,7 @@ import Foundation
     }
 
     func restoreBackup(token: String, note: @escaping (String) -> Void = { _ in }) async -> BackupRestoreOutcome {
-        var request = URLRequest(url: MusicCatalog.playlistsBackupEndpoint)
+        var request = URLRequest(url: playlistsBackupEndpoint)
         request.timeoutInterval = 8
         request.setValue(token, forHTTPHeaderField: "x-backup-token")
         guard let (data, response) = try? await URLSession.shared.data(for: request) else {
