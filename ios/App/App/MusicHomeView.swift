@@ -485,7 +485,7 @@ struct MusicHomeView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if player.mode == .video {
-                Button(action: openFullscreenVideo) { {
+                Button(action: openFullscreenVideo) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.body.weight(.bold))
                         .foregroundStyle(.white)
