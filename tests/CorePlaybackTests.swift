@@ -48,6 +48,7 @@ struct CorePlaybackTests {
         danmakuPersistChecks()
         danmakuOffsetChecks()
         danmakuHeatChecks()
+        queueSortChecks()
         videoGravityChecks()
         backdropChecks()
         abLoopChecks()
@@ -1322,6 +1323,40 @@ struct CorePlaybackTests {
             "a duration with no landing comment hides the strip"
         )
     }
+
+    /// feat 108 队列自动排序: 三键稳定排列纯函数, 期望逐规则枚举钉死。
+    /// 等值键以播放位置并列决胜, 复算原图顺序; 播放顺序空间传任意
+    /// shuffle 顺序也按同一键稳定重排; 空 order 给空排列。
+    static func queueSortChecks() {
+        let base = DemoTrack.bilibiliSample
+        func row(_ title: String, _ artist: String, _ duration: Double) -> DemoTrack {
+            DemoTrack(title: title, artist: artist, album: base.album, artworkURL: base.artworkURL,
+                      lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: base.bvid, cid: base.cid,
+                      duration: duration, version: base.version, lyricsTranslation: base.lyricsTranslation)
+        }
+        // 原队列: 0 晴天/周杰伦/210, 1 Lofi Beats/Lofi Girl/305, 2 晴天/周杰伦/181,
+        // 3 Apple/Lofi Girl/305 — 标题键与艺人键各两组等值。
+        let rows = [row("晴天", "周杰伦", 210), row("Lofi Beats", "Lofi Girl", 305),
+                    row("晴天", "周杰伦", 181), row("Apple", "Lofi Girl", 305)]
+
+        // 标题键: Apple(3) < Lofi Beats(1) < 晴天(0, 2 原相对顺序) — 拉丁恒在 CJK 前。
+        precondition(PlaybackState.queueSortOrder(rows: rows, order: [0, 1, 2, 3], by: .title) == [3, 1, 0, 2],
+                     "title key sorts latin before CJK and keeps equal titles in original order")
+        // 艺人键: Lofi Girl(1, 3) 原相对顺序在前, 周杰伦(0, 2) 随后。
+        precondition(PlaybackState.queueSortOrder(rows: rows, order: [0, 1, 2, 3], by: .artist) == [1, 3, 0, 2],
+                     "artist key keeps equal-artist rows in original order")
+        // 时长键: 181(2) < 210(0) < 305(1, 3 原相对顺序)。
+        precondition(PlaybackState.queueSortOrder(rows: rows, order: [0, 1, 2, 3], by: .duration) == [2, 0, 1, 3],
+                     "duration key compares numerically and keeps equal durations in original order")
+        // 播放顺序空间: shuffle 顺序 [2, 0, 3, 1] 按标题键稳定重排 →
+        // Apple(3) < Lofi Beats(1) < 晴天(位置0) < 晴天(位置1) → [3, 1, 2, 0]。
+        precondition(PlaybackState.queueSortOrder(rows: rows, order: [2, 0, 3, 1], by: .title) == [3, 1, 2, 0],
+                     "sorting a shuffled playback order stays stable by playback position")
+        // 空 order 给空排列。
+        precondition(PlaybackState.queueSortOrder(rows: [], order: [], by: .duration) == [],
+                     "an empty playback order sorts to empty")
+    }
+
 
     /// Danmaku keyword store (LocalDanmakuKeywordStore): newest-first
     /// ordering, trim/dedupe/blank-entry guardrails, persistence in the

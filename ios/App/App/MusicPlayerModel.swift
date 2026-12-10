@@ -1835,6 +1835,16 @@ final class MusicPlayerModel {
         if order != reordered { note("queue reordered ->\(destination)") }
     }
 
+    /// feat 108 队列自动排序: 队列菜单三键 "Sort by" — 在播放顺序空间
+    /// 生成稳定排列后走共享的 applyQueueOrder: 游标随行迁移, shuffle
+    /// 模式下重排的是 shuffledOrder, 撤销/版本号簿记同一处。少于两行
+    /// 时按菜单按钮的禁用语义空转。
+    func sortQueue(by key: QueueSortKey) {
+        guard queue.count > 1 else { return }
+        applyQueueOrder(PlaybackState.queueSortOrder(rows: queue, order: queuePlaybackOrder, by: key))
+    }
+
+
     private func applyQueueOrder(_ order: [Int]) {
         guard order != queuePlaybackOrder else { return }
         if isShuffle {

@@ -243,6 +243,14 @@ struct QueueView: View {
                 }
                 .disabled(player.queue.count < 2)
             }
+            Section("按关键字排序") {
+                Button("按标题排序", systemImage: "textformat.abc") { player.sortQueue(by: .title) }
+                    .disabled(player.queue.count < 2)
+                Button("按艺人排序", systemImage: "music.mic") { player.sortQueue(by: .artist) }
+                    .disabled(player.queue.count < 2)
+                Button("按时长排序", systemImage: "clock") { player.sortQueue(by: .duration) }
+                    .disabled(player.queue.count < 2)
+            }
             Section {
                 Button("播放历史", systemImage: "clock.arrow.circlepath") { showsHistory = true }
             }

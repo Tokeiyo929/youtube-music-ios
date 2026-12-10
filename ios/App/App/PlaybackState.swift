@@ -1514,3 +1514,31 @@ struct LoudnessBlockAccumulator {
         fed += 1
     }
 }
+
+/// feat 108 队列自动排序: YTM 队列菜单 "Sort by" 的三键自动排序
+/// (标题/艺人/时长), 与既有的手动拖拽模式互为两翼。纯函数在播放顺序
+/// 空间上算稳定排列 (元素是队列索引的 queuePlaybackOrder), 返回值直接
+/// 交给 applyQueueOrder, 游标随行迁移与 shuffle 簿记集中在共享重排路径。
+enum QueueSortKey {
+    case title
+    case artist
+    case duration
+}
+
+extension PlaybackState {
+    /// 稳定排序: order 是播放顺序序列, 键取自对应行; 等值键以播放位置
+    /// 作并列决胜, 重复行保持原相对顺序。字符串键走码点比较 (feat 68
+    /// 先例: 中文按码点而非拼音; 拉丁与 CJK 的先后与 locale 序一致),
+    /// 时长键数值比较。空 order 给空排列, 单行恒 [0]。
+    static func queueSortOrder(rows: [DemoTrack], order: [Int], by key: QueueSortKey) -> [Int] {
+        let keyed = order.enumerated().map { (position: $0, index: $1) }
+        switch key {
+        case .title:
+            return keyed.sorted { (rows[$0.index].title, $0.position) < (rows[$1.index].title, $1.position) }.map { $0.index }
+        case .artist:
+            return keyed.sorted { (rows[$0.index].artist, $0.position) < (rows[$1.index].artist, $1.position) }.map { $0.index }
+        case .duration:
+            return keyed.sorted { (rows[$0.index].duration, $0.position) < (rows[$1.index].duration, $1.position) }.map { $0.index }
+        }
+    }
+}
