@@ -5660,6 +5660,7 @@ extension MusicHomeView {
         player.note("suggestion probe done restored")
         // done.txt 单点终局已移交 131 (fa90ceb 契约: 移交=摘调用)。
         TestHarness.writeMarker(mode: "smoke", name: "130-playlist-suggestion-restored")
+    }
 
     // 131-share-deeplink (feat 131 分享面浏览深链) 的净零三拍——
     // 拍1 正 playlist 深链落歌单详情 sheet (applyWidgetCommand 直注,
