@@ -1023,6 +1023,11 @@ extension MusicHomeView {
             // probe's own completion path. Body in runResumeRowProbe().
             print("HARNESS resumeRowProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runResumeRowProbe() }
+        }, historyBucketProbe: {
+            // 110-history-bucket: 历史页粒度切换 (日/周/月聚合) 尾窗,
+            // 26-history-page 的免挂流种子/还原契约 + 双拍 (day → week)。
+            print("HARNESS historyBucketProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistoryBucketProbe() }
         })
     }
 
@@ -5321,10 +5326,108 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         print("HARNESS resumeRowProbe: restored candidates=\(player.resumeCandidates().count)"); fflush(stdout)
         player.note("resume probe done restored shelf=\(seed.title)@\(at)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
-        // 自身完成路径 (从 108 移交), restored marker 收尾——链到此终结。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底从本 probe 移交到
+        // 110 (链尾再迁, fa90ceb 铁律: 摘调用不是写注释), restored marker
+        // 只作 110 的链门。
         TestHarness.writeMarker(mode: "smoke", name: "109-resume-row-restored")
+    }
+
+    // 110-history-bucket: 历史页日/周/月聚合粒度的净零尾窗——26-history-page
+    // 的免挂流种子/还原契约加双拍。种子从播放队列前 4 行派生 (孤儿行保底,
+    // 覆盖标题/封面快照分支), 时间戳按 [今天, -26天, -27天, -400天] 铺:
+    // day 模式拆五节 (含孤儿行的昨天); week 模式把 -26/-27 两天折进同一
+    // 自然周 (周一起算)、孤儿行折进本周; month 模式把同月两天折进上个月
+    // ——一处种子同时钉三种聚合的折叠与节序。先拍默认 day, 再写
+    // historyBucket=week 重新呈现对比 (sheet 内部菜单不可点, 28 先例:
+    // 粒度走默认键直写 + 重呈现, 首帧即新聚合); 还原双向走 model 的
+    // harness 方法, 粒度键一并回快照。全程无网络腿, 20s 外限不变。
+    private func runHistoryBucketProbe() async {
+        // 链门: 109 的 restored marker (双门分离契约——同文件同瞬是 109
+        // restore 的放行凭证, 本窗等它落笔才开拍)。
+        print("HARNESS historyBucketProbe: waiting for 109 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("109-resume-row-restored", retries: 3840) { cont.resume() }
+        }
+        print("HARNESS historyBucketProbe probe: seeding history from queue"); fflush(stdout)
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldRecent = player.recentBvids
+        let oldBucket = defaults.object(forKey: "historyBucket")
+        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(4)
+        guard seedBvids.count >= 2 else {
+            // 裸底也要终结链: 本窗持 done.txt 兜底 (finishSmoke 单点),
+            // 只拍默认态不种子。
+            print("HARNESS historyBucketProbe probe: queue too small, bare capture"); fflush(stdout)
+            player.isLibraryPresented = true
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            player.isHistoryPresented = true
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("110-history-bucket") { cont.resume() }
+            }
+            player.isHistoryPresented = false
+            player.isLibraryPresented = false
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            player.note("history bucket probe bare (queue too small)")
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket-restored")
+            return
+        }
+        let now = Date()
+        let offsets: [TimeInterval] = [0, -26 * 86400, -27 * 86400, -400 * 86400]
+        var entries: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
+        }
+        entries["BV1FT30Orphan0"] = now.addingTimeInterval(-2 * 86400).timeIntervalSince1970
+        LocalPlayHistory.saveTitle("历史快照样例", for: "BV1FT30Orphan0")
+        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
+        player.harnessSeedHistoryPage(entries: entries)
+        let dayBuckets = LocalPlayHistory.groups(from: player.historyTally())
+        print("HARNESS historyBucketProbe probe: seeded \(entries.count) entries day=\(dayBuckets.map(\.label))"); fflush(stdout)
+        // 第一拍: 默认 day 粒度——五节各自独立。
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("110-history-bucket") { cont.resume() }
+        }
+        // 第二拍: 写粒度键 (@AppStorage 吃 RawValue) 后关两层重呈现,
+        // 首帧即周聚合——-26/-27 两行折进同一周节。
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        defaults.set("week", forKey: "historyBucket")
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let weekBuckets = LocalPlayHistory.groups(from: player.historyTally(), granularity: .week)
+        print("HARNESS historyBucketProbe probe: week=\(weekBuckets.map(\.label))"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket-week")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("110-history-bucket-week") { cont.resume() }
+        }
+        // 关两层再还原 (种子页不悬挂在还原后的存储上), 粒度键回快照。
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        if let oldBucket = oldBucket {
+            defaults.set(oldBucket, forKey: "historyBucket")
+        } else {
+            defaults.removeObject(forKey: "historyBucket")
+        }
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        print("HARNESS historyBucketProbe probe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) recent=\(player.recentBvids.count)"); fflush(stdout)
+        player.note("history bucket probe done restored")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
+        // 自身完成路径 (从 109 移交), restored marker 收尾——链到此终结。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
