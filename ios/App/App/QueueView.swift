@@ -10,7 +10,7 @@ struct QueueView: View {
     @State private var query = ""
     @State private var searchScope = SearchScope.all
     @State private var versionFilter = VersionFilter.all
-    @State private var selection: Set<Int> = []
+    @State private var selection: Set<UUID> = []
     @State private var selectionOrigin = Mode.browse
     @State private var showsPlayed = false
     @State private var showsHistory = false
@@ -101,17 +101,17 @@ struct QueueView: View {
                 if matches.isEmpty {
                     ContentUnavailableView("没有匹配的曲目", systemImage: "magnifyingglass")
                 } else {
-                    ForEach(matches, id: \.self) { queueRow($0, upcomingIndex: next) }
+                    queueRows(matches, upcomingIndex: next)
                 }
             case .select:
-                ForEach(selectableIndices, id: \.self) { queueRow($0, upcomingIndex: nil) }
+                queueRows(selectableIndices)
             case .browse, .reorder:
                 Section {
                     if upcoming.isEmpty {
                         Text(queueEndLabel(current: player.queueIndex, next: next))
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(upcoming, id: \.self) { queueRow($0, upcomingIndex: next) }
+                    queueRows(upcoming, upcomingIndex: next)
                         .onMove(perform: mode == .reorder ? { offsets, destination in
                             guard revision == player.queueRevision, upcoming == player.upNextQueueIndices else { return }
                             let start = played.count + 1
@@ -123,7 +123,7 @@ struct QueueView: View {
                 if mode == .browse && !played.isEmpty {
                     Section {
                         DisclosureGroup("已播 \(played.count) 首", isExpanded: $showsPlayed) {
-                            ForEach(played, id: \.self) { queueRow($0, upcomingIndex: nil) }
+                            queueRows(played)
                         }
                     }
                 }
@@ -132,29 +132,35 @@ struct QueueView: View {
         .listStyle(.plain)
         .environment(\.editMode, .constant(mode == .reorder ? EditMode.active : EditMode.inactive))
         .scrollDismissesKeyboard(.interactively)
-        .onChange(of: player.queueIndex) { _, index in
-            selection.remove(index)
+        .onChange(of: player.currentQueueRowID) { _, id in
+            selection.remove(id)
             if mode == .reorder { mode = .browse }
         }
-        .onChange(of: player.queueRevision) { _, _ in
-            if mode == .select { exitSelection() }
+        .onChange(of: player.queueRowIDs) { _, ids in
+            if !selection.isEmpty { selection.formIntersection(ids) }
         }
     }
 
-    private func queueRow(_ index: Int, upcomingIndex: Int?) -> some View {
+    private func queueRows(_ indices: [Int], upcomingIndex: Int? = nil) -> some DynamicViewContent {
+        ForEach(player.queuePositions(indices), id: \.id) { row in
+            queueRow(row.index, id: row.id, upcomingIndex: upcomingIndex)
+        }
+    }
+
+    private func queueRow(_ index: Int, id: UUID, upcomingIndex: Int?) -> some View {
         let interaction: QueueRow.Interaction
         switch mode {
         case .browse, .search:
-            interaction = .queue(select: index == player.queueIndex ? nil : { enterSelection(first: index) })
+            interaction = .queue(select: id == player.currentQueueRowID ? nil : { enterSelection(first: id) })
         case .reorder:
             interaction = .reorder
         case .select:
-            interaction = .select(checked: selection.contains(index)) {
-                if !selection.insert(index).inserted { selection.remove(index) }
+            interaction = .select(checked: selection.contains(id)) {
+                if !selection.insert(id).inserted { selection.remove(id) }
             }
         }
         return QueueRow(index: index, icon: "music.note", highlightsPlaying: true,
-                        interaction: interaction, isUpcoming: index == upcomingIndex && index != player.queueIndex)
+                        interaction: interaction, isUpcoming: index == upcomingIndex && index != player.queueIndex, queueID: id)
     }
 
     private var nowPlaying: some View {
@@ -300,16 +306,17 @@ struct QueueView: View {
             versionFilter = .mv
         } else if player.harnessQueueSelectDrill {
             mode = .select
-            selection = Set(player.queue.indices.filter { $0 != player.queueIndex }.prefix(2))
+            selection = Set(player.queueRowIDs.lazy.filter { $0 != player.currentQueueRowID }.prefix(2))
         }
     }
     #endif
 
-    private func enterSelection(first index: Int) {
+    private func enterSelection(first id: UUID) {
+        guard player.queueIndex(for: id) != nil, id != player.currentQueueRowID else { return }
         selectionOrigin = mode
         searchFocused = false
         mode = .select
-        selection = [index]
+        selection = [id]
     }
 
     private func exitSelection() {
@@ -318,10 +325,9 @@ struct QueueView: View {
     }
 
     private var selectionControls: some View {
-        let selectable = Set(selectableIndices)
+        let selectable = Set(selectableIndices.map { player.queueRowIDs[$0] })
         let checked = selection.intersection(selectable)
         let allSelected = !selectable.isEmpty && checked == selectable
-        let revision = player.queueRevision
         return HStack {
             Button(allSelected ? "取消全选" : "全选") { selection = allSelected ? [] : selectable }
                 .frame(minHeight: 44)
@@ -329,23 +335,20 @@ struct QueueView: View {
             Spacer()
             Menu {
                 Button {
-                    guard revision == player.queueRevision else { return }
-                    player.likeQueueBvids(indices: checked)
+                    player.likeQueueBvids(indices: selectedIndices(checked))
                     exitSelection()
                 } label: {
                     Label("收藏", systemImage: "hand.thumbsup")
                 }
                 Button {
-                    guard revision == player.queueRevision else { return }
-                    player.downloadSelected(indices: checked)
+                    player.downloadSelected(indices: selectedIndices(checked))
                 } label: {
                     Label("下载", systemImage: "arrow.down.circle")
                 }
                 Menu("加入歌单") {
                     ForEach(player.playlists, id: \.name) { playlist in
                         Button(playlist.name) {
-                            guard revision == player.queueRevision else { return }
-                            let added = player.addIndicesToPlaylist(playlist.name, indices: checked)
+                            let added = player.addIndicesToPlaylist(playlist.name, indices: selectedIndices(checked))
                             if added > 0 {
                                 Task { await player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」") }
                             }
@@ -355,8 +358,7 @@ struct QueueView: View {
                 }
                 .disabled(player.playlists.isEmpty)
                 Button(role: .destructive) {
-                    guard revision == player.queueRevision else { return }
-                    player.removeQueueIndices(indices: checked)
+                    player.removeQueueIndices(indices: selectedIndices(checked))
                     exitSelection()
                 } label: {
                     Label("移出队列", systemImage: "minus.circle")
@@ -369,6 +371,10 @@ struct QueueView: View {
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    private func selectedIndices(_ ids: Set<UUID>) -> Set<Int> {
+        Set(selectableIndices.filter { ids.contains(player.queueRowIDs[$0]) })
     }
 
     @ViewBuilder
@@ -422,13 +428,14 @@ struct PlayerQueuePane: View {
 
     var body: some View {
         let upcoming = player.upNextQueueIndices
+        let tracks = player.queue
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("接下来播放")
                     .font(.footnote.weight(.bold))
                 Text(PlaybackState.queueRemainder(
                     count: upcoming.count,
-                    totalSeconds: upcoming.reduce(0) { $0 + player.queue[$1].duration }
+                    totalSeconds: upcoming.reduce(0) { $0 + tracks[$1].duration }
                 ))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(PlayerStyle.muted)
@@ -447,8 +454,8 @@ struct PlayerQueuePane: View {
             .padding(.horizontal, 16)
             .frame(height: 44)
             if !upcoming.isEmpty {
-                List(upcoming, id: \.self) { index in
-                    paneRow(index: index, track: player.queue[index])
+                List(player.queuePositions(upcoming), id: \.id) { row in
+                    paneRow(id: row.id, track: tracks[row.index])
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -466,12 +473,9 @@ struct PlayerQueuePane: View {
         .background(PlayerStyle.background)
     }
 
-    private func paneRow(index: Int, track: DemoTrack) -> some View {
+    private func paneRow(id: UUID, track: DemoTrack) -> some View {
         Button {
-            Task {
-                guard player.queue.indices.contains(index), player.queue[index].mediaID == track.mediaID else { return }
-                await player.play(at: index)
-            }
+            Task { await player.playQueueRow(id) }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "music.note")
@@ -514,6 +518,7 @@ struct QueueRow: View {
     var interaction = Interaction.standard
     var isUpcoming = false
     var removeFromHistory: (() -> Void)? = nil
+    var queueID: UUID? = nil
 
     private var showsMenuButton: Bool {
         switch interaction {
@@ -555,14 +560,13 @@ struct QueueRow: View {
 
     var body: some View {
         let tracks = isLibraryTrack ? player.libraryTracks : player.queue
-        if tracks.indices.contains(index) {
+        if tracks.indices.contains(index), queueID == nil || player.queueRowIDs[index] == queueID {
             rowContent(tracks[index])
         }
     }
 
     private func rowContent(_ item: DemoTrack) -> some View {
-        let isPlaying = highlightsPlaying && (isLibraryTrack
-            ? item.mediaID == player.track.mediaID : index == player.queueIndex)
+        let isPlaying = highlightsPlaying && isCurrentRow(item)
         return HStack(spacing: 4) {
             playButton(item, isPlaying: isPlaying)
                 .contextMenu {
@@ -580,16 +584,13 @@ struct QueueRow: View {
                 .accessibilityLabel("\(item.title)的更多操作")
             }
         }
-        // YouTube Music's Up Next swipe: flick a row away to drop it from
-        // the queue. removeQueue protects the playing row, so the action
-        // shows on every row but only bites upcoming ones.
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if let removeFromHistory {
                 Button(role: .destructive, action: removeFromHistory) {
                     Label("从历史移除", systemImage: "clock.badge.xmark")
                 }
-            } else if !isLibraryTrack, !isSelecting, !isReordering, index != player.queueIndex {
-                Button(role: .destructive) { removeFromQueue(item) } label: {
+            } else if let queueID, !isSelecting, !isReordering, queueID != player.currentQueueRowID {
+                Button(role: .destructive) { removeFromQueue() } label: {
                     Label("移出队列", systemImage: "minus.circle")
                 }
             }
@@ -636,16 +637,12 @@ struct QueueRow: View {
             // of playing (the library multiselect's tap semantics).
             if case let .select(_, toggle) = interaction {
                 toggle()
-            } else if isPlaying {
+            } else if let queueID {
+                Task { await player.playQueueRow(queueID) }
+            } else if highlightsPlaying, isCurrentRow(item) {
                 player.togglePlayback()
             } else if isLibraryTrack {
                 Task { await player.playLibraryTrack(item) }
-            } else {
-                Task {
-                    guard player.queue.indices.contains(index),
-                          player.queue[index].mediaID == item.mediaID else { return }
-                    await player.play(at: index)
-                }
             }
         } label: {
             HStack(spacing: 12) {
@@ -748,19 +745,21 @@ struct QueueRow: View {
         // playing has a playhead worth resetting.
         if isCurrent {
             Button {
-                player.restartTrack()
+                if isCurrentRow(item) { player.restartTrack() }
             } label: {
                 Label("从头播放", systemImage: "arrow.counterclockwise")
             }
         }
-        Button {
-            if isLibraryTrack {
-                player.enqueueNext(item)
-            } else if ownsQueueRow(item) {
-                player.playNext(at: index)
+        if isLibraryTrack || !isCurrent {
+            Button {
+                if isLibraryTrack {
+                    player.enqueueNext(item)
+                } else if let queueID, let index = player.queueIndex(for: queueID) {
+                    player.playNext(at: index)
+                }
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
-        } label: {
-            Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
         // 加入歌单 (YTM's Save to playlist in the track menu): every
         // local list toggles this row's membership; ✓ marks current ones.
@@ -879,7 +878,9 @@ struct QueueRow: View {
         // lands mid-song; the paused/bare clock keeps the plain link.
         if isCurrent {
             Button {
-                player.copyTrackLink(bvid: item.bvid, at: player.progress * player.duration)
+                if isCurrentRow(item) {
+                    player.copyTrackLink(bvid: item.bvid, at: player.elapsedSeconds)
+                }
             } label: {
                 Label("复制进度链接", systemImage: "link.circle.fill")
             }
@@ -910,19 +911,20 @@ struct QueueRow: View {
             }
         }
 
-        if !isLibraryTrack, index != player.queueIndex {
-            Button(role: .destructive) { removeFromQueue(item) } label: {
+        if let queueID, queueID != player.currentQueueRowID {
+            Button(role: .destructive) { removeFromQueue() } label: {
                 Label("移出队列", systemImage: "minus.circle")
             }
         }
     }
 
-    private func ownsQueueRow(_ item: DemoTrack) -> Bool {
-        player.queue.indices.contains(index) && player.queue[index].mediaID == item.mediaID
+    private func isCurrentRow(_ item: DemoTrack) -> Bool {
+        if let queueID { return queueID == player.currentQueueRowID }
+        return isLibraryTrack && item.mediaID == player.track.mediaID
     }
 
-    private func removeFromQueue(_ item: DemoTrack) {
-        guard ownsQueueRow(item) else { return }
+    private func removeFromQueue() {
+        guard let queueID, let index = player.queueIndex(for: queueID) else { return }
         player.removeQueue(at: index)
     }
 }

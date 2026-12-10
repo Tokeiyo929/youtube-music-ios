@@ -315,8 +315,12 @@ final class MusicPlayerModel {
     // The shuffle order points to queue positions so identical tracks retain separate slots.
     private var shuffledOrder: [Int]?
     @ObservationIgnored private var persistedQueueID: String?
-    private(set) var queue: [DemoTrack] = [.bilibiliSample]
+    // Each occurrence gets its own identity, including repeated copies of one track.
+    private var queueRows = (tracks: [DemoTrack.bilibiliSample], ids: [UUID()])
+    var queue: [DemoTrack] { queueRows.tracks }
+    var queueRowIDs: [UUID] { queueRows.ids }
     private(set) var queueIndex = 0
+    var currentQueueRowID: UUID { queueRowIDs[queueIndex] }
     private(set) var playCounts: [String: Int] = [:]
     var elapsedSeconds: Double { progress * duration }
     /// feat 53 进度条缓冲段: the active item's loaded ranges compressed
@@ -429,7 +433,7 @@ final class MusicPlayerModel {
         let initial = DemoTrack.mergingCatalog(oldTracks, into: loaded, addingNewTracks: true)
         setLibrary(initial.isEmpty ? [.bilibiliSample] : initial, persist: !oldTracks.isEmpty)
         if let restored {
-            queue = restored.tracks
+            queueRows = (restored.tracks, restored.tracks.map { _ in UUID() })
             queueIndex = restored.index
             persistedQueueID = restored.id
             if isShuffle { shuffledOrder = restored.shuffledOrder }
@@ -1750,6 +1754,22 @@ final class MusicPlayerModel {
 
     var queuePlaybackOrder: [Int] { shuffledOrder ?? Array(queue.indices) }
 
+    func queuePositions(_ indices: [Int]) -> [(index: Int, id: UUID)] {
+        let ids = queueRowIDs
+        return indices.map { ($0, ids[$0]) }
+    }
+
+    func queueIndex(for id: UUID) -> Int? { queueRowIDs.firstIndex(of: id) }
+
+    func playQueueRow(_ id: UUID) async {
+        guard let index = queueIndex(for: id) else { return }
+        if index == queueIndex {
+            togglePlayback()
+        } else {
+            await play(at: index)
+        }
+    }
+
     var playedQueueIndices: [Int] {
         let order = queuePlaybackOrder
         guard let current = order.firstIndex(of: queueIndex) else { return [] }
@@ -1792,12 +1812,13 @@ final class MusicPlayerModel {
             let newPositions = Dictionary(uniqueKeysWithValues: indices.enumerated().map { ($1, $0) })
             return order.compactMap { newPositions[$0] }
         }
-        replaceQueue(with: indices.map { queue[$0] }, at: current, shuffled: survivingOrder)
+        replaceQueue(with: indices.map { queue[$0] }, at: current, shuffled: survivingOrder,
+                     ids: indices.map { queueRowIDs[$0] })
     }
 
-    private func replaceQueue(with rows: [DemoTrack], at index: Int, shuffled: [Int]? = nil) {
+    private func replaceQueue(with rows: [DemoTrack], at index: Int, shuffled: [Int]? = nil, ids: [UUID]? = nil) {
         guard !rows.isEmpty else { return }
-        queue = rows
+        queueRows = (rows, ids ?? rows.map { _ in UUID() })
         queueIndex = rows.indices.contains(index) ? index : 0
         shuffledOrder = isShuffle ? (shuffled ?? makeShuffleOrder(startingAt: queueIndex)) : nil
         queueRevision += 1
@@ -2453,7 +2474,9 @@ final class MusicPlayerModel {
         }
         var updatedRows = queue
         updatedRows.insert(contentsOf: rows, at: index)
-        replaceQueue(with: updatedRows, at: selectInserted ? index : queueIndex, shuffled: updatedOrder)
+        var ids = queueRowIDs
+        ids.insert(contentsOf: rows.map { _ in UUID() }, at: index)
+        replaceQueue(with: updatedRows, at: selectInserted ? index : queueIndex, shuffled: updatedOrder, ids: ids)
     }
 
     func appendToQueue(_ rows: [DemoTrack]) async {
@@ -3525,6 +3548,7 @@ final class MusicPlayerModel {
         let token: UUID
         let message: String
         fileprivate let rows: [DemoTrack]
+        fileprivate let ids: [UUID]
         fileprivate let index: Int
         fileprivate let shuffledOrder: [Int]?
         fileprivate let selection: UUID
@@ -3539,7 +3563,7 @@ final class MusicPlayerModel {
 
     private func trimQueue(keeping indices: [Int], message: String, undoable: Bool = false) {
         guard indices.contains(queueIndex), indices.count < queue.count else { return }
-        let snapshot = undoable ? QueueUndo(token: UUID(), message: message, rows: queue, index: queueIndex,
+        let snapshot = undoable ? QueueUndo(token: UUID(), message: message, rows: queue, ids: queueRowIDs, index: queueIndex,
                                             shuffledOrder: shuffledOrder, selection: trackSelection) : nil
         keepQueueRows(indices)
         queueUndoSnapshot = snapshot
@@ -3558,7 +3582,7 @@ final class MusicPlayerModel {
     @discardableResult
     func undoQueueChange() -> Bool {
         guard let undo = queueUndoOffer else { return false }
-        replaceQueue(with: undo.rows, at: undo.index, shuffled: undo.shuffledOrder)
+        replaceQueue(with: undo.rows, at: undo.index, shuffled: undo.shuffledOrder, ids: undo.ids)
         note("queue change undone")
         return true
     }
