@@ -1462,10 +1462,7 @@ final class MusicPlayerModel {
             // 视频挂载接管切曲路径后, 队列里的 append item 会在自动接续
             // 时失同步(视频流不走队列), 摘除退回原路重挂 — 与
             // appendNextItem 的视频挂载态守卫互为闭环。
-            for extra in audioPlayer.items() where extra !== audioPlayer.currentItem {
-                appendWatchers[ObjectIdentifier(extra)] = nil
-                audioPlayer.remove(extra)
-            }
+            removeAppendedQueueItems()
             backups["video"] = stream.videoBackups.filter { $0 != video }
             replaceItem(mediaItem(for: video), on: videoPlayer, label: "video", track: target)
         }
@@ -1762,6 +1759,17 @@ final class MusicPlayerModel {
         return toast
     }
 
+    /// 队列里的 append item(阶段2 无缝预热)只在自动接续语义成立时
+    /// 存活:视频挂载接管、播完本曲 arm、切入单曲循环都要摘掉它,让
+    /// 曲终落回 handleTrackEnd 的原路决策 — 否则 AVQueuePlayer 自发
+    /// advance + 双兼容分支 adopt 会绕过 repeatMode。
+    private func removeAppendedQueueItems() {
+        for extra in audioPlayer.items() where extra !== audioPlayer.currentItem {
+            appendWatchers[ObjectIdentifier(extra)] = nil
+            audioPlayer.remove(extra)
+        }
+    }
+
     func cycleRepeatMode() {
         repeatMode = switch repeatMode {
         case .off: .all
@@ -1769,6 +1777,12 @@ final class MusicPlayerModel {
         case .one: .off
         }
         LocalPlaybackModeStore.save(repeat: repeatMode)
+        // 单曲循环靠曲终 handleTrackEnd 的 seek(0) 重播;先前 .off/.all
+        // 下 warmNextTrack 预挂的 next item 若还挂着,曲终会被队列自发
+        // advance 劫持成前进 — 切到 .one 时摘除。
+        if repeatMode == .one {
+            removeAppendedQueueItems()
+        }
         note("repeat \(repeatMode)")
     }
 
@@ -3902,6 +3916,9 @@ final class MusicPlayerModel {
             return
         }
         if repeatMode == .one {
+            // 防御兜底: cycleRepeatMode 切入时已摘, 这里拦其他未来写入
+            // 路径 — 队列挂着一个 next item 时, 重播完的 A 又会 advance。
+            removeAppendedQueueItems()
             seek(0)
             startPlayback()
             return
@@ -4527,10 +4544,7 @@ final class MusicPlayerModel {
             sleepDeadline = nil
             // armed 后曲终必须停在原路 handleTrackEnd 的 stop 逻辑,
             // 摘除 append item 让通知先到分支不再 adopt。
-            for extra in audioPlayer.items() where extra !== audioPlayer.currentItem {
-                appendWatchers[ObjectIdentifier(extra)] = nil
-                audioPlayer.remove(extra)
-            }
+            removeAppendedQueueItems()
         }
         note(on ? "stop after track" : "stop-after off")
     }
