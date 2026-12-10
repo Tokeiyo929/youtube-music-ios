@@ -946,10 +946,24 @@ extension MusicHomeView {
             // reports back synchronously — net-zero, no API leg (101
             // precedent). Teardown closes the drawer + fullscreen and
             // clears the registry; finishSmoke's single finalizer moved
-            // here from 103 — its done.txt write is this probe's own
-            // completion path. Body in runDanmakuSendProbe().
+            // on from 103 to 104, and from 104 to 105. Body in
+            // runDanmakuSendProbe().
             print("HARNESS danmakuSendProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDanmakuSendProbe() }
+        }, danmakuStyleProbe: {
+            // 105-danmaku-style (feat 105): the send row's palette/mode
+            // window — same net-zero path as 104 but fires the send
+            // closure with palette-red/top-mode; waits for 104's restored
+            // marker (two-gate contract), re-arms the drawer drill +
+            // fullscreen, the trigger prefills and sends with the
+            // explicit color/mode pair, the not-logged-in branch reports
+            // back, and the note pins colorName/modeName. Teardown clears
+            // the drawer/fullscreen/registry; finishSmoke's single
+            // finalizer moved here from 104 — its done.txt write is this
+            // probe's own completion path. Body in
+            // runDanmakuStyleProbe().
+            print("HARNESS danmakuStyleProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuStyleProbe() }
         })
     }
 
@@ -4944,8 +4958,8 @@ extension MusicHomeView {
     // danmakuSendTrigger 预填 draft 并走真发送路径: CI 无 SESSDATA,
     // send 的未登录分支同步出提示并回报 (净零, 无 API 腿, 101 先例);
     // hint 判据走 note 链, 还原关抽屉+关全屏+清 trigger/report; done.txt
-    // 随 finalizer 走: finishSmoke 单点兜底在本 probe 的自身完成路径
-    // (从 103 移交), restored marker 收尾。
+    // 随 finalizer 走: finishSmoke 单点兜底移交 105 (feat 105 新尾窗
+    // 105-danmaku-style), 本 probe 只写 restored marker 收尾。
     func runDanmakuSendProbe() async {
         print("HARNESS danmakuSendProbe: waiting for 103 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -4989,10 +5003,60 @@ extension MusicHomeView {
         TestHarness.danmakuSendReport = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("danmaku send probe done report=\(report)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
-        // 自身完成路径 (从 103 移交), restored marker 收尾。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底移交 105, restored
+        // marker 同时是 105 的双门。
         TestHarness.writeMarker(mode: "smoke", name: "104-danmaku-send-restored")
+    }
+
+    // 105-danmaku-style (feat 105 弹幕发送行色板/模式): 与 104 同路径的
+    // 净零回归窗——等 104 的 restored marker (双门契约, 105 是新链尾),
+    // 武装 drawer 开门 drill key 再呈现全屏, 输入行注册的 danmakuSendTrigger
+    // 预填 draft 并带色板红/模式顶部走真发送路径: CI 无 SESSDATA, 未登录
+    // 分支同步出提示并回报 (净零无 API 腿), note 同时钉 colorName/modeName
+    // 纯函数面; 还原关抽屉+关全屏+清 registry; done.txt 随 finalizer 走:
+    // finishSmoke 单点兜底从 104 移交到本 probe 的自身完成路径。
+    func runDanmakuStyleProbe() async {
+        print("HARNESS danmakuStyleProbe: waiting for 104 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("104-danmaku-send-restored", retries: 3840) { cont.resume() }
+        }
+        print("HARNESS danmakuStyleProbe: arming drawer drill + fullscreen"); fflush(stdout)
+        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
+        player.note("danmaku style probe drawer drill armed")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        var report = "trigger-missing"
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.danmakuSendReport = { text in
+                report = text
+                cont.resume(returning: ())
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if report == "trigger-missing" {
+                    TestHarness.danmakuSendReport?("trigger-missing-fallback")
+                }
+            }
+            // feat 105：色板红/模式顶部直接过发送闭包，覆盖发送行默认。
+            TestHarness.danmakuSendTrigger?(16646914, 5)
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let stylePin = "\(DanmakuPost.colorName(for: 16646914))/\(DanmakuPost.modeName(for: 5))"
+        player.note("danmaku style probe report=\(report) style=\(stylePin)")
+        print("HARNESS danmakuStyleProbe: report=\(report) style=\(stylePin), restoring"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "105-danmaku-style")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("105-danmaku-style") { cont.resume() }
+        }
+        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+        isVideoFullscreen = false
+        TestHarness.danmakuSendTrigger = nil
+        TestHarness.danmakuSendReport = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("danmaku style probe done report=\(report) style=\(stylePin)")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
+        // 自身完成路径 (从 104 移交), restored marker 收尾。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "105-danmaku-style-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
