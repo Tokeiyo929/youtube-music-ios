@@ -36,7 +36,7 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 }
                 return item
             }
-            return CPListSection(items: items, title: section.kind == .playlist ? "歌单" : nil)
+            return CPListSection(items: items, header: section.kind == .playlist ? "歌单" : nil, sectionIndexTitle: nil)
         }
         let template = CPListTemplate(title: "音乐", sections: sections)
         interfaceController.setRootTemplate(template, animated: false) { _, _ in }

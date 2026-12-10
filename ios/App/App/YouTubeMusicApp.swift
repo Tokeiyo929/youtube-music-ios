@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // CarPlay session（feat 114）走自己的 delegate——QuickAction 壳
         // 不 conform CPTemplateApplicationSceneDelegate，车机 scene 挂错
         // 壳在连接时即崩。快捷动作投递只属于主窗 role，CarPlay 不读。
-        if connectingSceneSession.role == .carPlayApplication {
+        if connectingSceneSession.role == .carTemplateApplication {
             let configuration = UISceneConfiguration(name: "CarPlay", sessionRole: connectingSceneSession.role)
             configuration.delegateClass = CarplaySceneDelegate.self
             return configuration
@@ -89,7 +89,7 @@ enum SpotlightIndexer {
     private static func contentType(for kind: String) -> UTType {
         switch kind {
         case "playlist": .playlist
-        case "album": .album
+        case "album": .audio
         default: .audio
         }
     }

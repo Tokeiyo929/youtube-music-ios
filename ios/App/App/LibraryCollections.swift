@@ -156,7 +156,7 @@ struct SavedTracksPage: View {
                                 Button("清空稍后听", role: .destructive) { player.clearListenLater() }
                             }
                         } label: {
-                            Image(systemImage: "ellipsis.circle")
+                            Image(systemName: "ellipsis.circle")
                         }
                         .accessibilityLabel("稍后听操作")
                     }
