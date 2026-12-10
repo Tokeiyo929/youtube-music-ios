@@ -80,7 +80,7 @@ struct PlaybackState {
     }
 
     init(duration: Double, lyricTimes: [Double]) {
-        self.duration = duration.isFinite ? max(duration, 0.001) : 0.001
+        self.duration = duration.isFinite ? max(duration, 0) : 0
         self.lyricTimes = lyricTimes.sorted()
     }
 
@@ -111,7 +111,7 @@ struct PlaybackState {
     /// instead of a timer's assumption — a stalled stream keeps progress still.
     mutating func sync(seconds: Double) {
         guard seconds.isFinite, seconds >= 0 else { return }
-        seek(progress: seconds / duration)
+        seek(progress: duration > 0 ? min(seconds, duration) / duration : 0)
     }
 
     /// Lyrics timeline calibration (the 歌词提前/延后 nudge desynced LRC
@@ -1336,18 +1336,6 @@ struct PlaybackState {
     static func dataSaverAudioID(dataSaverOn: Bool, isExpensive: Bool, requested: Int?, lowID: Int?) -> Int? {
         guard dataSaverOn, isExpensive else { return requested }
         return lowID ?? requested
-    }
-
-    /// 驾驶模式's seek chips (YTM Driving mode's fixed-second jumps): a tap
-    /// moves the playhead by the delta in seconds regardless of track length,
-    /// clamped to both ends so an overshoot parks at the boundary instead of
-    /// wrapping. Zero duration (no resolve yet) is a no-op on the given
-    /// progress. Pure so the core test layer pins both directions and the
-    /// two clamps.
-    static func drivingSeek(progress: Double, durationSeconds: Int, deltaSeconds: Int) -> Double {
-        guard durationSeconds > 0 else { return progress }
-        let seconds = progress * Double(durationSeconds) + Double(deltaSeconds)
-        return min(max(seconds, 0), Double(durationSeconds)) / Double(durationSeconds)
     }
 
     /// 56-nerdstats buffer health (YTM's "Stats for nerds" Buffer Health

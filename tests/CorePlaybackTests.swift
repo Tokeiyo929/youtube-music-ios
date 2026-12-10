@@ -48,7 +48,6 @@ struct CorePlaybackTests {
         abLoopChecks()
         bufferedChecks()
         clearPlayedChecks()
-        drivingSeekChecks()
         nerdStatsChecks()
         subtitleChecks()
         subtitleLyricLinesChecks()
@@ -1407,19 +1406,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playedPrefix(count: 1, playing: 0) == nil)
         precondition(PlaybackState.playedPrefix(count: 5, playing: 5) == nil)
         precondition(PlaybackState.playedPrefix(count: 5, playing: -1) == nil)
-    }
-
-    /// 55's driving mode: the seek chips move the playhead by a fixed
-    /// second delta over the track's real length, clamped at both ends so
-    /// an overshoot parks at the boundary, and a zero duration (no resolve
-    /// yet) leaves the progress untouched.
-    static func drivingSeekChecks() {
-        precondition(PlaybackState.drivingSeek(progress: 0.5, durationSeconds: 200, deltaSeconds: 10) == 0.55, "a forward chip advances 10s over a 200s track")
-        precondition(PlaybackState.drivingSeek(progress: 0.5, durationSeconds: 200, deltaSeconds: -10) == 0.45, "a backward chip retreats 10s over a 200s track")
-        precondition(PlaybackState.drivingSeek(progress: 0.97, durationSeconds: 200, deltaSeconds: 10) == 1.0, "an overshoot clamps to the tail")
-        precondition(PlaybackState.drivingSeek(progress: 0.02, durationSeconds: 200, deltaSeconds: -10) == 0.0, "an undershoot clamps to the head")
-        precondition(PlaybackState.drivingSeek(progress: 0.4, durationSeconds: 0, deltaSeconds: 10) == 0.4, "a zero duration is a no-op")
-        precondition(PlaybackState.drivingSeek(progress: 0.4, durationSeconds: 60, deltaSeconds: 0) == 0.4, "a zero delta keeps the playhead")
     }
 
     /// 56's nerd stats: buffer health is the seconds of buffered stream

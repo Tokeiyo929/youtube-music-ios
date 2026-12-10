@@ -4,7 +4,7 @@
 - [MusicPlayerModel.swift](../ios/App/App/MusicPlayerModel.swift) 负责播放队列、音频和视频切换、缓存和系统媒体控制。当前 AVPlayerItem 的结束通知交给同一个队列入口处理，排队顺序、循环、屏蔽歌手和播完本曲都在这里裁决。[PlaybackState.swift](../ios/App/App/PlaybackState.swift) 提供纯 Swift 的进度、歌词索引及队列规则。
 - [MusicService.swift](../ios/App/App/MusicService.swift) 负责媒体解析、播放次数同步和歌单云备份。[BiliDirect.swift](../ios/App/App/BiliDirect.swift) 处理 B 站直连接口。相关推荐和电台共用响应解码，有效的 cid 直接用于播放，缺 cid 的电台行才查询视频详情。
 - 主播放器、搜索、曲库、队列、下载、歌词、评论和视频界面分别有对应源码文件。视图从播放器读取所需状态，进度、播放状态、歌词索引分别触发更新。
-- 视频在进入 Video 模式时挂载。视频播放使用渐进式 MP4，DASH 源将视频轨和音频轨装入同一个 AVPlayerItem。切换模式继承进度、播放状态和倍速。快速拖动时只提交松手的位置，回调以当前播放器、媒体项和请求 ID 为准。
+- 视频在进入 Video 模式时挂载。视频播放使用渐进式 MP4，DASH 源将视频轨和音频轨装入同一个 AVPlayerItem。切换模式继承进度、播放状态和倍速。进度条和全屏横滑松手时按秒跳转，换曲或切换播放模式会取消旧手势。时长尚未加载时，进度条等待时长，歌词和续播的指定秒数在时长可用后应用。[InnerTune Player.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Player.kt)
 - 曲库从 B 站搜索、收藏夹和已播放曲目积累，保存在设备上。队列单独落盘，切换歌单、清除已播或移出队列都不会使曲库丢歌。音频缓存命中时可离线播放。
 - AVPlayer 开始播放时记一次本机播放次数。暂停后续播和切换音视频模式沿用同一次播放。开启此设备的同步后，只上传视频 ID 和本机累计次数。旧版共享曲库和全局计数已退役。
 - [PlayerComponents.swift](../ios/App/App/PlayerComponents.swift) 提供迷你播放器和共享进度条。[MusicHomeView+Smoke.swift](../ios/App/App/MusicHomeView+Smoke.swift) 承载 Debug 巡检入口。

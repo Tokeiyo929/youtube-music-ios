@@ -400,10 +400,7 @@ private struct DanmakuSettingsDrawer: View {
 /// the model arrives as a plain property because @Observable environment
 /// propagation into presentations has burned this app before (the queue
 /// sheet re-injects for the same reason).
-/// 55-driving 驾驶模式（YTM 的简化车载播放层）：常暗全屏 cover，黑底 +
-/// 当前曲目大封面 + 标题 + 巨型传输键与 ±10s chips（drivingSeek 走 core
-/// 纯函数再交 seek() 单写路径）。独立视图把类型检查载荷挡在 home surface
-/// 之外（同 VideoFullscreenView 的悬崖教训）；模型 @Observable 直引。
+/// 驾车模式使用共享进度条和固定十秒的快进、后退按钮。
 struct DrivingModeView: View {
     let model: MusicPlayerModel
     let onClose: () -> Void
@@ -450,19 +447,21 @@ struct DrivingModeView: View {
                 .padding(.horizontal, 24)
                 ScrubSlider(model: model, showsTimeLabels: true, touchHeight: 44)
                 HStack(spacing: 18) {
-                    Button(action: { model.drivingSeek(-10) }) {
+                    Button(action: { model.seekRelative(-10) }) {
                         Image(systemName: "gobackward.10")
                             .font(.system(size: 44, weight: .medium))
                             .foregroundStyle(.white)
                     }
                     .accessibilityLabel("后退 10 秒")
+                    .disabled(model.duration == 0)
                     PlaybackToggleButton(model: model, size: 64, iconSize: 52, tint: .white)
-                    Button(action: { model.drivingSeek(10) }) {
+                    Button(action: { model.seekRelative(10) }) {
                         Image(systemName: "goforward.10")
                             .font(.system(size: 44, weight: .medium))
                             .foregroundStyle(.white)
                     }
                     .accessibilityLabel("前进 10 秒")
+                    .disabled(model.duration == 0)
                     Button(action: { Task { await model.skipForward() } }) {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 44, weight: .medium))
@@ -530,6 +529,10 @@ struct VideoFullscreenView: View {
     private var shouldHideControls: Bool {
         showsControls && model.isPlaying && !isLocked && !showsDanmakuSettings
             && !isTimelineScrubbing && scrubOffset == nil && model.capturedFrame == nil
+    }
+
+    private var allowsSurfaceScrubbing: Bool {
+        model.mode == .video && model.duration > 0 && !isLocked && !showsDanmakuSettings && model.capturedFrame == nil
     }
 
     var body: some View {
@@ -671,7 +674,13 @@ struct VideoFullscreenView: View {
         .onChange(of: isSurfaceDragging) { _, dragging in
             if !dragging { clearSurfaceScrub() }
         }
-        .onChange(of: model.trackSelection) { _, _ in clearSurfaceScrub() }
+        .onChange(of: model.trackSelection) { _, _ in scrubOffset = nil }
+        .onChange(of: allowsSurfaceScrubbing) { _, allowed in
+            if !allowed {
+                scrubOffset = nil
+                scrubOrigin = nil
+            }
+        }
         .onChange(of: model.isResolveFailed) { _, failed in
             if failed { showsControls = true }
         }
@@ -739,22 +748,22 @@ struct VideoFullscreenView: View {
                     DragGesture(minimumDistance: 20)
                         .updating($isSurfaceDragging) { _, dragging, _ in dragging = true }
                         .onChanged { value in
-                            guard !isLocked, !showsDanmakuSettings, model.capturedFrame == nil else { return }
+                            if scrubSelection == nil { scrubSelection = model.trackSelection }
+                            guard allowsSurfaceScrubbing, scrubSelection == model.trackSelection else { return }
                             if scrubOrigin == nil {
                                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
                                 scrubOrigin = model.elapsedSeconds
-                                scrubSelection = model.trackSelection
                             }
-                            guard scrubSelection == model.trackSelection else { return }
                             scrubOffset = PlaybackState.dragSeconds(anchorX: 0, currentX: value.translation.width,
                                                                     width: max(proxy.size.width, 1), duration: model.duration)
                         }
                         .onEnded { value in
                             defer { clearSurfaceScrub() }
-                            guard !isLocked, let origin = scrubOrigin, scrubSelection == model.trackSelection else { return }
+                            guard allowsSurfaceScrubbing, let origin = scrubOrigin,
+                                  scrubSelection == model.trackSelection else { return }
                             let offset = PlaybackState.dragSeconds(anchorX: 0, currentX: value.translation.width,
                                                                    width: max(proxy.size.width, 1), duration: model.duration)
-                            model.seek(PlaybackState.scrubTarget(elapsed: origin, offset: offset, duration: model.duration))
+                            model.seek(to: PlaybackState.scrubTarget(elapsed: origin, offset: offset, duration: model.duration))
                         }
                 )
         }

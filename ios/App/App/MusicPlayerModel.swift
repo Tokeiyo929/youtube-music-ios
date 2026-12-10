@@ -1256,6 +1256,15 @@ final class MusicPlayerModel {
                 self.failPlayback(advance: self.isPlaying)
             }
         }.store(in: &subscriptions)
+        item.publisher(for: \.duration, options: [.new])
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak player, weak item] _ in
+                guard let self, let player, let item, player === self.activePlayer,
+                      item === player.currentItem, item.status == .readyToPlay else { return }
+                self.adoptMediaDuration()
+            }
+            .store(in: &subscriptions)
         item.publisher(for: \.loadedTimeRanges)
             .compactMap { $0.first?.timeRangeValue.duration.seconds }
             .filter { $0.isFinite }
@@ -1565,7 +1574,7 @@ final class MusicPlayerModel {
         if isPlaying {
             pausePlayback()
         } else {
-            if progress >= 1 { seek(0) }
+            if progress >= 1 { seek(to: 0) }
             applyStoredResumeIfNeeded()
             let retry = isResolveFailed
             if retry {
@@ -1594,19 +1603,14 @@ final class MusicPlayerModel {
     private func applyStoredResumeIfNeeded() {
         guard shouldRestoreResume else { return }
         shouldRestoreResume = false
-        let knownDuration = activePlayer.currentItem?.duration.isNumeric == true || track.duration > 0
         let id = track.mediaID
         let saved = LocalResumePosition.position(for: id, allowLegacy: {
             !libraryTracks.contains { $0.bvid == id.bvid && $0.cid != id.cid }
                 && !queue.contains { $0.bvid == id.bvid && $0.cid != id.cid }
         })
-        guard let resume = LocalResumePosition.resumeOffset(saved: saved, duration: knownDuration ? duration : 0) else { return }
-        if !knownDuration {
-            requestedStartTime = resume
-            return
-        }
+        guard let resume = LocalResumePosition.resumeOffset(saved: saved, duration: duration) else { return }
         note("resume at \(Int(resume))s")
-        seek(resume / duration)
+        seek(to: resume)
     }
 
     private var activePlaybackRate: Float { Float(isHoldSpeedActive ? 2 : playbackSpeed) }
@@ -1973,7 +1977,7 @@ final class MusicPlayerModel {
         prepareTrack(queue[index])
         if !isIncognitoOn { rememberTracks([track]) }
         note("switch \(track.bvid)")
-        if let seconds { seekToSeconds(seconds) } else { applyStoredResumeIfNeeded() }
+        if let seconds { seek(to: seconds) } else { applyStoredResumeIfNeeded() }
         startPlayback()
         updateNowPlaying()
         await requestStreams()?.value
@@ -2908,7 +2912,7 @@ final class MusicPlayerModel {
         guard bvid != track.bvid else {
             if let seekSeconds, seekSeconds >= 1 {
                 note("track link seek: \(track.bvid) to \(seekSeconds)s")
-                seekToTimestamp(seconds: seekSeconds)
+                seek(to: Double(seekSeconds))
             }
             return
         }
@@ -3781,19 +3785,8 @@ final class MusicPlayerModel {
         }
     }
 
-    /// Jumps to a lyric line's timestamp (YouTube Music's tap-a-line-to-seek).
-    /// Clamped against a zero duration; seek() keeps the playing state.
     func seekToLyric(seconds: Double) {
-        seekToSeconds(max(0, seconds + playbackState.lyricOffset))
-    }
-
-    /// feat 97 带进度分享: the timestamped link's landing seek — whole
-    /// seconds on the playing track's clock, clamped against a zero or
-    /// shorter duration so an overshooting ?t= lands at the tail instead
-    /// of NaN-ing the progress (same clamp family as the scrub).
-    func seekToTimestamp(seconds: Int) {
-        guard duration > 0 else { return }
-        seekToSeconds(Double(seconds))
+        seek(to: seconds + playbackState.lyricOffset)
     }
 
     private func recordAudiblePlay() {
@@ -3889,7 +3882,7 @@ final class MusicPlayerModel {
         }
         if repeatMode == .one {
             countedSelection = nil
-            seek(0)
+            seek(to: 0)
             startPlayback()
             updateNowPlaying()
             return
@@ -4044,22 +4037,24 @@ final class MusicPlayerModel {
     private func adoptMediaDuration() {
         guard let seconds = activePlayer.currentItem?.duration.seconds, seconds.isFinite, seconds > 0 else { return }
         let durationChanged = playbackState.setDuration(seconds)
-        if let start = requestedStartTime {
-            requestedStartTime = nil
-            playbackState.sync(seconds: start)
-            seekActivePlayer()
-        } else if !durationChanged {
-            return
+        if let start = requestedStartTime, activePlayer.currentItem?.status == .readyToPlay {
+            seek(to: start)
+        } else if durationChanged {
+            updateNowPlaying()
         }
-        updateNowPlaying()
     }
 
-    func seek(_ value: Double) {
-        guard value.isFinite else { return }
+    func seek(to seconds: Double) {
+        guard seconds.isFinite else { return }
+        let target = max(seconds, 0)
         shouldRestoreResume = false
+        if duration == 0, target > 0 {
+            requestedStartTime = target
+            return
+        }
         requestedStartTime = nil
-        playbackState.seek(progress: value)
-        if progress == 0 {
+        playbackState.sync(seconds: target)
+        if target == 0 {
             LocalResumePosition.remove(track.mediaID)
             savedResumeBucket = 0
         }
@@ -4068,16 +4063,6 @@ final class MusicPlayerModel {
         isCrossfadeFadingIn = false
         restoreCrossfadeLoudness()
         updateNowPlaying()
-    }
-
-    private func seekToSeconds(_ seconds: Double) {
-        guard seconds.isFinite else { return }
-        if track.duration <= 0, activePlayer.currentItem?.duration.isNumeric != true {
-            shouldRestoreResume = false
-            requestedStartTime = max(seconds, 0)
-            return
-        }
-        seek(seconds / duration)
     }
 
     private func seekActivePlayer() {
@@ -4107,7 +4092,7 @@ final class MusicPlayerModel {
     }
 
     func restartTrack() {
-        seek(0)
+        seek(to: 0)
         if !isPlaying { togglePlayback() }
     }
 
@@ -4115,23 +4100,11 @@ final class MusicPlayerModel {
     /// left half rewind 10 seconds, right half jump 10 seconds forward.
     /// Clamped at both ends; paused playback just moves the playhead.
     func seekRelative(_ seconds: Double) {
-        let current = playbackState.progress * duration
-        let next = min(max(current + seconds, 0), duration)
-        guard abs(next - current) > 0.001 else { return }
-        seek(next / duration)
+        guard duration > 0, seconds.isFinite else { return }
+        let next = PlaybackState.scrubTarget(elapsed: elapsedSeconds, offset: seconds, duration: duration)
+        guard abs(next - elapsedSeconds) > 0.001 else { return }
+        seek(to: next)
         note("seek \(seconds > 0 ? "+" : "")\(Int(seconds))s")
-    }
-
-    /// 55-driving 驾驶层的拖动落点与 ±10s chips：秒值经 core 的
-    /// drivingSeek（纯函数，clamp 双端 + 零时长 no-op）算回 0..1 进度，
-    /// 再交 seek() 单写路径，不另开挂载/时序分支。
-    func drivingSeek(_ seconds: Double) {
-        let next = PlaybackState.drivingSeek(
-            progress: playbackState.progress,
-            durationSeconds: Int(duration),
-            deltaSeconds: Int(seconds))
-        guard abs(next - playbackState.progress) > 0.001 else { return }
-        seek(next)
     }
 
     /// Lyrics calibration readout: an uncalibrated track shows the neutral
@@ -4602,17 +4575,19 @@ final class MusicPlayerModel {
     private func syncFromPlayer() {
         guard isPlaying, seekRequest == nil, activePlayer.timeControlStatus == .playing else { return }
         recordAudiblePlay()
-        playbackState.sync(seconds: activePlayer.currentTime().seconds)
+        let seconds = activePlayer.currentTime().seconds
+        guard seconds.isFinite else { return }
+        playbackState.sync(seconds: seconds)
         // feat 51 A-B 段落循环's tick gate: a crossed armed end rewinds the
         // playhead to the loop start on this very tick. Early return — the
         // crossfade ramp and resume save below belong to the old position's
         // math, and seek already lands the new one. The rewound start sits
         // below the gate, so the next tick reads it as free play again.
         if let rewind = PlaybackState.abLoopEndpoint(current: playbackState.progress, start: abLoopStart, end: abLoopEnd) {
-            seek(rewind)
+            seek(to: rewind * duration)
             return
         }
-        applyCrossfadeRamp()
+        applyCrossfadeRamp(elapsed: seconds)
         let bucket = (elapsedSeconds / 10).rounded(.down)
         if bucket != savedResumeBucket, progress > 0, progress < 1 {
             savedResumeBucket = bucket
@@ -4630,10 +4605,9 @@ final class MusicPlayerModel {
     /// tick's isPlaying guard means a buffering fade-in simply waits until
     /// audio actually runs, and a resume position already past the span
     /// saturates to full on the first tick.
-    private func applyCrossfadeRamp() {
+    private func applyCrossfadeRamp(elapsed: Double) {
         guard crossfadeSeconds > 0 else { return }
         if isCrossfadeFadingIn {
-            let elapsed = playbackState.progress * duration
             let step = PlaybackState.crossfadeInVolume(secondsElapsed: elapsed, span: crossfadeSeconds)
             if step >= 1 {
                 isCrossfadeFadingIn = false
@@ -4643,6 +4617,7 @@ final class MusicPlayerModel {
             }
             return
         }
+        guard duration > 0 else { return }
         let remaining = (1 - playbackState.progress) * duration
         if isCrossfadeFadingOut {
             let step = PlaybackState.fadeVolume(secondsRemaining: remaining, fadeSpan: crossfadeSeconds)
@@ -4821,7 +4796,7 @@ extension MusicPlayerModel {
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let seconds = event.positionTime
-            Task { @MainActor in self?.seekToSeconds(seconds) }
+            Task { @MainActor in self?.seek(to: seconds) }
             return .success
         }
         center.nextTrackCommand.addTarget { [weak self] _ in
@@ -5033,7 +5008,7 @@ extension MusicPlayerModel {
         mode = .audio
         replaceQueue(with: fixture, at: 0)
         prepareTrack(fixture[0])
-        seekToTimestamp(seconds: 1)
+        seek(to: 1)
         replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
         let sought = await waitForPlaybackCheck {
             abs(self.duration - 2) < 0.05 && abs(self.audioPlayer.currentTime().seconds - 1) < 0.05 && self.seekRequest == nil
@@ -5042,8 +5017,8 @@ extension MusicPlayerModel {
             print("AUTOTEST timestamp seek did not land at 1s while paused")
             return false
         }
-        seek(0.2)
-        seek(0.7)
+        seek(to: 0.4)
+        seek(to: PlaybackState.scrubTarget(elapsed: elapsedSeconds, offset: 1, duration: duration))
         guard await waitForPlaybackCheck({
             abs(self.audioPlayer.currentTime().seconds - 1.4) < 0.05 && self.seekRequest == nil
         }) else {

@@ -80,7 +80,7 @@ extension MusicHomeView {
             // restartTrack(), 这里进程内直调), 截图上进度条归零。
             print("HARNESS restartTrack fired"); fflush(stdout)
             model.isLibraryPresented = false
-            model.seek(0.6)
+            model.seek(to: model.duration * 0.6)
             model.restartTrack()
         }, suppressVideo: {
             // 17-videotoggle: 先确保视频挂载 (开→reapply), 再关开关

@@ -73,6 +73,11 @@ struct PlayingBarsIndicator: View {
 
 /// Previews the drag locally and seeks on release.
 struct ScrubSlider: View {
+    private struct ScrubContext: Hashable {
+        let selection: UUID
+        let mode: MusicPlayerModel.PlaybackMode
+    }
+
     let model: MusicPlayerModel
     var showsTimeLabels = false
     var touchHeight: CGFloat = 32
@@ -102,8 +107,7 @@ struct ScrubSlider: View {
             let width = geo.size.width
             let fraction = preview ?? model.progress
             let buffered = min(max(model.bufferedProgress, 0), 1)
-            let selection = model.trackSelection
-            let mode = model.mode
+            let context = ScrubContext(selection: model.trackSelection, mode: model.mode)
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.3)).frame(height: 3)
                 Capsule().fill(.white.opacity(0.45)).frame(width: buffered * width, height: 3)
@@ -116,15 +120,18 @@ struct ScrubSlider: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($preview) { value, preview, _ in
-                        guard width > 0 else { return }
+                        guard width > 0, model.duration > 0 else { return }
                         preview = min(max(value.location.x / width, 0), 1)
                     }
                     .onEnded { value in
-                        guard width > 0, selection == model.trackSelection, mode == model.mode else { return }
-                        model.seek(min(max(value.location.x / width, 0), 1))
+                        guard width > 0, model.duration > 0,
+                              context.selection == model.trackSelection, context.mode == model.mode else { return }
+                        let fraction = min(max(value.location.x / width, 0), 1)
+                        model.seek(to: fraction * model.duration)
                     }
             )
-            .id(selection)
+            .id(context)
+            .disabled(model.duration == 0)
             .overlay(alignment: .bottom) {
                 if let preview, !showsTimeLabels {
                     Text(PlaybackState.clockText(preview * model.duration))
