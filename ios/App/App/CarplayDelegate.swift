@@ -27,7 +27,7 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func reload(_ interfaceController: CPInterfaceController) {
         let nodes = CarplayCatalog.nodes(playlists: LocalPlaylistStore.playlists())
         let sections = CarplayCatalog.sections(nodes: nodes).map { section -> CPListSection in
-            let items: [CPListSectionItem] = section.nodes.map { node in
+            let items: [CPListItem] = section.nodes.map { node in
                 let item = CPListItem(text: node.title, detailText: node.subtitle)
                 item.handler = { [weak self] _, completion in
                     self?.deliver(node.id)

@@ -77,7 +77,7 @@ struct PlaylistEntity: AppEntity {
 /// 歌单名的动态选项：suggestedEntities 列出存储里的全部歌单（快捷指令
 /// 面板的下拉与搜索都吃它）；entities(for:) 兜底放行任意 id（歌单被
 /// 删由消费端 note 降级，面板不拦）。
-struct PlaylistEntityQuery: EntityStringQuery {
+struct PlaylistEntityQuery: EntityQuery {
     func entities(for identifiers: [String]) async throws -> [PlaylistEntity] {
         identifiers.map { PlaylistEntity(id: $0) }
     }

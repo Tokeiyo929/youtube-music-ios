@@ -3,6 +3,7 @@ import Combine
 import UIKit
 import UniformTypeIdentifiers
 import CoreSpotlight
+import CarPlay
 
 /// Rotation gate for the whole app: only the video mode may turn sideways,
 /// matching YouTube Music where the player page rotates freely and every

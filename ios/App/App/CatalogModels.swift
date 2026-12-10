@@ -2569,6 +2569,12 @@ enum SpotlightRoute {
                 return make(name)
             }
         }
+        // The reject branch the header comment promises: any other
+        // prefix-like "x:..." shape must not fall through to track —
+        // a malformed identifier starts a garbage search otherwise.
+        if let colon = trimmed.firstIndex(of: ":"), !trimmed[..<colon].isEmpty {
+            return nil
+        }
         return .track(bvid: trimmed)
     }
 }

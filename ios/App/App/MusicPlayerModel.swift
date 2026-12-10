@@ -2222,11 +2222,11 @@ final class MusicPlayerModel {
         return LocalLikeStore.ordered().filter { liked.contains($0) }
     }
 
-    #if DEBUG
+    // Release 也编（playShortcutSource 的 .liked 路径在快捷指令面板
+    // 上是 Release 面；曾裹 #if DEBUG 被 CI Release 整块编译掉）。
     func playLikedSongs() async {
         await playLibrary(indices: libraryIndices(for: orderedLikedBvids))
     }
-    #endif
 
     private func reloadRadioSeeds() {
         let all = LocalRadioSeeds.all()
