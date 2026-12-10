@@ -842,6 +842,11 @@ struct SpaceVideosView: View {
     @State private var isFollowed = false
     @State private var isFollowBusy = false
     @State private var followHint: String?
+    // feat 138 合集货架：seasons_list 一页 chips；点开经 view(bvid:)
+    // 拿整季（136 同通路），呈现走视图本地 sheet-over-sheet（78 详情
+    // 页同契，关内层回投稿页不回根）。
+    @State private var seasons: [BiliSeasonSummary] = []
+    @State private var seasonDetail: BiliSeason?
 
     private enum SpaceVideoSort: String, CaseIterable {
         case pubdate
@@ -869,6 +874,10 @@ struct SpaceVideosView: View {
                             .padding(.horizontal, PlayerStyle.sidePadding)
                             .padding(.top, 8)
                     }
+                    if !seasons.isEmpty {
+                        seasonShelf
+                            .padding(.top, 6)
+                    }
                     orderChips
                     if rows.isEmpty {
                         ContentUnavailableView("暂无投稿", systemImage: "person.crop.square")
@@ -892,6 +901,11 @@ struct SpaceVideosView: View {
         .navigationTitle(artistName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .sheet(item: $seasonDetail) { season in
+            // 内层 sheet 显式包 NavigationStack（sheet 裸呈现工具栏死
+            // 接线铁律：无宿主 .navigationTitle 恒不渲染）。
+            NavigationStack { SeasonDetailView(season: season) }
+        }
         .task {
             if mid == nil && failureDetail == nil { await resolveAndLoad() }
         }
@@ -918,6 +932,100 @@ struct SpaceVideosView: View {
         .onAppear { if !paginationFailed { loadMore() } }
     }
 
+    /// feat 138 合集货架：横滚 chips（封面 120x68 + 标题 + 集数角标）。
+    /// 禁 minimumScaleFactor（CJK 字形会被丢，chip 标题只 lineLimit(1)）。
+    private var seasonShelf: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("合集")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(seasons, id: \.seasonId) { summary in
+                        Button { openSeason(summary) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ZStack(alignment: .bottomTrailing) {
+                                    if let cover = summary.cover, let url = URL(string: cover) {
+                                        AsyncImage(url: url) { phase in
+                                            if let image = phase.image {
+                                                image.resizable().scaledToFill()
+                                            } else {
+                                                Color.secondary.opacity(0.12)
+                                            }
+                                        }
+                                        .frame(width: 120, height: 68)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .fill(Color.secondary.opacity(0.12))
+                                            .frame(width: 120, height: 68)
+                                    }
+                                    Text("\(summary.total) 集")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 5))
+                                        .padding(4)
+                                }
+                                Text(summary.title)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                    .foregroundColor(.primary)
+                                    .frame(width: 120, alignment: .leading)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .onAppear {
+                            // 138 尾窗 trigger：首个 chip onAppear 注册
+                            //（同 106 关注行），probe 现场调用走真点开
+                            // 路径。首胜注册——后续 chip 不覆盖。
+                            if TestHarness.seasonShelfTrigger == nil {
+                                TestHarness.seasonShelfTrigger = { openSeason(summary) }
+                            }
+                            TestHarness.seasonShelfReport?("shelf-chip \(summary.seasonId) total=\(summary.total)")
+                        }
+                    }
+                }
+            }
+            .onDisappear { TestHarness.seasonShelfTrigger = nil }
+        }
+        .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    private func openSeason(_ summary: BiliSeasonSummary) {
+        guard !summary.bvid.isEmpty else { return }
+        Task { await openSeasonFromEntry(summary) }
+    }
+
+    /// 点开路径：CI 侧门（harnessSpaceSeason 直注整季）优先；生产走
+    /// view(bvid:) 响应的 ugc_season（136/137 同一条解码通路）。空合集
+    /// /抓取失败给单次回报不呈现。
+    private func openSeasonFromEntry(_ summary: BiliSeasonSummary) async {
+        let season: BiliSeason?
+        if let seeded = TestHarness.harnessSpaceSeason {
+            season = seeded
+        } else {
+            season = (try? await BiliDirectClient.shared.view(bvid: summary.bvid))?.season
+        }
+        guard let season, !season.items.isEmpty else {
+            TestHarness.seasonShelfReport?("open-empty \(summary.seasonId)")
+            return
+        }
+        seasonDetail = season
+        TestHarness.seasonShelfReport?("opened \(summary.seasonId) items=\(season.items.count)")
+    }
+
+    /// 货架加载：CI 侧门种子优先；失败归空数组不挡投稿页。
+    private func loadSeasonShelf(mid: UInt64) async -> [BiliSeasonSummary] {
+        if let seeded = TestHarness.harnessSpaceSeasons { return seeded }
+        do {
+            return try await BiliDirectClient.shared.seasonsList(mid: mid)
+        } catch {
+            return []
+        }
+    }
+
     private func resolveAndLoad() async {
         failureDetail = nil
         isResolving = true
@@ -940,6 +1048,11 @@ struct SpaceVideosView: View {
             mid = resolved
             rows = fetched
             hasMoreResults = !fetched.isEmpty
+            // feat 138: 货架与投稿列表并行可失败——拉取失败给空货架，
+            // 绝不挡投稿页呈现（106 relation 查询同姿态）。
+            if !Task.isCancelled {
+                seasons = await loadSeasonShelf(mid: resolved)
+            }
             // feat 106: mid 落定后补拉关注关系（查询失败降级未关注）。
             await refreshRelation()
         } catch {

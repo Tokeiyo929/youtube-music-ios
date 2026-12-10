@@ -620,6 +620,86 @@ extension BiliSeason {
     }
 }
 
+// feat 138：货架点开走 sheet(item:)，Identifiable 由 id（season_id）
+// 承担——契约与 PlayerSheet.season 携带的同一实例一致。
+extension BiliSeason: Identifiable {}
+
+/// feat 138 UP主合集货架：seasons_list 响应 data.list[] 的一行——
+/// 货架 chip 只需要点开锚 + 展示三件套（season_id/标题/封面/集数），
+/// bvid 是抓取锚（seasons_list 自带一集 bvid，view(bvid:) 响应的
+/// ugc_season 即整季，136/137 同一条解码通路零新增解析）。宽容解码
+/// 同 BiliSeason 族：数值双兼容、缺字段归缺省；bvid 缺失的行丢弃
+///（没有锚就点不开，同 Episode 的 bvid 门卫——抛错即丢行，游标由
+/// unkeyed 垫步推进）。
+struct BiliSeasonSummary: Equatable, Decodable {
+    let seasonId: Int64
+    let title: String
+    let cover: String?
+    let total: Int
+    let bvid: String
+
+    enum CodingKeys: String, CodingKey {
+        case seasonId = "season_id", title, cover, total, bvid
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seasonId = Int64(BiliVideoDetail.flexibleInt(c, .seasonId) ?? 0)
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        cover = (try? c.decodeIfPresent(String.self, forKey: .cover)) ?? nil
+        total = BiliVideoDetail.flexibleInt(c, .total) ?? 0
+        bvid = (try? c.decodeIfPresent(String.self, forKey: .bvid)) ?? ""
+        if bvid.isEmpty {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath,
+                                      debugDescription: "seasons_list row without bvid anchor"))
+        }
+    }
+
+    /// seasons_list 的静态入口（core 测试 fixture 走同一入口）。
+    /// data.list 逐行宽容化：坏行垫游标跳过而不是炸整个货架（unkeyed
+    /// 容器 decode 失败不前进游标，AnyElement 垫一步防死循环，同
+    /// BiliSeason.Episode 的 AnyElement 形状）；list 缺失归空货架
+    /// ——空货架是合法降级态，不挡投稿页。
+    static func decodeList(_ data: Data) -> [BiliSeasonSummary] {
+        struct PayloadData: Decodable {
+            let list: [BiliSeasonSummary]
+            enum PayloadKeys: String, CodingKey { case list }
+            private struct AnyElement: Decodable { init(from decoder: Decoder) throws {} }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: PayloadKeys.self)
+                var rows: [BiliSeasonSummary] = []
+                if var unkeyed = try? c.nestedUnkeyedContainer(forKey: .list) {
+                    while !unkeyed.isAtEnd {
+                        if let row = try? unkeyed.decode(BiliSeasonSummary.self) {
+                            rows.append(row)
+                        } else {
+                            _ = try? unkeyed.decode(AnyElement.self)
+                        }
+                    }
+                }
+                list = rows
+            }
+        }
+        struct Payload: Decodable {
+            let data: PayloadData?
+        }
+        return (try? JSONDecoder().decode(Payload.self, from: data))?.data?.list ?? []
+    }
+}
+
+extension BiliSeasonSummary {
+    /// 显式成员构造器：init(from:) 写在主体里杀掉隐式 memberwise 合成
+    ///（137 同坑），probe/钉测直接构造货架行全靠它。cover 缺省 nil。
+    init(seasonId: Int64, title: String, cover: String? = nil, total: Int, bvid: String) {
+        self.seasonId = seasonId
+        self.title = title
+        self.cover = cover
+        self.total = total
+        self.bvid = bvid
+    }
+}
+
 // MARK: - 分P
 
 /// view 响应 data.pages[] 的一行：同一 bvid 下的分P（YTM 碟片多音轨的
@@ -1476,6 +1556,28 @@ final class BiliDirectClient {
         guard let rows = BiliRegionRank.decodeRows(data), !rows.isEmpty else {
             print("REGION decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badRankingResponse
+        }
+        return rows
+    }
+
+    /// UP主合集货架（feat 138）：x/polymer/web-space/home/seasons_list。
+    /// 免签名端点（同 ranking/hotSearch 族，wbi 不拦），referer 挂
+    /// space 域对齐 web 前台。一页 page_size=20（货架横滚，绝大多数
+    /// UP 主一页装下；翻页属后续）。行解析失败归空货架由调用侧降级。
+    func seasonsList(mid: UInt64) async throws -> [BiliSeasonSummary] {
+        var comps = URLComponents(string: "https://api.bilibili.com/x/polymer/web-space/home/seasons_list")!
+        comps.queryItems = [
+            URLQueryItem(name: "mid", value: String(mid)),
+            URLQueryItem(name: "page_num", value: "1"),
+            URLQueryItem(name: "page_size", value: "20"),
+        ]
+        guard let url = comps.url else { throw BiliDirectError.badSpaceResponse }
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://space.bilibili.com/\(mid)/")
+        )
+        let rows = BiliSeasonSummary.decodeList(data)
+        if rows.isEmpty {
+            print("SEASONS empty: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         }
         return rows
     }

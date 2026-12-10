@@ -1106,6 +1106,15 @@ extension MusicHomeView {
             // 终局自 136 移交。
             print("HARNESS seasonSectionProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeasonSectionProbe() }
+        }, seasonShelfProbe: {
+            // 138-space-shelf (feat 138 UP主合集货架) 尾窗: 137 移交链尾
+            // 后走双拍——拍1 harnessSpaceSeasons 侧门直注两行合成货架,
+            // seasonShelfTrigger 走真点开路径 (presentSeason) 拍 sheet;
+            // 拍2 harnessSpaceSeason 直注单季走同一条 presentSeason 链
+            // (点开必达, 免 seasons_list 网络腿); 还原清 sheet+种子净零;
+            // finishSmoke 终局自 137 移交。
+            print("HARNESS seasonShelfProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSeasonShelfProbe() }
         })
     }
 
@@ -6125,9 +6134,103 @@ extension MusicHomeView {
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("season section probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (137 移交自 136)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局已移交 138 尾窗，本 probe 止步 restored。
         TestHarness.writeMarker(mode: "smoke", name: "137-season-section-restored")
+    }
+
+    // 138-space-shelf (feat 138 UP主合集货架): 投稿页货架双拍净零探测
+    // ——等 137 restored marker (双门契约, 138 是新链尾); 拍1 种
+    // harnessSpaceSeasons 两行合成货架 + harnessSpaceVideosMID 免网络腿
+    // 呈现 spaceVideos sheet (chip onAppear 首胜注册 seasonShelfTrigger,
+    // seasonShelfReport 逐 chip 回报——两 chip 会打两枪, 回报闭包只
+    // resume 一次), marker 后拍货架面; 拍2 种 harnessSpaceSeason 整季
+    // 直注点开路径 (免 seasons_list+view 两条网络腿), probe 调 trigger
+    // 走真点开 (openSeason→openSeasonFromEntry 侧门优先→seasonDetail
+    // sheet-over-sheet), report=opened items 判据再拍; 还原关 sheet+清
+    // 种子+registry; done.txt 随 finalizer 走: finishSmoke 单点兜底在
+    // 本 probe 的自身完成路径 (从 137 移交)。
+    func runSeasonShelfProbe() async {
+        print("HARNESS seasonShelfProbe: waiting for 137 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("137-season-section-restored", retries: 3840) { cont.resume() }
+        }
+
+        // 拍1: 货架呈现——两行合成 summary, chip onAppear 即回报。
+        print("HARNESS seasonShelfProbe: presenting spaceVideos sheet with shelf"); fflush(stdout)
+        let shelf = [
+            BiliSeasonSummary(seasonId: 401, title: "probe season one", total: 3, bvid: "BV1probeShelf01"),
+            BiliSeasonSummary(seasonId: 402, title: "probe season two", total: 5, bvid: "BV1probeShelf02"),
+        ]
+        TestHarness.harnessSpaceSeasons = shelf
+        TestHarness.harnessSpaceSeason = nil
+        player.harnessSpaceVideosMID = 2
+        player.presentedSheet = .spaceVideos("Seed Artist")
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        var chipReports: [String] = []
+        var chipResumed = false
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.seasonShelfReport = { text in
+                chipReports.append(text)
+                if !chipResumed { chipResumed = true; cont.resume(returning: ()) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if !chipResumed { chipResumed = true; chipReports.append("shelf-missing-fallback") }
+            }
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let chipJoined = chipReports.joined(separator: " | ")
+        player.note("season shelf probe shelf=2 reports=[\(chipJoined)]")
+        print("HARNESS seasonShelfProbe: beat1 reports=[\(chipJoined)]"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "138-space-shelf")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("138-space-shelf") { cont.resume() }
+        }
+
+        // 拍2: 真点开——整季侧门直注, trigger 调用走 chip 注册的同一
+        // openSeason 通路。
+        print("HARNESS seasonShelfProbe: opening seeded season"); fflush(stdout)
+        let openItems = [
+            BiliSearchItem(bvid: "BV1probeOpen01", title: "probe shelf ep one", author: "probe uploader",
+                           durationSeconds: 240, pic: nil, play: 900),
+            BiliSearchItem(bvid: "BV1probeOpen02", title: "probe shelf ep two", author: "probe uploader",
+                           durationSeconds: 512, pic: nil, play: 700),
+        ]
+        TestHarness.harnessSpaceSeason = BiliSeason(
+            id: 401, title: "probe season one", items: openItems,
+            cids: ["BV1probeOpen01": 13801, "BV1probeOpen02": 13802])
+        var openReport = "open-missing"
+        var openResumed = false
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.seasonShelfReport = { text in
+                if openReport == "open-missing" { openReport = text }
+                if !openResumed { openResumed = true; cont.resume(returning: ()) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if !openResumed { openResumed = true; openReport = "open-missing-fallback" }
+            }
+            TestHarness.seasonShelfTrigger?()
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("season shelf probe opened report=\(openReport)")
+        print("HARNESS seasonShelfProbe: beat2 report=\(openReport), restoring"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "138-space-open")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("138-space-open") { cont.resume() }
+        }
+
+        // 还原: 外层 sheet 一并带走 sheet-over-sheet 的 seasonDetail
+        // (宿主 sheet 销毁即连带), 清种子/registry 净零。
+        player.presentedSheet = nil
+        player.harnessSpaceVideosMID = 0
+        TestHarness.harnessSpaceSeasons = nil
+        TestHarness.harnessSpaceSeason = nil
+        TestHarness.seasonShelfTrigger = nil
+        TestHarness.seasonShelfReport = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("season shelf probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (138 移交自 137)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "138-space-open-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

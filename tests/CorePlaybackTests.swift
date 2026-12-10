@@ -4595,6 +4595,43 @@ struct CorePlaybackTests {
         precondition(synthesized.sections.isEmpty && synthesized.id == 9,
                      "the extension memberwise init defaults sections empty")
 
+        // feat 138 seasons_list 货架解码：真实形状全字段落位，数值
+        // 双兼容沿 flexible 助手（season_id/total 字符串漂移照落）。
+        let shelfJSON = """
+        {"code":0,"data":{"total":2,"list":[
+        {"season_id":901,"title":"季节一","cover":"http://i0.hdslb.com/a.jpg","total":12,"bvid":"BV1a"},
+        {"season_id":"902","title":"季节二","cover":"http://i0.hdslb.com/b.jpg","total":"7","bvid":"BV1b"}]}}
+        """
+        let shelf = BiliSeasonSummary.decodeList(Data(shelfJSON.utf8))
+        precondition(shelf.count == 2, "both shelf rows decode; int/string drift rides the flexible helpers")
+        precondition(shelf[0].seasonId == 901 && shelf[0].title == "季节一" && shelf[0].cover == "http://i0.hdslb.com/a.jpg"
+                     && shelf[0].total == 12 && shelf[0].bvid == "BV1a", "first shelf row fields land")
+        precondition(shelf[1].seasonId == 902 && shelf[1].total == 7 && shelf[1].bvid == "BV1b",
+                     "string-drifted season_id/total still land")
+
+        // bvid 门卫 + 坏行垫步：空 bvid 的行丢弃（没有锚就点不开），
+        // 非对象行 AnyElement 垫游标跳过而不是炸整个货架；list 缺失
+        // /data 缺失归空货架（空货架是合法降级态，不挡投稿页）。
+        let driftShelfJSON = """
+        {"code":0,"data":{"list":[
+        {"season_id":910,"title":"无锚行","total":3},
+        42,
+        {"season_id":911,"title":"锚行","total":5,"bvid":"BV1c"}]}}
+        """
+        let driftShelf = BiliSeasonSummary.decodeList(Data(driftShelfJSON.utf8))
+        precondition(driftShelf.count == 1 && driftShelf[0].seasonId == 911 && driftShelf[0].bvid == "BV1c",
+                     "the anchor-less row drops and the non-object row is stepped over")
+        precondition(BiliSeasonSummary.decodeList(Data(#"{"code":0,"data":{"list":null}}"#.utf8)).isEmpty,
+                     "a null list is an empty shelf, not a crash")
+        precondition(BiliSeasonSummary.decodeList(Data(#"{"code":-404,"message":"not found"}"#.utf8)).isEmpty,
+                     "a degraded payload is an empty shelf")
+
+        // 显式 memberwise 构造器（137 同坑）：cover 缺省 nil，probe
+        // 构造货架行全靠 extension 这份。
+        let shelfRow = BiliSeasonSummary(seasonId: 920, title: "合成行", total: 4, bvid: "BV1d")
+        precondition(shelfRow.cover == nil && shelfRow.seasonId == 920,
+                     "the extension memberwise init defaults cover nil")
+
         // 分P（view 的 data.pages）decode：同一 bvid 下的页列表。真实
         // 形状实证（BV1fx411N7bU 周杰伦演唱会 200 P）：每页顶层带
         // cid/page/part/duration。漂移行（cid/duration 字符串形状）
