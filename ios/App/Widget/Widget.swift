@@ -4,7 +4,8 @@ import WidgetKit
 /// 桌面小组件 (YTM's home-screen widget): 三个静态入口——点封面回主
 /// 界面, 队列/搜索直达对应 sheet。没有 App Group 可用, 跨进程只有
 /// widgetURL 一条路, 所以做成入口组而不是正在播放卡片; 路由由主 App
-/// 的 onOpenURL 解析 host 分流。
+/// 的 onOpenURL 解析 host 分流。feat 118 补锁屏 accessory 两族, 走
+/// 同一入口组。
 struct WidgetEntry: TimelineEntry {
     let date: Date
 }
@@ -44,7 +45,29 @@ struct WidgetRootView: View {
     var entry: WidgetProvider.Entry
 
     var body: some View {
-        if family == .systemSmall {
+        if family == .accessoryCircular {
+            // feat 118 锁屏: the circular lock-screen slot is one glyph —
+            // the whole face is the tap target back to the now-playing
+            // home (same youtubemusic://open parse surface, no new router).
+            Link(destination: URL(string: "youtubemusic://open")!) {
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 28, weight: .semibold))
+            }
+            .containerBackground(for: .widget) { Color.clear }
+        } else if family == .accessoryRectangular {
+            // The rectangular slot carries a two-line face: the bold title
+            // is the whole tap target; the caption names the destination.
+            VStack(alignment: .leading, spacing: 2) {
+                Link(destination: URL(string: "youtubemusic://open")!) {
+                    Label("正在播放", systemImage: "play.circle.fill")
+                        .font(.system(size: 13, weight: .bold))
+                }
+                Text("打开播放页 · 队列 · 搜索")
+                    .font(.system(size: 10, weight: .regular))
+                    .opacity(0.65)
+            }
+            .containerBackground(for: .widget) { Color.clear }
+        } else if family == .systemSmall {
             // Small tiles get one big entry: the widget's whole face
             // returns to the now-playing home.
             Link(destination: URL(string: "youtubemusic://open")!) {
@@ -99,7 +122,8 @@ struct QuickPlayWidget: Widget {
         }
         .configurationDisplayName("快捷播放")
         .description("直达正在播放、播放队列、搜索与曲库收藏")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge,
+                            .accessoryCircular, .accessoryRectangular])
     }
 }
 
