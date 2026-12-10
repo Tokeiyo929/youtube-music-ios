@@ -2093,17 +2093,6 @@ enum LocalLoudnessStore {
         defaults.removeObject(forKey: storageKey)
     }
 
-    /// 管理页徽标用: 键 `bvid-cid` 按末 dash 拆回 bvid 维度
-    /// (同 bvid 多 cid 取首遇, 徽标任一测量即可代表该行)。
-    static func lufsByBvid(defaults: UserDefaults = .standard) -> [String: Double] {
-        var out: [String: Double] = [:]
-        for (k, v) in lufs(defaults: defaults) {
-            guard let dash = k.lastIndex(of: "-") else { continue }
-            let bvid = String(k[..<dash])
-            if out[bvid] == nil { out[bvid] = v }
-        }
-        return out
-    }
 }
 
 /// feat 59 响度均衡开关 (settings Toggle 持久化)。默认关——未测/关闭恒等

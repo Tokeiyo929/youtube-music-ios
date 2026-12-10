@@ -1599,11 +1599,13 @@ struct CorePlaybackTests {
             sized("BV11113zgENH-7.audio", 100),
             sized("BV1d6Et6WE8E-42.audio", 300),
             sized("BV1d6Et6WE8E-42.video", 500),
+            sized("BV1d6Et6WE8E-43.audio", 150),
             sized("notes.txt", 9_999),
         ])
-        precondition(grouped.count == 2, "foreign files carry no row")
-        precondition(grouped[0].bvid == "BV1d6Et6WE8E" && grouped[0].bytes == 800, "the heaviest track leads with merged bytes")
-        precondition(grouped[1].bvid == "BV11113zgENH" && grouped[1].bytes == 100, "lighter tracks follow")
+        precondition(grouped.count == 3, "foreign files carry no row")
+        precondition(grouped[0].id.cid == 42 && grouped[0].bytes == 800, "the heaviest part leads with merged bytes")
+        precondition(grouped[1].id.bvid == grouped[0].id.bvid && grouped[1].id.cid == 43, "parts of the same video stay separate")
+        precondition(grouped[2].id.bvid == "BV11113zgENH" && grouped[2].bytes == 100, "lighter tracks follow")
         precondition(StreamCache.groupedSummaries([]).isEmpty, "an empty cache lists nothing")
 
         // Precache network gate: an offline link always parks the pass,

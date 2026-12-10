@@ -4200,10 +4200,12 @@ final class MusicPlayerModel {
     /// Bytes on disk in Caches/streams; the overflow menu displays it and
     /// refreshed stats lag one play — the warm finishes asynchronously.
     private(set) var cacheBytesUsed = 0
+    private(set) var cachedTracks: [StreamCache.TrackSummary] = []
 
     func refreshCacheStats() {
         let entries = StreamCache.directoryEntries()
         cacheBytesUsed = StreamCache.totalBytes(entries)
+        cachedTracks = StreamCache.groupedSummaries(entries)
         cachedAudioCids = StreamCache.cachedAudioCids(from: entries)
     }
 
@@ -4213,8 +4215,16 @@ final class MusicPlayerModel {
         cachedAudioCids[track.bvid]?.contains(track.cid) == true
     }
 
-    /// Wipes every cached stream, matching the clear button in YouTube
-    /// Music's downloads management.
+    func removeCachedTrack(_ id: StreamCache.TrackID) {
+        guard let summary = cachedTracks.first(where: { $0.id == id }) else { return }
+        for entry in summary.entries where StreamCache.remove(entry.name) {
+            if StreamCache.parsed(entry.name)?.kind == "audio" {
+                LocalLoudnessStore.remove(bvid: id.bvid, cid: id.cid)
+            }
+        }
+        refreshCacheStats()
+    }
+
     func clearStreamCache() {
         StreamCache.clearAll()
         LocalLoudnessStore.removeAll()
@@ -4417,6 +4427,12 @@ final class MusicPlayerModel {
     /// the file path, so a stale cloud copy can never wipe newer local
     /// edits either. Returns a one-line outcome.
     @discardableResult
+    func importPlaylistBackup(_ text: String) -> PlaylistBackup.ImportOutcome? {
+        guard let outcome = PlaylistBackup.importJSON(text) else { return nil }
+        refreshPlaylists()
+        return outcome
+    }
+
     func restoreCloudBackup() async -> String? {
         guard let token = CloudBackupKey.token() else {
             note("cloud restore no token")
@@ -4428,7 +4444,7 @@ final class MusicPlayerModel {
         case .failed:
             return nil
         case .stored(let stored):
-            guard let outcome = PlaylistBackup.importJSON(stored.payload) else {
+            guard let outcome = importPlaylistBackup(stored.payload) else {
                 note("cloud restore unrecognized")
                 return "云端备份无法识别"
             }

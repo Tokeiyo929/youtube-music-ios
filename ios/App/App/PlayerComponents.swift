@@ -329,7 +329,6 @@ struct PlayerPreferencesView: View {
             Toggle("仅 Wi-Fi 预缓存", isOn: $player.isPrecacheWifiOnly)
             LabeledContent("已缓存", value: StreamCache.formattedSize(player.cacheBytesUsed))
             Button("管理缓存") { destination = .cache }
-            Button("清除缓存", role: .destructive) { player.clearStreamCache() }
         }
     }
 
@@ -339,6 +338,9 @@ struct PlayerPreferencesView: View {
                 get: { player.isSubtitlesOn },
                 set: { player.setSubtitlesOn($0) }
             ))
+            NavigationLink("B 站字幕登录") {
+                SubtitleLoginView()
+            }
             Picker("歌词字号", selection: Binding(
                 get: { player.lyricScale },
                 set: { player.setLyricScale($0) }
@@ -376,5 +378,25 @@ struct PlayerPreferencesView: View {
                 LabeledContent(player.displayName(for: entry.bvid, fallback: entry.bvid), value: "\(entry.count) 次")
             }
         }
+    }
+}
+
+private struct SubtitleLoginView: View {
+    @State private var sessdata = BiliSessdataKey.value() ?? ""
+
+    var body: some View {
+        Form {
+            Section {
+                SecureField("SESSDATA", text: $sessdata)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onSubmit { BiliSessdataKey.save(sessdata) }
+            } footer: {
+                Text("用于加载需要登录的 B 站字幕。")
+            }
+        }
+        .navigationTitle("B 站字幕登录")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { BiliSessdataKey.save(sessdata) }
     }
 }

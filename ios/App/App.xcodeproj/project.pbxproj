@@ -10,6 +10,7 @@
 		AA00002000000000000000AAB /* YouTubeMusicApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00002000000000000000AAA /* YouTubeMusicApp.swift */; };
 		AACC0200000000000000000C /* VideoViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000C /* VideoViews.swift */; };
 		AACC0200000000000000000B /* CacheView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000B /* CacheView.swift */; };
+		AACC02000000000000000010 /* PlaylistBackupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000010 /* PlaylistBackupView.swift */; };
 		AACC0200000000000000000A /* QueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000A /* QueueView.swift */; };
 		AACC02000000000000000009 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000009 /* LibraryView.swift */; };
 		AACC0200000000000000000E /* LibraryCollections.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000E /* LibraryCollections.swift */; };
@@ -72,6 +73,7 @@
 		AA00002000000000000000AAA /* YouTubeMusicApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeMusicApp.swift; sourceTree = "<group>"; };
 		AACC0100000000000000000C /* VideoViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoViews.swift; sourceTree = "<group>"; };
 		AACC0100000000000000000B /* CacheView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheView.swift; sourceTree = "<group>"; };
+		AACC01000000000000000010 /* PlaylistBackupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistBackupView.swift; sourceTree = "<group>"; };
 		AACC0100000000000000000A /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueView.swift; sourceTree = "<group>"; };
 		AACC01000000000000000009 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		AACC0100000000000000000E /* LibraryCollections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCollections.swift; sourceTree = "<group>"; };
@@ -151,6 +153,7 @@
 				AA00002000000000000000AAA /* YouTubeMusicApp.swift */,
 				AACC0100000000000000000C /* VideoViews.swift */,
 				AACC0100000000000000000B /* CacheView.swift */,
+				AACC01000000000000000010 /* PlaylistBackupView.swift */,
 				AACC0100000000000000000A /* QueueView.swift */,
 				AACC01000000000000000009 /* LibraryView.swift */,
 				AACC0100000000000000000E /* LibraryCollections.swift */,
@@ -288,6 +291,7 @@
 				AA00002000000000000000AAB /* YouTubeMusicApp.swift in Sources */,
 				AACC0200000000000000000C /* VideoViews.swift in Sources */,
 				AACC0200000000000000000B /* CacheView.swift in Sources */,
+				AACC02000000000000000010 /* PlaylistBackupView.swift in Sources */,
 				AACC0200000000000000000A /* QueueView.swift in Sources */,
 				AACC02000000000000000009 /* LibraryView.swift in Sources */,
 				AACC0200000000000000000E /* LibraryCollections.swift in Sources */,

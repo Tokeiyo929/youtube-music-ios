@@ -118,25 +118,43 @@ enum StreamCache {
         return (bvid, cid, kind)
     }
 
-    /// Downloads management rows: one summary per cached track with its
-    /// combined bytes, heaviest first (ties break by bvid so the order is
-    /// deterministic). Unparsable entries contribute nothing. Pure so the
-    /// core test layer pins the grouping.
-    static func groupedSummaries(_ entries: [Entry]) -> [(bvid: String, bytes: Int)] {
-        var totals: [String: Int] = [:]
-        for entry in entries {
-            guard let parsed = parsed(entry.name) else { continue }
-            totals[parsed.bvid, default: 0] += entry.size
-        }
-        return totals.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
-            .map { ($0.key, $0.value) }
+    struct TrackID: Hashable {
+        let bvid: String
+        let cid: UInt64
     }
 
-    /// Removes one cached file by its directory entry name (the per-row
-    /// delete in the management sheet); unknown names are inert.
-    static func remove(_ name: String) {
+    struct TrackSummary: Identifiable {
+        let id: TrackID
+        let entries: [Entry]
+        let bytes: Int
+    }
+
+    static func groupedSummaries(_ entries: [Entry]) -> [TrackSummary] {
+        var tracks: [TrackID: [Entry]] = [:]
+        for entry in entries {
+            guard let item = parsed(entry.name) else { continue }
+            let id = TrackID(bvid: item.bvid, cid: item.cid)
+            tracks[id, default: []].append(entry)
+        }
+        let summaries = tracks.map { id, files in
+            TrackSummary(id: id, entries: files, bytes: totalBytes(files))
+        }
+        return summaries.sorted { left, right in
+            if left.bytes != right.bytes { return left.bytes > right.bytes }
+            if left.id.bvid != right.id.bvid { return left.id.bvid < right.id.bvid }
+            return left.id.cid < right.id.cid
+        }
+    }
+
+    @discardableResult
+    static func remove(_ name: String) -> Bool {
         let url = directory.appendingPathComponent(name, isDirectory: false)
-        try? FileManager.default.removeItem(at: url)
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch {
+            return !has(url)
+        }
     }
 
     /// Precache network gate (Smart Downloads' Wi-Fi-only option): the

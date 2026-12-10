@@ -15,6 +15,16 @@ struct PlaylistsView: View {
             }
         }
         .navigationTitle("歌单")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    PlaylistBackupView()
+                } label: {
+                    Label("备份与导入", systemImage: "arrow.up.arrow.down.circle")
+                }
+                .labelStyle(.iconOnly)
+            }
+        }
         .navigationDestination(item: $openedPlaylist) { name in
             PlaylistDetailView(name: name)
         }
