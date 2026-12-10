@@ -678,14 +678,9 @@ struct MusicHomeView: View {
             .scrollIndicators(.hidden)
             .scrollDisabled(player.isBrightnessAdjusting || player.isVolumeAdjusting)
             if player.isResolveFailed {
-                Button {
-                    Task { await player.retryStreams() }
-                } label: {
-                    Label("重新连接", systemImage: "arrow.clockwise")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44)
-                }
-                .foregroundStyle(.white)
+                Text("无法连接播放源")
+                    .font(.footnote)
+                    .foregroundStyle(PlayerStyle.muted)
             }
             actionRow
             playbackControls

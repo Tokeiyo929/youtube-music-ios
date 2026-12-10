@@ -88,21 +88,11 @@ extension MusicHomeView {
             // 是 videoOn=false + mode=.audio + qualityLabel=nil, 截图
             // 显示音频态。
             print("HARNESS suppressVideo fired"); fflush(stdout)
-            Task {
-                // 直接赋值 + 显式 reapply (setVideoPlayback 会另起
-                // Task, 与这里的 await 并发成两次 resolve): 状态变更
-                // 与挂载裁决严格串行。
-                model.isVideoPlaybackOn = true
-                await model.reapplyMountGate()
-                let before = "videoOn=\(model.isVideoPlaybackOn) mode=\(model.mode) qualityLabel=\(model.qualityLabel ?? "nil")"
-                model.isVideoPlaybackOn = false
-                await model.reapplyMountGate()
-                print("HARNESS videotoggle probe: before[\(before)] after[videoOn=\(model.isVideoPlaybackOn) mode=\(model.mode) qualityLabel=\(model.qualityLabel ?? "nil")]"); fflush(stdout)
-                // 还原持久化 (只写 UserDefaults, 不触发 resolve, 截图
-                // 仍是音频态): 否则下轮 smoke init 读到 false, 02-video
-                // 的视频画面被挂载门压成音频——smoke 必须跨轮幂等。
-                model.isVideoPlaybackOn = true
-            }
+            model.setVideoPlayback(true)
+            let before = "videoOn=\(model.isVideoPlaybackOn) mode=\(model.mode) qualityLabel=\(model.qualityLabel ?? "nil")"
+            model.setVideoPlayback(false)
+            print("HARNESS videotoggle probe: before[\(before)] after[videoOn=\(model.isVideoPlaybackOn) mode=\(model.mode) qualityLabel=\(model.qualityLabel ?? "nil")]"); fflush(stdout)
+            model.setVideoPlayback(true)
         }, removeHistory: {
             // 18-history-remove: 取时间戳最新一条历史 → removePlay
             // History 删单条 → probe 打印删后计数与是否还在 → 原时间戳

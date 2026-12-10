@@ -11,7 +11,7 @@
 
 [核心回归](../tests/CorePlaybackTests.swift) 覆盖队列刷新、循环边界及进度规则。[iOS 工作流](../.github/workflows/build-ios.yml) 负责编译、运行本地音频夹具、模拟器截图和证据归档。
 
-播放器展开在根导航之上，首页、搜索和曲库保留各自的页面状态。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。进度、传输按钮、队列和歌词入口固定在播放页底部。 迷你、主播放器、驾驶模式和全屏视频共用播放按钮。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。播放菜单保留当前会话的操作，长期偏好在播放设置中调整。
+播放器展开在根导航之上，首页、搜索和曲库保留各自的页面状态。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。进度、传输按钮、队列和歌词入口固定在播放页底部。迷你、主播放器、驾驶模式和全屏视频共用播放按钮，失败时可直接重新连接。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。播放菜单保留当前会话的操作，长期偏好在播放设置中调整。
 
 队列页只展示当前曲目、待播和可展开的已播队列。 随机播放沿用当前队列的一份顺序，手动切歌、自然播完、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。 本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后可以继续使用已保存的顺序。搜索、排序和多选在各自的操作状态下进行。曲库的播放历史、稍后听、喜欢和收藏夹导入由 [LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 负责。
 
@@ -27,6 +27,7 @@
 - InnerTune 的搜索行分别处理点播和更多操作。搜索联想跟随最新输入。[OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [OnlineSearchSuggestionViewModel.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/viewmodels/OnlineSearchSuggestionViewModel.kt)
 - InnerTune 的曲库和本地歌单按稳定曲目身份维护选中项，并在多选时集中展示批量操作。[LibrarySongsScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/library/LibrarySongsScreen.kt) · [LocalPlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/LocalPlaylistScreen.kt)
 - Swiftfin 使用媒体项身份和 seek ID 丢弃过期回调，并在切换媒体项时取消 seek。[AVMediaPlayer.swift](https://github.com/jellyfin/Swiftfin/blob/3cd741ce8c27d625f83554fcd7dcd59c27f8cb44/Shared/Objects/MediaPlayerManager/Players/AVMediaPlayer.swift)
+- InnerTune 读取网络计费状态来选择音质，并集中处理播放源错误。[MusicService.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/MusicService.kt)
 - Retro Music Player 分别处理自然结束和显式切歌，单曲循环仅在自然结束时复播。[MusicService.kt](https://github.com/RetroMusicPlayer/RetroMusicPlayer/blob/41af88df479c9571592327d0ccc53901f6a67b6e/app/src/main/java/code/name/monkey/retromusic/service/MusicService.kt)
 - BBDown 分别读取 B 站 DASH 音频和视频轨，并在输出时合并两者。[BBDownMuxer.cs](https://github.com/nilaoda/BBDown/blob/259a5558cee0a349a7ebb60bd31e40c88e5bc1ed/BBDown/BBDownMuxer.cs)
 

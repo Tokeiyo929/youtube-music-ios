@@ -149,7 +149,7 @@ final class MusicPlayerModel {
     func setPlaybackSpeed(_ speed: Double) {
         playbackSpeed = speed
         LocalPlaybackModeStore.save(speed: speed)
-        if isPlaying, activePlayer.currentItem != nil { activePlayer.rate = activePlaybackRate }
+        startActivePlayerIfReady()
         updateNowPlaying()
         note("speed \(PlaybackState.playbackSpeedLabel(speed))")
     }
@@ -162,7 +162,7 @@ final class MusicPlayerModel {
     func setHoldSpeed(on: Bool) {
         guard on != isHoldSpeedActive, !on || activePlayer.currentItem != nil else { return }
         isHoldSpeedActive = on
-        if isPlaying, activePlayer.currentItem != nil { activePlayer.rate = activePlaybackRate }
+        startActivePlayerIfReady()
         updateNowPlaying()
         note("hold speed \(on ? "on" : "off")")
     }
@@ -370,8 +370,14 @@ final class MusicPlayerModel {
     private var backups: [String: [URL]] = [:]
     private(set) var trackSelection = UUID()
     private var playbackLookup: UUID?
-    private var streamRequest: UUID?
-    @ObservationIgnored private var streamResolveTask: Task<BilibiliStream?, Never>?
+    private struct StreamIntent: Equatable {
+        let selection: UUID
+        let mode: PlaybackMode
+        let videoQuality: Int?
+        let audioQuality: Int?
+    }
+
+    @ObservationIgnored private var streamLoad: (id: UUID, intent: StreamIntent, task: Task<Void, Never>)?
     private var seekRequest: UUID?
     private var requestedStartTime: Double?
     private var shouldRestoreResume = true
@@ -436,7 +442,7 @@ final class MusicPlayerModel {
                 guard let player, player.timeControlStatus == status else { return }
                 guard let self else { return }
                 if self.activePlayer === player {
-                    self.isBuffering = self.isPlaying && (status == .waitingToPlayAtSpecifiedRate || (player.currentItem == nil && self.streamRequest != nil))
+                    self.updateBuffering()
                     if status == .playing { self.recordAudiblePlay() }
                     self.updateNowPlaying()
                 }
@@ -1227,11 +1233,12 @@ final class MusicPlayerModel {
 
         var subscriptions: Set<AnyCancellable> = []
         item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak player, weak item] status in
-            guard let self, let player, let item, item === player.currentItem else { return }
+            guard let self, let player, let item, item === player.currentItem,
+                  status == item.status else { return }
             self.note("\(label) status=\(Self.itemStatusName(status)) err=\(item.error?.localizedDescription ?? "none")")
             if status == .readyToPlay, player === self.activePlayer {
-                self.consecutiveResolveFailures = 0
                 self.adoptMediaDuration()
+                self.updateBuffering()
             }
             guard status == .failed else { return }
             if let next = self.backups[label]?.first {
@@ -1253,8 +1260,8 @@ final class MusicPlayerModel {
 
         if player === activePlayer {
             adoptMediaDuration()
-            seekActivePlayer()
-            if isPlaying { player.rate = activePlaybackRate }
+            if seekRequest == nil { seekActivePlayer() }
+            startActivePlayerIfReady()
         }
     }
 
@@ -1266,7 +1273,7 @@ final class MusicPlayerModel {
         let selection = trackSelection
         Task {
             let order = queuePlaybackOrder
-            guard trackSelection == selection, isResolveFailed, !isPlaying, streamRequest == nil,
+            guard trackSelection == selection, isResolveFailed, !isPlaying, streamLoad == nil,
                   let position = order.firstIndex(of: queueIndex),
                   let first = PlaybackState.failureAdvance(index: position, count: order.count,
                                                            consecutiveFailures: consecutiveResolveFailures),
@@ -1332,9 +1339,7 @@ final class MusicPlayerModel {
     private func prepareTrack(_ target: DemoTrack) {
         trackSelection = UUID()
         playbackLookup = nil
-        streamRequest = nil
-        streamResolveTask?.cancel()
-        streamResolveTask = nil
+        cancelStreamLoad()
         seekRequest = nil
         requestedStartTime = nil
         shouldRestoreResume = true
@@ -1381,61 +1386,71 @@ final class MusicPlayerModel {
         !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
     }
 
-    private func refreshBilibiliStreams(force: Bool = false) async {
-        let target = track
-        if !canSelectVideo {
-            if mode == .video { switchMode(to: .audio) }
-            replaceItem(nil, on: videoPlayer, label: "video")
-            qualityLabel = nil
-            selectedVideoQuality = nil
-            videoTiers = []
-        }
-        guard force || (streamRequest == nil && activePlayer.currentItem == nil) else { return }
-        guard target.cid != 0 else {
-            if activePlayer.currentItem == nil { failPlayback(advance: false) }
-            return
+    private var needsStream: Bool {
+        activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed
+    }
+
+    private func updateBuffering() {
+        isBuffering = isPlaying && !isResolveFailed && activePlayer.timeControlStatus != .playing
+    }
+
+    private func cancelStreamLoad() {
+        streamLoad?.task.cancel()
+        streamLoad = nil
+    }
+
+    @discardableResult
+    private func requestStreams(force: Bool = false) -> Task<Void, Never>? {
+        suppressVideoIfNeeded()
+        let audioQuality = PlaybackState.dataSaverAudioID(
+            dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: preferredAudioQuality,
+            lowID: BilibiliStreamResolver.dataSaverLowAudioID
+        )
+        let intent = StreamIntent(selection: trackSelection, mode: mode,
+                                  videoQuality: mode == .video ? preferredVideoQuality : nil, audioQuality: audioQuality)
+        if let streamLoad, streamLoad.intent == intent { return streamLoad.task }
+        guard force || needsStream else { return nil }
+        guard track.cid != 0 else {
+            if needsStream { failPlayback(advance: false) }
+            return nil
         }
 
-        let request = UUID()
-        streamResolveTask?.cancel()
-        streamRequest = request
-        if activePlayer.currentItem == nil { isBuffering = isPlaying }
-        defer {
-            if streamRequest == request {
-                streamRequest = nil
-                streamResolveTask = nil
-                isBuffering = isPlaying && activePlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        cancelStreamLoad()
+        let id = UUID()
+        let target = track
+        if needsStream { isResolveFailed = false }
+        updateBuffering()
+        let task = Task {
+            defer {
+                if streamLoad?.id == id {
+                    streamLoad = nil
+                    updateBuffering()
+                }
             }
+            await loadStreams(for: target, intent: intent, id: id)
         }
-        let quality = preferredVideoQuality
-        let audioQuality = preferredAudioQuality
-        let saverAudio = PlaybackState.dataSaverAudioID(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: audioQuality, lowID: BilibiliStreamResolver.dataSaverLowAudioID)
+        streamLoad = (id, intent, task)
+        return task
+    }
+
+    private func loadStreams(for target: DemoTrack, intent: StreamIntent, id: UUID) async {
         await StreamProxyServer.shared.start()
-        guard !Task.isCancelled, streamRequest == request else { return }
+        guard acceptsStream(id) else { return }
         let report: (String) -> Void = { [weak self] message in
-            guard self?.streamRequest == request else { return }
+            guard self?.streamLoad?.id == id else { return }
             self?.note(message)
         }
-        let audioOnly = mode == .audio
-        let resolve = Task {
-            await musicService.resolveStream(bvid: target.bvid, cid: target.cid,
-                                        preferredVideoID: quality, preferredAudioID: saverAudio,
-                                        audioOnly: audioOnly, note: report)
-        }
-        streamResolveTask = resolve
-        let stream = await withTaskCancellationHandler(operation: { await resolve.value },
-                                                      onCancel: { resolve.cancel() })
-        guard !Task.isCancelled, streamRequest == request,
-              preferredVideoQuality == quality, preferredAudioQuality == audioQuality else { return }
+        let stream = await musicService.resolveStream(
+            bvid: target.bvid, cid: target.cid, preferredVideoID: intent.videoQuality,
+            preferredAudioID: intent.audioQuality, audioOnly: intent.mode == .audio, note: report
+        )
+        guard acceptsStream(id) else { return }
         guard let stream else {
-            if activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed {
-                failPlayback(advance: false)
-            }
+            if needsStream { failPlayback(advance: false) }
             note("stream resolution failed")
             return
         }
 
-        videoTiers = canSelectVideo ? stream.videoTiers : []
         if let audio = stream.audioURL,
            audioPlayer.currentItem == nil || audioPlayer.currentItem?.status == .failed || isPendingAudioSwap {
             isPendingAudioSwap = false
@@ -1444,34 +1459,51 @@ final class MusicPlayerModel {
             backups["audio"] = stream.audioBackups.filter { $0 != audio }
             replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio")
         }
-        if mode == .video, canSelectVideo {
+        if intent.mode == .video {
             var videoStream = stream
             var item = await makeVideoItem(from: videoStream)
-            guard !Task.isCancelled, streamRequest == request, mode == .video else { return }
+            guard acceptsStream(id), canSelectVideo else { return }
             if item == nil, !stream.isMuxed,
                let fallback = await musicService.resolveProgressive(bvid: target.bvid, cid: target.cid, note: report) {
+                guard acceptsStream(id), canSelectVideo else { return }
                 videoStream = fallback
                 item = await makeVideoItem(from: fallback)
             }
-            guard !Task.isCancelled, streamRequest == request, mode == .video, canSelectVideo else { return }
+            guard acceptsStream(id), canSelectVideo else { return }
             if let item {
+                videoTiers = stream.videoTiers
                 qualityLabel = BilibiliStreamResolver.qualityLabel(for: videoStream.qualityID)
                 selectedVideoQuality = videoStream.qualityID
                 backups["video"] = videoStream.isMuxed ? videoStream.videoBackups : []
                 replaceItem(item, on: videoPlayer, label: "video")
             }
         }
-        if activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed {
+        if needsStream {
             failPlayback(advance: false)
         } else {
             isResolveFailed = false
             updateNowPlaying()
         }
-        note("items replaced")
     }
 
-    func reapplyMountGate() async {
-        await refreshBilibiliStreams(force: true)
+    private func acceptsStream(_ id: UUID) -> Bool { !Task.isCancelled && streamLoad?.id == id }
+
+    @discardableResult
+    private func suppressVideoIfNeeded() -> Bool {
+        guard !canSelectVideo else { return false }
+        let wasVideo = mode == .video
+        if wasVideo {
+            cancelStreamLoad()
+            switchMode(to: .audio)
+        }
+        if videoPlayer.currentItem != nil {
+            replaceItem(nil, on: videoPlayer, label: "video")
+        }
+        backups["video"] = nil
+        qualityLabel = nil
+        selectedVideoQuality = nil
+        videoTiers = []
+        return wasVideo
     }
 
     private func mediaItem(for remote: URL) -> AVPlayerItem {
@@ -1516,16 +1548,13 @@ final class MusicPlayerModel {
         } else {
             if progress >= 1 { seek(0) }
             applyStoredResumeIfNeeded()
-            startPlayback()
-            if activePlayer.currentItem == nil || isResolveFailed {
-                let retry = isResolveFailed
+            let retry = isResolveFailed
+            if retry {
                 isResolveFailed = false
-                let selection = trackSelection
-                Task {
-                    guard trackSelection == selection, isPlaying else { return }
-                    await refreshBilibiliStreams(force: retry)
-                }
+                consecutiveResolveFailures = 0
             }
+            startPlayback()
+            if needsStream || retry { requestStreams(force: retry) }
             updateNowPlaying()
         }
     }
@@ -1566,15 +1595,17 @@ final class MusicPlayerModel {
     private func startPlayback() {
         try? AVAudioSession.sharedInstance().setActive(true)
         playbackState.play()
-        if activePlayer.currentItem?.status != .failed, activePlayer.currentItem != nil {
-            activePlayer.rate = activePlaybackRate
-        } else {
-            isBuffering = true
-        }
+        startActivePlayerIfReady()
+        updateBuffering()
         stopSyncTimer()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.syncFromPlayer() }
         }
+    }
+
+    private func startActivePlayerIfReady() {
+        guard isPlaying, seekRequest == nil, !needsStream else { return }
+        if activePlayer.rate != activePlaybackRate { activePlayer.rate = activePlaybackRate }
     }
 
     private func stopSyncTimer() {
@@ -1884,7 +1915,7 @@ final class MusicPlayerModel {
         if let seconds { seekToSeconds(seconds) } else { applyStoredResumeIfNeeded() }
         startPlayback()
         updateNowPlaying()
-        await refreshBilibiliStreams()
+        await requestStreams()?.value
     }
 
     /// Display read for the play tally; @Observable tracks the playCounts
@@ -3736,7 +3767,9 @@ final class MusicPlayerModel {
     }
 
     private func recordAudiblePlay() {
-        guard isPlaying, activePlayer.currentItem != nil, countedSelection != trackSelection else { return }
+        guard isPlaying, activePlayer.currentItem != nil else { return }
+        if consecutiveResolveFailures != 0 { consecutiveResolveFailures = 0 }
+        guard countedSelection != trackSelection else { return }
         countedSelection = trackSelection
         guard !isIncognitoOn else {
             note("play-count skipped (incognito) \(track.bvid)")
@@ -3955,14 +3988,9 @@ final class MusicPlayerModel {
 
     func setPlaybackMode(_ target: PlaybackMode) {
         guard target != mode, target == .audio || canSelectVideo else { return }
+        cancelStreamLoad()
         switchMode(to: target)
-        if activePlayer.currentItem == nil || isResolveFailed {
-            let selection = trackSelection
-            Task {
-                guard trackSelection == selection, mode == target else { return }
-                await refreshBilibiliStreams(force: true)
-            }
-        }
+        if needsStream || isPendingAudioSwap { requestStreams(force: isPendingAudioSwap) }
     }
 
     private func switchMode(to target: PlaybackMode) {
@@ -3976,22 +4004,22 @@ final class MusicPlayerModel {
         isHoldSpeedActive = false
         mode = target
         adoptMediaDuration()
-        seekActivePlayer()
-        if isPlaying, let item = activePlayer.currentItem, item.status != .failed {
-            activePlayer.rate = activePlaybackRate
-        }
+        if seekRequest == nil { seekActivePlayer() }
+        startActivePlayerIfReady()
         isResolveFailed = activePlayer.currentItem?.status == .failed
-        isBuffering = isPlaying && (activePlayer.currentItem == nil || activePlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+        updateBuffering()
         updateNowPlaying()
     }
 
     private func adoptMediaDuration() {
-        guard let seconds = activePlayer.currentItem?.duration.seconds,
-              playbackState.setDuration(seconds) else { return }
+        guard let seconds = activePlayer.currentItem?.duration.seconds, seconds.isFinite, seconds > 0 else { return }
+        let durationChanged = playbackState.setDuration(seconds)
         if let start = requestedStartTime {
             requestedStartTime = nil
             playbackState.sync(seconds: start)
             seekActivePlayer()
+        } else if !durationChanged {
+            return
         }
         updateNowPlaying()
     }
@@ -4041,6 +4069,8 @@ final class MusicPlayerModel {
                         return
                     }
                 }
+                self.startActivePlayerIfReady()
+                self.updateBuffering()
                 self.updateNowPlaying()
             }
         }
@@ -4143,16 +4173,6 @@ final class MusicPlayerModel {
     /// the CDN original.
     private(set) var ambientArtwork: UIImage?
 
-    /// Retry chip action: re-resolve streams for the current track. The
-    /// playurl gate 403s signed URLs intermittently, so one tap usually
-    /// brings the stream back without a relaunch.
-    func retryStreams() async {
-        guard isResolveFailed else { return }
-        isResolveFailed = false
-        startPlayback()
-        await refreshBilibiliStreams(force: true)
-    }
-
     /// Quality menu action: remember the tier and re-resolve so the video
     /// player loads it. Nil returns to the default progressive choice.
     func setVideoQuality(_ id: Int?) {
@@ -4160,7 +4180,7 @@ final class MusicPlayerModel {
         preferredVideoQuality = id
         if let id { LocalQualityStore.save(id) } else { LocalQualityStore.clear() }
         note("quality → \(id.map(String.init) ?? "default")")
-        Task { await refreshBilibiliStreams(force: true) }
+        requestStreams(force: mode == .video)
     }
 
     /// 音质 menu action: same re-resolve contract as setVideoQuality — the
@@ -4175,7 +4195,7 @@ final class MusicPlayerModel {
         isPendingAudioSwap = true
         if let id { LocalAudioQualityStore.save(id) } else { LocalAudioQualityStore.clear() }
         note("audio quality → \(id.map(String.init) ?? "default")")
-        Task { await refreshBilibiliStreams(force: true) }
+        requestStreams(force: true)
     }
 
     // MARK: Offline cache stats (Smart Downloads management)
@@ -4225,14 +4245,10 @@ final class MusicPlayerModel {
             guard isDataSaverOn != oldValue else { return }
             LocalDataSaverStore.save(on: isDataSaverOn)
             note("data saver → \(isDataSaverOn ? "on" : "off")")
+            if suppressVideoIfNeeded() { requestStreams() }
         }
     }
-    /// YTM's video toggle: off means the resolve plays audio only and the
-    /// video stream is never mounted, so its bytes are never fetched.
-    /// Unlike 数据节省 (a policy that re-applies at the next resolve), this
-    /// one re-applies immediately through setVideoPlayback — YTM's toggle
-    /// swaps the stream in place so the change lands on the current track.
-    var isVideoPlaybackOn = true {
+    private(set) var isVideoPlaybackOn = true {
         didSet {
             guard isVideoPlaybackOn != oldValue else { return }
             LocalVideoPlaybackStore.save(on: isVideoPlaybackOn)
@@ -4256,14 +4272,10 @@ final class MusicPlayerModel {
         }
     }
 
-    /// The toggle's user-facing setter: persists the pick and re-runs the
-    /// mount gate in place. The re-resolve rides the resolve's own snapshot
-    /// guards, so a pick change mid-flight still aborts exactly like the
-    /// pre-toggle code did.
     func setVideoPlayback(_ on: Bool) {
         guard isVideoPlaybackOn != on else { return }
         isVideoPlaybackOn = on
-        Task { [weak self] in await self?.reapplyMountGate() }
+        if suppressVideoIfNeeded() { requestStreams() }
     }
     /// Live network posture for the precache gate, refreshed by
     /// NWPathMonitor; the default reads as "offline" until the first
@@ -4277,9 +4289,11 @@ final class MusicPlayerModel {
         networkMonitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 guard let self else { return }
+                let previouslyAllowedVideo = self.canSelectVideo
                 self.pathIsExpensive = path.isExpensive
                 self.pathIsConstrained = path.isConstrained
                 self.pathIsAvailable = path.status == .satisfied
+                if previouslyAllowedVideo && self.suppressVideoIfNeeded() { self.requestStreams() }
             }
         }
         networkMonitor.start(queue: .global(qos: .utility))

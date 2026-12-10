@@ -670,6 +670,9 @@ struct VideoFullscreenView: View {
             if !dragging { clearSurfaceScrub() }
         }
         .onChange(of: model.trackSelection) { _, _ in clearSurfaceScrub() }
+        .onChange(of: model.isResolveFailed) { _, failed in
+            if failed { showsControls = true }
+        }
         .onAppear {
             // feat 46's drill: 37-danmaku-persist arms the persisted
             // opacity/speed through the model's setters, then sets this

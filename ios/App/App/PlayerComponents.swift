@@ -159,10 +159,15 @@ struct PlaybackToggleButton: View {
     var tint: Color = .primary
     var background: Color = .clear
 
+    private var symbol: String {
+        if model.isResolveFailed { return "arrow.clockwise" }
+        return model.isPlaying ? "pause.fill" : "play.fill"
+    }
+
     var body: some View {
         Button(action: model.togglePlayback) {
             ZStack {
-                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: symbol)
                     .font(.system(size: iconSize, weight: .semibold))
                 if model.isBuffering {
                     ProgressView()
@@ -177,7 +182,7 @@ struct PlaybackToggleButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+        .accessibilityLabel(model.isResolveFailed ? "重新连接" : (model.isPlaying ? "暂停" : "播放"))
         .accessibilityValue(model.isBuffering ? "缓冲中" : "")
     }
 }
