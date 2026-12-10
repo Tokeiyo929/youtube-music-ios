@@ -540,6 +540,9 @@ final class MusicPlayerModel {
         case .play: if !isPlaying { togglePlayback() }
         case .pause: if isPlaying { togglePlayback() }
         case .like: toggleLike()
+        // feat 129 语音"稍后听这首歌"落在 UI 行菜单的同一条 toggleListenLater
+        // 路上（置顶加/移出 + toast + reload），不另起旁路。
+        case .listenLater: toggleListenLater(track: track)
         }
     }
 

@@ -58,6 +58,16 @@ struct SiriLikeIntent: AudioPlaybackIntent {
     }
 }
 
+struct SiriListenLaterIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource = "稍后听这首歌"
+    static var description = IntentDescription("把当前播放的歌曲加入稍后听")
+
+    func perform() async throws -> some IntentResult {
+        ActivityCommandBus.shared.dispatch("activity:listenLater")
+        return .result()
+    }
+}
+
 /// 语音短语的声明面（同 MusicShortcuts 的形状约束）：applicationName
 /// 必须出现短语才过系统校验；安装时静态注册，快捷指令面板里可关。
 /// play 系短语的触发词压在与锁屏遥控一致的方向——"继续"对应 play。
@@ -108,6 +118,15 @@ struct VoicePlaybackShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "收藏这首歌",
             systemImageName: "heart.fill"
+        )
+        AppShortcut(
+            intent: SiriListenLaterIntent(),
+            phrases: [
+                "用 \(.applicationName) 稍后听这首歌",
+                "稍后听这首歌 在 \(.applicationName)",
+            ],
+            shortTitle: "稍后听这首歌",
+            systemImageName: "clock.badge.checkmark"
         )
     }
 }

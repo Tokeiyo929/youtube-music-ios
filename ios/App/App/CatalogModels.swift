@@ -2617,6 +2617,9 @@ enum ActivityCommand: String {
     /// feat 128 Siri 收藏面：语音"收藏这首歌"——对当前播放曲 toggleLike，
     /// 语义本就是切换（再喊一次取消收藏），无态短路问题。
     case like
+    /// feat 129 Siri 稍后听面：语音"稍后听这首歌"——对当前播放曲
+    /// toggleListenLater，同为切换语义（再喊一次移出），复用 UI 行菜单路。
+    case listenLater
 
     /// Unknown suffixes reject — a stale widget payload must not fire a
     /// random command; an unprefixed string stays unrouted (Spotlight's
