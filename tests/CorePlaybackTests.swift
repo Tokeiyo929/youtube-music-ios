@@ -49,6 +49,7 @@ struct CorePlaybackTests {
         danmakuPersistChecks()
         danmakuOffsetChecks()
         danmakuHeatChecks()
+        danmakuListChecks()
         queueSortChecks()
         videoGravityChecks()
         backdropChecks()
@@ -1453,6 +1454,36 @@ struct CorePlaybackTests {
     /// peak-scaled heights, out-of-range comments dropped, and the
     /// empty/zero-duration guards that hide the strip instead of drawing
     /// a flat line.
+    static func danmakuListChecks() {
+        let kept: [Danmaku] = [
+            Danmaku(seconds: 2, mode: 1, color: 0x00A1D6, text: "first"),
+            Danmaku(seconds: 5, mode: 4, color: 0xFFFFFF, text: "second"),
+        ]
+        precondition(DanmakuSettings.listRows(kept, blocked: [], offset: 0) == [
+            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6),
+            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF),
+        ], "the pipeline passes healthy rows through verbatim in parser order")
+        precondition(DanmakuSettings.listRows(kept, blocked: [], offset: 3) == [
+            DanmakuSettings.DanmakuListRow(seconds: 5, text: "first", color: 0x00A1D6),
+            DanmakuSettings.DanmakuListRow(seconds: 8, text: "second", color: 0xFFFFFF),
+        ], "the listed clock rides the same +offset shift as the overlay")
+        precondition(DanmakuSettings.listRows(kept, blocked: [], offset: -3) == [
+            DanmakuSettings.DanmakuListRow(seconds: 2, text: "second", color: 0xFFFFFF),
+        ], "a negative shift drops the row whose onset lands before zero and keeps the rest")
+        precondition(DanmakuSettings.listRows(kept, blocked: [], offset: 1.7) == [
+            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6),
+            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF),
+        ], "a foreign offset sanitizes to 0s in the list too, the same gate the overlay rides")
+        precondition(DanmakuSettings.listRows(kept, blocked: ["second"], offset: 0) == [
+            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6),
+        ], "the keyword blocklist drops matching rows without dropping their neighbours")
+        precondition(DanmakuSettings.listRows(kept, blocked: [" "], offset: 0) == [
+            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6),
+            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF),
+        ], "a blank keyword is a no-op, not a match-all")
+        precondition(DanmakuSettings.listRows([], blocked: [], offset: 0) == [], "an empty source yields an empty list")
+    }
+
     static func danmakuHeatChecks() {
         func close(_ actual: [Double], _ expected: [Double]) -> Bool {
             guard actual.count == expected.count else { return false }

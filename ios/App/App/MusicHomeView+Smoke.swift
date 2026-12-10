@@ -1150,6 +1150,13 @@ extension MusicHomeView {
             // 详情卡话题 chips 成稳定截图表面; done.txt 终局移交 143。
             print("HARNESS tagsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runTagsProbe() }
+        }, danmakuListProbe: {
+            // 144-danmaku-list (feat 144 弹幕列表) 尾窗: 143 移交链尾后走
+            // 单拍——danmaku_list_open 钻键让全屏 onAppear 直拉设置抽屉+
+            // 列表面板 (零 UI 自动化), harnessSeedDanmaku 种 t=0 弹幕成
+            // 列表行; done.txt 终局移交 144。
+            print("HARNESS danmakuListProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuListProbe() }
         })
     }
 
@@ -6460,9 +6467,45 @@ extension MusicHomeView {
         """
         player.harnessSetArchiveDetailJSON(bare)
         player.note("tags probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (143 移交自 142)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局移交 144 (链尾铁律: 只留最后一只)。
         TestHarness.writeMarker(mode: "smoke", name: "143-tags-restored")
+    }
+
+    // 144-danmaku-list (feat 144 弹幕列表): 链尾单拍净零探测——CI 免挂流
+    // 没有弹幕网络腿, 列表行走 harnessSeedDanmaku 种的 t=0 弹幕 (与 34/37/
+    // 48 同源种子); danmaku_list_open 钻键让全屏 onAppear 直拉设置抽屉+
+    // 列表面板 (零 UI 自动化, 37/48 钻键同构), 截图冻结 drawer 里的列
+    // 表行。note 链报种下行数与列表活值是执行判据 (跨包装器渲染存疑教
+    // 训: 截图诊断栏顶行 note 才算数); 还原 = 关全屏+清钻键净零, 队列/
+    // 播放全程未碰。本体零网络腿。
+    func runDanmakuListProbe() async {
+        // 链门: 143 的 restored marker (双门分离契约)。
+        print("HARNESS danmakuListProbe: waiting for 143 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("143-tags-restored", retries: 3840) { cont.resume() }
+        }
+        player.harnessSeedDanmaku()
+        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
+        UserDefaults.standard.set(true, forKey: "danmaku_list_open")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("list probe planted \(player.danmaku.count) rows offset=0")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        print("HARNESS danmakuListProbe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "144-danmaku-list")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("144-danmaku-list") { cont.resume() }
+        }
+        isVideoFullscreen = false
+        // Belt-and-suspenders: onAppear 已消费钻键, 这里再清一次防止失败
+        // 的武装泄漏进下一次 smoke 的首个全屏呈现。
+        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+        UserDefaults.standard.removeObject(forKey: "danmaku_list_open")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("danmaku list probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (144 移交自 143)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "144-danmaku-list-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

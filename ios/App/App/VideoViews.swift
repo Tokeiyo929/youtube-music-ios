@@ -251,6 +251,14 @@ private struct DanmakuSettingsDrawer: View {
     @Binding var danmakuSendHint: String?
     let isSendingDanmaku: Bool
     let onSendDanmaku: (Int, Int) -> Void
+    /// feat 144 弹幕列表: the playing track's comments, passed down like
+    /// the keywords snapshot so the panel renders what the room said; the
+    /// expanded flag lives in the fullscreen view's session-local state
+    /// (the drill arms it) and the seek hands back through the closure —
+    /// the drawer owns no playback state.
+    let danmaku: [Danmaku]
+    @Binding var showsList: Bool
+    let onSeek: (Double) -> Void
     @State private var keywordDraft = ""
     // feat 105 发送行的色板/模式选择：会话态不持久化（B 站网页同构），
     // 关抽屉即复位；发送闭包把两个值一起带走。
@@ -297,6 +305,12 @@ private struct DanmakuSettingsDrawer: View {
             chipRow(title: "高能条", label: heatOn ? "开" : "关") {
                 heatOn.toggle()
             }
+            chipRow(title: "弹幕列表", label: showsList ? "开" : "关") {
+                withAnimation(.easeInOut(duration: 0.15)) { showsList.toggle() }
+            }
+            if showsList {
+                danmakuListSection
+            }
             HStack(spacing: 10) {
                 modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
                 modeChip("顶部", isOn: allowTop) { allowTop.toggle() }
@@ -310,6 +324,51 @@ private struct DanmakuSettingsDrawer: View {
         .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
+    }
+
+    /// feat 144 弹幕列表: the playing track's comments as a scrollable
+    /// roster — B站's fullscreen 弹幕列表, hosted inside the drawer. Rows
+    /// carry the comment's on-screen moment (the shared clockText renders
+    /// it m:ss) and its dm color; tapping one seeks the player to that
+    /// moment and collapses the list. DanmakuSettings.listRows applies the
+    /// same keyword filter as the overlay and the 校时 shift; the height
+    /// cap keeps the drawer a bottom card even in a busy room.
+    private var danmakuListSection: some View {
+        let rows = DanmakuSettings.listRows(danmaku, blocked: keywords, offset: offset)
+        return Group {
+            if rows.isEmpty {
+                Text("这条视频还没有弹幕")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 10)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.15)) { showsList = false }
+                                onSeek(row.seconds)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text(PlaybackState.clockText(row.seconds))
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.white.opacity(0.6))
+                                    let channels = DanmakuLayout.colorChannels(for: row.color)
+                                    Text(row.text)
+                                        .font(.caption)
+                                        .foregroundStyle(Color(red: channels.red, green: channels.green, blue: channels.blue))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, 5)
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 240)
+            }
+        }
     }
 
     /// B站's 屏蔽词 block: an input row committing on return or the plus
@@ -602,6 +661,10 @@ struct VideoFullscreenView: View {
     @State private var allowTop = true
     @State private var allowBottom = true
     @State private var showsDanmakuSettings = false
+    /// feat 144 弹幕列表: session-local like the drawer itself — a
+    /// re-presentation starts collapsed, and the 144 drill arms it ahead
+    /// of the first onAppear.
+    @State private var showsList = false
     /// 89's fullscreen lock (Bilibili's 锁定): session-local, so a
     /// re-presentation starts unlocked. While locked the controls overlay
     /// is replaced by the unlock button alone — the picture, the danmaku
@@ -811,7 +874,16 @@ struct VideoFullscreenView: View {
                                       danmakuDraft: $danmakuDraft,
                                       danmakuSendHint: $danmakuSendHint,
                                       isSendingDanmaku: isSendingDanmaku,
-                                      onSendDanmaku: { color, mode in sendDanmaku(color: color, mode: mode) })
+                                      onSendDanmaku: { color, mode in sendDanmaku(color: color, mode: mode) },
+                                      // feat 144: the list panel renders the
+                                      // model's parsed comments and seeks
+                                      // through the model like the A-B loop;
+                                      // the expanded flag rides the
+                                      // fullscreen view's session-local
+                                      // state so the drill can arm it.
+                                      danmaku: model.danmaku,
+                                      showsList: $showsList,
+                                      onSeek: { model.seek(to: $0) })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let frame = model.capturedFrame {
@@ -862,6 +934,21 @@ struct VideoFullscreenView: View {
                 UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
                 withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = true }
                 model.note("drawer drill armed")
+            }
+            // feat 144's list drill: the same onAppear-consumes-the-key
+            // pattern as the drawer drill — the probe arms the channel
+            // before the fullscreen view presents, so onAppear lands with
+            // the drawer up and the comment roster expanded, and the
+            // capture freezes the list rows without UI automation. The
+            // key is cleared here so a user-driven re-presentation never
+            // opens the list on its own.
+            if UserDefaults.standard.bool(forKey: "danmaku_list_open") {
+                UserDefaults.standard.removeObject(forKey: "danmaku_list_open")
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showsDanmakuSettings = true
+                    showsList = true
+                }
+                model.note("danmaku list drill armed")
             }
             // 89's lock drill: the same onAppear-consumes-the-key pattern
             // as the drawer drill — a probe arms the channel before the

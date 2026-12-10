@@ -400,6 +400,34 @@ enum DanmakuSettings {
         }
     }
 
+    /// feat 144 弹幕列表: one comment as the drawer's list panel shows it —
+    /// the moment it appears (the comment's video-time onset plus the 校时
+    /// offset, the same instant the overlay renders it), its text, and its
+    /// packed RGB color.
+    struct DanmakuListRow: Equatable {
+        let seconds: Double
+        let text: String
+        let color: Int
+    }
+
+    /// The list panel's rows: the same keyword filter the overlay applies
+    /// (the list never advertises a comment the 屏蔽词 list bans), each
+    /// survivor's onset shifted by the 校时 offset, and the parser's time
+    /// order preserved — a filter over a sorted list stays sorted. Mode
+    /// toggles and density/area caps deliberately don't apply: they shape
+    /// the lane grid, not what the room said.
+    static func listRows(_ danmaku: [Danmaku], blocked: [String], offset: Double) -> [DanmakuListRow] {
+        // The list trusts only the walk's own offset steps — a foreign
+        // value sanitizes to 0s here, the same gate the overlay rides —
+        // and a negative shift whose onset lands before zero is dropped:
+        // the clock column never shows a negative time.
+        let sanitized = sanitizedOffset(offset)
+        return danmaku
+            .filter { survivesKeywords($0.text, blocked: blocked) }
+            .map { DanmakuListRow(seconds: $0.seconds + sanitized, text: $0.text, color: $0.color) }
+            .filter { $0.seconds >= 0 }
+    }
+
     /// One comment's opacity: the drawer's setting fades every comment,
     /// on top of the color the dm attribute carries.
     static func renderedOpacity(base: Double, setting: Double) -> Double {
