@@ -1975,6 +1975,24 @@ final class MusicPlayerModel {
         note("shuffle \(isShuffle ? "on" : "off")")
     }
 
+    // feat 115 键盘快捷键: the model half of the third-frontend contract —
+    // one KeyboardAction routes to the same entries the lock-screen remote
+    // commands and the on-screen buttons drive. The queue flip reuses
+    // setSheet directly (the DEBUG-only isQueuePresented accessor is
+    // invisible in Release); presentedSheet == .queue decides open/close.
+    func handleKeyboard(_ action: KeyboardAction) {
+        switch action {
+        case .playPause: togglePlayback()
+        case .seekBack: seekRelative(-10)
+        case .seekForward: seekRelative(10)
+        case .skipPrevious: Task { await skipBackward() }
+        case .skipNext: Task { await skipForward() }
+        case .toggleRepeat: cycleRepeatMode()
+        case .toggleShuffle: toggleShuffle()
+        case .toggleQueue: setSheet(.queue, isPresented: presentedSheet?.id != PlayerSheet.queue.id)
+        }
+    }
+
     func visibleLibraryIndices(query: String = "", likedOnly: Bool = false, followedOnly: Bool = false,
                                sort: PlaybackState.LibrarySort = .title) -> [Int] {
         PlaybackState.libraryVisibleIndices(

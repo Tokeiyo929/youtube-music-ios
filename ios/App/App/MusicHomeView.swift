@@ -76,6 +76,9 @@ struct MusicHomeView: View {
                     .zIndex(1)
             }
         }
+        // feat 115 键盘快捷键: 硬件键盘的隐藏代理挂根层——按键在窗口
+        // 任何位置生效,与页面无关,零像素零可达性干扰。
+        .overlay { KeyboardProxy(player: player) }
         .sheet(item: $player.presentedSheet) { sheet in
             sheetContent(sheet).environment(player)
         }
@@ -1109,4 +1112,39 @@ private struct RoutePicker: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+/// feat 115 键盘快捷键: the hidden key-forwarding proxy for the iPad
+/// hardware keyboard (YTM web's shortcut row). Every action is one
+/// zero-size button carrying a keyboardShortcut — the keys fire from
+/// anywhere in the window while the buttons themselves render nothing
+/// and stay out of accessibility. Resolution is core's (KeyboardRoute),
+/// the model routes; this proxy only translates key presses.
+private struct KeyboardProxy: View {
+    let player: MusicPlayerModel
+
+    var body: some View {
+        Group {
+            proxy(" ", action: .playPause)
+            proxy("k", action: .playPause)
+            proxy("j", action: .seekBack)
+            proxy("l", action: .seekForward)
+            proxy("j", modifiers: .shift, action: .skipPrevious)
+            proxy("l", modifiers: .shift, action: .skipNext)
+            proxy("r", action: .toggleRepeat)
+            proxy("s", action: .toggleShuffle)
+            proxy("q", action: .toggleQueue)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func proxy(_ key: Character, modifiers: EventModifiers = [], action: KeyboardAction) -> some View {
+        Button {
+            player.handleKeyboard(action)
+        } label: { EmptyView() }
+        .keyboardShortcut(KeyEquivalent(key), modifiers: modifiers)
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .allowsHitTesting(false)
+    }
 }

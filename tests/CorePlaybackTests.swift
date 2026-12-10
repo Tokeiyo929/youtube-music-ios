@@ -140,6 +140,7 @@ struct CorePlaybackTests {
         playlistDeduplicationChecks()
         shortcutRouteChecks()
         carplayCatalogChecks()
+        keyboardRouteChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -5036,6 +5037,41 @@ struct CorePlaybackTests {
             preconditionFailure("a minted playlist id must route back to a playlist")
         }
         precondition(name == "Alpha", "playlist node id round-trips to its own name")
+    }
+
+    static func keyboardRouteChecks() {
+        precondition(KeyboardRoute.action(forKey: " ", shift: false) == .playPause,
+                     "space toggles playback")
+        precondition(KeyboardRoute.action(forKey: "k", shift: false) == .playPause,
+                     "k is YTM's second toggle key")
+        precondition(KeyboardRoute.action(forKey: "j", shift: false) == .seekBack,
+                     "j seeks back 10s")
+        precondition(KeyboardRoute.action(forKey: "l", shift: false) == .seekForward,
+                     "l seeks forward 10s")
+        precondition(KeyboardRoute.action(forKey: "j", shift: true) == .skipPrevious,
+                     "shift+j skips to the previous track")
+        precondition(KeyboardRoute.action(forKey: "l", shift: true) == .skipNext,
+                     "shift+l skips to the next track")
+        precondition(KeyboardRoute.action(forKey: "r", shift: false) == .toggleRepeat,
+                     "r cycles the repeat mode")
+        precondition(KeyboardRoute.action(forKey: "s", shift: false) == .toggleShuffle,
+                     "s toggles shuffle")
+        precondition(KeyboardRoute.action(forKey: "q", shift: false) == .toggleQueue,
+                     "q toggles the queue sheet")
+        // Shifted glyphs arrive upper-case; the map folds case and lets the
+        // flag — not the glyph — carry the distinction.
+        precondition(KeyboardRoute.action(forKey: "J", shift: true) == .skipPrevious,
+                     "an upper-case J still routes by the shift flag")
+        precondition(KeyboardRoute.action(forKey: "L", shift: true) == .skipNext,
+                     "an upper-case L still routes by the shift flag")
+        // Shift is irrelevant on the non-j/l keys: the flag only means
+        // something where seek and skip share one letter.
+        precondition(KeyboardRoute.action(forKey: "r", shift: true) == .toggleRepeat,
+                     "shift+r keeps the repeat cycle")
+        precondition(KeyboardRoute.action(forKey: "x", shift: false) == nil,
+                     "an unmapped key resolves to nothing")
+        precondition(KeyboardRoute.action(forKey: "", shift: false) == nil,
+                     "an empty key resolves to nothing")
     }
 }
 
