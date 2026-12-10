@@ -553,11 +553,7 @@ struct VideoFullscreenView: View {
     @State private var allowScrolling = true
     @State private var allowTop = true
     @State private var allowBottom = true
-    /// feat 104 抽屉开门通道: a probe can arm danmaku_drawer_open before
-    /// presenting so the freshly presented drawer opens by itself (the
-    /// density-cap/font-scale persisted family). Real users hold no key
-    /// and stay closed — zero behavior change.
-    @State private var showsDanmakuSettings = UserDefaults.standard.bool(forKey: "danmaku_drawer_open")
+    @State private var showsDanmakuSettings = false
     /// 89's fullscreen lock (Bilibili's 锁定): session-local, so a
     /// re-presentation starts unlocked. While locked the controls overlay
     /// is replaced by the unlock button alone — the picture, the danmaku

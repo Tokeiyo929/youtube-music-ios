@@ -931,11 +931,25 @@ extension MusicHomeView {
             // path: CI has no SESSDATA, so send's not-logged-in branch
             // shows the composer hint and reports back synchronously —
             // net-zero, no API leg. Teardown closes the sheet and clears
-            // the seed + registry; finishSmoke's single finalizer moved
-            // here from 102 — its done.txt write is this probe's own
-            // completion path. Body in runCommentPostProbe().
+            // the seed + registry; finishSmoke's single finalizer moved on
+            // from here to 104. Body in runCommentPostProbe().
             print("HARNESS commentPostProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCommentPostProbe() }
+        }, danmakuSendProbe: {
+            // 104-danmaku-send: the danmaku drawer's send row window —
+            // waits for 103's restored marker (two-gate contract), arms
+            // the drawer drill key and presents fullscreen (the cover's
+            // onAppear consumes the key and opens the drawer), then the
+            // input row's registered danmakuSendTrigger prefills the
+            // draft and fires the real send path: CI has no SESSDATA, so
+            // send's not-logged-in branch shows the inline hint and
+            // reports back synchronously — net-zero, no API leg (101
+            // precedent). Teardown closes the drawer + fullscreen and
+            // clears the registry; finishSmoke's single finalizer moved
+            // here from 103 — its done.txt write is this probe's own
+            // completion path. Body in runDanmakuSendProbe().
+            print("HARNESS danmakuSendProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuSendProbe() }
         })
     }
 
@@ -4919,10 +4933,65 @@ extension MusicHomeView {
         TestHarness.commentPostReport = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("comment post probe done report=\(report)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
-        // 自身完成路径 (从 102 移交), restored marker 收尾。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底已移交 104, restored
+        // marker 收尾。
         TestHarness.writeMarker(mode: "smoke", name: "103-comment-post-restored")
+    }
+
+    // 104-danmaku-send: 弹幕抽屉发送行的净零探测——等 103 的 restored
+    // marker (双门契约), 武装 drawer 开门 drill key 再呈现全屏 (103 底层
+    // sheet 已排空, onAppear 消费 key 开门), 输入行 onAppear 注册的
+    // danmakuSendTrigger 预填 draft 并走真发送路径: CI 无 SESSDATA,
+    // send 的未登录分支同步出提示并回报 (净零, 无 API 腿, 101 先例);
+    // hint 判据走 note 链, 还原关抽屉+关全屏+清 trigger/report; done.txt
+    // 随 finalizer 走: finishSmoke 单点兜底在本 probe 的自身完成路径
+    // (从 103 移交), restored marker 收尾。
+    func runDanmakuSendProbe() async {
+        print("HARNESS danmakuSendProbe: waiting for 103 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("103-comment-post-restored", retries: 3840) { cont.resume() }
+        }
+        print("HARNESS danmakuSendProbe: arming drawer drill + fullscreen"); fflush(stdout)
+        // 抽屉腿: 钻键在呈现前武装, 全屏 cover 的 onAppear 一进门就消费
+        // 掉开门 (89-lock/抽屉 drill 通道同形)。
+        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
+        player.note("danmaku send probe drawer drill armed")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        var report = "trigger-missing"
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.danmakuSendReport = { text in
+                report = text
+                cont.resume(returning: ())
+            }
+            // Fallback: the input row never registered (drawer didn't
+            // open on CI, presentation lost the race) — one report and
+            // move on.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if report == "trigger-missing" {
+                    TestHarness.danmakuSendReport?("trigger-missing-fallback")
+                }
+            }
+            TestHarness.danmakuSendTrigger?()
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("danmaku send probe report=\(report)")
+        print("HARNESS danmakuSendProbe: report=\(report), restoring"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "104-danmaku-send")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("104-danmaku-send") { cont.resume() }
+        }
+        // Teardown: close the drawer + fullscreen and clear the registry.
+        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+        isVideoFullscreen = false
+        TestHarness.danmakuSendTrigger = nil
+        TestHarness.danmakuSendReport = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("danmaku send probe done report=\(report)")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
+        // 自身完成路径 (从 103 移交), restored marker 收尾。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "104-danmaku-send-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
