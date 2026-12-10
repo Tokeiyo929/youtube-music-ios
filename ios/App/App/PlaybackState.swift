@@ -1578,3 +1578,64 @@ enum ShortcutRoute: Equatable {
         return .plain(text: query)
     }
 }
+
+// MARK: - feat 114 CarPlay 车机浏览树
+
+/// CarPlay 车机列表的 core 折叠：模板是 UI，决策全在这层纯函数。节点
+/// id 就是快捷指令桥的前缀查询串（playlist:/source:），选择动作在 App
+/// 侧走同一条 ShortcutRoute 路由，复用 feat 113 的两个播放入口——车机
+/// 只是第三个前端，不另起派生队列。
+enum CarplayCatalog {
+    enum NodeKind: String, Equatable { case source, playlist }
+
+    struct Node: Equatable, Identifiable {
+        /// 桥前缀查询串，见 ShortcutRoute；选择回投即播。
+        let id: String
+        let title: String
+        /// 歌单：非空时 "N 首"；空歌单与固定源 nil。
+        let subtitle: String?
+        let kind: NodeKind
+    }
+
+    /// 车机列表的节段：固定源段在前，歌单段在后（kind 折两段）。
+    struct Section: Equatable {
+        let kind: NodeKind
+        let nodes: [Node]
+    }
+
+    /// 固定源显示名。与 AppIntents 面板文案保持一致——那边因
+    /// LocalizedStringResource 只吃编译期字面量而各写一份，这里以注释
+    /// 声明对齐义务，改文案两处一起改。
+    static func title(for source: ShortcutSource) -> String {
+        switch source {
+        case .supermix: return "超级混播"
+        case .liked: return "喜欢的歌曲"
+        case .listenLater: return "稍后听"
+        case .libraryShuffle: return "全库随机"
+        }
+    }
+
+    /// 折叠：固定源四项（ShortcutSource 声明序）在前，歌单随后保持
+    /// store 序（置顶优先+名称码点序是 LocalPlaylistStore 的约定，这层
+    /// 只保序不重排——重排会跟每个菜单打架）。
+    static func nodes(playlists: [(name: String, bvids: [String])]) -> [Node] {
+        var result: [Node] = []
+        for source in [ShortcutSource.supermix, .liked, .listenLater, .libraryShuffle] {
+            result.append(Node(id: "source:\(source.rawValue)", title: title(for: source), subtitle: nil, kind: .source))
+        }
+        for playlist in playlists {
+            let subtitle = playlist.bvids.isEmpty ? nil : "\(playlist.bvids.count) 首"
+            result.append(Node(id: "playlist:\(playlist.name)", title: playlist.name, subtitle: subtitle, kind: .playlist))
+        }
+        return result
+    }
+
+    /// 节段折叠：固定源段在前、歌单段在后，空段整段折掉（固定源永
+    /// 不空，所以至少一段）。
+    static func sections(nodes: [Node]) -> [Section] {
+        return [NodeKind.source, .playlist].compactMap { kind in
+            let grouped = nodes.filter { $0.kind == kind }
+            return grouped.isEmpty ? nil : Section(kind: kind, nodes: grouped)
+        }
+    }
+}

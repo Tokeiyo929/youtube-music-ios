@@ -139,6 +139,7 @@ struct CorePlaybackTests {
         trackTimestampChecks()
         playlistDeduplicationChecks()
         shortcutRouteChecks()
+        carplayCatalogChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -4983,6 +4984,58 @@ struct CorePlaybackTests {
                      "an empty source payload folds back to plain text")
         precondition(ShortcutRoute.route("playlist:liked") == .playlist(name: "liked"),
                      "the first prefix wins; a source word inside playlist payload stays playlist")
+    }
+
+    /// feat 114 CarPlay 车机列表: the core folds store playlists plus the
+    /// four fixed sources into bridge-prefixed node ids, and every node id
+    /// must re-route through ShortcutRoute back to the very selection it
+    /// was minted from — the whole car surface plays through that loop.
+    static func carplayCatalogChecks() {
+        precondition(CarplayCatalog.title(for: .supermix) == "超级混播",
+                     "source display titles never drift from the AppIntents panel wording")
+        precondition(CarplayCatalog.title(for: .liked) == "喜欢的歌曲",
+                     "liked's title is exact")
+        precondition(CarplayCatalog.title(for: .listenLater) == "稍后听",
+                     "listen later's title is exact")
+        precondition(CarplayCatalog.title(for: .libraryShuffle) == "全库随机",
+                     "library shuffle's title is exact")
+        let empty = CarplayCatalog.nodes(playlists: [])
+        precondition(empty.count == 4, "four fixed sources, nothing else")
+        precondition(empty.map { $0.id } == ["source:supermix", "source:liked", "source:listenLater", "source:libraryShuffle"],
+                     "source ids follow ShortcutSource declaration order")
+        precondition(empty.allSatisfy { $0.kind == .source && $0.subtitle == nil },
+                     "source nodes carry no subtitle")
+        let playlists: [(name: String, bvids: [String])] = [
+            ("Alpha", ["b0", "b1"]),
+            ("Empty", []),
+            ("Beta", ["b2"]),
+        ]
+        let nodes = CarplayCatalog.nodes(playlists: playlists)
+        precondition(nodes.count == 7, "4 sources + 3 store-ordered playlists")
+        precondition(Array(nodes.dropFirst(4).map { $0.id }) == ["playlist:Alpha", "playlist:Empty", "playlist:Beta"],
+                     "playlist nodes keep the store order; this layer never re-sorts")
+        precondition(nodes[4].subtitle == "2 首", "a populated playlist shows its count")
+        precondition(nodes[5].subtitle == nil, "an empty playlist drops the subtitle")
+        precondition(nodes[6].subtitle == "1 首", "the single-track count is exact")
+        let sections = CarplayCatalog.sections(nodes: CarplayCatalog.nodes(playlists: playlists))
+        precondition(sections.map { $0.kind } == [.source, .playlist],
+                     "the source section precedes the playlist section")
+        precondition(sections[0].nodes.count == 4 && sections[1].nodes.count == 3,
+                     "each section folds its own kind")
+        let sectionsOfEmpty = CarplayCatalog.sections(nodes: CarplayCatalog.nodes(playlists: []))
+        precondition(sectionsOfEmpty.count == 1 && sectionsOfEmpty[0].kind == .source,
+                     "with no playlists the empty section is folded away entirely")
+        for source in [ShortcutSource.supermix, .liked, .listenLater, .libraryShuffle] {
+            let id = "source:\(source.rawValue)"
+            guard case .source(let routed) = ShortcutRoute.route(id) else {
+                preconditionFailure("a minted source id must route back to a source")
+            }
+            precondition(routed == source, "source node id \(id) round-trips to its own selection")
+        }
+        guard case .playlist(let name) = ShortcutRoute.route("playlist:Alpha") else {
+            preconditionFailure("a minted playlist id must route back to a playlist")
+        }
+        precondition(name == "Alpha", "playlist node id round-trips to its own name")
     }
 }
 

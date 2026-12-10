@@ -20,6 +20,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     // 就在 AppDelegate 这一层的 options 里, 直接读, 与 delegate 无关。
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         print("[quickAction] config requested (role: \(connectingSceneSession.role.rawValue))")
+        // CarPlay session（feat 114）走自己的 delegate——QuickAction 壳
+        // 不 conform CPTemplateApplicationSceneDelegate，车机 scene 挂错
+        // 壳在连接时即崩。快捷动作投递只属于主窗 role，CarPlay 不读。
+        if connectingSceneSession.role == .carPlayApplication {
+            let configuration = UISceneConfiguration(name: "CarPlay", sessionRole: connectingSceneSession.role)
+            configuration.delegateClass = CarplaySceneDelegate.self
+            return configuration
+        }
         if let item = options.shortcutItem {
             print("[quickAction] cold route via options \(item.type)")
             QuickActionRoute.deliver(item.type)
@@ -142,6 +150,12 @@ struct YouTubeMusicApp: App {
                 // 冷启动走上面 scenePhase 的补刀。
                 .onReceive(NotificationCenter.default.publisher(for: QuickActionRoute.notification)) { note in
                     QuickActionRoute.route(note.object as? String, into: player)
+                }
+                // CarPlay 车机选择 (feat 114): delegate 经 NotificationCenter
+                // 投递桥前缀查询串,这里路由到与快捷指令同一批播放入口。
+                .onReceive(NotificationCenter.default.publisher(for: CarplaySceneDelegate.routeNotification)) { note in
+                    guard let query = note.object as? String else { return }
+                    Task { await player.playCarplaySelection(query) }
                 }
                 // 桌面小组件直达 (YTM's home-screen widget): widgetURL 经
                 // WidgetCommand.parse 分流, 解析成功的命令交给 model 的

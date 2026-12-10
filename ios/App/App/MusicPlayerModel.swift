@@ -3123,6 +3123,20 @@ final class MusicPlayerModel {
         }
     }
 
+    /// CarPlay 车机列表的选择（feat 114）：节点 id 由 CarplayCatalog 生
+    /// 成，恒是桥前缀形状，直接走 ShortcutRoute 分派到与快捷指令同一批
+    /// 入口；plain/unknown 形状在这里不可能出现，保底 no-op。
+    func playCarplaySelection(_ query: String) async {
+        switch ShortcutRoute.route(query) {
+        case .playlist(let name):
+            await playShortcutPlaylist(name)
+        case .source(let source):
+            await playShortcutSource(source)
+        case .plain, .unknownSource:
+            break
+        }
+    }
+
     func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索", page: Int? = nil) async {
         guard searchResultIndex(item, cid: knownCID) == nil else {
             note("already queued \(item.bvid)")
