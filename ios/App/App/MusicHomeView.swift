@@ -108,6 +108,7 @@ struct MusicHomeView: View {
         case .recap: RecapSheet()
         case .diagnostics: NerdStatsSheet()
         case .preferences: PlayerPreferencesView()
+        case .account: AccountView()
         case .history: HistoryPage()
         case .listenLater: SavedTracksPage(kind: .listenLater)
         case .liked: SavedTracksPage(kind: .liked)

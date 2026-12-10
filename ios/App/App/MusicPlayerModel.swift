@@ -17,7 +17,7 @@ enum MusicTab: Hashable {
 }
 
 enum PlayerSheet: Identifiable {
-    case queue, lyrics, cache, shareCard, recap, diagnostics, preferences
+    case queue, lyrics, cache, shareCard, recap, diagnostics, preferences, account
     case history, listenLater, liked, favoritesImport, artists, albums
     #if DEBUG
     case fixturePlaylist
@@ -41,6 +41,7 @@ enum PlayerSheet: Identifiable {
         case .recap: "recap"
         case .diagnostics: "diagnostics"
         case .preferences: "preferences"
+        case .account: "account"
         case .history: "history"
         case .listenLater: "listenLater"
         case .liked: "liked"
@@ -5281,6 +5282,14 @@ extension MusicPlayerModel {
     var isFavImportPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.favoritesImport.id }
         set { setSheet(.favoritesImport, isPresented: newValue) }
+    }
+
+    /// feat 112 (账号页): same model-side sheet contract as the other
+    /// page sheets so the smoke probe can present the account page
+    /// directly (播放设置入口用同一个旗)。
+    var isAccountPresented: Bool {
+        get { presentedSheet?.id == PlayerSheet.account.id }
+        set { setSheet(.account, isPresented: newValue) }
     }
 
     var isLikedPresented: Bool {

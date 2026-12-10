@@ -1034,6 +1034,12 @@ extension MusicHomeView {
             // CI 无 SESSDATA 走 needLogin 提示面 (零网络腿), 净零还原。
             print("HARNESS favFolderPickerProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFavFolderPickerProbe() }
+        }, accountProbe: {
+            // 112-account (feat 112 账号页) 尾窗: 播放设置显示区入口 + 独立
+            // sheet 呈现, CI 无 SESSDATA 走「未登录」降级面 (nav 网络腿,
+            // 失败/挑战也是确定表面), 还原关 sheet 净零。
+            print("HARNESS accountProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAccountProbe() }
         })
     }
 
@@ -5470,8 +5476,44 @@ extension MusicHomeView {
         player.isLibraryPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("fav folder picker probe done restored")
-        TestHarness.finishSmoke()
+        // done.txt 单点移交 112 (restored marker 仍是 112 的链门)。
         TestHarness.writeMarker(mode: "smoke", name: "111-fav-folder-picker-restored")
+    }
+
+    // 112-account (feat 112 账号页): 播放设置显示区「账号」入口的同构
+    // 尾窗——probe 置 isAccountPresented 直接呈独立 sheet (与入口同一
+    // 呈现机制)。.task 的 nav 腿 CI 无 SESSDATA 走 -101 未登录降级面
+    // (「未登录」行), 挑战/失败走重试空态——两分支都是确定表面; 腿上
+    // 有 10s 超时, 2.5s 冻结留给请求落位的常规余量。无种子无持久态
+    // 改动, 还原纯关 sheet 净零。
+    private func runAccountProbe() async {
+        // 链门: 111 的 restored marker (双门分离契约)。
+        print("HARNESS accountProbe: waiting for 111 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("111-fav-folder-picker-restored", retries: 3840) { cont.resume() }
+        }
+        // 呈现账号页 sheet, nav 腿自驱 (task 内 refresh)。
+        player.isAccountPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        player.note("account sheet presented nav leg running")
+        TestHarness.writeMarker(mode: "smoke", name: "112-account")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("112-account") { cont.resume() }
+        }
+        // 再等 nav 腿落位 (-101 未登录即回, 失败 10s 超时), 冻结降级面。
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        player.note("account probe settled")
+        TestHarness.writeMarker(mode: "smoke", name: "112-account-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("112-account-settled") { cont.resume() }
+        }
+        // 还原: 关 sheet 净零 (无种子无存储改动)。
+        player.isAccountPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("account probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (112 移交自 111)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "112-account-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

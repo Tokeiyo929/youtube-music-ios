@@ -345,6 +345,9 @@ struct PlayerPreferencesView: View {
                 get: { player.isSubtitlesOn },
                 set: { player.setSubtitlesOn($0) }
             ))
+            // feat 112: 账号页入口——置旗走独立 sheet(同 smoke probe 的
+            // 呈现路径),不用 NavigationLink 嵌套栈。
+            Button("账号") { player.isAccountPresented = true }
             NavigationLink("B 站字幕登录") {
                 SubtitleLoginView()
             }
@@ -421,11 +424,14 @@ private struct SubtitleLoginView: View {
 /// 把身份面展示出来。三形状优雅降级：已登录（头像+昵称+UID）、未登录
 /// （引导粘贴 SESSDATA）、挑战或网络失败（可重试空态）。
 struct AccountView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
     @State private var account: BiliNavAccount?
     @State private var loadFailed = false
 
     var body: some View {
-        Form {
+        NavigationStack {
+            Form {
             Section {
                 if let account {
                     if account.isLogin {
@@ -474,9 +480,18 @@ struct AccountView: View {
             } footer: {
                 Text("SESSDATA 在浏览器登录 B 站后的 Cookie 里。未登录也能浏览，登录后解锁 CC 字幕与评论点赞。")
             }
+            }
+            .navigationTitle("账号")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") {
+                        player.isAccountPresented = false
+                        dismiss()
+                    }
+                }
+            }
         }
-        .navigationTitle("账号")
-        .navigationBarTitleDisplayMode(.inline)
         .task { if account == nil { await refresh() } }
     }
 
