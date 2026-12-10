@@ -685,6 +685,14 @@ struct PlaylistPlaybackActions: View {
             .accessibilityLabel("随机播放")
             .disabled(tracks.isEmpty)
             Menu {
+                // YTM's playlist-detail Start radio: the whole playlist is
+                // the seed pool, one roll picks the start track, the related
+                // tail takes over after the takeover.
+                Button {
+                    Task { await player.playPlaylistRadio(tracks) }
+                } label: {
+                    Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
+                }
                 Button {
                     Task { await player.appendToQueue(tracks) }
                 } label: {

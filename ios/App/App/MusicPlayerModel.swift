@@ -2866,6 +2866,26 @@ final class MusicPlayerModel {
         await seedRadio(from: libraryTracks[seedIndex])
     }
 
+    /// The playlist page's 开始电台 (YTM's playlist-detail Start radio):
+    /// the playlist's catalog rows form the seed pool, one seeded die roll
+    /// picks the start track — the same per-tap re-roll contract as the
+    /// artist radio — then the shared takeover replaces the queue with that
+    /// single track and the radio's related extension rolls on. Rows that
+    /// no longer resolve in the catalog drop out of the pool.
+    func playPlaylistRadio(_ tracks: [DemoTrack]) async {
+        let indices = PlaybackState.playlistRadioIndices(
+            tracks: tracks.map(\.bvid),
+            libraryBvids: libraryTracks.map(\.bvid)
+        )
+        playlistRadioRolls += 1
+        let seed = UInt64(bitPattern: Int64(Date().timeIntervalSince1970)) &+ UInt64(playlistRadioRolls)
+        guard let seedIndex = PlaybackState.artistRadioSeed(indices: indices, seed: seed), seedIndex < libraryTracks.count else {
+            note("playlist radio pool empty")
+            return
+        }
+        await seedRadio(from: libraryTracks[seedIndex])
+    }
+
     /// The artist page's 加入队列: the artist's own rows line up at the
     /// queue's tail without touching playback, so the current song keeps
     /// playing while the artist waits its turn. The indices snapshot into
@@ -3199,6 +3219,11 @@ final class MusicPlayerModel {
     /// supermixRolls, so two 开始电台 taps inside the same epoch second
     /// still seed different start tracks.
     var artistRadioRolls = 0
+
+    /// 102's playlist-radio roll counter: same per-tap re-roll contract as
+    /// artistRadioRolls, so two 开始电台 taps inside the same epoch second
+    /// still seed different start tracks.
+    var playlistRadioRolls = 0
 
     /// 超级混音's pool: the dice roll over liked + counted + recent + the
     /// radio's related material. The seed folds the roll counter into the

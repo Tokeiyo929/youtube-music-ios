@@ -766,6 +766,15 @@ struct PlaybackState {
         return indices[Int(state % UInt64(indices.count))]
     }
 
+    /// 102's playlist-radio seed pool: the playlist's rows resolved back
+    /// into library indices by bvid — first match wins, unresolved rows
+    /// drop out in playlist order, duplicates survive. Feeds
+    /// artistRadioSeed, which only asks for a non-empty pool. Pure so the
+    /// core test layer pins the resolution and the empty-pool path.
+    static func playlistRadioIndices(tracks: [String], libraryBvids: [String]) -> [Int] {
+        tracks.compactMap { track in libraryBvids.firstIndex(of: track) }
+    }
+
     /// YouTube Music's playlist "Sort by": display-only reordering of the
     /// playlist's catalog indices. Custom keeps the stored order untouched;
     /// title and artist sort case-insensitively ascending, duration sorts

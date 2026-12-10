@@ -120,6 +120,7 @@ struct CorePlaybackTests {
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         artistRadioSeedChecks()
+        playlistRadioIndicesChecks()
         colorSchemeChecks()
         loudnessMathChecks()
         loudnessStoreChecks()
@@ -530,6 +531,28 @@ struct CorePlaybackTests {
         let sweep = (0..<512).compactMap { PlaybackState.artistRadioSeed(indices: pool, seed: UInt64($0)) }
         precondition(Set(sweep).isSubset(of: Set(pool)), "every roll stays inside the pool")
         precondition(Set(sweep) == Set(pool), "the sweep covers every pool member")
+    }
+
+    /// 102's playlist-radio seed pool (PlaybackState.playlistRadioIndices):
+    /// the playlist's rows resolve back into library indices by bvid —
+    /// playlist order wins, unresolved rows drop, duplicates survive, and
+    /// an empty pool (stale rows, nothing resolved) comes back empty for
+    /// the model's guard to refuse.
+    static func playlistRadioIndicesChecks() {
+        // Mixed pool: vC and vA resolve in playlist order, vX drops, the
+        // repeated vC keeps both draws — [2, 0, 2], not library order.
+        let library = ["vA", "vB", "vC", "vD"]
+        precondition(PlaybackState.playlistRadioIndices(tracks: ["vC", "vA", "vX", "vC"], libraryBvids: library) == [2, 0, 2], "the pool keeps playlist order, drops unresolved rows and survives duplicates")
+
+        // A playlist of only stale rows resolves to nothing — the model's
+        // guard refuses the takeover instead of seeding from an empty pool.
+        precondition(PlaybackState.playlistRadioIndices(tracks: ["vZ"], libraryBvids: library) == [], "an all-stale playlist rolls an empty pool")
+
+        // An empty playlist is the empty pool as-is.
+        precondition(PlaybackState.playlistRadioIndices(tracks: [], libraryBvids: library) == [], "an empty playlist rolls an empty pool")
+
+        // A duplicated library bvid binds to the first match only.
+        precondition(PlaybackState.playlistRadioIndices(tracks: ["vA"], libraryBvids: ["vA", "vB", "vA"]) == [0], "the first library match wins")
     }
 
     /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key

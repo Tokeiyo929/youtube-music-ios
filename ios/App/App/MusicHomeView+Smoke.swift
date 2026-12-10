@@ -4777,10 +4777,84 @@ extension MusicHomeView {
         TestHarness.commentLikeReport = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("comment like probe done report=\(report)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
-        // 自身完成路径 (从 100 移交), restored marker 收尾。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底移交 102
+        // (从 100 移交再移交, 单点铁律), restored marker 只作 102 的门。
         TestHarness.writeMarker(mode: "smoke", name: "101-comment-like-restored")
+    }
+
+    /// 102-playlist-radio (feat 102 歌单开始电台): 歌单详情菜单开始电台的
+    /// 净零探测。等 101 的 restored marker (双门契约), 快照预态后
+    /// harnessSeedLikedQueue 种 3 行真 bvid 队列并顺带注入曲库 fixture
+    /// (seedFixtureLibrary, pool 解析的前提), 先清"电台演练"跨 launch
+    /// 残留再 saveQueueAsPlaylist 种演练歌单 (31 形状, 碰不到存储既有
+    /// 歌单); playPlaylistRadio 从 playlistTracks 的曲库可解析行滚池,
+    /// die roll 挑种子行 (77 每拍重掷契约) 后共享接管折队——断言
+    /// fold=1、种子行 ∈ pool、游标 0、radio on; 截图面 = 队列 sheet 的
+    /// 单行种子 (100 形状)。Teardown 关 radio、清 sheet、删演练歌单
+    /// (82 删除不碰播放契约)、harnessRestoreQueue 还原。链尾: 本 probe
+    /// 接管 finishSmoke, restored marker 收尾。
+    func runPlaylistRadioProbe() async {
+        print("HARNESS playlistRadioProbe: waiting for 101 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("101-comment-like-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.deletePlaylist("radio-drill")
+        player.saveQueueAsPlaylist(named: "radio-drill")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // The fold's reference is the post-seed now-playing row (the seed
+        // replaced the queue, so preTrack is stale for these assertions —
+        // preTrack/preRows/preIndex only feed the teardown restore).
+        let poolRows = player.playlistTracks(name: "radio-drill")
+        player.setRadio(on: false)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // The takeover leg: the playlist detail's 开始电台 — the die roll
+        // picks the seed from the playlist's catalog-resolvable rows (77's
+        // per-tap re-roll contract), then the shared takeover folds the
+        // queue to that row and the radio toggle flips on (its related
+        // pull is the only network leg, 77/100 precedent).
+        await player.playPlaylistRadio(poolRows)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let foldedSeed = player.track.bvid
+        let radioOK = player.queue.count == 1
+            && poolRows.map(\.bvid).contains(foldedSeed)
+            && player.queueIndex == 0
+            && player.isRadioOn
+        player.note("playlist radio probe pool=\(poolRows.count) fold=\(player.queue.count) seed=\(foldedSeed) radio=\(radioOK)")
+        print("HARNESS playlistRadioProbe: pool=\(poolRows.count) fold=\(player.queue.count) seed=\(foldedSeed) radio=\(radioOK), settling radio leg"); fflush(stdout)
+        // Let the radio extension's pull land before the capture (rows
+        // may append on a lucky pull; the fold above is already pinned).
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        player.note("playlist radio settled rows=\(player.queue.count)")
+        // The evidence leg: the queue sheet over the folded queue, the
+        // cursor parked on the now-playing row.
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "102-playlist-radio")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("102-playlist-radio") { cont.resume() }
+        }
+        // Teardown: radio off, drop the sheet, delete the drill playlist
+        // (delete never touches playback, 82 precedent) and hand the queue
+        // back to what 101's window left.
+        player.setRadio(on: false)
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.deletePlaylist("radio-drill")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count
+        print("HARNESS playlistRadioProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("playlist radio probe restored restoredOK=\(restoredOK)")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
+        // 自身完成路径 (从 101 移交), restored marker 收尾。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "102-playlist-radio-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
