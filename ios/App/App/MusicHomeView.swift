@@ -998,6 +998,19 @@ struct MusicHomeView: View {
                             .padding(.horizontal, 2)
                         }
                     }
+                    // feat 145 简介时间戳：desc 里的 h:mm:ss / m:ss 染色
+                    // 可点，点击 seek 到那一秒。逐行渲染保序；含时间戳的
+                    // 行拆片段——正文 Text + 时间戳 Button 顺序排列。
+                    if !detail.desc.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(
+                                Array(detail.desc.split(separator: "\n", omittingEmptySubsequences: true).enumerated()),
+                                id: \.offset
+                            ) { _, line in
+                                descLineView(String(line))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1006,6 +1019,29 @@ struct MusicHomeView: View {
     }
 
     private var archiveDetail: BiliVideoDetail? { player.playingArchive?.detail }
+
+    /// 简介单行渲染（feat 145）：descSegments 拆好的片段直渲——正文
+    /// Text、时间戳染色 Button，点击 seek 到该秒。渲染零逻辑。
+    private func descLineView(_ line: String) -> some View {
+        let segments = BiliVideoDetail.descSegments(line)
+        return HStack(spacing: 0) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                if segment.isStamp {
+                    Button {
+                        player.seek(to: Double(segment.seconds))
+                    } label: {
+                        Text(segment.text)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.cyan)
+                    }
+                } else {
+                    Text(segment.text)
+                        .font(.caption)
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+            }
+        }
+    }
 
     private var trackShareURL: URL {
         let track = player.track

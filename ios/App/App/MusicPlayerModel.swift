@@ -965,7 +965,8 @@ final class MusicPlayerModel {
             return
         }
         archiveSnapshot = (track.bvid, MusicService.PlayingArchive(detail: detail, pages: detail.pages))
-        print("HARNESS archive detail planted: tags=\(detail.tags.count)"); fflush(stdout)
+        let stamps = BiliVideoDetail.descTimestamps(detail.desc)
+        print("HARNESS archive detail planted: tags=\(detail.tags.count) desc=\(detail.desc.count) stamps=\(stamps.map { String($0.seconds) }.joined(separator: ","))"); fflush(stdout)
     }
 
     /// Test-only restore for 52-clear-played: writes the captured Any?

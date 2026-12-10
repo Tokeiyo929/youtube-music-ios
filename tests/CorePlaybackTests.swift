@@ -50,6 +50,7 @@ struct CorePlaybackTests {
         danmakuOffsetChecks()
         danmakuHeatChecks()
         danmakuListChecks()
+        descTimestampsChecks()
         queueSortChecks()
         videoGravityChecks()
         backdropChecks()
@@ -1482,6 +1483,53 @@ struct CorePlaybackTests {
             DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF),
         ], "a blank keyword is a no-op, not a match-all")
         precondition(DanmakuSettings.listRows([], blocked: [], offset: 0) == [], "an empty source yields an empty list")
+    }
+
+    /// feat 145 简介时间戳 (BiliVideoDetail.descSegments): the parse the
+    /// detail card renders — h:mm:ss / m:ss stamps into tappable segments,
+    /// malformed or zero-value stamps dropped, colon-chained residue
+    /// suppressed, plain lines kept as one text segment.
+    static func descTimestampsChecks() {
+        func secondsOf(_ line: String) -> [Int] {
+            BiliVideoDetail.descSegments(line).filter(\.isStamp).map(\.seconds)
+        }
+        // Healthy: hour-prefixed, bare minutes, zero-padded minutes.
+        precondition(secondsOf("开场 1:23:45 高潮 12:34 收尾 0:56") == [5025, 754, 56],
+            "h:mm:ss, mm:ss and m:ss stamps all parse with exact seconds")
+        // Segments alternate text/stamp in parse order.
+        precondition(BiliVideoDetail.descSegments("前奏 00:05 副歌 01:02") == [
+            BiliVideoDetail.DescSegment(text: "前奏 ", isStamp: false, seconds: 0),
+            BiliVideoDetail.DescSegment(text: "00:05", isStamp: true, seconds: 5),
+            BiliVideoDetail.DescSegment(text: " 副歌 ", isStamp: false, seconds: 0),
+            BiliVideoDetail.DescSegment(text: "01:02", isStamp: true, seconds: 62),
+        ], "segments alternate text and stamp fragments in parse order")
+        // Malformed: single-digit seconds and minute-60 never match.
+        precondition(secondsOf("比例 1:5 与 1:60 都不是时间戳").isEmpty,
+            "a single-digit second or a 60th minute never matches")
+        precondition(secondsOf("88:88 超界分钟不匹配").isEmpty,
+            "minutes above 59 never match")
+        // 00:00 has no seek value.
+        precondition(secondsOf("起点 00:00 不跳").isEmpty,
+            "a zero-second stamp is dropped, not a tap target")
+        // Colon chain: the leftmost match eats the whole run, no residue.
+        precondition(secondsOf("12:34:56") == [45296],
+            "an hour-prefixed chain parses whole and leaves no 34:56 residue")
+        precondition(secondsOf("1:2:34") == [3754],
+            "an unpadded h:m:s chain parses to exact seconds (1:02:34)")
+        // A stamp preceded by a digit is suppressed.
+        precondition(secondsOf("P3 9:59").isEmpty,
+            "a match whose left neighbour is a digit is suppressed")
+        // Multi-line desc keeps parse order; plain lines stay one segment.
+        let multi = BiliVideoDetail.descSegments("纯文字行\n第一段 0:10\n第二段 2:20")
+        precondition(multi.count == 3
+            && multi[0] == BiliVideoDetail.DescSegment(text: "纯文字行", isStamp: false, seconds: 0)
+            && secondsOf("第一段 0:10") == [10] && secondsOf("第二段 2:20") == [140],
+            "lines split independently and keep their parse order")
+        precondition(BiliVideoDetail.descSegments("没有时间戳的行") == [
+            BiliVideoDetail.DescSegment(text: "没有时间戳的行", isStamp: false, seconds: 0),
+        ], "a plain line stays one text segment")
+        precondition(BiliVideoDetail.descSegments("").isEmpty, "an empty line yields nothing")
+        precondition(BiliVideoDetail.descTimestamps("").isEmpty, "an empty desc yields no stamps")
     }
 
     static func danmakuHeatChecks() {

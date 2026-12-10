@@ -1157,6 +1157,12 @@ extension MusicHomeView {
             // 列表行; done.txt 终局移交 144。
             print("HARNESS danmakuListProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDanmakuListProbe() }
+        }, descProbe: {
+            // 145-desc-stamps (feat 145 简介时间戳) 尾窗: 144 移交链尾后走
+            // 单拍——harnessSetArchiveDetailJSON 直注在播曲详情快照 (零网络腿),
+            // 详情卡简介行时间戳染色成稳定截图表面; done.txt 终局移交 145。
+            print("HARNESS descProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDescProbe() }
         })
     }
 
@@ -6503,9 +6509,46 @@ extension MusicHomeView {
         UserDefaults.standard.removeObject(forKey: "danmaku_list_open")
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("danmaku list probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (144 移交自 143)。
-        TestHarness.finishSmoke()
+        // 终局移交 145 (链尾铁律: 只留最后一只)。
         TestHarness.writeMarker(mode: "smoke", name: "144-danmaku-list-restored")
+    }
+
+    // 145-desc-stamps (feat 145 简介时间戳): 链尾单拍净零探测——CI 免挂流
+    // 没有详情网络腿, desc 行走 harnessSetArchiveDetailJSON 直注的 fixture
+    // (143 同构); note 链报 playingArchive 活值是执行判据 (decode→
+    // archiveSnapshot→detail.desc→descTimestamps 全链真实跑, stamps 秒数组
+    // 对上 5025,754,56 才算小时/分钟双形态多行全解析); 还原 = 无 desc 键的
+    // bare 快照 (归 "") 净零, 队列/播放全程未碰。本体零网络腿。
+    func runDescProbe() async {
+        // 链门: 144 的 restored marker (双门分离契约)。
+        print("HARNESS descProbe: waiting for 144 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("144-danmaku-list-restored", retries: 3840) { cont.resume() }
+        }
+        let fixture = """
+        {"code":0,"data":{"owner":{"name":"stamps","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[],"desc":"开场 1:23:45\\n副歌 12:34\\n结尾 0:56"}}
+        """
+        player.harnessSetArchiveDetailJSON(fixture)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let desc = player.playingArchive?.detail.desc ?? ""
+        let stamps = BiliVideoDetail.descTimestamps(desc).map { String($0.seconds) }
+        player.note("desc probe planted \(desc.count) chars stamps=\(stamps.joined(separator: ","))")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        print("HARNESS descProbe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "145-desc-stamps")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("145-desc-stamps") { cont.resume() }
+        }
+        // 还原: 无 desc 键的 bare 快照, 简介行消失净零。
+        let bare = """
+        {"code":0,"data":{"owner":{"name":"stamps","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[]}}
+        """
+        player.harnessSetArchiveDetailJSON(bare)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("desc probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (145 移交自 144)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "145-desc-stamps-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

@@ -359,6 +359,9 @@ struct BiliVideoDetail: Equatable {
     /// 话题标签（view 响应的 data.tags，feat 143 详情卡 chips）。
     /// 降级腿没有 tags，默认空数组让构造点零改动。
     var tags: [BiliVideoTag] = []
+    /// 视频简介（view 响应的 data.desc，feat 145 时间戳跳转）。
+    /// 降级腿没有 desc，默认空串让构造点零改动。
+    var desc: String = ""
 
     /// B 站播放页的计数格式：万/亿缩放，不足一万原样。与
     /// stripEmTags 同级纯函数，core 测试钉住边界。
@@ -370,6 +373,77 @@ struct BiliVideoDetail: Equatable {
         if value >= 100_000_000 { return scale("亿", divisor: 100_000_000) }
         if value >= 10_000 { return scale("万", divisor: 10_000) }
         return String(value)
+    }
+
+    /// 简介时间戳（feat 145）：desc 里的 h:mm:ss / m:ss 可点跳转。
+    /// 模式 = 可选小时组 + 分钟 + 两位秒；秒缺两位（1:5）或超 59 的
+    /// 分钟（1:60）天然不匹配，00:00 无跳转价值丢弃，起点紧邻数字或
+    /// 冒号的匹配丢弃（12:34:56 已被最左整段吃掉，防残余 34:56 重复
+    /// 入列）。range 挂在传入串上供详情卡染色渲染。
+    struct DescTimestamp: Equatable {
+        let seconds: Int
+        let range: Range<String.Index>
+    }
+
+    static func descTimestamps(_ desc: String) -> [DescTimestamp] {
+        guard !desc.isEmpty else { return [] }
+        let pattern = "(?:(\\d{1,3}):)?([0-5]?\\d):([0-5]\\d)"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = desc as NSString
+        var rows: [DescTimestamp] = []
+        for match in regex.matches(in: desc, range: NSRange(location: 0, length: ns.length)) {
+            let start = match.range.location
+            if start > 0 {
+                let prevRange = NSRange(location: start - 1, length: 1)
+                let prev = ns.substring(with: prevRange)
+                if let scalar = prev.unicodeScalars.first,
+                   CharacterSet.decimalDigits.contains(scalar) || prev == ":" {
+                    continue
+                }
+            }
+            let hours = match.range(at: 1).location != NSNotFound
+                ? Int(ns.substring(with: match.range(at: 1))) ?? 0 : 0
+            let minutes = Int(ns.substring(with: match.range(at: 2))) ?? 0
+            let seconds = hours * 3600 + minutes * 60 + (Int(ns.substring(with: match.range(at: 3))) ?? 0)
+            guard seconds > 0 else { continue }
+            let lower = String.Index(utf16Offset: start, in: desc)
+            let upper = String.Index(utf16Offset: start + match.range.length, in: desc)
+            rows.append(DescTimestamp(seconds: seconds, range: lower..<upper))
+        }
+        return rows
+    }
+
+    /// 简介行拆片段（feat 145 渲染面）：一行按 descTimestamps 匹配拆成
+    /// 正文/时间戳交替片段——UI ForEach 直渲，不再在 ViewBuilder 闭包
+    /// 里做游标赋值（赋值语句进 buildExpression 是编译悬崖）。无时间戳
+    /// 行整行一段正文。
+    struct DescSegment: Equatable {
+        let text: String
+        let isStamp: Bool
+        let seconds: Int
+    }
+
+    static func descSegments(_ line: String) -> [DescSegment] {
+        let stamps = descTimestamps(line)
+        guard !stamps.isEmpty else {
+            return [DescSegment(text: line, isStamp: false, seconds: 0)]
+        }
+        var rows: [DescSegment] = []
+        var cursor = line.startIndex
+        for stamp in stamps {
+            if cursor < stamp.range.lowerBound {
+                rows.append(DescSegment(
+                    text: String(line[cursor..<stamp.range.lowerBound]),
+                    isStamp: false, seconds: 0
+                ))
+            }
+            rows.append(DescSegment(text: String(line[stamp.range]), isStamp: true, seconds: stamp.seconds))
+            cursor = stamp.range.upperBound
+        }
+        if cursor < line.endIndex {
+            rows.append(DescSegment(text: String(line[cursor...]), isStamp: false, seconds: 0))
+        }
+        return rows
     }
 
     static func decode(_ data: Data) -> BiliVideoDetail? {
@@ -401,9 +475,10 @@ struct BiliVideoDetail: Equatable {
                 var season: BiliSeason?
                 var pages: [BiliPage]
                 var tags: [BiliVideoTag]?
+                let desc: String?
 
                 enum CodingKeys: String, CodingKey {
-                    case title, pic, owner, stat, pages, tags
+                    case title, pic, owner, stat, pages, tags, desc
                     case season = "ugc_season"
                 }
 
@@ -428,6 +503,8 @@ struct BiliVideoDetail: Equatable {
                     // 行门卫（id≠0 + 名非空白）在这里过。
                     let rawTags = (try? c.decodeIfPresent([BiliVideoTag].self, forKey: .tags)) ?? []
                     tags = rawTags.filter { $0.tagId != 0 && !$0.tagName.trimmingCharacters(in: .whitespaces).isEmpty }
+                    // 简介纯文本：形状漂移（对象/数组）只丢简介行，不陪葬详情卡。
+                    desc = (try? c.decodeIfPresent(String.self, forKey: .desc)) ?? nil
                 }
             }
             let data: PayloadData?
@@ -445,7 +522,8 @@ struct BiliVideoDetail: Equatable {
             season: detail.season,
             pages: detail.pages,
             ownerMid: detail.owner?.mid.flatMap { UInt64(max(0, $0)) },
-            tags: detail.tags ?? []
+            tags: detail.tags ?? [],
+            desc: detail.desc ?? ""
         )
     }
 
