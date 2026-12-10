@@ -979,6 +979,22 @@ extension MusicHomeView {
             // path. Body in runFollowUpProbe().
             print("HARNESS followUpProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFollowUpProbe() }
+        }, heatProbe: {
+            // 107-danmaku-heat/-off (feat 107 弹幕高能条): the main player
+            // page's density strip window — waits for 106's restored marker
+            // (two-gate contract), seeds the danmaku spread (no mount leg,
+            // harnessSeedDanmaku idempotent) and pins the bucket count from
+            // the same pure function the strip renders, freezing
+            // 107-danmaku-heat over the player page with the strip visible;
+            // the off leg flips the persisted toggle so the second capture
+            // proves the switch hides the strip (78's one-window
+            // double-capture). Restore rewrites the toggle to its prior
+            // value and clears the seed archive net-zero; finishSmoke's
+            // single finalizer moved here from 106 — its done.txt write is
+            // this probe's own completion path. Body in
+            // runDanmakuHeatProbe().
+            print("HARNESS heatProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuHeatProbe() }
         })
     }
 
@@ -5120,10 +5136,55 @@ extension MusicHomeView {
         TestHarness.followUpReport = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("follow up probe done report=\(report)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
-        // 自身完成路径 (从 105 移交), restored marker 收尾。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底已移交 107
+        // (feat 107 弹幕高能条 新尾窗), 本 probe 止步 restored marker
+        // (105 同契, 双门放行 107)。
         TestHarness.writeMarker(mode: "smoke", name: "106-follow-up-restored")
+    }
+
+    // 107-danmaku-heat (feat 107 弹幕高能条): 主播放页密度条的双拍探测——
+    // 等 106 的 restored marker (双门契约, 107 是新链尾), 种 harnessSeedDanmaku
+    // 幂等弹幕铺 (免挂流, 34 先例) + danmakuHeatOn 走 setDanmakuHeatOn (持久化
+    // 族 setter), note 链报 buckets 数与时长判据; 107-danmaku-heat 拍条可见,
+    // 关腿翻开关拍条隐藏 (78 一窗双拍); 还原把开关写回原值+清弹幕档案
+    // (净零, 不污染持久态); done.txt 随 finalizer 走: finishSmoke 单点兜底在
+    // 本 probe 的自身完成路径 (从 106 移交), restored marker 收尾。
+    func runDanmakuHeatProbe() async {
+        print("HARNESS heatProbe: waiting for 106 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("106-follow-up-restored", retries: 3840) { cont.resume() }
+        }
+        print("HARNESS heatProbe: seeding danmaku, arming heat on"); fflush(stdout)
+        let heatWasOn = player.danmakuHeatOn
+        player.setDanmakuHeatOn(true)
+        player.harnessSeedDanmaku()
+        let buckets = DanmakuHeat.buckets(danmaku: player.danmaku, duration: player.duration)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("heat strip buckets=\(buckets.count) duration=\(Int(player.duration)) on")
+        print("HARNESS heatProbe: writing on-marker buckets=\(buckets.count)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "107-danmaku-heat")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("107-danmaku-heat") { cont.resume() }
+        }
+        // Off leg: the persisted toggle hides the strip entirely.
+        print("HARNESS heatProbe: flipping heat off"); fflush(stdout)
+        player.setDanmakuHeatOn(false)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.note("heat strip off buckets hidden")
+        TestHarness.writeMarker(mode: "smoke", name: "107-danmaku-heat-off")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("107-danmaku-heat-off") { cont.resume() }
+        }
+        // Teardown: rewrite the toggle to its prior value and clear the
+        // seed archive net-zero.
+        player.setDanmakuHeatOn(heatWasOn)
+        player.danmaku = []
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("heat probe done restored=\(heatWasOn)")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
+        // 自身完成路径 (从 106 移交), restored marker 收尾。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "107-danmaku-heat-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
