@@ -56,22 +56,17 @@ final class MusicPlayerModel {
     /// 字幕行。LyricsView 的 ForEach 与 active-line 都吃这一份, 行序与
     /// 时间轴天然同源(adoptSubtitleLyrics 重挂的就是同一数组的时间戳)。
     var lyricsFace: [LyricLine] { track.lyrics.isEmpty ? subtitleLyrics : track.lyrics }
-    /// Root tab selection (YTM bottom tab bar, 图4).
     var selectedTab: MusicTab = .home
-    /// feat 99 (YTM's real home): which surface the 首页 tab shows.
-    /// true = the full player column (the pre-99 home tab), false = the
-    /// YTM home feed (快乐开始 tiles + shelves). Cold boot lands on the
-    /// feed like YTM; the smoke tour's boot captures ride the harness
-    /// presenting the player before its first marker. The flag survives
-    /// tab switches — search/library are siblings of the player surface,
-    /// not replacements, so returning to 首页 re-reveals whatever was up.
     var isPlayerPresented = false
-    /// The Songs library presenting flag — now the root 曲库 tab. The
-    /// guarded setter keeps "dismiss" from yanking the user off a tab
-    /// they are not on (probe restore order runs flags in sequence).
+
+    func showTab(_ tab: MusicTab) {
+        isPlayerPresented = false
+        selectedTab = tab
+    }
+
     var isLibraryPresented: Bool {
         get { selectedTab == .library }
-        set { if newValue { selectedTab = .library } else if selectedTab == .library { selectedTab = .home } }
+        set { if newValue { showTab(.library) } else if selectedTab == .library { showTab(.home) } }
     }
     /// The History page (YTM's History) presenting flag: a sheet over the
     /// library, entered from the library's 播放历史 row.
@@ -516,7 +511,7 @@ final class MusicPlayerModel {
     /// 桥到 selectedTab；harness 注入闭包依旧驱动同一个旗。
     var isSearchPresented: Bool {
         get { selectedTab == .search }
-        set { if newValue { selectedTab = .search } else if selectedTab == .search { selectedTab = .home } }
+        set { if newValue { showTab(.search) } else if selectedTab == .search { showTab(.home) } }
     }
 
     /// Test-only: the seventh capture seeds a real query, so the smoke

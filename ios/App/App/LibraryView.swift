@@ -282,7 +282,13 @@ struct LibraryView: View {
                                     selection.insert(index)
                                 }
                             },
-                            onPlay: { Task { await player.play(at: index) } },
+                            onPlay: {
+                                if index == player.queueIndex {
+                                    player.togglePlayback()
+                                } else {
+                                    Task { await player.play(at: index) }
+                                }
+                            },
                             onEnterSelection: {
                                 isSelecting = true
                                 selection.insert(index)

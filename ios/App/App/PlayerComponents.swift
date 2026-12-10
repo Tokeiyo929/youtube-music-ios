@@ -74,9 +74,29 @@ struct PlayingBarsIndicator: View {
 /// Previews the drag locally and seeks on release.
 struct ScrubSlider: View {
     let model: MusicPlayerModel
+    var showsTimeLabels = false
+    var onScrubbingChanged: ((Bool) -> Void)?
     @GestureState private var preview: Double? = nil
 
     var body: some View {
+        VStack(spacing: 0) {
+            slider
+            if showsTimeLabels {
+                HStack {
+                    Text(PlaybackState.clockText((preview ?? model.progress) * model.duration))
+                    Spacer()
+                    Text(PlaybackState.clockText(model.duration))
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(PlayerStyle.muted)
+                .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: preview != nil) { _, scrubbing in onScrubbingChanged?(scrubbing) }
+        .onDisappear { onScrubbingChanged?(false) }
+    }
+
+    private var slider: some View {
         GeometryReader { geo in
             let width = geo.size.width
             let fraction = preview ?? model.progress
@@ -105,7 +125,7 @@ struct ScrubSlider: View {
             )
             .id(selection)
             .overlay(alignment: .bottom) {
-                if let preview {
+                if let preview, !showsTimeLabels {
                     Text(PlaybackState.clockText(preview * model.duration))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.white.opacity(0.9))
@@ -182,8 +202,31 @@ struct MiniPlayerBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .overlay(alignment: .bottom) { MiniPlayerProgress() }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 22).onEnded { value in
+                guard value.translation.height < -32,
+                      -value.translation.height > abs(value.translation.width) else { return }
+                openPlayer()
+            }
+        )
         .background(colorScheme == .dark
                     ? Color(red: 0.11, green: 0.11, blue: 0.12)
                     : Color(.secondarySystemBackground))
+    }
+}
+
+private struct MiniPlayerProgress: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        GeometryReader { proxy in
+            Rectangle()
+                .fill(Color.primary.opacity(0.38))
+                .frame(width: proxy.size.width * player.progress)
+        }
+        .frame(height: 2)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

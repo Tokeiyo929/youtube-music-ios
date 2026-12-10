@@ -553,6 +553,15 @@ struct VideoFullscreenView: View {
     /// the seek only lands on release, and a locked surface swallows the
     /// drag like it swallows every tap.
     @State private var scrubOffset: Double?
+    @State private var scrubOrigin: Double?
+    @State private var scrubSelection: UUID?
+    @State private var isTimelineScrubbing = false
+    @GestureState private var isSurfaceDragging = false
+
+    private var shouldHideControls: Bool {
+        showsControls && model.isPlaying && !isLocked && !showsDanmakuSettings
+            && !isTimelineScrubbing && scrubOffset == nil && model.capturedFrame == nil
+    }
 
     var body: some View {
         ZStack {
@@ -567,6 +576,7 @@ struct VideoFullscreenView: View {
                 .brightness(model.pictureFilter.params.brightness)
                 .contrast(model.pictureFilter.params.contrast)
                 .saturation(model.pictureFilter.params.saturation)
+            videoGestureSurface
             // The comments ride above the picture, below the controls, and
             // only when this track's archive actually has some. Safe-area
             // respecting on purpose: run 47144469724's 05 capture showed
@@ -594,7 +604,7 @@ struct VideoFullscreenView: View {
                 // the finger is down — current time → landing time in the
                 // shared clock format. Hit-testing off so the drag keeps
                 // flowing underneath it.
-                Text(PlaybackState.scrubBubble(elapsed: model.elapsedSeconds,
+                Text(PlaybackState.scrubBubble(elapsed: scrubOrigin ?? model.elapsedSeconds,
                                                offset: offset,
                                                duration: model.duration))
                     .font(.title3.monospacedDigit().weight(.semibold))
@@ -679,58 +689,20 @@ struct VideoFullscreenView: View {
                     .transition(.opacity)
             }
         }
-        .gesture(
-            // 92 滑动进度: a horizontal drag scrubs — B站同族手势的收尾。
-            // The offset maps screen distance to seconds (one full width =
-            // the whole video, anchored at the touch-down x), the bubble
-            // previews the landing time while dragging, and the seek lands
-            // once on release (drag-through without a jump is the site's
-            // feel). minimumDistance keeps short taps on the tap policy
-            // above; the lock swallows the drag exactly like its taps.
-            DragGesture(minimumDistance: 24)
-                .onChanged { value in
-                    guard !isLocked else { return }
-                    scrubOffset = PlaybackState.dragSeconds(
-                        anchorX: value.startLocation.x,
-                        currentX: value.startLocation.x + value.translation.width,
-                        width: max(UIScreen.main.bounds.width, 1),
-                        duration: model.duration)
-                }
-                .onEnded { _ in
-                    guard let offset = scrubOffset, !isLocked else {
-                        scrubOffset = nil
-                        return
-                    }
-                    model.seek(PlaybackState.scrubTarget(elapsed: model.elapsedSeconds,
-                                                         offset: offset,
-                                                         duration: model.duration))
-                    scrubOffset = nil
-                }
-        )
-        .onTapGesture {
-            // The tap policy: the lock takes the tap first (a locked
-            // surface never changes any overlay state, not even an open
-            // drawer's dismissal), then the drawer, then the controls —
-            // the same drawer-first order the site's surface keeps.
-            switch PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: showsDanmakuSettings, isLocked: isLocked) {
-            case .dismissDrawer:
-                withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = false }
-            case .toggleControls:
-                withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
-            case .ignored:
-                break
+        .task(id: shouldHideControls) {
+            guard shouldHideControls else { return }
+            do {
+                try await Task.sleep(for: .seconds(3))
+            } catch {
+                return
             }
-        }
-        .task(id: showsControls) {
-            // The system player's auto-hide: any re-show cancels this and
-            // restarts the countdown.
-            // The lock's button must stay visible forever, so while
-            // locked the countdown never runs (a hidden lock is a dead
-            // screen). Unlocking restarts the countdown via the id change.
-            guard showsControls, !isLocked else { return }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled, shouldHideControls else { return }
             withAnimation(.easeInOut(duration: 0.2)) { showsControls = false }
         }
+        .onChange(of: isSurfaceDragging) { _, dragging in
+            if !dragging { clearSurfaceScrub() }
+        }
+        .onChange(of: model.trackSelection) { _, _ in clearSurfaceScrub() }
         .onAppear {
             // feat 46's drill: 37-danmaku-persist arms the persisted
             // opacity/speed through the model's setters, then sets this
@@ -775,6 +747,53 @@ struct VideoFullscreenView: View {
             // attachFrameOutput.
             model.attachFrameOutput()
         }
+    }
+
+    private var videoGestureSurface: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    switch PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: showsDanmakuSettings, isLocked: isLocked) {
+                    case .dismissDrawer:
+                        withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = false }
+                    case .toggleControls:
+                        withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
+                    case .ignored:
+                        break
+                    }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 20)
+                        .updating($isSurfaceDragging) { _, dragging, _ in dragging = true }
+                        .onChanged { value in
+                            guard !isLocked, !showsDanmakuSettings, model.capturedFrame == nil else { return }
+                            if scrubOrigin == nil {
+                                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                                scrubOrigin = model.elapsedSeconds
+                                scrubSelection = model.trackSelection
+                            }
+                            guard scrubSelection == model.trackSelection else { return }
+                            scrubOffset = PlaybackState.dragSeconds(anchorX: 0, currentX: value.translation.width,
+                                                                    width: max(proxy.size.width, 1), duration: model.duration)
+                        }
+                        .onEnded { value in
+                            defer { clearSurfaceScrub() }
+                            guard !isLocked, let origin = scrubOrigin, scrubSelection == model.trackSelection else { return }
+                            let offset = PlaybackState.dragSeconds(anchorX: 0, currentX: value.translation.width,
+                                                                   width: max(proxy.size.width, 1), duration: model.duration)
+                            model.seek(PlaybackState.scrubTarget(elapsed: origin, offset: offset, duration: model.duration))
+                        }
+                )
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+
+    private func clearSurfaceScrub() {
+        scrubOffset = nil
+        scrubOrigin = nil
+        scrubSelection = nil
     }
 
     private var controls: some View {
@@ -916,7 +935,7 @@ struct VideoFullscreenView: View {
                     .accessibilityLabel("A-B 循环")
                     Spacer()
                 }
-                ScrubSlider(model: model)
+                ScrubSlider(model: model, onScrubbingChanged: { isTimelineScrubbing = $0 })
                 HStack(spacing: 12) {
                     Text(elapsed).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
                     Spacer()

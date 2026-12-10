@@ -6,7 +6,11 @@ struct MusicHomeView: View {
     @Environment(MusicPlayerModel.self) var player
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var playerReturnTab: MusicTab = .home
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsTrackDetails = false
+    @State private var artworkDragIsHorizontal: Bool?
+    @GestureState private var isArtworkDragging = false
+    @GestureState private var isHoldingSpeed = false
 
     /// Stage size for the video/cover square. Portrait keeps the Apple
     /// Music capped square; landscape video (the rotation round's payoff)
@@ -16,51 +20,53 @@ struct MusicHomeView: View {
     /// both orientations and keeps the cap.
     private func stageSize(_ proxy: GeometryProxy) -> CGSize {
         guard verticalSizeClass == .compact else {
-            let side = min(proxy.size.width - 48, 420)
+            let side = max(1, min(proxy.size.width - 48, proxy.size.height - 278, 420))
             return CGSize(width: side, height: side)
         }
-        let width = min(proxy.size.width - 48, (proxy.size.height - 240) * 16 / 9)
+        let width = max(1, min(proxy.size.width - 48, (proxy.size.height - 215) * 16 / 9))
         return CGSize(width: width, height: width * 9 / 16)
     }
 
     func openPlayer() {
-        playerReturnTab = player.selectedTab
-        withAnimation {
-            player.selectedTab = .home
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
             player.isPlayerPresented = true
         }
     }
 
     func closePlayer() {
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
             player.isPlayerPresented = false
-            player.selectedTab = playerReturnTab
         }
     }
 
     var body: some View {
         @Bindable var player = player
-        TabView(selection: $player.selectedTab) {
-            Group {
-                if player.isPlayerPresented {
-                    playerSurface
-                } else {
-                    HomeFeedView()
-                        .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
-                }
+        ZStack {
+            TabView(selection: $player.selectedTab) {
+                HomeFeedView()
+                    .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+                    .tag(MusicTab.home)
+                    .tabItem { Label("首页", systemImage: "house.fill") }
+
+                MusicSearchView()
+                    .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+                    .tag(MusicTab.search)
+                    .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+
+                LibraryView()
+                    .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+                    .tag(MusicTab.library)
+                    .tabItem { Label("曲库", systemImage: "bookmark") }
             }
-            .tag(MusicTab.home)
-            .tabItem { Label("首页", systemImage: "house.fill") }
+            .allowsHitTesting(!player.isPlayerPresented)
+            .accessibilityHidden(player.isPlayerPresented)
 
-            MusicSearchView()
-                .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
-                .tag(MusicTab.search)
-                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
-
-            LibraryView()
-                .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
-                .tag(MusicTab.library)
-                .tabItem { Label("曲库", systemImage: "bookmark") }
+            if player.isPlayerPresented {
+                playerSurface
+                    .background(PlayerStyle.background.ignoresSafeArea())
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                    .zIndex(1)
+            }
         }
         .sheet(isPresented: $player.isLyricsPresented) {
             #if DEBUG
@@ -70,8 +76,6 @@ struct MusicHomeView: View {
             LyricsView().environment(player)
         }
         .sheet(isPresented: $player.isQueuePresented) { QueueView().environment(player) }
-        // 曲库/搜索 sheet 已摘除 — 升为根 tab(isLibraryPresented/
-        // isSearchPresented 旗桥接到 selectedTab,调用点零改动)。
         .sheet(isPresented: $player.isCacheManagerPresented) { CacheView().environment(player) }
         .sheet(isPresented: $player.isShareCardPresented) { ShareCardSheet(player: player) }
         .sheet(isPresented: $player.isRecapPresented) { RecapSheet().environment(player) }
@@ -111,9 +115,6 @@ struct MusicHomeView: View {
         #endif
     }
 
-    /// The pre-99 home tab surface: the full player column, split on size
-    /// class (feat 38 iPad pane). Extracted verbatim so the ZStack flip
-    /// between feed and player changes no pixels inside it.
     private var playerSurface: some View {
         GeometryReader { proxy in
             if horizontalSizeClass == .regular {
@@ -131,12 +132,13 @@ struct MusicHomeView: View {
 
     private var topBar: some View {
         HStack {
-            // feat 99: YTM's player-top chevron dismisses the player to
-            // the home feed; the mini bar's tap presents it back.
-            Button {
-                closePlayer()
-            } label: { Image(systemName: "chevron.down").font(.title3.weight(.medium)) }
-                .accessibilityLabel("关闭播放器")
+            Button(action: closePlayer) {
+                Image(systemName: "chevron.down")
+                    .font(.title3.weight(.medium))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("收起播放器")
             // The mode pill takes the bar's center, YouTube Music's
             // audio/video segmented control: the flexible middle centers it
             // between the fixed clusters on both edges.
@@ -291,6 +293,13 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel("更多操作")
         }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24).onEnded { value in
+                guard value.translation.height > 44,
+                      value.translation.height > abs(value.translation.width) else { return }
+                closePlayer()
+            }
+        )
         .foregroundStyle(.white)
         .padding(.horizontal, PlayerStyle.sidePadding)
         .padding(.top, 10)
@@ -352,7 +361,7 @@ struct MusicHomeView: View {
                     Image(systemName: mode == .audio ? "headphones" : "video")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(player.mode == mode ? .white : .white.opacity(0.42))
-                        .frame(width: 48, height: 32)
+                        .frame(width: 48, height: 44)
                         .background(player.mode == mode ? Color.white.opacity(0.12) : .clear, in: Capsule())
                 }
                 .disabled(mode == .video && !player.canSelectVideo)
@@ -414,69 +423,37 @@ struct MusicHomeView: View {
         // Horizontal swipe to skip, YouTube Music's track gesture: left
         // advances, right goes back. Horizontal must win over vertical or a
         // lazy vertical drag half-triggers a skip on release.
-        .gesture(
-            DragGesture(minimumDistance: 42)
-                .onEnded { value in
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .updating($isArtworkDragging) { _, dragging, _ in dragging = true }
+                .onChanged { value in
                     let dx = value.translation.width
                     let dy = value.translation.height
-                    guard abs(dx) > abs(dy), abs(dx) > 42 else { return }
-                    Task { dx < 0 ? await player.skipForward() : await player.skipBackward() }
-                }
-        )
-        // 86's brightness drag, Bilibili's left-half vertical gesture:
-        // dragging up/down from the video cover's left half moves the
-        // screen brightness and floats the level indicator while the
-        // finger is down. The two drags coexist without RequireToFail
-        // choreography — the skip above guards dx > dy at its own end and
-        // the brightness gate requires the opposite dominance, so a stroke
-        // only ever answers one of them. The gate is rechecked on every
-        // event but only gates the *start*: once adjusting, the stroke
-        // keeps controlling brightness until release. 87's volume drag
-        // claims the right half the same way — the midline belongs to
-        // volume, and the double-tap seek keeps its two still taps because
-        // a drag needs 24pt of movement first.
-        .gesture(
-            DragGesture(minimumDistance: 24)
-                .onChanged { value in
-                    guard player.mode == .video else { return }
+                    if artworkDragIsHorizontal == nil { artworkDragIsHorizontal = abs(dx) > abs(dy) }
+                    guard player.mode == .video, artworkDragIsHorizontal == false else { return }
                     let stage = stageSize(proxy)
-                    let tx = Double(value.translation.width)
-                    let ty = Double(value.translation.height)
-                    player.applyBrightnessDrag(
-                        gateActive: PlaybackState.brightnessDragQualifies(
-                            startX: Double(value.startLocation.x),
-                            width: Double(stage.width),
-                            translationX: tx,
-                            translationY: ty
-                        ),
-                        translationY: ty,
-                        containerHeight: Double(stage.height)
-                    )
-                    player.applyVolumeDrag(
-                        gateActive: PlaybackState.volumeDragQualifies(
-                            startX: Double(value.startLocation.x),
-                            width: Double(stage.width),
-                            translationX: tx,
-                            translationY: ty
-                        ),
-                        translationY: ty,
-                        containerHeight: Double(stage.height)
-                    )
+                    let leftHalf = value.startLocation.x < stage.width / 2
+                    if leftHalf {
+                        player.applyBrightnessDrag(gateActive: true, translationY: Double(dy), containerHeight: Double(stage.height))
+                    } else {
+                        player.applyVolumeDrag(gateActive: true, translationY: Double(dy), containerHeight: Double(stage.height))
+                    }
                 }
-                .onEnded { _ in
-                    player.endBrightnessDrag()
-                    player.endVolumeDrag()
+                .onEnded { value in
+                    let dx = value.translation.width
+                    if artworkDragIsHorizontal == true, abs(dx) > 42 {
+                        Task { dx < 0 ? await player.skipForward() : await player.skipBackward() }
+                    }
+                    endArtworkDrag()
                 }
         )
-        // 88's pinch zoom, Bilibili's two-finger gesture: pinching the
-        // stage scales the picture between 1x and 3x through the model's
-        // clamped core function, and the zoom persists after release until
-        // the mode leaves video. It rides highPriorityGesture so a
-        // recognized pinch denies 73's horizontal skip the stroke — a
-        // spreading pair reads as a wide drag to a one-finger drag
-        // recognizer, and the skip's end-only guard would fire on lift.
-        // Outside video mode the model rejects the start, so the pinch is
-        // inert over the audio cover.
+        .onChange(of: isArtworkDragging) { _, dragging in
+            if !dragging { endArtworkDrag() }
+        }
+        .onDisappear {
+            endArtworkDrag()
+            player.setHoldSpeed(on: false)
+        }
         .highPriorityGesture(
             MagnifyGesture()
                 .onChanged { value in
@@ -493,9 +470,15 @@ struct MusicHomeView: View {
         // minimumDuration keeps the perform closure (which fires only
         // after it) out of the way, and a 44pt maximumDistance lets the
         // swipe-to-skip drag cancel the hold on its way out.
-        .onLongPressGesture(minimumDuration: 10, maximumDistance: 44) {
-        } onPressingChanged: { pressing in
-            player.setHoldSpeed(on: pressing)
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.35, maximumDistance: 20)
+                .sequenced(before: DragGesture(minimumDistance: 0))
+                .updating($isHoldingSpeed) { phase, holding, _ in
+                    if case .second(true, _) = phase { holding = true }
+                }
+        )
+        .onChange(of: isHoldingSpeed) { _, holding in
+            player.setHoldSpeed(on: holding)
         }
         // 86's brightness indicator: floats at the stage's left edge while
         // the drag lasts — a capsule with the sun glyph, a thin fill bar
@@ -610,18 +593,35 @@ struct MusicHomeView: View {
         }
     }
 
+    private func endArtworkDrag() {
+        artworkDragIsHorizontal = nil
+        player.endBrightnessDrag()
+        player.endVolumeDrag()
+    }
+
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
             // Title row carries YouTube Music's navigable chevron: the
             // arrow marks the song's album page one tap away.
-            HStack(spacing: 6) {
-                // feat 67 别名优先: the playing card shows the local alias
-                // when one exists, the catalog title otherwise.
-                Text(player.displayName(for: player.track.bvid, fallback: player.track.title)).font(.title2.bold())
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(PlayerStyle.muted)
+            Button {
+                albumDetailName = player.track.album
+                isAlbumPresented = true
+            } label: {
+                HStack(spacing: 6) {
+                    Text(player.displayName(for: player.track.bvid, fallback: player.track.title))
+                        .font(.title2.bold())
+                        .lineLimit(2)
+                    if !player.track.album.isEmpty {
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                }
+                .foregroundStyle(.white)
             }
+            .buttonStyle(.plain)
+            .disabled(player.track.album.isEmpty)
+            .accessibilityHint(player.track.album.isEmpty ? "" : "打开专辑")
             // The artist name is a tappable link (YTM's artist page): one
             // tap opens the artist's own page.
             Button {
@@ -763,224 +763,188 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
-    /// YTM 播放页底部的 up-next 条：展示自动接续会播的那首（repeat 感知
-    /// 的 upcomingIndex），tap 打开队列。YTM 在进度条下也放了这条 NEXT
-    /// 提示；队列末尾且不循环时不出，与队列页的 接下来 徽记同源。
-    /// feat 38: the single-column player scroll, extracted verbatim from
-    /// body so the iPad split branch can lay it beside the queue pane.
-    /// The moved block keeps its original indentation (swiftc does not
-    /// care) so the diff is a pure move with zero re-indent churn.
     private func playerColumn(proxy: GeometryProxy) -> some View {
+        VStack(spacing: 0) {
+            topBar
             ScrollView {
-                VStack(spacing: 0) {
-                    topBar
-                    // Collapsed-player skeleton, YouTube Music's order: the
-                    // artwork card leads, then title, then the chips row,
-                    // the thin progress bar and the transport with the queue
-                    // peek right after; the info rows (detail card, volume,
-                    // quality) trail below the fold.
+                VStack(spacing: 14) {
                     artwork(proxy: proxy)
-                        .padding(.top, 10)
                     titleBlock
-                        .padding(.top, 16)
-                    if player.isResolveFailed {
-                        // Resolve failure surfaces as an actionable chip:
-                        // the playurl gate 403s intermittently and one tap
-                        // usually brings the stream back.
-                        Button {
-                            Task { await player.retryStreams() }
-                        } label: {
-                            Label("重试连接", systemImage: "arrow.clockwise")
-                                .font(.footnote.weight(.semibold))
-                                .padding(.horizontal, 14)
-                                .frame(height: 36)
-                                .background(Color.red.opacity(0.25), in: Capsule())
-                        }
-                        .padding(.top, 10)
+                    DisclosureGroup("曲目信息与播放设置", isExpanded: $showsTrackDetails) {
+                        trackDetails
                     }
-                    actionRow
-                        .padding(.top, 16)
-                    playbackControls
-                        .padding(.top, 14)
-                    upNextStrip
-                        .padding(.top, 10)
-                    videoDetailCard
-                    // YTM 骨架外的次级链接行（专辑/合集/分P/相关推荐/
-                    // 电台态）：折叠进 info 区，主骨架到队列 peek 为止。
-                    playerLinkRows
-                        .padding(.top, 10)
-                    volumeRow
-                        .padding(.top, 18)
-                    HStack(spacing: 8) {
-                        if let quality = player.qualityLabel {
-                            qualityChip(label: quality)
-                        }
-                        // 播放倍速 chip (YTM's playback speed): the label
-                        // shows the running rate, the menu picks another.
-                        Menu {
-                            ForEach(PlaybackState.playbackSpeeds, id: \.self) { speed in
-                                Button {
-                                    player.setPlaybackSpeed(speed)
-                                } label: {
-                                    if speed == player.playbackSpeed {
-                                        Label(PlaybackState.playbackSpeedLabel(speed), systemImage: "checkmark")
-                                    } else {
-                                        Text(PlaybackState.playbackSpeedLabel(speed))
-                                    }
-                                }
-                            }
-                        } label: {
-                            Text(PlaybackState.playbackSpeedLabel(player.playbackSpeed))
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.12), in: Capsule())
-                                .foregroundStyle(.white.opacity(0.82))
-                        }
-                        .accessibilityLabel("播放倍速")
-                    }
-                    .padding(.top, 14)
-                    // The 音质 chip (YTM's audio quality setting): with
-                    // several DASH audio tiers it opens the kbps menu with a
-                    // checkmark on the loaded tier and the default escape
-                    // hatch; a single-tier payload stays display-only.
-                    if player.audioTiers.count > 1 {
-                        Menu {
-                            ForEach(player.audioTiers, id: \.id) { tier in
-                                Button {
-                                    player.setAudioQuality(tier.id)
-                                } label: {
-                                    let name = BilibiliStreamResolver.audioLabel(for: tier.id) ?? "\(tier.id)"
-                                    if tier.id == player.selectedAudioQuality {
-                                        Label(name, systemImage: "checkmark")
-                                    } else {
-                                        Text(name)
-                                    }
-                                }
-                            }
-                            if player.preferredAudioQuality != nil {
-                                Button("默认音质") { player.setAudioQuality(nil) }
-                            }
-                        } label: {
-                            Text(BilibiliStreamResolver.audioLabel(for: player.selectedAudioQuality) ?? "音质")
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.12), in: Capsule())
-                                .foregroundStyle(.white.opacity(0.82))
-                        }
-                        .accessibilityLabel("音质")
-                        .padding(.top, 8)
-                    }
-                    if player.sleepDeadline != nil {
-                        // Live countdown: a TimelineView tick, because the
-                        // deadline is a plain Date the UI can't observe.
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            if let text = SleepTimer.remainingText(deadline: player.sleepDeadline, now: context.date) {
-                                Text("定时停止 \(text)")
-                                    .font(.footnote.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.82))
-                            }
-                        }
-                    } else if player.isStopAfterTrackArmed {
-                        Text("播完本曲后停止")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.82))
-                    }
+                    .font(.subheadline)
+                    .tint(PlayerStyle.muted)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .padding(.horizontal, PlayerStyle.sidePadding)
                     #if DEBUG
                     Text(player.diagnostics)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.45))
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, PlayerStyle.sidePadding)
-                        .padding(.top, 12)
                     #endif
                 }
                 .frame(maxWidth: 520)
-                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
             }
             .scrollIndicators(.hidden)
-            .task(id: player.track.bvid) {
-                await fetchArchiveDetail(for: player.track.bvid)
-            }
-            .background {
-                // Ambient mode: the artwork blown up, heavily blurred and
-                // pushed behind the thematic tint — the player backdrop
-                // paints from the album art the way YTM's does. The tint
-                // relaxes to a veil once the art decodes; until then (and
-                // on failure) it stays the solid brand background.
-                // feat 50 封面主色渐变: once the sampler lands a dominant
-                // hex the backdrop becomes the cover's own gradient (the
-                // dominant tint darkening toward the bottom) and replaces
-                // the blur-and-veil pair entirely — one backdrop authority
-                // at a time, so the blur never muddies the dominant hue.
-                ZStack {
-                    if player.dominantBackdrop.isEmpty {
-                        if let ambient = player.ambientArtwork {
-                            Image(uiImage: ambient)
-                                .resizable()
-                                .scaledToFill()
-                                .clipped()
-                                .blur(radius: 56)
-                                .scaleEffect(1.35)
-                                .ignoresSafeArea()
-                                .transition(.opacity)
-                        }
-                        (player.themeColor ?? PlayerStyle.background)
-                            .opacity(player.ambientArtwork == nil ? 1 : 0.62)
-                            .ignoresSafeArea()
-                    } else {
-                        PlayerStyle.dominantColor(player.dominantBackdrop)
-                            .ignoresSafeArea()
-                        LinearGradient(
-                            colors: [.black.opacity(0), .black.opacity(0.45)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .ignoresSafeArea()
-                    }
-                }
-                .animation(.easeInOut(duration: 0.5), value: player.themeColor)
-            }
-    }
-
-    @ViewBuilder private var upNextStrip: some View {
-        if horizontalSizeClass != .regular {
-            upNextStripContent
-        }
-    }
-
-    private var upNextStripContent: some View {
-        Group {
-            if let next = player.upcomingIndex, next != player.queueIndex {
+            .scrollDisabled(player.isBrightnessAdjusting || player.isVolumeAdjusting)
+            if player.isResolveFailed {
                 Button {
-                    player.isQueuePresented = true
+                    Task { await player.retryStreams() }
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "list.bullet")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(PlayerStyle.muted)
-                        Text("下一首")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(PlayerStyle.muted)
-                        Text(player.displayName(for: player.queue[next].bvid, fallback: player.queue[next].title))
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.9))
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(PlayerStyle.muted)
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .background(PlayerStyle.surface, in: Capsule())
+                    Label("重新连接", systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
                 }
-                .accessibilityLabel("打开队列")
+                .foregroundStyle(.white)
+            }
+            actionRow
+            playbackControls
+            if horizontalSizeClass != .regular { upNextStrip }
+        }
+        .task(id: player.track.bvid) { await fetchArchiveDetail(for: player.track.bvid) }
+        .background { trackBackdrop }
+    }
+
+    private var trackDetails: some View {
+        VStack(spacing: 8) {
+            videoDetailCard
+            playerLinkRows
+                .padding(.top, 10)
+            volumeRow
+                .padding(.top, 18)
+            HStack(spacing: 8) {
+                if let quality = player.qualityLabel {
+                    qualityChip(label: quality)
+                }
+                // 播放倍速 chip (YTM's playback speed): the label
+                // shows the running rate, the menu picks another.
+                Menu {
+                    ForEach(PlaybackState.playbackSpeeds, id: \.self) { speed in
+                        Button {
+                            player.setPlaybackSpeed(speed)
+                        } label: {
+                            if speed == player.playbackSpeed {
+                                Label(PlaybackState.playbackSpeedLabel(speed), systemImage: "checkmark")
+                            } else {
+                                Text(PlaybackState.playbackSpeedLabel(speed))
+                            }
+                        }
+                    }
+                } label: {
+                    Text(PlaybackState.playbackSpeedLabel(player.playbackSpeed))
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.white.opacity(0.82))
+                }
+                .accessibilityLabel("播放倍速")
+            }
+            .padding(.top, 14)
+            // The 音质 chip (YTM's audio quality setting): with
+            // several DASH audio tiers it opens the kbps menu with a
+            // checkmark on the loaded tier and the default escape
+            // hatch; a single-tier payload stays display-only.
+            if player.audioTiers.count > 1 {
+                Menu {
+                    ForEach(player.audioTiers, id: \.id) { tier in
+                        Button {
+                            player.setAudioQuality(tier.id)
+                        } label: {
+                            let name = BilibiliStreamResolver.audioLabel(for: tier.id) ?? "\(tier.id)"
+                            if tier.id == player.selectedAudioQuality {
+                                Label(name, systemImage: "checkmark")
+                            } else {
+                                Text(name)
+                            }
+                        }
+                    }
+                    if player.preferredAudioQuality != nil {
+                        Button("默认音质") { player.setAudioQuality(nil) }
+                    }
+                } label: {
+                    Text(BilibiliStreamResolver.audioLabel(for: player.selectedAudioQuality) ?? "音质")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.white.opacity(0.82))
+                }
+                .accessibilityLabel("音质")
+                .padding(.top, 8)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var trackBackdrop: some View {
+        ZStack {
+            if player.dominantBackdrop.isEmpty {
+                if let ambient = player.ambientArtwork {
+                    Image(uiImage: ambient)
+                        .resizable()
+                        .scaledToFill()
+                        .clipped()
+                        .blur(radius: 56)
+                        .scaleEffect(1.35)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                }
+                (player.themeColor ?? PlayerStyle.background)
+                    .opacity(player.ambientArtwork == nil ? 1 : 0.62)
+                    .ignoresSafeArea()
+            } else {
+                PlayerStyle.dominantColor(player.dominantBackdrop)
+                    .ignoresSafeArea()
+                LinearGradient(
+                    colors: [.black.opacity(0), .black.opacity(0.45)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
+            }
+        }
+        .animation(.easeInOut(duration: 0.5), value: player.themeColor)
+    }
+
+    private var upNextStrip: some View {
+        Button {
+            player.isQueuePresented = true
+        } label: {
+            VStack(spacing: 5) {
+                Capsule()
+                    .fill(PlayerStyle.muted.opacity(0.5))
+                    .frame(width: 34, height: 4)
+                HStack(spacing: 6) {
+                    Text("播放队列").fontWeight(.semibold)
+                    if let next = player.upcomingIndex, next != player.queueIndex {
+                        let item = player.queue[next]
+                        Text("·")
+                        Text(player.displayName(for: item.bvid, fallback: item.title))
+                            .lineLimit(1)
+                    }
+                    if player.isSleepTimerArmed {
+                        Image(systemName: "moon.zzz")
+                            .accessibilityLabel("睡眠定时器已开启")
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(PlayerStyle.muted)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         .padding(.horizontal, PlayerStyle.sidePadding)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24).onEnded { value in
+                guard -value.translation.height > abs(value.translation.width),
+                      value.translation.height < -36 else { return }
+                player.isQueuePresented = true
+            }
+        )
     }
 
     /// 视频详情卡：view(bvid) 的 UP 主与播放/点赞/评论。布局对齐 YTM 后
@@ -1098,10 +1062,12 @@ struct MusicHomeView: View {
                     HStack(spacing: 8) {
                         Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
                             .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
-                        Text("615")
+                        if let likes = archiveDetail?.like {
+                            Text(BiliVideoDetail.countText(likes))
+                        }
                     }
                     .padding(.leading, 12)
-                    .frame(height: 40)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
@@ -1123,7 +1089,7 @@ struct MusicHomeView: View {
             } label: {
                 HStack(spacing: 6) { Image(systemName: "text.quote"); Text("歌词") }
                     .padding(.horizontal, 14)
-                    .frame(height: 40)
+                    .frame(minWidth: 44, minHeight: 44)
                     .background(PlayerStyle.surface, in: Capsule())
                     .lineLimit(1)
             }
@@ -1143,7 +1109,7 @@ struct MusicHomeView: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 40)
+                .frame(minWidth: 44, minHeight: 44)
                 .background(PlayerStyle.surface, in: Capsule())
                 .lineLimit(1)
             }
@@ -1159,9 +1125,9 @@ struct MusicHomeView: View {
                 }
                 Button("新建歌单…") { isPlaylistPromptPresented = true }
             } label: {
-                HStack(spacing: 6) { Image(systemName: "plus"); Text("Save") }
+                HStack(spacing: 6) { Image(systemName: "plus"); Text("保存") }
                     .padding(.horizontal, 14)
-                    .frame(height: 40)
+                    .frame(minWidth: 44, minHeight: 44)
                     .background(PlayerStyle.surface, in: Capsule())
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -1184,7 +1150,7 @@ struct MusicHomeView: View {
                 // the chip's right edge clipped since it landed).
                 Image(systemName: "arrowshape.turn.up.right.fill")
                     .padding(.horizontal, 14)
-                    .frame(height: 40)
+                    .frame(minWidth: 44, minHeight: 44)
                     .background(PlayerStyle.surface, in: Capsule())
             }
             .accessibilityLabel("分享")
@@ -1207,14 +1173,13 @@ struct MusicHomeView: View {
     }
 
     private var playbackControls: some View {
-        VStack(spacing: 12) {
-            ScrubSlider(model: player).padding(.horizontal, PlayerStyle.sidePadding)
-            // No standalone time labels, YouTube Music's collapsed player:
-            // the scrubber alone carries progress, the transport row starts
-            // right under the thin bar.
-            HStack(spacing: 12) {
+        VStack(spacing: 2) {
+            ScrubSlider(model: player, showsTimeLabels: true)
+                .padding(.horizontal, PlayerStyle.sidePadding)
+            HStack(spacing: 0) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
-                controlButton("backward.fill", label: "上一首") { Task { await player.skipBackward() } }
+                controlButton("backward.end.fill", label: "上一首") { Task { await player.skipBackward() } }
+                Spacer(minLength: 4)
                 Button { player.togglePlayback() } label: {
                     ZStack {
                         // Buffering spinner replaces the glyph while AVPlayer
@@ -1233,9 +1198,13 @@ struct MusicHomeView: View {
                 }
                 .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
                 .accessibilityValue(player.isBuffering ? "缓冲中" : "")
-                controlButton("forward.fill", label: "下一首") { Task { await player.skipForward() } }
+                Spacer(minLength: 4)
+                controlButton("forward.end.fill", label: "下一首") { Task { await player.skipForward() } }
                 controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放", active: player.repeatMode != .off) { player.cycleRepeatMode() }
+                    .accessibilityValue(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .all ? "列表循环" : "关闭"))
             }
+            .frame(maxWidth: 400)
+            .padding(.horizontal, 12)
         }
     }
 

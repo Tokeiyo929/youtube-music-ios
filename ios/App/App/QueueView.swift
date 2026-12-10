@@ -1545,8 +1545,8 @@ struct PlayerQueuePane: View {
             .foregroundStyle(Color.white)
             .padding(.horizontal, 16)
             .frame(height: 44)
-            if player.queueIndex < player.queue.count {
-                List(Array(player.queue.enumerated().dropFirst(player.queueIndex + 1)), id: \.element.cid) { pair in
+            if player.queueIndex + 1 < player.queue.count {
+                List(Array(player.queue.enumerated().dropFirst(player.queueIndex + 1)), id: \.offset) { pair in
                     paneRow(index: pair.offset, track: pair.element)
                 }
                 .listStyle(.plain)
@@ -1555,9 +1555,9 @@ struct PlayerQueuePane: View {
                 VStack(spacing: 10) {
                     Image(systemName: "music.note.list")
                         .font(.title2)
-                    Text("队列为空")
+                    Text("没有下一首")
                         .font(.footnote.weight(.semibold))
-                    Text("播放一首歌，接续列表会出现在这里")
+                    Button("打开播放队列") { player.isQueuePresented = true }
                         .font(.caption)
                 }
                 .foregroundStyle(PlayerStyle.muted)
@@ -1569,17 +1569,18 @@ struct PlayerQueuePane: View {
 
     private func paneRow(index: Int, track: DemoTrack) -> some View {
         Button {
-            // The pane is persistent chrome on iPad: tapping a row just
-            // switches the song, no presentation to tear down.
-            Task { await player.play(at: index) }
+            Task {
+                guard player.queue.indices.contains(index), player.queue[index].mediaID == track.mediaID else { return }
+                await player.play(at: index)
+            }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: index == player.queueIndex ? "speaker.wave.2.fill" : "music.note")
+                Image(systemName: "music.note")
                     .font(.footnote)
-                    .foregroundStyle(index == player.queueIndex ? Color.white : PlayerStyle.muted.opacity(0.7))
+                    .foregroundStyle(PlayerStyle.muted)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(player.displayName(for: track.bvid, fallback: track.title))
-                        .font(index == player.queueIndex ? .body.bold() : .body)
+                        .font(.body)
                         .lineLimit(1)
                         .foregroundStyle(Color.white)
                     Text(track.artist)
@@ -1646,9 +1647,14 @@ struct QueueRow: View {
             // of playing (the library multiselect's tap semantics).
             if isSelecting {
                 onToggleSelect?()
+            } else if isPlaying {
+                player.togglePlayback()
             } else {
-                player.isQueuePresented = false
-                Task { await player.play(at: index) }
+                Task {
+                    guard player.queue.indices.contains(index),
+                          player.queue[index].mediaID == item.mediaID else { return }
+                    await player.play(at: index)
+                }
             }
         } label: {
             HStack(spacing: 12) {

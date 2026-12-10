@@ -21,7 +21,7 @@ struct HomeFeedView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        player.selectedTab = .search
+                        player.showTab(.search)
                     } label: { Image(systemName: "magnifyingglass") }
                         .accessibilityLabel("搜索")
                 }

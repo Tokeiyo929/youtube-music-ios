@@ -10,8 +10,12 @@
 
 [核心回归](../tests/CorePlaybackTests.swift) 覆盖队列刷新、循环边界及进度规则。[iOS 工作流](../.github/workflows/build-ios.yml) 负责编译、运行本地音频夹具、模拟器截图和证据归档。
 
-本次播放链路参照的开源实现
+播放器展开在根导航之上，首页、搜索和曲库保留各自的页面状态。点击或上推迷你播放器可展开，向下拖动播放器顶栏可收起。进度、传输按钮和队列入口固定在播放页底部。
 
+本次参照的开源实现
+
+- InnerTune 将 `BottomSheetPlayer` 放在主导航之外，使用独立的展开和收起状态。队列入口属于播放器，队列内换曲保留队列界面。[MainActivity.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/MainActivity.kt) · [Queue.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Queue.kt)
+- InnerTune 的搜索行分别处理点播和更多操作。搜索联想跟随最新输入。[OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [OnlineSearchSuggestionViewModel.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/viewmodels/OnlineSearchSuggestionViewModel.kt)
 - Swiftfin 使用媒体项身份和 seek ID 丢弃过期回调，并在切换媒体项时取消 seek。[AVMediaPlayer.swift](https://github.com/jellyfin/Swiftfin/blob/3cd741ce8c27d625f83554fcd7dcd59c27f8cb44/Shared/Objects/MediaPlayerManager/Players/AVMediaPlayer.swift)
 - Retro Music Player 分别处理自然结束和显式切歌，单曲循环仅在自然结束时复播。[MusicService.kt](https://github.com/RetroMusicPlayer/RetroMusicPlayer/blob/41af88df479c9571592327d0ccc53901f6a67b6e/app/src/main/java/code/name/monkey/retromusic/service/MusicService.kt)
 - BBDown 分别读取 B 站 DASH 音频和视频轨，并在输出时合并两者。[BBDownMuxer.cs](https://github.com/nilaoda/BBDown/blob/259a5558cee0a349a7ebb60bd31e40c88e5bc1ed/BBDown/BBDownMuxer.cs)

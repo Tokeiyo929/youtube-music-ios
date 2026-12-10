@@ -4638,7 +4638,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         openPlayer()
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        player.note("homefeed probe feed→search→home roundtrip presented=\(player.isPlayerPresented) tab=\(player.selectedTab)")
+        player.note("homefeed probe feed→search→player roundtrip presented=\(player.isPlayerPresented) tab=\(player.selectedTab)")
         print("HARNESS homeFeedProbe: roundtrip presented=\(player.isPlayerPresented) tab=\(player.selectedTab), writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "99-homefeed-back")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in

@@ -1,12 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// 搜索页（YTM 的 search 页）：App 直连 B 站搜索（BiliDirectClient），
-/// 结果行点加号入队。入队要过 pagelist 补 cid，所以行按钮是异步的，
-/// 进行中的 bvid 挂在 pendingBvids 上避免连点重复请求。
-
-/// 搜索范围 chips 的两个档位：视频结果走 search_type=video，
-/// UP主 结果走 search_type=bili_user（响应形状不同构，解码分开）。
 private enum MusicSearchKind: Hashable, CaseIterable {
     case videos
     case users
@@ -16,8 +10,11 @@ private enum MusicSearchKind: Hashable, CaseIterable {
 
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var submittedQuery: String?
+    @State private var searchTask: Task<Void, Never>?
+    @State private var paginationTask: Task<Void, Never>?
+    @State private var searchGeneration = UUID()
     @State private var results: [BiliSearchItem] = []
     /// UP主 hits: the user-shaped sibling of `results` (mid-keyed rows).
     @State private var users: [BiliSearchUser] = []
@@ -42,7 +39,7 @@ struct MusicSearchView: View {
     @State private var isLoadingMoreSpace = false
     @State private var isSearching = false
     @State private var failure = false
-    @State private var failureDetail: String?
+    @State private var paginationFailed = false
     /// 无限滚动（YTM 的结果列表滚到底自动续页）：页码与"还有没有下一页"
     /// 的游标。满页才续——"最后一页返回行数"为 0 或去重后为空就收尾；
     /// 续页失败同样收尾，不打断已有结果。
@@ -108,101 +105,91 @@ struct MusicSearchView: View {
         LocalSearchHistory.save(updated)
     }
 
-    private func runSearch(_ term: String) {
-        let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return }
-        query = keyword
-        recordSearch()
-        fieldFocused = false
-        isSearching = true
+    private func resetSearchResults() {
+        searchTask?.cancel()
+        paginationTask?.cancel()
+        searchGeneration = UUID()
+        submittedQuery = nil
+        isSearching = false
         failure = false
-        failureDetail = nil
         results = []
         users = []
         searchPage = 1
         hasMoreResults = false
         isLoadingMore = false
+        paginationFailed = false
+    }
+
+    private func runSearch(_ term: String) {
+        let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        resetSearchResults()
+        submittedQuery = keyword
+        query = keyword
+        recordSearch()
+        fieldFocused = false
         suggestTask?.cancel()
         suggestions = []
-        Task {
-            defer { isSearching = false }
-            switch kind {
-            case .videos:
-                do {
-                    results = try await BiliDirectClient.shared.search(keyword: keyword, order: sort.rawValue)
-                    hasMoreResults = !results.isEmpty
-                    // Row count on stdout: the console can then tell a healthy
-                    // signed leg from a silent empty-success without a body.
-                    print("SEARCH ok rows=\(results.count)"); fflush(stdout)
-                    // Test-only: park the hits so the eighth capture can drive
-                    // the production enqueue path from the model.
-                    player.harnessSearchResults = results
-                } catch {
-                    // The failure state alone can't tell a dead route from a
-                    // risk-control code or a decode miss — surface the concrete
-                    // error on stdout (the smoke console captures it) and in the
-                    // UI so a CI screenshot is self-describing.
-                    failure = true
-                    failureDetail = String(describing: error)
-                    print("SEARCH error: \(failureDetail)"); fflush(stdout)
+        isSearching = true
+        let generation = searchGeneration
+        let scope = kind
+        let order = sort.rawValue
+        searchTask = Task {
+            defer { if searchGeneration == generation { isSearching = false } }
+            do {
+                switch scope {
+                case .videos:
+                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, order: order)
+                    guard !Task.isCancelled, searchGeneration == generation else { return }
+                    results = hits
+                    hasMoreResults = !hits.isEmpty
+                    #if DEBUG
+                    player.harnessSearchResults = hits
+                    #endif
+                case .users:
+                    let hits = try await BiliDirectClient.shared.searchUsers(keyword: keyword)
+                    guard !Task.isCancelled, searchGeneration == generation else { return }
+                    users = hits
+                    hasMoreResults = !hits.isEmpty
                 }
-            case .users:
-                do {
-                    users = try await BiliDirectClient.shared.searchUsers(keyword: keyword)
-                    hasMoreResults = !users.isEmpty
-                    print("SEARCHU ok rows=\(users.count)"); fflush(stdout)
-                } catch {
-                    failure = true
-                    failureDetail = String(describing: error)
-                    print("SEARCHU error: \(failureDetail)"); fflush(stdout)
-                }
+            } catch {
+                guard !Task.isCancelled, searchGeneration == generation else { return }
+                failure = true
             }
         }
     }
 
-    /// 滚到底时拉下一页结果：按 bvid/mid 去重后合并，去重后为空说明
-    /// 到头了（空页、风控重复页或 gaia 空成功形状），把 footer 收起来。
-    /// 失败同样收尾——续页不该把已经拿到的一页结果变成失败态。
     private func loadMoreResults() {
-        guard hasMoreResults, !isLoadingMore, !isSearching, !failure else { return }
-        let keyword = query
+        guard let keyword = submittedQuery, hasMoreResults, !isLoadingMore, !isSearching, !failure else { return }
+        let generation = searchGeneration
+        let scope = kind
+        let order = sort.rawValue
         let nextPage = searchPage + 1
         isLoadingMore = true
-        Task {
-            defer { isLoadingMore = false }
-            switch kind {
-            case .videos:
-                do {
-                    let rows = try await BiliDirectClient.shared.search(keyword: keyword, page: nextPage, order: sort.rawValue)
-                    let known = Set(results.map(\.bvid))
-                    let fresh = rows.filter { !known.contains($0.bvid) }
-                    print("SEARCH more p\(nextPage) rows=\(rows.count) fresh=\(fresh.count)"); fflush(stdout)
-                    if fresh.isEmpty {
-                        hasMoreResults = false
-                    } else {
-                        searchPage = nextPage
-                        results += fresh
-                    }
-                } catch {
-                    hasMoreResults = false
-                    print("SEARCH more error: \(error)"); fflush(stdout)
+        paginationFailed = false
+        paginationTask = Task {
+            defer { if searchGeneration == generation { isLoadingMore = false } }
+            do {
+                switch scope {
+                case .videos:
+                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, page: nextPage, order: order)
+                    guard !Task.isCancelled, searchGeneration == generation else { return }
+                    var known = Set(results.map(\.bvid))
+                    let fresh = hits.filter { known.insert($0.bvid).inserted }
+                    results += fresh
+                    hasMoreResults = !fresh.isEmpty
+                case .users:
+                    let hits = try await BiliDirectClient.shared.searchUsers(keyword: keyword, page: nextPage)
+                    guard !Task.isCancelled, searchGeneration == generation else { return }
+                    var known = Set(users.map(\.mid))
+                    let fresh = hits.filter { known.insert($0.mid).inserted }
+                    users += fresh
+                    hasMoreResults = !fresh.isEmpty
                 }
-            case .users:
-                do {
-                    let rows = try await BiliDirectClient.shared.searchUsers(keyword: keyword, page: nextPage)
-                    let known = Set(users.map(\.mid))
-                    let fresh = rows.filter { !known.contains($0.mid) }
-                    print("SEARCHU more p\(nextPage) rows=\(rows.count) fresh=\(fresh.count)"); fflush(stdout)
-                    if fresh.isEmpty {
-                        hasMoreResults = false
-                    } else {
-                        searchPage = nextPage
-                        users += fresh
-                    }
-                } catch {
-                    hasMoreResults = false
-                    print("SEARCHU more error: \(error)"); fflush(stdout)
-                }
+                if hasMoreResults { searchPage = nextPage }
+            } catch {
+                guard !Task.isCancelled, searchGeneration == generation else { return }
+                paginationFailed = true
             }
         }
     }
@@ -219,29 +206,27 @@ struct MusicSearchView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 searchField
-                // Scope chips appear with the query, mirroring the QueueView
-                // filter row: they re-run the current keyword under the new
-                // kind rather than refetching both kinds up front.
-                if !query.isEmpty {
+                if submittedQuery != nil {
                     kindChips
-                    // 排序 chips 只属于视频域：用户搜索无 order 参数。
-                    if kind == .videos && suggestions.isEmpty {
-                        sortChips
-                    }
+                    if kind == .videos { sortChips }
                 }
                 resultsList
             }
-            .navigationTitle("搜索")
-            .navigationBarTitleDisplayMode(.inline)
-            // sheet 时代残留的"完成"已摘 — 搜索升为根 tab 后退出由 tab 栏完成
-            // (YTM 图4 参考图搜索页顶栏无按钮)。
+            .toolbar(.hidden, for: .navigationBar)
+            .scrollDismissesKeyboard(.interactively)
         }
         .appColorScheme()
         .sheet(isPresented: $isSpacePresented) {
             spaceSheet
         }
         .onChange(of: query) { _, newValue in
+            if let submittedQuery, submittedQuery != newValue.trimmingCharacters(in: .whitespacesAndNewlines) {
+                resetSearchResults()
+            }
             refreshSuggestions(newValue)
+        }
+        .onChange(of: player.isPlayerPresented) { _, isPresented in
+            if isPresented { fieldFocused = false }
         }
         .onAppear {
             // Harness seed (the QueueView's harnessQueueFilter contract:
@@ -266,92 +251,79 @@ struct MusicSearchView: View {
                 .autocorrectionDisabled()
             if !query.isEmpty {
                 Button {
-                    query = ""
-                    results = []
-                    users = []
+                    resetSearchResults()
+                    suggestTask?.cancel()
                     suggestions = []
-                    failure = false
+                    query = ""
                     fieldFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(Color.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("清空搜索")
             }
         }
         .font(.body)
-        .frame(height: 40)
+        .frame(minHeight: 44)
+        .padding(.leading, 14)
         .background(.quaternary, in: Capsule())
-        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
         .padding(.top, 8)
     }
 
     @ViewBuilder private var resultsList: some View {
         if isSearching {
-            Spacer()
-            ProgressView()
-            Spacer()
+            ProgressView("正在搜索")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if failure {
-            Spacer()
-            Label("搜索失败，稍后再试", systemImage: "wifi.exclamationmark")
-                .foregroundStyle(Color.secondary)
-            if let detail = failureDetail {
-                Text(detail)
-                    .font(.caption2)
-                    .foregroundStyle(Color.secondary)
-                    .padding(.horizontal, 24)
-                    .multilineTextAlignment(.center)
+            ContentUnavailableView {
+                Label("搜索失败", systemImage: "wifi.exclamationmark")
+            } actions: {
+                Button("重试") { runSearch(query) }
+                    .buttonStyle(.bordered)
             }
-            Spacer()
         } else if !suggestions.isEmpty {
-            // YTM's typing suggestions: live rows replace stale results
-            // while the field holds an unsubmitted query. Submit clears
-            // the list so the result set takes over again.
             suggestionList
         } else if query.isEmpty {
             historyList
-        } else if kind == .users {
+        } else if submittedQuery == nil {
+            ContentUnavailableView("输入关键词后搜索", systemImage: "magnifyingglass")
+        } else if kind == .users && !users.isEmpty {
             List {
-                ForEach(users, id: \.mid) { user in
-                    userRow(user)
-                }
+                ForEach(users, id: \.mid) { user in userRow(user) }
                 moreFooter
             }
             .listStyle(.plain)
-        } else if results.isEmpty {
-            Spacer()
-            Label("无结果", systemImage: "magnifyingglass")
-                .foregroundStyle(Color.secondary)
-            Spacer()
+        } else if kind == .videos && !results.isEmpty {
+            let queued = queuedBvids
+            List {
+                ForEach(results, id: \.bvid) { item in searchRow(item, isQueued: queued.contains(item.bvid)) }
+                moreFooter
+            }
+            .listStyle(.plain)
         } else {
-            List {
-                ForEach(results, id: \.bvid) { item in
-                    searchRow(item)
-                }
-                moreFooter
-            }
-            .listStyle(.plain)
+            ContentUnavailableView.search(text: submittedQuery ?? query)
         }
     }
 
-    /// 无限滚动的列表尾部：滚入视口即触发续页，加载中转圈。
-    /// 收起时机由 loadMoreResults 决定（空页/去重空/失败都收）。
     @ViewBuilder private var moreFooter: some View {
         if hasMoreResults {
             HStack {
                 Spacer()
                 if isLoadingMore {
                     ProgressView()
+                } else if paginationFailed {
+                    Button("重试加载更多") { loadMoreResults() }
                 } else {
-                    Text("上拉加载更多")
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
+                    Button("加载更多") { loadMoreResults() }
                 }
                 Spacer()
             }
-            .frame(maxWidth: .infinity)
             .listRowBackground(Color.clear)
-            .onAppear { loadMoreResults() }
+            .onAppear { if !paginationFailed { loadMoreResults() } }
         }
     }
 
@@ -360,26 +332,30 @@ struct MusicSearchView: View {
             if !searchHistory.isEmpty {
                 Section("最近搜索") {
                     ForEach(searchHistory, id: \.self) { term in
-                        Button {
-                            runSearch(term)
-                        } label: {
-                            HStack {
+                        HStack(spacing: 8) {
+                            Button {
+                                runSearch(term)
+                            } label: {
                                 Label(term, systemImage: "clock.arrow.circlepath")
-                                Spacer()
-                                // YouTube Music's per-row ✕: drops just this
-                                // term (feature 31). borderless keeps the
-                                // inner tap from falling through to the row.
-                                Button {
-                                    let updated = LocalSearchHistory.removing(term, from: searchHistory)
-                                    guard updated != searchHistory else { return }
-                                    searchHistory = updated
-                                    LocalSearchHistory.save(updated)
-                                } label: {
-                                    Image(systemName: "xmark.circle")
-                                        .foregroundStyle(Color.secondary)
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("删除搜索记录\(term)")
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Button {
+                                query = term
+                                fieldFocused = true
+                            } label: {
+                                Image(systemName: "arrow.up.left")
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("将\(term)填入搜索框")
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button("删除", role: .destructive) {
+                                searchHistory = LocalSearchHistory.removing(term, from: searchHistory)
+                                LocalSearchHistory.save(searchHistory)
                             }
                         }
                     }
@@ -645,12 +621,13 @@ struct MusicSearchView: View {
     private func refreshSuggestions(_ term: String) {
         suggestTask?.cancel()
         let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else {
+        guard !keyword.isEmpty, keyword != submittedQuery else {
             suggestions = []
             return
         }
+        suggestions = []
         suggestTask = Task {
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             let fetched = (try? await BiliDirectClient.shared.suggestions(term: keyword)) ?? []
             guard !Task.isCancelled else { return }
@@ -658,85 +635,85 @@ struct MusicSearchView: View {
         }
     }
 
-    private func searchRow(_ item: BiliSearchItem) -> some View {
-        HStack(spacing: 12) {
-            AsyncImage(url: item.pic) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Rectangle().fill(.quaternary)
-            }
-            .frame(width: 56, height: 36)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
-            // The playing row carries YTM's equalizer mark; it coexists with
-            // the + (a playing hit can also be queued — checkmark then).
-            if player.track.bvid == item.bvid {
-                PlayingBarsIndicator()
-            }
+    private func searchRow(_ item: BiliSearchItem, isQueued: Bool) -> some View {
+        let isCurrent = player.track.bvid == item.bvid
+        let isPending = pendingBvids.contains(item.bvid)
+        return HStack(spacing: 8) {
             Button {
-                enqueue(item)
-            } label: {
-                if queuedBvids.contains(item.bvid) {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(Color.secondary)
-                } else if pendingBvids.contains(item.bvid) {
-                    ProgressView()
-                } else {
-                    Image(systemName: "plus")
-                }
-            }
-            .disabled(queuedBvids.contains(item.bvid) || pendingBvids.contains(item.bvid))
-            .accessibilityLabel("加入队列")
-        }
-        .padding(.vertical, 2)
-        // Row tap plays now (YouTube Music's core interaction; the +
-        // button only queues). The pending set doubles as the double-tap
-        // guard, and the plus shows the same spinner while the cid
-        // resolves. An already-queued hit replays its existing entry.
-        .onTapGesture {
-            guard pendingBvids.insert(item.bvid).inserted else { return }
-            Task {
-                await player.playSearchResult(item)
-                pendingBvids.remove(item.bvid)
-                dismiss()
-            }
-        }
-        // YTM's result-row overflow: both queue placements live here —
-        // next (directly after the sounding row) and append. An
-        // already-queued hit rides the move path, so the entry stays live.
-        .contextMenu {
-            Button {
-                guard pendingBvids.insert(item.bvid).inserted else { return }
-                Task {
-                    await player.playSearchResultNext(item)
-                    pendingBvids.remove(item.bvid)
+                if isCurrent {
+                    player.togglePlayback()
+                } else if pendingBvids.insert(item.bvid).inserted {
+                    fieldFocused = false
+                    Task {
+                        await player.playSearchResult(item)
+                        pendingBvids.remove(item.bvid)
+                    }
                 }
             } label: {
-                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                HStack(spacing: 12) {
+                    AsyncImage(url: item.pic) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Rectangle().fill(.quaternary)
+                    }
+                    .frame(width: 56, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(2)
+                        Text("\(item.author) · \(PlaybackState.clockText(Double(item.durationSeconds))) · \(playCountLabel(item.play))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if isPending {
+                        ProgressView()
+                    } else if isCurrent && player.isPlaying {
+                        PlayingBarsIndicator()
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Button {
-                enqueue(item)
-            } label: {
-                Label("加入队列", systemImage: "plus.circle")
-            }
-            Button {
-                guard pendingBvids.insert(item.bvid).inserted else { return }
-                Task {
-                    await player.startSearchResultRadio(item)
-                    pendingBvids.remove(item.bvid)
+            .buttonStyle(.plain)
+            .disabled(isPending)
+            .accessibilityHint(isCurrent && player.isPlaying ? "暂停" : "播放")
+
+            Menu {
+                Button {
+                    guard pendingBvids.insert(item.bvid).inserted else { return }
+                    Task {
+                        await player.playSearchResultNext(item)
+                        pendingBvids.remove(item.bvid)
+                    }
+                } label: {
+                    Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button {
+                    enqueue(item)
+                } label: {
+                    Label(isQueued ? "已在队列" : "加入队列", systemImage: isQueued ? "checkmark" : "plus")
+                }
+                .disabled(isQueued)
+                Button {
+                    guard pendingBvids.insert(item.bvid).inserted else { return }
+                    Task {
+                        await player.startSearchResultRadio(item)
+                        pendingBvids.remove(item.bvid)
+                    }
+                } label: {
+                    Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
                 }
             } label: {
-                Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
+                Image(systemName: "ellipsis")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
+            .disabled(isPending)
+            .accessibilityLabel("\(item.title)的更多操作")
         }
     }
 
@@ -901,7 +878,7 @@ struct MusicSearchView: View {
                 } else {
                     List {
                         ForEach(spaceItems, id: \.bvid) { item in
-                            searchRow(item)
+                            searchRow(item, isQueued: queuedBvids.contains(item.bvid))
                         }
                         if hasMoreSpace {
                             HStack {
