@@ -3067,23 +3067,60 @@ final class MusicPlayerModel {
         )
     }
 
-    /// 快捷指令的消费端：桥里的查询词先按队内标题命中直跳（Spotlight
-    /// 续播同一入口），未命中拉搜索第一行直接开播。消费即清，App 重启
-    /// 也不会重放同一个查询。
+    /// 快捷指令的消费端：桥里的查询词先折成 core 路由（feat 113 的
+    /// 前缀协议：playlist:/source:），普通词再按队内标题命中直跳
+    /// （Spotlight 续播同一入口），未命中拉搜索第一行直接开播。消费即
+    /// 清，App 重启也不会重放同一个查询。
     func consumeShortcutQuery() async {
         guard let query = UserDefaults.standard.string(forKey: "shortcutPendingQuery"), !query.isEmpty else { return }
         UserDefaults.standard.removeObject(forKey: "shortcutPendingQuery")
         note("shortcut query: \(query)")
-        if let index = queue.firstIndex(where: { $0.title.localizedCaseInsensitiveContains(query) }) {
-            await play(at: index)
+        switch ShortcutRoute.route(query) {
+        case .plain(let text):
+            if let index = queue.firstIndex(where: { $0.title.localizedCaseInsensitiveContains(text) }) {
+                await play(at: index)
+                return
+            }
+            let rows = (try? await BiliDirectClient.shared.search(keyword: text)) ?? []
+            guard let row = rows.first else {
+                note("shortcut search empty: \(text)")
+                return
+            }
+            await playSearchResult(row, album: "快捷指令")
+        case .playlist(let name):
+            await playShortcutPlaylist(name)
+        case .source(let source):
+            await playShortcutSource(source)
+        case .unknownSource(let raw):
+            note("shortcut source unknown: \(raw)")
+        }
+    }
+
+    /// 歌单路由的执行端：名不在存储里（被删/旧桥残留）note 降级，不
+    /// 起播也不脑补空队列。
+    private func playShortcutPlaylist(_ name: String) async {
+        guard LocalPlaylistStore.playlists().contains(where: { $0.name == name }) else {
+            note("shortcut playlist missing: \(name)")
             return
         }
-        let rows = (try? await BiliDirectClient.shared.search(keyword: query)) ?? []
-        guard let row = rows.first else {
-            note("shortcut search empty: \(query)")
-            return
+        await playTracks(playlistTracks(name: name))
+        note("shortcut playlist started: \(name)")
+    }
+
+    /// 固定源路由的执行端：每源走它自己的既有入口（同 UI 按钮调用，
+    /// 不另起派生队列）。
+    private func playShortcutSource(_ source: ShortcutSource) async {
+        switch source {
+        case .supermix:
+            await playSupermix()
+        case .liked:
+            await playLikedSongs()
+        case .listenLater:
+            let tracks = libraryIndices(for: listenLaterBvids).map { libraryTracks[$0] }.filter { $0.cid != 0 }
+            await playTracks(tracks)
+        case .libraryShuffle:
+            await playLibraryShuffled(indices: Array(libraryTracks.indices))
         }
-        await playSearchResult(row, album: "快捷指令")
     }
 
     func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索", page: Int? = nil) async {

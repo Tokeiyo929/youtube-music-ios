@@ -138,6 +138,7 @@ struct CorePlaybackTests {
         queueRemainderChecks()
         trackTimestampChecks()
         playlistDeduplicationChecks()
+        shortcutRouteChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -4955,6 +4956,33 @@ struct CorePlaybackTests {
                      "a blank bvid is still a key; blank twins collapse")
         precondition(PlaybackState.deduplicationToast(count: 3) == "已去重 3 首",
                      "the playlist action reuses the queue sheet's dedupe wording")
+    }
+
+    /// feat 113 App Intents 参数化播放: the bridge carries prefix strings
+    /// ("playlist:<名>" / "source:<raw>"), so the pure router folds each
+    /// query into an executable route. Every branch plus the drift shapes
+    /// (leading space, empty payload, dead raw) is pinned here.
+    static func shortcutRouteChecks() {
+        precondition(ShortcutRoute.route("海阔天空") == .plain(text: "海阔天空"),
+                     "an unprefixed query stays the plain text path")
+        precondition(ShortcutRoute.route("play") == .plain(text: "play"),
+                     "playlist's substring is not a prefix; hasPrefix matches whole words")
+        precondition(ShortcutRoute.route(" playlist:晨风") == .plain(text: " playlist:晨风"),
+                     "a leading space breaks the prefix and stays plain text")
+        precondition(ShortcutRoute.route("playlist:晨风歌单") == .playlist(name: "晨风歌单"),
+                     "the playlist prefix folds to a playlist route")
+        precondition(ShortcutRoute.route("playlist:") == .plain(text: "playlist:"),
+                     "an empty playlist name folds back to plain text")
+        precondition(ShortcutRoute.route("source:liked") == .source(.liked),
+                     "a valid source raw folds to the enum case")
+        precondition(ShortcutRoute.route("source:listenLater") == .source(.listenLater),
+                     "each raw value routes to its own case")
+        precondition(ShortcutRoute.route("source:vanished") == .unknownSource(raw: "vanished"),
+                     "a dead raw is listed as unknown, never guessed to a default source")
+        precondition(ShortcutRoute.route("source:") == .plain(text: "source:"),
+                     "an empty source payload folds back to plain text")
+        precondition(ShortcutRoute.route("playlist:liked") == .playlist(name: "liked"),
+                     "the first prefix wins; a source word inside playlist payload stays playlist")
     }
 }
 

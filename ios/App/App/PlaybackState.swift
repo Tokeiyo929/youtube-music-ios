@@ -1542,3 +1542,39 @@ extension PlaybackState {
         }
     }
 }
+
+// MARK: - feat 113 快捷指令参数化播放的桥路由
+
+/// 播放固定源的种类：raw 值与 AppIntents 侧的 AppEnum 对齐（同一字符串
+/// 过桥），core 不 import AppIntents。
+enum ShortcutSource: String, Equatable {
+    case supermix, liked, listenLater, libraryShuffle
+}
+
+/// 快捷指令桥里的查询词折成的路由。AppIntents 只能写桥字符串（跨进程
+/// 唯一通道，同 PlayMusicIntent 的先例），所以「播放歌单 X / 播放固定
+/// 源 Y」都编码成前缀字符串；消费端先走这层纯函数折路由再执行，纯
+/// 函数钉测覆盖每个分支与漂移形状。
+enum ShortcutRoute: Equatable {
+    /// 无前缀的普通查询词：队内标题命中跳播，未命中搜索起播（现行为）。
+    case plain(text: String)
+    case playlist(name: String)
+    case source(ShortcutSource)
+    /// source 前缀后跟无效 raw（旧桥残留/手写值）：单列出来让消费端
+    /// note 降级，不脑补成某个默认源。
+    case unknownSource(raw: String)
+
+    static func route(_ query: String) -> ShortcutRoute {
+        if query.hasPrefix("playlist:") {
+            let name = String(query.dropFirst("playlist:".count))
+            return name.isEmpty ? .plain(text: query) : .playlist(name: name)
+        }
+        if query.hasPrefix("source:") {
+            let raw = String(query.dropFirst("source:".count))
+            if raw.isEmpty { return .plain(text: query) }
+            if let source = ShortcutSource(rawValue: raw) { return .source(source) }
+            return .unknownSource(raw: raw)
+        }
+        return .plain(text: query)
+    }
+}

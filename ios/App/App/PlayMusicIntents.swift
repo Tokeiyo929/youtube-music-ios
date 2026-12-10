@@ -36,5 +36,106 @@ struct MusicShortcuts: AppShortcutsProvider {
             shortTitle: "播放歌曲",
             systemImageName: "play.circle.fill"
         )
+        AppShortcut(
+            intent: PlayPlaylistIntent(),
+            phrases: [
+                "用 \(.applicationName) 播放歌单",
+                "播放歌单 在 \(.applicationName)",
+            ],
+            shortTitle: "播放歌单",
+            systemImageName: "music.note.list"
+        )
+        AppShortcut(
+            intent: PlaySourceIntent(),
+            phrases: [
+                "用 \(.applicationName) 播放固定源",
+                "播放固定源 在 \(.applicationName)",
+            ],
+            shortTitle: "播放固定源",
+            systemImageName: "play.square.stack"
+        )
+    }
+}
+
+// MARK: - feat 113 参数化播放 (App Intents 实体与固定源)
+
+/// 歌单实体（YTM Shortcuts 的 "play my playlist X" 对齐物）：id 就是
+/// 歌单名（本地存储的主键），options 由实体查询从 LocalPlaylistStore
+/// 枚举——快捷指令面板里直接选歌单名。跨进程桥仍然是那一个
+/// UserDefaults 键，写成 "playlist:<名>" 由 core 路由层折叠。
+struct PlaylistEntity: AppEntity {
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { TypeDisplayRepresentation(name: "歌单") }
+    static var defaultQuery: PlaylistEntityQuery { PlaylistEntityQuery() }
+
+    let id: String
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(id)")
+    }
+}
+
+/// 歌单名的动态选项：suggestedEntities 列出存储里的全部歌单（快捷指令
+/// 面板的下拉与搜索都吃它）；entities(for:) 兜底放行任意 id（歌单被
+/// 删由消费端 note 降级，面板不拦）。
+struct PlaylistEntityQuery: EntityStringQuery {
+    func entities(for identifiers: [String]) async throws -> [PlaylistEntity] {
+        identifiers.map { PlaylistEntity(id: $0) }
+    }
+
+    func suggestedEntities() async throws -> [PlaylistEntity] {
+        LocalPlaylistStore.playlists().map { PlaylistEntity(id: $0.name) }
+    }
+}
+
+/// 播放固定源枚举：raw 值与 core 的 ShortcutSource 对齐（同一字符串过
+/// 桥，core 侧 rawValue 还原），显示名走 YTM 的既有中文叫法。
+enum ShortcutSourceOption: String, AppEnum {
+    case supermix, liked, listenLater, libraryShuffle
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation {
+        TypeDisplayRepresentation(name: "播放源")
+    }
+
+    static var caseDisplayRepresentations: [ShortcutSourceOption: DisplayRepresentation] {
+        [
+            .supermix: .init(title: "超级混播"),
+            .liked: .init(title: "喜欢的歌曲"),
+            .listenLater: .init(title: "稍后听"),
+            .libraryShuffle: .init(title: "全库随机"),
+        ]
+    }
+}
+
+/// 播放指定歌单：只把 "playlist:<名>" 写进桥，起播由 App 端消费端
+/// 完成（同 PlayMusicIntent 的桥形状，跨进程只有这一条通道）。
+struct PlayPlaylistIntent: AppIntent {
+    static var title: LocalizedStringResource = "播放歌单"
+    static var description = IntentDescription("从本地歌单里选一个直接开播")
+    static var openAppWhenRun = true
+
+    @Parameter(title: "歌单") var playlist: PlaylistEntity?
+
+    func perform() async throws -> some IntentResult {
+        if let playlist {
+            UserDefaults.standard.set("playlist:\(playlist.id)", forKey: "shortcutPendingQuery")
+        }
+        return .result()
+    }
+}
+
+/// 播放固定源（超级混播/喜欢的歌曲/稍后听/全库随机）：桥写
+/// "source:<raw>"，消费端按 core 的 ShortcutSource 分派。
+struct PlaySourceIntent: AppIntent {
+    static var title: LocalizedStringResource = "播放固定源"
+    static var description = IntentDescription("超级混播、喜欢的歌曲、稍后听或全库随机")
+    static var openAppWhenRun = true
+
+    @Parameter(title: "播放源") var source: ShortcutSourceOption?
+
+    func perform() async throws -> some IntentResult {
+        if let source {
+            UserDefaults.standard.set("source:\(source.rawValue)", forKey: "shortcutPendingQuery")
+        }
+        return .result()
     }
 }

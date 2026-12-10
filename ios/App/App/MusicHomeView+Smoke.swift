@@ -1040,6 +1040,12 @@ extension MusicHomeView {
             // 失败/挑战也是确定表面), 还原关 sheet 净零。
             print("HARNESS accountProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAccountProbe() }
+        }, shortcutSourceProbe: {
+            // 113-shortcut-source (feat 113 快捷指令参数化播放) 尾窗: 桥
+            // 路由的降级面双拍 (unknown source / missing playlist), 桥键
+            // 消费即清, 无种子无存储改动, 净零还原。
+            print("HARNESS shortcutSourceProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runShortcutSourceProbe() }
         })
     }
 
@@ -5508,6 +5514,41 @@ extension MusicHomeView {
         // done.txt 单点终局: 链尾最后一只 (112 移交自 111)。
         TestHarness.finishSmoke()
         TestHarness.writeMarker(mode: "smoke", name: "112-account-restored")
+    }
+
+    // 113-shortcut-source (feat 113 快捷指令参数化播放): 桥路由的降级面
+    // 双拍——CI 免挂流契约下正向起播面证不了 (种子行 cid=0 被 playTracks
+    // 过滤成空 no-op), 两拍都走 consumeShortcutQuery 的确定 note 分支:
+    // source 前缀跟无效 raw → 「shortcut source unknown」; playlist 前缀
+    // 跟不存在歌单名 → 「shortcut playlist missing」。桥键消费即清, 无种
+    // 子无存储改动, 净零还原纯 note。
+    private func runShortcutSourceProbe() async {
+        // 链门: 112 的 restored marker (双门分离契约)。
+        print("HARNESS shortcutSourceProbe: waiting for 112 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("112-account-restored", retries: 3840) { cont.resume() }
+        }
+        // 拍1: 无效 source raw → 消费端 note 降级面 (桥键即写即消)。
+        UserDefaults.standard.set("source:vanished", forKey: "shortcutPendingQuery")
+        await player.consumeShortcutQuery()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "113-shortcut-source")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("113-shortcut-source") { cont.resume() }
+        }
+        // 拍2: 不存在的歌单名 → 消费端 note 降级面。
+        UserDefaults.standard.set("playlist:no-such-113", forKey: "shortcutPendingQuery")
+        await player.consumeShortcutQuery()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "113-shortcut-source-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("113-shortcut-source-settled") { cont.resume() }
+        }
+        // 还原: 桥键消费即清, 无种子无存储改动, 净零 note 收尾。
+        player.note("shortcut source probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (113 移交自 112)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "113-shortcut-source-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
