@@ -424,6 +424,9 @@ struct BiliVideoDetail: Equatable {
     }
 
     static func descSegments(_ line: String) -> [DescSegment] {
+        // 空行(多行 desc split 的产物)零段——ForEach 渲染零元素,
+        // 不给空 HStack 占位。
+        guard !line.isEmpty else { return [] }
         let stamps = descTimestamps(line)
         guard !stamps.isEmpty else {
             return [DescSegment(text: line, isStamp: false, seconds: 0)]
