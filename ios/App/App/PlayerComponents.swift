@@ -416,6 +416,80 @@ private struct SubtitleLoginView: View {
     }
 }
 
+/// feat 112 (账号页): nav 端点的账户域二次消费——wbi key 腿在
+/// BiliDirectClient.wbiKeyWithRefresh 已消费同一响应的 data 节点，这里
+/// 把身份面展示出来。三形状优雅降级：已登录（头像+昵称+UID）、未登录
+/// （引导粘贴 SESSDATA）、挑战或网络失败（可重试空态）。
+struct AccountView: View {
+    @State private var account: BiliNavAccount?
+    @State private var loadFailed = false
+
+    var body: some View {
+        Form {
+            Section {
+                if let account {
+                    if account.isLogin {
+                        HStack(spacing: 12) {
+                            AsyncImage(url: account.faceURL) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Color(uiColor: .tertiarySystemFill)
+                            }
+                            .frame(width: 52, height: 52)
+                            .clipShape(Circle())
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(account.uname).font(.headline)
+                                LabeledContent("UID", value: account.mid.map(String.init) ?? "—")
+                            }
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("未登录").font(.headline)
+                            Text("粘贴 SESSDATA 后刷新即可识别身份。")
+                                .font(.footnote)
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
+                } else if loadFailed {
+                    ContentUnavailableView {
+                        Label("查询失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text("B 站拒绝了这次请求，稍后再试。")
+                    } actions: {
+                        Button("重试") { Task { await refresh() } }
+                    }
+                } else {
+                    ProgressView()
+                }
+            }
+            Section {
+                Button {
+                    Task { await refresh() }
+                } label: {
+                    Label("刷新身份", systemImage: "arrow.clockwise")
+                }
+                NavigationLink("B 站字幕登录") {
+                    SubtitleLoginView()
+                }
+            } footer: {
+                Text("SESSDATA 在浏览器登录 B 站后的 Cookie 里。未登录也能浏览，登录后解锁 CC 字幕与评论点赞。")
+            }
+        }
+        .navigationTitle("账号")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if account == nil { await refresh() } }
+    }
+
+    private func refresh() async {
+        do {
+            account = try await BiliDirectClient.shared.navInfo()
+            loadFailed = false
+        } catch {
+            loadFailed = true
+        }
+    }
+}
+
 /// feat 107 弹幕高能条: the density miniature under the player page's
 /// scrubber — one bar per time bucket, height normalized against the
 /// busiest bucket. Rendered straight off `DanmakuHeat.buckets` so the
