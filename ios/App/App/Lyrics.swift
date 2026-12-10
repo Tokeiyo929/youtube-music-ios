@@ -52,11 +52,11 @@ struct LyricLine: Identifiable {
     /// formatting drift). Blank cues were already dropped upstream by
     /// PlaybackState.sanitizedSubtitles.
     static func lines(fromSubtitleCues cues: [SubtitleCue]) -> [LyricLine] {
-        cues.map { cue in
-            let total = Int((cue.from * 100).rounded())
+        cues.compactMap { cue -> LyricLine? in
+            guard let total = Int(exactly: (cue.from * 100).rounded()), total >= 0 else { return nil }
             let time = String(format: "%02d:%02d.%02d", total / 6000, (total % 6000) / 100, total % 100)
             return LyricLine(time: time, text: cue.text)
-        }
+        }.sorted { $0.seconds < $1.seconds }
     }
 }
 

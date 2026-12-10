@@ -31,4 +31,4 @@
 - Retro Music Player 分别处理自然结束和显式切歌，单曲循环仅在自然结束时复播。[MusicService.kt](https://github.com/RetroMusicPlayer/RetroMusicPlayer/blob/41af88df479c9571592327d0ccc53901f6a67b6e/app/src/main/java/code/name/monkey/retromusic/service/MusicService.kt)
 - BBDown 分别读取 B 站 DASH 音频和视频轨，并在输出时合并两者。[BBDownMuxer.cs](https://github.com/nilaoda/BBDown/blob/259a5558cee0a349a7ebb60bd31e40c88e5bc1ed/BBDown/BBDownMuxer.cs)
 
-歌词按播放位置定位当前句，并以惰性列表渲染。打开歌词页会定位到当前句，手动拖动时暂缓自动滚动。[ViMusic Lyrics.kt](https://github.com/vfsfitvnm/ViMusic/blob/6e83b8b83da13b0c275702a0d6d5bff78e24c07/app/src/main/kotlin/it/vfsfitvnm/vimusic/ui/screens/player/Lyrics.kt)
+歌词打开时定位到当前句。手动滚动会暂停跟随，停下四秒后自动回到当前句，也可直接点歌词跳转。字幕作为歌词来源时，只在需要时请求，并区分加载、空结果和请求失败。[InnerTune Lyrics.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/Lyrics.kt) · [ViMusic Lyrics.kt](https://github.com/vfsfitvnm/ViMusic/blob/6e83b8b83da13b0c275702a0d6d5bff78e24c07/app/src/main/kotlin/it/vfsfitvnm/vimusic/ui/screens/player/Lyrics.kt)

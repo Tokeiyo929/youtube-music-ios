@@ -95,23 +95,9 @@ import Foundation
         return parsed
     }
 
-    /// feat 57 CC 字幕: delegates to the direct client's signed → unsigned
-    /// double leg (YTM parity: captions ride the player report). An archive
-    /// with no CC or any failure returns [] — silent emptiness is the
-    /// legitimate state — while `note` keeps the distinction for diagnosis.
-    func loadSubtitles(bvid: String, cid: UInt64, note: @escaping (String) -> Void = { _ in }) async -> [SubtitleCue] {
-        do {
-            let cues = try await BiliDirectClient.shared.subtitles(bvid: bvid, cid: cid)
-            if cues.isEmpty {
-                note("subtitles archive empty")
-            } else {
-                note("subtitles count=\(cues.count)")
-            }
-            return PlaybackState.sanitizedSubtitles(cues)
-        } catch {
-            note("subtitles failed \(String(describing: error))")
-            return []
-        }
+    func loadSubtitles(bvid: String, cid: UInt64) async throws -> [SubtitleCue] {
+        let cues = try await BiliDirectClient.shared.subtitles(bvid: bvid, cid: cid)
+        return PlaybackState.sanitizedSubtitles(cues)
     }
 
     /// Uploads one backup text to the worker's playlist backup route (the

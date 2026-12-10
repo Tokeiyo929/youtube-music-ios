@@ -1,26 +1,19 @@
 import SwiftUI
 import UIKit
 
-/// One lyric line's full render for both modes: the plain sheet keeps the
-/// timestamp column at the sheet's base sizes; the immersive mode (YTM's
-/// immersive lyrics) drops the timestamp, lifts the active line past the
-/// largest font step, and fades lines by their distance from the playhead.
-/// Extracted as its own struct so neither the sheet body nor the ForEach
-/// closure carries inline conditional view logic (the type-check cliff
-/// contract).
 private struct LyricLineRow: View {
     @Environment(MusicPlayerModel.self) private var player
+    @ScaledMetric(relativeTo: .title2) private var fontScale: Double = 1
     let line: LyricLine
     let isActive: Bool
     let distance: Int
     let immersive: Bool
     let scale: Double
     let translated: String?
+    let seek: () -> Void
 
     var body: some View {
-        Button {
-            player.seekToLyric(seconds: line.seconds)
-        } label: {
+        Button(action: seek) {
             content
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
@@ -49,7 +42,7 @@ private struct LyricLineRow: View {
                     ? (isActive ? LyricScale.immersiveActiveSize(for: scale) : LyricScale.immersiveRestSize(for: scale))
                     : (isActive ? LyricScale.activeSize(for: scale) : LyricScale.restSize(for: scale))
                 Text(line.text)
-                    .font(.system(size: CGFloat(size), weight: isActive ? .bold : .medium))
+                    .font(.system(size: CGFloat(size * fontScale), weight: isActive ? .bold : .medium))
                     .foregroundStyle(immersive ? .white : (isActive ? .white : PlayerStyle.muted))
                     .opacity(immersive ? LyricScale.immersiveOpacity(distance: distance) : 1)
                 if let translated {
@@ -66,23 +59,12 @@ struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var isDraggingLyrics = false
-    @State private var lastUserScroll = Date.distantPast
-
-    /// 翻译显隐,初值读持久开关;切换时先写 UserDefaults 再同步内存,
-    /// 重启后偏好不丢。
     @State private var translationOn = LyricsTranslationPreference.isOn()
-
-    /// 沉浸歌词 (YouTube Music's immersive lyrics): 会话态开关,不持久化——
-    /// 和 YTM 一样进入下一曲/重开会退回普通模式。chrome 隐去、活动行放大、
-    /// 远行渐隐 (LyricScale.immersive* 的纯函数消费方)。
     @State private var immersive = false
 
-    /// 沉浸开关,样式沿用校准/翻译行的 bordered 胶囊;沉浸中实白以保证在
-    /// 纯歌词画面上仍可见可按。
     private var immersiveToggle: some View {
         Button {
-            withAnimation { immersive.toggle() }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { immersive.toggle() }
         } label: {
             Label(immersive ? "退出沉浸" : "沉浸",
                   systemImage: immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
@@ -103,15 +85,17 @@ struct LyricsView: View {
             Button { player.adjustLyricOffset(-0.5) } label: {
                 Text("-0.5s").font(.caption.monospacedDigit().weight(.semibold))
             }
+            .accessibilityLabel("歌词提前半秒")
             Text(player.lyricOffsetLabel).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
             Button { player.adjustLyricOffset(0.5) } label: {
                 Text("+0.5s").font(.caption.monospacedDigit().weight(.semibold))
             }
+            .accessibilityLabel("歌词延后半秒")
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
         .tint(.white)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("歌词校准")
     }
 
@@ -163,50 +147,10 @@ struct LyricsView: View {
         VStack(spacing: 0) {
             lyricToolbar
             if lines.isEmpty {
-                Text("暂无歌词")
-                    .foregroundStyle(PlayerStyle.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                lyricAvailability
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 22) {
-                            ForEach(lines.indices, id: \.self) { index in
-                                let line = lines[index]
-                                LyricLineRow(
-                                    line: line,
-                                    isActive: index == player.currentLyricIndex,
-                                    distance: abs(index - player.currentLyricIndex),
-                                    immersive: immersive,
-                                    scale: player.lyricScale,
-                                    translated: translations[line.seconds]
-                                )
-                                .id(index)
-                            }
-                        }
-                        .padding(.horizontal, 28)
-                        .padding(.vertical, 20)
-                    }
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 8)
-                            .updating($isDraggingLyrics) { _, isDragging, _ in isDragging = true }
-                    )
-                    .onChange(of: isDraggingLyrics) { _, dragging in
-                        if !dragging { lastUserScroll = .now }
-                    }
-                    .task(id: player.trackSelection) {
-                        lastUserScroll = .distantPast
-                        await Task.yield()
-                        guard !Task.isCancelled, lines.indices.contains(player.currentLyricIndex) else { return }
-                        proxy.scrollTo(player.currentLyricIndex, anchor: .center)
-                    }
-                    .onChange(of: player.currentLyricIndex) { _, index in
-                        guard lines.indices.contains(index), !isDraggingLyrics,
-                              Date().timeIntervalSince(lastUserScroll) > 3 else { return }
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                            proxy.scrollTo(index, anchor: .center)
-                        }
-                    }
-                }
+                LyricsTimeline(lines: lines, translations: translations, immersive: immersive)
+                    .id(player.trackSelection)
             }
         }
         .foregroundStyle(.white)
@@ -220,6 +164,25 @@ struct LyricsView: View {
         .sheet(isPresented: $player.isLyricCardPresented) {
             LyricShareCardSheet(player: player)
         }
+    }
+
+    @ViewBuilder
+    private var lyricAvailability: some View {
+        Group {
+            switch player.subtitleLoadState {
+            case .idle where player.track.cid != 0 && player.track.bvid != "0", .loading:
+                ProgressView("正在加载歌词")
+            case .failed:
+                ContentUnavailableView {
+                    Label("歌词加载失败", systemImage: "wifi.exclamationmark")
+                } actions: {
+                    Button("重试") { Task { await player.loadSubtitlesIfNeeded() } }
+                }
+            default:
+                ContentUnavailableView("暂无歌词", systemImage: "text.quote")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var lyricToolbar: some View {
@@ -249,5 +212,107 @@ struct LyricsView: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
+    }
+}
+
+private struct LyricsTimeline: View {
+    private enum FollowState: Equatable {
+        case following, dragging, preview(UUID)
+    }
+
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var isDragging = false
+    @State private var followState = FollowState.following
+
+    let lines: [LyricLine]
+    let translations: [Double: String]
+    let immersive: Bool
+
+    var body: some View {
+        let activeIndex = player.currentLyricIndex
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    ForEach(lines.indices, id: \.self) { index in
+                        let line = lines[index]
+                        LyricLineRow(
+                            line: line,
+                            isActive: index == activeIndex,
+                            distance: immersive ? abs(index - activeIndex) : 0,
+                            immersive: immersive,
+                            scale: player.lyricScale,
+                            translated: translations[line.seconds],
+                            seek: {
+                                let previous = player.currentLyricIndex
+                                player.seekToLyric(seconds: line.seconds)
+                                followState = .following
+                                if player.currentLyricIndex == previous { scrollToCurrent(proxy) }
+                            }
+                        )
+                        .id(line.id)
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 20)
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8)
+                    .updating($isDragging) { value, dragging, _ in
+                        if abs(value.translation.height) > abs(value.translation.width) { dragging = true }
+                    }
+            )
+            .onChange(of: isDragging) { _, dragging in
+                if dragging {
+                    followState = .dragging
+                } else if followState == .dragging {
+                    followState = .preview(UUID())
+                }
+            }
+            .task(id: lines.first?.id) {
+                await Task.yield()
+                if !Task.isCancelled, followState == .following { scrollToCurrent(proxy, animated: false) }
+            }
+            .task(id: followState) {
+                guard case .preview = followState else { return }
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                guard !Task.isCancelled, !isDragging else { return }
+                follow(proxy)
+            }
+            .onChange(of: activeIndex) { _, _ in
+                if followState == .following && !isDragging { scrollToCurrent(proxy) }
+            }
+            .onChange(of: immersive) { _, _ in
+                if followState == .following && !isDragging { scrollToCurrent(proxy) }
+            }
+            .overlay(alignment: .bottom) {
+                if case .preview = followState {
+                    Button {
+                        follow(proxy)
+                    } label: {
+                        Label("回到当前歌词", systemImage: "scope")
+                            .font(.callout.weight(.semibold))
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(.white.opacity(0.2))
+                    .padding(.bottom, 8)
+                }
+            }
+        }
+    }
+
+    private func follow(_ proxy: ScrollViewProxy) {
+        followState = .following
+        scrollToCurrent(proxy)
+    }
+
+    private func scrollToCurrent(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        let index = player.currentLyricIndex
+        guard lines.indices.contains(index) else { return }
+        withAnimation(animated && !reduceMotion ? .easeInOut(duration: 0.25) : nil) {
+            proxy.scrollTo(lines[index].id, anchor: .center)
+        }
     }
 }

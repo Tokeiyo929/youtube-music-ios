@@ -92,7 +92,9 @@ final class MusicPlayerModel {
     private(set) var currentLyricIndex = 0
     private var lyricOffset: Double = 0
     var presentedSheet: PlayerSheet?
-    var shouldLoadSubtitles: Bool { mode == .video || presentedSheet?.id == PlayerSheet.lyrics.id }
+    var shouldLoadSubtitles: Bool {
+        (mode == .video && isSubtitlesOn) || (track.lyrics.isEmpty && presentedSheet?.id == PlayerSheet.lyrics.id)
+    }
 
     var lyricsFace: [LyricLine] { track.lyrics.isEmpty ? subtitleLyrics : track.lyrics }
     var selectedTab: MusicTab = .home
@@ -123,13 +125,14 @@ final class MusicPlayerModel {
     /// The fullscreen overlay's comments for the current video.
     var danmaku: [Danmaku] = []
 
-    /// feat 57 CC 字幕: the fullscreen caption overlay's cues for the
-    /// current video, and the persisted on/off switch (YTM shows captions
-    /// by default once an archive carries them).
-    var subtitleCues: [SubtitleCue] = []
-    /// feat 100: B站 CC/AI 字幕生成的歌词行(worker 种子歌词为空时的兜底
-    /// 歌词面); 会话态, 曲目切换即清。只在此 bvid 的种子歌词为空时填充。
-    private(set) var subtitleLyrics: [LyricLine] = []
+    enum SubtitleLoadState {
+        case idle, loading, loaded, failed
+    }
+
+    private(set) var subtitleCues: [SubtitleCue] = []
+    private var subtitleLyrics: [LyricLine] = []
+    private(set) var subtitleLoadState = SubtitleLoadState.idle
+    @ObservationIgnored private var subtitleRequest: (id: UUID, task: Task<Void, Never>)?
     private(set) var isSubtitlesOn = UserDefaults.standard.object(forKey: "subtitle_cc_on") as? Bool ?? true
 
     /// Shows the confirmation and retires it two seconds later. The
@@ -1308,27 +1311,36 @@ final class MusicPlayerModel {
         danmaku = comments
     }
 
-    /// feat 57 CC 字幕: 跟 danmaku 同一生命周期 — 曲目切换的 .task(id:)
-    /// 唤起, 失败静默留空(存档无 CC 是常态)。同一 bvid 重播不清不重拉。
-    /// feat 100: 拉到的 cue 顺带喂歌词面 — 种子歌词为空时字幕行就是歌词
-    /// (时间轴随当前播放进度无缝重挂, active-line 与显示行同源)。
     func loadSubtitlesIfNeeded() async {
-        let bvid = track.bvid
-        let cid = track.cid
-        guard bvid != "0", cid != 0, subtitleCues.isEmpty else { return }
-        let cues = await musicService.loadSubtitles(bvid: bvid, cid: cid, note: note)
-        guard !Task.isCancelled, track.bvid == bvid, track.cid == cid, subtitleCues.isEmpty else { return }
-        subtitleCues = cues
-        adoptSubtitleLyrics(cues)
-    }
-
-    /// feat 100: cue → 歌词行进歌词面。种子歌词非空时不生成(worker 数据
-    /// 优先); 生成后重挂播放态时间轴——progress/isPlaying/offset 原样回填,
-    /// 播放头不动, 只是 lyricTimes 换成字幕行的时间戳。
-    private func adoptSubtitleLyrics(_ cues: [SubtitleCue]) {
-        subtitleLyrics = LyricLine.lines(fromSubtitleCues: cues)
-        playbackState.setLyricTimes(lyricsFace.map(\.seconds))
-        note("subtitle lyrics n=\(subtitleLyrics.count)")
+        let media = track.mediaID
+        guard media.bvid != "0", media.cid != 0, subtitleCues.isEmpty else { return }
+        if let subtitleRequest {
+            await subtitleRequest.task.value
+            return
+        }
+        let id = UUID()
+        subtitleLoadState = .loading
+        let task = Task {
+            defer { if subtitleRequest?.id == id { subtitleRequest = nil } }
+            do {
+                let cues = try await musicService.loadSubtitles(bvid: media.bvid, cid: media.cid)
+                guard !Task.isCancelled, subtitleRequest?.id == id else { return }
+                if subtitleCues.isEmpty {
+                    subtitleCues = cues
+                    if track.lyrics.isEmpty {
+                        subtitleLyrics = LyricLine.lines(fromSubtitleCues: cues)
+                        playbackState.setLyricTimes(subtitleLyrics.map(\.seconds))
+                    }
+                }
+                subtitleLoadState = .loaded
+            } catch {
+                guard !Task.isCancelled, subtitleRequest?.id == id else { return }
+                subtitleLoadState = .failed
+                note("subtitles failed \(error.localizedDescription)")
+            }
+        }
+        subtitleRequest = (id, task)
+        await task.value
     }
 
     private func resetTimeline(for track: DemoTrack) {
@@ -1354,9 +1366,12 @@ final class MusicPlayerModel {
         replaceItem(nil, on: videoPlayer, label: "video")
         backups.removeAll()
         if track.cid != target.cid { danmaku = [] }
-        if track.bvid != target.bvid || track.cid != target.cid {
+        if track.mediaID != target.mediaID {
+            subtitleRequest?.task.cancel()
+            subtitleRequest = nil
             subtitleCues = []
             subtitleLyrics = []
+            subtitleLoadState = .idle
         }
         track = target
         resetTimeline(for: target)
@@ -3754,7 +3769,7 @@ final class MusicPlayerModel {
     /// Jumps to a lyric line's timestamp (YouTube Music's tap-a-line-to-seek).
     /// Clamped against a zero duration; seek() keeps the playing state.
     func seekToLyric(seconds: Double) {
-        seek((seconds + playbackState.lyricOffset) / duration)
+        seekToSeconds(max(0, seconds + playbackState.lyricOffset))
     }
 
     /// feat 97 带进度分享: the timestamped link's landing seek — whole
