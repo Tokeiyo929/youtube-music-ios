@@ -665,6 +665,11 @@ final class MusicPlayerModel {
     /// unproven, so the smoke capture rides synthetic rows instead of the
     /// network leg.
     var harnessRegionRankRows: [BiliSearchItem]?
+    /// Test-only: 139 综合热门种子(nil=无种子,读侧正常拉取)。侧门直注
+    /// 免网络腿,与 harnessRegionRankRows 同契约。
+    var harnessPopularRows: [BiliSearchItem]?
+    /// Test-only: 139 入站必刷种子,同上。
+    var harnessPreciousRows: [BiliSearchItem]?
 
     /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
     /// the live AVPlayer as always). The bar's fraction arithmetic is

@@ -4484,6 +4484,57 @@ struct CorePlaybackTests {
         precondition(BiliRegionRank.requestURL()?.query == "rid=28&day=1",
                      "the URL pins rid=28 (music zone) and day=1 (probed richest day)")
 
+        // 139 hot-chart family (popular + precious): the envelope is
+        // data.list (NOT data-array like region), so an under-data decode
+        // never hits. Probed 2026-12-11: popular rows carry duration as a
+        // flat numeric second count (688); the same FlexibleSeconds also
+        // parses the "m:ss" string family so a region-shaped payload in a
+        // popular envelope still decodes. Rows with an empty bvid, a null
+        // duration or a zero count drop; null row entries are skipped.
+        let popularJSON = """
+        {"code":0,"data":{"list":[
+        {"bvid":"BV1GJ411x7h7","title":"晴天","author":"周杰伦","play":181731286,
+         "duration":269,"pic":"http://i0.hdslb.com/bfs/archive/p.jpg"},
+        {"bvid":"BV1numSec","title":"秒","author":"x","play":5,"duration":688,"pic":""},
+        {"bvid":"BV1strSec","title":"串","author":"x","play":6,"duration":"3:08","pic":""},
+        {"bvid":"","title":"no bvid","author":"x","play":1,"duration":60,"pic":""},
+        {"bvid":"BV1noDur","title":"nodur","author":"x","play":2,"pic":""},
+        null,
+        {"bvid":"BV1zero","title":"zero","author":"x","play":3,"duration":0,"pic":""}
+        ]}}
+        """
+        let popularRows = BiliPopularList.decodeRows(Data(popularJSON.utf8))
+        precondition(popularRows?.count == 3, "empty-bvid, null-duration, null and zero-duration rows drop")
+        precondition(popularRows?.first?.durationSeconds == 269
+                     && popularRows?.first?.title == "晴天"
+                     && popularRows?.first?.author == "周杰伦"
+                     && popularRows?.first?.play == 181731286, "flat numeric seconds and author/play land in the item")
+        precondition(popularRows?[1].durationSeconds == 688 && popularRows?[2].durationSeconds == 188,
+                     "numeric 688 stays flat; the m:ss string 3:08 parses to 188")
+        precondition(popularRows?.last?.pic?.absoluteString == "https://i0.hdslb.com/bfs/archive/p.jpg",
+                     "protocol-relative pic gains https")
+        // The precious envelope wraps extra title/explain fields before the
+        // list; the decode must survive and read the same list.
+        let preciousJSON = """
+        {"code":0,"data":{"title":"入站必刷","explain":"过去一个月内质量分最高的视频","list":[
+        {"bvid":"BV1prec","title":"必刷","author":"x","play":7,"duration":42,"pic":""}
+        ]}}
+        """
+        let preciousRows = BiliPopularList.decodeRows(Data(preciousJSON.utf8))
+        precondition(preciousRows?.first?.durationSeconds == 42 && preciousRows?.first?.title == "必刷",
+                     "the precious envelope's extra fields do not block the list")
+        let emptyListJSON = """
+        {"code":0,"data":{"list":[]}}
+        """
+        precondition(BiliPopularList.decodeRows(Data(emptyListJSON.utf8)) == [],
+                     "an empty list decodes empty (the degradation signal)")
+        let bareCodeJSON = """
+        {"code":0}
+        """
+        precondition(BiliPopularList.decodeRows(Data(bareCodeJSON.utf8)) == nil
+                     && BiliPopularList.decodeRows(Data("not-json".utf8)) == nil,
+                     "missing data or garbage bytes decode nil")
+
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """

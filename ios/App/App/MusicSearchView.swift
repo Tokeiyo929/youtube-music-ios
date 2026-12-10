@@ -52,6 +52,16 @@ struct MusicSearchView: View {
     @State private var latestLoading = false
     @State private var latestFailure = false
     @State private var latestTask: Task<Void, Never>?
+    /// 139 综合热门/入站必刷(feat 139):x/web-interface/popular 族双面,
+    /// 免签名同族端点,种子走 harness 侧门直注(与 regionRank 同契约)。
+    @State private var popularRows: [BiliSearchItem] = []
+    @State private var popularLoaded = false
+    @State private var popularLoading = false
+    @State private var popularFailure = false
+    @State private var preciousRows: [BiliSearchItem] = []
+    @State private var preciousLoaded = false
+    @State private var preciousLoading = false
+    @State private var preciousFailure = false
     /// 空态热词榜（YTM Trending searches 的同位面）：失败静默收场，不占
     /// 重试面——它是空态的点缀，历史列表与榜单才是主体。
     @State private var hotWords: [BiliHotWord] = []
@@ -383,11 +393,14 @@ struct MusicSearchView: View {
                 }
             }
             Section {
+                ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    chartChip("热门榜", selected: !chartShowsLatest && !chartShowsRegion) {
-                        guard chartShowsLatest || chartShowsRegion else { return }
+                    chartChip("热门榜", selected: !chartShowsLatest && !chartShowsRegion && !chartShowsPopular && !chartShowsPrecious) {
+                        guard chartShowsLatest || chartShowsRegion || chartShowsPopular || chartShowsPrecious else { return }
                         chartShowsLatest = false
                         chartShowsRegion = false
+                        chartShowsPopular = false
+                        chartShowsPrecious = false
                     }
                     // 135 音乐区分区榜：ranking/region rid=28 的周榜
                     // （day=1 实测行数最多），免签端点，行无 cid 走兜底链。
@@ -397,14 +410,26 @@ struct MusicSearchView: View {
                         chartShowsLatest = false
                         if !regionLoaded && !regionLoading { loadRegion() }
                     }
-                    chartChip("最新投稿", selected: chartShowsLatest) {
-                        guard !chartShowsLatest else { return }
-                        chartShowsLatest = true
+                    // 139 综合热门:popular?ps=20&pn=1 免签,行形状与 ranking 同族。
+                    chartChip("综合热门", selected: chartShowsPopular) {
+                        guard !chartShowsPopular else { return }
+                        chartShowsPopular = true
+                        chartShowsLatest = false
                         chartShowsRegion = false
-                        if !latestLoaded && !latestLoading { loadLatest(tids: latestTids) }
+                        chartShowsPrecious = false
+                        if !popularLoaded && !popularLoading { loadPopular() }
+                    }
+                    // 139 入站必刷:popular/precious 免签,data.title/explain 包裹。
+                    chartChip("入站必刷", selected: chartShowsPrecious) {
+                        guard !chartShowsPrecious else { return }
+                        chartShowsPrecious = true
+                        chartShowsLatest = false
+                        chartShowsRegion = false
+                        chartShowsPopular = false
+                        if !preciousLoaded && !preciousLoading { loadPrecious() }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 .listRowBackground(Color.clear)
 
                 if chartShowsRegion {
@@ -446,6 +471,36 @@ struct MusicSearchView: View {
                             chartRow(item, cid: nil)
                         }
                     }
+                } else if chartShowsPopular {
+                    if popularLoading {
+                        ProgressView("正在加载综合热门")
+                    } else if popularFailure {
+                        Button("重试加载综合热门") {
+                            popularFailure = false
+                            loadPopular()
+                        }
+                    } else if popularRows.isEmpty {
+                        Text("综合热门暂无内容").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(popularRows.prefix(20), id: \.bvid) { item in
+                            chartRow(item, cid: nil)
+                        }
+                    }
+                } else if chartShowsPrecious {
+                    if preciousLoading {
+                        ProgressView("正在加载入站必刷")
+                    } else if preciousFailure {
+                        Button("重试加载入站必刷") {
+                            preciousFailure = false
+                            loadPrecious()
+                        }
+                    } else if preciousRows.isEmpty {
+                        Text("入站必刷暂无内容").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(preciousRows.prefix(20), id: \.bvid) { item in
+                            chartRow(item, cid: nil)
+                        }
+                    }
                 } else {
                     if chartLoading || (!chartLoaded && !chartFailure) {
                         ProgressView("正在加载热门榜")
@@ -475,6 +530,18 @@ struct MusicSearchView: View {
                 chartShowsRegion = true
                 chartShowsLatest = false
                 loadRegion()
+            }
+        }
+        .task {
+            if player.harnessPopularRows != nil {
+                chartShowsPopular = true
+                loadPopular()
+            }
+        }
+        .task {
+            if player.harnessPreciousRows != nil {
+                chartShowsPrecious = true
+                loadPrecious()
             }
         }
     }
@@ -539,9 +606,57 @@ struct MusicSearchView: View {
         }
     }
 
+    /// 139 综合热门拉取:popularList 免签客户端,行数 0 即降级(置 failure)。
+    private func loadPopular() {
+        guard !popularLoaded, !popularLoading else { return }
+        popularLoading = true
+        Task {
+            defer { popularLoading = false }
+            if let seeds = player.harnessPopularRows {
+                player.harnessPopularRows = nil
+                popularRows = seeds
+                popularLoaded = true
+                return
+            }
+            do {
+                let rows = try await player.bili.popularList()
+                guard !Task.isCancelled else { return }
+                popularRows = rows
+                popularLoaded = true
+            } catch {
+                guard !Task.isCancelled else { return }
+                popularFailure = true
+            }
+        }
+    }
+
+    /// 139 入站必刷拉取:preciousPopular 免签客户端,契约同上。
+    private func loadPrecious() {
+        guard !preciousLoaded, !preciousLoading else { return }
+        preciousLoading = true
+        Task {
+            defer { preciousLoading = false }
+            if let seeds = player.harnessPreciousRows {
+                player.harnessPreciousRows = nil
+                preciousRows = seeds
+                preciousLoaded = true
+                return
+            }
+            do {
+                let rows = try await player.bili.preciousPopular()
+                guard !Task.isCancelled else { return }
+                preciousRows = rows
+                preciousLoaded = true
+            } catch {
+                guard !Task.isCancelled else { return }
+                preciousFailure = true
+            }
+        }
+    }
+
     private func chartRow(_ item: BiliSearchItem, cid: UInt64?) -> some View {
         RemoteTrackRow(item: item, cid: cid,
-                       album: chartShowsLatest ? "最新投稿" : (chartShowsRegion ? "音乐区榜" : "热门榜"),
+                       album: chartShowsLatest ? "最新投稿" : (chartShowsRegion ? "音乐区榜" : (chartShowsPopular ? "综合热门" : (chartShowsPrecious ? "入站必刷" : "热门榜"))),
                        showsMenu: true)
     }
 

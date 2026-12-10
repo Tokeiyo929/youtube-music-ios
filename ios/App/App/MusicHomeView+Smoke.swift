@@ -1115,6 +1115,14 @@ extension MusicHomeView {
             // finishSmoke 终局自 137 移交。
             print("HARNESS seasonShelfProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeasonShelfProbe() }
+        }, searchPopularProbe: {
+            // 139-search-popular (feat 139 热门榜单族) 尾窗: 138 移交链尾
+            // 后走双拍——拍1 harnessPopularRows 侧门直注两行, 呈搜索页
+            // (onAppear 消费点自掀综合热门面) 拍 chip 条+榜单三态;
+            // 拍2 harnessPreciousRows 直注入站必刷同法再拍; 还原关页+
+            // 种子净零; finishSmoke 终局自 138 移交。
+            print("HARNESS searchPopularProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSearchPopularProbe() }
         })
     }
 
@@ -6228,9 +6236,73 @@ extension MusicHomeView {
         TestHarness.seasonShelfReport = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("season shelf probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (138 移交自 137)。
-        TestHarness.finishSmoke()
         TestHarness.writeMarker(mode: "smoke", name: "138-space-open-restored")
+    }
+
+    // 139-search-popular (feat 139 热门榜单族): 链尾双拍净零探测——
+    // 拍1 harnessPopularRows 侧门直注两行 (免签名 popular 网络腿),
+    // 呈搜索页 onAppear 消费点自掀综合热门面, note 链报消费与行数;
+    // 拍2 harnessPreciousRows 直注入站必刷, 关页重呈触发新 .task 自掀;
+    // 还原关页+种子净零, 队列/播放全程未碰; done.txt 终局自 138 移交。
+    func runSearchPopularProbe() async {
+        // 链门: 138 的 restored marker (双门分离契约)。
+        print("HARNESS searchPopularProbe: waiting for 138 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("138-space-open-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.harnessSearchResults = nil
+
+        // 拍1: 综合热门面——种子直注, onAppear 消费点掀面渲染三行。
+        print("HARNESS searchPopularProbe: beat1 seed popular rows"); fflush(stdout)
+        player.harnessPopularRows = [
+            BiliSearchItem(bvid: "BV1probePopul01", title: "probe popular one", author: "probe author",
+                           durationSeconds: 688, pic: nil, play: 990683),
+            BiliSearchItem(bvid: "BV1probePopul02", title: "probe popular two", author: "probe author",
+                           durationSeconds: 269, pic: nil, play: 181731),
+        ]
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let consumed = player.harnessPopularRows == nil
+        print("HARNESS searchPopularProbe: beat1 presented consumed=\(consumed)"); fflush(stdout)
+        player.note("popular chart seeded consumed=\(consumed)")
+        TestHarness.writeMarker(mode: "smoke", name: "139-search-popular")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("139-search-popular") { cont.resume() }
+        }
+
+        // 拍2: 入站必刷——关页再呈触发新 .task (视图本地 @State 随视图
+        // 销毁, 重呈即回零态, 种子消费点自掀 precious 面)。
+        print("HARNESS searchPopularProbe: beat2 seed precious rows"); fflush(stdout)
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessPreciousRows = [
+            BiliSearchItem(bvid: "BV1probePreci01", title: "probe precious one", author: "probe author",
+                           durationSeconds: 245, pic: nil, play: 4212345),
+            BiliSearchItem(bvid: "BV1probePreci02", title: "probe precious two", author: "probe author",
+                           durationSeconds: 188, pic: nil, play: 15432),
+        ]
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let consumed2 = player.harnessPreciousRows == nil
+        print("HARNESS searchPopularProbe: beat2 presented consumed=\(consumed2)"); fflush(stdout)
+        player.note("precious chart seeded consumed=\(consumed2)")
+        TestHarness.writeMarker(mode: "smoke", name: "139-search-precious")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("139-search-precious") { cont.resume() }
+        }
+
+        // 还原: 关页 + 清种子/侧门, 净零。队列/播放本 probe 全程未碰。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessPopularRows = nil
+        player.harnessPreciousRows = nil
+        player.harnessSearchResults = nil
+        player.note("popular probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (139 移交自 138)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "139-search-precious-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
