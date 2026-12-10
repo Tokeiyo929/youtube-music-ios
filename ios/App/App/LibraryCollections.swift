@@ -145,12 +145,18 @@ struct SavedTracksPage: View {
                     }
                     .disabled(tracks.isEmpty)
                 }
-                if kind == .listenLater && !entries.isEmpty {
+                if kind == .listenLater {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Button("清空稍后听", role: .destructive) { player.clearListenLater() }
+                            // 剪贴板导入 (feat 125)：空列表也要能导——首条
+                            // 收藏恰恰发生在列表还空着的时候，入口不能压在
+                            // 非空条件下；清空保留原非空门。
+                            Button("从剪贴板导入") { player.importListenLaterFromClipboard() }
+                            if !entries.isEmpty {
+                                Button("清空稍后听", role: .destructive) { player.clearListenLater() }
+                            }
                         } label: {
-                            Image(systemName: "ellipsis.circle")
+                            Image(systemImage: "ellipsis.circle")
                         }
                         .accessibilityLabel("稍后听操作")
                     }

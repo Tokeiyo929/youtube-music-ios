@@ -3448,6 +3448,17 @@ struct CorePlaybackTests {
         precondition(PlaybackState.bvid(fromURL: "https://m.bilibili.com/video/BV5#frag") == "BV5", "the fragment terminator splits too")
         precondition(PlaybackState.bvid(fromURL: "https://example.com/video/BV3") == "BV3", "the parser reads the id regardless of host — catalog equality is the only gate")
         precondition(PlaybackState.bvid(fromURL: "https://www.bilibili.com/video/BV") == nil, "a bare BV prefix is not an id")
+        // feat 125 剪贴板导入：散文包链接、裸 URL、b23.tv 短链（无 /video/
+        // 段）、bvid= 查询参数、书名号裹裸 id，四腿提取；av 链接、裸前缀、
+        // 短 id 在散文语境里都按 12 位收口拒收。
+        precondition(PlaybackState.bvid(fromClipboard: "【标题】 https://www.bilibili.com/video/BV1GJ411x7h7?spm_id_from=abc 很好听") == "BV1GJ411x7h7", "share prose wraps the URL; the token parse reads through it")
+        precondition(PlaybackState.bvid(fromClipboard: "https://b23.tv/BV1GJ411x7h7") == "BV1GJ411x7h7", "the short link has no /video/ segment and still resolves")
+        precondition(PlaybackState.bvid(fromClipboard: "player?bvid=BV1GJ411x7h7&autoplay=1") == "BV1GJ411x7h7", "the query-parameter form resolves too")
+        precondition(PlaybackState.bvid(fromClipboard: "标题「BV1GJ411x7h7」很棒") == "BV1GJ411x7h7", "a bare id wrapped in prose brackets is the final fallback")
+        precondition(PlaybackState.bvid(fromClipboard: "https://www.bilibili.com/video/av12345") == nil, "av links are out of catalog scope")
+        precondition(PlaybackState.bvid(fromClipboard: "BV 只是缩写") == nil, "a bare prefix in prose is not an id")
+        precondition(PlaybackState.bvid(fromClipboard: "https://b23.tv/BV5") == nil, "the fallback legs close at the real 12-char id shape")
+        precondition(PlaybackState.bvid(fromClipboard: "") == nil, "an empty clipboard imports nothing")
         precondition(PlaybackState.m3uPlaylistName(text: "#EXTM3U\n#PLAYLIST: 夜跑 \n") == "夜跑", "the playlist name directive reads trimmed")
         precondition(PlaybackState.m3uPlaylistName(text: "#EXTM3U\n#PLAYLIST:\n#PLAYLIST:次名\n") == "次名", "a blank name line defers to the next directive")
         precondition(PlaybackState.m3uPlaylistName(text: "#EXTM3U\n") == nil, "no directive reads nil")

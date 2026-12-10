@@ -2213,6 +2213,24 @@ final class MusicPlayerModel {
         note("listen later cleared")
     }
 
+    /// 剪贴板导入 (feat 125)：从剪贴板文本提取一个 bvid 并置顶加入
+    /// 稍后听，YTM「添加到 YouTube Music」分享面的免 App Group 等价物
+    /// （extension 进程写不进 .standard，主 App 内读剪贴板是唯一活路）。
+    /// 结果走 showAppendToast（同 copyTrackLink 惯例）——成功报加入，
+    /// 提取不中报原因，UI 入口保持哑按钮。导入时标题/封面未知
+    /// （title(for:) 回退到 bvid），曲库命中行会自然盖住展示名。
+    func importListenLaterFromClipboard() {
+        guard let text = UIPasteboard.general.string,
+              let bvid = PlaybackState.bvid(fromClipboard: text) else {
+            Task { await showAppendToast("剪贴板里没有 B 站视频链接") }
+            return
+        }
+        LocalListenLater.add(bvid: bvid)
+        reloadListenLater()
+        note("listen later imported \(bvid)")
+        Task { await showAppendToast("已加入稍后听") }
+    }
+
     func isInListenLater(_ bvid: String) -> Bool {
         listenLaterBvids.contains(bvid)
     }
