@@ -1485,27 +1485,71 @@ enum LocalLibraryStore {
 }
 
 enum LocalQueueStore {
+    struct Snapshot {
+        let tracks: [DemoTrack]
+        let index: Int
+        let shuffledOrder: [Int]?
+        let id: String?
+    }
+
+    static let snapshotKey = "local_queue_snapshot"
+    static let cursorKey = "local_queue_cursor"
     static let tracksKey = "local_queue_tracks"
     static let indexKey = "local_queue_index"
 
-    static func queue(defaults: UserDefaults = .standard) -> [DemoTrack]? {
-        guard let data = defaults.data(forKey: tracksKey) else { return nil }
-        return try? JSONDecoder().decode([DemoTrack].self, from: data)
+    static func load(defaults: UserDefaults = .standard) -> Snapshot? {
+        if let record = defaults.dictionary(forKey: snapshotKey) {
+            guard let id = record["id"] as? String, let tracks = decode(record["tracks"] as? Data) else { return nil }
+            let cursor = defaults.dictionary(forKey: cursorKey)
+            // A cursor written for the previous queue cannot select a row in its replacement.
+            let matchingIndex = cursor?["id"] as? String == id ? cursor?["index"] as? Int : nil
+            let index = matchingIndex ?? (record["index"] as? Int ?? 0)
+            let order = record["shuffle"] as? [Int]
+            let validOrder: [Int]? = order.flatMap { values in
+                values.count == tracks.count && Set(values) == Set(tracks.indices) ? values : nil
+            }
+            return Snapshot(tracks: tracks, index: tracks.indices.contains(index) ? index : 0,
+                            shuffledOrder: validOrder, id: id)
+        }
+        guard let tracks = decode(defaults.data(forKey: tracksKey)) else { return nil }
+        let index = defaults.integer(forKey: indexKey)
+        return Snapshot(tracks: tracks, index: tracks.indices.contains(index) ? index : 0,
+                        shuffledOrder: nil, id: nil)
     }
 
-    static func index(defaults: UserDefaults = .standard) -> Int? {
-        guard defaults.object(forKey: indexKey) != nil else { return nil }
-        return max(defaults.integer(forKey: indexKey), 0)
+    private static func decode(_ data: Data?) -> [DemoTrack]? {
+        guard let data, let tracks = try? JSONDecoder().decode([DemoTrack].self, from: data),
+              !tracks.isEmpty else { return nil }
+        return tracks
     }
 
-    static func save(tracks: [DemoTrack], index: Int, defaults: UserDefaults = .standard) {
-        guard let data = try? JSONEncoder().encode(tracks) else { return }
-        defaults.set(data, forKey: tracksKey)
-        defaults.set(max(index, 0), forKey: indexKey)
+    @discardableResult
+    static func save(tracks: [DemoTrack], index: Int, shuffledOrder: [Int]?, defaults: UserDefaults = .standard) -> String? {
+        guard !tracks.isEmpty, let data = try? JSONEncoder().encode(tracks) else { return nil }
+        let id = UUID().uuidString
+        var snapshot: [String: Any] = ["id": id, "tracks": data, "index": index]
+        if let shuffledOrder { snapshot["shuffle"] = shuffledOrder }
+        defaults.set(snapshot, forKey: snapshotKey)
+        if defaults.object(forKey: tracksKey) != nil {
+            defaults.removeObject(forKey: tracksKey)
+            defaults.removeObject(forKey: indexKey)
+        }
+        return id
     }
 
-    static func saveIndex(_ index: Int, defaults: UserDefaults = .standard) {
-        defaults.set(max(index, 0), forKey: indexKey)
+    static func saveIndex(_ index: Int, id: String, defaults: UserDefaults = .standard) {
+        let cursor: [String: Any] = ["id": id, "index": index]
+        defaults.set(cursor, forKey: cursorKey)
+    }
+
+    static func saveOrder(_ order: [Int]?, id: String, defaults: UserDefaults = .standard) {
+        guard var snapshot = defaults.dictionary(forKey: snapshotKey), snapshot["id"] as? String == id else { return }
+        if let order {
+            snapshot["shuffle"] = order
+        } else {
+            snapshot.removeValue(forKey: "shuffle")
+        }
+        defaults.set(snapshot, forKey: snapshotKey)
     }
 }
 

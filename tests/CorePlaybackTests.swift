@@ -3312,34 +3312,44 @@ struct CorePlaybackTests {
             preconditionFailure("isolated defaults suite missing")
         }
         defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalQueueStore.queue(defaults: defaults) == nil, "no queue stored yet")
-        precondition(LocalQueueStore.index(defaults: defaults) == nil, "no index stored yet")
+        precondition(LocalQueueStore.load(defaults: defaults) == nil, "no queue stored yet")
 
         let track = DemoTrack.bilibiliSample
-        LocalQueueStore.save(tracks: [track, track], index: 5, defaults: defaults)
-        let restored = LocalQueueStore.queue(defaults: defaults) ?? []
-        precondition(restored.count == 2, "both rows survive the round trip")
-        precondition(restored[0].bvid == track.bvid && restored[0].cid == track.cid, "the row's identity survives")
-        precondition(restored[0].title == track.title && restored[0].artist == track.artist, "the row's text survives")
-        precondition(restored[0].lyrics.count == track.lyrics.count, "the lyrics survive")
-        precondition(restored[0].lyrics.map(\.seconds) == track.lyrics.map(\.seconds), "the lyric timeline survives")
-        precondition(restored[0].artworkURL == track.artworkURL, "the artwork survives")
-        precondition(LocalQueueStore.index(defaults: defaults) == 5, "the index persists")
-
         let encoded = try! JSONEncoder().encode(track)
         var legacy = try! JSONSerialization.jsonObject(with: encoded) as! [String: Any]
         legacy["audioURL"] = "https://example.com/old-demo.mp3"
         legacy["videoURL"] = "https://example.com/old-demo.mp4"
         legacy.removeValue(forKey: "version")
         defaults.set(try! JSONSerialization.data(withJSONObject: [legacy]), forKey: LocalQueueStore.tracksKey)
-        let oldTrack = LocalQueueStore.queue(defaults: defaults)?.first
-        precondition(oldTrack?.bvid == track.bvid && oldTrack?.version == "", "legacy queues still reopen")
-
         defaults.set(-3, forKey: LocalQueueStore.indexKey)
-        precondition(LocalQueueStore.index(defaults: defaults) == 0, "a negative index clamps to zero")
+        let old = LocalQueueStore.load(defaults: defaults)
+        precondition(old?.tracks.first?.bvid == track.bvid && old?.tracks.first?.version == "", "legacy queues still reopen")
+        precondition(old?.index == 0, "a negative legacy index clamps to zero")
 
-        defaults.set(Data("not json".utf8), forKey: LocalQueueStore.tracksKey)
-        precondition(LocalQueueStore.queue(defaults: defaults) == nil, "an unparsable snapshot reads as unstored")
+        let id = LocalQueueStore.save(tracks: [track, track], index: 1, shuffledOrder: [1, 0], defaults: defaults)!
+        let snapshot = LocalQueueStore.load(defaults: defaults)
+        let restored = snapshot?.tracks ?? []
+        precondition(restored.count == 2, "both rows survive the round trip")
+        precondition(restored[0].bvid == track.bvid && restored[0].cid == track.cid, "the row's identity survives")
+        precondition(restored[0].title == track.title && restored[0].artist == track.artist, "the row's text survives")
+        precondition(restored[0].lyrics.count == track.lyrics.count, "the lyrics survive")
+        precondition(restored[0].lyrics.map(\.seconds) == track.lyrics.map(\.seconds), "the lyric timeline survives")
+        precondition(restored[0].artworkURL == track.artworkURL, "the artwork survives")
+        precondition(snapshot?.index == 1 && snapshot?.shuffledOrder == [1, 0], "cursor and shuffle order reopen together")
+
+        LocalQueueStore.saveIndex(0, id: id, defaults: defaults)
+        precondition(LocalQueueStore.load(defaults: defaults)?.index == 0, "the cursor updates independently")
+        LocalQueueStore.saveOrder(nil, id: id, defaults: defaults)
+        precondition(LocalQueueStore.load(defaults: defaults)?.shuffledOrder == nil, "disabling shuffle clears its saved order")
+
+        LocalQueueStore.save(tracks: [track, track], index: 1, shuffledOrder: [1, 1], defaults: defaults)
+        let replacement = LocalQueueStore.load(defaults: defaults)
+        precondition(replacement?.index == 1, "a previous queue cursor cannot select a replacement row")
+        precondition(replacement?.shuffledOrder == nil, "duplicate positions are discarded")
+
+        let corrupt: [String: Any] = ["id": "bad", "tracks": Data("not json".utf8)]
+        defaults.set(corrupt, forKey: LocalQueueStore.snapshotKey)
+        precondition(LocalQueueStore.load(defaults: defaults) == nil, "an unparsable snapshot reads as unstored")
 
         // Duration headline (YouTube Music's playlist length line):
         // sub-minute queues stay bare, the minute rounding rounds up at

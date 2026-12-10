@@ -311,23 +311,9 @@ final class MusicPlayerModel {
     private(set) var queueRevision = 0
     // The shuffle order points to queue positions so identical tracks retain separate slots.
     private var shuffledOrder: [Int]?
-    private(set) var queue: [DemoTrack] = [.bilibiliSample] {
-        didSet {
-            queueRevision += 1
-            queueUndoSnapshot = nil
-            shuffledOrder = nil
-            guard !queue.isEmpty else { return }
-            LocalQueueStore.save(tracks: queue, index: queueIndex)
-        }
-    }
-    private(set) var queueIndex = 0 {
-        didSet {
-            if isShuffle && shuffledOrder == nil {
-                shuffledOrder = makeShuffleOrder(startingAt: queueIndex)
-            }
-            LocalQueueStore.saveIndex(queueIndex)
-        }
-    }
+    @ObservationIgnored private var persistedQueueID: String?
+    private(set) var queue: [DemoTrack] = [.bilibiliSample]
+    private(set) var queueIndex = 0
     private(set) var playCounts: [String: Int] = [:]
     var elapsedSeconds: Double { progress * duration }
     /// feat 53 进度条缓冲段: the active item's loaded ranges compressed
@@ -393,7 +379,7 @@ final class MusicPlayerModel {
     private var countedSelection: UUID?
 
     init() {
-        let restored = LocalQueueStore.queue()
+        let restored = LocalQueueStore.load()
         audioPlayer = AVPlayer()
         videoPlayer = AVPlayer()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -430,16 +416,18 @@ final class MusicPlayerModel {
         let savedLibrary = LocalLibraryStore.load()
         let loaded = savedLibrary ?? []
         let savedIDs = Set(loaded.map(\.mediaID))
-        let oldTracks = (restored ?? []).filter { !savedIDs.contains($0.mediaID) }
+        let oldTracks = (restored?.tracks ?? []).filter { !savedIDs.contains($0.mediaID) }
         let initial = DemoTrack.mergingCatalog(oldTracks, into: loaded, addingNewTracks: true)
         setLibrary(initial.isEmpty ? [.bilibiliSample] : initial, persist: !oldTracks.isEmpty)
-        if let restored, !restored.isEmpty {
-            let savedIndex = LocalQueueStore.index() ?? 0
-            queue = restored
-            queueIndex = restored.indices.contains(savedIndex) ? savedIndex : 0
+        if let restored {
+            queue = restored.tracks
+            queueIndex = restored.index
+            persistedQueueID = restored.id
+            if isShuffle { shuffledOrder = restored.shuffledOrder }
         }
         if isShuffle && shuffledOrder == nil {
             shuffledOrder = makeShuffleOrder(startingAt: queueIndex)
+            if restored != nil { persistShuffleOrder() }
         }
         refreshCacheStats()
         prepareTrack(queue[queueIndex])
@@ -648,7 +636,7 @@ final class MusicPlayerModel {
     /// index 0. Runs inside the model because the queue setter is
     /// private(set) — the probe only sees the published reads.
     func harnessShowSampleHead() {
-        queue.insert(.bilibiliSample, at: 0)
+        replaceQueue(with: [.bilibiliSample] + queue, at: 0)
         // 47609266479 铁证: play(at:0) mounts the sample's item, and under
         // the CI CDN gauntlet it resolved to a dead stream — watchItem's
         // status subscriber burned through the backup CDNs and
@@ -658,7 +646,6 @@ final class MusicPlayerModel {
         // only reads track.lyrics (LyricsView has no isPlaying dependency),
         // so mirror play's synchronous side — track + resetTimeline, no
         // stream mount, no item — and let the paused sample show its lines.
-        queueIndex = 0
         track = .bilibiliSample
         resetTimeline(for: .bilibiliSample)
         print("HARNESS showSampleHead: track=\(track.title) lyrics=\(track.lyrics.count) index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
@@ -674,7 +661,7 @@ final class MusicPlayerModel {
     /// shows four tappable rows beside the player column.
     func harnessSeedIpadPane() {
         let base = DemoTrack.bilibiliSample
-        queue = (0..<5).map { i -> DemoTrack in
+        let rows = (0..<5).map { i -> DemoTrack in
             guard i > 0 else { return base }
             return DemoTrack(
                 title: "样例接续 \(i)",
@@ -692,8 +679,8 @@ final class MusicPlayerModel {
                 lyricsTranslation: base.lyricsTranslation
             )
         }
+        replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
-        queueIndex = 0
         track = base
         resetTimeline(for: base)
         print("HARNESS ipad pane seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
@@ -713,10 +700,10 @@ final class MusicPlayerModel {
     /// track is untouched; the row titles stay ASCII because
     /// swiftui-cjk-minimumscalefactor drops glyphs under compression, and
     /// the capture sits in the queue sheet's toolbar chip row). The seed
-    /// rides the same persisted didSet path every queue mutation uses.
+    /// uses the same queue replacement as playlist playback.
     func harnessSeedQueue() {
         let base = DemoTrack.bilibiliSample
-        queue = (0..<5).map { i -> DemoTrack in
+        let rows = (0..<5).map { i -> DemoTrack in
             DemoTrack(
                 title: "row\(i)",
                 artist: base.artist,
@@ -731,8 +718,8 @@ final class MusicPlayerModel {
                 lyricsTranslation: base.lyricsTranslation
             )
         }
+        replaceQueue(with: rows, at: 2)
         seedFixtureLibrary()
-        queueIndex = 2
         print("HARNESS queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
@@ -744,7 +731,7 @@ final class MusicPlayerModel {
     /// ASCII row0..row5 so the set-identity assertion has distinct members.
     func harnessSeedShuffleQueue() {
         let base = DemoTrack.bilibiliSample
-        queue = (0..<6).map { i -> DemoTrack in
+        let rows = (0..<6).map { i -> DemoTrack in
             DemoTrack(
                 title: "row\(i)",
                 artist: base.artist,
@@ -759,8 +746,8 @@ final class MusicPlayerModel {
                 lyricsTranslation: base.lyricsTranslation
             )
         }
+        replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
-        queueIndex = 0
         print("HARNESS shuffle queue seed: index=\(queueIndex) count=\(queue.count) cid=\(base.cid)"); fflush(stdout)
     }
 
@@ -772,7 +759,7 @@ final class MusicPlayerModel {
     /// uniqueness assertion has exactly five distinct keys after the fold.
     func harnessSeedDedupeQueue() {
         let base = DemoTrack.bilibiliSample
-        queue = (0..<6).map { i -> DemoTrack in
+        let rows = (0..<6).map { i -> DemoTrack in
             DemoTrack(
                 title: "row\(i)",
                 artist: base.artist,
@@ -787,8 +774,8 @@ final class MusicPlayerModel {
                 lyricsTranslation: base.lyricsTranslation
             )
         }
+        replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
-        queueIndex = 0
         print("HARNESS dedupe queue seed: index=\(queueIndex) count=\(queue.count) dupAt=2"); fflush(stdout)
     }
 
@@ -799,7 +786,7 @@ final class MusicPlayerModel {
     /// out unchanged. The playing cursor parks at 0 like the dedupe seed.
     func harnessSeedFavImportQueue() {
         let base = DemoTrack.bilibiliSample
-        queue = (0..<3).map { i -> DemoTrack in
+        let rows = (0..<3).map { i -> DemoTrack in
             DemoTrack(
                 title: "fav\(i)",
                 artist: base.artist,
@@ -814,8 +801,8 @@ final class MusicPlayerModel {
                 lyricsTranslation: base.lyricsTranslation
             )
         }
+        replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
-        queueIndex = 0
         print("HARNESS fav import queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
@@ -840,12 +827,7 @@ final class MusicPlayerModel {
             setLibrary(libraryBeforeFixture, persist: false)
             self.libraryBeforeFixture = nil
         }
-        if let rows = storedRows as? [DemoTrack] {
-            queue = rows
-        } else {
-            queue = [.bilibiliSample]
-        }
-        queueIndex = storedIndex
+        replaceQueue(with: storedRows as? [DemoTrack] ?? [.bilibiliSample], at: storedIndex)
         if let restored = storedTrack as? DemoTrack {
             track = restored
             resetTimeline(for: restored)
@@ -860,7 +842,7 @@ final class MusicPlayerModel {
     /// at 0 like the fav-import seed.
     func harnessSeedLikedQueue() {
         let base = DemoTrack.bilibiliSample
-        queue = (0..<3).map { i -> DemoTrack in
+        let rows = (0..<3).map { i -> DemoTrack in
             DemoTrack(
                 title: "like\(i)",
                 artist: base.artist,
@@ -875,8 +857,8 @@ final class MusicPlayerModel {
                 lyricsTranslation: base.lyricsTranslation
             )
         }
+        replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
-        queueIndex = 0
         print("HARNESS liked queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
@@ -886,7 +868,7 @@ final class MusicPlayerModel {
     /// need no mount leg — they are offset per row for distinctness.
     func harnessSeedBrowseQueue() {
         let base = DemoTrack.bilibiliSample
-        queue = (0..<4).map { i -> DemoTrack in
+        let rows = (0..<4).map { i -> DemoTrack in
             // 显式类型注解的 let 切断闭包泛型上下文:裸尾表达式 DemoTrack(
             // ...) 与 map 重载组合把类型检查拖进指数爆炸 (CI 868:9 超时),
             // 括号分治救不了,声明式分治才是铁招。
@@ -906,8 +888,8 @@ final class MusicPlayerModel {
                 lyricsTranslation: base.lyricsTranslation
             )
         }
+        replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
-        queueIndex = 0
         print("HARNESS browse queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
@@ -1748,6 +1730,7 @@ final class MusicPlayerModel {
             shuffledOrder = order
             queueRevision += 1
             queueUndoSnapshot = nil
+            persistShuffleOrder()
         } else {
             keepQueueRows(order)
         }
@@ -1759,9 +1742,39 @@ final class MusicPlayerModel {
             let newPositions = Dictionary(uniqueKeysWithValues: indices.enumerated().map { ($1, $0) })
             return order.compactMap { newPositions[$0] }
         }
-        queue = indices.map { queue[$0] }
-        shuffledOrder = survivingOrder
-        queueIndex = current
+        replaceQueue(with: indices.map { queue[$0] }, at: current, shuffled: survivingOrder)
+    }
+
+    private func replaceQueue(with rows: [DemoTrack], at index: Int, shuffled: [Int]? = nil) {
+        guard !rows.isEmpty else { return }
+        queue = rows
+        queueIndex = rows.indices.contains(index) ? index : 0
+        shuffledOrder = isShuffle ? (shuffled ?? makeShuffleOrder(startingAt: queueIndex)) : nil
+        queueRevision += 1
+        queueUndoSnapshot = nil
+        persistQueue()
+    }
+
+    private func persistQueue() {
+        persistedQueueID = LocalQueueStore.save(tracks: queue, index: queueIndex, shuffledOrder: shuffledOrder)
+    }
+
+    private func persistShuffleOrder() {
+        if let persistedQueueID {
+            LocalQueueStore.saveOrder(shuffledOrder, id: persistedQueueID)
+        } else {
+            persistQueue()
+        }
+    }
+
+    private func selectQueueIndex(_ index: Int) {
+        guard queueIndex != index || persistedQueueID == nil else { return }
+        queueIndex = index
+        if let persistedQueueID {
+            LocalQueueStore.saveIndex(index, id: persistedQueueID)
+        } else {
+            persistQueue()
+        }
     }
 
     func clearUpNext() {
@@ -1795,6 +1808,7 @@ final class MusicPlayerModel {
         shuffledOrder = isShuffle ? makeShuffleOrder(startingAt: queueIndex) : nil
         queueRevision += 1
         LocalPlaybackModeStore.save(shuffle: isShuffle)
+        persistShuffleOrder()
         note("shuffle \(isShuffle ? "on" : "off")")
     }
 
@@ -1831,14 +1845,14 @@ final class MusicPlayerModel {
                 await play(at: index)
             }
         } else {
-            insertQueueRows([track])
+            insertQueueRows([track], selectInserted: true)
             await play(at: queue.count - 1)
         }
     }
 
     func playTracks(_ rows: [DemoTrack], startingAt index: Int = 0) async {
         guard rows.indices.contains(index) else { return }
-        queue = rows
+        replaceQueue(with: rows, at: index)
         await play(at: index)
     }
 
@@ -1859,7 +1873,7 @@ final class MusicPlayerModel {
         // Park the outgoing track's position before leaving it; resume stores
         // survive relaunches so reopening a long track continues where it left.
         saveResumePosition()
-        queueIndex = index
+        selectQueueIndex(index)
         prepareTrack(queue[index])
         if !isIncognitoOn { rememberTracks([track]) }
         note("switch \(track.bvid)")
@@ -2405,7 +2419,7 @@ final class MusicPlayerModel {
         note("playlist group \(group) renamed to \(trimmed)")
     }
 
-    private func insertQueueRows(_ rows: [DemoTrack], next: Bool = false) {
+    private func insertQueueRows(_ rows: [DemoTrack], next: Bool = false, selectInserted: Bool = false) {
         guard !rows.isEmpty else { return }
         let index = next ? (PlaybackState.insertNextPosition(count: queue.count, playing: queueIndex) ?? queue.count)
                          : queue.count
@@ -2415,9 +2429,9 @@ final class MusicPlayerModel {
             shifted.insert(contentsOf: index..<(index + rows.count), at: position)
             return shifted
         }
-        queue.insert(contentsOf: rows, at: index)
-        shuffledOrder = updatedOrder
-        if isShuffle && shuffledOrder == nil { shuffledOrder = makeShuffleOrder(startingAt: queueIndex) }
+        var updatedRows = queue
+        updatedRows.insert(contentsOf: rows, at: index)
+        replaceQueue(with: updatedRows, at: selectInserted ? index : queueIndex, shuffled: updatedOrder)
     }
 
     func appendToQueue(_ rows: [DemoTrack]) async {
@@ -2959,7 +2973,7 @@ final class MusicPlayerModel {
         if let existing = searchResultIndex(item, cid: cid) {
             await play(at: existing, startAt: startAt)
         } else {
-            insertQueueRows([Self.searchTrack(item, cid: cid, album: album)])
+            insertQueueRows([Self.searchTrack(item, cid: cid, album: album)], selectInserted: true)
             await play(at: queue.count - 1, startAt: startAt)
         }
     }
@@ -3022,7 +3036,7 @@ final class MusicPlayerModel {
     /// still extends for this new seed.
     func seedRadio(from seed: DemoTrack) async {
         radioBvids.removeAll()
-        queue = [seed]
+        replaceQueue(with: [seed], at: 0)
         let revision = queueRevision
         await play(at: 0)
         guard !Task.isCancelled, queueRevision == revision, track.mediaID == seed.mediaID else { return }
@@ -3525,9 +3539,7 @@ final class MusicPlayerModel {
     @discardableResult
     func undoQueueChange() -> Bool {
         guard let undo = queueUndoOffer else { return false }
-        queue = undo.rows
-        shuffledOrder = isShuffle ? undo.shuffledOrder : nil
-        queueIndex = undo.index
+        replaceQueue(with: undo.rows, at: undo.index, shuffled: undo.shuffledOrder)
         note("queue change undone")
         return true
     }
@@ -4919,10 +4931,8 @@ extension MusicPlayerModel {
         let id = UUID().uuidString
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).wav")
         defer {
-            queue = savedRows
             isShuffle = savedShuffle
-            shuffledOrder = savedShuffleOrder
-            queueIndex = savedIndex
+            replaceQueue(with: savedRows, at: savedIndex, shuffled: savedShuffleOrder)
             prepareTrack(savedTrack)
             repeatMode = savedRepeat
             isRadioOn = savedRadio
@@ -4952,8 +4962,7 @@ extension MusicPlayerModel {
         isShuffle = false
         isRadioOn = false
         mode = .audio
-        queue = fixture
-        queueIndex = 0
+        replaceQueue(with: fixture, at: 0)
         prepareTrack(fixture[0])
         seekToTimestamp(seconds: 1)
         replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
@@ -4980,7 +4989,7 @@ extension MusicPlayerModel {
             return false
         }
 
-        queueIndex = 0
+        selectQueueIndex(0)
         prepareTrack(queue[0])
         repeatMode = .one
         replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
