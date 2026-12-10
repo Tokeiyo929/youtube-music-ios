@@ -528,11 +528,13 @@ final class MusicPlayerModel {
     }
 
     /// feat 120: Live Activity 按钮命令与锁屏系统遥控落同一批入口——
-    /// play/pause 共享 togglePlayback, 下一首共享 skipForward。
+    /// play/pause 共享 togglePlayback, 下一首共享 skipForward; feat 121
+    /// 补 prev 共享 skipBackward (桌面播控 Widget 的交互按钮同线串)。
     func applyActivityCommand(_ command: ActivityCommand) {
         switch command {
         case .playPause: togglePlayback()
         case .next: Task { await skipForward() }
+        case .prev: Task { await skipBackward() }
         }
     }
 

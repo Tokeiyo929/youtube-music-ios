@@ -2576,10 +2576,12 @@ enum SpotlightRoute {
 /// feat 120 锁屏/灵动岛播控: the Live Activity control buttons ride one
 /// NotificationCenter wire string ("activity:<cmd>"), routed by the same
 /// prefix scheme as SpotlightRoute. Pure string work so the core pins
-/// hold the wire without AppIntents in the core compile.
+/// hold the wire without AppIntents in the core compile. feat 121 补 prev:
+/// 桌面播控 Widget 的交互按钮走同一条线串。
 enum ActivityCommand: String {
     case playPause
     case next
+    case prev
 
     /// Unknown suffixes reject — a stale widget payload must not fire a
     /// random command; an unprefixed string stays unrouted (Spotlight's

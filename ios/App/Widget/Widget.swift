@@ -128,21 +128,25 @@ struct QuickPlayWidget: Widget {
 }
 
 /// 播放控制面板 (YTM's media controls widget): 上一首/播放暂停/下一首
-/// 三个 transport 按钮, 点按即开 App 执行命令。没有 App Group 可用,
-/// 按钮不知道当前是否在播, 中键固定 playpause 双态字形由 App 自行
-/// 判定 (与系统媒体遥控的合一切换同形)。
+/// 三个 transport 按钮。feat 121 交互化——按钮从 youtubemusic://command
+/// 的 Link 换成 AudioPlaybackIntent 的真 Button: 点击在 App 进程内后台
+/// 执行, 不再前台化; 命令走 ActivityCommandBus 同一条线串, 与 Live
+/// Activity 播控按钮 (feat 120) 共面。没有 App Group 可用, 按钮不知道
+/// 当前是否在播, 中键固定 playpause 双态字形由 App 自行判定 (与系统
+/// 媒体遥控的合一切换同形)。
 private struct WidgetCommandButton: View {
     let icon: String
-    let action: String
+    let command: String
 
     var body: some View {
-        Link(destination: URL(string: "youtubemusic://command?action=\(action)")!) {
+        Button(intent: PlaybackControlIntent(command: command)) {
             Image(systemName: icon)
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.12)))
         }
+        .buttonStyle(.plain)
     }
 }
 
@@ -155,9 +159,9 @@ struct PlaybackControlWidgetRootView: View {
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.white.opacity(0.75))
             HStack(spacing: 10) {
-                WidgetCommandButton(icon: "backward.fill", action: "previous")
-                WidgetCommandButton(icon: "playpause.fill", action: "playpause")
-                WidgetCommandButton(icon: "forward.fill", action: "next")
+                WidgetCommandButton(icon: "backward.fill", command: "prev")
+                WidgetCommandButton(icon: "playpause.fill", command: "playPause")
+                WidgetCommandButton(icon: "forward.fill", command: "next")
             }
         }
         .containerBackground(for: .widget) { Color(red: 0.08, green: 0.08, blue: 0.10) }

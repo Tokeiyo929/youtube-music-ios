@@ -5198,7 +5198,9 @@ struct CorePlaybackTests {
                      "the wire form routes to the play/pause command")
         precondition(ActivityCommand.route("activity:next") == .next,
                      "the wire form routes to the next-track command")
-        precondition(ActivityCommand.route("activity:prev") == nil,
+        precondition(ActivityCommand.route("activity:prev") == .prev,
+                     "feat 121 the desktop widget's back button rides the same wire")
+        precondition(ActivityCommand.route("activity:shuffle") == nil,
                      "an unknown suffix rejects instead of firing a random command")
         precondition(ActivityCommand.route("activity:") == nil,
                      "a bare prefix routes to nothing")
