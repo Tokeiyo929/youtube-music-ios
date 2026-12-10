@@ -761,7 +761,7 @@ enum BiliRanking {
 /// 元信息。整条数组走宽容习惯——id 数字漂移成字符串、media_count 缺失
 /// 都不陪葬（tolerant-decode 铁律：一条硬 try 就能炸掉整个列表）；缺
 /// title/id 的行剔除。空列表是合法 decode（账号无自建收藏夹）。
-struct BiliFavFolderSummary: Equatable {
+struct BiliFavFolderSummary: Identifiable, Equatable {
     let id: String
     let title: String
     let mediaCount: Int

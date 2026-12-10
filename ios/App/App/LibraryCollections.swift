@@ -426,11 +426,15 @@ struct FavFolderPickerSheet: View {
                         Button("重试") { player.loadFavFolders() }
                     }
                 case .loaded:
-                    if player.favFolders.isEmpty {
+                    // List+switch 深上下文里 ForEach 对成员属性的泛型推断悬崖:
+                    // keypath \.id 推不出 → Data 重载淘汰,级联飘到 Binding 重载。
+                    // 局部 let 提取具体数组类型一刀切开(同 QueueView 悬崖家族)。
+                    let folders = player.favFolders
+                    if folders.isEmpty {
                         Text("没有自建收藏夹")
                             .foregroundStyle(Color.secondary)
                     }
-                    ForEach(player.favFolders, id: \.id) { folder in
+                    ForEach(folders, id: \.id) { folder in
                         Button {
                             onPick(folder.id)
                             player.isFavPickerPresented = false
