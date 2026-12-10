@@ -99,6 +99,20 @@ final class MusicPlayerModel {
     private(set) var currentLyricIndex = 0
     private var lyricOffset: Double = 0
     var presentedSheet: PlayerSheet?
+
+    private func setSheet(_ sheet: PlayerSheet, isPresented: Bool) {
+        if isPresented { presentedSheet = sheet }
+        else if presentedSheet?.id == sheet.id { presentedSheet = nil }
+    }
+
+    /// feat 112 (账号页): same model-side sheet contract as the other
+    /// page sheets so the smoke probe can present the account page
+    /// directly (播放设置入口用同一个旗)。
+    var isAccountPresented: Bool {
+        get { presentedSheet?.id == PlayerSheet.account.id }
+        set { setSheet(.account, isPresented: newValue) }
+    }
+
     var shouldLoadSubtitles: Bool {
         (mode == .video && isSubtitlesOn) || (track.lyrics.isEmpty && presentedSheet?.id == PlayerSheet.lyrics.id)
     }
@@ -5234,11 +5248,6 @@ extension MusicPlayerModel {
 
 #if DEBUG
 extension MusicPlayerModel {
-    private func setSheet(_ sheet: PlayerSheet, isPresented: Bool) {
-        if isPresented { presentedSheet = sheet }
-        else if presentedSheet?.id == sheet.id { presentedSheet = nil }
-    }
-
     var isLyricsPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.lyrics.id }
         set { setSheet(.lyrics, isPresented: newValue) }
@@ -5282,14 +5291,6 @@ extension MusicPlayerModel {
     var isFavImportPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.favoritesImport.id }
         set { setSheet(.favoritesImport, isPresented: newValue) }
-    }
-
-    /// feat 112 (账号页): same model-side sheet contract as the other
-    /// page sheets so the smoke probe can present the account page
-    /// directly (播放设置入口用同一个旗)。
-    var isAccountPresented: Bool {
-        get { presentedSheet?.id == PlayerSheet.account.id }
-        set { setSheet(.account, isPresented: newValue) }
     }
 
     var isLikedPresented: Bool {
