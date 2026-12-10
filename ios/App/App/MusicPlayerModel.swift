@@ -314,6 +314,28 @@ final class MusicPlayerModel {
     private(set) var loudnessAmp: Float = 1.0
     private(set) var libraryTracks: [DemoTrack] = []
     @ObservationIgnored private var libraryOffsets: [DemoTrack.MediaID: Int] = [:]
+
+    /// Tracked revision the smoke harness bumps after writing the resume
+    /// store directly: UserDefaults writes aren't observable, so the shelf
+    /// needs an anchor flip to re-render (65's harnessRefreshPlaylists
+    /// precedent).
+    private(set) var resumeShelfRevision = 0
+
+    /// Continue-playing shelf for the home feed: saved breakpoints mapped to
+    /// library tracks, most recently saved first (LocalResumePosition's
+    /// order history) and library order for older installs. Reads
+    /// UserDefaults on demand; the isPlaying anchor keeps the row refreshing
+    /// across pause/track changes so a just-saved breakpoint floats up.
+    func resumeCandidates() -> [(DemoTrack, Double)] {
+        _ = isPlaying
+        _ = resumeShelfRevision
+        return LocalResumePosition.candidates(tracks: libraryTracks,
+                                              positions: LocalResumePosition.savedPositions(),
+                                              orderedKeys: LocalResumePosition.recentKeyOrder())
+    }
+
+    /// Re-render hook for the smoke harness after direct store writes.
+    func harnessRefreshResumeShelf() { resumeShelfRevision += 1 }
     private var libraryFirstIndex: [String: Int] = [:]
     private var libraryBeforeFixture: [DemoTrack]?
 

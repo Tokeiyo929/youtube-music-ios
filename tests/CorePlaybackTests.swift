@@ -69,6 +69,7 @@ struct CorePlaybackTests {
         playlistCoverStoreChecks()
         localDislikeStoreChecks()
         resumePositionChecks()
+        resumeCandidatesChecks()
         playHistoryChecks()
         playHistoryRemoveChecks()
         playHistoryGroupChecks()
@@ -328,6 +329,68 @@ struct CorePlaybackTests {
         LocalResumePosition.remove(part1, defaults: defaults)
         precondition(LocalResumePosition.position(for: part1, defaults: defaults) == nil, "the finished part restarts")
         precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 20, "removal leaves other parts intact")
+    }
+
+    /// Continue-playing shelf (LocalResumePosition.candidates): the offset
+    /// filter reuses resumeOffset's floor and tail margin, the order history
+    /// floats the most recently saved track first, installs without an
+    /// order history fall back to library order, and stale keys are skipped.
+    /// The save/remove writers keep the order list pruned and re-armed.
+    static func resumeCandidatesChecks() {
+        let base = DemoTrack.bilibiliSample
+        func row(_ title: String, _ cid: UInt64, _ duration: Double) -> DemoTrack {
+            DemoTrack(title: title, artist: base.artist, album: base.album, artworkURL: base.artworkURL,
+                      lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: base.bvid, cid: cid,
+                      duration: duration, version: base.version, lyricsTranslation: base.lyricsTranslation)
+        }
+        let alpha = row("甲", 1, 300)
+        let beta = row("乙", 2, 300)
+        let gamma = row("丙", 3, 300)
+        func key(_ track: DemoTrack) -> String { "\(track.bvid)/\(track.cid)" }
+        precondition(LocalResumePosition.candidates(tracks: [alpha], positions: [:]).isEmpty,
+                     "an empty store renders no shelf")
+        precondition(LocalResumePosition.candidates(tracks: [alpha], positions: [key(alpha): 2]).isEmpty,
+                     "an intro-sized breakpoint renders no shelf")
+        precondition(LocalResumePosition.candidates(tracks: [alpha], positions: [key(alpha): 295]).isEmpty,
+                     "a near-finished breakpoint renders no shelf")
+        precondition(LocalResumePosition.candidates(tracks: [alpha], positions: [key(alpha): 120]).count == 1,
+                     "a mid-track breakpoint renders the shelf")
+        let libraryOrder = LocalResumePosition.candidates(
+            tracks: [alpha, beta],
+            positions: [key(alpha): 60, key(beta): 90])
+        precondition(libraryOrder.map { $0.0.title } == ["甲", "乙"], "library order backs installs without history")
+        let recency = LocalResumePosition.candidates(
+            tracks: [alpha, beta],
+            positions: [key(alpha): 60, key(beta): 90],
+            orderedKeys: [key(beta), key(alpha)])
+        precondition(recency.map { $0.0.title } == ["乙", "甲"], "the order history floats the latest save first")
+        let stale = LocalResumePosition.candidates(
+            tracks: [alpha, beta, gamma],
+            positions: [key(alpha): 60, key(beta): 90, key(gamma): 100],
+            orderedKeys: [key(gamma), "BV1d6Et6WE8E/9", key(alpha)])
+        precondition(stale.map { $0.0.title } == ["丙", "甲", "乙"], "stale keys are skipped and library order drains the rest")
+        let missing = LocalResumePosition.candidates(
+            tracks: [alpha, beta],
+            positions: [key(beta): 90],
+            orderedKeys: [key(alpha), key(beta)])
+        precondition(missing.map { $0.0.title } == ["乙"], "an ordered key without a position is skipped")
+        // Writers keep the order list current: re-saving floats the key to
+        // the front and removing prunes it.
+        let suite = "coretest.resumeorder.\(UUID().uuidString)"
+        guard let orderDefaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { orderDefaults.removePersistentDomain(forName: suite) }
+        let first = DemoTrack.MediaID(bvid: "BV1d6Et6WE8E", cid: 11)
+        let second = DemoTrack.MediaID(bvid: "BV1d6Et6WE8E", cid: 12)
+        LocalResumePosition.save(first, seconds: 30, defaults: orderDefaults)
+        LocalResumePosition.save(second, seconds: 40, defaults: orderDefaults)
+        LocalResumePosition.save(first, seconds: 50, defaults: orderDefaults)
+        precondition(LocalResumePosition.recentKeyOrder(defaults: orderDefaults) ==
+                     ["BV1d6Et6WE8E/11", "BV1d6Et6WE8E/12"], "re-saving floats the key to the front")
+        LocalResumePosition.remove(first, defaults: orderDefaults)
+        precondition(LocalResumePosition.recentKeyOrder(defaults: orderDefaults) ==
+                     ["BV1d6Et6WE8E/12"], "removing prunes the order entry")
     }
 
     /// LocalQualityStore: nil until chosen, the pick persists, and clearing

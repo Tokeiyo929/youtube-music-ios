@@ -8,6 +8,8 @@ struct HomeFeedView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     startTiles
+                    let resume = player.resumeCandidates()
+                    if !resume.isEmpty { resumeShelf(resume) }
                     let recent = recentTracks
                     if !recent.isEmpty { recentShelf(recent) }
                     if !player.playlists.isEmpty { playlistShelf }
@@ -95,6 +97,55 @@ struct HomeFeedView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("快乐开始")
+    }
+
+    // MARK: - 继续播放 shelf (YTM's Continue watching row)
+
+    private func resumeShelf(_ candidates: [(DemoTrack, Double)]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("继续播放")
+                .font(.title3.weight(.bold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(candidates, id: \.0.bvid) { candidate in
+                        Button {
+                            Task { await player.playLibraryTrack(candidate.0) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                AsyncImage(url: candidate.0.artworkURL) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Color.gray.opacity(0.3)
+                                }
+                                .frame(width: 132, height: 132)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(alignment: .bottomLeading) {
+                                    Text("上次播到 \(PlaybackState.clockText(candidate.1))")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                                        .padding(6)
+                                }
+                                Text(candidate.0.title)
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(Color.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Text(candidate.0.artist)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 132)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("继续播放")
     }
 
     // MARK: - 最近播放 shelf
