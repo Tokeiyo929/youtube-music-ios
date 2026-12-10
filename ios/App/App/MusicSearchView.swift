@@ -699,6 +699,8 @@ struct SeasonDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     let season: BiliSeason
+    // feat 136 合集存为歌单：落表成功后按钮定格为已存态，防双击重复落表。
+    @State private var savedAsPlaylist = false
 
     var body: some View {
         List {
@@ -710,6 +712,20 @@ struct SeasonDetailView: View {
                 PlaylistPlaybackActions(tracks: tracks) {
                     dismiss()
                 }
+            }
+            // feat 136 合集存为歌单：整条合集一键落成本地歌单，歌单名
+            // 取合集标题、重名自动挪 " (n)"。YTM 专辑页 "保存到资料库"
+            // 的对应物——本 app 的落地面是 LocalPlaylistStore。
+            Section {
+                Button {
+                    let added = player.createPlaylist(named: season.title, tracks: tracks)
+                    if added > 0 { savedAsPlaylist = true }
+                } label: {
+                    Label(savedAsPlaylist ? "已存为歌单" : "存为歌单",
+                          systemImage: savedAsPlaylist ? "checkmark.circle.fill" : "square.and.arrow.down.on.square")
+                        .frame(minHeight: 44)
+                }
+                .disabled(tracks.isEmpty || savedAsPlaylist)
             }
             Section {
                 ForEach(season.items, id: \.bvid) { item in

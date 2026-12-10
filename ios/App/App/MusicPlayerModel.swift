@@ -2407,6 +2407,19 @@ final class MusicPlayerModel {
         addTracksToPlaylist(trimmed, tracks: [item])
     }
 
+    /// feat 136 合集存为歌单：合集/分 P 整条曲目一次性落成新歌单。重名
+    /// 走 uniqueName 挪到 "标题 (n)"，绝不并进既有表——save-as-new 的
+    /// 语义是建新表，不是往同名旧表尾部追加。空名/空曲目不动。
+    @discardableResult
+    func createPlaylist(named name: String, tracks: [DemoTrack]) -> Int {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !tracks.isEmpty else { return 0 }
+        let unique = LocalPlaylistStore.uniqueName(for: trimmed, existing: Set(playlists.map(\.name)))
+        LocalPlaylistStore.create(unique)
+        refreshPlaylists()
+        return addTracksToPlaylist(unique, tracks: tracks)
+    }
+
     @discardableResult
     func saveQueueAsPlaylist(named name: String) -> Int {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

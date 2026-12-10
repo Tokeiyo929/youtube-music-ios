@@ -149,6 +149,7 @@ struct CorePlaybackTests {
         spotlightCatalogChecks()
         activityCommandChecks()
         playlistSuggestionAdmissionsChecks()
+        uniquePlaylistNameChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -2495,6 +2496,20 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], disliked: [], limit: 3) == ["BVS1", "BVS2", "BVS3"], "the shelf truncates to the limit after dedupe")
         precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], disliked: [], limit: 0) == [], "a zero limit shelves nothing")
         precondition(PlaybackState.playlistSuggestionAdmissions(bvids: [], existing: [], queued: [], disliked: [], limit: 8) == [], "no candidates shelves nothing")
+    }
+
+    /// feat 136 合集存为歌单 (LocalPlaylistStore.uniqueName)：空闲名原样
+    /// 返回；重名从 " (2)" 起找第一个空位，跳过被占的后缀；前后空白收敛
+    /// 成 trimmed 再比对；空白名原样返回（落表侧的空名守卫自处理）。
+    static func uniquePlaylistNameChecks() {
+        precondition(LocalPlaylistStore.uniqueName(for: "夜跑", existing: []) == "夜跑", "a free name passes through untouched")
+        precondition(LocalPlaylistStore.uniqueName(for: "夜跑", existing: ["晨跑"]) == "夜跑", "a name colliding with nothing passes through")
+        precondition(LocalPlaylistStore.uniqueName(for: "夜跑", existing: ["夜跑"]) == "夜跑 (2)", "a taken name moves to the (2) suffix")
+        precondition(LocalPlaylistStore.uniqueName(for: "夜跑", existing: ["夜跑", "夜跑 (2)"]) == "夜跑 (3)", "the suffix walk skips occupied seats")
+        precondition(LocalPlaylistStore.uniqueName(for: "夜跑", existing: ["夜跑", "夜跑 (2)", "夜跑 (3)", "夜跑 (5)"]) == "夜跑 (4)", "the first free suffix wins over the highest")
+        precondition(LocalPlaylistStore.uniqueName(for: "  夜跑  ", existing: ["夜跑"]) == "夜跑 (2)", "surrounding whitespace trims before the collision check")
+        precondition(LocalPlaylistStore.uniqueName(for: "  夜跑  ", existing: []) == "夜跑", "whitespace-only surroundings trim on a free name too")
+        precondition(LocalPlaylistStore.uniqueName(for: "   ", existing: ["晨跑"]) == "", "a blank name stays blank for the caller's guard")
     }
 
     /// Playback-mode persistence (LocalPlaybackModeStore): the repeat mode

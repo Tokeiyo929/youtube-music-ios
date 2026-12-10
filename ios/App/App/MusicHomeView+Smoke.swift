@@ -1089,6 +1089,15 @@ extension MusicHomeView {
             // finishSmoke 终局自 134 移交。
             print("HARNESS searchRegionProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchRegionProbe() }
+        }, seasonSaveProbe: {
+            // 136-season-save (feat 136 合集存为歌单) 尾窗: 135 移交链尾
+            // 后走双拍——拍1 挂 .season sheet (合成三集, 走真实呈现链拍
+            // 「存为歌单」按钮与集行), 拍2 用视图同款 createPlaylist 落表
+            // (uniqueName 复算防撞名) 挂 .playlist sheet 拍新歌单全行,
+            // 还原 deletePlaylist 净零; 本体纯 LocalPlaylistStore 域,
+            // 无网络腿; finishSmoke 终局自 135 移交。
+            print("HARNESS seasonSaveProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSeasonSaveProbe() }
         })
     }
 
@@ -5991,9 +6000,79 @@ extension MusicHomeView {
         player.harnessRegionRankRows = nil
         player.harnessSearchResults = nil
         player.note("region probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (135 移交自 134)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局: 移交 136 (尾窗单点铁律, 全仓只留链尾一处)。
         TestHarness.writeMarker(mode: "smoke", name: "135-search-region-restored")
+    }
+
+    // 136-season-save (feat 136 合集存为歌单): 链尾双拍净零探测——
+    // 拍1 合成 BiliSeason 挂 .season sheet, 真实呈现链露出「存为歌单」
+    // 按钮与 3 集行 (probe 够不到视图本地 @State savedAsPlaylist, 按钮态
+    // 判据走 note 链报 store 落表结果); 拍2 用视图同款 createPlaylist
+    // 落表——uniqueName 复算撞名防静默, .playlist sheet 拍新歌单全行;
+    // 还原 deletePlaylist + 清 sheet, store 回零集; 本体无网络腿。
+    func runSeasonSaveProbe() async {
+        // 链门: 135 的 restored marker (双门分离契约)。
+        print("HARNESS seasonSaveProbe: waiting for 135 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("135-search-region-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 与前次 run 撞名歌单先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.deletePlaylist("probeSeasonSet")
+        player.deletePlaylist("probeSeasonSet (2)")
+
+        // 拍1: 合集详情面——三集合成行, cid 直注跳 firstCID 网络。
+        print("HARNESS seasonSaveProbe: beat1 present season sheet"); fflush(stdout)
+        let seasonItems = [
+            BiliSearchItem(bvid: "BV1probeSeason01", title: "probe season ep one", author: "probe uploader",
+                           durationSeconds: 305, pic: nil, play: 12000),
+            BiliSearchItem(bvid: "BV1probeSeason02", title: "probe season ep two", author: "probe uploader",
+                           durationSeconds: 642, pic: nil, play: 8000),
+            BiliSearchItem(bvid: "BV1probeSeason03", title: "probe season ep three", author: "probe uploader",
+                           durationSeconds: 198, pic: nil, play: 5000),
+        ]
+        let cids: [String: UInt64] = [
+            "BV1probeSeason01": 9101, "BV1probeSeason02": 9102, "BV1probeSeason03": 9103,
+        ]
+        let season = BiliSeason(id: 136, title: "probeSeasonSet", items: seasonItems, cids: cids)
+        player.presentedSheet = .season(season)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("season sheet presented rows=3")
+        TestHarness.writeMarker(mode: "smoke", name: "136-season-save")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("136-season-save") { cont.resume() }
+        }
+
+        // 拍2: 视图同款落表——按钮走 createPlaylist(named: season.title,
+        // tracks:), probe 复算 uniqueName 锚定新歌单名, .playlist sheet
+        // 拍落表结果 (3 行全在)。
+        print("HARNESS seasonSaveProbe: beat2 createPlaylist"); fflush(stdout)
+        let tracks = seasonItems.map {
+            player.searchTrack($0, cid: cids[$0.bvid] ?? 0, album: season.title, page: nil)
+        }
+        let expected = LocalPlaylistStore.uniqueName(for: season.title, existing: Set(player.playlists.map(\.name)))
+        let added = player.createPlaylist(named: season.title, tracks: tracks)
+        let savedRow = player.playlists.first { $0.name == expected }
+        let rowCount = savedRow?.bvids.count ?? 0
+        print("HARNESS seasonSaveProbe: beat2 added=\(added) name=\(expected) rows=\(rowCount)"); fflush(stdout)
+        player.note("saved playlist \(expected) added=\(added) rows=\(rowCount)")
+        if rowCount > 0 {
+            player.presentedSheet = .playlist(expected)
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+        TestHarness.writeMarker(mode: "smoke", name: "136-season-saved-list")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("136-season-saved-list") { cont.resume() }
+        }
+
+        // 还原: 删新歌单 + 清 sheet, store 净零; 队列/播放本 probe 全程未碰。
+        player.deletePlaylist(expected)
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("season save probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (136 移交自 135)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "136-season-save-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
