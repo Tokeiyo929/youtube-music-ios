@@ -639,6 +639,12 @@ struct SpaceVideosView: View {
     @State private var order: SpaceVideoSort = .pubdate
     @State private var pendingOrder: SpaceVideoSort?
     @State private var request: Task<Void, Never>?
+    // feat 106 关注行状态：relation 查询失败降级未关注（nil 查询不该
+    // 挡住投稿页呈现）；busy 防连点；hint 承载关注/取关成败文案（含
+    // 未登录指引，同 103/104 行内 hint 风格）。
+    @State private var isFollowed = false
+    @State private var isFollowBusy = false
+    @State private var followHint: String?
 
     private enum SpaceVideoSort: String, CaseIterable {
         case pubdate
@@ -661,6 +667,11 @@ struct SpaceVideosView: View {
                 ProgressView()
             } else {
                 VStack(spacing: 0) {
+                    if mid != nil {
+                        followHeader
+                            .padding(.horizontal, PlayerStyle.sidePadding)
+                            .padding(.top, 8)
+                    }
                     orderChips
                     if rows.isEmpty {
                         ContentUnavailableView("暂无投稿", systemImage: "person.crop.square")
@@ -732,9 +743,97 @@ struct SpaceVideosView: View {
             mid = resolved
             rows = fetched
             hasMoreResults = !fetched.isEmpty
+            // feat 106: mid 落定后补拉关注关系（查询失败降级未关注）。
+            await refreshRelation()
         } catch {
             guard !Task.isCancelled else { return }
             failureDetail = String(describing: error)
+        }
+    }
+
+    /// feat 106 关注行（B 站空间页的"关注 UP主"）：左侧 UP主身份、右侧
+    /// 关注/已关注胶囊。先查 x/relation 落初始态；点按走 relation/modify，
+    /// 未登录/风控给行内 hint（同 103/104 回报模式）。
+    private var followHeader: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 22))
+                .foregroundStyle(Color.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(artistName)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                if let followHint {
+                    Text(followHint)
+                        .font(.caption2)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                toggleFollow()
+            } label: {
+                HStack(spacing: 6) {
+                    if isFollowBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: isFollowed ? "person.checkmark" : "person.badge.plus")
+                        Text(isFollowed ? "已关注" : "关注")
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.primary)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 34)
+                .background(.quaternary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isFollowBusy)
+            .accessibilityLabel(isFollowed ? "已关注UP主" : "关注UP主")
+            // 106 尾窗 trigger：关注行 onAppear 注册、probe 现场调用走
+            // 真提交路径（CI 无 SESSDATA，未登录分支给确定文案并单次回报）。
+            .onAppear { TestHarness.followUpTrigger = { toggleFollow() } }
+            .onDisappear { TestHarness.followUpTrigger = nil }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func refreshRelation() async {
+        guard let mid else { return }
+        let relation = await BiliDirectClient.shared.queryRelation(mid: mid)
+        isFollowed = relation?.isFollowed ?? false
+    }
+
+    private func toggleFollow() {
+        guard !isFollowBusy, let mid else { return }
+        let follow = !isFollowed
+        isFollowBusy = true
+        Task { await submitFollow(mid: mid, follow: follow) }
+    }
+
+    /// 与 CommentsView.send 同族：await 后直接写行内状态（View 方法
+    /// 已在主上下文），outcome 三分支各给确定文案与单次回报。
+    private func submitFollow(mid: UInt64, follow: Bool) async {
+        let outcome: BiliLikeOutcome
+        do {
+            outcome = try await BiliDirectClient.shared.followUser(mid: mid, follow: follow)
+        } catch {
+            outcome = .rejected
+        }
+        isFollowBusy = false
+        switch outcome {
+        case .ok:
+            isFollowed = follow
+            followHint = follow ? "已关注「\(artistName)」" : "已取消关注"
+            TestHarness.followUpReport?(follow ? "followed" : "unfollowed")
+        case .notLoggedIn:
+            followHint = "未登录：在缓存设置粘贴 SESSDATA 与 bili_jct 后可关注 UP主"
+            TestHarness.followUpReport?("not-logged-in hint")
+        case .rejected:
+            followHint = "请求被拒绝（风控或服务端），稍后再试"
+            TestHarness.followUpReport?("rejected")
         }
     }
 

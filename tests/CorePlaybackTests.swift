@@ -23,6 +23,7 @@ struct CorePlaybackTests {
         commentLikeChecks()
         commentPostChecks()
         danmakuPostChecks()
+        relationChecks()
         dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
@@ -823,6 +824,31 @@ struct CorePlaybackTests {
         precondition(DanmakuPost.modeName(for: 5) == "顶部", "modeName hits top")
         precondition(DanmakuPost.modeName(for: 4) == "底部", "modeName hits bottom")
         precondition(DanmakuPost.modeName(for: 99) == "滚动", "modeName falls back for unknown")
+    }
+
+    /// feat 106 关注 UP主：RelationModify 纯函数面（fid/act/re_src 字段
+    /// 顺序、act 枚举与兜底名）+ BiliRelation 的关注面派生（attribute
+    /// 2/3 算已关注、0 未关注）与宽容解码（缺 data 归 nil）。
+    static func relationChecks() {
+        precondition(RelationModify.payload(fid: 3, act: 1, csrf: "jct") == "fid=3&act=1&re_src=11&csrf=jct", "follow body field order")
+        precondition(RelationModify.payload(fid: 999999999999, act: 2, csrf: "j") == "fid=999999999999&act=2&re_src=11&csrf=j", "unfollow body carries mid act two")
+        precondition(RelationModify.actFollow == 1 && RelationModify.actUnfollow == 2, "relation act enum follows bilibili")
+        precondition(RelationModify.actName(for: 1) == "关注", "actName hits follow")
+        precondition(RelationModify.actName(for: 2) == "取消关注", "actName hits unfollow")
+        precondition(RelationModify.actName(for: 9) == "关注", "actName falls back for unknown")
+
+        precondition(BiliRelation(attribute: 0).isFollowed == false, "attribute zero is not followed")
+        precondition(BiliRelation(attribute: 2).isFollowed == true, "attribute two is followed")
+        precondition(BiliRelation(attribute: 3).isFollowed == true, "special-follow attribute three counts as followed")
+        precondition(BiliRelation(attribute: 128).isFollowed == false, "blocked attribute is not followed")
+
+        // 宽容解码：正常形状命中；data 缺失/形状漂移归 nil 不陪葬。
+        func json(_ text: String) -> Data { text.data(using: .utf8)! }
+        precondition(BiliRelation.decode(json(#"{"code":0,"data":{"attribute":2,"mtime":1700000000}}"#))?.isFollowed == true, "decode hits normal shape")
+        precondition(BiliRelation.decode(json(#"{"code":0,"data":{"attribute":0}}"#))?.isFollowed == false, "decode hits attribute-only shape")
+        precondition(BiliRelation.decode(json(#"{"code":-101}"#)) == nil, "missing data decodes to nil")
+        precondition(BiliRelation.decode(json(#"{"code":0,"data":{"attribute":"2"}}"#)) == nil, "drifted attribute type decodes to nil")
+        precondition(BiliRelation.decode(json("not json")) == nil, "non-json body decodes to nil")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's

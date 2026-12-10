@@ -333,6 +333,9 @@ struct BiliVideoDetail: Equatable {
     /// 分P 列表（view 响应的 data.pages）。单 P 视频同样返回一行，
     /// 入口判断 count > 1；默认值让降级腿构造点零改动。
     var pages: [BiliPage] = []
+    /// UP 主 mid（feat 106 关注入口寻址）。archive/stat 降级腿没有
+    /// owner，默认 nil 让构造点零改动；sheet 缺 mid 时隐藏关注按钮。
+    var ownerMid: UInt64? = nil
 
     /// B 站播放页的计数格式：万/亿缩放，不足一万原样。与
     /// stripEmTags 同级纯函数，core 测试钉住边界。
@@ -351,6 +354,7 @@ struct BiliVideoDetail: Equatable {
             struct PayloadData: Decodable {
                 struct Owner: Decodable {
                     let name: String?
+                    let mid: Int?
                 }
                 struct Stats: Decodable {
                     let view: Int?
@@ -411,7 +415,8 @@ struct BiliVideoDetail: Equatable {
             like: detail.stat?.like ?? 0,
             reply: detail.stat?.reply ?? 0,
             season: detail.season,
-            pages: detail.pages
+            pages: detail.pages,
+            ownerMid: detail.owner?.mid.flatMap { UInt64(max(0, $0)) }
         )
     }
 
@@ -1649,6 +1654,43 @@ final class BiliDirectClient {
         print("DANMAKU-POST reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         return .rejected
     }
+
+    /// feat 106 关注/取关 UP 主：POST x/relation/modify。与评论/弹幕同族
+    /// mutations 门禁（SESSDATA + bili_jct），按 mid 寻址（调用侧从
+    /// owner 信息携带）。拒绝不抛错返回 outcome，与 postDanmaku 同契约。
+    func followUser(mid: UInt64, follow: Bool) async throws -> BiliLikeOutcome {
+        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
+            return .notLoggedIn
+        }
+        let url = URL(string: "https://api.bilibili.com/x/relation/modify")!
+        var r = request(url: url, referer: "https://space.bilibili.com/\(mid)/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.httpBody = RelationModify.payload(fid: mid, act: follow ? RelationModify.actFollow : RelationModify.actUnfollow, csrf: jct).data(using: .utf8)
+        let (data, _) = try await session.data(for: r)
+        // 形状与评论同族 {code: 0, ...}；gaia 挑战体没有 code。
+        struct Envelope: Decodable { let code: Int? }
+        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+            print("FOLLOW-USER challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return .rejected
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        print("FOLLOW-USER reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return .rejected
+    }
+
+    /// feat 106 查询与某 UP 主的关注关系：GET x/relation。查不到/未登录
+    /// (-101)/挑战体一律返回 nil，调用侧降级为"未关注"乐观态——查询
+    /// 失败不该挡住 sheet 呈现。
+    func queryRelation(mid: UInt64) async -> BiliRelation? {
+        let url = URL(string: "https://api.bilibili.com/x/relation?fid=\(mid)")!
+        let r = request(url: url, referer: "https://space.bilibili.com/\(mid)/", cookie: buvidCookie)
+        guard let (data, _) = try? await session.data(for: r) else { return nil }
+        if let relation = BiliRelation.decode(data) { return relation }
+        print("RELATION decode/挑战: \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return nil
+    }
 }
 
 /// feat 101 点赞结果的确定形态，View 层乐观回退按 outcome 分支。
@@ -1836,6 +1878,45 @@ enum DanmakuPost {
     static func isSendable(_ text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+}
+
+/// feat 106 关注/取关 UP 主 body。fid=UP 主 mid，act=1 关注、2 取消
+/// 关注（B 站 relation/modify 的现行枚举），re_src=11 是 web 端来源
+/// 约定。响应 {code:0}；未登录 -101，与评论/弹幕发送同一回报模式。
+enum RelationModify {
+    static func payload(fid: UInt64, act: Int, csrf: String) -> String {
+        "fid=\(fid)&act=\(act)&re_src=11&csrf=\(csrf)"
+    }
+
+    static let actFollow = 1
+    static let actUnfollow = 2
+
+    /// 动作中文名：未知值落"关注"（写侧默认）。
+    static func actName(for act: Int) -> String {
+        act == actUnfollow ? "取消关注" : "关注"
+    }
+}
+
+/// feat 106 x/relation 的 data 节：attribute 0=未关注、2=已关注、
+/// 3=特别关注（都算关注面）、128=拉黑。mtime 等字段宽容忽略。
+struct BiliRelation {
+    let attribute: Int
+
+    static func decode(_ data: Data) -> BiliRelation? {
+        struct Payload: Decodable {
+            struct Data_: Decodable {
+                // int8 直连无引号问题；漂移字段走宽容解码（tolerant-decode 先例）。
+                let attribute: Int?
+            }
+            let data: Data_?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let attribute = payload.data?.attribute else { return nil }
+        return BiliRelation(attribute: attribute)
+    }
+
+    /// 关注面派生：2 已关注、3 特别关注都算"已关注"。
+    var isFollowed: Bool { attribute == 2 || attribute == 3 }
 }
 
 /// 一页评论 + 翻页游标。nextCursor 为 nil 或 isEnd 为真表示没有下一页。
