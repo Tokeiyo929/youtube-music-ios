@@ -276,6 +276,9 @@ final class MusicPlayerModel {
     /// 自动连播 (YouTube Music's Start radio): when repeat-off reaches the
     /// queue end, related videos extend the queue and playback rolls on.
     private(set) var isRadioOn = false
+    /// Bvids the radio tail appended, so the supermix pool can still count
+    /// discovery-only tracks that have no local like/count/recency signal.
+    private var radioBvids: Set<String> = []
     /// Lyrics font scale (LyricScale.steps), persisted like the quality.
     var lyricScale: Double = 1.0
     /// 外观 choice (LocalColorSchemeStore.Option), loaded with the other
@@ -2994,6 +2997,7 @@ final class MusicPlayerModel {
     /// Turning the toggle on seeds the tail itself; already-on radio
     /// still extends for this new seed.
     func seedRadio(from seed: DemoTrack) async {
+        radioBvids.removeAll()
         queue = [seed]
         queueIndex = 0
         await play(at: 0)
@@ -3988,6 +3992,7 @@ final class MusicPlayerModel {
             note("radio found nothing new")
             return
         }
+        radioBvids.formUnion(fresh.map(\.bvid))
         queue.append(contentsOf: fresh)
         note("radio added \(fresh.count)")
     }
