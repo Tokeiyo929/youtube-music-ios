@@ -45,6 +45,11 @@ struct MusicSearchView: View {
     @State private var latestLoading = false
     @State private var latestFailure = false
     @State private var latestTask: Task<Void, Never>?
+    /// 空态热词榜（YTM Trending searches 的同位面）：失败静默收场，不占
+    /// 重试面——它是空态的点缀，历史列表与榜单才是主体。
+    @State private var hotWords: [BiliHotWord] = []
+    @State private var hotLoaded = false
+    @State private var hotLoading = false
     @FocusState private var fieldFocused: Bool
 
     /// 最新投稿子分区（YTM New releases 的风格分档）。tids 探针实测
@@ -344,6 +349,32 @@ struct MusicSearchView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .listRowBackground(Color.clear)
             }
+            if hotLoading {
+                Section {
+                    ProgressView("正在加载热搜")
+                }
+            } else if !hotWords.isEmpty {
+                // 134-search-hotlist：空态热词行（B站热搜榜），tap 即以
+                // keyword 提交搜索——YTM Trending searches 的同位交互。
+                Section("B站热搜") {
+                    ForEach(Array(hotWords.enumerated()), id: \.offset) { pair in
+                        Button {
+                            runSearch(pair.element.keyword)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text("\(pair.offset + 1)")
+                                    .font(.footnote.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(pair.offset < 3 ? Color.orange : Color.secondary)
+                                    .frame(minWidth: 18)
+                                Text(pair.element.keyword)
+                                    .foregroundStyle(Color.primary)
+                                Spacer()
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+            }
             Section {
                 HStack(spacing: 8) {
                     chartChip("热门榜", selected: !chartShowsLatest) {
@@ -402,6 +433,34 @@ struct MusicSearchView: View {
             }
         }
         .task { await loadChart() }
+        .task { await loadHotWords() }
+    }
+
+    private func loadHotWords() async {
+        guard !hotLoaded, !hotLoading else { return }
+        hotLoading = true
+        defer { hotLoading = false }
+        // 134-search-hotlist harness seed: the harnessSearchDuration
+        // contract — armed before presentation, consumed exactly once
+        // here. CI gaia downgrades the live search/square leg to an empty
+        // result, so the smoke capture rides synthetic words instead.
+        if let seeds = player.harnessHotSearchWords {
+            player.harnessHotSearchWords = nil
+            hotWords = seeds.enumerated().map { pair in
+                BiliHotWord(keyword: pair.element, heatScore: 1000 - pair.offset)
+            }
+            hotLoaded = true
+            return
+        }
+        do {
+            let fetched = try await BiliDirectClient.shared.hotSearch()
+            guard !Task.isCancelled else { return }
+            hotWords = fetched
+            hotLoaded = true
+        } catch {
+            guard !Task.isCancelled else { return }
+            hotLoaded = true // 失败静默收场：不出重试面
+        }
     }
 
     /// 榜单区排序 chip：同 orderChips 的 Capsule 语言（白字白底选中态、

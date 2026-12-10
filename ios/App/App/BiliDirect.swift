@@ -755,6 +755,57 @@ enum BiliRanking {
     }
 }
 
+// MARK: - 搜索热词(feat 134)
+
+/// 搜索空态热词行（YTM 空态 Trending searches 的同位面）。search/square
+/// 是全站热度榜不筛音乐，keyword 原样入行；show_name/icon/uri/goto 可
+/// 空不保。行键只保 keyword+heat_score，排序吃 heat_score。
+struct BiliHotWord: Equatable {
+    let keyword: String
+    let heatScore: Int
+}
+
+enum BiliHotSearch {
+    /// data.trending.list 是 data 下嵌两层的数组（related 一层、ranking
+    /// 一层），行可 null；keyword 漂移/空行剔除，heat_score 缺失按 0。
+    /// 榜单契约是 heat_score 降序但不赌远端排序——解码后本地稳定重排。
+    /// 纯函数，core 测试钉嵌层/null/类型漂移/重排四面。
+    static func decodeWords(_ data: Data) -> [BiliHotWord]? {
+        struct Row: Decodable {
+            let keyword: String?
+            let heatScore: Int?
+            private enum Keys: String, CodingKey {
+                case keyword
+                case heatScore = "heat_score"
+            }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: Keys.self)
+                keyword = try c.decodeIfPresent(String.self, forKey: .keyword)
+                if let n = try? c.decodeIfPresent(Int.self, forKey: .heatScore) {
+                    heatScore = n
+                } else if let s = try? c.decodeIfPresent(String.self, forKey: .heatScore),
+                          let n = Int(s) {
+                    heatScore = n
+                } else {
+                    heatScore = nil
+                }
+            }
+        }
+        struct Trending: Decodable { let list: [Row?]? }
+        struct Payload: Decodable {
+            struct PayloadData: Decodable { let trending: Trending? }
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let rows = payload.data?.trending?.list else { return nil }
+        return rows.compactMap { row in
+            guard let row, let keyword = row.keyword, !keyword.isEmpty else { return nil }
+            return BiliHotWord(keyword: keyword, heatScore: row.heatScore ?? 0)
+        }
+        .sorted { $0.heatScore > $1.heatScore }
+    }
+}
+
 // MARK: - 收藏夹(feat 65)
 
 /// feat 111 账号收藏夹 picker 的行：created/list-all 返回的自建收藏夹
@@ -1314,6 +1365,21 @@ final class BiliDirectClient {
         return rows
     }
 
+    /// 搜索热词榜：search/square 免签可达（2026-12-11 探针 code:0，10 行
+    /// keyword/heat_score）。空行数组即降级信号（gaia code:0 空成功形状
+    /// 同款），调用方 catch 后按无热词渲染，不影响历史列表与榜单。
+    func hotSearch() async throws -> [BiliHotWord] {
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/search/square?limit=10")!
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://www.bilibili.com/")
+        )
+        guard let words = BiliHotSearch.decodeWords(data), !words.isEmpty else {
+            print("HOT decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badHotSearchResponse
+        }
+        return words
+    }
+
     /// finger/spi 领真 buvid 对并缓存。返回 cookie 头串。
     private func realBuvidCookie() async throws -> String {
         if let realBuvid { return realBuvid }
@@ -1813,6 +1879,7 @@ enum BiliDirectError: Error {
     case badSpaceResponse
     case badRelatedResponse
     case badRankingResponse
+    case badHotSearchResponse
     case badFavResponse
     case needLogin
     case badBvid

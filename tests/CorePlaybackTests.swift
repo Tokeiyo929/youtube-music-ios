@@ -4412,6 +4412,29 @@ struct CorePlaybackTests {
                              MusicSearchDuration.over60.label]).count == 5,
                      "duration chip labels are non-empty and distinct")
 
+        // Hot search words (YouTube Music's empty-state "Trending
+        // searches"): data.trending.list nests two levels. Null rows and
+        // empty keywords drop; a missing or string heat_score tolerates;
+        // and the list re-sorts by heat_score locally — the ranking
+        // contract says descending but the remote order is not trusted.
+        let hotJSON = """
+        {"code":0,"data":{"trending":{"list":[{"keyword":"甲","heat_score":575895},
+        {"keyword":"乙","heat_score":"308665"},{"keyword":"丙"},null,
+        {"keyword":"","heat_score":9},{"keyword":"丁","heat_score":100}]}}}
+        """
+        let hotWords = BiliHotSearch.decodeWords(Data(hotJSON.utf8))
+        precondition(hotWords?.count == 4, "null rows and empty keywords drop, survivors keep")
+        precondition(hotWords?.map(\.keyword) == ["甲", "乙", "丁", "丙"],
+                     "rows sort by heat_score descending locally")
+        precondition(hotWords?.first?.heatScore == 575895
+                     && hotWords?.first(where: { $0.keyword == "乙" })?.heatScore == 308665,
+                     "numeric and string heat_score shapes both decode")
+        precondition(hotWords?.last?.heatScore == 0, "a missing heat_score decodes zero")
+        precondition(BiliHotSearch.decodeWords(Data("not-json".utf8)) == nil, "garbage bytes decode nil")
+        precondition(BiliHotSearch.decodeWords(
+            Data("{\"code\":0,\"data\":{\"trending\":{\"list\":[]}}}".utf8)) == [],
+            "an empty hot list decodes empty (the degradation signal the caller checks)")
+
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """

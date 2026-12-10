@@ -649,6 +649,14 @@ final class MusicPlayerModel {
     /// the 全部时长 default untouched.
     var harnessSearchDuration: Int?
 
+    /// Test-only: 134-search-hotlist's hot-word seed (the
+    /// harnessSearchQuery contract — state exists before presentation,
+    /// consumed exactly once at the search view's empty-state load). nil
+    /// leaves the real search/square fetch untouched. CI gaia downgrades
+    /// the live hot list to an empty result ("空成功"), so the smoke
+    /// capture rides synthetic words instead of the network leg.
+    var harnessHotSearchWords: [String]?
+
     /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
     /// the live AVPlayer as always). The bar's fraction arithmetic is
     /// core-pinned via bufferedFraction, so the smoke capture only needs to
