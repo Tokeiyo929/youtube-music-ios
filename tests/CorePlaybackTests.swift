@@ -22,6 +22,7 @@ struct CorePlaybackTests {
         biliFavChecks()
         commentLikeChecks()
         commentPostChecks()
+        danmakuPostChecks()
         dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
@@ -798,6 +799,16 @@ struct CorePlaybackTests {
         precondition(CommentPost.isSendable(" hi ") == true, "trimmed non-empty is sendable")
         precondition(CommentPost.isSendable("   ") == false, "whitespace-only is not sendable")
         precondition(CommentPost.isSendable("") == false, "empty is not sendable")
+    }
+
+    /// feat 104 发送弹幕：DanmakuPost 纯函数面。oid=cid（dm 接口按分 P
+    /// 寻址）、mode=1/fontsize=25/color=16777215 与 DanmakuLayout 的滚动
+    /// 渲染契约对齐，msg 走 jsEncode 承载 CJK。
+    static func danmakuPostChecks() {
+        precondition(DanmakuPost.payload(aid: 170001, cid: 42, text: "hi", csrf: "jct") == "aid=170001&cid=42&msg=hi&mode=1&fontsize=25&color=16777215&csrf=jct", "danmaku body field order")
+        precondition(DanmakuPost.payload(aid: 1, cid: 7, text: "前方高能", csrf: "j") == "aid=1&cid=7&msg=%E5%89%8D%E6%96%B9%E9%AB%98%E8%83%BD&mode=1&fontsize=25&color=16777215&csrf=j", "danmaku body encodes CJK msg")
+        precondition(DanmakuPost.isSendable(" hi ") == true, "trimmed non-empty is sendable")
+        precondition(DanmakuPost.isSendable("   ") == false, "whitespace-only is not sendable")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's

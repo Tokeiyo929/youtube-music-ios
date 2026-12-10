@@ -1492,6 +1492,10 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 3) { lockProbe() }
     // 103-comment-post：输入栏的发送触发器/回报，同 commentLike 形状。
     static var commentPostTrigger: (() -> Void)?
     static var commentPostReport: ((String) -> Void)?
+    // 104-danmaku-send：弹幕抽屉输入行的发送触发器/回报，同 103 形状
+    // （CI 无 SESSDATA，未登录分支给确定文案并单次回报）。
+    static var danmakuSendTrigger: (() -> Void)?
+    static var danmakuSendReport: ((String) -> Void)?
     /// Internal for the same 21-radio-ui probe self-drive reason as
     /// waitForAck above.
     static func writeMarker(mode: String, name: String) {

@@ -1619,6 +1619,35 @@ final class BiliDirectClient {
         print("COMMENT-REPLY reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         return .rejected
     }
+
+    /// feat 104 发送弹幕：POST x/v2/dm/send。与评论同族 mutations 门禁
+    /// （SESSDATA + bili_jct），但 oid 是 cid 不是 aid——dm 接口按视频
+    /// 分 P 寻址，cid 由调用侧从挂载流携带。拒绝不抛错返回 outcome
+    /// （-101 未登录 / 其他 code 风控或服务端拒绝）。
+    func postDanmaku(bvid: String, cid: UInt64, text: String) async throws -> BiliLikeOutcome {
+        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
+            return .notLoggedIn
+        }
+        guard let aid = BiliIDConverter.aid(from: bvid) else {
+            throw BiliDirectError.badBvid
+        }
+        let url = URL(string: "https://api.bilibili.com/x/v2/dm/send")!
+        var r = request(url: url, referer: "https://www.bilibili.com/video/\(bvid)/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.httpBody = DanmakuPost.payload(aid: aid, cid: cid, text: text, csrf: jct).data(using: .utf8)
+        let (data, _) = try await session.data(for: r)
+        // 形状与评论同族 {code: 0, ...}；gaia 挑战体没有 code。
+        struct Envelope: Decodable { let code: Int? }
+        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+            print("DANMAKU-POST challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return .rejected
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        print("DANMAKU-POST reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return .rejected
+    }
 }
 
 /// feat 101 点赞结果的确定形态，View 层乐观回退按 outcome 分支。
@@ -1763,6 +1792,21 @@ enum CommentPost {
     }
 
     /// 发送按钮可点判据：空/纯空白禁发（B 站会拒 message 空串）。
+    static func isSendable(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// feat 104 发送弹幕 body。oid=cid（dm 接口按分 P 寻址），另带 aid；
+/// mode=1 滚动、fontsize=25 标准、color=16777215 白，与 DanmakuLayout
+/// 的滚动渲染契约对齐；msg 走 jsEncode 承载 CJK。
+enum DanmakuPost {
+    static func payload(aid: UInt64, cid: UInt64, text: String, csrf: String) -> String {
+        let encoded = WbiSign.jsEncode(text)
+        return "aid=\(aid)&cid=\(cid)&msg=\(encoded)&mode=1&fontsize=25&color=16777215&csrf=\(csrf)"
+    }
+
+    /// 发送按钮可点判据：空/纯空白禁发，与 CommentPost 同契约。
     static func isSendable(_ text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

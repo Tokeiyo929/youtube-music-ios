@@ -240,6 +240,13 @@ private struct DanmakuSettingsDrawer: View {
     let keywords: [String]
     let onAddKeyword: (String) -> Void
     let onRemoveKeyword: (String) -> Void
+    /// feat 104 发弹幕: the draft/hint live in the fullscreen view's
+    /// session-local state; the drawer only renders the row and hands
+    /// the send back through the closure — the keyword block's shape.
+    @Binding var danmakuDraft: String
+    @Binding var danmakuSendHint: String?
+    let isSendingDanmaku: Bool
+    let onSendDanmaku: () -> Void
     @State private var keywordDraft = ""
 
     var body: some View {
@@ -285,6 +292,7 @@ private struct DanmakuSettingsDrawer: View {
                 modeChip("底部", isOn: allowBottom) { allowBottom.toggle() }
                 Spacer()
             }
+            sendSection
             keywordSection
         }
         .padding(20)
@@ -360,6 +368,58 @@ private struct DanmakuSettingsDrawer: View {
         guard !word.isEmpty else { return }
         onAddKeyword(word)
         keywordDraft = ""
+    }
+
+    /// feat 104 发弹幕 block: B站's send row hosts the draft TextField
+    /// plus a send button; the hint line reports the deterministic
+    /// outcome (未登录 / 拒绝 / 已发送). CommentsView's send contract
+    /// mirrored — the draft only clears on .ok, and the smoke lane's
+    /// trigger registers on the field's appear exactly like the comment
+    /// input bar.
+    private var sendSection: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("发弹幕")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer()
+            }
+            HStack(spacing: 8) {
+                TextField("发个弹幕见证当下", text: $danmakuDraft)
+                    .onAppear { TestHarness.danmakuSendTrigger = { fireProbeSend() } }
+                    .onDisappear { TestHarness.danmakuSendTrigger = nil }
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.send)
+                    .onSubmit(onSendDanmaku)
+                    .disabled(isSendingDanmaku)
+                Button(action: onSendDanmaku) {
+                    Text(isSendingDanmaku ? "发送中" : "发送")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isSendingDanmaku ? .white.opacity(0.4) : .white)
+                }
+                .disabled(isSendingDanmaku || !DanmakuPost.isSendable(danmakuDraft))
+                .accessibilityLabel("发送弹幕")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            if let hint = danmakuSendHint {
+                Text(hint)
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// smoke 车道的发送触发器：probe 预填草稿走真发送路径（CI 无
+    /// SESSDATA，未登录分支给确定文案并单次回报；真机无人挂载）。
+    private func fireProbeSend() {
+        danmakuDraft = "smoke probe draft"
+        onSendDanmaku()
     }
 
     /// One stepped row: the title, then the chip carrying the current
@@ -493,7 +553,11 @@ struct VideoFullscreenView: View {
     @State private var allowScrolling = true
     @State private var allowTop = true
     @State private var allowBottom = true
-    @State private var showsDanmakuSettings = false
+    /// feat 104 抽屉开门通道: a probe can arm danmaku_drawer_open before
+    /// presenting so the freshly presented drawer opens by itself (the
+    /// density-cap/font-scale persisted family). Real users hold no key
+    /// and stay closed — zero behavior change.
+    @State private var showsDanmakuSettings = UserDefaults.standard.bool(forKey: "danmaku_drawer_open")
     /// 89's fullscreen lock (Bilibili's 锁定): session-local, so a
     /// re-presentation starts unlocked. While locked the controls overlay
     /// is replaced by the unlock button alone — the picture, the danmaku
@@ -502,6 +566,13 @@ struct VideoFullscreenView: View {
     /// auto-hide countdown stops mattering because the controls are not
     /// rendered at all.
     @State private var isLocked = false
+    /// feat 104 发弹幕: draft/hint are session-local like the drawer's
+    /// chips; the send rides BiliDirectClient.shared like feat 103's
+    /// comments, and a .ok echoes locally at the shifted playhead so the
+    /// sent danmaku is visible immediately (校时 offset shared).
+    @State private var danmakuDraft = ""
+    @State private var danmakuSendHint: String?
+    @State private var isSendingDanmaku = false
     /// The 密度 cap seeds from the persisted probe channel so a probe can
     /// arm it before this view is first presented (the drawer's own taps
     /// stay session-local, same family as opacity/speed). Re-presenting
@@ -533,6 +604,40 @@ struct VideoFullscreenView: View {
 
     private var allowsSurfaceScrubbing: Bool {
         model.mode == .video && model.duration > 0 && !isLocked && !showsDanmakuSettings && model.capturedFrame == nil
+    }
+
+    /// feat 104 发弹幕：走 BiliDirectClient 与评论同一 mutations 门禁；
+    /// .ok 时把发出的弹幕回显进 model.danmaku——overlay 渲染在
+    /// DanmakuSettings.shiftedClock 上，回显秒数同轴偏移，校时状态下
+    /// 刚发的弹幕才立刻可见。outcome 驱动抽屉提示行并回报 smoke。
+    private func sendDanmaku() {
+        let text = danmakuDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard DanmakuPost.isSendable(text), !isSendingDanmaku else { return }
+        isSendingDanmaku = true
+        danmakuSendHint = nil
+        let bvid = model.track.bvid
+        let cid = model.track.cid
+        let seconds = DanmakuSettings.shiftedClock(
+            model.elapsedSeconds, offset: model.danmakuTimelineOffset)
+        Task { @MainActor in
+            let outcome = (try? await BiliDirectClient.shared.postDanmaku(
+                bvid: bvid, cid: cid, text: text)) ?? .rejected
+            isSendingDanmaku = false
+            switch outcome {
+            case .ok:
+                danmakuDraft = ""
+                model.danmaku.append(Danmaku(seconds: seconds, mode: 1, color: 16777215, text: text))
+                model.danmaku.sort { $0.seconds < $1.seconds }
+                danmakuSendHint = "已发送"
+                TestHarness.danmakuSendReport?("sent")
+            case .notLoggedIn:
+                danmakuSendHint = "未登录：在缓存设置粘贴 SESSDATA 与 bili_jct 后可发弹幕"
+                TestHarness.danmakuSendReport?("not-logged-in hint")
+            case .rejected:
+                danmakuSendHint = "发送被拒绝（风控或服务端），稍后再试"
+                TestHarness.danmakuSendReport?("rejected")
+            }
+        }
     }
 
     var body: some View {
@@ -646,7 +751,16 @@ struct VideoFullscreenView: View {
                                                          set: { model.setDanmakuAreaRatio($0) }),
                                       keywords: model.danmakuKeywords,
                                       onAddKeyword: { model.addDanmakuKeyword($0) },
-                                      onRemoveKeyword: { model.removeDanmakuKeyword($0) })
+                                      onRemoveKeyword: { model.removeDanmakuKeyword($0) },
+                                      // feat 104: the send row rides the
+                                      // fullscreen view's session-local
+                                      // draft/hint; the send itself goes
+                                      // through BiliDirectClient like 103's
+                                      // comments.
+                                      danmakuDraft: $danmakuDraft,
+                                      danmakuSendHint: $danmakuSendHint,
+                                      isSendingDanmaku: isSendingDanmaku,
+                                      onSendDanmaku: sendDanmaku)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let frame = model.capturedFrame {
