@@ -2489,8 +2489,7 @@ final class MusicPlayerModel {
 
     private func playlistTrack(_ key: String) -> DemoTrack? {
         guard let id = playlistMediaID(key) else { return nil }
-        let tracks = libraryTracks
-        if let index = libraryOffsets[id] { return tracks[index] }
+        if let track = libraryTrack(bvid: id.bvid, cid: id.cid) { return track }
         guard id.cid != 0 else { return nil }
         let item = BiliSearchItem(bvid: id.bvid, title: "\(id.bvid) · \(id.cid)", author: "",
                                   durationSeconds: 0, pic: nil, play: 0)
@@ -2507,10 +2506,6 @@ final class MusicPlayerModel {
 
     func playlistTracks(name: String) -> [DemoTrack] {
         playlistEntries(playlistKeys(name)).map(\.track)
-    }
-
-    func playPlaylist(_ name: String) async {
-        await playTracks(playlistTracks(name: name))
     }
 
     /// The playlist's plain-text export for the detail page's ShareLink:
@@ -2586,34 +2581,7 @@ final class MusicPlayerModel {
         return (matched.count, skipped, joined)
     }
 
-    /// The playlist page's 随机播放: identical takeover with shuffle armed,
-    /// so every advance jumps inside the list. Toggling off later is the
-    /// player screen's own shuffle chip.
-    func playPlaylistShuffled(_ name: String) async {
-        let tracks = playlistTracks(name: name)
-        guard let start = tracks.indices.randomElement() else { return }
-        await playTracks(tracks, startingAt: start, shuffle: true)
-    }
-
-    /// The playlist page's 加入队列: the list's own rows line up at the
-    /// queue's tail without touching playback, so the current song keeps
-    /// playing while the list waits its turn. The indices snapshot into
-    /// track values first — they name positions in the pre-append queue.
-    func appendPlaylist(_ name: String) async {
-        let rows = playlistTracks(name: name)
-        guard !rows.isEmpty else {
-            note("playlist \(name) empty in catalog")
-            return
-        }
-        await appendToQueue(rows)
-    }
-
-    /// 组内播放 (feat 81): a playlist group's members' tracks take over
-    /// Up Next, flattened in page order. The same takeover playPlaylist
-    /// walks — the queue becomes the group's catalog rows, tracks the
-    /// catalog no longer carries fold out and duplicates play once
-    /// (playlistOrder over the flatten) — so advancing stays inside the
-    /// group; the old radio context ends with the old queue.
+    /// Flatten each playlist in the group, keeping the first occurrence of each track.
     func playPlaylistGroup(_ group: String) async {
         let wanted = PlaybackState.playlistGroupBvids(
             playlists: playlists, groups: playlistGroups, group: group)
@@ -2940,7 +2908,7 @@ final class MusicPlayerModel {
         await playSearchResult(row, album: "快捷指令")
     }
 
-    func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
+    func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索", page: Int? = nil) async {
         guard searchResultIndex(item, cid: knownCID) == nil else {
             note("already queued \(item.bvid)")
             return
@@ -2952,8 +2920,8 @@ final class MusicPlayerModel {
             return
         }
         guard searchResultIndex(item, cid: cid) == nil else { return }
-        let target = libraryTrack(bvid: item.bvid).flatMap { $0.cid == cid ? $0 : nil }
-            ?? Self.searchTrack(item, cid: cid, album: album)
+        let target = libraryTrack(bvid: item.bvid, cid: cid)
+            ?? Self.searchTrack(item, cid: cid, album: album, page: page)
         if !isIncognitoOn { rememberTracks([target]) }
         await appendToQueue([target])
     }
@@ -3270,8 +3238,12 @@ final class MusicPlayerModel {
 
     func libraryIndex(bvid: String) -> Int? { libraryFirstIndex[bvid] }
 
-    func libraryTrack(bvid: String) -> DemoTrack? {
-        libraryIndex(bvid: bvid).map { libraryTracks[$0] }
+    func libraryTrack(bvid: String, cid: UInt64? = nil) -> DemoTrack? {
+        let tracks = libraryTracks
+        if let cid {
+            return libraryOffsets[DemoTrack.MediaID(bvid: bvid, cid: cid)].map { tracks[$0] }
+        }
+        return libraryIndex(bvid: bvid).map { tracks[$0] }
     }
 
     func libraryIndices(for bvids: [String]) -> [Int] {

@@ -19,6 +19,8 @@
 
 B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队列。点播从选中的分 P 开始，播放全部按 P 序，随机、加入队列和缓存复用歌单控件。另存歌单、重排、合并、备份和 m3u 导入导出保留分 P 身份。旧版视频 ID 仍可按曲库中的对应曲目播放。[InnerTune LocalPlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/LocalPlaylistScreen.kt)
 
+歌单内搜索只筛选显示的行，点歌后从该曲开始按当前排序播放整张歌单。播放全部关闭随机，随机按钮重新生成播放顺序。[InnerTune MusicService.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/MusicService.kt#L432)
+
 离线缓存按视频和分段分别列出，列表与播放提示共用一次目录扫描的结果。歌单备份、文件导入导出和本机播放次数同步从歌单管理进入。字幕登录在播放设置中。[InnerTune StorageSettings.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/StorageSettings.kt) · [BackupAndRestore.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/BackupAndRestore.kt)
 
 播放历史按日期分组，并按曲名、艺人或视频 ID 搜索。喜欢与稍后听共用收藏列表和曲目行。点正在播放的歌曲可暂停或继续，更多菜单和侧滑提供移除操作。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)

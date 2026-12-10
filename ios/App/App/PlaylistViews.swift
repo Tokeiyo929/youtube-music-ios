@@ -391,15 +391,19 @@ struct PlaylistDetailView: View {
     @State private var descriptionDraft = ""
 
     var body: some View {
-        let tracks = player.playlistTracks(name: name)
-        let visible = visibleTracks(tracks)
+        let storedTracks = player.playlistTracks(name: name)
+        let tracks = sortedTracks(storedTracks)
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = needle.isEmpty ? tracks : tracks.filter {
+            PlaybackState.searchPasses(scope: .all, title: $0.title, artist: $0.artist, query: needle)
+        }
         let visibleIDs = isSelecting ? Set(visible.map(\.mediaID)) : []
         let checked = selection.intersection(visibleIDs)
         List {
             if !isSelecting && !isSearching && !isReordering {
                 Section {
-                    playlistHeader(tracks: tracks)
-                    playbackActions(tracks)
+                    playlistHeader(tracks: storedTracks)
+                    PlaylistPlaybackActions(tracks: tracks)
                 }
             }
             if isSearching && !isSelecting {
@@ -414,12 +418,12 @@ struct PlaylistDetailView: View {
                     ContentUnavailableView(query.isEmpty ? "歌单暂无歌曲" : "没有匹配的歌曲", systemImage: "music.note")
                 }
                 ForEach(visible, id: \.mediaID) { item in
-                    trackRow(item, visible: visible, checked: checked)
+                    trackRow(item, tracks: tracks, checked: checked)
                 }
                 .onMove(perform: isReordering ? moveTracks : nil)
             } header: {
                 if isSelecting {
-                    selectionControls(tracks: tracks, visibleIDs: visibleIDs, checked: checked)
+                    selectionControls(tracks: storedTracks, visibleIDs: visibleIDs, checked: checked)
                 }
             }
         }
@@ -459,12 +463,12 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private func visibleTracks(_ tracks: [DemoTrack]) -> [DemoTrack] {
+    private func sortedTracks(_ tracks: [DemoTrack]) -> [DemoTrack] {
+        guard sortKey != .custom else { return tracks }
         let rows = tracks.enumerated().map { index, item in
             (index: index, title: item.title, artist: item.artist, duration: item.duration)
         }
-        let filtered = PlaybackState.playlistFiltered(rows, query: query)
-        return PlaybackState.playlistSorted(filtered, key: sortKey).map { tracks[$0] }
+        return PlaybackState.playlistSorted(rows, key: sortKey).map { tracks[$0] }
     }
 
     private func playlistHeader(tracks: [DemoTrack]) -> some View {
@@ -496,14 +500,6 @@ struct PlaylistDetailView: View {
             .accessibilityLabel("编辑描述")
         }
         .padding(.vertical, 4)
-    }
-
-    private func playbackActions(_ tracks: [DemoTrack]) -> some View {
-        PlaylistPlaybackActions(tracks: tracks) {
-            Task { await player.playPlaylist(name) }
-        } shuffle: {
-            Task { await player.playPlaylistShuffled(name) }
-        }
     }
 
     @ToolbarContentBuilder
@@ -588,7 +584,7 @@ struct PlaylistDetailView: View {
         .buttonStyle(.borderless)
     }
 
-    private func trackRow(_ item: DemoTrack, visible: [DemoTrack], checked: Set<DemoTrack.MediaID>) -> some View {
+    private func trackRow(_ item: DemoTrack, tracks: [DemoTrack], checked: Set<DemoTrack.MediaID>) -> some View {
         let isCurrent = item.mediaID == player.track.mediaID && !player.queue.isEmpty
         let isChecked = checked.contains(item.mediaID)
         let icon = isSelecting
@@ -599,9 +595,9 @@ struct PlaylistDetailView: View {
                 if selection.remove(item.mediaID) == nil { selection.insert(item.mediaID) }
             } else if isCurrent {
                 player.togglePlayback()
-            } else if let start = visible.firstIndex(where: { $0.mediaID == item.mediaID }) {
+            } else if let start = tracks.firstIndex(where: { $0.mediaID == item.mediaID }) {
                 searchFocused = false
-                Task { await player.playTracks(visible, startingAt: start) }
+                Task { await player.playTracks(tracks, startingAt: start, shuffle: false) }
             }
         } label: {
             HStack(spacing: 12) {
@@ -668,18 +664,21 @@ struct PlaylistPlaybackActions: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var isCachingAll = false
     let tracks: [DemoTrack]
-    let play: () -> Void
-    let shuffle: () -> Void
+    var onPlay: () -> Void = {}
 
     var body: some View {
         HStack {
-            Button(action: play) {
+            Button {
+                start(shuffle: false)
+            } label: {
                 Label("播放全部", systemImage: "play.fill")
                     .frame(minHeight: 44)
             }
             .disabled(tracks.isEmpty)
             Spacer()
-            Button(action: shuffle) {
+            Button {
+                start(shuffle: true)
+            } label: {
                 Image(systemName: "shuffle")
                     .frame(width: 44, height: 44)
             }
@@ -712,5 +711,12 @@ struct PlaylistPlaybackActions: View {
             .disabled(tracks.isEmpty)
         }
         .buttonStyle(.borderless)
+    }
+
+    private func start(shuffle: Bool) {
+        let start = shuffle ? tracks.indices.randomElement() : tracks.indices.first
+        guard let start else { return }
+        onPlay()
+        Task { await player.playTracks(tracks, startingAt: start, shuffle: shuffle, keepCurrentItem: true) }
     }
 }

@@ -587,23 +587,20 @@ struct PagesDetailView: View {
             BiliSearchItem(bvid: sheet.bvid, title: page.title.isEmpty ? "P\(page.page)" : page.title,
                            author: sheet.author, durationSeconds: page.seconds, pic: sheet.pic, play: 0)
         }
-        let known = Dictionary(player.libraryTracks.lazy.filter { $0.bvid == sheet.bvid }.map { ($0.cid, $0) },
-                               uniquingKeysWith: { first, _ in first })
         let tracks = zip(pages, items).map { page, item in
-            known[page.cid] ?? MusicPlayerModel.searchTrack(item, cid: page.cid, album: sheet.title, page: page.page)
+            player.libraryTrack(bvid: sheet.bvid, cid: page.cid)
+                ?? MusicPlayerModel.searchTrack(item, cid: page.cid, album: sheet.title, page: page.page)
         }
         return List {
             Section {
                 PlaylistPlaybackActions(tracks: tracks) {
-                    play(tracks, startingAt: 0, shuffle: false)
-                } shuffle: {
-                    if let start = tracks.indices.randomElement() { play(tracks, startingAt: start, shuffle: true) }
+                    dismiss()
                 }
             }
             Section("\(tracks.count) 首") {
                 ForEach(Array(pages.enumerated()), id: \.element.cid) { index, page in
                     let item = items[index]
-                    RemoteTrackRow(item: item, cid: page.cid, album: sheet.title,
+                    RemoteTrackRow(item: item, cid: page.cid, album: sheet.title, page: page.page,
                                    displayTitle: page.title.isEmpty ? item.title : "P\(page.page)  \(item.title)",
                                    showsPlayCount: false, playOverride: {
                         if tracks[index].mediaID == player.track.mediaID,
@@ -611,7 +608,8 @@ struct PagesDetailView: View {
                             player.togglePlayback()
                             dismiss()
                         } else {
-                            play(tracks, startingAt: index, shuffle: false)
+                            dismiss()
+                            Task { await player.playTracks(tracks, startingAt: index, shuffle: false, keepCurrentItem: true) }
                         }
                     })
                 }
@@ -624,14 +622,6 @@ struct PagesDetailView: View {
         .navigationTitle(sheet.title)
         .navigationBarTitleDisplayMode(.inline)
         .appColorScheme()
-    }
-
-    private func play(_ tracks: [DemoTrack], startingAt index: Int, shuffle: Bool) {
-        guard tracks.indices.contains(index) else { return }
-        Task {
-            dismiss()
-            await player.playTracks(tracks, startingAt: index, shuffle: shuffle, keepCurrentItem: true)
-        }
     }
 }
 
@@ -887,6 +877,7 @@ private struct RemoteTrackRow: View {
     let item: BiliSearchItem
     var cid: UInt64? = nil
     var album = "搜索"
+    var page: Int? = nil
     var displayTitle: String? = nil
     var showsAuthor = true
     var showsPlayCount = true
@@ -1002,7 +993,7 @@ private struct RemoteTrackRow: View {
     }
 
     private func enqueue() {
-        perform { await player.appendSearchResult(item, knownCID: cid, album: album) }
+        perform { await player.appendSearchResult(item, knownCID: cid, album: album, page: page) }
     }
 
     private func perform(_ action: @escaping @MainActor () async -> Void) {
