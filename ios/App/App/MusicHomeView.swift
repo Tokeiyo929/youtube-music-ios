@@ -211,6 +211,14 @@ struct MusicHomeView: View {
                 } label: {
                     Label("睡眠定时器", systemImage: player.isSleepTimerArmed ? "moon.zzz.fill" : "moon.zzz")
                 }
+                // 开始电台 (YTM's Start radio in the player overflow): the
+                // now-playing track takes the queue over with its related
+                // songs queued behind; playback keeps its position.
+                Button {
+                    Task { await player.startPlayerRadio() }
+                } label: {
+                    Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
+                }
                 Button("驾驶模式", systemImage: "car.fill") { playerCover = .driving }
                 Button("分享歌曲卡片", systemImage: "square.and.arrow.up") { player.presentedSheet = .shareCard }
             }

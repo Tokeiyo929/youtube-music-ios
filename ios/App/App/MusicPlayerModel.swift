@@ -3121,6 +3121,23 @@ final class MusicPlayerModel {
         note("radio started from \(seed.bvid)")
     }
 
+    /// The player menu's 开始电台 (YTM's Start radio in the overflow menu):
+    /// the now-playing track becomes the whole queue — playback keeps its
+    /// position, no remount, unlike the row menus' takeover which restarts
+    /// the seed — and the radio toggle seeds the related tail, reusing
+    /// seedRadio's fold + toggle minus the play() leg.
+    func startPlayerRadio() async {
+        guard queue.indices.contains(queueIndex) else { return }
+        let seed = track
+        replaceQueue(with: [seed], at: 0)
+        if !isRadioOn {
+            setRadio(on: true)
+        } else {
+            await extendQueueWithRadio()
+        }
+        note("radio started from \(seed.bvid)")
+    }
+
     /// The album page's siblings (YTM's "more from the artist"): the hero
     /// artist's other albums in first-seen order, the page's own album
     /// folded out by otherAlbumGroups.

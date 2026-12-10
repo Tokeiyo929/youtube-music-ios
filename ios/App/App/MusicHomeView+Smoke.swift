@@ -880,6 +880,21 @@ extension MusicHomeView {
             // precedent). Body in runHomeFeedProbe().
             print("HARNESS homeFeedProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHomeFeedProbe() }
+        }, playerRadioProbe: {
+            // 100-player-radio: the player-menu 开始电台 window — waits
+            // for 99's restored marker (two-gate contract), seeds the
+            // 3-row liked queue, kills any radio residue for determinism
+            // and drives startPlayerRadio: the queue folds down to the
+            // now-playing row (count=1, cursor 0, track unchanged — no
+            // remount, the YTM fidelity point versus the row menus'
+            // takeover) and the radio toggle turns on with the related
+            // tail's pull the only network leg (77 precedent). The queue
+            // sheet freezes 100-player-radio over the folded row.
+            // Teardown turns radio off, closes the sheet and restores the
+            // queue; finishSmoke's single finalizer moved here from 99
+            // (dfef762 contract). Body in runPlayerRadioProbe().
+            print("HARNESS playerRadioProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlayerRadioProbe() }
         })
     }
 
@@ -4595,8 +4610,8 @@ extension MusicHomeView {
     /// presented player over the home tab — exactly the steady state the
     /// chain's earlier windows left, so nothing to restore (free-streaming
     /// contract). Presentation-only: no queue or playback state (82
-    /// rename precedent). Chain tail: this probe owns finishSmoke now
-    /// (dfef762, moved out of 98's probe).
+    /// rename precedent). The single finalizer moved on to 100's probe
+    /// (dfef762): this window stops at its restored marker.
     func runHomeFeedProbe() async {
         print("HARNESS homeFeedProbe: waiting for 98 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -4633,11 +4648,81 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS homeFeedProbe: restored presented=\(player.isPlayerPresented) tab=\(player.selectedTab)"); fflush(stdout)
         player.note("homefeed probe restored")
-        // Chain tail: finishSmoke rides this probe's own completion path
-        // (single-finalizer dfef762, moved out of 98), then the restored
-        // marker closes the gate for good measure.
-        TestHarness.finishSmoke()
+        // The single finalizer moved on to 100's probe (dfef762), so this
+        // window stops at its restored marker — the restored marker is
+        // 100's two-gate contract (98's stop-at-marker shape).
         TestHarness.writeMarker(mode: "smoke", name: "99-homefeed-restored")
+    }
+
+    /// 100-player-radio (feat 100 播放菜单开始电台): the player menu's
+    /// 开始电台 as a net-zero probe. Waits for 99's restored marker
+    /// (two-gate contract), seeds the 3-row liked queue, kills any radio
+    /// residue from 77's window (912/950 precedent — the fold assertion
+    /// must not race the extension's pull), then drives
+    /// startPlayerRadio: the queue folds down to the now-playing row
+    /// (count=1, cursor 0, track byte-identical — no remount, the YTM
+    /// fidelity point versus seedRadio's play(at: 0) restart) and the
+    /// radio toggle flips on with the related tail's pull the only
+    /// network leg, folding empty on CI. The queue sheet freezes
+    /// 100-player-radio over the folded row; teardown turns radio off,
+    /// drops the sheet and harnessRestoreQueue's the seed snapshot.
+    /// Chain tail: this probe owns finishSmoke now (dfef762, moved out
+    /// of 99's probe), then the restored marker closes the gate.
+    private func runPlayerRadioProbe() async {
+        print("HARNESS playerRadioProbe: waiting for 99 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("99-homefeed-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // The fold's reference is the post-seed now-playing row (the seed
+        // replaced the queue, so preTrack is stale for these assertions —
+        // preTrack/preRows/preIndex only feed the teardown restore).
+        let seededTrack = player.track
+        player.setRadio(on: false)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // The takeover leg: the player menu's 开始电台 — the whole queue
+        // folds to the now-playing row and playback keeps its position,
+        // no remount; the radio toggle seeds the related tail (its pull
+        // is the only network leg, 77 precedent).
+        await player.startPlayerRadio()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let radioOK = player.queue.count == 1
+            && player.queue.first?.bvid == seededTrack.bvid
+            && player.queueIndex == 0
+            && player.track.bvid == seededTrack.bvid
+            && player.isRadioOn
+        player.note("player radio probe fold=\(player.queue.count) bvid=\(player.track.bvid) radio=\(radioOK)")
+        print("HARNESS playerRadioProbe: fold=\(player.queue.count) radio=\(radioOK), settling radio leg"); fflush(stdout)
+        // Let the radio extension's pull land before the capture (rows
+        // may append on a lucky pull; the fold above is already pinned).
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        player.note("player radio settled rows=\(player.queue.count)")
+        // The evidence leg: the queue sheet over the folded queue, the
+        // cursor parked on the now-playing row.
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "100-player-radio")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("100-player-radio") { cont.resume() }
+        }
+        // Teardown: radio off, drop the sheet, hand the queue back to
+        // what 99's window left.
+        player.setRadio(on: false)
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count
+        print("HARNESS playerRadioProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("player radio probe restored restoredOK=\(restoredOK)")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底移到本 probe 的
+        // 自身完成路径 (dfef762, 从 99 移交), restored marker 收尾。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "100-player-radio-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
