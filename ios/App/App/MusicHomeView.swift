@@ -122,6 +122,14 @@ struct MusicHomeView: View {
         #endif
         case let .artist(name): ArtistDetailView(name: name)
         case let .album(name): AlbumDetailView(name: name)
+        #if DEBUG
+        case let .spaceVideos(name): playerDetailSheet {
+            // feat 106 smoke 面直呈现投稿页:knownMID 非零免 resolve 网络腿,
+            // 关注行照常注册 trigger(未登录分支是 CI 的确定表面)。
+            SpaceVideosView(artistName: name,
+                            knownMID: player.harnessSpaceVideosMID == 0 ? nil : player.harnessSpaceVideosMID)
+        }
+        #endif
         case let .season(season): playerDetailSheet { SeasonDetailView(season: season) }
         case let .pages(data): playerDetailSheet { PagesDetailView(sheet: data) }
         case let .comments(bvid): CommentsView(bvid: bvid)

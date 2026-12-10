@@ -24,6 +24,9 @@ enum PlayerSheet: Identifiable {
     #endif
     case artist(String)
     case album(String)
+    #if DEBUG
+    case spaceVideos(String)
+    #endif
     case season(BiliSeason)
     case pages(PagesSheetData)
     case comments(String)
@@ -49,6 +52,9 @@ enum PlayerSheet: Identifiable {
         #endif
         case let .artist(name): "artist-\(name)"
         case let .album(name): "album-\(name)"
+        #if DEBUG
+        case let .spaceVideos(name): "spaceVideos-\(name)"
+        #endif
         case .season: "season"
         case let .pages(data): "pages-\(data.bvid)"
         case let .comments(bvid): "comments-\(bvid)"
@@ -602,6 +608,11 @@ final class MusicPlayerModel {
     /// detail view's local selection state).
     #if DEBUG
     var harnessPlaylistDetailName = ""
+    /// 106-follow-up's test-only seed: the probe presents the space-videos
+    /// sheet with this mid so the follow header registers its trigger
+    /// without the resolve network leg (CI has no SESSDATA; the follow
+    /// button's not-logged-in branch is the deterministic surface).
+    var harnessSpaceVideosMID: UInt64 = 0
     #endif
     var harnessPlaylistSelectDrill = false
     /// 85-description's test-only drill: the probe arms the flag while the

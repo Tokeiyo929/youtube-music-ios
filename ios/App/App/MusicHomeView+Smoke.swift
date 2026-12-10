@@ -964,6 +964,21 @@ extension MusicHomeView {
             // runDanmakuStyleProbe().
             print("HARNESS danmakuStyleProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDanmakuStyleProbe() }
+        }, followUpProbe: {
+            // 106-follow-up (feat 106 关注 UP主): the space-videos follow
+            // header window — waits for 105's restored marker (two-gate
+            // contract), seeds the test-only mid and presents the
+            // space-videos sheet directly (no resolve network leg), then
+            // the header's registered followUpTrigger fires the real
+            // follow path: CI has no SESSDATA, so submitFollow's
+            // not-logged-in branch shows the inline hint and reports back
+            // synchronously — net-zero, no follow API leg (104
+            // precedent). Teardown closes the sheet and clears the
+            // registry; finishSmoke's single finalizer moved here from
+            // 105 — its done.txt write is this probe's own completion
+            // path. Body in runFollowUpProbe().
+            print("HARNESS followUpProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFollowUpProbe() }
         })
     }
 
@@ -5053,10 +5068,62 @@ extension MusicHomeView {
         TestHarness.danmakuSendReport = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("danmaku style probe done report=\(report) style=\(stylePin)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
-        // 自身完成路径 (从 104 移交), restored marker 收尾。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底已移交 106
+        // (feat 106 关注 UP主 新尾窗), 本 probe 止步 restored marker
+        // (104 同契, 双门放行 106)。
         TestHarness.writeMarker(mode: "smoke", name: "105-danmaku-style-restored")
+    }
+
+    // 106-follow-up (feat 106 关注 UP主): 投稿页关注行的净零探测——等
+    // 105 的 restored marker (双门契约, 106 是新链尾), 种 harnessSpaceVideosMID
+    // 免 resolve 网络腿直接呈现 spaceVideos sheet (knownMID 直入 mid, 关注
+    // 行 onAppear 注册 followUpTrigger), probe 触发真发送路径: CI 无
+    // SESSDATA, submitFollow 的未登录分支同步出提示并回报 (净零无关注
+    // API 腿, 104 先例); note 链报 report 判据; 还原关 sheet+清桥+
+    // registry; done.txt 随 finalizer 走: finishSmoke 单点兜底在本
+    // probe 的自身完成路径 (从 105 移交), restored marker 收尾。
+    func runFollowUpProbe() async {
+        print("HARNESS followUpProbe: waiting for 105 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("105-danmaku-style-restored", retries: 3840) { cont.resume() }
+        }
+        print("HARNESS followUpProbe: presenting spaceVideos sheet"); fflush(stdout)
+        player.harnessSpaceVideosMID = 2
+        player.presentedSheet = .spaceVideos("Seed Artist")
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        var report = "trigger-missing"
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.followUpReport = { text in
+                report = text
+                cont.resume(returning: ())
+            }
+            // Fallback: the follow header never registered (sheet lost
+            // the presentation race) — one report and move on.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if report == "trigger-missing" {
+                    TestHarness.followUpReport?("trigger-missing-fallback")
+                }
+            }
+            TestHarness.followUpTrigger?()
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("follow up probe report=\(report)")
+        print("HARNESS followUpProbe: report=\(report), restoring"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "106-follow-up")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("106-follow-up") { cont.resume() }
+        }
+        // Teardown: close the sheet and clear the registry.
+        player.presentedSheet = nil
+        player.harnessSpaceVideosMID = 0
+        TestHarness.followUpTrigger = nil
+        TestHarness.followUpReport = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("follow up probe done report=\(report)")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
+        // 自身完成路径 (从 105 移交), restored marker 收尾。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "106-follow-up-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
