@@ -24,7 +24,7 @@ final class MusicPlayerModel {
         var id: String { rawValue }
     }
 
-    var track = DemoTrack.bilibiliSample
+    private(set) var track = DemoTrack.bilibiliSample
     var mode: PlaybackMode = .audio {
         didSet {
             // 88: a zoomed frame belongs to the video stage only —
@@ -125,7 +125,7 @@ final class MusicPlayerModel {
         if appendToast == text { appendToast = nil }
     }
 
-    var playbackSpeed: Double = 1.0
+    private(set) var playbackSpeed: Double = 1.0
 
     /// The 倍速 menu's pick: stores the rate and reasserts it on whatever
     /// is sounding right now, so a mid-song change takes immediately. A
@@ -134,7 +134,7 @@ final class MusicPlayerModel {
     func setPlaybackSpeed(_ speed: Double) {
         playbackSpeed = speed
         LocalPlaybackModeStore.save(speed: speed)
-        if isPlaying, activePlayer.currentItem != nil { activePlayer.rate = Float(speed) }
+        if isPlaying, activePlayer.currentItem != nil { activePlayer.rate = activePlaybackRate }
         updateNowPlaying()
         note("speed \(PlaybackState.playbackSpeedLabel(speed))")
     }
@@ -145,10 +145,9 @@ final class MusicPlayerModel {
     /// paused — applying would have no sound to speed up anyway.
     private(set) var isHoldSpeedActive = false
     func setHoldSpeed(on: Bool) {
-        guard on != isHoldSpeedActive, activePlayer.currentItem != nil else { return }
+        guard on != isHoldSpeedActive, !on || activePlayer.currentItem != nil else { return }
         isHoldSpeedActive = on
-        let rate = on ? 2.0 : playbackSpeed
-        if isPlaying { activePlayer.rate = Float(rate) }
+        if isPlaying, activePlayer.currentItem != nil { activePlayer.rate = activePlaybackRate }
         updateNowPlaying()
         note("hold speed \(on ? "on" : "off")")
     }
@@ -282,9 +281,6 @@ final class MusicPlayerModel {
     /// 自动连播 (YouTube Music's Start radio): when repeat-off reaches the
     /// queue end, related videos extend the queue and playback rolls on.
     private(set) var isRadioOn = false
-    /// The bvids the radio extension appended, so a catalog refresh can
-    /// re-attach them instead of evaporating the whole rail.
-    private var radioBvids: Set<String> = []
     /// Lyrics font scale (LyricScale.steps), persisted like the quality.
     var lyricScale: Double = 1.0
     /// 外观 choice (LocalColorSchemeStore.Option), loaded with the other
@@ -308,11 +304,10 @@ final class MusicPlayerModel {
     /// 关闭恒 1。不持久化——换曲时 prepareTrack/adoptAutoAdvance 从
     /// LocalLoudnessStore 重算, 启动首曲同路。
     private(set) var loudnessAmp: Float = 1.0
+    @ObservationIgnored private var queueRevision = 0
     private(set) var queue: [DemoTrack] = [.bilibiliSample] {
         didSet {
-            // The Up Next queue persists on every mutation, so an offline
-            // relaunch reopens the last session's queue. The catalog refresh
-            // overwrites it on healthy online starts.
+            queueRevision += 1
             guard !queue.isEmpty else { return }
             LocalQueueStore.save(tracks: queue, index: queueIndex)
         }
@@ -370,7 +365,7 @@ final class MusicPlayerModel {
         lines.append(String(format: "位置 %.0f/%.0f 秒", now, playbackState.duration))
         return lines
     }
-    let audioPlayer: AVQueuePlayer
+    private let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
     /// Newest-first diagnostics lines shown on the player screen; keeps a
     /// failing build debuggable without Xcode attached.
@@ -378,28 +373,23 @@ final class MusicPlayerModel {
     private let catalog = MusicCatalog()
     private var watchers: Set<AnyCancellable> = []
     private var itemWatchers: [String: Set<AnyCancellable>] = [:]
-    /// append item(队列预挂曲)的独立失败监听,键 = item 的
-    /// ObjectIdentifier。摘除点(ended 消费/failed 摘除/视频挂载接管)
-    /// 顺带清条目;键值复用最多误清一条可重建的订阅,无行为害。
-    private var appendWatchers: [ObjectIdentifier: AnyCancellable] = [:]
-    /// 阶段2无缝切曲底座: item→曲身登记表。AVPlayerItem 是引用类型, 以
-    /// ObjectIdentifier 为主键映射回 DemoTrack — proxy URL 不可反查(CDN
-    /// upgcxcode 路径不含 bvid/cid), ended/status 回调靠查表识别曲身。
-    /// 卸载不清理条目: 挂载间隙的回调仍要能识别旧曲; 键随 item 释放失活
-    /// (地址复用风险可接受, 表只喂诊断与阶段2守卫)。
-    private var itemTracks: [ObjectIdentifier: DemoTrack] = [:]
     private var backups: [String: [URL]] = [:]
-    private var trackSelection = UUID()
+    private(set) var trackSelection = UUID()
+    private var playbackLookup: UUID?
     private var streamRequest: UUID?
+    @ObservationIgnored private var streamResolveTask: Task<BilibiliStream?, Never>?
+    private var seekRequest: UUID?
+    private var requestedStartTime: Double?
+    private var shouldRestoreResume = true
+    private var savedResumeBucket: Double?
     private let didRestoreQueue: Bool
 
     init() {
         let restored = LocalQueueStore.queue()
         didRestoreQueue = restored?.isEmpty == false
-        audioPlayer = AVQueuePlayer()
+        audioPlayer = AVPlayer()
         videoPlayer = AVPlayer()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
         installLockScreenControls()
         observeAudioSessionInterruptions()
         playCounts = LocalPlayCounter.counts()
@@ -430,9 +420,6 @@ final class MusicPlayerModel {
         isVideoPlaybackOn = LocalVideoPlaybackStore.isOn()
         crossfadeSeconds = LocalCrossfadeStore.seconds()
         startNetworkMonitor()
-        // Session queue restore: an offline relaunch opens with the previous
-        // Up Next instead of the lone sample; a healthy catalog refresh
-        // replaces this queue moments later (it stays authoritative online).
         if let restored, !restored.isEmpty {
             let savedIndex = LocalQueueStore.index() ?? 0
             queue = restored
@@ -444,51 +431,20 @@ final class MusicPlayerModel {
             player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self, weak player] status in
                 guard let player, player.timeControlStatus == status else { return }
                 guard let self else { return }
-                if self.activePlayer === player { self.isBuffering = status == .waitingToPlayAtSpecifiedRate }
+                if self.activePlayer === player {
+                    self.isBuffering = self.isPlaying && (status == .waitingToPlayAtSpecifiedRate || (player.currentItem == nil && self.streamRequest != nil))
+                    self.updateNowPlaying()
+                }
                 self.note("\(label) ctl=\(Self.controlStatusName(status))")
             }.store(in: &watchers)
         }
-        // The reliable end-of-track signal: payload duration and the real
-        // stream length can disagree by fractions of a second, and a progress
-        // poll that never reaches 1.0 silently kills repeat and auto-advance.
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] notification in
-                guard let item = notification.object as? AVPlayerItem else { return }
-                Task { @MainActor in
-                    guard let self else { return }
-                    guard self.isPlaying, item === self.activePlayer.currentItem else {
-                        // 双兼容分支: 自动 advance 先行于通知。currentItem 已是
-                        // append 的下一曲(登记表可识别且仍在 UI 旧曲位), UI 直接
-                        // adopt — 不重挂不 pause。currentItem 查表失败(unmapped/
-                        // 不在 queue)保持钉测 note 原样观测。
-                        if self.isPlaying, item !== self.activePlayer.currentItem,
-                           let cur = self.activePlayer.currentItem,
-                           let mapped = self.itemTracks[ObjectIdentifier(cur)],
-                           let index = self.queue.firstIndex(where: { $0.bvid == mapped.bvid && $0.cid == mapped.cid }),
-                           self.queue.indices.contains(index), index != self.queueIndex {
-                            self.note("ended race, adopting \(mapped.bvid)")
-                            self.adoptAutoAdvance(at: index)
-                        } else if self.isPlaying, item !== self.activePlayer.currentItem {
-                            let ended = self.itemTracks[ObjectIdentifier(item)]?.bvid ?? "unmapped"
-                            let cur = self.activePlayer.currentItem.flatMap { self.itemTracks[ObjectIdentifier($0)]?.bvid } ?? "nil"
-                            self.note("ended race ended=\(ended) cur=\(cur)")
-                        }
-                        return
-                    }
-                    // 通知先到: 队列里有 append 的下一曲且未 arm stop-after 时,
-                    // 摘除播完 item 让 next 顶上, UI 走 adopt — 不依赖 AVQueuePlayer
-                    // 的自发 advance, 也不走 handleTrackEnd 的重挂路径。
-                    if item === self.audioPlayer.currentItem, self.audioPlayer.items().count > 1,
-                       !self.isStopAfterTrackArmed, let next = self.upcomingIndex, next != self.queueIndex {
-                        self.appendWatchers[ObjectIdentifier(item)] = nil
-                        self.audioPlayer.remove(item)
-                        self.note("item ended, adopting queued next")
-                        self.adoptAutoAdvance(at: next)
-                        return
-                    }
-                    self.note("item ended")
-                    self.handleTrackEnd()
-                }
+                guard let self, let item = notification.object as? AVPlayerItem,
+                      item === self.activePlayer.currentItem, self.isPlaying,
+                      self.seekRequest == nil else { return }
+                self.handleTrackEnd()
             }.store(in: &watchers)
     }
 
@@ -497,9 +453,13 @@ final class MusicPlayerModel {
     /// report through the overlay: stdout capture has been flaky (ipa-62),
     /// the diagnostics bar is the reliable evidence channel.
     func note(_ text: String) {
+        #if !DEBUG
+        return
+        #else
         let stamp = Int(Date().timeIntervalSince1970) % 1000
         let previous = diagnostics.split(separator: "\n").prefix(4)
         diagnostics = "\(stamp)s \(text)" + (previous.isEmpty ? "" : "\n" + previous.joined(separator: "\n"))
+        #endif
     }
 
     /// Test-only entry for the queue capture: closes the lyrics sheet first
@@ -1252,49 +1212,28 @@ final class MusicPlayerModel {
         print("HARNESS history seeded n=\(seeded)"); fflush(stdout)
     }
 
-    private func replaceItem(_ item: AVPlayerItem?, on player: AVPlayer, label: String, track: DemoTrack? = nil) {
+    private func replaceItem(_ item: AVPlayerItem?, on player: AVPlayer, label: String) {
         itemWatchers[label] = nil
-        if let item, let track { itemTracks[ObjectIdentifier(item)] = track }
+        if player === activePlayer { seekRequest = nil }
+        player.currentItem?.cancelPendingSeeks()
         player.replaceCurrentItem(with: item)
         guard let item else { return }
-        let position = CMTime(seconds: elapsedSeconds, preferredTimescale: 600)
-        if elapsedSeconds > 0 { player.seek(to: position) }
-        if player === activePlayer, isPlaying { player.rate = Float(playbackSpeed) }
 
         var subscriptions: Set<AnyCancellable> = []
         item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak player, weak item] status in
             guard let self, let player, let item, item === player.currentItem else { return }
             self.note("\(label) status=\(Self.itemStatusName(status)) err=\(item.error?.localizedDescription ?? "none")")
-            // A ready item means this track survived the CDN gauntlet —
-            // the consecutive-failure tally resets, so a later run of
-            // dead tracks starts counting from zero again.
-            guard status == .failed else {
-                if status == .readyToPlay { self.consecutiveResolveFailures = 0 }
-                return
+            if status == .readyToPlay, player === self.activePlayer {
+                self.consecutiveResolveFailures = 0
+                self.adoptMediaDuration()
             }
+            guard status == .failed else { return }
             if let next = self.backups[label]?.first {
                 self.backups[label]?.removeFirst()
                 self.note("\(label) switching to backup CDN")
-                self.replaceItem(self.mediaItem(for: next), on: player, label: label, track: track)
+                self.replaceItem(self.mediaItem(for: next), on: player, label: label)
             } else if player === self.activePlayer {
-                // Every backup exhausted (YTM's auto-skip on failure): the
-                // dead track does not replay — the queue moves on, until
-                // the bailout limit stops the burn with the banner.
-                self.consecutiveResolveFailures += 1
-                let next = PlaybackState.failureAdvance(
-                    index: self.queueIndex, count: self.queue.count,
-                    consecutiveFailures: self.consecutiveResolveFailures)
-                if let next {
-                    self.note("resolve failed \(self.consecutiveResolveFailures)x, skipping to next")
-                    Task { await self.play(at: next) }
-                } else {
-                    self.isResolveFailed = true
-                    // The queue stalls here with nothing playing: end any
-                    // live ramp so the banner's retry opens full loudness.
-                    self.isCrossfadeFadingOut = false
-                    self.isCrossfadeFadingIn = false
-                    self.restoreCrossfadeLoudness()
-                }
+                self.failPlayback(advance: self.isPlaying)
             }
         }.store(in: &subscriptions)
         item.publisher(for: \.loadedTimeRanges)
@@ -1305,6 +1244,27 @@ final class MusicPlayerModel {
             .sink { [weak self] in self?.note("\(label) buffered \(Int($0))s") }
             .store(in: &subscriptions)
         itemWatchers[label] = subscriptions
+
+        if player === activePlayer {
+            adoptMediaDuration()
+            seekActivePlayer()
+            if isPlaying { player.rate = activePlaybackRate }
+        }
+    }
+
+    private func failPlayback(advance: Bool) {
+        pausePlayback()
+        isResolveFailed = true
+        guard advance else { return }
+        consecutiveResolveFailures += 1
+        let selection = trackSelection
+        Task {
+            guard trackSelection == selection, isResolveFailed, !isPlaying,
+                  streamRequest == nil,
+                  let first = PlaybackState.failureAdvance(index: queueIndex, count: queue.count, consecutiveFailures: consecutiveResolveFailures),
+                  let next = unblockedNext(from: first, wraps: false) else { return }
+            await play(at: next)
+        }
     }
 
     private static func controlStatusName(_ status: AVPlayer.TimeControlStatus) -> String {
@@ -1327,36 +1287,30 @@ final class MusicPlayerModel {
 
     func loadCatalog() async {
         let selection = trackSelection
-        let restoreBvid = didRestoreQueue ? nil : recentBvids.first
-        async let initialStreams: Void = refreshBilibiliStreams()
+        let revision = queueRevision
         var remote = await catalog.load(note: note)
         if remote.isEmpty, !Task.isCancelled {
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { remote = await catalog.load(note: note) }
         }
-        if !remote.isEmpty, !Task.isCancelled {
-            let canSelect = trackSelection == selection && !isPlaying && progress == 0
-            let wanted = canSelect ? restoreBvid ?? track.bvid : track.bvid
-            if let adopted = remote.first(where: { $0.bvid == wanted }) ?? (canSelect && !didRestoreQueue ? remote.first : nil) {
-                if adopted.bvid == track.bvid, adopted.cid == track.cid {
-                    let seconds = elapsedSeconds
-                    let playing = isPlaying
-                    track = adopted
-                    resetTimeline(for: adopted)
-                    playbackState.sync(seconds: seconds)
-                    if playing { playbackState.play() }
-                    loadArtworkIfNeeded()
-                    updateNowPlaying()
-                } else if canSelect {
-                    prepareTrack(adopted)
-                }
+        guard !remote.isEmpty, !Task.isCancelled else { return }
+        let canSeedQueue = !didRestoreQueue && queueRevision == revision && trackSelection == selection
+            && playbackLookup == nil && !isPlaying && progress == 0
+        if canSeedQueue {
+            let wanted = recentBvids.first ?? track.bvid
+            let seeded = DemoTrack.mergingCatalog(remote, into: [], addingNewTracks: true)
+            if !seeded.isEmpty {
+                let index = seeded.firstIndex(where: { $0.bvid == wanted }) ?? 0
+                queue = seeded
+                queueIndex = index
+                prepareTrack(seeded[index])
             }
-            applyCatalog(remote)
-            await refreshBilibiliStreams()
-            kickPrecache()
-            kickPendingPlays()
+        } else {
+            applyCatalog(remote, addingNewTracks: !didRestoreQueue && queueRevision == revision)
         }
-        await initialStreams
+        seedRemotePlayCounts(remote)
+        kickPrecache()
+        kickPendingPlays()
     }
 
     func loadDanmakuIfNeeded() async {
@@ -1373,9 +1327,10 @@ final class MusicPlayerModel {
     /// (时间轴随当前播放进度无缝重挂, active-line 与显示行同源)。
     func loadSubtitlesIfNeeded() async {
         let bvid = track.bvid
-        guard bvid != "0", subtitleCues.isEmpty else { return }
-        let cues = await catalog.loadSubtitles(bvid: bvid, note: note)
-        guard !Task.isCancelled, track.bvid == bvid, subtitleCues.isEmpty else { return }
+        let cid = track.cid
+        guard bvid != "0", cid != 0, subtitleCues.isEmpty else { return }
+        let cues = await catalog.loadSubtitles(bvid: bvid, cid: cid, note: note)
+        guard !Task.isCancelled, track.bvid == bvid, track.cid == cid, subtitleCues.isEmpty else { return }
         subtitleCues = cues
         adoptSubtitleLyrics(cues)
     }
@@ -1384,35 +1339,39 @@ final class MusicPlayerModel {
     /// 优先); 生成后重挂播放态时间轴——progress/isPlaying/offset 原样回填,
     /// 播放头不动, 只是 lyricTimes 换成字幕行的时间戳。
     private func adoptSubtitleLyrics(_ cues: [SubtitleCue]) {
-        guard track.lyrics.isEmpty, !cues.isEmpty else { return }
         subtitleLyrics = LyricLine.lines(fromSubtitleCues: cues)
-        let wasPlaying = playbackState.isPlaying
-        let elapsed = playbackState.progress * playbackState.duration
-        playbackState = PlaybackState(duration: track.duration, lyricTimes: subtitleLyrics.map(\.seconds))
-        playbackState.setLyricOffset(LocalLyricOffsetStore.offset(bvid: track.bvid))
-        playbackState.sync(seconds: elapsed)
-        if wasPlaying { playbackState.play() }
+        playbackState.setLyricTimes(lyricsFace.map(\.seconds))
         note("subtitle lyrics n=\(subtitleLyrics.count)")
     }
 
     private func resetTimeline(for track: DemoTrack) {
-        playbackState = PlaybackState(duration: track.duration, lyricTimes: track.lyrics.map(\.seconds))
+        playbackState = PlaybackState(duration: track.duration, lyricTimes: lyricsFace.map(\.seconds))
         playbackState.setLyricOffset(LocalLyricOffsetStore.offset(bvid: track.bvid))
     }
 
     private func prepareTrack(_ target: DemoTrack) {
         trackSelection = UUID()
+        playbackLookup = nil
         streamRequest = nil
+        streamResolveTask?.cancel()
+        streamResolveTask = nil
+        seekRequest = nil
+        requestedStartTime = nil
+        shouldRestoreResume = true
+        savedResumeBucket = nil
+        isHoldSpeedActive = false
+        abLoopStart = nil
+        abLoopEnd = nil
         stopSyncTimer()
         audioPlayer.pause()
         videoPlayer.pause()
         replaceItem(nil, on: audioPlayer, label: "audio")
         replaceItem(nil, on: videoPlayer, label: "video")
         backups.removeAll()
-        if track.cid != target.cid {
-            danmaku = []
-            // 字幕按 bvid 归属(archive 级), 曲目/分P 同 bvid 保留复用。
-            if track.bvid != target.bvid { subtitleCues = []; subtitleLyrics = [] }
+        if track.cid != target.cid { danmaku = [] }
+        if track.bvid != target.bvid || track.cid != target.cid {
+            subtitleCues = []
+            subtitleLyrics = []
         }
         track = target
         resetTimeline(for: target)
@@ -1421,13 +1380,16 @@ final class MusicPlayerModel {
         qualityLabel = nil
         selectedVideoQuality = nil
         videoTiers = []
+        selectedAudioQuality = nil
+        audioTiers = []
+        isPendingAudioSwap = false
         // feat 59 响度均衡换曲重算: 新曲增益取 LocalLoudnessStore, 未测恒 1;
         // 重写经咽喉 (此曲暂暂停挂载, 写入零副作用, 与旧曲尾态解耦)。
         loudnessAmp = LocalLoudnessStore.linearAmp(bvid: target.bvid, cid: target.cid, enabled: isLoudnessNormalizationOn)
         syncPlayerVolume(factor: 1)
         let cached = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
         if StreamCache.has(cached) {
-            replaceItem(AVPlayerItem(url: cached), on: audioPlayer, label: "audio", track: target)
+            replaceItem(AVPlayerItem(url: cached), on: audioPlayer, label: "audio")
             note("audio from cache")
         }
         loadArtworkIfNeeded()
@@ -1435,175 +1397,198 @@ final class MusicPlayerModel {
         SpotlightIndexer.donate(target)
     }
 
+    var canSelectVideo: Bool {
+        !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
+    }
+
     private func refreshBilibiliStreams(force: Bool = false) async {
         let target = track
+        if !canSelectVideo {
+            if mode == .video { switchMode(to: .audio) }
+            replaceItem(nil, on: videoPlayer, label: "video")
+            qualityLabel = nil
+            selectedVideoQuality = nil
+            videoTiers = []
+        }
+        guard force || (streamRequest == nil && activePlayer.currentItem == nil) else { return }
         guard target.cid != 0 else {
-            isResolveFailed = activePlayer.currentItem == nil
+            if activePlayer.currentItem == nil { failPlayback(advance: false) }
             return
         }
-        guard force || (streamRequest == nil && videoPlayer.currentItem == nil && !isResolveFailed) else { return }
+
         let request = UUID()
+        streamResolveTask?.cancel()
         streamRequest = request
-        defer { if streamRequest == request { streamRequest = nil } }
+        if activePlayer.currentItem == nil { isBuffering = isPlaying }
+        defer {
+            if streamRequest == request {
+                streamRequest = nil
+                streamResolveTask = nil
+                isBuffering = isPlaying && activePlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            }
+        }
         let quality = preferredVideoQuality
-        // The change guard compares the user's remembered 音质 pick against
-        // its own snapshot; the 数据节省 plan biases only the id sent to the
-        // resolver (dataSaverAudioID), so a pick change mid-resolve still
-        // aborts exactly like the pre-saver code did.
         let audioQuality = preferredAudioQuality
         let saverAudio = PlaybackState.dataSaverAudioID(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: audioQuality, lowID: BilibiliStreamResolver.dataSaverLowAudioID)
-        // The mount gate folds both controls: the user's video toggle is
-        // the base and 数据节省 covers it on an expensive path.
-        let suppressVideo = PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
         await StreamProxyServer.shared.start()
         guard !Task.isCancelled, streamRequest == request else { return }
-        let stream = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, preferredVideoID: quality, preferredAudioID: saverAudio, note: note)
-        guard !Task.isCancelled, streamRequest == request, preferredVideoQuality == quality, preferredAudioQuality == audioQuality else { return }
+        let report: (String) -> Void = { [weak self] message in
+            guard self?.streamRequest == request else { return }
+            self?.note(message)
+        }
+        let audioOnly = mode == .audio
+        let resolve = Task {
+            await catalog.resolveStream(bvid: target.bvid, cid: target.cid,
+                                        preferredVideoID: quality, preferredAudioID: saverAudio,
+                                        audioOnly: audioOnly, note: report)
+        }
+        streamResolveTask = resolve
+        let stream = await withTaskCancellationHandler(operation: { await resolve.value },
+                                                      onCancel: { resolve.cancel() })
+        guard !Task.isCancelled, streamRequest == request,
+              preferredVideoQuality == quality, preferredAudioQuality == audioQuality else { return }
         guard let stream else {
-            isResolveFailed = true
+            if activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed {
+                failPlayback(advance: false)
+            }
             note("stream resolution failed")
             return
         }
 
-        // The chip describes what is playing; a suppressed resolve plays
-        // audio only, so the video tier label clears instead of lying.
-        qualityLabel = suppressVideo ? nil : BilibiliStreamResolver.qualityLabel(for: stream.qualityID)
-        selectedVideoQuality = stream.qualityID
-        videoTiers = stream.videoTiers
-        selectedAudioQuality = stream.audioQualityID
-        audioTiers = stream.audioTiers
-        // The 音质 pick re-resolves while a healthy audio item is playing;
-        // without the pending flag the guard below would keep the old kbps
-        // tier because "the item exists" is normally the warm-transition
-        // optimization. The flag is spent on the first swap after it.
-        let audioMustSwap = audioPlayer.currentItem == nil
-            || audioPlayer.currentItem?.status == .failed
-            || isPendingAudioSwap
-        if let audio = stream.audioURL, audioMustSwap {
+        videoTiers = canSelectVideo ? stream.videoTiers : []
+        if let audio = stream.audioURL,
+           audioPlayer.currentItem == nil || audioPlayer.currentItem?.status == .failed || isPendingAudioSwap {
             isPendingAudioSwap = false
+            selectedAudioQuality = stream.audioQualityID
+            audioTiers = stream.audioTiers
             backups["audio"] = stream.audioBackups.filter { $0 != audio }
-            replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio", track: target)
-            Task { await downloadAudio(for: target, resolvedURL: audio) }
+            replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio")
+            if audioQuality == nil, !isDataSaverOn || !pathIsExpensive {
+                Task { await downloadAudio(for: target, resolvedURL: audio) }
+            }
         }
-        // A suppressed gate (video toggle off, or 数据节省 on an expensive
-        // path) never mounts the video stream, so its bytes are never
-        // fetched; the player returns to audio mode because a mode without
-        // a mounted video item cannot play.
-        if suppressVideo {
-            if mode == .video { mode = .audio }
-        } else if let video = stream.videoURL {
-            // 视频挂载接管切曲路径后, 队列里的 append item 会在自动接续
-            // 时失同步(视频流不走队列), 摘除退回原路重挂 — 与
-            // appendNextItem 的视频挂载态守卫互为闭环。
-            removeAppendedQueueItems()
-            backups["video"] = stream.videoBackups.filter { $0 != video }
-            replaceItem(mediaItem(for: video), on: videoPlayer, label: "video", track: target)
+        if mode == .video, canSelectVideo {
+            var videoStream = stream
+            var item = await makeVideoItem(from: videoStream)
+            guard !Task.isCancelled, streamRequest == request, mode == .video else { return }
+            if item == nil, !stream.isMuxed,
+               let fallback = await catalog.resolveProgressive(bvid: target.bvid, cid: target.cid, note: report) {
+                videoStream = fallback
+                item = await makeVideoItem(from: fallback)
+            }
+            guard !Task.isCancelled, streamRequest == request, mode == .video, canSelectVideo else { return }
+            if let item {
+                qualityLabel = BilibiliStreamResolver.qualityLabel(for: videoStream.qualityID)
+                selectedVideoQuality = videoStream.qualityID
+                backups["video"] = videoStream.isMuxed ? videoStream.videoBackups : []
+                replaceItem(item, on: videoPlayer, label: "video")
+            }
         }
-        isResolveFailed = activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed
-        updateNowPlaying()
+        if activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed {
+            failPlayback(advance: false)
+        } else {
+            isResolveFailed = false
+            updateNowPlaying()
+        }
         note("items replaced")
-        Task { [weak self] in await self?.warmNextTrack() }
     }
 
-    /// Re-runs the mount gate on the current track: the video toggle (and
-    /// any future in-place policy change) swaps the stream right now — a
-    /// suppressed re-resolve unmounts the video and the player returns to
-    /// audio mode. The resolve's own snapshot guards drop a superseded
-    /// attempt if another resolve is already in flight.
     func reapplyMountGate() async {
         await refreshBilibiliStreams(force: true)
     }
 
-    /// Warms the next queue row's audio so the transition plays instantly
-    /// (YouTube Music's seamless next): resolve its stream now, while this
-    /// track still plays, and download the audio into the cache the player
-    /// already serves from. Shuffle hides the real next row, so it warms
-    /// nothing; a failed resolve or download just leaves the next play to
-    /// stream as before.
-    private func warmNextTrack() async {
-        guard !isShuffle, let next = upcomingIndex, next != queueIndex else { return }
-        guard !isStopAfterTrackArmed else { return }
-        guard await downloadAudio(for: queue[next]) else { return }
-        appendNextItem(at: next)
-    }
-
-    /// 阶段2切片2 逐曲 append:预热命中缓存后把下一曲音频 item 挂进
-    /// audioPlayer 队尾,曲终由队列自动接续,跳过 replaceItem 重挂的
-    /// 硬间隙。队列永 ≤2;视频挂载态不 append(自动接续只推进音频,
-    /// 视频流会失同步),未命中缓存或任一守卫不满足就退化为原路重挂
-    /// — 无缝只在预热命中时成立,渐进增强。
-    private func appendNextItem(at index: Int) {
-        guard queue.indices.contains(index) else { return }
-        guard videoPlayer.currentItem == nil, activePlayer === audioPlayer else { return }
-        guard audioPlayer.items().count <= 1 else { return }
-        let next = queue[index]
-        let destination = StreamCache.fileURL(for: next.bvid, cid: next.cid, kind: "audio")
-        guard StreamCache.has(destination) else { return }
-        let item = AVPlayerItem(url: destination)
-        itemTracks[ObjectIdentifier(item)] = next
-        audioPlayer.insert(item, after: audioPlayer.currentItem)
-        note("appended next")
-        // append item 的独立失败监听:guard 放宽到"在队列里"——原
-        // replaceItem 守卫(item === currentItem)会静默吞掉预挂曲的
-        // 失败。失败即摘除,曲终退化为原路重挂;不触发 failureAdvance,
-        // 那条链只归在播曲的 KVO 管(切片2设计修正)。
-        let key = ObjectIdentifier(item)
-        appendWatchers[key] = item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak item] status in
-            guard let self, let item else { return }
-            guard status == .failed, self.audioPlayer.items().contains(item) else { return }
-            self.note("appended item failed, removing")
-            self.audioPlayer.remove(item)
-            self.appendWatchers[ObjectIdentifier(item)] = nil
-        }
-    }
-
     private func mediaItem(for remote: URL) -> AVPlayerItem {
-        if let local = StreamProxyServer.shared.proxyURL(for: remote) {
-            return AVPlayerItem(asset: AVURLAsset(url: local))
-        }
+        AVPlayerItem(asset: mediaAsset(for: remote))
+    }
+
+    private func mediaAsset(for remote: URL) -> AVURLAsset {
+        if let local = StreamProxyServer.shared.proxyURL(for: remote) { return AVURLAsset(url: local) }
         let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": StreamProxyServer.injectedHeaders]
-        return AVPlayerItem(asset: AVURLAsset(url: remote, options: options))
+        return AVURLAsset(url: remote, options: options)
+    }
+
+    private func makeVideoItem(from stream: BilibiliStream) async -> AVPlayerItem? {
+        guard let video = stream.videoURL else { return nil }
+        if stream.isMuxed { return mediaItem(for: video) }
+        guard let audio = stream.audioURL else { return nil }
+        let videoAsset = mediaAsset(for: video)
+        let audioAsset = mediaAsset(for: audio)
+        do {
+            async let videoTracks = videoAsset.loadTracks(withMediaType: .video)
+            async let audioTracks = audioAsset.loadTracks(withMediaType: .audio)
+            guard let picture = try await videoTracks.first, let sound = try await audioTracks.first else { return nil }
+            let composition = AVMutableComposition()
+            guard let pictureTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+                  let soundTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+            let pictureRange = try await picture.load(.timeRange)
+            let soundRange = try await sound.load(.timeRange)
+            try pictureTrack.insertTimeRange(pictureRange, of: picture, at: .zero)
+            try soundTrack.insertTimeRange(soundRange, of: sound, at: .zero)
+            pictureTrack.preferredTransform = try await picture.load(.preferredTransform)
+            return AVPlayerItem(asset: composition)
+        } catch {
+            return nil
+        }
     }
 
     func togglePlayback() {
-        if playbackState.isPlaying {
-            saveResumePosition()
-            playbackState.pause()
-            audioPlayer.pause()
-            videoPlayer.pause()
-            stopSyncTimer()
-            // Pausing mid-ramp is user intent: the resume plays full loudness
-            // and the tick re-arms a fade-out only if the timeline still sits
-            // inside the span.
-            isCrossfadeFadingOut = false
-            isCrossfadeFadingIn = false
-            restoreCrossfadeLoudness()
+        interruptedSelection = nil
+        if isPlaying {
+            pausePlayback()
         } else {
             if progress >= 1 { seek(0) }
             applyStoredResumeIfNeeded()
             startPlayback()
-            if activePlayer.currentItem == nil { Task { await refreshBilibiliStreams() } }
+            if activePlayer.currentItem == nil || isResolveFailed {
+                let retry = isResolveFailed
+                isResolveFailed = false
+                let selection = trackSelection
+                Task {
+                    guard trackSelection == selection, isPlaying else { return }
+                    await refreshBilibiliStreams(force: retry)
+                }
+            }
+            updateNowPlaying()
         }
+    }
+
+    private func pausePlayback() {
+        saveResumePosition()
+        playbackState.pause()
+        audioPlayer.pause()
+        videoPlayer.pause()
+        stopSyncTimer()
+        isBuffering = false
+        isCrossfadeFadingOut = false
+        isCrossfadeFadingIn = false
+        restoreCrossfadeLoudness()
         updateNowPlaying()
     }
 
-    /// Reopening a parked track from the big play button (or the lock-screen
-    /// remote) should continue where it left off, exactly like tapping its
-    /// queue row does. Only a playhead still at zero applies the store — a
-    /// real pause keeps its position, and a finished track has no stored
-    /// offset left to apply.
     private func applyStoredResumeIfNeeded() {
-        guard playbackState.progress <= 0.001 else { return }
-        guard let resume = LocalResumePosition.resumeOffset(
-            saved: LocalResumePosition.position(for: track.bvid), duration: track.duration
-        ) else { return }
+        guard shouldRestoreResume else { return }
+        shouldRestoreResume = false
+        let knownDuration = activePlayer.currentItem?.duration.isNumeric == true || track.duration > 0
+        guard let resume = LocalResumePosition.resumeOffset(saved: LocalResumePosition.position(for: track.bvid),
+                                                            duration: knownDuration ? duration : 0), resume.isFinite else { return }
+        if !knownDuration {
+            requestedStartTime = resume
+            return
+        }
         note("resume at \(Int(resume))s")
-        seek(resume / max(track.duration, 1))
+        seek(resume / duration)
     }
 
+    private var activePlaybackRate: Float { Float(isHoldSpeedActive ? 2 : playbackSpeed) }
+
     private func startPlayback() {
+        try? AVAudioSession.sharedInstance().setActive(true)
         playbackState.play()
-        if activePlayer.currentItem != nil { activePlayer.rate = Float(playbackSpeed) }
+        if activePlayer.currentItem?.status != .failed, activePlayer.currentItem != nil {
+            activePlayer.rate = activePlaybackRate
+        } else {
+            isBuffering = true
+        }
         stopSyncTimer()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.syncFromPlayer() }
@@ -1792,17 +1777,6 @@ final class MusicPlayerModel {
         return toast
     }
 
-    /// 队列里的 append item(阶段2 无缝预热)只在自动接续语义成立时
-    /// 存活:视频挂载接管、播完本曲 arm、切入单曲循环都要摘掉它,让
-    /// 曲终落回 handleTrackEnd 的原路决策 — 否则 AVQueuePlayer 自发
-    /// advance + 双兼容分支 adopt 会绕过 repeatMode。
-    private func removeAppendedQueueItems() {
-        for extra in audioPlayer.items() where extra !== audioPlayer.currentItem {
-            appendWatchers[ObjectIdentifier(extra)] = nil
-            audioPlayer.remove(extra)
-        }
-    }
-
     func cycleRepeatMode() {
         repeatMode = switch repeatMode {
         case .off: .all
@@ -1810,12 +1784,6 @@ final class MusicPlayerModel {
         case .one: .off
         }
         LocalPlaybackModeStore.save(repeat: repeatMode)
-        // 单曲循环靠曲终 handleTrackEnd 的 seek(0) 重播;先前 .off/.all
-        // 下 warmNextTrack 预挂的 next item 若还挂着,曲终会被队列自发
-        // advance 劫持成前进 — 切到 .one 时摘除。
-        if repeatMode == .one {
-            removeAppendedQueueItems()
-        }
         note("repeat \(repeatMode)")
     }
 
@@ -1825,7 +1793,7 @@ final class MusicPlayerModel {
         note("shuffle \(isShuffle ? "on" : "off")")
     }
 
-    func play(at index: Int) async {
+    func play(at index: Int, startAt seconds: Double? = nil) async {
         guard queue.indices.contains(index) else { return }
         // The handoff consumes a running fade-out and, when one was live (a
         // natural end), opens the incoming track with the fade-in ramp
@@ -1846,7 +1814,7 @@ final class MusicPlayerModel {
         prepareTrack(queue[index])
         recordPlay(bvid: track.bvid)
         note("switch \(track.bvid)")
-        applyStoredResumeIfNeeded()
+        if let seconds { seekToSeconds(seconds) } else { applyStoredResumeIfNeeded() }
         startPlayback()
         updateNowPlaying()
         await refreshBilibiliStreams()
@@ -1860,7 +1828,23 @@ final class MusicPlayerModel {
     /// nil at the queue end with repeat off. The queue sheet badges it as
     /// 接下来, mirroring YouTube Music's NEXT marker.
     var upcomingIndex: Int? {
-        PlaybackState.repeatAdvance(mode: repeatMode, index: queueIndex, count: queue.count)
+        guard !isStopAfterTrackArmed, !(isShuffle && repeatMode == .all) else { return nil }
+        return automaticNext(mode: repeatMode, shuffle: false)
+    }
+
+    private func automaticNext(mode: RepeatMode, shuffle: Bool) -> Int? {
+        if shuffle, mode == .all, queue.count > 1 {
+            return queue.indices.filter { $0 != queueIndex && !blockedArtists.contains(queue[$0].artist) }.randomElement()
+        }
+        return unblockedNext(from: PlaybackState.repeatAdvance(mode: mode, index: queueIndex, count: queue.count),
+                             wraps: mode == .all)
+    }
+
+    private func unblockedNext(from start: Int?, wraps: Bool) -> Int? {
+        guard let start else { return nil }
+        guard !blockedArtists.isEmpty else { return start }
+        return PlaybackState.blockedAdvance(startingAt: start, count: queue.count, artists: queue.map(\.artist),
+                                            blocked: blockedArtists, wraps: wraps)
     }
 
     /// YouTube Music's history management: wipes the local recent-play
@@ -2839,11 +2823,7 @@ final class MusicPlayerModel {
             }
             return
         }
-        if let index = queue.firstIndex(where: { $0.bvid == bvid }) {
-            await play(at: index)
-            return
-        }
-        await appendSearchResult(
+        await playSearchResult(
             BiliSearchItem(
                 bvid: bvid,
                 title: title.isEmpty ? bvid : title,
@@ -2852,11 +2832,9 @@ final class MusicPlayerModel {
                 pic: nil,
                 play: 0
             ),
-            album: "Spotlight"
+            album: "Spotlight",
+            startAt: seekSeconds.map(Double.init)
         )
-        if let index = queue.firstIndex(where: { $0.bvid == bvid }) {
-            await play(at: index)
-        }
     }
 
     /// 快捷指令的消费端：桥里的查询词先按队内标题命中直跳（Spotlight
@@ -2879,22 +2857,17 @@ final class MusicPlayerModel {
     }
 
     func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
-        guard !queue.contains(where: { $0.bvid == item.bvid }) else {
+        guard searchResultIndex(item, cid: knownCID) == nil else {
             note("already queued \(item.bvid)")
             return
         }
         // 合集行的 cid 由 ugc_season 现成给出，直通跳过 pagelist；
         // 搜索行仍要现解。
-        let resolved: UInt64?
-        if let knownCID {
-            resolved = knownCID
-        } else {
-            resolved = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid)
-        }
-        guard let cid = resolved, cid != 0 else {
+        guard let cid = await resolveCID(item, knownCID: knownCID), !Task.isCancelled else {
             note("no cid for \(item.bvid)")
             return
         }
+        guard searchResultIndex(item, cid: cid) == nil else { return }
         queue.append(Self.searchTrack(item, cid: cid, album: album))
         if let toast = PlaybackState.appendedToast(count: 1) {
             await showAppendToast(toast)
@@ -2908,7 +2881,7 @@ final class MusicPlayerModel {
     /// An empty queue falls back to the plain append — there is no "next"
     /// to speak of yet.
     func playSearchResultNext(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
-        if let existing = queue.firstIndex(where: { $0.bvid == item.bvid }) {
+        if let existing = searchResultIndex(item, cid: knownCID) {
             if existing == queueIndex {
                 note("already playing \(item.bvid)")
                 return
@@ -2919,14 +2892,14 @@ final class MusicPlayerModel {
             }
             return
         }
-        let resolved: UInt64?
-        if let knownCID {
-            resolved = knownCID
-        } else {
-            resolved = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid)
-        }
-        guard let cid = resolved, cid != 0 else {
+        guard let cid = await resolveCID(item, knownCID: knownCID), !Task.isCancelled else {
             note("no cid for \(item.bvid)")
+            return
+        }
+        if let existing = searchResultIndex(item, cid: cid) {
+            guard existing != queueIndex else { return }
+            playNext(at: existing)
+            await showAppendToast(PlaybackState.nextUpToast(title: queue[queueIndex + 1].title))
             return
         }
         let track = Self.searchTrack(item, cid: cid, album: album)
@@ -2946,25 +2919,37 @@ final class MusicPlayerModel {
     /// only queues): resolve the missing cid, reuse the queue entry when
     /// the hit is already there, then start playback through the same
     /// play(at:) path a queue row tap uses.
-    func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
-        let resolved: UInt64?
-        if let knownCID {
-            resolved = knownCID
-        } else {
-            resolved = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid)
-        }
-        guard let cid = resolved, cid != 0 else {
-            note("no cid for \(item.bvid)")
+    func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索", startAt: Double? = nil) async {
+        let request = UUID()
+        playbackLookup = request
+        defer { if playbackLookup == request { playbackLookup = nil } }
+        if let existing = searchResultIndex(item, cid: knownCID) {
+            await play(at: existing, startAt: startAt)
             return
         }
-        let index: Int
-        if let existing = queue.firstIndex(where: { $0.bvid == item.bvid }) {
-            index = existing
+        let cid = await resolveCID(item, knownCID: knownCID)
+        guard !Task.isCancelled, playbackLookup == request else { return }
+        guard let cid else {
+            note("no cid for \(item.bvid)")
+            await showAppendToast("无法加载这首歌")
+            return
+        }
+        if let existing = searchResultIndex(item, cid: cid) {
+            await play(at: existing, startAt: startAt)
         } else {
             queue.append(Self.searchTrack(item, cid: cid, album: album))
-            index = queue.count - 1
+            await play(at: queue.count - 1, startAt: startAt)
         }
-        await play(at: index)
+    }
+
+    private func resolveCID(_ item: BiliSearchItem, knownCID: UInt64?) async -> UInt64? {
+        if let knownCID, knownCID != 0 { return knownCID }
+        guard let cid = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid), cid != 0 else { return nil }
+        return cid
+    }
+
+    private func searchResultIndex(_ item: BiliSearchItem, cid: UInt64?) -> Int? {
+        queue.firstIndex { $0.bvid == item.bvid && $0.cid != 0 && (cid == nil || cid == 0 || $0.cid == cid) }
     }
 
     /// The track shape shared by both search-page actions (row tap plays,
@@ -2995,23 +2980,16 @@ final class MusicPlayerModel {
     /// unqueued hit resolves its missing cid through the same lane the
     /// other row actions use.
     func startSearchResultRadio(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "电台") async {
-        let resolved: UInt64?
-        if let knownCID {
-            resolved = knownCID
-        } else {
-            resolved = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid)
-        }
-        guard let cid = resolved, cid != 0 else {
-            note("no cid for \(item.bvid)")
+        if let existing = searchResultIndex(item, cid: knownCID) {
+            await seedRadio(from: queue[existing])
             return
         }
-        let seed: DemoTrack
-        if let existing = queue.firstIndex(where: { $0.bvid == item.bvid }) {
-            seed = queue[existing]
-        } else {
-            seed = Self.searchTrack(item, cid: cid, album: album)
-        }
-        await seedRadio(from: seed)
+        let request = UUID()
+        playbackLookup = request
+        defer { if playbackLookup == request { playbackLookup = nil } }
+        let cid = await resolveCID(item, knownCID: knownCID)
+        guard !Task.isCancelled, playbackLookup == request, let cid else { return }
+        await seedRadio(from: Self.searchTrack(item, cid: cid, album: album))
     }
 
     /// The shared radio takeover: one track becomes the whole queue — the
@@ -3021,7 +2999,6 @@ final class MusicPlayerModel {
     /// Turning the toggle on seeds the tail itself; already-on radio
     /// still extends for this new seed.
     func seedRadio(from seed: DemoTrack) async {
-        radioBvids.removeAll()
         queue = [seed]
         queueIndex = 0
         await play(at: 0)
@@ -3179,7 +3156,8 @@ final class MusicPlayerModel {
     /// to call on every progress tick — the store buckets writes internally.
     func saveResumePosition() {
         guard progress > 0, progress < 1 else { return }
-        LocalResumePosition.saveBucketed(bvid: track.bvid, seconds: elapsedSeconds)
+        LocalResumePosition.save(bvid: track.bvid, seconds: elapsedSeconds)
+        savedResumeBucket = (elapsedSeconds / 10).rounded(.down)
     }
 
     /// Mirrors LocalPlayHistory so the queue sheet observes changes; the
@@ -3194,30 +3172,32 @@ final class MusicPlayerModel {
 
     // MARK: Catalog refresh (Up Next pull to refresh)
 
-    /// Re-fetches the worker's track list without disturbing playback: a
-    /// failed load returns [] (the catalog never downgrades a working queue),
-    /// and the playing row remaps by bvid so a mid-song refresh keeps its
-    /// position. New videos from the worker show up without a relaunch.
     @discardableResult
     func refreshCatalog() async -> Bool {
-        // A refresh implies reachability: retry the parked play reports too.
         kickPendingPlays()
         let fresh = await catalog.load(note: note)
         guard !fresh.isEmpty, !Task.isCancelled else { return false }
-        applyCatalog(fresh)
+        applyCatalog(fresh, addingNewTracks: true)
+        seedRemotePlayCounts(fresh)
         return true
     }
 
-    private func applyCatalog(_ fresh: [DemoTrack]) {
-        let freshBvids = fresh.map(\.bvid)
-        let extras = Set(PlaybackState.radioExtras(currentBvids: queue.map(\.bvid), catalogBvids: freshBvids, radioBvids: radioBvids))
-        let updated = DemoTrack.preservingCurrent(track, at: queueIndex, in: fresh + queue.filter { extras.contains($0.bvid) })
-        queue = updated.tracks
-        queueIndex = updated.index
+    private func applyCatalog(_ fresh: [DemoTrack], addingNewTracks: Bool) {
+        queue = DemoTrack.mergingCatalog(fresh, into: queue, addingNewTracks: addingNewTracks)
+        if queue.indices.contains(queueIndex), queue[queueIndex].mediaID == track.mediaID {
+            track = queue[queueIndex]
+            playbackState.setLyricTimes(lyricsFace.map(\.seconds))
+            if activePlayer.currentItem?.duration.isNumeric != true { playbackState.setDuration(track.duration) }
+            loadArtworkIfNeeded()
+            updateNowPlaying()
+        }
+        note("catalog refreshed \(fresh.count)")
+    }
+
+    private func seedRemotePlayCounts(_ fresh: [DemoTrack]) {
         for item in fresh where playCounts[item.bvid] == nil {
             playCounts[item.bvid] = item.playCount
         }
-        note("catalog refreshed \(fresh.count)")
     }
 
     /// YouTube Music's "Play next" from the Up Next context menu: moves the
@@ -3810,7 +3790,7 @@ final class MusicPlayerModel {
     /// of NaN-ing the progress (same clamp family as the scrub).
     func seekToTimestamp(seconds: Int) {
         guard duration > 0 else { return }
-        seek(min(Double(seconds), duration) / duration)
+        seekToSeconds(Double(seconds))
     }
 
     /// Records one on-device play: the local UserDefaults tally plus a
@@ -3892,44 +3872,6 @@ final class MusicPlayerModel {
         return next < queue.count ? next : (wrapping ? 0 : queueIndex)
     }
 
-    /// 阶段2切片2 自动接续的 UI 侧切曲: audioPlayer 队列已在播下一曲
-    /// (append 模式), 这里只对齐 UI 状态 — 不 pause 不 replaceItem 不
-    /// refreshStreams, 重挂会打断无缝本身。crossfade 交接不做(初版硬切
-    /// restore, 真重叠 ramp 归阶段3统一), 歌词/弹幕/字幕按曲目归属重载,
-    /// 时间轴重置后 applyStoredResumeIfNeeded(advance 从 0:00 起播,
-    /// progress≈0 时命中 resume 即小跳, 语义与设计修正4一致)。
-    private func adoptAutoAdvance(at index: Int) {
-        guard queue.indices.contains(index) else { return }
-        let target = queue[index]
-        stopSyncTimer()
-        // feat 59 响度均衡换曲重算, 先行于 restoreCrossfadeLoudness: 曲终
-        // 自动接续不 pause 不 replaceItem, 咽喉恢复写入的首拍就带新曲增益。
-        loudnessAmp = LocalLoudnessStore.linearAmp(bvid: target.bvid, cid: target.cid, enabled: isLoudnessNormalizationOn)
-        restoreCrossfadeLoudness()
-        backups.removeAll()
-        if track.cid != target.cid {
-            danmaku = []
-            // 字幕按 bvid 归属(archive 级), 曲目/分P 同 bvid 保留复用。
-            if track.bvid != target.bvid { subtitleCues = []; subtitleLyrics = [] }
-        }
-        track = target
-        resetTimeline(for: target)
-        isResolveFailed = false
-        isBuffering = false
-        qualityLabel = nil
-        selectedVideoQuality = nil
-        videoTiers = []
-        queueIndex = index
-        recordPlay(bvid: track.bvid)
-        note("adopt switch \(track.bvid)")
-        applyStoredResumeIfNeeded()
-        startPlayback()
-        loadArtworkIfNeeded()
-        updateNowPlaying()
-        SpotlightIndexer.donate(target)
-        Task { await warmNextTrack() }
-    }
-
     /// Repeat-one must restart from the head: play() on an item parked at its
     /// own end is a no-op, so the explicit seek is what makes it actually loop.
     /// Other modes follow the pure repeatAdvance decision, nil meaning stop.
@@ -3949,49 +3891,29 @@ final class MusicPlayerModel {
             return
         }
         if repeatMode == .one {
-            // 防御兜底: cycleRepeatMode 切入时已摘, 这里拦其他未来写入
-            // 路径 — 队列挂着一个 next item 时, 重播完的 A 又会 advance。
-            removeAppendedQueueItems()
             seek(0)
             startPlayback()
+            updateNowPlaying()
             return
         }
-        // Shuffle keeps jumping to a random neighbor on auto-advance; the pure
-        // decision covers the deterministic orders (all sequential, off).
-        // Blocked artists filter the outcome — the auto path skips their
-        // rows, a fully blocked queue hands nil to the stop logic.
-        let advanceStart = (repeatMode == .all && isShuffle)
-            ? nextIndex(wrapping: true)
-            : PlaybackState.repeatAdvance(mode: repeatMode, index: queueIndex, count: queue.count)
-        let next = PlaybackState.blockedAdvance(
-            startingAt: advanceStart,
-            count: queue.count,
-            artists: queue.map(\.artist),
-            blocked: blockedArtists
-        )
         let selection = trackSelection
         Task {
             guard trackSelection == selection, !isPlaying else { return }
-            if let next {
+            if let next = automaticNext(mode: repeatMode, shuffle: isShuffle) {
                 await play(at: next)
-            } else if isRadioOn {
+                return
+            }
+            if isRadioOn, repeatMode == .off {
                 await extendQueueWithRadio()
                 guard trackSelection == selection, !isPlaying, isRadioOn, repeatMode == .off else { return }
-                if let next = PlaybackState.blockedAdvance(
-                    startingAt: PlaybackState.repeatAdvance(mode: .off, index: queueIndex, count: queue.count),
-                    count: queue.count,
-                    artists: queue.map(\.artist),
-                    blocked: blockedArtists
-                ) {
+                if let next = automaticNext(mode: .off, shuffle: false) {
                     await play(at: next)
+                    return
                 }
-            } else {
-                // The queue truly ended in the ramp's silence: hand the
-                // players their full loudness back for the next session.
-                isCrossfadeFadingOut = false
-                isCrossfadeFadingIn = false
-                restoreCrossfadeLoudness()
             }
+            isCrossfadeFadingOut = false
+            isCrossfadeFadingIn = false
+            restoreCrossfadeLoudness()
         }
     }
 
@@ -4071,47 +3993,103 @@ final class MusicPlayerModel {
             note("radio found nothing new")
             return
         }
-        fresh.forEach { radioBvids.insert($0.bvid) }
         queue.append(contentsOf: fresh)
         note("radio added \(fresh.count)")
     }
 
     func toggleMode() {
-        let wasPlaying = isPlaying
-        activePlayer.pause()
-        mode = mode == .audio ? .video : .audio
-        // The status watcher only fires on change; the freshly active player
-        // may already sit in a buffering state, so recompute directly.
-        isBuffering = activePlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
-        isResolveFailed = streamRequest == nil && (activePlayer.currentItem == nil || activePlayer.currentItem?.status == .failed)
-        seek(progress)
-        if wasPlaying, activePlayer.currentItem != nil { activePlayer.rate = Float(playbackSpeed) }
-        if isResolveFailed { Task { await retryStreams() } }
-        // Mode flips change the idle-timer contract (video keeps the
-        // screen awake, audio doesn't), and nothing else in the flip
-        // pushes that state.
+        let target: PlaybackMode = mode == .audio ? .video : .audio
+        guard target == .audio || canSelectVideo else { return }
+        switchMode(to: target)
+        if activePlayer.currentItem == nil || isResolveFailed {
+            let selection = trackSelection
+            Task {
+                guard trackSelection == selection, mode == target else { return }
+                await refreshBilibiliStreams(force: true)
+            }
+        }
+    }
+
+    private func switchMode(to target: PlaybackMode) {
+        let outgoing = activePlayer
+        if seekRequest == nil, let item = outgoing.currentItem, item.status == .readyToPlay {
+            playbackState.sync(seconds: outgoing.currentTime().seconds)
+        }
+        outgoing.pause()
+        outgoing.currentItem?.cancelPendingSeeks()
+        seekRequest = nil
+        isHoldSpeedActive = false
+        mode = target
+        adoptMediaDuration()
+        seekActivePlayer()
+        if isPlaying, let item = activePlayer.currentItem, item.status != .failed {
+            activePlayer.rate = activePlaybackRate
+        }
+        isResolveFailed = activePlayer.currentItem?.status == .failed
+        isBuffering = isPlaying && (activePlayer.currentItem == nil || activePlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+        updateNowPlaying()
+    }
+
+    private func adoptMediaDuration() {
+        guard let seconds = activePlayer.currentItem?.duration.seconds,
+              playbackState.setDuration(seconds) else { return }
+        if let start = requestedStartTime {
+            requestedStartTime = nil
+            playbackState.sync(seconds: start)
+            seekActivePlayer()
+        }
         updateNowPlaying()
     }
 
     func seek(_ value: Double) {
+        guard value.isFinite else { return }
+        shouldRestoreResume = false
+        requestedStartTime = nil
         playbackState.seek(progress: value)
-        let time = CMTime(seconds: playbackState.progress * duration, preferredTimescale: 600)
-        audioPlayer.seek(to: time)
-        videoPlayer.seek(to: time)
-        // A manual seek is user-intent loudness: any live ramp ends here and
-        // the timeline re-evaluates from the new position on the next tick.
+        seekActivePlayer()
         isCrossfadeFadingOut = false
         isCrossfadeFadingIn = false
         restoreCrossfadeLoudness()
         updateNowPlaying()
     }
 
-    /// 从头播放 (YTM's Restart song in the track menu): the playing row
-    /// jumps back to zero. A paused player starts over audibly too — the
-    /// restart itself carries the intent to listen — while the queue,
-    /// mode and speed all stay untouched.
+    private func seekToSeconds(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        if track.duration <= 0, activePlayer.currentItem?.duration.isNumeric != true {
+            shouldRestoreResume = false
+            requestedStartTime = max(seconds, 0)
+            return
+        }
+        seek(seconds / duration)
+    }
+
+    private func seekActivePlayer() {
+        let player = activePlayer
+        guard let item = player.currentItem, elapsedSeconds > 0 || player.currentTime().seconds > 0 || seekRequest != nil else { return }
+        let request = UUID()
+        seekRequest = request
+        item.cancelPendingSeeks()
+        player.seek(to: CMTime(seconds: elapsedSeconds, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player, weak item] finished in
+            Task { @MainActor in
+                guard let self, let player, let item, self.seekRequest == request,
+                      player === self.activePlayer, player.currentItem === item else { return }
+                self.seekRequest = nil
+                if finished {
+                    self.playbackState.sync(seconds: player.currentTime().seconds)
+                    if self.progress >= 1, self.isPlaying {
+                        self.handleTrackEnd()
+                        return
+                    }
+                }
+                self.updateNowPlaying()
+            }
+        }
+    }
+
     func restartTrack() {
         seek(0)
+        LocalResumePosition.remove(bvid: track.bvid)
         if !isPlaying { togglePlayback() }
     }
 
@@ -4212,6 +4190,8 @@ final class MusicPlayerModel {
     /// brings the stream back without a relaunch.
     func retryStreams() async {
         guard isResolveFailed else { return }
+        isResolveFailed = false
+        startPlayback()
         await refreshBilibiliStreams(force: true)
     }
 
@@ -4400,7 +4380,7 @@ final class MusicPlayerModel {
             if let resolvedURL {
                 audio = resolvedURL
             } else {
-                audio = await catalog.resolveStream(bvid: target.bvid, cid: target.cid)?.audioURL
+                audio = await catalog.resolveStream(bvid: target.bvid, cid: target.cid, audioOnly: true)?.audioURL
             }
             guard let audio else { return false }
             return await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination)
@@ -4575,9 +4555,6 @@ final class MusicPlayerModel {
             sleepTimer = nil
             restoreSleepFade()
             sleepDeadline = nil
-            // armed 后曲终必须停在原路 handleTrackEnd 的 stop 逻辑,
-            // 摘除 append item 让通知先到分支不再 adopt。
-            removeAppendedQueueItems()
         }
         note(on ? "stop after track" : "stop-after off")
     }
@@ -4587,19 +4564,7 @@ final class MusicPlayerModel {
         sleepTimer = nil
         restoreSleepFade()
         sleepDeadline = nil
-        if playbackState.isPlaying {
-            saveResumePosition()
-            playbackState.pause()
-            audioPlayer.pause()
-            videoPlayer.pause()
-            stopSyncTimer()
-            // The scheduled pause is also a manual stop for the ramp's
-            // purposes: the next session opens at full loudness.
-            isCrossfadeFadingOut = false
-            isCrossfadeFadingIn = false
-            restoreCrossfadeLoudness()
-            updateNowPlaying()
-        }
+        if isPlaying { pausePlayback() }
         note("sleep timer fired")
     }
 
@@ -4617,6 +4582,7 @@ final class MusicPlayerModel {
     private var isCrossfadeFadingIn = false
     // Lock-screen integration state; behavior lives in the extension below.
     private var interruptionToken: NSObjectProtocol?
+    private var interruptedSelection: UUID?
     private var routeChangeToken: NSObjectProtocol?
     private var cachedArtwork: MPMediaItemArtwork?
     private var artworkSource: URL?
@@ -4624,7 +4590,7 @@ final class MusicPlayerModel {
     /// Progress mirrors the active player's real clock; a stalled or failed
     /// stream keeps the UI honest instead of drifting on a timer.
     private func syncFromPlayer() {
-        guard isPlaying, activePlayer.timeControlStatus == .playing else { return }
+        guard isPlaying, seekRequest == nil, activePlayer.timeControlStatus == .playing else { return }
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
         // feat 51 A-B 段落循环's tick gate: a crossed armed end rewinds the
         // playhead to the loop start on this very tick. Early return — the
@@ -4636,8 +4602,11 @@ final class MusicPlayerModel {
             return
         }
         applyCrossfadeRamp()
-        saveResumePosition()
-        updateNowPlaying(fromTick: true)
+        let bucket = (elapsedSeconds / 10).rounded(.down)
+        if bucket != savedResumeBucket, progress > 0, progress < 1 {
+            savedResumeBucket = bucket
+            LocalResumePosition.saveBucketed(bvid: track.bvid, seconds: elapsedSeconds)
+        }
     }
 
     /// The 0.5 s sync tick drives both 曲间过渡 ramps: the fade-out arms once
@@ -4766,23 +4735,20 @@ enum LoudnessMeter {
 // and the lock screen stay in sync.
 
 extension MusicPlayerModel {
-    /// Lock-screen elapsed time has to stay fresh: iOS renders its progress
-    /// from the last published elapsed + rate, so an unrenewed value drifts.
-    /// fromTick marks the 0.5 s player-clock sync — lock-screen metadata and
-    /// the Live Activity only need play/pause/seek/track-change pushes, not
-    /// every tick.
-    private func updateNowPlaying(fromTick: Bool = false) {
+    // Now Playing advances elapsed time from the last published position and rate.
+    private func updateNowPlaying() {
+        let rate = activePlayer.timeControlStatus == .playing && isPlaying && seekRequest == nil ? Double(activePlaybackRate) : 0
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
             MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: playbackState.progress * duration,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !isBuffering && activePlayer.currentItem != nil ? playbackSpeed : 0,
+            MPNowPlayingInfoPropertyPlaybackRate: rate,
         ]
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        if !fromTick { syncLiveActivity() }
+        syncLiveActivity(rate: rate)
         syncFeedbackActive()
         // Screen stays awake while video is sounding (every player app's
         // contract): a playing video with a locked screen is a black window.
@@ -4802,7 +4768,7 @@ extension MusicPlayerModel {
     /// starts), and ending is left to the user or the system's 8-hour cap —
     /// pausing keeps the card visible as a control surface, matching how the
     /// lock screen itself treats paused audio.
-    private func syncLiveActivity() {
+    private func syncLiveActivity(rate: Double) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             print("[liveActivity] areActivitiesEnabled=false — skip")
             return
@@ -4814,7 +4780,7 @@ extension MusicPlayerModel {
             isVideo: mode == .video,
             rateStart: Date(),
             elapsed: playbackState.progress * duration,
-            rate: isPlaying && !isBuffering && activePlayer.currentItem != nil ? playbackSpeed : 0,
+            rate: rate,
             duration: duration
         )
         if let existing = Activity<PlaybackActivityAttributes>.activities.first {
@@ -4842,10 +4808,9 @@ extension MusicPlayerModel {
             return .success
         }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
-            guard let event = event as? MPChangePlaybackPositionCommandEvent,
-                  let self, duration > 0 else { return .commandFailed }
-            let clamped = min(max(event.positionTime, 0), duration)
-            Task { @MainActor in self.seek(clamped / self.duration) }
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let seconds = event.positionTime
+            Task { @MainActor in self?.seekToSeconds(seconds) }
             return .success
         }
         // Lock-screen and headphone prev/next: the same wrap semantics as
@@ -4897,6 +4862,7 @@ extension MusicPlayerModel {
     }
 
     func remotePause() {
+        interruptedSelection = nil
         if playbackState.isPlaying { togglePlayback() }
     }
 
@@ -4908,12 +4874,24 @@ extension MusicPlayerModel {
             object: AVAudioSession.sharedInstance(),
             queue: .main
         ) { [weak self] notification in
-            let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            guard let raw, AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+            guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             Task { @MainActor in
-                guard let self, self.playbackState.isPlaying else { return }
-                self.note("audio session interrupted")
-                self.togglePlayback()
+                guard let self else { return }
+                switch type {
+                case .began:
+                    guard self.isPlaying else { return }
+                    self.pausePlayback()
+                    self.interruptedSelection = self.trackSelection
+                    self.note("audio session interrupted")
+                case .ended:
+                    let shouldResume = self.interruptedSelection == self.trackSelection
+                        && AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
+                    self.interruptedSelection = nil
+                    if shouldResume { self.remotePlay() }
+                @unknown default: break
+                }
             }
         }
         // Unplugged headphones / a dropped Bluetooth link must pause (every
@@ -4992,3 +4970,98 @@ extension MusicPlayerModel {
         return UIColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
     }
 }
+
+#if DEBUG
+extension MusicPlayerModel {
+    func runPlaybackRegression() async -> Bool {
+        let savedRows = queue
+        let savedIndex = queueIndex
+        let savedTrack = track
+        let savedRepeat = repeatMode
+        let savedRadio = isRadioOn
+        let savedIncognito = isIncognitoOn
+        let id = UUID().uuidString
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).wav")
+        defer {
+            queue = savedRows
+            queueIndex = savedIndex
+            prepareTrack(savedTrack)
+            repeatMode = savedRepeat
+            isRadioOn = savedRadio
+            setIncognitoPlayback(savedIncognito)
+            try? FileManager.default.removeItem(at: url)
+        }
+        do {
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1),
+                  let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
+                  let channel = samples.floatChannelData?[0] else { return false }
+            samples.frameLength = samples.frameCapacity
+            channel.initialize(repeating: 0, count: Int(samples.frameLength))
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            try file.write(from: samples)
+        } catch {
+            print("AUTOTEST could not write playback fixture: \(error)")
+            return false
+        }
+
+        let fixture = (1...3).compactMap { part in
+            let payload = Data(#"{"duration_seconds":0,"bvid":"\#(id)-\#(part)"}"#.utf8)
+            return try? JSONDecoder().decode(RemoteTrack.self, from: payload).demoTrack()
+        }
+        guard fixture.count == 3 else { return false }
+        setIncognitoPlayback(true)
+        repeatMode = .off
+        isRadioOn = false
+        mode = .audio
+        queue = fixture
+        queueIndex = 0
+        prepareTrack(fixture[0])
+        seekToTimestamp(seconds: 1)
+        replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
+        let sought = await waitForPlaybackCheck {
+            abs(self.duration - 2) < 0.05 && abs(self.audioPlayer.currentTime().seconds - 1) < 0.05 && self.seekRequest == nil
+        }
+        guard sought, !isPlaying else {
+            print("AUTOTEST timestamp seek did not land at 1s while paused")
+            return false
+        }
+        seek(0.2)
+        seek(0.7)
+        guard await waitForPlaybackCheck({
+            abs(self.audioPlayer.currentTime().seconds - 1.4) < 0.05 && self.seekRequest == nil
+        }) else {
+            print("AUTOTEST superseded seek won")
+            return false
+        }
+
+        moveQueue(from: IndexSet(integer: 2), to: 1)
+        startPlayback()
+        guard await waitForPlaybackCheck({ self.track.mediaID == fixture[2].mediaID }) else {
+            print("AUTOTEST natural end did not follow the edited queue")
+            return false
+        }
+
+        queueIndex = 0
+        prepareTrack(queue[0])
+        repeatMode = .one
+        replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
+        setStopAfterTrack(true)
+        startPlayback()
+        guard await waitForPlaybackCheck({ !self.isPlaying && self.progress == 1 }),
+              !isStopAfterTrackArmed, track.mediaID == fixture[0].mediaID else {
+            print("AUTOTEST stop-after-track did not take priority over repeat one")
+            return false
+        }
+        print("AUTOTEST playback transport passed")
+        return true
+    }
+
+    private func waitForPlaybackCheck(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<100 {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+}
+#endif

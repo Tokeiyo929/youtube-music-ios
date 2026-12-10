@@ -5,139 +5,17 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    # macos-15：2026-12-04 晚 macos-latest (arm64) 池连续三次
-    # "not acquired by Runner of type hosted"（容量耗尽，一步都没跑），
-    # macos-13 x64 池排队 90 分钟也没放出机器。macos-15 是另一个新
-    # 硬件池，Xcode 16 自带 iOS 18 SDK，兼容部署目标 17.0。
     runs-on: macos-15
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
       - name: Core playback self test
+        timeout-minutes: 5
         run: |
           mkdir -p build
           swiftc -DDEBUG tests/CorePlaybackTests.swift ios/App/App/PlaybackState.swift ios/App/App/BilibiliStream.swift ios/App/App/BiliDirect.swift ios/App/App/StreamProxy.swift ios/App/App/Lyrics.swift ios/App/App/CatalogModels.swift ios/App/App/StreamCache.swift -o build/core-playback-tests
           ./build/core-playback-tests
-      # CacheView:39:17 "generic parameter 'V' could not be inferred" 的
-      # runner 级最小复现:同 SDK (Xcode 16.4 / iphoneos18.5) 逐变体
-      # typecheck,一轮 CI 定位真凶,免得 app 级二分烧多轮;附 interface
-      # 里 Section 的真实 init 声明 dump。全部 || true,不断 CI。
-      - name: Probe Section V inference
-        run: |
-          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          probe() {
-            NAME="$1"; shift
-            cat > /tmp/probe_$NAME.swift
-            echo "=== probe $NAME ==="
-            swiftc -typecheck -sdk "$SDK" -target arm64-apple-ios17.0 /tmp/probe_$NAME.swift 2>&1 | head -8
-          }
-          probe s0 <<'EOF'
-          import SwiftUI
-          struct P0: View {
-            var body: some View {
-              List { Section { Text("a") } }
-            }
-          }
-          EOF
-          probe s1 <<'EOF'
-          import SwiftUI
-          struct P1: View {
-            let backupURL: URL? = nil
-            let m3uURLs: [URL] = []
-            let importNote: String? = nil
-            @State private var isImporting = false
-            @State private var isM3UImporting = false
-            var body: some View {
-              List {
-                Section {
-                  if let backupURL {
-                    ShareLink(item: backupURL) {
-                      Label("导出歌单备份", systemImage: "square.and.arrow.up")
-                    }
-                  }
-                  if !m3uURLs.isEmpty {
-                    ShareLink(item: m3uURLs, preview: SharePreview("歌单 m3u 导出")) {
-                      Label("导出歌单 m3u", systemImage: "list.bullet.rectangle")
-                    }
-                  }
-                  Button {
-                    isImporting = true
-                  } label: {
-                    Label("导入歌单备份", systemImage: "square.and.arrow.down")
-                  }
-                  Button {
-                    isM3UImporting = true
-                  } label: {
-                    Label("导入歌单 m3u", systemImage: "square.and.arrow.down")
-                  }
-                  if let importNote {
-                    Text(importNote)
-                      .font(.footnote)
-                      .foregroundStyle(Color.secondary)
-                  }
-                }
-              }
-            }
-          }
-          EOF
-          probe s2 <<'EOF'
-          import SwiftUI
-          struct P2: View {
-            let backupURL: URL? = nil
-            let importNote: String? = nil
-            @State private var isImporting = false
-            @State private var isM3UImporting = false
-            var body: some View {
-              List {
-                Section {
-                  if let backupURL {
-                    ShareLink(item: backupURL) {
-                      Label("导出歌单备份", systemImage: "square.and.arrow.up")
-                    }
-                  }
-                  Button {
-                    isImporting = true
-                  } label: {
-                    Label("导入歌单备份", systemImage: "square.and.arrow.down")
-                  }
-                  Button {
-                    isM3UImporting = true
-                  } label: {
-                    Label("导入歌单 m3u", systemImage: "square.and.arrow.down")
-                  }
-                  if let importNote {
-                    Text(importNote)
-                      .font(.footnote)
-                      .foregroundStyle(Color.secondary)
-                  }
-                }
-              }
-            }
-          }
-          EOF
-          probe s3 <<'EOF'
-          import SwiftUI
-          struct P3: View {
-            let m3uURLs: [URL] = []
-            var body: some View {
-              List {
-                if !m3uURLs.isEmpty {
-                  ShareLink(item: m3uURLs, preview: SharePreview("歌单 m3u 导出")) {
-                    Label("导出歌单 m3u", systemImage: "list.bullet.rectangle")
-                  }
-                }
-              }
-            }
-          }
-          EOF
-          INTF="$SDK/System/Library/Frameworks/SwiftUI.framework/Modules/SwiftUI.swiftmodule/arm64-apple-ios.swiftinterface"
-          echo "=== interface Section decls ==="
-          grep -n "struct Section" "$INTF" | head -5 || true
-          LN=$(grep -n "struct Section<" "$INTF" | head -1 | cut -d: -f1)
-          if [ -n "$LN" ]; then
-            sed -n "${LN},$((LN+60))p" "$INTF" | grep -nE "struct Section|init" | head -40 || true
-          fi
       - name: Build device app
         working-directory: ios/App
         run: xcodebuild -project App.xcodeproj -scheme YouTubeMusic -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=""
@@ -166,8 +44,8 @@ jobs:
           sleep 20
           xcrun simctl install "$UDID" ios/App/build/Build/Products/Debug-iphonesimulator/YouTubeMusic.app
           bash tests/test_simulator_runner.sh
-          bash tests/run_simulator_tests.sh "$UDID" smoke
           bash tests/run_simulator_tests.sh "$UDID" autotest
+          bash tests/run_simulator_tests.sh "$UDID" smoke
       - name: iPad split evidence (31-ipad-split)
         working-directory: .
         run: |

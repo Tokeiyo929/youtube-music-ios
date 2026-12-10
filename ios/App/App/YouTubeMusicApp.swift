@@ -104,9 +104,18 @@ struct YouTubeMusicApp: App {
                 // 侧首帧即 fatal (CI 47634739617)。
                 .appColorScheme()
                 .environment(player)
-                .task { await player.loadCatalog() }
-                .task(id: player.track.cid) {
+                .task {
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-autoTest") { return }
+                    #endif
+                    await player.loadCatalog()
+                }
+                .task(id: player.mode == .video ? player.trackSelection : nil) {
+                    guard player.mode == .video else { return }
                     await player.loadDanmakuIfNeeded()
+                }
+                .task(id: player.mode == .video || player.isLyricsPresented ? player.trackSelection : nil) {
+                    guard player.mode == .video || player.isLyricsPresented else { return }
                     await player.loadSubtitlesIfNeeded()
                 }
                 // Spotlight 续播 (YTM's search-entry continuity): tapping an

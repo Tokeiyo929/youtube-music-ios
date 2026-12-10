@@ -1062,6 +1062,10 @@ struct CorePlaybackTests {
                 == 1,
             "the block matches the artist name exactly"
         )
+        precondition(PlaybackState.blockedAdvance(startingAt: 2, count: 3, artists: ["a", "b", "c"], blocked: ["c"], wraps: false) == nil,
+                     "repeat off stops at a blocked tail")
+        precondition(PlaybackState.blockedAdvance(startingAt: 2, count: 3, artists: ["a", "b", "c"], blocked: ["c"]) == 0,
+                     "repeat all can wrap past a blocked tail")
     }
 
     /// Blocked artist store (LocalBlockedArtistStore): a fresh artist
@@ -2127,10 +2131,15 @@ struct CorePlaybackTests {
         let other = try! JSONDecoder().decode(RemoteTrack.self, from: payload).demoTrack()
         precondition(other.cid == 0, "a missing cid must never resolve another video's stream")
         precondition(other.bilibiliURL.absoluteString == "https://www.bilibili.com/video/BVother")
-        let remapped = DemoTrack.preservingCurrent(current, at: 0, in: [other, current])
-        precondition(remapped.index == 1 && remapped.tracks.count == 2)
-        let missing = DemoTrack.preservingCurrent(current, at: 7, in: [other])
-        precondition(missing.index == 1 && missing.tracks.map(\.bvid) == [other.bvid, current.bvid])
+        let existing = [current, other, current]
+        let metadata = Data(#"{"bvid":"BV1d6Et6WE8E","cid":38935396652,"title":"Updated"}"#.utf8)
+        let refreshed = try! JSONDecoder().decode(RemoteTrack.self, from: metadata).demoTrack()
+        let secondPage = try! JSONDecoder().decode(RemoteTrack.self, from: Data(#"{"bvid":"BV1d6Et6WE8E","cid":38935396653,"title":"Page two"}"#.utf8)).demoTrack()
+        let updated = DemoTrack.mergingCatalog([refreshed, secondPage, secondPage], into: existing, addingNewTracks: false)
+        precondition(updated.map(\.mediaID) == existing.map(\.mediaID))
+        precondition(updated.map(\.title) == ["Updated", other.title, "Updated"])
+        let expanded = DemoTrack.mergingCatalog([refreshed, secondPage, secondPage], into: existing, addingNewTracks: true)
+        precondition(expanded.map(\.mediaID) == existing.map(\.mediaID) + [secondPage.mediaID])
         // The translation column decodes in the same LRC shape as
         // lyrics_text, pairing each original with one translated line;
         // workers older than the column leave the list empty so the toggle
@@ -2202,15 +2211,6 @@ struct CorePlaybackTests {
         let minted = LocalBuvidStore.ensure(defaults: defaults)
         precondition(!minted.isEmpty && minted.hasSuffix("infoc"), "the minted cookie carries the site suffix")
         precondition(LocalBuvidStore.ensure(defaults: defaults) == minted, "the cookie is stable for the install's lifetime")
-
-        // Refresh survival: radio rows re-attach after the fresh queue in
-        // order, a radio row the catalog now carries doesn't duplicate, and
-        // no radio rows means no extras.
-        let current = ["BV1", "BVR1", "BV2", "BVR2"]
-        let extras = PlaybackState.radioExtras(currentBvids: current, catalogBvids: ["BV1", "BV2"], radioBvids: ["BVR1", "BVR2"])
-        precondition(extras == ["BVR1", "BVR2"], "radio rows outlive the refresh in order")
-        precondition(PlaybackState.radioExtras(currentBvids: current, catalogBvids: ["BV1", "BVR1"], radioBvids: ["BVR1", "BVR2"]) == ["BVR2"], "a catalog-adopted radio row doesn't duplicate")
-        precondition(PlaybackState.radioExtras(currentBvids: current, catalogBvids: ["BV1"], radioBvids: []).isEmpty, "no radio rows, no extras")
 
         // The admission gate (YTM's dislike feedback): queued and disliked
         // candidates both drop out in order, the clean ones keep their
@@ -3669,6 +3669,10 @@ struct CorePlaybackTests {
         precondition(state.lyricIndex == 1)
         state.seek(progress: .nan)
         precondition(state.lyricIndex == 1)
+        precondition(state.setDuration(90) && abs(state.progress * state.duration - 8.5) < 0.0001)
+        precondition(!state.setDuration(.infinity) && !state.setDuration(0))
+        state.setLyricTimes([0, 4, 8, 8, 10])
+        precondition(state.lyricIndex == 3 && state.isPlaying, "updated cues keep the same clock and take the last matching timestamp")
         state.seek(progress: 2)
         precondition(state.progress == 1 && state.isPlaying, "seeking does not supersede the player's play/pause state")
 

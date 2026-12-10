@@ -71,22 +71,18 @@ struct PlayingBarsIndicator: View {
     }
 }
 
-/// The progress bar (Apple Music's scrubber): dragging previews the target
-/// time without firing seeks — the old live binding hammered the CDN with a
-/// stream request per pixel — and the seek commits on release, with the
-/// preview time in a capsule under the thumb. Shared by the player page and
-/// the fullscreen video; the model arrives as a plain property because
-/// @Observable environment propagation into presentations has burned this
-/// app before (VideoFullscreenView injects the same way).
+/// Previews the drag locally and seeks on release.
 struct ScrubSlider: View {
     let model: MusicPlayerModel
-    @State private var isScrubbing = false
-    @State private var preview: Double = 0
+    @GestureState private var preview: Double? = nil
+
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let fraction = min(max(isScrubbing ? preview : model.progress, 0), 1)
+            let fraction = preview ?? model.progress
             let buffered = min(max(model.bufferedProgress, 0), 1)
+            let selection = model.trackSelection
+            let mode = model.mode
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.3)).frame(height: 3)
                 Capsule().fill(.white.opacity(0.45)).frame(width: buffered * width, height: 3)
@@ -94,20 +90,22 @@ struct ScrubSlider: View {
                 Circle().fill(.white).frame(width: 12, height: 12)
                     .offset(x: fraction * width - 6)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { value in
+                    .updating($preview) { value, preview, _ in
+                        guard width > 0 else { return }
                         preview = min(max(value.location.x / width, 0), 1)
-                        isScrubbing = true
                     }
-                    .onEnded { _ in
-                        isScrubbing = false
-                        model.seek(preview)
+                    .onEnded { value in
+                        guard width > 0, selection == model.trackSelection, mode == model.mode else { return }
+                        model.seek(min(max(value.location.x / width, 0), 1))
                     }
             )
+            .id(selection)
             .overlay(alignment: .bottom) {
-                if isScrubbing {
+                if let preview {
                     Text(PlaybackState.clockText(preview * model.duration))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.white.opacity(0.9))
@@ -115,11 +113,77 @@ struct ScrubSlider: View {
                         .padding(.vertical, 2)
                         .background(.black.opacity(0.55), in: Capsule())
                         .offset(y: 16)
-                        .transition(.opacity)
+                        .allowsHitTesting(false)
                 }
             }
-            .animation(.easeInOut(duration: 0.15), value: isScrubbing)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("播放进度")
+            .accessibilityValue(PlaybackState.clockText(fraction * model.duration))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: model.seekRelative(10)
+                case .decrement: model.seekRelative(-10)
+                @unknown default: break
+                }
+            }
         }
-        .frame(height: 16)
+        .frame(height: 32)
+    }
+}
+
+struct MiniPlayerBar: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.colorScheme) private var colorScheme
+    let openPlayer: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: openPlayer) {
+                HStack(spacing: 12) {
+                    AsyncImage(url: player.track.artworkURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.gray.opacity(0.3)
+                    }
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(player.displayName(for: player.track.bvid, fallback: player.track.title))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Text(player.track.artist)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("打开播放器")
+
+            Button(action: player.togglePlayback) {
+                Group {
+                    if player.isBuffering {
+                        ProgressView()
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 18))
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+            .accessibilityValue(player.isBuffering ? "缓冲中" : "")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(colorScheme == .dark
+                    ? Color(red: 0.11, green: 0.11, blue: 0.12)
+                    : Color(.secondarySystemBackground))
     }
 }

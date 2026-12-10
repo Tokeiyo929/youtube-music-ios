@@ -21,6 +21,7 @@ enum BilibiliLink {
 struct BilibiliStream {
     let audioURL: URL?
     let videoURL: URL?
+    var isMuxed: Bool { videoURL != nil && videoURL == audioURL }
     /// Alternate CDN URLs for the same streams; Bilibili's edges reject
     /// unevenly, so a failed primary gets swapped for its backup the way
     /// mature clients treat primary and backup as interchangeable.

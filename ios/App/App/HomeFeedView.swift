@@ -1,10 +1,5 @@
 import SwiftUI
 
-/// feat 99 (YTM's real home): the 首页 tab's feed surface. Shelves over
-/// the model's own collections — 快乐开始 radio tiles, 最近播放, 我的歌单 —
-/// every action reusing the model's takeover entry points. The feed holds
-/// no playback state of its own; the player column stays mounted behind
-/// the tab's ZStack while the feed shows.
 struct HomeFeedView: View {
     @Environment(MusicPlayerModel.self) private var player
 
@@ -13,7 +8,8 @@ struct HomeFeedView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     startTiles
-                    if !recentIndices.isEmpty { recentShelf }
+                    let recent = recentTracks
+                    if !recent.isEmpty { recentShelf(recent) }
                     if !player.playlists.isEmpty { playlistShelf }
                 }
                 .padding(.horizontal, 16)
@@ -84,7 +80,7 @@ struct HomeFeedView: View {
             },
             RadioTile(id: "shuffled", title: "曲库随机",
                       colors: [Color(red: 0.18, green: 0.42, blue: 0.74), Color(red: 0.11, green: 0.62, blue: 0.75)],
-                      enabled: !libraryIndices.isEmpty) {
+                      enabled: !player.queue.isEmpty) {
                 Task { await player.playLibraryShuffled(indices: libraryIndices) }
             },
         ]
@@ -125,27 +121,23 @@ struct HomeFeedView: View {
 
     // MARK: - 最近播放 shelf
 
-    /// Queue indices in most-recent-first order, capped to one shelf row
-    /// worth of cards. bvids already in queue order → `play(at:)` rides
-    /// the same takeover path every other surface uses.
-    private var recentIndices: [Int] {
-        player.recentBvids.compactMap { bvid in
-            player.queue.firstIndex(where: { $0.bvid == bvid })
-        }
-        .prefix(12)
-        .map { $0 }
+    private var recentTracks: [DemoTrack] {
+        let tracks = Dictionary(player.queue.map { ($0.bvid, $0) }, uniquingKeysWith: { first, _ in first })
+        return Array(player.recentBvids.lazy.compactMap { tracks[$0] }.prefix(12))
     }
 
-    private var recentShelf: some View {
+    private func recentShelf(_ tracks: [DemoTrack]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("最近播放")
                 .font(.title3.weight(.bold))
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(recentIndices, id: \.self) { index in
-                        let track = player.queue[index]
+                LazyHStack(spacing: 12) {
+                    ForEach(tracks, id: \.bvid) { track in
                         Button {
-                            Task { await player.play(at: index) }
+                            Task {
+                                guard let index = player.queue.firstIndex(where: { $0.mediaID == track.mediaID }) else { return }
+                                await player.play(at: index)
+                            }
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 AsyncImage(url: track.artworkURL) { image in
@@ -183,7 +175,7 @@ struct HomeFeedView: View {
             Text("我的歌单")
                 .font(.title3.weight(.bold))
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                LazyHStack(spacing: 12) {
                     ForEach(player.playlists, id: \.name) { playlist in
                         Button {
                             Task { await player.playPlaylist(playlist.name) }

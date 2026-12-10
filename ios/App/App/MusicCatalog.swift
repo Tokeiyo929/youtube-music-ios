@@ -24,37 +24,32 @@ import Foundation
         return payload.items.map { $0.demoTrack() }
     }
 
-    /// Calls Bilibili's playurl API directly from the device: the API rejects
-    /// datacenter IPs, so the worker cannot resolve media on the app's behalf.
-    /// Progressive MP4 (platform=html5) is tried first because AVPlayer plays
-    /// it far more reliably than fMP4 DASH segments; DASH stays as fallback.
-    /// `note` reports each attempt's outcome so a failing build can be
-    /// diagnosed straight from the screen.
-    func resolveStream(bvid: String, cid: UInt64, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil, note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
-        // A remembered quality choice can only come from the DASH payload's
-        // tier list (the progressive request always serves 720P), so a
-        // preference flips the order to DASH-first with progressive as the
-        // last-resort fallback.
-        let progressiveFirst = preferredVideoID == nil
-        if progressiveFirst,
-           let html5 = BilibiliStreamResolver.html5RequestURL(bvid: bvid, cid: cid),
-           let stream = await playurl(html5, note: note), stream.audioURL != nil {
+    /// Prefer one muxed file in Video mode and the audio rendition in Song mode.
+    func resolveStream(bvid: String, cid: UInt64, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil,
+                       audioOnly: Bool = false, note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
+        let progressiveFirst = !audioOnly && preferredVideoID == nil
+        if progressiveFirst, let stream = await resolveProgressive(bvid: bvid, cid: cid, note: note) {
             return stream
         }
+        guard !Task.isCancelled else { return nil }
         if let dash = BilibiliStreamResolver.requestURL(bvid: bvid, cid: cid),
-           let stream = await playurl(dash, preferredVideoID: preferredVideoID, preferredAudioID: preferredAudioID, note: note) {
+           let stream = await playurl(dash, preferredVideoID: preferredVideoID, preferredAudioID: preferredAudioID, note: note),
+           stream.audioURL != nil, audioOnly || stream.videoURL != nil {
             return stream
         }
-        if !progressiveFirst,
-           let html5 = BilibiliStreamResolver.html5RequestURL(bvid: bvid, cid: cid),
-           let stream = await playurl(html5, note: note), stream.audioURL != nil {
-            return stream
-        }
-        return nil
+        guard !progressiveFirst, !Task.isCancelled else { return nil }
+        return await resolveProgressive(bvid: bvid, cid: cid, note: note)
+    }
+
+    func resolveProgressive(bvid: String, cid: UInt64, note: @escaping (String) -> Void) async -> BilibiliStream? {
+        guard let url = BilibiliStreamResolver.html5RequestURL(bvid: bvid, cid: cid),
+              let stream = await playurl(url, note: note), stream.isMuxed else { return nil }
+        return stream
     }
 
     private func playurl(_ url: URL, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil, note: @escaping (String) -> Void) async -> BilibiliStream? {
         var request = URLRequest(url: url)
+        request.timeoutInterval = 8
         request.setValue("youtube-music-ios/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
         guard let (data, response) = try? await URLSession.shared.data(for: request) else {
@@ -78,11 +73,11 @@ import Foundation
     /// Same failure doctrine as load: any transport/parse problem returns
     /// [] (an archive with zero comments is a legitimate result too) while
     /// `note` keeps the distinction on screen for diagnosis. A comment
-    /// archive is static per video, so one per-session cache avoids
+    /// archive is static per video, so caching the last archive avoids
     /// re-fetching on every replay.
-    private var danmakuCache: [UInt64: [Danmaku]] = [:]
+    private var danmakuCache: (cid: UInt64, comments: [Danmaku])?
     func loadDanmaku(cid: UInt64, note: @escaping (String) -> Void = { _ in }) async -> [Danmaku] {
-        if let cached = danmakuCache[cid] { return cached }
+        if let cached = danmakuCache, cached.cid == cid { return cached.comments }
         var components = URLComponents(string: "https://api.bilibili.com/x/v1/dm/list.so")
         components?.queryItems = [URLQueryItem(name: "oid", value: String(cid))]
         guard let url = components?.url else { return [] }
@@ -97,7 +92,7 @@ import Foundation
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { return [] }
         let parsed = DanmakuParser.parse(data)
-        danmakuCache[cid] = parsed
+        danmakuCache = (cid, parsed)
         note("danmaku http=\(status) count=\(parsed.count)")
         return parsed
     }
@@ -106,9 +101,9 @@ import Foundation
     /// double leg (YTM parity: captions ride the player report). An archive
     /// with no CC or any failure returns [] — silent emptiness is the
     /// legitimate state — while `note` keeps the distinction for diagnosis.
-    func loadSubtitles(bvid: String, note: @escaping (String) -> Void = { _ in }) async -> [SubtitleCue] {
+    func loadSubtitles(bvid: String, cid: UInt64, note: @escaping (String) -> Void = { _ in }) async -> [SubtitleCue] {
         do {
-            let cues = try await BiliDirectClient.shared.subtitles(bvid: bvid, cid: 0)
+            let cues = try await BiliDirectClient.shared.subtitles(bvid: bvid, cid: cid)
             if cues.isEmpty {
                 note("subtitles archive empty")
             } else {

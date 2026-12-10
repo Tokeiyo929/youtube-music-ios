@@ -89,8 +89,8 @@ struct PlaybackState {
     private(set) var lyricIndex = 0
     private(set) var lyricOffset: Double = 0
     private(set) var isPlaying = false
-    let duration: Double
-    let lyricTimes: [Double]
+    private(set) var duration: Double
+    private var lyricTimes: [Double]
 
     static func clockText(_ time: Double) -> String {
         let seconds = max(Int(exactly: time.rounded(.towardZero)) ?? 0, 0)
@@ -105,6 +105,20 @@ struct PlaybackState {
     init(duration: Double, lyricTimes: [Double]) {
         self.duration = duration.isFinite ? max(duration, 0.001) : 0.001
         self.lyricTimes = lyricTimes.sorted()
+    }
+
+    @discardableResult
+    mutating func setDuration(_ seconds: Double) -> Bool {
+        guard seconds.isFinite, seconds > 0, seconds != duration else { return false }
+        let elapsed = progress * duration
+        duration = seconds
+        sync(seconds: elapsed)
+        return true
+    }
+
+    mutating func setLyricTimes(_ times: [Double]) {
+        lyricTimes = times.sorted()
+        updateLyricIndex()
     }
 
     mutating func play() { isPlaying = true }
@@ -134,7 +148,17 @@ struct PlaybackState {
 
     private mutating func updateLyricIndex() {
         let seconds = progress * duration - lyricOffset
-        lyricIndex = lyricTimes.lastIndex(where: { $0 <= seconds }) ?? 0
+        var lower = 0
+        var upper = lyricTimes.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if lyricTimes[middle] <= seconds {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        lyricIndex = max(0, lower - 1)
     }
 
     /// Pure end-of-track decision: which queue index to play when the active
@@ -491,15 +515,6 @@ struct PlaybackState {
         return farthest / duration
     }
 
-    /// 自动连播 rows that outlive a catalog refresh: the related tracks
-    /// aren't catalog rows, so the whole-queue replacement would evaporate
-    /// them — these re-attach after the fresh queue in their original
-    /// order. Pure so the core test layer pins the filter.
-    static func radioExtras(currentBvids: [String], catalogBvids: [String], radioBvids: Set<String>) -> [String] {
-        let catalogSet = Set(catalogBvids)
-        return currentBvids.filter { radioBvids.contains($0) && !catalogSet.contains($0) }
-    }
-
     /// The admission gate for radio candidates (YouTube Music's dislike
     /// feedback): a related track joins the queue tail only when it is
     /// neither already queued nor disliked. Order-preserving so the related
@@ -515,10 +530,10 @@ struct PlaybackState {
     /// 返回 nil，交给原有的队尾停住逻辑。手动切歌不走这里——用户显式
     /// 的下一首不该被拦截。行号超出 artists 的行按未屏蔽处理，旧目录
     /// 的短歌手表不误杀。Pure so the core test layer pins it.
-    static func blockedAdvance(startingAt: Int?, count: Int, artists: [String], blocked: Set<String>) -> Int? {
+    static func blockedAdvance(startingAt: Int?, count: Int, artists: [String], blocked: Set<String>, wraps: Bool = true) -> Int? {
         guard let first = startingAt, count > 0 else { return nil }
         let lower = ((first % count) + count) % count
-        for step in 0..<count {
+        for step in 0..<(wraps ? count : count - lower) {
             let raw = lower + step
             let index = raw >= count ? raw - count : raw
             let artist = index < artists.count ? artists[index] : ""

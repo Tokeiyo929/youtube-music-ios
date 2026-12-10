@@ -58,13 +58,23 @@ struct DemoTrack {
         ]
     )
 
-    static func preservingCurrent(_ current: DemoTrack, at position: Int, in tracks: [DemoTrack]) -> (tracks: [DemoTrack], index: Int) {
-        if let index = tracks.firstIndex(where: { $0.bvid == current.bvid }) { return (tracks, index) }
-        var updated = tracks
-        let index = min(max(position, 0), updated.count)
-        updated.insert(current, at: index)
-        return (updated, index)
+    struct MediaID: Hashable {
+        let bvid: String
+        let cid: UInt64
     }
+
+    var mediaID: MediaID { MediaID(bvid: bvid, cid: cid) }
+
+    static func mergingCatalog(_ catalog: [DemoTrack], into queue: [DemoTrack], addingNewTracks: Bool) -> [DemoTrack] {
+        let metadata = Dictionary(catalog.map { ($0.mediaID, $0) }, uniquingKeysWith: { first, _ in first })
+        var updated = queue.map { metadata[$0.mediaID] ?? $0 }
+        if addingNewTracks {
+            var ids = Set(queue.map(\.mediaID))
+            updated += catalog.filter { ids.insert($0.mediaID).inserted }
+        }
+        return updated
+    }
+
 }
 
 /// Old queue snapshots can still carry the prototype's media URLs. Codable
