@@ -300,21 +300,28 @@ struct CorePlaybackTests {
             preconditionFailure("isolated defaults suite missing")
         }
         defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalResumePosition.position(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "fresh track has no offset")
-        LocalResumePosition.save(bvid: "BV1d6Et6WE8E", seconds: 75, defaults: defaults)
-        precondition(LocalResumePosition.position(for: "BV1d6Et6WE8E", defaults: defaults) == 75)
-        LocalResumePosition.saveBucketed(bvid: "BV11113zgENH", seconds: 14, defaults: defaults)
-        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 10, "bucketed saves round down to the 10s mark")
-        LocalResumePosition.saveBucketed(bvid: "BV11113zgENH", seconds: 17.5, defaults: defaults)
-        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 10, "an unchanged bucket writes nothing")
-        LocalResumePosition.saveBucketed(bvid: "BV11113zgENH", seconds: 21, defaults: defaults)
-        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 20, "a new bucket persists")
-        precondition(LocalResumePosition.position(for: "BV1d6Et6WE8E", defaults: defaults) == 75, "other track's offset stays independent")
-        LocalResumePosition.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
-        precondition(LocalResumePosition.position(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "a finished track's entry goes away")
-        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 20, "removal is per-track")
-        LocalResumePosition.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
-        precondition(LocalResumePosition.position(for: "BV11113zgENH", defaults: defaults) == 20, "a repeated removal is inert")
+        let part1 = DemoTrack.MediaID(bvid: "BV1d6Et6WE8E", cid: 1)
+        let part2 = DemoTrack.MediaID(bvid: part1.bvid, cid: 2)
+        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == nil, "fresh track has no offset")
+        defaults.set([part1.bvid: 90.0], forKey: LocalResumePosition.storageKey)
+        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == nil, "ambiguous legacy offsets stay unused")
+        precondition(LocalResumePosition.position(for: part1, allowLegacy: { true }, defaults: defaults) == 90,
+                     "an unambiguous old track can resume")
+        LocalResumePosition.save(part1, seconds: 75, defaults: defaults)
+        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == 75)
+        precondition(LocalResumePosition.position(for: part2, allowLegacy: { true }, defaults: defaults) == nil,
+                     "saving a part retires the unqualified position")
+        LocalResumePosition.saveBucketed(part2, seconds: 14, defaults: defaults)
+        precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 10, "bucketed saves round down")
+        LocalResumePosition.saveBucketed(part2, seconds: 17.5, defaults: defaults)
+        precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 10, "an unchanged bucket writes nothing")
+        LocalResumePosition.saveBucketed(part2, seconds: 21, defaults: defaults)
+        precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 20, "a new bucket persists")
+        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == 75, "parts keep independent offsets")
+        LocalResumePosition.remove(part1, defaults: defaults)
+        LocalResumePosition.remove(part1, defaults: defaults)
+        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == nil, "the finished part restarts")
+        precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 20, "removal leaves other parts intact")
     }
 
     /// LocalQualityStore: nil until chosen, the pick persists, and clearing

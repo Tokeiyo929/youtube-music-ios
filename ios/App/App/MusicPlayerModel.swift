@@ -375,7 +375,7 @@ final class MusicPlayerModel {
     private var seekRequest: UUID?
     private var requestedStartTime: Double?
     private var shouldRestoreResume = true
-    private var savedResumeBucket: Double?
+    private var savedResumeBucket: Double = 0
     private var countedSelection: UUID?
 
     init() {
@@ -1338,7 +1338,7 @@ final class MusicPlayerModel {
         seekRequest = nil
         requestedStartTime = nil
         shouldRestoreResume = true
-        savedResumeBucket = nil
+        savedResumeBucket = 0
         isHoldSpeedActive = false
         abLoopStart = nil
         abLoopEnd = nil
@@ -1547,8 +1547,12 @@ final class MusicPlayerModel {
         guard shouldRestoreResume else { return }
         shouldRestoreResume = false
         let knownDuration = activePlayer.currentItem?.duration.isNumeric == true || track.duration > 0
-        guard let resume = LocalResumePosition.resumeOffset(saved: LocalResumePosition.position(for: track.bvid),
-                                                            duration: knownDuration ? duration : 0), resume.isFinite else { return }
+        let id = track.mediaID
+        let saved = LocalResumePosition.position(for: id, allowLegacy: {
+            !libraryTracks.contains { $0.bvid == id.bvid && $0.cid != id.cid }
+                && !queue.contains { $0.bvid == id.bvid && $0.cid != id.cid }
+        })
+        guard let resume = LocalResumePosition.resumeOffset(saved: saved, duration: knownDuration ? duration : 0) else { return }
         if !knownDuration {
             requestedStartTime = resume
             return
@@ -3184,9 +3188,9 @@ final class MusicPlayerModel {
 
     /// Parks the current track's playhead in the resume store. Cheap enough
     /// to call on every progress tick — the store buckets writes internally.
-    func saveResumePosition() {
+    private func saveResumePosition() {
         guard progress > 0, progress < 1 else { return }
-        LocalResumePosition.save(bvid: track.bvid, seconds: elapsedSeconds)
+        LocalResumePosition.save(track.mediaID, seconds: elapsedSeconds)
         savedResumeBucket = (elapsedSeconds / 10).rounded(.down)
     }
 
@@ -3813,7 +3817,7 @@ final class MusicPlayerModel {
         videoPlayer.pause()
         updateNowPlaying()
         // A finished track restarts from the top on the next open.
-        LocalResumePosition.remove(bvid: track.bvid)
+        LocalResumePosition.remove(track.mediaID)
         // 播完本曲 beats every advance path, including repeat-one replay.
         if isStopAfterTrackArmed {
             isStopAfterTrackArmed = false
@@ -3997,6 +4001,10 @@ final class MusicPlayerModel {
         shouldRestoreResume = false
         requestedStartTime = nil
         playbackState.seek(progress: value)
+        if progress == 0 {
+            LocalResumePosition.remove(track.mediaID)
+            savedResumeBucket = 0
+        }
         seekActivePlayer()
         isCrossfadeFadingOut = false
         isCrossfadeFadingIn = false
@@ -4040,7 +4048,6 @@ final class MusicPlayerModel {
 
     func restartTrack() {
         seek(0)
-        LocalResumePosition.remove(bvid: track.bvid)
         if !isPlaying { togglePlayback() }
     }
 
@@ -4549,7 +4556,7 @@ final class MusicPlayerModel {
         let bucket = (elapsedSeconds / 10).rounded(.down)
         if bucket != savedResumeBucket, progress > 0, progress < 1 {
             savedResumeBucket = bucket
-            LocalResumePosition.saveBucketed(bvid: track.bvid, seconds: elapsedSeconds)
+            LocalResumePosition.saveBucketed(track.mediaID, seconds: elapsedSeconds)
         }
     }
 

@@ -1151,63 +1151,51 @@ enum PlaylistCloudBackup {
     }
 }
 
-/// Local resume positions: the seconds each track was last parked at, so
-/// reopening a long track continues where it left off (YouTube Music's
-/// resume behavior for podcasts and long videos). Stored as a bvid→seconds
-/// map in UserDefaults, kept here so the Foundation-only core test layer
-/// can exercise it with an isolated defaults suite, exactly like
-/// LocalPlayCounter.
+/// Resume positions are stored per playable part. Bare video IDs belong to older versions.
 enum LocalResumePosition {
     static let storageKey = "local_resume_seconds"
 
-    /// Resume decision: a saved position past the intro and clear of the
-    /// tail continues playback there; intros and near-finished tracks
-    /// restart. An unknown duration (≤ 0) resumes whenever the offset is
-    /// real. Pure so the core test layer pins every boundary.
     static func resumeOffset(saved: Double?, duration: Double, minimum: Double = 5, tailMargin: Double = 10) -> Double? {
-        guard let saved, saved >= minimum else { return nil }
+        guard let saved, saved.isFinite, saved >= minimum else { return nil }
         guard duration <= 0 || saved <= duration - tailMargin else { return nil }
         return saved
     }
 
-    /// The progress poll runs per second; bucketing to 10-second marks and
-    /// skipping unchanged buckets keeps UserDefaults writes rare.
-    static func saveBucketed(bvid: String, seconds: Double, defaults: UserDefaults = .standard) {
-        let bucket = (seconds / 10).rounded(.down) * 10
-        var tally = all(defaults: defaults)
-        guard tally[bvid] != bucket else { return }
-        tally[bvid] = bucket
-        defaults.set(tally, forKey: storageKey)
+    static func saveBucketed(_ track: DemoTrack.MediaID, seconds: Double, defaults: UserDefaults = .standard) {
+        save(track, seconds: (seconds / 10).rounded(.down) * 10, defaults: defaults)
     }
 
-    static func save(bvid: String, seconds: Double, defaults: UserDefaults = .standard) {
-        var tally = all(defaults: defaults)
-        tally[bvid] = seconds
-        defaults.set(tally, forKey: storageKey)
+    static func save(_ track: DemoTrack.MediaID, seconds: Double, defaults: UserDefaults = .standard) {
+        guard seconds.isFinite, seconds >= 0 else { return }
+        var positions = all(defaults: defaults)
+        let key = partKey(track)
+        let removedLegacy = positions.removeValue(forKey: track.bvid) != nil
+        guard removedLegacy || positions[key] != seconds else { return }
+        positions[key] = seconds
+        defaults.set(positions, forKey: storageKey)
     }
 
-    /// Finished tracks restart on the next open, so their entries go away.
-    static func remove(bvid: String, defaults: UserDefaults = .standard) {
-        var tally = all(defaults: defaults)
-        guard tally.removeValue(forKey: bvid) != nil else { return }
-        defaults.set(tally, forKey: storageKey)
+    static func remove(_ track: DemoTrack.MediaID, defaults: UserDefaults = .standard) {
+        var positions = all(defaults: defaults)
+        let removedLegacy = positions.removeValue(forKey: track.bvid) != nil
+        let removedPart = positions.removeValue(forKey: partKey(track)) != nil
+        guard removedLegacy || removedPart else { return }
+        defaults.set(positions, forKey: storageKey)
     }
 
-    static func position(for bvid: String, defaults: UserDefaults = .standard) -> Double? {
-        all(defaults: defaults)[bvid]
+    static func position(for track: DemoTrack.MediaID, allowLegacy: () -> Bool = { false },
+                         defaults: UserDefaults = .standard) -> Double? {
+        let positions = all(defaults: defaults)
+        if let seconds = positions[partKey(track)] { return seconds }
+        if let legacy = positions[track.bvid], allowLegacy() { return legacy }
+        return nil
     }
 
-    /// Reads the whole map defensively: entries written outside this type
-    /// (or an older app version) must not sink unrelated keys.
-    static func all(defaults: UserDefaults = .standard) -> [String: Double] {
-        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
-        var tally: [String: Double] = [:]
-        for (bvid, value) in raw {
-            if let n = value as? Double { tally[bvid] = n }
-            else if let n = value as? Int { tally[bvid] = Double(n) }
-            else if let n = value as? NSNumber { tally[bvid] = n.doubleValue }
-        }
-        return tally
+    private static func partKey(_ track: DemoTrack.MediaID) -> String { "\(track.bvid)/\(track.cid)" }
+
+    private static func all(defaults: UserDefaults) -> [String: Double] {
+        let raw = defaults.dictionary(forKey: storageKey) ?? [:]
+        return raw.compactMapValues { ($0 as? NSNumber)?.doubleValue }
     }
 }
 
