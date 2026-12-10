@@ -1674,8 +1674,9 @@ enum CommentLike {
     /// 已赞状态翻转：点一下赞，再点一下取消。
     static func flip(isLiked: Bool) -> Bool { !isLiked }
 
-    /// api like 参数值。action(1) 或乐观态 isLiked 为真 → 2（取消）。
-    static func apiValue(isLiked: Bool) -> Int { isLiked ? 2 : 1 }
+    /// api like 参数值。B 站约定 1=点赞 2=取消；调用侧（CommentsView
+    /// toggleLike）传乐观翻转后的新态：isLiked 为真 → 1（刚点了赞）。
+    static func apiValue(isLiked: Bool) -> Int { isLiked ? 1 : 2 }
 
     /// 乐观计数展示：点赞瞬间 +1、取消瞬间回到原值，等接口回来才
     /// 对齐服务端真值。action=1 的初始态已含在 count 里（服务端
