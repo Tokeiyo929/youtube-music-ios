@@ -75,6 +75,7 @@ struct PlayingBarsIndicator: View {
 struct ScrubSlider: View {
     let model: MusicPlayerModel
     var showsTimeLabels = false
+    var touchHeight: CGFloat = 32
     var onScrubbingChanged: ((Bool) -> Void)?
     @GestureState private var preview: Double? = nil
 
@@ -147,7 +148,37 @@ struct ScrubSlider: View {
                 }
             }
         }
-        .frame(height: 32)
+        .frame(height: touchHeight)
+    }
+}
+
+struct PlaybackToggleButton: View {
+    let model: MusicPlayerModel
+    let size: CGFloat
+    let iconSize: CGFloat
+    var tint: Color = .primary
+    var background: Color = .clear
+
+    var body: some View {
+        Button(action: model.togglePlayback) {
+            ZStack {
+                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: iconSize, weight: .semibold))
+                if model.isBuffering {
+                    ProgressView()
+                        .tint(tint)
+                        .controlSize(.mini)
+                        .offset(x: size * 0.32, y: -size * 0.32)
+                }
+            }
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(background, in: Circle())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+        .accessibilityValue(model.isBuffering ? "缓冲中" : "")
     }
 }
 
@@ -185,21 +216,7 @@ struct MiniPlayerBar: View {
             .buttonStyle(.plain)
             .accessibilityHint("打开播放器")
 
-            Button(action: player.togglePlayback) {
-                Group {
-                    if player.isBuffering {
-                        ProgressView()
-                    } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 18))
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
-            .accessibilityValue(player.isBuffering ? "缓冲中" : "")
+            PlaybackToggleButton(model: player, size: 44, iconSize: 18)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -229,5 +246,130 @@ private struct MiniPlayerProgress: View {
         .frame(height: 2)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+struct PlayerPreferencesView: View {
+    private enum Destination: String, Identifiable {
+        case cache, recap
+
+        var id: String { rawValue }
+    }
+
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    @State private var loudnessTarget = LocalLoudnessTargetStore.target()
+    @State private var destination: Destination?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                playbackPreferences
+                networkPreferences
+                appearancePreferences
+                historyPreferences
+            }
+            .sheet(item: $destination) { destination in
+                switch destination {
+                case .cache: CacheView()
+                case .recap: RecapSheet()
+                }
+            }
+            .navigationTitle("播放设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .appColorScheme()
+    }
+
+    private var playbackPreferences: some View {
+        @Bindable var player = player
+        return Section("播放") {
+            Toggle("相关视频接续播放", isOn: Binding(
+                get: { player.isRadioOn },
+                set: { player.setRadio(on: $0) }
+            ))
+            Picker("曲间过渡", selection: $player.crossfadeSeconds) {
+                ForEach(PlaybackState.crossfadeSpans, id: \.self) { span in
+                    Text(PlaybackState.crossfadeLabel(span)).tag(span)
+                }
+            }
+            Toggle("响度均衡", isOn: Binding(
+                get: { player.isLoudnessNormalizationOn },
+                set: { player.setLoudnessNormalization($0) }
+            ))
+            if player.isLoudnessNormalizationOn {
+                Picker("目标响度", selection: $loudnessTarget) {
+                    ForEach(LocalLoudnessTargetStore.choices, id: \.self) { target in
+                        Text("\(Int(target)) LUFS").tag(target)
+                    }
+                }
+                .onChange(of: loudnessTarget) { _, target in player.setLoudnessTarget(target) }
+            }
+        }
+    }
+
+    private var networkPreferences: some View {
+        @Bindable var player = player
+        return Section("网络与离线") {
+            Toggle("允许播放视频", isOn: Binding(
+                get: { player.isVideoPlaybackOn },
+                set: { player.setVideoPlayback($0) }
+            ))
+            Toggle("蜂窝网络仅播音频", isOn: $player.isDataSaverOn)
+            Toggle("仅 Wi-Fi 预缓存", isOn: $player.isPrecacheWifiOnly)
+            LabeledContent("已缓存", value: StreamCache.formattedSize(player.cacheBytesUsed))
+            Button("管理缓存") { destination = .cache }
+            Button("清除缓存", role: .destructive) { player.clearStreamCache() }
+        }
+    }
+
+    private var appearancePreferences: some View {
+        Section("显示") {
+            Toggle("字幕", isOn: Binding(
+                get: { player.isSubtitlesOn },
+                set: { player.setSubtitlesOn($0) }
+            ))
+            Picker("歌词字号", selection: Binding(
+                get: { player.lyricScale },
+                set: { player.setLyricScale($0) }
+            )) {
+                ForEach(LyricScale.steps, id: \.self) { scale in
+                    Text(LyricScale.label(for: scale)).tag(scale)
+                }
+            }
+            Picker("外观", selection: Binding(
+                get: { player.appearance },
+                set: { player.setAppearance($0) }
+            )) {
+                ForEach(LocalColorSchemeStore.Option.allCases, id: \.self) { option in
+                    Text(option.label).tag(option)
+                }
+            }
+        }
+    }
+
+    private var historyPreferences: some View {
+        Section("播放记录") {
+            Toggle("暂停记录最近播放", isOn: Binding(
+                get: { player.isWatchHistoryPaused },
+                set: { player.setWatchHistoryPaused($0) }
+            ))
+            Toggle("无痕播放", isOn: Binding(
+                get: { player.isIncognitoOn },
+                set: { player.setIncognitoPlayback($0) }
+            ))
+            Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
+            Button("查看我的回顾") { destination = .recap }
+            LabeledContent("累计播放", value: "\(player.listenStatsTotal) 次")
+            LabeledContent("最近 7 天收听", value: "\(player.listenStatsActiveDays(window: 7)) 天")
+            ForEach(player.listenStatsTop, id: \.bvid) { entry in
+                LabeledContent(player.displayName(for: entry.bvid, fallback: entry.bvid), value: "\(entry.count) 次")
+            }
+        }
     }
 }

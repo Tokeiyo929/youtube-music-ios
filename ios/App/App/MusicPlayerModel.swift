@@ -17,7 +17,7 @@ enum MusicTab: Hashable {
 }
 
 enum PlayerSheet: Identifiable {
-    case queue, lyrics, cache, shareCard, recap, diagnostics
+    case queue, lyrics, cache, shareCard, recap, diagnostics, preferences
     case history, listenLater, liked, favoritesImport, artists, albums
     #if DEBUG
     case fixturePlaylist
@@ -37,6 +37,7 @@ enum PlayerSheet: Identifiable {
         case .shareCard: "shareCard"
         case .recap: "recap"
         case .diagnostics: "diagnostics"
+        case .preferences: "preferences"
         case .history: "history"
         case .listenLater: "listenLater"
         case .liked: "liked"
@@ -3869,8 +3870,11 @@ final class MusicPlayerModel {
     }
 
     func toggleMode() {
-        let target: PlaybackMode = mode == .audio ? .video : .audio
-        guard target == .audio || canSelectVideo else { return }
+        setPlaybackMode(mode == .audio ? .video : .audio)
+    }
+
+    func setPlaybackMode(_ target: PlaybackMode) {
+        guard target != mode, target == .audio || canSelectVideo else { return }
         switchMode(to: target)
         if activePlayer.currentItem == nil || isResolveFailed {
             let selection = trackSelection

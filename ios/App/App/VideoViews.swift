@@ -4,7 +4,7 @@ import AVKit
 import UIKit
 
 struct RemoteVideoView: UIViewRepresentable {
-    let player: AVPlayer
+    let player: AVPlayer?
     /// "fill" crops (the inline square), "fit" letterboxes (the fullscreen
     /// cover seeds this from the model's persisted 画面比例, feat 49).
     var gravity = "fill"
@@ -15,8 +15,13 @@ struct RemoteVideoView: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: VideoPlayerView, context: Context) {
-        view.player = player
-        view.gravityMode = PlaybackState.sanitizedVideoGravity(gravity)
+        if view.player !== player { view.player = player }
+        let mode = PlaybackState.sanitizedVideoGravity(gravity)
+        if view.gravityMode != mode { view.gravityMode = mode }
+    }
+
+    static func dismantleUIView(_ view: VideoPlayerView, coordinator: ()) {
+        view.player = nil
     }
 }
 
@@ -400,10 +405,8 @@ private struct DanmakuSettingsDrawer: View {
 /// 纯函数再交 seek() 单写路径）。独立视图把类型检查载荷挡在 home surface
 /// 之外（同 VideoFullscreenView 的悬崖教训）；模型 @Observable 直引。
 struct DrivingModeView: View {
-    @Bindable var model: MusicPlayerModel
+    let model: MusicPlayerModel
     let onClose: () -> Void
-    @State private var isDragging = false
-    @State private var dragSeconds: Double = 0
 
     var body: some View {
         ZStack {
@@ -445,46 +448,15 @@ struct DrivingModeView: View {
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 24)
-                // Oversized slider: driving's primary gesture. Dragging is
-                // local-only; the single seek commit lands on release, so a
-                // long scrub never chases the players' seek latency.
-                VStack(spacing: 8) {
-                    Slider(value: Binding(
-                        get: { isDragging ? dragSeconds : model.elapsedSeconds },
-                        set: {
-                            if !isDragging { isDragging = true }
-                            dragSeconds = $0
-                        }
-                    ), in: 0...(max(model.duration, 1))) { editing in
-                        if !editing {
-                            isDragging = false
-                            let span = max(model.duration, 1)
-                            model.seek(min(max(dragSeconds, 0), span) / span)
-                        }
-                    }
-                    .tint(.white)
-                    .frame(height: 44)
-                    HStack {
-                        Text(PlaybackState.clockText(isDragging ? dragSeconds : model.elapsedSeconds))
-                        Spacer()
-                        Text(PlaybackState.clockText(model.duration))
-                    }
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.6))
-                }
-                HStack(spacing: 44) {
+                ScrubSlider(model: model, showsTimeLabels: true, touchHeight: 44)
+                HStack(spacing: 18) {
                     Button(action: { model.drivingSeek(-10) }) {
                         Image(systemName: "gobackward.10")
                             .font(.system(size: 44, weight: .medium))
                             .foregroundStyle(.white)
                     }
                     .accessibilityLabel("后退 10 秒")
-                    Button(action: { model.togglePlayback() }) {
-                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 56, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+                    PlaybackToggleButton(model: model, size: 64, iconSize: 52, tint: .white)
                     Button(action: { model.drivingSeek(10) }) {
                         Image(systemName: "goforward.10")
                             .font(.system(size: 44, weight: .medium))
@@ -501,11 +473,6 @@ struct DrivingModeView: View {
                 Spacer()
             }
             .padding(.horizontal, 24)
-        }
-        .onDisappear {
-            // Drop the drag session when the layer closes so the next open
-            // starts from the player's own clock, not a stale dragSeconds.
-            isDragging = false
         }
     }
 }
@@ -939,13 +906,7 @@ struct VideoFullscreenView: View {
                 HStack(spacing: 12) {
                     Text(elapsed).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
                     Spacer()
-                    Button { model.togglePlayback() } label: {
-                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+                    PlaybackToggleButton(model: model, size: 44, iconSize: 18, tint: .white)
                     Spacer()
                     Text(total).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
                 }

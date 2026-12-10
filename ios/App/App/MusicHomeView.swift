@@ -3,11 +3,19 @@ import UIKit
 import AVKit
 
 struct MusicHomeView: View {
+    private enum PlayerCover: String, Identifiable {
+        case video, driving
+
+        var id: String { rawValue }
+    }
+
     @Environment(MusicPlayerModel.self) var player
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsTrackDetails = false
+    @State private var playerCover: PlayerCover?
+    @State private var isInlineVideoDetached = false
     @State private var artworkDragIsHorizontal: Bool?
     @GestureState private var isArtworkDragging = false
     @GestureState private var isHoldingSpeed = false
@@ -71,6 +79,17 @@ struct MusicHomeView: View {
         .sheet(item: $player.presentedSheet) { sheet in
             sheetContent(sheet).environment(player)
         }
+        .fullScreenCover(item: $playerCover, onDismiss: { isInlineVideoDetached = false }) { cover in
+            switch cover {
+            case .video:
+                VideoFullscreenView(model: player, onClose: { playerCover = nil })
+            case .driving:
+                DrivingModeView(model: player, onClose: { playerCover = nil })
+            }
+        }
+        .onChange(of: player.mode) { _, mode in
+            if mode == .audio && playerCover == .video { playerCover = nil }
+        }
         #if DEBUG
         .onChange(of: player.isLyricsPresented) { _, up in
             print("HARNESS onChange lyrics: \(up)"); fflush(stdout)
@@ -88,6 +107,7 @@ struct MusicHomeView: View {
         case .shareCard: ShareCardSheet(player: player)
         case .recap: RecapSheet()
         case .diagnostics: NerdStatsSheet()
+        case .preferences: PlayerPreferencesView()
         case .history: HistoryPage()
         case .listenLater: ListenLaterPage()
         case .liked: LikedSongsPage()
@@ -122,15 +142,14 @@ struct MusicHomeView: View {
 
     private var playerSurface: some View {
         GeometryReader { proxy in
-            if horizontalSizeClass == .regular {
+            if horizontalSizeClass == .regular && proxy.size.width >= 720 {
                 HStack(spacing: 0) {
-                    playerColumn(proxy: proxy)
-                        .frame(maxWidth: .infinity)
+                    GeometryReader { column in playerColumn(proxy: column, showsQueuePane: true) }
                     PlayerQueuePane()
                         .frame(width: 340)
                 }
             } else {
-                playerColumn(proxy: proxy)
+                playerColumn(proxy: proxy, showsQueuePane: false)
             }
         }
     }
@@ -154,148 +173,7 @@ struct MusicHomeView: View {
             RoutePicker()
                 .frame(width: 28, height: 28)
                 .accessibilityLabel("隔空播放")
-            Menu {
-                // Search/queue/library fold into the overflow menu, YouTube
-                // Music's bar carries only cast + overflow; every entry
-                // stays reachable from the player.
-                Section {
-                    Button { player.isSearchPresented = true } label: { Label("搜索", systemImage: "magnifyingglass") }
-                    Button { player.presentedSheet = .queue } label: { Label("播放队列", systemImage: "music.note.list") }
-                    Button { player.isLibraryPresented = true } label: { Label("曲库", systemImage: "books.vertical") }
-                    Button { isDrivingPresented = true } label: { Label("驾驶模式", systemImage: "car.fill") }
-                    Button { player.presentedSheet = .diagnostics } label: { Label("播放诊断", systemImage: "stethoscope") }
-                }
-                Section("分享") {
-                    Button("分享歌曲卡片") { player.presentedSheet = .shareCard }
-                }
-                Section("离线缓存") {
-                    Text("已缓存 \(StreamCache.formattedSize(player.cacheBytesUsed))")
-                    Button("管理缓存") { player.presentedSheet = .cache }
-                    Button {
-                        player.isPrecacheWifiOnly.toggle()
-                    } label: {
-                        Label(player.isPrecacheWifiOnly ? "仅 Wi-Fi 预缓存 ✓" : "仅 Wi-Fi 预缓存",
-                              systemImage: "wifi")
-                    }
-                    Button("清除缓存", role: .destructive) { player.clearStreamCache() }
-                }
-                Section("播放历史") {
-                    Button(player.isWatchHistoryPaused ? "暂停记录最近播放 ✓" : "暂停记录最近播放") {
-                        player.setWatchHistoryPaused(!player.isWatchHistoryPaused)
-                    }
-                    Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
-                }
-                Section("听歌统计") {
-                    Button("查看我的回顾") { player.presentedSheet = .recap }
-                    Text("累计 \(player.listenStatsTotal) 次播放")
-                    Text("最近 7 天 \(player.listenStatsActiveDays(window: 7)) 天在听")
-                    ForEach(player.listenStatsTop, id: \.bvid) { entry in
-                        Text("\(entry.bvid) · \(entry.count) 次")
-                    }
-                }
-                Section("曲间过渡") {
-                    ForEach(PlaybackState.crossfadeSpans, id: \.self) { span in
-                        if player.crossfadeSeconds == span {
-                            Button("\(PlaybackState.crossfadeLabel(span)) ✓") { player.crossfadeSeconds = span }
-                        } else {
-                            Button(PlaybackState.crossfadeLabel(span)) { player.crossfadeSeconds = span }
-                        }
-                    }
-                }
-                Section("睡眠定时器") {
-                    ForEach(SleepTimer.choices, id: \.self) { minutes in
-                        Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }
-                    }
-                    if player.isStopAfterTrackArmed {
-                        Button("播完本曲停止 ✓") { player.setStopAfterTrack(false) }
-                    } else {
-                        Button("播完本曲停止") { player.setStopAfterTrack(true) }
-                    }
-                }
-                Section("自动连播") {
-                    Toggle("相关视频接续播放", isOn: Binding(
-                        get: { player.isRadioOn },
-                        set: { player.setRadio(on: $0) }
-                    ))
-                }
-                Section("数据节省") {
-                    Toggle("蜂窝网络仅播音频", isOn: Binding(
-                        get: { player.isDataSaverOn },
-                        set: { player.isDataSaverOn = $0 }
-                    ))
-                }
-                Section("视频") {
-                    Toggle("视频", isOn: Binding(
-                        get: { player.isVideoPlaybackOn },
-                        set: { player.setVideoPlayback($0) }
-                    ))
-                }
-                // feat 57 CC 字幕 (YTM's captions switch): persisted through
-                // the model setter so the choice survives relaunch, and the
-                // fullscreen overlay's visibility reads it live.
-                Section("字幕") {
-                    Toggle("字幕", isOn: Binding(
-                        get: { player.isSubtitlesOn },
-                        set: { player.setSubtitlesOn($0) }
-                    ))
-                }
-                // feat 59 响度均衡 (YTM's volume normalization): 对已缓存并
-                // 测量的曲目把响度拉到 -14 LUFS, 未测/播放中的未缓存曲恒等。
-                Section("响度均衡") {
-                    Toggle("响度均衡", isOn: Binding(
-                        get: { player.isLoudnessNormalizationOn },
-                        set: { player.setLoudnessNormalization($0) }
-                    ))
-                    // 切片C 档位: 档位即时重算当前曲 amp, 已测曲目免重分析。
-                    Picker("目标响度", selection: Binding(
-                        get: { LocalLoudnessTargetStore.target() },
-                        set: { player.setLoudnessTarget($0) }
-                    )) {
-                        ForEach(LocalLoudnessTargetStore.choices, id: \.self) { choice in
-                            Text("\(Int(choice)) LUFS").tag(choice)
-                        }
-                    }
-                    .disabled(!player.isLoudnessNormalizationOn)
-                }
-                // feat 71 无痕播放 (YTM's incognito-style off-record
-                // switch): session-scoped — a fresh launch records again.
-                Section("无痕播放") {
-                    Toggle("无痕播放", isOn: Binding(
-                        get: { player.isIncognitoOn },
-                        set: { player.setIncognitoPlayback($0) }
-                    ))
-                }
-                Section("歌词字号") {
-                    ForEach(LyricScale.steps, id: \.self) { scale in
-                        if player.lyricScale == scale {
-                            Button("\(LyricScale.label(for: scale)) ✓") { player.setLyricScale(scale) }
-                        } else {
-                            Button(LyricScale.label(for: scale)) { player.setLyricScale(scale) }
-                        }
-                    }
-                }
-                // 外观 (YTM's appearance settings row): the selected option
-                // carries ✓, tapping goes through the model (setAppearance
-                // persists) and every mounted root re-tints the moment the
-                // @Observable read invalidates.
-                Section("外观") {
-                    ForEach(LocalColorSchemeStore.Option.allCases, id: \.self) { option in
-                        if player.appearance == option {
-                            Button("\(option.label) ✓") { player.setAppearance(option) }
-                        } else {
-                            Button(option.label) { player.setAppearance(option) }
-                        }
-                    }
-                }
-                if player.isSleepTimerArmed {
-                    Button("关闭定时器", role: .destructive) {
-                        player.setSleepTimer(minutes: nil)
-                        player.setStopAfterTrack(false)
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis").font(.body.weight(.bold))
-            }
+            playerMenu
             .accessibilityLabel("更多操作")
         }
         .simultaneousGesture(
@@ -308,6 +186,44 @@ struct MusicHomeView: View {
         .foregroundStyle(.white)
         .padding(.horizontal, PlayerStyle.sidePadding)
         .padding(.top, 10)
+    }
+
+    private var playerMenu: some View {
+        Menu {
+            Section {
+                Button("搜索", systemImage: "magnifyingglass") { player.showTab(.search) }
+                Button("曲库", systemImage: "books.vertical") { player.showTab(.library) }
+            }
+            Section {
+                Menu {
+                    ForEach(SleepTimer.choices, id: \.self) { minutes in
+                        Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }
+                    }
+                    Button("播完本曲停止", systemImage: player.isStopAfterTrackArmed ? "checkmark" : "stop.circle") {
+                        player.setStopAfterTrack(!player.isStopAfterTrackArmed)
+                    }
+                    if player.isSleepTimerArmed {
+                        Button("关闭定时器") {
+                            player.setSleepTimer(minutes: nil)
+                            player.setStopAfterTrack(false)
+                        }
+                    }
+                } label: {
+                    Label("睡眠定时器", systemImage: player.isSleepTimerArmed ? "moon.zzz.fill" : "moon.zzz")
+                }
+                Button("驾驶模式", systemImage: "car.fill") { playerCover = .driving }
+                Button("分享歌曲卡片", systemImage: "square.and.arrow.up") { player.presentedSheet = .shareCard }
+            }
+            Section {
+                Button("播放设置", systemImage: "gearshape") { player.presentedSheet = .preferences }
+                Button("播放诊断", systemImage: "stethoscope") { player.presentedSheet = .diagnostics }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.bold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
     }
 
     private var volumeRow: some View {
@@ -362,7 +278,7 @@ struct MusicHomeView: View {
     private var modePicker: some View {
         HStack(spacing: 2) {
             ForEach(MusicPlayerModel.PlaybackMode.allCases) { mode in
-                Button { if player.mode != mode { player.toggleMode() } } label: {
+                Button { player.setPlaybackMode(mode) } label: {
                     Image(systemName: mode == .audio ? "headphones" : "video")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(player.mode == mode ? .white : .white.opacity(0.42))
@@ -381,7 +297,7 @@ struct MusicHomeView: View {
     private func artwork(proxy: GeometryProxy) -> some View {
         Group {
             if player.mode == .video {
-                RemoteVideoView(player: player.videoPlayer)
+                RemoteVideoView(player: isInlineVideoDetached ? nil : player.videoPlayer)
             } else {
                 // Audio mode shows the video's own cover (the payload's
                 // cover_url is the Bilibili archive thumbnail; hdslb serves it
@@ -568,18 +484,8 @@ struct MusicHomeView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            if player.mode == .audio {
-                Image(systemName: "music.note")
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(.black.opacity(0.42), in: Circle())
-                    .padding(12)
-            } else {
-                // Video mode's expand button (YTM's fullscreen affordance);
-                // the square doubles as the video, so the corner button is
-                // the only way in.
-                Button { isVideoFullscreen = true } label: {
+            if player.mode == .video {
+                Button(action: openFullscreenVideo) { {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.body.weight(.bold))
                         .foregroundStyle(.white)
@@ -590,12 +496,11 @@ struct MusicHomeView: View {
                 .padding(12)
             }
         }
-        .fullScreenCover(isPresented: $isVideoFullscreen) {
-            VideoFullscreenView(model: player, onClose: { isVideoFullscreen = false })
-        }
-        .fullScreenCover(isPresented: $isDrivingPresented) {
-            DrivingModeView(model: player, onClose: { isDrivingPresented = false })
-        }
+    }
+
+    private func openFullscreenVideo() {
+        isInlineVideoDetached = true
+        playerCover = .video
     }
 
     private func endArtworkDrag() {
@@ -745,7 +650,7 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
-    private func playerColumn(proxy: GeometryProxy) -> some View {
+    private func playerColumn(proxy: GeometryProxy, showsQueuePane: Bool) -> some View {
         VStack(spacing: 0) {
             topBar
             ScrollView {
@@ -784,7 +689,7 @@ struct MusicHomeView: View {
             }
             actionRow
             playbackControls
-            playerBottomActions
+            playerBottomActions(showsQueuePeek: !showsQueuePane)
         }
         .task(id: player.track.bvid) { await fetchArchiveDetail(for: player.track.bvid) }
         .background { trackBackdrop }
@@ -891,9 +796,13 @@ struct MusicHomeView: View {
         .animation(.easeInOut(duration: 0.5), value: player.themeColor)
     }
 
-    private var playerBottomActions: some View {
+    private func playerBottomActions(showsQueuePeek: Bool) -> some View {
         HStack(spacing: 8) {
-            if horizontalSizeClass != .regular { upNextStrip }
+            if showsQueuePeek {
+                upNextStrip
+            } else {
+                Spacer(minLength: 0)
+            }
             Button {
                 player.presentedSheet = .lyrics
             } label: {
@@ -905,6 +814,7 @@ struct MusicHomeView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if !showsQueuePeek { Spacer(minLength: 0) }
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
@@ -919,7 +829,8 @@ struct MusicHomeView: View {
                     .frame(width: 34, height: 4)
                 HStack(spacing: 6) {
                     Text("播放队列").fontWeight(.semibold)
-                    if let next = player.upcomingIndex, next != player.queueIndex {
+                    if let next = player.upcomingIndex, next != player.queueIndex,
+                       player.queue.indices.contains(next) {
                         let item = player.queue[next]
                         Text("·")
                         Text(player.displayName(for: item.bvid, fallback: item.title))
@@ -1021,13 +932,25 @@ struct MusicHomeView: View {
     }
     @State private var isPlaylistPromptPresented = false
     @State private var newPlaylistName = ""
-    /// Fullscreen video (YTM's video expand), opened from the square's
-    /// corner button and closed from the fullscreen overlay.
-    @State var isVideoFullscreen = false
-    /// Driving mode (YTM's simplified in-car playback): an always-dark,
-    /// oversize-control layer over the regular player, opened from the
-    /// overflow menu and closed from its own exit button.
-    @State var isDrivingPresented = false
+    @State private var playlistTrackBvid: String?
+    #if DEBUG
+    var isVideoFullscreen: Bool {
+        get { playerCover == .video }
+        nonmutating set {
+            if newValue { openFullscreenVideo() }
+            else if playerCover == .video { playerCover = nil }
+        }
+    }
+
+    var isDrivingPresented: Bool {
+        get { playerCover == .driving }
+        nonmutating set {
+            if newValue { playerCover = .driving }
+            else if playerCover == .driving { playerCover = nil }
+        }
+    }
+    #endif
+
     private var actionRow: some View {
         // Horizontally scrollable, YouTube Music's action chips row: the
         // row grew past five chips (the share chip went icon-only for
@@ -1091,7 +1014,10 @@ struct MusicHomeView: View {
                         player.togglePlaylist(playlist.name)
                     }
                 }
-                Button("新建歌单…") { isPlaylistPromptPresented = true }
+                Button("新建歌单…") {
+                    playlistTrackBvid = player.track.bvid
+                    isPlaylistPromptPresented = true
+                }
             } label: {
                 HStack(spacing: 6) { Image(systemName: "plus"); Text("保存") }
                     .padding(.horizontal, 14)
@@ -1131,10 +1057,17 @@ struct MusicHomeView: View {
         .alert("新建歌单", isPresented: $isPlaylistPromptPresented) {
             TextField("歌单名称", text: $newPlaylistName)
             Button("创建") {
-                player.createPlaylist(named: newPlaylistName.trimmingCharacters(in: .whitespaces))
+                let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let bvid = playlistTrackBvid, !name.isEmpty {
+                    player.createPlaylist(named: name, bvid: bvid)
+                }
                 newPlaylistName = ""
+                playlistTrackBvid = nil
             }
-            Button("取消", role: .cancel) { newPlaylistName = "" }
+            Button("取消", role: .cancel) {
+                newPlaylistName = ""
+                playlistTrackBvid = nil
+            }
         } message: {
             Text("将当前曲目加入新歌单")
         }
@@ -1148,24 +1081,8 @@ struct MusicHomeView: View {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                 controlButton("backward.end.fill", label: "上一首") { Task { await player.skipBackward() } }
                 Spacer(minLength: 4)
-                Button { player.togglePlayback() } label: {
-                    ZStack {
-                        // Buffering spinner replaces the glyph while AVPlayer
-                        // waits on the CDN, Apple-Music style.
-                        if player.isBuffering {
-                            ProgressView()
-                                .tint(PlayerStyle.background)
-                        } else {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 32, weight: .bold))
-                                .foregroundStyle(PlayerStyle.background)
-                        }
-                    }
-                    .frame(width: 76, height: 76)
-                    .background(.white, in: Circle())
-                }
-                .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
-                .accessibilityValue(player.isBuffering ? "缓冲中" : "")
+                PlaybackToggleButton(model: player, size: 76, iconSize: 32,
+                                     tint: PlayerStyle.background, background: .white)
                 Spacer(minLength: 4)
                 controlButton("forward.end.fill", label: "下一首") { Task { await player.skipForward() } }
                 controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放", active: player.repeatMode != .off) { player.cycleRepeatMode() }

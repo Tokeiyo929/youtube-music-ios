@@ -417,21 +417,25 @@ struct PlayerQueuePane: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "list.bullet")
-                    .font(.footnote.weight(.semibold))
+                let remaining = player.queue.dropFirst(player.queueIndex + 1)
                 Text("接下来播放")
                     .font(.footnote.weight(.bold))
-                let remaining = max(0, player.queue.count - player.queueIndex - 1)
-                // feat 96: the pane's bare count grows the wall clock —
-                // "接下来 12 首 · 45 分钟" reads at a glance; empty at the
-                // queue's tail where nothing follows.
                 Text(PlaybackState.queueRemainder(
-                    count: remaining,
-                    totalSeconds: player.queue.dropFirst(player.queueIndex + 1).reduce(0) { $0 + $1.duration }
+                    count: remaining.count,
+                    totalSeconds: remaining.reduce(0) { $0 + $1.duration }
                 ))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(PlayerStyle.muted)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(PlayerStyle.muted)
                 Spacer()
+                Button {
+                    player.presentedSheet = .queue
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("打开播放队列")
             }
             .foregroundStyle(Color.white)
             .padding(.horizontal, 16)
@@ -448,8 +452,6 @@ struct PlayerQueuePane: View {
                         .font(.title2)
                     Text("没有下一首")
                         .font(.footnote.weight(.semibold))
-                    Button("打开播放队列") { player.presentedSheet = .queue }
-                        .font(.caption)
                 }
                 .foregroundStyle(PlayerStyle.muted)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
