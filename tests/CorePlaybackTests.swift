@@ -146,6 +146,7 @@ struct CorePlaybackTests {
         spotlightRouteChecks()
         spotlightCatalogChecks()
         activityCommandChecks()
+        playlistSuggestionAdmissionsChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -2478,6 +2479,20 @@ struct CorePlaybackTests {
         precondition(admissions == ["BVR1", "BVR3"], "disliked and queued candidates never queue, order survives")
         precondition(PlaybackState.radioAdmissions(bvids: relatedBvids, queued: [], disliked: []).count == 5, "nothing excluded, everything admits")
         precondition(PlaybackState.radioAdmissions(bvids: ["BVD"], queued: ["BVD"], disliked: ["BVD"]) == [], "a bvid in both lists still drops out")
+    }
+
+    /// feat 130 歌单推荐补全：详情页「猜你想加入」shelf 的准入漏斗。
+    /// 三面剔除沿 radioAdmissions 同一语义（歌单已有/队列已有/点踩都
+    /// 不再"推荐"回来），shelf 特有的两条：同 bvid 只留首条、漏斗出口
+    /// 截到 limit；limit 非正整面空。
+    static func playlistSuggestionAdmissionsChecks() {
+        let candidates = ["BVS1", "BVS2", "BVS1", "BVS3", "BVS2", "BVS4", "BVS5", "BVS6", "BVS7", "BVS8", "BVS9"]
+        let admissions = PlaybackState.playlistSuggestionAdmissions(
+            bvids: candidates, existing: ["BVS3"], queued: ["BVS4"], disliked: ["BVS5"], limit: 8)
+        precondition(admissions == ["BVS1", "BVS2", "BVS6", "BVS7", "BVS8", "BVS9"], "excluded and duplicate candidates drop, admitted order survives")
+        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], disliked: [], limit: 3) == ["BVS1", "BVS2", "BVS3"], "the shelf truncates to the limit after dedupe")
+        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], disliked: [], limit: 0) == [], "a zero limit shelves nothing")
+        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: [], existing: [], queued: [], disliked: [], limit: 8) == [], "no candidates shelves nothing")
     }
 
     /// Playback-mode persistence (LocalPlaybackModeStore): the repeat mode

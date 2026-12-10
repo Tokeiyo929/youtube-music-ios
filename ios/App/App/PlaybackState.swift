@@ -469,6 +469,24 @@ struct PlaybackState {
         bvids.filter { !queued.contains($0) && !disliked.contains($0) }
     }
 
+    /// feat 130 歌单推荐补全（YTM 的 "Suggest songs for this playlist"）：
+    /// 相关推荐候选进详情页「猜你想加入」shelf 的准入漏斗。同 bvid 只留
+    /// 首条；已在歌单/已在队列/已点踩三面剔除——歌单自己的行与用户刚入
+    /// 队的行不该再被"推荐"回来；然后截到 limit。保序：relatedVideos
+    /// 的推荐排位穿过漏斗存活。Pure so the core test layer pins it.
+    static func playlistSuggestionAdmissions(bvids: [String], existing: Set<String>, queued: Set<String>, disliked: Set<String>, limit: Int = 8) -> [String] {
+        guard limit > 0 else { return [] }
+        var seen: Set<String> = []
+        var out: [String] = []
+        for bvid in bvids {
+            guard seen.insert(bvid).inserted else { continue }
+            guard !existing.contains(bvid), !queued.contains(bvid), !disliked.contains(bvid) else { continue }
+            out.append(bvid)
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
     /// YTM 的屏蔽歌手（队列行长按 → 屏蔽歌手）：自动推进跳过被屏蔽歌
     /// 手的行。以 repeatAdvance 的首候选为起点向后扫一整圈（.all 的绕回
     /// 由取模归位，不引入二次 wrap），第一个未屏蔽行胜出；整队全屏蔽

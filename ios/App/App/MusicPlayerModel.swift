@@ -2336,6 +2336,13 @@ final class MusicPlayerModel {
     /// queue sheet's 歌单 section follow every mutation.
     private(set) var playlists: [(name: String, bvids: [String])] = []
 
+    /// feat 130 歌单推荐补全（YTM 的 "Suggest songs for this playlist"）：
+    /// 详情页「猜你想加入」shelf 的行。target 记当前已加载的歌单名——
+    /// 换歌单即换面（suggestions(for:) 对不上名返回空），重入同歌单由
+    /// loadPlaylistSuggestions 短路，网络腿只跑一次。
+    private(set) var playlistSuggestions: [BiliRelatedRow] = []
+    private var playlistSuggestionTarget = ""
+
     private func refreshPlaylists() {
         playlists = LocalPlaylistStore.playlists()
     }
@@ -2396,6 +2403,70 @@ final class MusicPlayerModel {
         }
         return added
     }
+
+    /// feat 130：详情页当前歌单的推荐 shelf 面。target 对不上名（用户已
+    /// 切到别的歌单）返回空，shelf 随歌单切换自然重置。
+    func suggestions(for name: String) -> [BiliRelatedRow] {
+        playlistSuggestionTarget == name ? playlistSuggestions : []
+    }
+
+    /// feat 130：以歌单第一首的 bvid 拉 relatedVideos 当推荐源，经
+    /// playlistSuggestionAdmissions（core 钉测的三面剔除+去重截断）进
+    /// shelf。target 命中即短路——同歌单重复呈现/重入不重拉；种子为空
+    /// （空歌单/行缺 bvid）静默不出面。加载中换目标的结果按 target 复核
+    /// 丢弃，旧歌单的迟到推荐不串台。
+    func loadPlaylistSuggestions(for name: String) async {
+        guard playlistSuggestionTarget != name else { return }
+        guard let seed = playlistTracks(name: name).first?.bvid, !seed.isEmpty else { return }
+        playlistSuggestionTarget = name
+        playlistSuggestions = []
+        guard let rows = try? await BiliDirectClient.shared.relatedVideos(bvid: seed) else {
+            note("playlist suggestions unavailable")
+            return
+        }
+        guard playlistSuggestionTarget == name else { return }
+        let admitted = Set(PlaybackState.playlistSuggestionAdmissions(
+            bvids: rows.map(\.item.bvid),
+            existing: Set(playlistTracks(name: name).map(\.bvid)),
+            queued: Set(queue.map(\.bvid)),
+            disliked: dislikedBvids))
+        var seen: Set<String> = []
+        playlistSuggestions = rows.filter { admitted.contains($0.item.bvid) && seen.insert($0.item.bvid).inserted }
+    }
+
+    /// feat 130：shelf 单行入单。走 addTracksToPlaylist 同一条入单链
+    /// （rememberTracks/复合 key/镜像刷新全在其中），入成功才从 shelf
+    /// 消失——失败行留在原位可重试。
+    func addSuggestionToPlaylist(_ name: String, row: BiliRelatedRow) {
+        let added = addTracksToPlaylist(name, tracks: [Self.searchTrack(row.item, cid: row.cid, album: "推荐")])
+        if added > 0 {
+            playlistSuggestions.removeAll { $0.item.bvid == row.item.bvid }
+        }
+    }
+
+    /// feat 130：「全部加入」整批入单后清 shelf。复滤一遍当前歌单——
+    /// 用户可能在 shelf 挂着时手动加过同一行，二次入单不该重现。
+    func addAllSuggestionsToPlaylist(_ name: String) {
+        let existing = Set(playlistTracks(name: name).map(\.bvid))
+        let tracks = playlistSuggestions.filter { !existing.contains($0.item.bvid) }
+            .map { Self.searchTrack($0.item, cid: $0.cid, album: "推荐") }
+        guard !tracks.isEmpty else {
+            playlistSuggestions = []
+            return
+        }
+        addTracksToPlaylist(name, tracks: tracks)
+        playlistSuggestions = []
+    }
+
+    #if DEBUG
+    /// 130-playlist-suggest 的注入面：probe 先置 rows+target 再呈现详情
+    /// ——loadPlaylistSuggestions 撞 target 命中即短路，取证零网络腿
+    /// （漏斗本身由 core 钉测把守）。
+    func harnessSetPlaylistSuggestions(_ rows: [BiliRelatedRow], for name: String) {
+        playlistSuggestionTarget = name
+        playlistSuggestions = rows
+    }
+    #endif
 
     func deletePlaylist(_ name: String) {
         LocalPlaylistStore.delete(name)

@@ -1046,6 +1046,13 @@ extension MusicHomeView {
             // 消费即清, 无种子无存储改动, 净零还原。
             print("HARNESS shortcutSourceProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runShortcutSourceProbe() }
+        }, playlistSuggestionProbe: {
+            // 130-playlist-suggestion (feat 130 歌单推荐补全) 尾窗: 详情
+            // sheet 尾部「猜你想加入」shelf 三拍 (呈现/逐行入单/全部加入),
+            // 建议行走 harnessSetPlaylistSuggestions 直注 (免挂流), 入单
+            // 走 store 追加零网络, 净零还原 (probe 单随拍随删)。
+            print("HARNESS playlistSuggestionProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistSuggestionProbe() }
         })
     }
 
@@ -5511,8 +5518,10 @@ extension MusicHomeView {
         player.isAccountPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("account probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (112 移交自 111)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局移交链尾 (112→113→130, fa90ceb 契约): 本体
+        // 只写 restored marker, 130 的 probe 持 finishSmoke——若在此
+        // 重复调用, exit(0) 会落在 113 probe 的首个 1s sleep 里 (双门
+        // 恢复同一瞬被 0.2s 终局截杀, 33 窗后链静默死亡)。
         TestHarness.writeMarker(mode: "smoke", name: "112-account-restored")
     }
 
@@ -5546,9 +5555,106 @@ extension MusicHomeView {
         }
         // 还原: 桥键消费即清, 无种子无存储改动, 净零 note 收尾。
         player.note("shortcut source probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (113 移交自 112)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局移交链尾 (113→130, fa90ceb 契约): 130 的
+        // probe 持 finishSmoke, 本体只写 restored marker。
         TestHarness.writeMarker(mode: "smoke", name: "113-shortcut-source-restored")
+    }
+
+    // 130-playlist-suggestion (feat 130 歌单推荐补全): 详情 sheet 尾部
+    // 「猜你想加入」shelf 的净零三拍——拍1 呈现 shelf (2 条建议+全部加
+    // 入), 拍2 逐行入单 (行从 shelf 消失), 拍3 全部加入 (shelf 整节消
+    // 失+入单曲目现身 tracks 列)。建议行走 harnessSetPlaylistSuggestions
+    // 直注 (target 命中 loadPlaylistSuggestions 早退, 零网络腿), 入单走
+    // store 追加零网络, 歌单随拍随删 (删单=建议目标随死) 净零还原。
+    // finishSmoke 单点终局从 112/113 双病灶处移交到此 (fa90ceb 契约)。
+    private func runPlaylistSuggestionProbe() async {
+        // 链门: 113 的 restored marker (双门分离契约)。
+        print("HARNESS playlistSuggestionProbe: waiting for 113 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("113-shortcut-source-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御 (跨 launch 残留铁律): 左残 probe 单先删单——建议目标
+        // (playlistSuggestionTarget) 与 rows 只对该单名生效, 删单即净。
+        let listName = "probe 130"
+        LocalPlaylistStore.delete(listName)
+        player.harnessRefreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map({ $0.bvid })
+        guard seedBvids.count >= 2 else {
+            // Same parking contract as 70/79/…/113: restore, finish (this
+            // probe owns the single finalizer) and write the restored marker.
+            player.note("suggestion probe seed short=" + String(seedBvids.count))
+            print("HARNESS playlistSuggestionProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.finishSmoke()
+            TestHarness.writeMarker(mode: "smoke", name: "130-playlist-suggestion-restored")
+            return
+        }
+        // 2 行歌单 + 2 条建议 (免挂流: 建议 bvid 不撞种子行, 入单路径
+        // 是 store 追加不挂流, cid 走占位 0)。
+        LocalPlaylistStore.create(listName)
+        LocalPlaylistStore.append(bvids: [seedBvids[0], seedBvids[1]], name: listName)
+        let suggestionRows = [
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVsug0", title: "sug0", author: "probe",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 0),
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVsug1", title: "sug1", author: "probe",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 0),
+        ]
+        player.harnessSetPlaylistSuggestions(suggestionRows, for: listName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 详情 sheet + 尾部 shelf (2 行+全部加入)。.task(id: name)
+        // 触发 loadPlaylistSuggestions → target 命中早退, 注入行不被冲。
+        player.harnessPlaylistDetailName = listName
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let shown1 = player.suggestions(for: listName).map({ $0.item.bvid })
+        print("HARNESS playlistSuggestionProbe: shelf=\(shown1), writing marker"); fflush(stdout)
+        player.note("suggestion shelf=\(shown1.count) rows")
+        TestHarness.writeMarker(mode: "smoke", name: "130-playlist-suggestion")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("130-playlist-suggestion") { cont.resume() }
+        }
+        // 拍2: 逐行入单——行从 shelf 消失 (与行点击同一 model 路径)。
+        if let first = player.suggestions(for: listName).first {
+            player.addSuggestionToPlaylist(listName, row: first)
+        }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let shelf2 = player.suggestions(for: listName).count
+        let tracks2 = player.playlistTracks(name: listName).count
+        print("HARNESS playlistSuggestionProbe: row added shelf=\(shelf2) tracks=\(tracks2)"); fflush(stdout)
+        player.note("row added shelf=\(shelf2) tracks=\(tracks2)")
+        TestHarness.writeMarker(mode: "smoke", name: "130-playlist-suggestion-addrow")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("130-playlist-suggestion-addrow") { cont.resume() }
+        }
+        // 拍3: 全部加入——shelf 整节消失, 余下建议与刚入单的行一起现身
+        // tracks 列表 (2 种子+2 入单=4)。
+        player.addAllSuggestionsToPlaylist(listName)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let shelf3 = player.suggestions(for: listName).count
+        let tracks3 = player.playlistTracks(name: listName).count
+        print("HARNESS playlistSuggestionProbe: all added shelf=\(shelf3) tracks=\(tracks3) expected=4"); fflush(stdout)
+        player.note("all added shelf=\(shelf3) tracks=\(tracks3)")
+        TestHarness.writeMarker(mode: "smoke", name: "130-playlist-suggestion-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("130-playlist-suggestion-settled") { cont.resume() }
+        }
+        // 还原: 关 sheet + 删单 (建议目标随死) + 队列镜像快照回填, 净零。
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        LocalPlaylistStore.delete(listName)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("suggestion probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (130 移交自 112/113 双病灶拆除)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "130-playlist-suggestion-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

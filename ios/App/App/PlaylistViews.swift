@@ -426,6 +426,50 @@ struct PlaylistDetailView: View {
                     selectionControls(tracks: storedTracks, visibleIDs: visibleIDs, checked: checked)
                 }
             }
+            // feat 130 歌单推荐补全（YTM 的 "Suggest songs for this
+            // playlist"）：详情尾部的猜你想加入 shelf。行点击逐条入单
+            // 并从 shelf 消失，「全部加入」一次收完；漏斗已在 core 钉测
+            // （三面剔除+去重截断），加载由 .task(id:) 自驱。
+            if !isSelecting && !isSearching && !isReordering {
+                let suggestions = player.suggestions(for: name)
+                if !suggestions.isEmpty {
+                    Section {
+                        ForEach(suggestions, id: \.item.bvid) { row in
+                            Button {
+                                player.addSuggestionToPlaylist(name, row: row)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    AsyncImage(url: row.item.pic) { image in
+                                        image.resizable().aspectRatio(contentMode: .fill)
+                                    } placeholder: {
+                                        Color(uiColor: .systemGray5)
+                                    }
+                                    .frame(width: 44, height: 44)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(row.item.title)
+                                            .font(.body)
+                                            .lineLimit(1)
+                                        Text(row.item.author)
+                                            .font(.caption)
+                                            .foregroundStyle(Color(uiColor: .secondaryLabel))
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "plus.circle")
+                                        .foregroundStyle(Color(uiColor: .secondaryLabel))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button("全部加入") {
+                            player.addAllSuggestionsToPlaylist(name)
+                        }
+                    } header: {
+                        Text("猜你想加入")
+                    }
+                }
+            }
         }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.interactively)
@@ -434,6 +478,9 @@ struct PlaylistDetailView: View {
         .toolbar { toolbar(hasTracks: !tracks.isEmpty) }
         .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
         .appColorScheme()
+        .task(id: name) {
+            await player.loadPlaylistSuggestions(for: name)
+        }
         .alert("编辑描述", isPresented: $isEditingDescription) {
             TextField("描述", text: $descriptionDraft)
             Button("保存") { player.setPlaylistDescription(descriptionDraft, for: name) }
