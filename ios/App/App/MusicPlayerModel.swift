@@ -2798,6 +2798,49 @@ final class MusicPlayerModel {
         note("fav unsubscribe \(fid)")
     }
 
+    // MARK: 账号收藏夹 picker (feat 111)
+
+    /// The import sheet's nested picker presentation flag — a model-side
+    /// flag (not a view-local @State) so the smoke probe can present it
+    /// the same way it drives every other sheet.
+    var isFavPickerPresented = false
+
+    /// The picker sheet's rendered state: idle until it opens, then one
+    /// of four states. CI runs without SESSDATA, so needLogin's hint is
+    /// the smoke-visible surface (zero network legs).
+    enum FavFolderPickerState: Equatable {
+        case idle, loading, loaded
+        case needLogin // 未填 SESSDATA
+        case failed // 网络/挑战/凭据过期
+    }
+
+    private(set) var favFolderPickerState: FavFolderPickerState = .idle
+    private(set) var favFolders: [BiliFavFolderSummary] = []
+    private var favFoldersTask: Task<Void, Never>?
+
+    /// Loads the signed-in account's created folders for the picker.
+    /// Single-flight: a pull in flight serves any reopen; the sheet
+    /// re-pulls on every open so a just-refilled SESSDATA takes effect.
+    func loadFavFolders() {
+        guard favFoldersTask == nil else { return }
+        favFolderPickerState = .loading
+        favFoldersTask = Task {
+            defer { favFoldersTask = nil }
+            do {
+                let folders = try await BiliDirectClient.shared.fetchFavFolders()
+                favFolders = folders
+                favFolderPickerState = .loaded
+                note("fav folders \(folders.count)")
+            } catch BiliDirectError.needLogin {
+                favFolderPickerState = .needLogin
+                note("fav folders need login")
+            } catch {
+                favFolderPickerState = .failed
+                note("fav folders failed")
+            }
+        }
+    }
+
     /// The playlist menu's binding lookup (by name, since the menu only
     /// holds the list's name).
     func favSubscription(for name: String) -> LocalFavSubStore.Binding? {

@@ -315,6 +315,16 @@ struct FavImportPage: View {
                     Text("粘贴 B 站收藏夹分享链接（含 media_id=…）或纯数字 fid；导入的曲目会保存到曲库和歌单，同名歌单只补缺少的曲目。")
                 }
                 Section {
+                    // feat 111 账号收藏夹 picker: model-side sheet flag so
+                    // the smoke probe can present it like every other sheet.
+                    Button {
+                        player.isFavPickerPresented = true
+                    } label: {
+                        Label("从账号收藏夹选择", systemImage: "folder.badge.person.crop")
+                    }
+                    .disabled(isImporting)
+                }
+                Section {
                     Button {
                         isImporting = true
                         outcome = nil
@@ -367,6 +377,89 @@ struct FavImportPage: View {
                     Button("完成") { dismiss() }
                 }
             }
+            // feat 111: the picker is a model-side sheet (isFavPickerPresented)
+            // so the smoke probe can present it; a pick writes the fid back
+            // into the field for the same 导入 flow.
+            .sheet(isPresented: Binding(
+                get: { player.isFavPickerPresented },
+                set: { player.isFavPickerPresented = $0 }
+            )) {
+                FavFolderPickerSheet { fid in
+                    input = fid
+                }
+            }
+        }
+    }
+}
+
+/// feat 111 账号收藏夹 picker: the signed-in account's created folders as
+/// tappable rows; a pick hands the fid back to the host sheet's import
+/// field for the same 导入 flow. CI runs credential-less, so the needLogin
+/// hint is the smoke-visible surface (zero network legs) — the loaded
+/// rows leg runs only on a real device with SESSDATA filled.
+struct FavFolderPickerSheet: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let onPick: (String) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                switch player.favFolderPickerState {
+                case .idle, .loading:
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在加载收藏夹…")
+                            .foregroundStyle(Color.secondary)
+                    }
+                case .needLogin:
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("未登录 B 站")
+                            .font(.headline)
+                        Text("在「B 站字幕登录」里填入 SESSDATA 后重试。")
+                            .font(.footnote)
+                            .foregroundStyle(Color.secondary)
+                    }
+                case .failed:
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("加载失败")
+                            .font(.headline)
+                        Button("重试") { player.loadFavFolders() }
+                    }
+                case .loaded:
+                    if player.favFolders.isEmpty {
+                        Text("没有自建收藏夹")
+                            .foregroundStyle(Color.secondary)
+                    }
+                    ForEach(player.favFolders, id: \.id) { folder in
+                        Button {
+                            onPick(folder.id)
+                            player.isFavPickerPresented = false
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(folder.title)
+                                    Text("\(folder.mediaCount) 个视频")
+                                        .font(.footnote)
+                                        .foregroundStyle(Color.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote)
+                                    .foregroundStyle(Color.tertiaryLabel)
+                            }
+                        }
+                        .foregroundStyle(Color.primary)
+                    }
+                }
+            }
+            .navigationTitle("选择收藏夹")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("取消") { player.isFavPickerPresented = false }
+                }
+            }
+            .onAppear { player.loadFavFolders() }
         }
     }
 }

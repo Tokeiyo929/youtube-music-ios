@@ -1868,7 +1868,7 @@ enum LocalPlayHistory {
             }
             byDay[dayStart]!.bvids.append(bvid)
         }
-        let dayGroups = dayOrder.compactMap { dayStart in
+        let dayGroups = dayOrder.compactMap { (dayStart: Date) -> PlayHistoryGroup? in
             guard let bucket = byDay[dayStart], !bucket.bvids.isEmpty else { return nil }
             return PlayHistoryGroup(id: dayStart, label: bucket.label, bvids: bucket.bvids)
         }
@@ -1916,7 +1916,7 @@ enum LocalPlayHistory {
             }
             byPeriod[periodStart]!.bvids.append(bvid)
         }
-        return periodOrder.compactMap { periodStart in
+        return periodOrder.compactMap { (periodStart: Date) -> PlayHistoryGroup? in
             guard let bucket = byPeriod[periodStart], !bucket.bvids.isEmpty else { return nil }
             return PlayHistoryGroup(id: periodStart, label: bucket.label, bvids: bucket.bvids)
         }

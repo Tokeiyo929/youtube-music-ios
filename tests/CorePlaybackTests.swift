@@ -20,6 +20,7 @@ struct CorePlaybackTests {
         queueDeduplicationChecks()
         listenLaterChecks()
         biliFavChecks()
+        favFolderPickerChecks()
         commentLikeChecks()
         commentPostChecks()
         danmakuPostChecks()
@@ -803,6 +804,56 @@ struct CorePlaybackTests {
         precondition(BiliFav.parseFid("media_id=abc") == nil, "a non-numeric value is not a fid")
         precondition(BiliFav.parseFid("") == nil, "an empty string is not a fid")
         precondition(BiliFav.parseFid("https://space.bilibili.com/1/favlist") == nil, "a favlist URL without the query is not a fid")
+    }
+
+    /// 账号收藏夹 picker(feat 111): BiliFavFolderSummary.decode 的宽容
+    /// 面——id 数字/字符串双形态、media_count 缺失/漂移不陪葬、缺 id/
+    /// 标题行剔除、空数组合法、code 非 0/缺 data/junk 走 nil。
+    static func favFolderPickerChecks() {
+        // A well-formed payload maps both rows in order; the numeric id
+        // lands as the picker's string fid.
+        let full = """
+        {"code":0,"data":[{"id":654321,"title":"夜跑收藏","media_count":12},
+         {"id":2,"title":"纯音乐","media_count":3}]}
+        """.data(using: .utf8)!
+        guard let folders = BiliFavFolderSummary.decode(full) else {
+            preconditionFailure("a well-formed folder payload decodes")
+        }
+        precondition(folders == [BiliFavFolderSummary(id: "654321", title: "夜跑收藏", mediaCount: 12),
+                                 BiliFavFolderSummary(id: "2", title: "纯音乐", mediaCount: 3)],
+                     "the rows map in order with the id as a string fid")
+
+        // A string-shaped id and a missing or non-numeric media_count ride
+        // through — one hard try must not sink the whole list.
+        let drift = """
+        {"code":0,"data":[{"id":"654321","title":"夜跑收藏"},
+         {"id":9,"title":"无计数","media_count":"seven"}]}
+        """.data(using: .utf8)!
+        guard let drifted = BiliFavFolderSummary.decode(drift) else {
+            preconditionFailure("a drifted payload still decodes")
+        }
+        precondition(drifted[0] == BiliFavFolderSummary(id: "654321", title: "夜跑收藏", mediaCount: 0),
+                     "a string id and a missing count ride through as zero")
+        precondition(drifted[1].mediaCount == 0, "a non-numeric count falls back to zero")
+
+        // Rows missing the id or the title are dropped, the complete row stays.
+        let broken = """
+        {"code":0,"data":[{"id":3},{"title":"无名"},{"id":4,"title":"完整"}]}
+        """.data(using: .utf8)!
+        guard let brokenFolders = BiliFavFolderSummary.decode(broken) else {
+            preconditionFailure("a payload with broken rows still decodes")
+        }
+        precondition(brokenFolders == [BiliFavFolderSummary(id: "4", title: "完整", mediaCount: 0)],
+                     "id-less and title-less rows drop, the complete row stays")
+
+        // An empty list is a legal decode (an account with no created folders).
+        let empty = #"{"code":0,"data":[]}"#.data(using: .utf8)!
+        precondition(BiliFavFolderSummary.decode(empty) == [], "an empty folder list is a legal decode")
+
+        // Non-zero code, a missing data and junk all read nil.
+        precondition(BiliFavFolderSummary.decode(#"{"code":-404}"#.data(using: .utf8)!) == nil, "a failed envelope reads nil")
+        precondition(BiliFavFolderSummary.decode(#"{"code":0}"#.data(using: .utf8)!) == nil, "an envelope without data reads nil")
+        precondition(BiliFavFolderSummary.decode(Data("junk".utf8)) == nil, "junk bytes read nil")
     }
 
     /// feat 101 评论点赞：CommentLike 纯函数面 + reply/main /

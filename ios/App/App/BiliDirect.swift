@@ -757,6 +757,44 @@ enum BiliRanking {
 
 // MARK: - 收藏夹(feat 65)
 
+/// feat 111 账号收藏夹 picker 的行：created/list-all 返回的自建收藏夹
+/// 元信息。整条数组走宽容习惯——id 数字漂移成字符串、media_count 缺失
+/// 都不陪葬（tolerant-decode 铁律：一条硬 try 就能炸掉整个列表）；缺
+/// title/id 的行剔除。空列表是合法 decode（账号无自建收藏夹）。
+struct BiliFavFolderSummary: Equatable {
+    let id: String
+    let title: String
+    let mediaCount: Int
+
+    static func decode(_ data: Data) -> [BiliFavFolderSummary]? {
+        struct Payload: Decodable {
+            struct Folder: Decodable {
+                let id: Int?
+                let title: String?
+                let mediaCount: Int?
+                enum CodingKeys: String, CodingKey {
+                    case id, title
+                    case mediaCount = "media_count"
+                }
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    id = BiliVideoDetail.flexibleInt(c, .id)
+                    title = try? c.decodeIfPresent(String.self, forKey: .title)
+                    mediaCount = BiliVideoDetail.flexibleInt(c, .mediaCount) ?? 0
+                }
+            }
+            let code: Int
+            let data: [Folder]?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              payload.code == 0, let folders = payload.data else { return nil }
+        return folders.compactMap { folder in
+            guard let id = folder.id, let title = folder.title else { return nil }
+            return BiliFavFolderSummary(id: String(id), title: title, mediaCount: folder.mediaCount ?? 0)
+        }
+    }
+}
+
 /// x/v3/fav/resource/list 行解码 + fid 链接解析。media 行 bvid 走 bv
 /// 字段兜底(两字段名共存);非音频行(type≠2)/缺 bv/空标题/零时长
 /// 行剔除——播放链必需键,与 search/ranking 行同契约。cid 不在行内,
@@ -1179,6 +1217,46 @@ final class BiliDirectClient {
             for: request(url: url, referer: "https://space.bilibili.com/")
         ), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return BiliFav.decodeFolderInfo(data)
+    }
+
+    /// feat 111 账号收藏夹 picker：nav(带 SESSDATA) 取 mid，再拉
+    /// created/list-all 的自建收藏夹全量元信息。mid 从 nav 的 data.mid
+    /// 宽容解码；SESSDATA 缺失先短路 needLogin（CI 无凭据零网络腿），
+    /// 凭据过期走 nav code≠0 归 failed。空列表合法。
+    func fetchFavFolders() async throws -> [BiliFavFolderSummary] {
+        guard let sessdata = BiliSessdataKey.value() else {
+            throw BiliDirectError.needLogin
+        }
+        let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
+        let navURL = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
+        let (navData, _) = try await session.data(for: request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie))
+        struct NavPayload: Decodable {
+            struct NavData: Decodable {
+                let mid: Int?
+                enum CodingKeys: String, CodingKey { case mid }
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    mid = BiliVideoDetail.flexibleInt(c, .mid)
+                }
+            }
+            let code: Int
+            let data: NavData?
+        }
+        guard let nav = try? JSONDecoder().decode(NavPayload.self, from: navData),
+              nav.code == 0, let mid = nav.data?.mid else {
+            print("FAV nav mid fail: \(String(data: navData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badFavResponse
+        }
+        guard let url = URL(string: "https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=\(mid)") else {
+            throw BiliDirectError.badFavResponse
+        }
+        let (data, response) = try await session.data(for: request(url: url, referer: "https://space.bilibili.com/", cookie: cookie))
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let folders = BiliFavFolderSummary.decode(data) else {
+            print("FAV folders decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badFavResponse
+        }
+        return folders
     }
 
     /// 相关推荐：x/web-interface/archive/related。免签名游客可达，
@@ -1712,6 +1790,7 @@ enum BiliDirectError: Error {
     case badRelatedResponse
     case badRankingResponse
     case badFavResponse
+    case needLogin
     case badBvid
 }
 
