@@ -489,6 +489,44 @@ enum LocalDanmakuKeywordStore {
     }
 }
 
+/// Older playlists contain bare video IDs. A CID suffix records an exact part.
+struct PlaylistTrackReference {
+    let bvid: String
+    let cid: UInt64?
+
+    init(bvid: String, cid: UInt64? = nil) {
+        self.bvid = bvid
+        self.cid = Self.validVideoID(bvid) ? cid.flatMap { $0 == 0 ? nil : $0 } : nil
+    }
+
+    init?(_ key: String) {
+        let fields = key.split(separator: "#", omittingEmptySubsequences: false)
+        guard let first = fields.first, !first.isEmpty else { return nil }
+        if fields.count == 1 {
+            self.init(bvid: String(first))
+        } else {
+            guard fields.count == 2, fields[1].hasPrefix("cid="),
+                  Self.validVideoID(String(first)),
+                  let cid = UInt64(fields[1].dropFirst(4)), cid != 0 else { return nil }
+            self.init(bvid: String(first), cid: cid)
+        }
+    }
+
+    private static func validVideoID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
+    }
+
+    var key: String { cid.map { "\(bvid)#cid=\($0)" } ?? bvid }
+
+    func exportURL(_ url: URL) -> String {
+        guard let cid, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString
+        }
+        components.fragment = "cid=\(cid)"
+        return components.string ?? url.absoluteString
+    }
+}
+
 /// Local playlists (YouTube Music's Save to playlist): named bvid lists in
 /// UserDefaults — the device-side stand-in for a playlists service this
 /// client doesn't have yet. Kept here so the Foundation-only core test
@@ -504,11 +542,7 @@ enum LocalPlaylistStore {
     /// this type (or by an older version) must not sink unrelated keys,
     /// so the read stays defensive like the tally.
     static func playlists(defaults: UserDefaults = .standard) -> [(name: String, bvids: [String])] {
-        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
-        var lists: [String: [String]] = [:]
-        for (name, value) in raw {
-            if let bvids = value as? [String] { lists[name] = bvids }
-        }
+        let lists = dictionary(defaults: defaults)
         let pins = Set(PinnedPlaylistStore.pinnedNames(defaults: defaults))
         let ordered = lists.keys.sorted { $0 < $1 }
         return (ordered.filter { pins.contains($0) } + ordered.filter { !pins.contains($0) })
@@ -609,28 +643,33 @@ enum LocalPlaylistStore {
     /// that does not exist is inert — callers create it first. Returns
     /// how many tracks actually joined.
     @discardableResult
-    static func append(bvids: [String], name: String, defaults: UserDefaults = .standard) -> Int {
+    static func append(bvids: [String], name: String, identity: (String) -> String = { $0 },
+                       defaults: UserDefaults = .standard) -> Int {
         var lists = dictionary(defaults: defaults)
         guard !name.isEmpty, var joined = lists[name] else { return 0 }
-        var added = 0
-        for bvid in bvids where !bvid.isEmpty && !joined.contains(bvid) {
-            joined.append(bvid)
-            added += 1
-        }
+        var seen = Set(joined.map(identity))
+        let additions = bvids.filter { !$0.isEmpty && seen.insert(identity($0)).inserted }
+        guard !additions.isEmpty else { return 0 }
+        joined += additions
         lists[name] = joined
         defaults.set(lists, forKey: storageKey)
-        return added
+        return additions.count
     }
 
     /// Move the visible songs among their original slots in the saved list.
-    static func reorder(name: String, visibleBvids: Set<String>, from source: IndexSet, to destination: Int, defaults: UserDefaults = .standard) {
+    static func reorder(name: String, visibleBvids: Set<String>, from source: IndexSet, to destination: Int,
+                        identity: (String) -> String = { $0 }, defaults: UserDefaults = .standard) {
         var lists = dictionary(defaults: defaults)
         guard var bvids = lists[name] else { return }
         let slots = bvids.indices.filter { visibleBvids.contains(bvids[$0]) }
-        let visible = slots.map { bvids[$0] }
+        let visibleKeys = slots.map { bvids[$0] }
+        let entriesByID = Dictionary(grouping: visibleKeys, by: identity)
+        var seen = Set<String>()
+        let visible = visibleKeys.map(identity).filter { seen.insert($0).inserted }
         let moved = PlaybackState.moved(visible, from: source, to: destination)
         guard moved != visible else { return }
-        for (slot, bvid) in zip(slots, moved) { bvids[slot] = bvid }
+        let movedKeys = moved.flatMap { entriesByID[$0] ?? [] }
+        for (slot, key) in zip(slots, movedKeys) { bvids[slot] = key }
         lists[name] = bvids
         defaults.set(lists, forKey: storageKey)
     }
@@ -660,10 +699,11 @@ enum LocalPlaylistStore {
     /// rows left, for the toast (the same deduplicationToast the queue
     /// sheet uses).
     @discardableResult
-    static func deduplicate(_ name: String, defaults: UserDefaults = .standard) -> Int {
+    static func deduplicate(_ name: String, identity: (String) -> String = { $0 },
+                            defaults: UserDefaults = .standard) -> Int {
         var lists = dictionary(defaults: defaults)
         guard !name.isEmpty, var joined = lists[name] else { return 0 }
-        let plan = PlaybackState.playlistDeduplicationPlan(bvids: joined)
+        let plan = PlaybackState.playlistDeduplicationPlan(bvids: joined.map(identity))
         guard !plan.isEmpty else { return 0 }
         joined = joined.indices.filter { !plan.contains($0) }.map { joined[$0] }
         lists[name] = joined
@@ -678,15 +718,14 @@ enum LocalPlaylistStore {
     /// like append. Returns how many tracks actually joined, for the
     /// toast.
     @discardableResult
-    static func merge(from source: String, into target: String, deleteSource: Bool, defaults: UserDefaults = .standard) -> Int {
+    static func merge(from source: String, into target: String, deleteSource: Bool, identity: (String) -> String = { $0 },
+                      defaults: UserDefaults = .standard) -> Int {
         var lists = dictionary(defaults: defaults)
         guard !source.isEmpty, !target.isEmpty, source != target,
               let moving = lists[source], var joined = lists[target] else { return 0 }
-        var added = 0
-        for bvid in moving where !bvid.isEmpty && !joined.contains(bvid) {
-            joined.append(bvid)
-            added += 1
-        }
+        var seen = Set(joined.map(identity))
+        let additions = moving.filter { !$0.isEmpty && seen.insert(identity($0)).inserted }
+        joined += additions
         lists[target] = joined
         if deleteSource {
             lists.removeValue(forKey: source)
@@ -703,7 +742,7 @@ enum LocalPlaylistStore {
             LocalPlaylistDescriptionStore.delete(source, defaults: defaults)
         }
         defaults.set(lists, forKey: storageKey)
-        return added
+        return additions.count
     }
 
     private static func dictionary(defaults: UserDefaults) -> [String: [String]] {
@@ -1018,7 +1057,8 @@ enum PlaylistBackup {
     /// tracks they lack (merged count), and the added tally covers every
     /// track that actually joined across both. Returns nil when the text
     /// is not a recognizable version-1 backup.
-    static func importJSON(_ text: String, defaults: UserDefaults = .standard) -> ImportOutcome? {
+    static func importJSON(_ text: String, identity: (String) -> String = { $0 },
+                           defaults: UserDefaults = .standard) -> ImportOutcome? {
         guard let data = text.data(using: .utf8),
               let payload = try? JSONDecoder().decode(Payload.self, from: data),
               payload.version == version else { return nil }
@@ -1030,12 +1070,12 @@ enum PlaylistBackup {
             let bvids = entry.bvids.filter { !$0.isEmpty }
             guard !name.isEmpty, !bvids.isEmpty else { continue }
             if LocalPlaylistStore.playlists(defaults: defaults).contains(where: { $0.name == name }) {
-                let joined = LocalPlaylistStore.append(bvids: bvids, name: name, defaults: defaults)
+                let joined = LocalPlaylistStore.append(bvids: bvids, name: name, identity: identity, defaults: defaults)
                 if joined > 0 { merged += 1 }
                 added += joined
             } else {
                 LocalPlaylistStore.create(name, defaults: defaults)
-                let joined = LocalPlaylistStore.append(bvids: bvids, name: name, defaults: defaults)
+                let joined = LocalPlaylistStore.append(bvids: bvids, name: name, identity: identity, defaults: defaults)
                 if joined > 0 { created += 1 }
                 added += joined
             }

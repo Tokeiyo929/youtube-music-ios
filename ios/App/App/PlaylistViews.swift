@@ -47,12 +47,12 @@ private struct PlaylistRow: View {
     @State private var groupDraft = ""
 
     var body: some View {
-        let indices = player.playlistIndices(name: name)
-        let count = indices.count
+        let tracks = player.playlistTracks(name: name)
+        let count = tracks.count
         // 自定义封面优先 (feat 68): a single-element array makes the
         // collage component fill all four quadrants with the one image.
         let covers = player.playlistCoverURL(for: name).map { [$0] }
-            ?? indices.prefix(4).map { player.libraryTracks[$0].artworkURL }
+            ?? tracks.prefix(4).map(\.artworkURL)
         Button {
             onOpen()
         } label: {
@@ -386,20 +386,19 @@ struct PlaylistDetailView: View {
     @State private var query = ""
     @FocusState private var searchFocused: Bool
     @State private var isSelecting = false
-    @State private var selection: Set<String> = []
+    @State private var selection: Set<DemoTrack.MediaID> = []
     @State private var isEditingDescription = false
     @State private var descriptionDraft = ""
 
     var body: some View {
-        let indices = player.playlistIndices(name: name)
-        let tracks = indices.map { player.libraryTracks[$0] }
-        let visible = visibleTracks(indices: indices)
-        let visibleIDs = isSelecting ? Set(visible.map(\.bvid)) : []
+        let tracks = player.playlistTracks(name: name)
+        let visible = visibleTracks(tracks)
+        let visibleIDs = isSelecting ? Set(visible.map(\.mediaID)) : []
         let checked = selection.intersection(visibleIDs)
         List {
             if !isSelecting && !isSearching && !isReordering {
                 Section {
-                    playlistHeader(indices: indices, tracks: tracks)
+                    playlistHeader(tracks: tracks)
                     playbackActions(tracks)
                 }
             }
@@ -414,7 +413,7 @@ struct PlaylistDetailView: View {
                 if visible.isEmpty {
                     ContentUnavailableView(query.isEmpty ? "歌单暂无歌曲" : "没有匹配的歌曲", systemImage: "music.note")
                 }
-                ForEach(visible, id: \.bvid) { item in
+                ForEach(visible, id: \.mediaID) { item in
                     trackRow(item, visible: visible, checked: checked)
                 }
                 .onMove(perform: isReordering ? moveTracks : nil)
@@ -444,7 +443,7 @@ struct PlaylistDetailView: View {
         .onAppear {
             if player.harnessPlaylistSelectDrill {
                 player.harnessPlaylistSelectDrill = false
-                selection = Set(visible.prefix(2).map(\.bvid))
+                selection = Set(visible.prefix(2).map(\.mediaID))
                 isSelecting = true
                 player.note("select drill armed")
             }
@@ -460,16 +459,15 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private func visibleTracks(indices: [Int]) -> [DemoTrack] {
-        let rows = indices.map { index in
-            let item = player.libraryTracks[index]
-            return (index: index, title: item.title, artist: item.artist, duration: item.duration)
+    private func visibleTracks(_ tracks: [DemoTrack]) -> [DemoTrack] {
+        let rows = tracks.enumerated().map { index, item in
+            (index: index, title: item.title, artist: item.artist, duration: item.duration)
         }
         let filtered = PlaybackState.playlistFiltered(rows, query: query)
-        return PlaybackState.playlistSorted(filtered, key: sortKey).map { player.libraryTracks[$0] }
+        return PlaybackState.playlistSorted(filtered, key: sortKey).map { tracks[$0] }
     }
 
-    private func playlistHeader(indices: [Int], tracks: [DemoTrack]) -> some View {
+    private func playlistHeader(tracks: [DemoTrack]) -> some View {
         let covers = player.playlistCoverURL(for: name).map { [$0] } ?? tracks.prefix(4).map(\.artworkURL)
         let description = player.playlistDescription(for: name)
         return HStack(alignment: .top, spacing: 16) {
@@ -477,7 +475,7 @@ struct PlaylistDetailView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(name)
                     .font(.title3.bold())
-                Text(player.runtimeSummary(indices))
+                Text(PlaybackState.queueSummary(count: tracks.count, totalSeconds: tracks.reduce(0) { $0 + $1.duration }))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 if !description.isEmpty {
@@ -557,7 +555,7 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private func selectionControls(tracks: [DemoTrack], visibleIDs: Set<String>, checked: Set<String>) -> some View {
+    private func selectionControls(tracks: [DemoTrack], visibleIDs: Set<DemoTrack.MediaID>, checked: Set<DemoTrack.MediaID>) -> some View {
         let allSelected = !visibleIDs.isEmpty && visibleIDs == checked
         return HStack {
             Button(allSelected ? "取消全选" : "全选") {
@@ -569,14 +567,14 @@ struct PlaylistDetailView: View {
             Menu {
                 Button {
                     let selected = selection.intersection(visibleIDs)
-                    let chosen = tracks.filter { selected.contains($0.bvid) }
+                    let chosen = tracks.filter { selected.contains($0.mediaID) }
                     Task { await player.appendToQueue(chosen) }
                     exitSelection()
                 } label: {
                     Label("加入队列", systemImage: "text.badge.plus")
                 }
                 Button(role: .destructive) {
-                    player.removePlaylistTracks(name: name, bvids: selection.intersection(visibleIDs))
+                    player.removePlaylistTracks(name: name, ids: selection.intersection(visibleIDs))
                     exitSelection()
                 } label: {
                     Label("从歌单移除", systemImage: "minus.circle")
@@ -590,18 +588,18 @@ struct PlaylistDetailView: View {
         .buttonStyle(.borderless)
     }
 
-    private func trackRow(_ item: DemoTrack, visible: [DemoTrack], checked: Set<String>) -> some View {
+    private func trackRow(_ item: DemoTrack, visible: [DemoTrack], checked: Set<DemoTrack.MediaID>) -> some View {
         let isCurrent = item.mediaID == player.track.mediaID && !player.queue.isEmpty
-        let isChecked = checked.contains(item.bvid)
+        let isChecked = checked.contains(item.mediaID)
         let icon = isSelecting
             ? (isChecked ? "checkmark.circle.fill" : "circle")
             : (isCurrent ? "speaker.wave.2.fill" : "music.note")
         return Button {
             if isSelecting {
-                if selection.remove(item.bvid) == nil { selection.insert(item.bvid) }
+                if selection.remove(item.mediaID) == nil { selection.insert(item.mediaID) }
             } else if isCurrent {
                 player.togglePlayback()
-            } else if let start = visible.firstIndex(where: { $0.bvid == item.bvid }) {
+            } else if let start = visible.firstIndex(where: { $0.mediaID == item.mediaID }) {
                 searchFocused = false
                 Task { await player.playTracks(visible, startingAt: start) }
             }
@@ -641,13 +639,13 @@ struct PlaylistDetailView: View {
             if !isSelecting && !isReordering {
                 Button {
                     searchFocused = false
-                    selection = [item.bvid]
+                    selection = [item.mediaID]
                     isSelecting = true
                 } label: {
                     Label("多选", systemImage: "checkmark.circle")
                 }
                 Button(role: .destructive) {
-                    player.removePlaylistTracks(name: name, bvids: [item.bvid])
+                    player.removePlaylistTracks(name: name, ids: [item.mediaID])
                 } label: {
                     Label("从歌单移除", systemImage: "minus.circle")
                 }

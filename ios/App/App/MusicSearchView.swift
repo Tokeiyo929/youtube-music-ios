@@ -590,7 +590,7 @@ struct PagesDetailView: View {
         let known = Dictionary(player.libraryTracks.lazy.filter { $0.bvid == sheet.bvid }.map { ($0.cid, $0) },
                                uniquingKeysWith: { first, _ in first })
         let tracks = zip(pages, items).map { page, item in
-            known[page.cid] ?? MusicPlayerModel.searchTrack(item, cid: page.cid, album: sheet.title)
+            known[page.cid] ?? MusicPlayerModel.searchTrack(item, cid: page.cid, album: sheet.title, page: page.page)
         }
         return List {
             Section {

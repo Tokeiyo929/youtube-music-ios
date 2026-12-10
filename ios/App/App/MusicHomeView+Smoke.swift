@@ -550,7 +550,7 @@ extension MusicHomeView {
             // 串行化 (双门契约), 手拼 m3u 文本 (2 队列行+1 重复+1 异库)
             // 喂 importM3U (视图导入行的同一模型漏斗, 选择器不可驱动),
             // 断言 matched/skipped/joined 与 #PLAYLIST 名优先, 开缓存
-            // sheet 冻 75-m3u-import; ack 后导出文本经 m3uBvids 回扫
+            // sheet 冻 75-m3u-import; ack 后导出文本经 m3uTrackKeys 回扫
             // 得同序 bvid (E2E 往返); teardown 删歌单 + 队列还原,
             // finishSmoke 单点兜底从 74 移交到本 probe 的自身完成路径
             // (dfef762 契约)。本体在 runM3UImportProbe()。
@@ -1386,8 +1386,7 @@ extension MusicHomeView {
     // 31-playlist-select: 歌单多选的净零探测——saveQueueAsPlaylist 种"多选演练"
     // (队列本尊, 碰不到存储里的既有歌单), drill 键让 PlaylistDetailView 的
     // onAppear 直接进入多选并勾前两行 (31 截图冻结 勾圈+批量 pills+已选 2
-    // 工具栏), ack 后按 batchQueueIndices 投影走 removePlaylistTracks (纯
-    // 存储写, 队列不动) 并删除演练歌单; 本体无网络腿, 20s 外窗足够。
+    // 工具栏), ack 后移除前两首并删除演练歌单。
     func runPlaylistSelectProbe() async {
         let seedName = "多选演练"
         print("HARNESS playlistSelectProbe probe: arming drill, seeding playlist"); fflush(stdout)
@@ -1395,7 +1394,7 @@ extension MusicHomeView {
         player.harnessPlaylistDetailName = seedName
         player.saveQueueAsPlaylist(named: seedName)
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        print("HARNESS playlistSelectProbe probe: playlist \(seedName) rows=\(player.playlistIndices(name: seedName).count), presenting detail"); fflush(stdout)
+        print("HARNESS playlistSelectProbe probe: playlist \(seedName) rows=\(player.playlistTracks(name: seedName).count), presenting detail"); fflush(stdout)
         player.isPlaylistDetailHarnessPresented = true
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         print("HARNESS playlistSelectProbe probe: detail presented drill=\(player.harnessPlaylistSelectDrill), writing marker"); fflush(stdout)
@@ -1403,12 +1402,8 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("31-playlist-select") { cont.resume() }
         }
-        let indices = player.playlistIndices(name: seedName)
-        let rows = indices.map { index in
-            (index: index, title: player.libraryTracks[index].title, artist: player.libraryTracks[index].artist, duration: player.libraryTracks[index].duration)
-        }
-        let checked = Set(indices.prefix(2))
-        let removed = player.removePlaylistTracks(name: seedName, indices: PlaybackState.batchQueueIndices(rows: rows, selected: checked))
+        let checked = Set(player.playlistTracks(name: seedName).prefix(2).map(\.mediaID))
+        let removed = player.removePlaylistTracks(name: seedName, ids: checked)
         player.isPlaylistDetailHarnessPresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.deletePlaylist(seedName)
@@ -2704,7 +2699,7 @@ extension MusicHomeView {
     /// 模型漏斗即视图证据): 断言 matched=2/skipped=1/joined=2、#PLAYLIST
     /// 名优先于 fallback 名、store 行序即扫描序; 开缓存管理 sheet (导入
     /// 行 + 导出行带着新歌单文件) 冻 75-m3u-import; ack 后再导出文本经
-    /// 纯函数 m3uBvids 回扫得同序 bvid (导入→导出→再扫 E2E 往返)。
+    /// 纯函数 m3uTrackKeys 回扫得同序 bvid (导入→导出→再扫 E2E 往返)。
     /// teardown 删导入歌单 + 队列还原 + playlistClean 断言, finishSmoke
     /// 单点兜底移交 76-fav-sync (dfef762), 本体止步冻 75-m3u-import-restored。
     /// 本体无网络腿。
@@ -2768,10 +2763,10 @@ extension MusicHomeView {
         let files = player.playlistM3UFiles()
         let probeFile = files.first { $0.lastPathComponent == "probe 75 m3u.m3u" }
         // Round trip: the document the import consumed, exported back
-        // and re-scanned through the same pure m3uBvids the scan rode,
+        // and re-scanned through the same pure m3uTrackKeys the scan rode,
         // must return the seeded bvids in order.
         let rescan = probeFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-            .map { PlaybackState.m3uBvids(text: $0) } ?? []
+            .map { PlaybackState.m3uTrackKeys(text: $0) } ?? []
         let roundTripOk = rescan == [seedBvids[0], seedBvids[1]]
         player.note("m3u import probe ok=\(ok) roundTrip=\(roundTripOk) files=\(files.count)")
         print("HARNESS m3uImportProbe probe: ok=\(ok) roundTrip=\(roundTripOk), writing marker"); fflush(stdout)
@@ -3048,17 +3043,18 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         // Round 1 — the 加入歌单 pill's exact funnel over all three rows:
         // append adds every row it lacks, so the list gains the three
-        // seed bvids in queue order.
+        // seed tracks in playback order.
+        let seedTracks = player.queuePlaybackOrder.map { player.queue[$0] }
         let added1 = player.addIndicesToPlaylist(probeListName, indices: Set(player.queue.indices))
-        let list1 = player.playlists.first(where: { $0.name == probeListName })?.bvids ?? []
-        let round1OK = added1 == 3 && list1 == seedBvids
-            && seedBvids.allSatisfy { player.isInPlaylist(probeListName, bvid: $0) }
+        let list1 = player.playlistTracks(name: probeListName).map(\.mediaID)
+        let round1OK = added1 == 3 && list1 == seedTracks.map(\.mediaID)
+            && seedTracks.allSatisfy { player.isInPlaylist(probeListName, trackID: $0.mediaID) }
         print("HARNESS multiSaveProbe: added1=\(added1) list1=\(list1) round1OK=\(round1OK)"); fflush(stdout)
         // Round 2 — the same call again: append is only-add, so nothing
         // joins and the list stays byte-identical (idempotent +0).
         let added2 = player.addIndicesToPlaylist(probeListName, indices: Set(player.queue.indices))
-        let list2 = player.playlists.first(where: { $0.name == probeListName })?.bvids ?? []
-        let round2OK = added2 == 0 && list2 == seedBvids
+        let list2 = player.playlistTracks(name: probeListName).map(\.mediaID)
+        let round2OK = added2 == 0 && list2 == list1
         print("HARNESS multiSaveProbe: added2=\(added2) round2OK=\(round2OK)"); fflush(stdout)
         player.harnessQueueSelectDrill = true
         player.isQueuePresented = true

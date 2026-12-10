@@ -542,6 +542,7 @@ struct QueueRow: View {
     // one.
     @State private var isRowPlaylistPromptPresented = false
     @State private var rowPlaylistName = ""
+    @State private var playlistItem: DemoTrack?
     // The track menu's navigation (YTM's 查看艺人/查看专辑): the sheets
     // present from the row itself, so every host (queue, library,
     // playlist, artist and album pages) gets the entries for free.
@@ -596,10 +597,16 @@ struct QueueRow: View {
         .alert("新建歌单", isPresented: $isRowPlaylistPromptPresented) {
             TextField("歌单名称", text: $rowPlaylistName)
             Button("创建") {
-                player.createPlaylist(named: rowPlaylistName.trimmingCharacters(in: .whitespaces), bvid: item.bvid)
+                if let playlistItem {
+                    player.createPlaylist(named: rowPlaylistName, item: playlistItem)
+                }
+                playlistItem = nil
                 rowPlaylistName = ""
             }
-            Button("取消", role: .cancel) { rowPlaylistName = "" }
+            Button("取消", role: .cancel) {
+                playlistItem = nil
+                rowPlaylistName = ""
+            }
         } message: {
             Text("将该曲目加入新歌单")
         }
@@ -759,11 +766,14 @@ struct QueueRow: View {
         // local list toggles this row's membership; ✓ marks current ones.
         Menu {
             ForEach(player.playlists, id: \.name) { playlist in
-                Button(player.isInPlaylist(playlist.name, bvid: item.bvid) ? "\(playlist.name) ✓" : playlist.name) {
-                    player.togglePlaylist(playlist.name, bvid: item.bvid)
+                Button(player.isInPlaylist(playlist.name, trackID: item.mediaID) ? "\(playlist.name) ✓" : playlist.name) {
+                    player.togglePlaylist(playlist.name, item: item)
                 }
             }
-            Button("新建歌单…") { isRowPlaylistPromptPresented = true }
+            Button("新建歌单…") {
+                playlistItem = item
+                isRowPlaylistPromptPresented = true
+            }
         } label: {
             Label("加入歌单", systemImage: "music.note.list")
         }

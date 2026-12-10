@@ -918,7 +918,7 @@ struct MusicHomeView: View {
     }
     @State private var isPlaylistPromptPresented = false
     @State private var newPlaylistName = ""
-    @State private var playlistTrackBvid: String?
+    @State private var playlistTrack: DemoTrack?
     #if DEBUG
     var isVideoFullscreen: Bool {
         get { playerCover == .video }
@@ -1001,7 +1001,7 @@ struct MusicHomeView: View {
                     }
                 }
                 Button("新建歌单…") {
-                    playlistTrackBvid = player.track.bvid
+                    playlistTrack = player.track
                     isPlaylistPromptPresented = true
                 }
             } label: {
@@ -1044,15 +1044,15 @@ struct MusicHomeView: View {
             TextField("歌单名称", text: $newPlaylistName)
             Button("创建") {
                 let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let bvid = playlistTrackBvid, !name.isEmpty {
-                    player.createPlaylist(named: name, bvid: bvid)
+                if let playlistTrack, !name.isEmpty {
+                    player.createPlaylist(named: name, item: playlistTrack)
                 }
                 newPlaylistName = ""
-                playlistTrackBvid = nil
+                playlistTrack = nil
             }
             Button("取消", role: .cancel) {
                 newPlaylistName = ""
-                playlistTrackBvid = nil
+                playlistTrack = nil
             }
         } message: {
             Text("将当前曲目加入新歌单")

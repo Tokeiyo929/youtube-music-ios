@@ -2737,6 +2737,24 @@ struct CorePlaybackTests {
         let mixed = PlaylistBackup.importJSON("{\"version\":1,\"playlists\":[{\"name\":\"  \",\"bvids\":[\"A\"]},{\"name\":\"通勤\",\"bvids\":[\"E\",\"\"]}]} ", defaults: defaults)
         precondition(mixed == .init(listsCreated: 1, listsMerged: 0, tracksAdded: 1), "the mixed payload counts the one real list")
         precondition(LocalPlaylistStore.playlists(defaults: defaults).contains(where: { $0.name == "通勤" && $0.bvids == ["E"] }), "the real list lands with blanks filtered")
+
+        let firstPart = PlaylistTrackReference(bvid: "BV123", cid: 400).key
+        let secondPart = PlaylistTrackReference(bvid: "BV123", cid: 401).key
+        LocalPlaylistStore.create("分 P", defaults: defaults)
+        let added = LocalPlaylistStore.append(bvids: [firstPart, secondPart, firstPart], name: "分 P", defaults: defaults)
+        precondition(added == 2, "both parts are distinct and the repeated part is skipped")
+        LocalPlaylistStore.reorder(name: "分 P", visibleBvids: [firstPart, secondPart],
+                                   from: IndexSet(integer: 1), to: 0, defaults: defaults)
+        let partsBackup = PlaylistBackup.exportJSON(defaults: defaults)!
+        LocalPlaylistStore.delete("分 P", defaults: defaults)
+        _ = PlaylistBackup.importJSON(partsBackup, defaults: defaults)
+        let restoredParts = LocalPlaylistStore.playlists(defaults: defaults).first { $0.name == "分 P" }?.bvids
+        precondition(restoredParts == [secondPart, firstPart], "restoring a playlist keeps part identities and order")
+        precondition(PlaylistTrackReference("BV123")?.cid == nil, "old video-only entries still decode")
+        precondition(PlaylistTrackReference(secondPart)?.cid == 401, "a saved part resolves its exact CID")
+        LocalPlaylistStore.remove(bvids: [secondPart], name: "分 P", defaults: defaults)
+        precondition(LocalPlaylistStore.contains(bvid: firstPart, name: "分 P", defaults: defaults),
+                     "removing one part preserves the other")
     }
 
     /// Cloud playlist backup (CloudBackupKey + PlaylistCloudBackup wire
@@ -2982,7 +3000,7 @@ struct CorePlaybackTests {
         precondition(PlaybackState.favSyncPlan(existing: ["BV2"], fetched: [item("BV2")]).newItems.isEmpty, "a fully-synced folder plans zero")
     }
 
-    /// m3u import (PlaybackState.bvid(fromURL:)/m3uBvids/m3uPlaylistName):
+    /// m3u import (PlaybackState.bvid(fromURL:)/m3uTrackKeys/m3uPlaylistName):
     /// the 74 export fixture scans back to its ordered bvids, directives
     /// and blanks never yield ids, a query suffix or trailing path splits
     /// off, duplicates keep the first occurrence, non-BV targets (av
@@ -2995,12 +3013,19 @@ struct CorePlaybackTests {
             (title: "夜曲", artist: "周杰倫", duration: 213.0, url: "https://www.bilibili.com/video/BV1"),
             (title: "晴天", artist: "周杰倫", duration: 212.6, url: "https://www.bilibili.com/video/BV2"),
         ]
-        precondition(PlaybackState.m3uBvids(text: PlaybackState.playlistM3U(name: "夜跑", rows: rows)) == ["BV1", "BV2"], "the 74 export parses back to its ordered bvids")
-        precondition(PlaybackState.m3uBvids(text: "#EXTM3U\n#PLAYLIST:夜跑\n\n#EXTINF:213,周杰倫 - 夜曲\nhttps://www.bilibili.com/video/BV9?p=1&cid=7\n") == ["BV9"], "directives, blanks and EXTINF lines never yield bvids; a query suffix does not leak in")
-        precondition(PlaybackState.m3uBvids(text: "https://www.bilibili.com/video/BV1\nhttps://www.bilibili.com/video/BV1\nhttps://www.bilibili.com/video/BV2/x?p=2\n") == ["BV1", "BV2"], "duplicate URLs keep the first occurrence and a trailing path splits off")
-        precondition(PlaybackState.m3uBvids(text: "https://www.bilibili.com/video/av170001\nBV4\nhttps://www.bilibili.com/watch/BV6\n") == [], "av numbers, bare words and paths without /video/ are not bvids")
+        precondition(PlaybackState.m3uTrackKeys(text: PlaybackState.playlistM3U(name: "夜跑", rows: rows)) == ["BV1", "BV2"], "the 74 export parses back to its ordered bvids")
+        precondition(PlaybackState.m3uTrackKeys(text: "#EXTM3U\n#PLAYLIST:夜跑\n\n#EXTINF:213,周杰倫 - 夜曲\nhttps://www.bilibili.com/video/BV9?p=1&cid=7\n") == ["BV9"], "directives, blanks and EXTINF lines never yield bvids; a query suffix does not leak in")
+        precondition(PlaybackState.m3uTrackKeys(text: "https://www.bilibili.com/video/BV1\nhttps://www.bilibili.com/video/BV1\nhttps://www.bilibili.com/video/BV2/x?p=2\n") == ["BV1", "BV2"], "duplicate URLs keep the first occurrence and a trailing path splits off")
+        precondition(PlaybackState.m3uTrackKeys(text: "https://www.bilibili.com/video/av170001\nBV4\nhttps://www.bilibili.com/watch/BV6\n") == [], "av numbers, bare words and paths without /video/ are not bvids")
+        let partOne = URL(string: "https://www.bilibili.com/video/BV123?p=1")!
+        let partTwo = URL(string: "https://www.bilibili.com/video/BV123?p=2")!
+        let urls = [PlaylistTrackReference(bvid: "BV123", cid: 400).exportURL(partOne),
+                    PlaylistTrackReference(bvid: "BV123", cid: 401).exportURL(partTwo)]
+        precondition(urls[1].contains("?p=2#cid=401"), "the exported URL preserves both native page and CID")
+        precondition(PlaybackState.m3uTrackKeys(text: urls.joined(separator: "\n"))
+                     == ["BV123#cid=400", "BV123#cid=401"], "m3u restores both parts in order")
         let crlf = "#EXTM3U\r\n#PLAYLIST:win\r\nhttps://www.bilibili.com/video/BV8\r\n"
-        precondition(PlaybackState.m3uBvids(text: crlf) == ["BV8"], "CRLF line endings survive the trim")
+        precondition(PlaybackState.m3uTrackKeys(text: crlf) == ["BV8"], "CRLF line endings survive the trim")
         precondition(PlaybackState.m3uPlaylistName(text: crlf) == "win", "the CRLF name line reads clean of the carriage return")
         precondition(PlaybackState.bvid(fromURL: "https://m.bilibili.com/video/BV5#frag") == "BV5", "the fragment terminator splits too")
         precondition(PlaybackState.bvid(fromURL: "https://example.com/video/BV3") == "BV3", "the parser reads the id regardless of host — catalog equality is the only gate")

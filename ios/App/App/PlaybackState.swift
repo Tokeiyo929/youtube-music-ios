@@ -1105,20 +1105,20 @@ struct PlaybackState {
     /// whole document back into ordered, deduplicated bvids. "#" lines
     /// (#EXTM3U, #PLAYLIST, #EXTINF) and blanks are the format's
     /// structure and carry nothing this side needs; every other
-    /// non-blank line is a URL line parsed by bvid(fromURL:). Duplicates
-    /// keep their first occurrence, and the trim eats the \r a
-    /// Windows-written file's CRLF endings carry. Pure so the core test
-    /// layer pins the scan, the dedup and the line-ending tolerance.
-    static func m3uBvids(text: String) -> [String] {
+    /// non-blank line is a URL. Keep the first occurrence of each track,
+    /// including its part when the URL was exported with a CID fragment.
+    static func m3uTrackKeys(text: String) -> [String] {
         var seen = Set<String>()
-        var bvids: [String] = []
+        var keys: [String] = []
         for rawLine in text.components(separatedBy: "\n") {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
-            guard let bvid = bvid(fromURL: line), seen.insert(bvid).inserted else { continue }
-            bvids.append(bvid)
+            guard let bvid = bvid(fromURL: line) else { continue }
+            let reference = URLComponents(string: line)?.fragment.flatMap { PlaylistTrackReference("\(bvid)#\($0)") }
+            let key = reference?.key ?? bvid
+            if seen.insert(key).inserted { keys.append(key) }
         }
-        return bvids
+        return keys
     }
 
     /// The #PLAYLIST directive's value (the export side's name line read

@@ -307,7 +307,7 @@ final class MusicPlayerModel {
     /// LocalLoudnessStore 重算, 启动首曲同路。
     private(set) var loudnessAmp: Float = 1.0
     private(set) var libraryTracks: [DemoTrack] = []
-    @ObservationIgnored private var libraryIDs: Set<DemoTrack.MediaID> = []
+    @ObservationIgnored private var libraryOffsets: [DemoTrack.MediaID: Int] = [:]
     private var libraryFirstIndex: [String: Int] = [:]
     private var libraryBeforeFixture: [DemoTrack]?
 
@@ -2147,76 +2147,59 @@ final class MusicPlayerModel {
     }
 
     func isInPlaylist(_ name: String) -> Bool {
-        isInPlaylist(name, bvid: track.bvid)
+        isInPlaylist(name, trackID: track.mediaID)
     }
 
-    func isInPlaylist(_ name: String, bvid: String) -> Bool {
-        playlists.first(where: { $0.name == name })?.bvids.contains(bvid) ?? false
+    func isInPlaylist(_ name: String, trackID: DemoTrack.MediaID) -> Bool {
+        playlistKeys(name).contains { playlistMediaID($0) == trackID }
     }
 
-    /// Save-menu toggle: adds or removes one track from one list. The
-    /// one-argument forms target the playing row; queue rows pass their
-    /// own bvid through the long-press menu.
     func togglePlaylist(_ name: String) {
-        togglePlaylist(name, bvid: track.bvid)
+        togglePlaylist(name, item: track)
     }
 
-    func togglePlaylist(_ name: String, bvid: String) {
-        if let item = queue.first(where: { $0.bvid == bvid }) { rememberTracks([item]) }
-        let added = LocalPlaylistStore.toggle(bvid: bvid, name: name)
+    func togglePlaylist(_ name: String, item: DemoTrack) {
+        if isInPlaylist(name, trackID: item.mediaID) {
+            removePlaylistTracks(name: name, ids: [item.mediaID])
+        } else {
+            addTracksToPlaylist(name, tracks: [item])
+        }
+    }
+
+    func createPlaylist(named name: String, item: DemoTrack) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        LocalPlaylistStore.create(trimmed)
         refreshPlaylists()
-        note("\(added ? "saved to" : "removed from") \(name)")
+        addTracksToPlaylist(trimmed, tracks: [item])
     }
 
-    /// YTM's 新建歌单 from the save menu: creates the list and drops the
-    /// current track in — a fresh list is never left empty.
-    func createPlaylist(named name: String) {
-        createPlaylist(named: name, bvid: track.bvid)
-    }
-
-    func createPlaylist(named name: String, bvid: String) {
-        LocalPlaylistStore.create(name)
-        if !isInPlaylist(name, bvid: bvid) { togglePlaylist(name, bvid: bvid) }
-        refreshPlaylists()
-        note("playlist \(name) created")
-    }
-
-    /// Saves the whole Up Next as a playlist (the queue sheet's 保存为歌单):
-    /// the list is created on the first save, later saves to the same name
-    /// append only the tracks it lacks, so re-saving stays idempotent.
-    /// Returns how many tracks joined, for the confirm toast.
     @discardableResult
     func saveQueueAsPlaylist(named name: String) -> Int {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !queue.isEmpty else { return 0 }
         LocalPlaylistStore.create(trimmed)
-        rememberTracks(queue)
-        let added = LocalPlaylistStore.append(bvids: queue.map(\.bvid), name: trimmed)
         refreshPlaylists()
-        note("saved queue to \(trimmed) (+\(added))")
-        return added
+        return addTracksToPlaylist(trimmed, tracks: queuePlaybackOrder.map { queue[$0] })
     }
 
-    /// feat 79 多选加入歌单 (YTM's save-to-playlist over a batch): the
-    /// multiselect toolbars' 加入歌单 funnel — append adds only the rows
-    /// the list lacks (queue order wins), so re-saving the same selection
-    /// stays idempotent (+0). Returns how many tracks joined, for the toast.
     @discardableResult
     func addIndicesToPlaylist(_ name: String, indices: Set<Int>) -> Int {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return 0 }
-        let tracks = indices.filter { queue.indices.contains($0) }.sorted().map { queue[$0] }
-        rememberTracks(tracks)
-        return addTracksToPlaylist(trimmed, bvids: tracks.map(\.bvid))
+        let tracks = queuePlaybackOrder.filter { indices.contains($0) }.map { queue[$0] }
+        return addTracksToPlaylist(name, tracks: tracks)
     }
 
     @discardableResult
-    func addTracksToPlaylist(_ name: String, bvids: [String]) -> Int {
+    func addTracksToPlaylist(_ name: String, tracks: [DemoTrack]) -> Int {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !bvids.isEmpty else { return 0 }
-        let added = LocalPlaylistStore.append(bvids: bvids, name: trimmed)
-        refreshPlaylists()
-        note("added \(added) to \(trimmed)")
+        guard !trimmed.isEmpty, !tracks.isEmpty, playlists.contains(where: { $0.name == trimmed }) else { return 0 }
+        rememberTracks(tracks)
+        let keys = tracks.map { PlaylistTrackReference(bvid: $0.bvid, cid: $0.cid).key }
+        let added = LocalPlaylistStore.append(bvids: keys, name: trimmed, identity: playlistIdentity)
+        if added > 0 {
+            refreshPlaylists()
+            note("added \(added) to \(trimmed)")
+        }
         return added
     }
 
@@ -2239,23 +2222,19 @@ final class MusicPlayerModel {
     }
 
     func reorderPlaylist(name: String, from offsets: IndexSet, to displayedDestination: Int) {
-        let visibleBvids = Set(playlistIndices(name: name).map { libraryTracks[$0].bvid })
-        LocalPlaylistStore.reorder(name: name, visibleBvids: visibleBvids, from: offsets, to: displayedDestination)
+        let visible = Set(playlistKeys(name).filter { playlistMediaID($0) != nil })
+        LocalPlaylistStore.reorder(name: name, visibleBvids: visible, from: offsets, to: displayedDestination,
+                                   identity: playlistIdentity)
         refreshPlaylists()
-        note("playlist \(name) reordered")
     }
 
     @discardableResult
-    func removePlaylistTracks(name: String, indices: [Int]) -> Int {
-        let bvids = Set(indices.compactMap { libraryTracks.indices.contains($0) ? libraryTracks[$0].bvid : nil })
-        return removePlaylistTracks(name: name, bvids: bvids)
-    }
-
-    @discardableResult
-    func removePlaylistTracks(name: String, bvids: Set<String>) -> Int {
-        let removed = LocalPlaylistStore.remove(bvids: bvids, name: name)
-        refreshPlaylists()
-        note("playlist \(name) -\(removed) selected")
+    func removePlaylistTracks(name: String, ids: Set<DemoTrack.MediaID>) -> Int {
+        let keys = Set(playlistKeys(name).filter { key in
+            playlistMediaID(key).map { ids.contains($0) } ?? false
+        })
+        let removed = LocalPlaylistStore.remove(bvids: keys, name: name)
+        if removed > 0 { refreshPlaylists() }
         return removed
     }
 
@@ -2265,7 +2244,7 @@ final class MusicPlayerModel {
     /// join count for the toast.
     @discardableResult
     func mergePlaylist(from source: String, into target: String, deleteSource: Bool) -> Int {
-        let added = LocalPlaylistStore.merge(from: source, into: target, deleteSource: deleteSource)
+        let added = LocalPlaylistStore.merge(from: source, into: target, deleteSource: deleteSource, identity: playlistIdentity)
         refreshPlaylists()
         if deleteSource {
             note("merged \(source) into \(target) (+\(added)), source removed")
@@ -2282,7 +2261,7 @@ final class MusicPlayerModel {
     /// valid.
     @discardableResult
     func deduplicatePlaylist(_ name: String) -> Int {
-        let removed = LocalPlaylistStore.deduplicate(name)
+        let removed = LocalPlaylistStore.deduplicate(name, identity: playlistIdentity)
         refreshPlaylists()
         note("playlist \(name) deduplicated -\(removed)")
         return removed
@@ -2493,20 +2472,51 @@ final class MusicPlayerModel {
         }
     }
 
-    func playlistIndices(name: String) -> [Int] {
-        libraryIndices(for: playlists.first(where: { $0.name == name })?.bvids ?? [])
+    private func playlistKeys(_ name: String) -> [String] {
+        playlists.first(where: { $0.name == name })?.bvids ?? []
+    }
+
+    private func playlistMediaID(_ key: String) -> DemoTrack.MediaID? {
+        guard let reference = PlaylistTrackReference(key) else { return nil }
+        if let cid = reference.cid { return DemoTrack.MediaID(bvid: reference.bvid, cid: cid) }
+        return libraryTrack(bvid: reference.bvid)?.mediaID
+    }
+
+    private func playlistIdentity(_ key: String) -> String {
+        guard let id = playlistMediaID(key) else { return key }
+        return PlaylistTrackReference(bvid: id.bvid, cid: id.cid).key
+    }
+
+    private func playlistTrack(_ key: String) -> DemoTrack? {
+        guard let id = playlistMediaID(key) else { return nil }
+        let tracks = libraryTracks
+        if let index = libraryOffsets[id] { return tracks[index] }
+        guard id.cid != 0 else { return nil }
+        let item = BiliSearchItem(bvid: id.bvid, title: "\(id.bvid) · \(id.cid)", author: "",
+                                  durationSeconds: 0, pic: nil, play: 0)
+        return Self.searchTrack(item, cid: id.cid, album: "歌单")
+    }
+
+    private func playlistEntries(_ keys: [String]) -> [(key: String, track: DemoTrack)] {
+        var seen = Set<DemoTrack.MediaID>()
+        return keys.compactMap { key in
+            guard let track = playlistTrack(key), seen.insert(track.mediaID).inserted else { return nil }
+            return (key: key, track: track)
+        }
+    }
+
+    func playlistTracks(name: String) -> [DemoTrack] {
+        playlistEntries(playlistKeys(name)).map(\.track)
     }
 
     func playPlaylist(_ name: String) async {
-        await playLibrary(indices: playlistIndices(name: name))
+        await playTracks(playlistTracks(name: name))
     }
 
     /// The playlist's plain-text export for the detail page's ShareLink:
     /// catalog rows in playlist order.
     func playlistShareText(_ name: String) -> String {
-        let rows = playlistIndices(name: name).map {
-            (title: libraryTracks[$0].title, artist: libraryTracks[$0].artist)
-        }
+        let rows = playlistTracks(name: name).map { (title: $0.title, artist: $0.artist) }
         return PlaybackState.playlistShareText(name: name, rows: rows)
     }
 
@@ -2522,10 +2532,10 @@ final class MusicPlayerModel {
     func playlistM3UFiles() -> [URL] {
         var urls: [URL] = []
         for entry in playlists where !entry.bvids.isEmpty {
-            let indices = libraryIndices(for: entry.bvids)
-            let rows = indices.map { index -> (title: String, artist: String, duration: Double, url: String) in
-                let track = libraryTracks[index]
-                return (track.title, track.artist, track.duration, track.bilibiliURL.absoluteString)
+            let rows = playlistEntries(entry.bvids).map { entry -> (title: String, artist: String, duration: Double, url: String) in
+                let track = entry.track
+                let url = PlaylistTrackReference(entry.key)?.exportURL(track.bilibiliURL) ?? track.bilibiliURL.absoluteString
+                return (track.title, track.artist, track.duration, url)
             }
             let text = PlaybackState.playlistM3U(name: entry.name, rows: rows)
             let safe = entry.name.replacingOccurrences(of: "/", with: "-")
@@ -2544,7 +2554,7 @@ final class MusicPlayerModel {
     }
 
     /// m3u 歌单导入 (feat 75, the import half of the 74 export): scans
-    /// the picked text back into ordered bvids (PlaybackState.m3uBvids)
+    /// the picked text back into ordered playlist keys (PlaybackState.m3uTrackKeys)
     /// and keeps only the ones the current queue already carries — an
     /// m3u can never invent catalog rows, and the skipped tally reports
     /// what folded out — then lands them in the named list through the
@@ -2562,21 +2572,15 @@ final class MusicPlayerModel {
             note("m3u import unnamed")
             return nil
         }
-        let wanted = PlaybackState.m3uBvids(text: text)
-        let catalog = Set(libraryTracks.map(\.bvid))
-        let matched = wanted.filter { catalog.contains($0) }
+        let wanted = PlaybackState.m3uTrackKeys(text: text)
+        let matched = wanted.filter { playlistTrack($0) != nil }
         guard !matched.isEmpty else {
             note("m3u import \(name): 0 of \(wanted.count) in catalog")
             return nil
         }
         let skipped = wanted.count - matched.count
-        let joined: Int
-        if LocalPlaylistStore.playlists().contains(where: { $0.name == name }) {
-            joined = LocalPlaylistStore.append(bvids: matched, name: name)
-        } else {
-            LocalPlaylistStore.create(name)
-            joined = LocalPlaylistStore.append(bvids: matched, name: name)
-        }
+        if !playlists.contains(where: { $0.name == name }) { LocalPlaylistStore.create(name) }
+        let joined = LocalPlaylistStore.append(bvids: matched, name: name, identity: playlistIdentity)
         refreshPlaylists()
         note("m3u import \(name): +\(joined) of \(matched.count), \(skipped) skipped")
         return (matched.count, skipped, joined)
@@ -2586,7 +2590,7 @@ final class MusicPlayerModel {
     /// so every advance jumps inside the list. Toggling off later is the
     /// player screen's own shuffle chip.
     func playPlaylistShuffled(_ name: String) async {
-        let tracks = playlistIndices(name: name).map { libraryTracks[$0] }
+        let tracks = playlistTracks(name: name)
         guard let start = tracks.indices.randomElement() else { return }
         await playTracks(tracks, startingAt: start, shuffle: true)
     }
@@ -2596,7 +2600,7 @@ final class MusicPlayerModel {
     /// playing while the list waits its turn. The indices snapshot into
     /// track values first — they name positions in the pre-append queue.
     func appendPlaylist(_ name: String) async {
-        let rows = playlistIndices(name: name).map { libraryTracks[$0] }
+        let rows = playlistTracks(name: name)
         guard !rows.isEmpty else {
             note("playlist \(name) empty in catalog")
             return
@@ -2613,12 +2617,7 @@ final class MusicPlayerModel {
     func playPlaylistGroup(_ group: String) async {
         let wanted = PlaybackState.playlistGroupBvids(
             playlists: playlists, groups: playlistGroups, group: group)
-        let indices = libraryIndices(for: wanted)
-        guard !indices.isEmpty else {
-            note("group \(group) empty in catalog")
-            return
-        }
-        await playLibrary(indices: indices)
+        await playTracks(playlistEntries(wanted).map(\.track))
     }
 
     /// The group header's 加入队列: the same flatten lines up at the
@@ -2626,7 +2625,7 @@ final class MusicPlayerModel {
     func appendPlaylistGroup(_ group: String) async {
         let wanted = PlaybackState.playlistGroupBvids(
             playlists: playlists, groups: playlistGroups, group: group)
-        let rows = libraryIndices(for: wanted).map { libraryTracks[$0] }
+        let rows = playlistEntries(wanted).map(\.track)
         guard !rows.isEmpty else {
             note("group \(group) empty in catalog")
             return
@@ -2753,7 +2752,7 @@ final class MusicPlayerModel {
         }
         let existing = LocalPlaylistStore.playlists()
             .first(where: { $0.name == playlistName })?.bvids ?? []
-        let plan = PlaybackState.favSyncPlan(existing: existing, fetched: items)
+        let plan = PlaybackState.favSyncPlan(existing: existing.compactMap { PlaylistTrackReference($0)?.bvid }, fetched: items)
         guard !plan.newItems.isEmpty else {
             LocalFavSubStore.record(fid: binding.fid, playlistName: playlistName)
             note("fav sync \(playlistName) nothing new (skipped \(plan.skippedCount))")
@@ -3036,15 +3035,16 @@ final class MusicPlayerModel {
     /// The track shape shared by both search-page actions (row tap plays,
     /// plus-button queues). Search hits come from bilibili, not the
     /// classified catalog — no badge until a real one exists.
-    static func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String = "搜索") -> DemoTrack {
+    static func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String = "搜索", page: Int? = nil) -> DemoTrack {
         let sample = DemoTrack.bilibiliSample
+        let url = TrackLink.url(for: item.bvid) + (page.map { "?p=\($0)" } ?? "")
         return DemoTrack(
             title: item.title,
             artist: item.author,
             album: album,
             artworkURL: item.pic ?? sample.artworkURL,
             lyrics: [],
-            bilibiliURL: URL(string: "https://www.bilibili.com/video/\(item.bvid)")!,
+            bilibiliURL: URL(string: url)!,
             bvid: item.bvid,
             cid: cid,
             duration: Double(item.durationSeconds),
@@ -3248,20 +3248,23 @@ final class MusicPlayerModel {
 
     private func setLibrary(_ rows: [DemoTrack], persist: Bool = true) {
         libraryTracks = rows
-        libraryIDs = Set(rows.map(\.mediaID))
+        libraryOffsets = Dictionary(rows.enumerated().map { ($0.element.mediaID, $0.offset) },
+                                    uniquingKeysWith: { first, _ in first })
         libraryFirstIndex = Dictionary(rows.enumerated().map { ($0.element.bvid, $0.offset) },
                                        uniquingKeysWith: { first, _ in first })
         if persist, libraryBeforeFixture == nil { LocalLibraryStore.save(rows) }
     }
 
     private func rememberTracks(_ rows: [DemoTrack]) {
-        let additions = rows.filter { libraryIDs.insert($0.mediaID).inserted }
-        guard !additions.isEmpty else { return }
-        let first = libraryTracks.count
-        libraryTracks += additions
-        for (offset, item) in additions.enumerated() where libraryFirstIndex[item.bvid] == nil {
-            libraryFirstIndex[item.bvid] = first + offset
+        var additions: [DemoTrack] = []
+        for item in rows where libraryOffsets[item.mediaID] == nil {
+            let index = libraryTracks.count + additions.count
+            libraryOffsets[item.mediaID] = index
+            if libraryFirstIndex[item.bvid] == nil { libraryFirstIndex[item.bvid] = index }
+            additions.append(item)
         }
+        guard !additions.isEmpty else { return }
+        libraryTracks += additions
         if libraryBeforeFixture == nil { LocalLibraryStore.save(libraryTracks) }
     }
 
@@ -4440,7 +4443,7 @@ final class MusicPlayerModel {
     /// edits either. Returns a one-line outcome.
     @discardableResult
     func importPlaylistBackup(_ text: String) -> PlaylistBackup.ImportOutcome? {
-        guard let outcome = PlaylistBackup.importJSON(text) else { return nil }
+        guard let outcome = PlaylistBackup.importJSON(text, identity: playlistIdentity) else { return nil }
         refreshPlaylists()
         return outcome
     }

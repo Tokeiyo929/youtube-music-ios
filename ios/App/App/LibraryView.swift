@@ -240,8 +240,7 @@ struct LibraryView: View {
                 Menu("加入歌单") {
                     ForEach(player.playlists, id: \.name) { playlist in
                         Button(playlist.name) {
-                            let bvids = selectedTracks(in: visibleIDs).map(\.bvid)
-                            let added = player.addTracksToPlaylist(playlist.name, bvids: bvids)
+                            let added = player.addTracksToPlaylist(playlist.name, tracks: selectedTracks(in: visibleIDs))
                             if added > 0 {
                                 Task { await player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」") }
                             }
