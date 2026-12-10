@@ -658,7 +658,8 @@ final class MusicPlayerModel {
     /// Test-only: feat 147's voice-search seed (the harnessSearchQuery
     /// contract, but consumed at the mic button instead of onAppear). The
     /// CI simulator has no mic and no speech authorization, so the probe
-    /// taps the mic with this set and the button routes the seeded
+    /// drives the mic entry via the view's registered
+    /// TestHarness.voiceSearchTrigger and the button routes the seeded
     /// transcript through the same cleanup→runSearch path as a final
     /// recognition result. nil leaves the real recognizer path untouched.
     var harnessVoiceTranscript: String?

@@ -1160,9 +1160,16 @@ extension MusicHomeView {
         }, descProbe: {
             // 145-desc-stamps (feat 145 简介时间戳) 尾窗: 144 移交链尾后走
             // 单拍——harnessSetArchiveDetailJSON 直注在播曲详情快照 (零网络腿),
-            // 详情卡简介行时间戳染色成稳定截图表面; done.txt 终局移交 145。
+            // 详情卡简介行时间戳染色成稳定截图表面。
             print("HARNESS descProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDescProbe() }
+        }, voiceSearchProbe: {
+            // 147-voice-search (feat 147 语音搜索) 尾窗: 145 移交链尾后走
+            // 单拍——harnessVoiceTranscript 种子带首尾空白+句号, probe 经
+            // 视图注册的 mic 触发闭包直进生产按钮路径 (106 同构, 零 UI 自动
+            // 化), cleanup→真搜索→结果行三件同框; done.txt 终局移交 147。
+            print("HARNESS voiceSearchProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runVoiceSearchProbe() }
         })
     }
 
@@ -6554,9 +6561,51 @@ extension MusicHomeView {
         player.harnessSetArchiveDetailJSON(bare)
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("desc probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (145 移交自 144)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局移交 147 (链尾铁律: 摘调用不是写注释)。
         TestHarness.writeMarker(mode: "smoke", name: "145-desc-stamps-restored")
+    }
+
+    // 147-voice-search: 链尾单拍净零探测——CI 无麦克风无语音授权, 真识别腿
+    // 不可跑; 种子 harnessVoiceTranscript 带首尾空白+句号, probe 经视图注册
+    // 的 mic 触发闭包直进生产按钮路径 (106-follow-up 同构), cleanup 剥成
+    // "播放晴天" 后真搜索, harnessSearchResults 行数是解码证据; 截图面 =
+    // 搜索字段清洗词+麦克风钮+结果列表三件同框; 还原切回 home 净零。
+    func runVoiceSearchProbe() async {
+        // 链门: 145 的 restored marker (双门分离契约)。
+        print("HARNESS voiceSearchProbe: waiting for 145 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("145-desc-stamps-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律), 搜索侧门也清。
+        player.presentedSheet = nil
+        player.harnessSearchResults = nil
+
+        // 种子带 padding+句号: cleanup 必须剥成 "播放晴天" 才算真证据;
+        // 消费路径 = mic 钮的种子分支 (startVoiceSearch), 与最终识别结果
+        // 同一条 acceptTranscript→runSearch 路。
+        print("HARNESS voiceSearchProbe: seed + present search tab"); fflush(stdout)
+        player.harnessVoiceTranscript = "  播放晴天。  "
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        // mic "tap": 视图 onAppear 注册的入口闭包, 直进生产按钮路径。
+        TestHarness.voiceSearchTrigger?()
+        try? await Task.sleep(nanoseconds: 3_500_000_000)
+        let landed = player.harnessSearchResults?.count ?? -1
+        player.note("voice probe landed results=\(landed)")
+        TestHarness.writeMarker(mode: "smoke", name: "147-voice-search")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("147-voice-search") { cont.resume() }
+        }
+
+        // 还原: 切回 home + 摘触发闭包净零; 队列/播放本 probe 全程未碰。
+        TestHarness.voiceSearchTrigger = nil
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("voice probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (147 移交自 145)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "147-voice-search-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

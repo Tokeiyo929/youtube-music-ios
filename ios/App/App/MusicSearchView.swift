@@ -254,6 +254,9 @@ struct MusicSearchView: View {
                 player.pendingSearchSeed = nil
                 runSearch(seed)
             }
+            // feat 147 语音搜索：mic 钮入口注册给尾窗 probe（106-follow-up
+            // 同构），probe 经此触发与真点麦克风完全同径的种子消费。
+            TestHarness.voiceSearchTrigger = { startVoiceSearch() }
         }
     }
 
