@@ -61,29 +61,26 @@ enum StreamCache {
         for url in files { try? FileManager.default.removeItem(at: url) }
     }
 
-    private static func store(_ data: Data, to destination: URL) -> Bool {
-        do {
-            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: destination, options: .atomic)
-        } catch {
-            return false
-        }
-        evict()
-        return has(destination)
-    }
-
-    /// Warms the cache from a freshly resolved CDN URL. The URL is signed
-    /// and short-lived, so callers start this the moment resolve returns;
-    /// a failed or partial download just leaves no file and the next play
-    /// streams as before. Only a complete 200 response is stored.
+    /// Publish the file after a complete download so playback never opens a partial file.
     @discardableResult
     static func download(from remote: URL, headers: [String: String], to destination: URL) async -> Bool {
         var request = URLRequest(url: remote)
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty
-        else { return false }
-        return store(data, to: destination)
+        guard let (file, response) = try? await URLSession.shared.download(for: request) else { return false }
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: file) }
+        let mime = response.mimeType?.lowercased() ?? ""
+        guard !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200,
+              !mime.hasPrefix("text/"), !mime.hasSuffix("/json"), !mime.hasSuffix("+json"),
+              let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else { return false }
+        do {
+            try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try manager.moveItem(at: file, to: destination)
+        } catch {
+            return has(destination)
+        }
+        evict()
+        return has(destination)
     }
 
     /// Smart Downloads worklist: liked tracks lead, recent history fills in,

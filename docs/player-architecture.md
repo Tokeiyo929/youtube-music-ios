@@ -42,6 +42,7 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 - InnerTune 的曲库和本地歌单按稳定曲目身份维护选中项，并在多选时集中展示批量操作。[LibrarySongsScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/library/LibrarySongsScreen.kt) · [LocalPlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/LocalPlaylistScreen.kt)
 - Swiftfin 使用媒体项身份和 seek ID 丢弃过期回调，并在切换媒体项时取消 seek。[AVMediaPlayer.swift](https://github.com/jellyfin/Swiftfin/blob/3cd741ce8c27d625f83554fcd7dcd59c27f8cb44/Shared/Objects/MediaPlayerManager/Players/AVMediaPlayer.swift)
 - InnerTune 读取网络计费状态来选择音质，并集中处理播放源错误。[MusicService.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/MusicService.kt)
+- 缓存音频打不开时移除对应文件，尝试从在线源继续同一曲目。下载先进入临时文件，接收成功后才放入离线缓存。[InnerTune MusicService.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/MusicService.kt)
 - Retro Music Player 分别处理自然结束和显式切歌，单曲循环仅在自然结束时复播。[MusicService.kt](https://github.com/RetroMusicPlayer/RetroMusicPlayer/blob/41af88df479c9571592327d0ccc53901f6a67b6e/app/src/main/java/code/name/monkey/retromusic/service/MusicService.kt)
 - BBDown 分别读取 B 站 DASH 音频和视频轨，并在输出时合并两者。[BBDownMuxer.cs](https://github.com/nilaoda/BBDown/blob/259a5558cee0a349a7ebb60bd31e40c88e5bc1ed/BBDown/BBDownMuxer.cs)
 

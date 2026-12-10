@@ -1262,6 +1262,7 @@ final class MusicPlayerModel {
                 self.updateBuffering()
             }
             guard status == .failed else { return }
+            if player === self.audioPlayer, self.recoverCachedAudio(item) { return }
             if let next = self.backups[label]?.first {
                 self.backups[label]?.removeFirst()
                 self.note("\(label) switching to backup CDN")
@@ -1293,6 +1294,20 @@ final class MusicPlayerModel {
             if seekRequest == nil { seekActivePlayer() }
             startActivePlayerIfReady()
         }
+    }
+
+    private func recoverCachedAudio(_ item: AVPlayerItem) -> Bool {
+        let cached = StreamCache.fileURL(for: track.bvid, cid: track.cid, kind: "audio")
+        guard (item.asset as? AVURLAsset)?.url == cached else { return false }
+        replaceItem(nil, on: audioPlayer, label: "audio")
+        removeCachedFile(cached.lastPathComponent)
+        refreshCacheStats()
+        note("cached audio could not open")
+        if activePlayer === audioPlayer, isPlaying {
+            requestStreams()
+            updateNowPlaying()
+        }
+        return true
     }
 
     private func failPlayback(advance: Bool) {
@@ -4237,12 +4252,13 @@ final class MusicPlayerModel {
 
     func removeCachedTrack(_ id: StreamCache.TrackID) {
         guard let summary = cachedTracks.first(where: { $0.id == id }) else { return }
-        for entry in summary.entries where StreamCache.remove(entry.name) {
-            if StreamCache.parsed(entry.name)?.kind == "audio" {
-                LocalLoudnessStore.remove(bvid: id.bvid, cid: id.cid)
-            }
-        }
+        for entry in summary.entries { removeCachedFile(entry.name) }
         refreshCacheStats()
+    }
+
+    private func removeCachedFile(_ name: String) {
+        guard StreamCache.remove(name), let entry = StreamCache.parsed(name), entry.kind == "audio" else { return }
+        LocalLoudnessStore.remove(bvid: entry.bvid, cid: entry.cid)
     }
 
     func clearStreamCache() {
