@@ -179,6 +179,43 @@ struct PlaybackControlWidget: Widget {
     }
 }
 
+/// feat 123 控制中心控件 (iOS 18 ControlWidget): 每个控件占一个控制中心
+/// 槽位, 点击复用 PlaybackControlIntent——perform 在 App 进程内后台执行,
+/// 与桌面播控 Widget (feat 121) 和锁屏卡片 (feat 120) 同一条 bus+route
+/// 线, 冷启动也可靠。控件拿不到播放状态 (无 App Group, 与桌面 Widget
+/// 同案), 字形固定 playpause/forward 双态形由 App 自行判定。deployment
+/// target 17.0 不受阻: @available(iOS 18) 控件在 iOS 17 的 WidgetBundle
+/// 里自动忽略, 编译期只在 18+ SDK 检查。
+@available(iOS 18.0, *)
+struct PlayPauseControlWidget: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "PlayPauseControlWidget") {
+            ControlWidgetButton {
+                PlaybackControlIntent(command: "playPause")
+            } label: {
+                Image(systemName: "playpause.fill")
+            }
+        }
+        .displayName("播放暂停")
+        .description("控制中心直达播放切换")
+    }
+}
+
+@available(iOS 18.0, *)
+struct NextTrackControlWidget: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "NextTrackControlWidget") {
+            ControlWidgetButton {
+                PlaybackControlIntent(command: "next")
+            } label: {
+                Image(systemName: "forward.fill")
+            }
+        }
+        .displayName("下一首")
+        .description("控制中心直达切歌")
+    }
+}
+
 /// 一个 extension 只能有一个 @main 入口: bundle 把桌面小组件和
 /// Live Activity 注册进同一个进程。body 的返回类型按 SDK 签名写
 /// some Widget——@WidgetBundleBuilder 在此生成 bundle 内容。
@@ -189,5 +226,7 @@ struct QuickPlayWidgetBundle: WidgetBundle {
         QuickPlayWidget()
         PlaybackControlWidget()
         PlaybackLiveActivity()
+        PlayPauseControlWidget()
+        NextTrackControlWidget()
     }
 }

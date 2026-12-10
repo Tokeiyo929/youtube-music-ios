@@ -54,3 +54,10 @@ struct PlaybackControlIntent: AudioPlaybackIntent {
         return .result()
     }
 }
+
+/// feat 123 控制中心：同一 intent 补 ControlIntent conformance——iOS 18
+/// 的 ControlWidgetButton 只收 AppIntent & ControlIntent 双确认；extension
+/// 的可用性可以比类型高，iOS 17 上本类型仍是普通 AppIntent。perform 走
+/// 同一条 bus，命令面零新增（activity: 前缀路由与锁屏/桌面 Widget 共面）。
+@available(iOS 18.0, *)
+extension PlaybackControlIntent: ControlIntent {}
