@@ -37,6 +37,13 @@ struct MusicSearchView: View {
     @State private var chartLoading = false
     @State private var chartFailure = false
     @State private var chartShowsLatest = false
+    /// 135 音乐区分区榜（ranking/region rid=28）：三态榜单的第三面。
+    /// 旗与 chartShowsLatest 互斥（chip 三选一），由各 chip 点击点同步。
+    @State private var chartShowsRegion = false
+    @State private var regionRows: [BiliSearchItem] = []
+    @State private var regionLoaded = false
+    @State private var regionLoading = false
+    @State private var regionFailure = false
     @State private var latestRows: [BiliSearchItem] = []
     @State private var latestLoaded = false
     /// 最新投稿的子分区（YTM New releases 的风格分档）：tids 全部来自
@@ -377,20 +384,45 @@ struct MusicSearchView: View {
             }
             Section {
                 HStack(spacing: 8) {
-                    chartChip("热门榜", selected: !chartShowsLatest) {
-                        guard chartShowsLatest else { return }
+                    chartChip("热门榜", selected: !chartShowsLatest && !chartShowsRegion) {
+                        guard chartShowsLatest || chartShowsRegion else { return }
                         chartShowsLatest = false
+                        chartShowsRegion = false
+                    }
+                    // 135 音乐区分区榜：ranking/region rid=28 的周榜
+                    // （day=1 实测行数最多），免签端点，行无 cid 走兜底链。
+                    chartChip("音乐区榜", selected: chartShowsRegion) {
+                        guard !chartShowsRegion else { return }
+                        chartShowsRegion = true
+                        chartShowsLatest = false
+                        if !regionLoaded && !regionLoading { loadRegion() }
                     }
                     chartChip("最新投稿", selected: chartShowsLatest) {
                         guard !chartShowsLatest else { return }
                         chartShowsLatest = true
+                        chartShowsRegion = false
                         if !latestLoaded && !latestLoading { loadLatest(tids: latestTids) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .listRowBackground(Color.clear)
 
-                if chartShowsLatest {
+                if chartShowsRegion {
+                    if regionLoading {
+                        ProgressView("正在加载分区榜")
+                    } else if regionFailure {
+                        Button("重试加载分区榜") {
+                            regionFailure = false
+                            loadRegion()
+                        }
+                    } else if regionRows.isEmpty {
+                        Text("分区榜暂无内容").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(regionRows.prefix(20), id: \.bvid) { item in
+                            chartRow(item, cid: nil)
+                        }
+                    }
+                } else if chartShowsLatest {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(LatestZone.allCases, id: \.tids) { zone in
@@ -434,6 +466,17 @@ struct MusicSearchView: View {
         }
         .task { await loadChart() }
         .task { await loadHotWords() }
+        // 135 分区榜种子自驱：probe 够不到视图本地 @State chip，所以
+        // 侧门在出现即跑的消费点直接掀 region 面——armed 即翻旗+触发
+        // loadRegion（loadRegion 内消费一次即清，harnessHotSearchWords
+        // 契约同款）。
+        .task {
+            if player.harnessRegionRankRows != nil {
+                chartShowsRegion = true
+                chartShowsLatest = false
+                loadRegion()
+            }
+        }
     }
 
     private func loadHotWords() async {
@@ -497,8 +540,36 @@ struct MusicSearchView: View {
     }
 
     private func chartRow(_ item: BiliSearchItem, cid: UInt64?) -> some View {
-        RemoteTrackRow(item: item, cid: cid, album: chartShowsLatest ? "最新投稿" : "热门榜",
+        RemoteTrackRow(item: item, cid: cid,
+                       album: chartShowsLatest ? "最新投稿" : (chartShowsRegion ? "音乐区榜" : "热门榜"),
                        showsMenu: true)
+    }
+
+    /// 135 分区榜拉取：免签端点无 wbi 无降级腿，失败/空数组都归
+    /// regionFailure 渲染重试面，与 loadLatest 的 Task 包装同款。
+    /// harnessRegionRankRows 侧门沿 harnessHotSearchWords 契约：armed
+    /// before presentation，这里消费一次即清，真网络腿不碰。
+    private func loadRegion() {
+        guard !regionLoaded, !regionLoading else { return }
+        regionLoading = true
+        Task {
+            defer { regionLoading = false }
+            if let seeds = player.harnessRegionRankRows {
+                player.harnessRegionRankRows = nil
+                regionRows = seeds
+                regionLoaded = true
+                return
+            }
+            do {
+                let rows = try await BiliDirectClient.shared.regionRanking()
+                guard !Task.isCancelled else { return }
+                regionRows = rows
+                regionLoaded = true
+            } catch {
+                guard !Task.isCancelled else { return }
+                regionFailure = true
+            }
+        }
     }
 
     private func loadLatest(tids: UInt64) {

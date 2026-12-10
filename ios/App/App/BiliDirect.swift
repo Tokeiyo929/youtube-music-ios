@@ -806,6 +806,52 @@ enum BiliHotSearch {
     }
 }
 
+/// 音乐区分区榜（135）：x/web-interface/ranking/region rid=28。行形状
+/// 平铺——author/play/duration/pic 全在顶层（related 是 owner/stat 嵌
+/// 套），无 cid，入队走 RemoteTrackRow 的 cid 兜底链与最新投稿同款。
+/// duration 是字符串 "m:ss"（实测 "61:18" 分钟破 60，"0:10" 也有），
+/// 复用 BiliSearch.durationSeconds 的逐段解析。day 参数实测 row 数：
+/// day=1 十一行最肥，day=3 只四行、day=7 九行——不照 web 页"三日榜"
+/// 叙事硬编码 day=3。免签可达（无 cookie curl code:0），gaia 对免签腿
+/// 历史上放行（ranking/v2 同族先例）。
+enum BiliRegionRank {
+    static func requestURL(rid: Int = 28, day: Int = 1) -> URL? {
+        var components = URLComponents(string: "https://api.bilibili.com/x/web-interface/ranking/region")
+        components?.queryItems = [
+            URLQueryItem(name: "rid", value: String(rid)),
+            URLQueryItem(name: "day", value: String(day)),
+        ]
+        return components?.url
+    }
+
+    static func decodeRows(_ data: Data) -> [BiliSearchItem]? {
+        struct Row: Decodable {
+            let bvid: String?
+            let title: String?
+            let author: String?
+            let play: Int?
+            let duration: String?
+            let pic: String?
+        }
+        struct Payload: Decodable {
+            let code: Int
+            let data: [Row?]?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              payload.code == 0, let rows = payload.data else { return nil }
+        return rows.compactMap { row in
+            guard let row, let bvid = row.bvid, !bvid.isEmpty,
+                  let seconds = row.duration.flatMap(BiliSearch.durationSeconds),
+                  seconds > 0 else { return nil }
+            return BiliSearchItem(
+                bvid: bvid, title: row.title ?? "", author: row.author ?? "",
+                durationSeconds: seconds, pic: row.pic.flatMap(BiliSearch.httpsPic),
+                play: row.play ?? 0
+            )
+        }
+    }
+}
+
 // MARK: - 收藏夹(feat 65)
 
 /// feat 111 账号收藏夹 picker 的行：created/list-all 返回的自建收藏夹
@@ -1378,6 +1424,23 @@ final class BiliDirectClient {
             throw BiliDirectError.badHotSearchResponse
         }
         return words
+    }
+
+    /// 音乐区分区榜（135）：ranking/region rid=28 day=1 免签可达（
+    /// 2026-12-11 探针 code:0 十一行，duration 平铺字符串无 cid）。
+    /// 行数 0 即降级信号，与 rankingChart 同契约。
+    func regionRanking() async throws -> [BiliSearchItem] {
+        guard let url = BiliRegionRank.requestURL() else {
+            throw BiliDirectError.badRankingResponse
+        }
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://www.bilibili.com/v/music")
+        )
+        guard let rows = BiliRegionRank.decodeRows(data), !rows.isEmpty else {
+            print("REGION decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badRankingResponse
+        }
+        return rows
     }
 
     /// finger/spi 领真 buvid 对并缓存。返回 cookie 头串。

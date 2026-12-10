@@ -4435,6 +4435,40 @@ struct CorePlaybackTests {
             Data("{\"code\":0,\"data\":{\"trending\":{\"list\":[]}}}".utf8)) == [],
             "an empty hot list decodes empty (the degradation signal the caller checks)")
 
+        // Region ranking (feat 135, YouTube Music's third chart chip): a
+        // flat row shape — author/play/duration/pic all top-level, no cid
+        // (enqueue rides the firstCID fallback like latest uploads).
+        // duration is the "m:ss" string with minutes past 60 ("61:18"
+        // probed), so the segment parser must not choke on it. Rows with
+        // an empty bvid or an unparsable/zero duration drop.
+        let regionJSON = """
+        {"code":0,"ttl":1,"data":[
+        {"bvid":"BV1ZVdJYcEjF","title":"春天","author":"在虚无中永存","play":990683,
+         "duration":"1:33","pic":"http://i0.hdslb.com/bfs/archive/a.jpg"},
+        {"bvid":"BV12fdnYJEqo","title":"循环歌单","author":"轩将音乐","play":201425,
+         "duration":"61:18","pic":"//i0.hdslb.com/bfs/archive/b.jpg"},
+        {"bvid":"","title":"no bvid","author":"x","play":1,"duration":"1:00","pic":""},
+        {"bvid":"BV1badDuration","title":"bad","author":"x","play":2,"duration":"x:y","pic":""},
+        null,
+        {"bvid":"BV1zero","title":"zero","author":"x","play":3,"duration":"0:00","pic":""}
+        ]}
+        """
+        let regionRows = BiliRegionRank.decodeRows(Data(regionJSON.utf8))
+        precondition(regionRows?.count == 2, "empty-bvid, unparsable-duration, null and zero-duration rows drop")
+        precondition(regionRows?.map(\.durationSeconds) == [93, 3678],
+                     "m:ss parses flat; 61:18 is minutes-past-sixty not hours")
+        precondition(regionRows?.first?.bvid == "BV1ZVdJYcEjF" && regionRows?.first?.author == "在虚无中永存"
+                     && regionRows?.first?.play == 990683, "flat author/play fields land in the item")
+        precondition(regionRows?.last?.pic?.absoluteString == "https://i0.hdslb.com/bfs/archive/b.jpg",
+                     "protocol-relative pic gains https")
+        precondition(BiliRegionRank.decodeRows(Data("{\"code\":0,\"data\":[]}".utf8)) == [],
+                     "an empty data array decodes empty (the degradation signal)")
+        precondition(BiliRegionRank.decodeRows(Data("{\"code\":0}".utf8)) == nil
+                     && BiliRegionRank.decodeRows(Data("not-json".utf8)) == nil,
+                     "missing data or garbage bytes decode nil")
+        precondition(BiliRegionRank.requestURL()?.query == "rid=28&day=1",
+                     "the URL pins rid=28 (music zone) and day=1 (probed richest day)")
+
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
         let pageJSON = """

@@ -657,6 +657,15 @@ final class MusicPlayerModel {
     /// capture rides synthetic words instead of the network leg.
     var harnessHotSearchWords: [String]?
 
+    /// Test-only: 135-region-chart's region ranking seed (the
+    /// harnessHotSearchWords contract — armed before the chip tap,
+    /// consumed exactly once by the region chip's load path). nil leaves
+    /// the live ranking/region fetch untouched. The endpoint is guest-free
+    /// (no wbi, no cookie), but CI's gaia shape for this family is
+    /// unproven, so the smoke capture rides synthetic rows instead of the
+    /// network leg.
+    var harnessRegionRankRows: [BiliSearchItem]?
+
     /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
     /// the live AVPlayer as always). The bar's fraction arithmetic is
     /// core-pinned via bufferedFraction, so the smoke capture only needs to
