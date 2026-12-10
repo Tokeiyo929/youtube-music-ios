@@ -6538,7 +6538,7 @@ extension MusicHomeView {
         """
         player.harnessSetArchiveDetailJSON(fixture)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let desc = player.playingArchive?.detail.desc ?? ""
+        let desc = player.playingArchive?.detail?.desc ?? ""
         let stamps = BiliVideoDetail.descTimestamps(desc).map { String($0.seconds) }
         player.note("desc probe planted \(desc.count) chars stamps=\(stamps.joined(separator: ","))")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
