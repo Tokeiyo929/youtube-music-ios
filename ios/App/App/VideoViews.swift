@@ -246,8 +246,12 @@ private struct DanmakuSettingsDrawer: View {
     @Binding var danmakuDraft: String
     @Binding var danmakuSendHint: String?
     let isSendingDanmaku: Bool
-    let onSendDanmaku: () -> Void
+    let onSendDanmaku: (Int, Int) -> Void
     @State private var keywordDraft = ""
+    // feat 105 发送行的色板/模式选择：会话态不持久化（B 站网页同构），
+    // 关抽屉即复位；发送闭包把两个值一起带走。
+    @State private var danmakuColor = 16777215
+    @State private var danmakuMode = 1
 
     var body: some View {
         VStack(spacing: 18) {
@@ -386,16 +390,16 @@ private struct DanmakuSettingsDrawer: View {
             }
             HStack(spacing: 8) {
                 TextField("发个弹幕见证当下", text: $danmakuDraft)
-                    .onAppear { TestHarness.danmakuSendTrigger = { fireProbeSend() } }
+                    .onAppear { TestHarness.danmakuSendTrigger = { color, mode in fireProbeSend(color: color, mode: mode) } }
                     .onDisappear { TestHarness.danmakuSendTrigger = nil }
                     .font(.subheadline)
                     .foregroundStyle(.white)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.send)
-                    .onSubmit(onSendDanmaku)
+                    .onSubmit { onSendDanmaku(danmakuColor, danmakuMode) }
                     .disabled(isSendingDanmaku)
-                Button(action: onSendDanmaku) {
+                Button { onSendDanmaku(danmakuColor, danmakuMode) } label: {
                     Text(isSendingDanmaku ? "发送中" : "发送")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(isSendingDanmaku ? .white.opacity(0.4) : .white)
@@ -406,6 +410,40 @@ private struct DanmakuSettingsDrawer: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            // feat 105 色板与模式行：八色圆点（选中加白描边环）+ 三模式
+            // capsule，全在发送框下一行；通道折色复用 DanmakuSettings 的
+            // 同一渲染真源，发的颜色和 overlay 里看到的完全一致。
+            HStack(spacing: 10) {
+                ForEach(DanmakuPost.colorPalette, id: \.color) { entry in
+                    Button {
+                        danmakuColor = entry.color
+                    } label: {
+                        let channels = DanmakuSettings.colorChannels(for: entry.color)
+                        Circle()
+                            .fill(Color(red: channels.red, green: channels.green, blue: channels.blue))
+                            .frame(width: 20, height: 20)
+                            .overlay(Circle().stroke(
+                                danmakuColor == entry.color ? Color.white : Color.clear, lineWidth: 2))
+                    }
+                    .accessibilityLabel("弹幕颜色\(entry.name)")
+                }
+                Spacer()
+                ForEach(DanmakuPost.modeOptions, id: \.value) { option in
+                    Button {
+                        danmakuMode = option.value
+                    } label: {
+                        Text(option.name)
+                            .font(.caption2.weight(danmakuMode == option.value ? .bold : .regular))
+                            .foregroundStyle(danmakuMode == option.value ? .black : .white.opacity(0.7))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                danmakuMode == option.value ? Color.white : Color.white.opacity(0.15),
+                                in: Capsule())
+                    }
+                    .accessibilityLabel("弹幕模式\(option.name)")
+                }
+            }
             if let hint = danmakuSendHint {
                 Text(hint)
                     .font(.caption2)
@@ -417,9 +455,12 @@ private struct DanmakuSettingsDrawer: View {
 
     /// smoke 车道的发送触发器：probe 预填草稿走真发送路径（CI 无
     /// SESSDATA，未登录分支给确定文案并单次回报；真机无人挂载）。
-    private func fireProbeSend() {
+    /// feat 105 后 probe 同时指定色/模式，覆盖 styleRow 的默认白/滚动。
+    private func fireProbeSend(color: Int, mode: Int) {
         danmakuDraft = "smoke probe draft"
-        onSendDanmaku()
+        danmakuColor = color
+        danmakuMode = mode
+        onSendDanmaku(color, mode)
     }
 
     /// One stepped row: the title, then the chip carrying the current
@@ -606,7 +647,7 @@ struct VideoFullscreenView: View {
     /// .ok 时把发出的弹幕回显进 model.danmaku——overlay 渲染在
     /// DanmakuSettings.shiftedClock 上，回显秒数同轴偏移，校时状态下
     /// 刚发的弹幕才立刻可见。outcome 驱动抽屉提示行并回报 smoke。
-    private func sendDanmaku() {
+    private func sendDanmaku(color: Int, mode: Int) {
         let text = danmakuDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard DanmakuPost.isSendable(text), !isSendingDanmaku else { return }
         isSendingDanmaku = true
@@ -617,14 +658,14 @@ struct VideoFullscreenView: View {
             model.elapsedSeconds, offset: model.danmakuTimelineOffset)
         Task { @MainActor in
             let outcome = (try? await BiliDirectClient.shared.postDanmaku(
-                bvid: bvid, cid: cid, text: text)) ?? .rejected
+                bvid: bvid, cid: cid, text: text, color: color, mode: mode)) ?? .rejected
             isSendingDanmaku = false
             switch outcome {
             case .ok:
                 danmakuDraft = ""
-                model.danmaku.append(Danmaku(seconds: seconds, mode: 1, color: 16777215, text: text))
+                model.danmaku.append(Danmaku(seconds: seconds, mode: mode, color: color, text: text))
                 model.danmaku.sort { $0.seconds < $1.seconds }
-                danmakuSendHint = "已发送"
+                danmakuSendHint = "已发送 · \(DanmakuPost.colorName(for: color)) · \(DanmakuPost.modeName(for: mode))"
                 TestHarness.danmakuSendReport?("sent")
             case .notLoggedIn:
                 danmakuSendHint = "未登录：在缓存设置粘贴 SESSDATA 与 bili_jct 后可发弹幕"
@@ -756,7 +797,7 @@ struct VideoFullscreenView: View {
                                       danmakuDraft: $danmakuDraft,
                                       danmakuSendHint: $danmakuSendHint,
                                       isSendingDanmaku: isSendingDanmaku,
-                                      onSendDanmaku: sendDanmaku)
+                                      onSendDanmaku: { color, mode in sendDanmaku(color: color, mode: mode) })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let frame = model.capturedFrame {

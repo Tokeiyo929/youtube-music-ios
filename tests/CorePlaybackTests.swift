@@ -803,12 +803,26 @@ struct CorePlaybackTests {
 
     /// feat 104 发送弹幕：DanmakuPost 纯函数面。oid=cid（dm 接口按分 P
     /// 寻址）、mode=1/fontsize=25/color=16777215 与 DanmakuLayout 的滚动
-    /// 渲染契约对齐，msg 走 jsEncode 承载 CJK。
+    /// 渲染契约对齐，msg 走 jsEncode 承载 CJK。feat 105 色板/模式由发送行
+    /// 选定，payload 参数化且默认值保持 104 语义。
     static func danmakuPostChecks() {
         precondition(DanmakuPost.payload(aid: 170001, cid: 42, text: "hi", csrf: "jct") == "aid=170001&cid=42&msg=hi&mode=1&fontsize=25&color=16777215&csrf=jct", "danmaku body field order")
         precondition(DanmakuPost.payload(aid: 1, cid: 7, text: "前方高能", csrf: "j") == "aid=1&cid=7&msg=%E5%89%8D%E6%96%B9%E9%AB%98%E8%83%BD&mode=1&fontsize=25&color=16777215&csrf=j", "danmaku body encodes CJK msg")
+        precondition(DanmakuPost.payload(aid: 1, cid: 7, text: "x", csrf: "j", color: 0xFE0302, mode: 5) == "aid=1&cid=7&msg=x&mode=5&fontsize=25&color=16646914&csrf=j", "danmaku body carries picked color/mode")
         precondition(DanmakuPost.isSendable(" hi ") == true, "trimmed non-empty is sendable")
         precondition(DanmakuPost.isSendable("   ") == false, "whitespace-only is not sendable")
+        // feat 105 色板/模式纯函数：八色板三个代表位 + 中文名查询，未知
+        // 值的兜底名（"自定义"/"滚动"）也要钉。
+        precondition(DanmakuPost.colorPalette.count == 8, "palette has eight colors")
+        precondition(DanmakuPost.colorPalette[0].color == 16777215 && DanmakuPost.colorPalette[0].name == "白", "palette head is packed white")
+        precondition(DanmakuPost.colorPalette[1].color == 16646914 && DanmakuPost.colorPalette[1].name == "红", "palette red is packed FE0302")
+        precondition(DanmakuPost.colorPalette[7].color == 15023016 && DanmakuPost.colorPalette[7].name == "粉", "palette tail is packed pink")
+        precondition(DanmakuPost.colorName(for: 16777215) == "白", "colorName hits palette")
+        precondition(DanmakuPost.colorName(for: 12345678) == "自定义", "colorName falls back for unknown")
+        precondition(DanmakuPost.modeOptions.map(\.value) == [1, 5, 4], "mode options are scroll/top/bottom")
+        precondition(DanmakuPost.modeName(for: 5) == "顶部", "modeName hits top")
+        precondition(DanmakuPost.modeName(for: 4) == "底部", "modeName hits bottom")
+        precondition(DanmakuPost.modeName(for: 99) == "滚动", "modeName falls back for unknown")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's

@@ -1624,7 +1624,8 @@ final class BiliDirectClient {
     /// （SESSDATA + bili_jct），但 oid 是 cid 不是 aid——dm 接口按视频
     /// 分 P 寻址，cid 由调用侧从挂载流携带。拒绝不抛错返回 outcome
     /// （-101 未登录 / 其他 code 风控或服务端拒绝）。
-    func postDanmaku(bvid: String, cid: UInt64, text: String) async throws -> BiliLikeOutcome {
+    func postDanmaku(bvid: String, cid: UInt64, text: String,
+                     color: Int = 16777215, mode: Int = 1) async throws -> BiliLikeOutcome {
         guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
             return .notLoggedIn
         }
@@ -1635,7 +1636,7 @@ final class BiliDirectClient {
         var r = request(url: url, referer: "https://www.bilibili.com/video/\(bvid)/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        r.httpBody = DanmakuPost.payload(aid: aid, cid: cid, text: text, csrf: jct).data(using: .utf8)
+        r.httpBody = DanmakuPost.payload(aid: aid, cid: cid, text: text, csrf: jct, color: color, mode: mode).data(using: .utf8)
         let (data, _) = try await session.data(for: r)
         // 形状与评论同族 {code: 0, ...}；gaia 挑战体没有 code。
         struct Envelope: Decodable { let code: Int? }
@@ -1798,12 +1799,37 @@ enum CommentPost {
 }
 
 /// feat 104 发送弹幕 body。oid=cid（dm 接口按分 P 寻址），另带 aid；
-/// mode=1 滚动、fontsize=25 标准、color=16777215 白，与 DanmakuLayout
-/// 的滚动渲染契约对齐；msg 走 jsEncode 承载 CJK。
+/// fontsize=25 标准；msg 走 jsEncode 承载 CJK。feat 105 发送行升级后
+/// mode/color 由色板与模式行选定（默认仍滚动白），与 DanmakuLayout 的
+/// mode 1-3 滚动/4 底部/5 顶部渲染契约对齐——回显弹幕用发出去的同一
+/// mode/color，彩色立即在 overlay 可见。
 enum DanmakuPost {
-    static func payload(aid: UInt64, cid: UInt64, text: String, csrf: String) -> String {
+    static func payload(aid: UInt64, cid: UInt64, text: String, csrf: String,
+                        color: Int = 16777215, mode: Int = 1) -> String {
         let encoded = WbiSign.jsEncode(text)
-        return "aid=\(aid)&cid=\(cid)&msg=\(encoded)&mode=1&fontsize=25&color=16777215&csrf=\(csrf)"
+        return "aid=\(aid)&cid=\(cid)&msg=\(encoded)&mode=\(mode)&fontsize=25&color=\(color)&csrf=\(csrf)"
+    }
+
+    /// feat 105 发送行色板（B 站网页发送框的官方八色，packed RGB）：
+    /// 白/红/橙/黄/绿/天蓝/蓝/粉。hex 一次性折成 Int，Int(hex, radix:)
+    /// 对字面常量无输入风险；渲染复用 DanmakuSettings.colorChannels。
+    static let colorPalette: [(color: Int, name: String)] = [
+        (0xFFFFFF, "白"), (0xFE0302, "红"), (0xFFB027, "橙"), (0xFFF900, "黄"),
+        (0x00CD13, "绿"), (0x00A0D0, "天蓝"), (0x0B62FF, "蓝"), (0xE53BA8, "粉"),
+    ]
+
+    /// feat 105 发送模式（B 站网页发送框的三个）：与 XML 解析的 mode
+    /// 语义同源，1-3 滚动、4 底部固定、5 顶部固定。
+    static let modeOptions: [(value: Int, name: String)] = [(1, "滚动"), (5, "顶部"), (4, "底部")]
+
+    /// 色板中文名：找不到（异常值）落"自定义"。
+    static func colorName(for packed: Int) -> String {
+        colorPalette.first(where: { $0.color == packed })?.name ?? "自定义"
+    }
+
+    /// 模式中文名：未知值落"滚动"（发侧默认）。
+    static func modeName(for mode: Int) -> String {
+        modeOptions.first(where: { $0.value == mode })?.name ?? "滚动"
     }
 
     /// 发送按钮可点判据：空/纯空白禁发，与 CommentPost 同契约。

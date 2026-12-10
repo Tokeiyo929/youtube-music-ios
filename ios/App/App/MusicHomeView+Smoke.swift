@@ -4972,7 +4972,8 @@ extension MusicHomeView {
                     TestHarness.danmakuSendReport?("trigger-missing-fallback")
                 }
             }
-            TestHarness.danmakuSendTrigger?()
+            // feat 105：probe 直接指定色板红/模式顶部，覆盖发送行默认。
+            TestHarness.danmakuSendTrigger?(16646914, 5)
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("danmaku send probe report=\(report)")
