@@ -2371,6 +2371,10 @@ enum LocalLoudnessTargetStore {
 /// action/缺参数回 nil (nil = 只前台化, 不做事, 同老入口的 open)。
 enum WidgetCommand: Equatable {
     case playPause, next, previous, openQueue, openSearch
+    /// feat 116 大尺寸小组件: the large tile's catalog rows ride the same
+    /// host-split parse surface as queue/search — new rows are new hosts,
+    /// never divergent query shapes.
+    case openLiked, openListenLater
     /// feat 94 链接直达: a shared youtubemusic://track?bvid=BV... URL drops
     /// the recipient straight onto the track, the same contract Spotlight
     /// continuation rides (queue hit plays in place, else appends+plays).
@@ -2392,6 +2396,10 @@ enum WidgetCommand: Equatable {
             return .openQueue
         case "search":
             return .openSearch
+        case "liked":
+            return .openLiked
+        case "listenlater":
+            return .openListenLater
         case commandHost:
             let action = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?

@@ -1750,6 +1750,12 @@ final class MusicPlayerModel {
             presentedSheet = .queue
         case .openSearch:
             isSearchPresented = true
+        case .openLiked:
+            // feat 116 大尺寸小组件: the large tile's catalog rows land on
+            // the same sheets the library UI presents.
+            presentedSheet = .liked
+        case .openListenLater:
+            presentedSheet = .listenLater
         case .playPause:
             togglePlayback()
         case .next:

@@ -4764,6 +4764,20 @@ struct CorePlaybackTests {
                      "legacy queue entry stays routable")
         precondition(cmd("youtubemusic://search") == .openSearch,
                      "legacy search entry stays routable")
+        // feat 116 大尺寸小组件: 大号卡面的曲库行与队列/搜索同走 host
+        // 分流 — 新行是新 host, 不是第二套 query 形状。
+        precondition(cmd("youtubemusic://liked") == .openLiked,
+                     "liked host routes to .openLiked")
+        precondition(cmd("youtubemusic://listenlater") == .openListenLater,
+                     "listenlater host routes to .openListenLater")
+        precondition(cmd("youtubemusic://LIKED") == .openLiked,
+                     "liked host is case-insensitive")
+        precondition(cmd("youtubemusic://ListenLater") == .openListenLater,
+                     "listenlater host is case-insensitive")
+        precondition(cmd("youtubemusic://likeds") == nil,
+                     "near-miss liked host stays a foreground-only no-op")
+        precondition(cmd("youtubemusic://listen") == nil,
+                     "near-miss listenlater host stays a foreground-only no-op")
         precondition(cmd("youtubemusic://open") == nil,
                      "open host stays a foreground-only no-op")
         precondition(cmd("youtubemusic://bogus") == nil,

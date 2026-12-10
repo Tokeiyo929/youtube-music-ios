@@ -55,6 +55,26 @@ struct WidgetRootView: View {
                     .background(RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.80, green: 0.11, blue: 0.15)))
             }
             .containerBackground(for: .widget) { Color(red: 0.08, green: 0.08, blue: 0.10) }
+        } else if family == .systemLarge {
+            // feat 116 大尺寸: the medium's three-row face grows two
+            // catalog rows — liked / listen later ride the same host
+            // parse surface (youtubemusic://liked, //listenlater), so
+            // the large tile is the medium plus rows, never a second
+            // router.
+            VStack(alignment: .leading, spacing: 12) {
+                Link(destination: URL(string: "youtubemusic://open")!) {
+                    Label("正在播放", systemImage: "play.circle.fill")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.80, green: 0.11, blue: 0.15)))
+                }
+                WidgetLink(title: "播放队列", icon: "list.bullet", destination: "youtubemusic://queue")
+                WidgetLink(title: "搜索", icon: "magnifyingglass", destination: "youtubemusic://search")
+                WidgetLink(title: "喜欢的歌曲", icon: "heart.fill", destination: "youtubemusic://liked")
+                WidgetLink(title: "稍后听", icon: "bookmark.fill", destination: "youtubemusic://listenlater")
+            }
+            .containerBackground(for: .widget) { Color(red: 0.08, green: 0.08, blue: 0.10) }
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 Link(destination: URL(string: "youtubemusic://open")!) {
@@ -78,8 +98,8 @@ struct QuickPlayWidget: Widget {
             WidgetRootView(entry: entry)
         }
         .configurationDisplayName("快捷播放")
-        .description("直达正在播放、播放队列与搜索")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .description("直达正在播放、播放队列、搜索与曲库收藏")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
