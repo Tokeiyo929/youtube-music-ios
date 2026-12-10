@@ -2156,6 +2156,38 @@ struct CorePlaybackTests {
         let pair: [String: Double] = ["BVo1": epoch(8 * 86400 + 7200), "BVo2": epoch(8 * 86400 + 3600)]
         let pairGroups = LocalPlayHistory.groups(from: pair, now: now, calendar: calendar)
         precondition(pairGroups.count == 1 && pairGroups[0].label == "11月6日" && pairGroups[0].bvids == ["BVo2", "BVo1"], "same older day folds into one dated section, newest first")
+
+        // Feature 110's week mode: the same tally collapses onto calendar
+        // week starts. Pin firstWeekday to Monday so the boundary is
+        // deterministic instead of trusting the locale's first day. now is
+        // Tue 2023-11-14; 26d ago is Thu Oct 19 (week starting Mon Oct 16)
+        // and 400d ago is Mon Oct 10 2022 — the label comes from the
+        // period start, not the play date (10月16日 vs 10月19日 pins that).
+        calendar.firstWeekday = 2
+        let weekTally: [String: Double] = [
+            "BVw1": epoch(3600),
+            "BVw2": epoch(26 * 86400),
+            "BVw3": epoch(400 * 86400),
+        ]
+        let weekGroups = LocalPlayHistory.groups(from: weekTally, now: now, calendar: calendar, granularity: .week)
+        precondition(weekGroups.map(\.label) == ["本周", "10月16日", "10月10日"], "week mode: relative names for this/last week, period-start date labels beyond")
+        precondition(weekGroups.map(\.bvids) == [["BVw1"], ["BVw2"], ["BVw3"]], "week mode keeps one section per distinct week")
+
+        // Month mode: 26d ago is October (上个月), 400d ago crosses a year
+        // so its fallback carries the year.
+        let monthTally: [String: Double] = [
+            "BVm1": epoch(3600),
+            "BVm2": epoch(26 * 86400),
+            "BVm3": epoch(400 * 86400),
+        ]
+        let monthGroups = LocalPlayHistory.groups(from: monthTally, now: now, calendar: calendar, granularity: .month)
+        precondition(monthGroups.map(\.label) == ["本月", "上个月", "2022年10月"], "month mode: relative names, year+month fallback beyond last month")
+
+        // Two November plays fold into one 本月 section, newest first —
+        // the same fold rule as the day path.
+        let monthPair: [String: Double] = ["BVp1": epoch(2 * 86400), "BVp2": epoch(86400)]
+        let monthPairGroups = LocalPlayHistory.groups(from: monthPair, now: now, calendar: calendar, granularity: .month)
+        precondition(monthPairGroups.count == 1 && monthPairGroups[0].label == "本月" && monthPairGroups[0].bvids == ["BVp2", "BVp1"], "month mode folds same-month plays into one section, newest first")
     }
 
     /// The record-time title snapshot (the radio seeds' 标题落存储

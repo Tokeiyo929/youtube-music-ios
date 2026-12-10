@@ -1816,6 +1816,14 @@ enum LocalPlayHistory {
         return tally
     }
 
+    /// The History page's bucketing granularity selector (feature 110's
+    /// week/month aggregation): day is YTM's own calendar shape, week and
+    /// month collapse the same tally onto calendar week/month starts so
+    /// long-range listening reads as fewer, larger sections.
+    enum HistoryBucket: String, CaseIterable {
+        case day, week, month
+    }
+
     /// YouTube Music's grouped History, calendar-shaped: 今天 and 昨天
     /// stand alone, every day inside the past week shows its weekday
     /// (周三…, one section per distinct day), and older days collapse to
@@ -1824,7 +1832,17 @@ enum LocalPlayHistory {
     /// calendar comes in as a parameter so the core test layer pins the
     /// bucketing in a fixed timezone instead of trusting the CI runner's
     /// local date.
-    static func groups(from tally: [String: Double], now: Date = Date(), calendar: Calendar = .current) -> [PlayHistoryGroup] {
+    ///
+    /// `granularity` (feature 110) reroutes the same tally: week/month
+    /// modes bucket on the calendar period's start (the dateInterval start
+    /// survives DST and month-length drift, unlike -30*day arithmetic),
+    /// keep the same newest-first section order and newest-play-first
+    /// entries, and drop empty periods the same way. The current/previous
+    /// period gets a relative name (本周/上周, 本月/上个月); older periods
+    /// fall back to the period-start date label (weeks) or year+month
+    /// (months — always carrying the year because the fallback can cross
+    /// one). The default `.day` keeps the original YTM shape byte-for-byte.
+    static func groups(from tally: [String: Double], now: Date = Date(), calendar: Calendar = .current, granularity: HistoryBucket = .day) -> [PlayHistoryGroup] {
         let day: TimeInterval = 86400
         var dayOrder: [Date] = []
         var byDay: [Date: (label: String, bvids: [String])] = [:]
@@ -1850,9 +1868,57 @@ enum LocalPlayHistory {
             }
             byDay[dayStart]!.bvids.append(bvid)
         }
-        return dayOrder.compactMap { dayStart in
+        let dayGroups = dayOrder.compactMap { dayStart in
             guard let bucket = byDay[dayStart], !bucket.bvids.isEmpty else { return nil }
             return PlayHistoryGroup(id: dayStart, label: bucket.label, bvids: bucket.bvids)
+        }
+        if granularity == .day { return dayGroups }
+
+        // Week/month modes: bucket on the calendar period's start, keep
+        // the same tally-sorted (newest play first) entry order and the
+        // same newest-period-first section order, and drop empty periods
+        // the same way the day path does.
+        var periodOrder: [Date] = []
+        var byPeriod: [Date: (label: String, bvids: [String])] = [:]
+        let unit: Calendar.Component = granularity == .week ? .weekOfYear : .month
+        // calendar.date(byAdding:) (not -30*day arithmetic) so the previous
+        // period lands in the right period even across 28..31-day months.
+        let previous = calendar.date(byAdding: unit, value: -1, to: now) ?? now.addingTimeInterval(-7 * 86400)
+        for (bvid, epoch) in tally.sorted(by: { $0.value > $1.value }) {
+            let played = Date(timeIntervalSince1970: epoch)
+            let periodStart = calendar.dateInterval(of: unit, for: played)?.start ?? calendar.startOfDay(for: played)
+            let label: String
+            switch granularity {
+            case .week:
+                if calendar.isDate(played, equalTo: now, toGranularity: .weekOfYear) {
+                    label = "本周"
+                } else if calendar.isDate(played, equalTo: previous, toGranularity: .weekOfYear) {
+                    label = "上周"
+                } else {
+                    let parts = calendar.dateComponents([.month, .day], from: periodStart)
+                    label = "\(parts.month ?? 0)月\(parts.day ?? 0)日"
+                }
+            case .month:
+                if calendar.isDate(played, equalTo: now, toGranularity: .month) {
+                    label = "本月"
+                } else if calendar.isDate(played, equalTo: previous, toGranularity: .month) {
+                    label = "上个月"
+                } else {
+                    let parts = calendar.dateComponents([.year, .month], from: periodStart)
+                    label = "\(parts.year ?? 0)年\(parts.month ?? 0)月"
+                }
+            case .day:
+                continue // unreachable: the day path already returned
+            }
+            if byPeriod[periodStart] == nil {
+                periodOrder.append(periodStart)
+                byPeriod[periodStart] = (label, [])
+            }
+            byPeriod[periodStart]!.bvids.append(bvid)
+        }
+        return periodOrder.compactMap { periodStart in
+            guard let bucket = byPeriod[periodStart], !bucket.bvids.isEmpty else { return nil }
+            return PlayHistoryGroup(id: periodStart, label: bucket.label, bvids: bucket.bvids)
         }
     }
 

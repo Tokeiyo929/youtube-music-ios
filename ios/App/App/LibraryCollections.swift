@@ -4,13 +4,17 @@ struct HistoryPage: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    // Feature 110's bucketing granularity, persisted like YTM remembers
+    // your last History view; the smoke probe writes this key directly and
+    // re-presents the page so the first render shows the new bucketing.
+    @AppStorage("historyBucket") private var bucket: LocalPlayHistory.HistoryBucket = .day
 
     var body: some View {
         let entries = player.recentBvids
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let titles = LocalPlayHistory.titleSnapshots()
         let covers = LocalPlayHistory.picSnapshots()
-        let groups = term.isEmpty ? LocalPlayHistory.groups(from: player.historyTally()) : []
+        let groups = term.isEmpty ? LocalPlayHistory.groups(from: player.historyTally(), granularity: bucket) : []
         let matches = LocalPlayHistory.filtering(bvids: entries, query: term) { bvid in
             let track = player.libraryTrack(bvid: bvid)
             let title = player.displayName(for: bvid, fallback: track?.title ?? titles[bvid] ?? bvid)
@@ -56,6 +60,13 @@ struct HistoryPage: View {
                             get: { player.isWatchHistoryPaused },
                             set: { player.setWatchHistoryPaused($0) }
                         ))
+                        Picker("聚合粒度", selection: $bucket) {
+                            ForEach(LocalPlayHistory.HistoryBucket.allCases, id: \.self) { mode in
+                                Text(mode == .day ? "按天" : mode == .week ? "按周" : "按月")
+                                    .tag(mode)
+                            }
+                        }
+                        .pickerStyle(.inline)
                         Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
                             .disabled(entries.isEmpty)
                     } label: {
