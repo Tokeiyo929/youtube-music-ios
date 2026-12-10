@@ -1516,9 +1516,14 @@ struct CorePlaybackTests {
             "an hour-prefixed chain parses whole and leaves no 34:56 residue")
         precondition(secondsOf("1:2:34") == [3754],
             "an unpadded h:m:s chain parses to exact seconds (1:02:34)")
-        // A stamp preceded by a digit is suppressed.
-        precondition(secondsOf("P39:59").isEmpty,
-            "a match whose left neighbour is a digit is suppressed (P3 9:59 with a space stays a real stamp)")
+        // A stamp preceded by a digit is suppressed: the regex re-anchors
+        // inside the digit run, so "track123:45" matches from "23" whose
+        // left neighbour "1" is a digit.
+        precondition(secondsOf("track123:45").isEmpty,
+            "a match whose left neighbour is a digit is suppressed")
+        // 对照: 空格分隔的分P前缀不触发守卫, 保持真时间戳。
+        precondition(secondsOf("P3 9:59") == [599],
+            "a space-separated P3 9:59 stays a real stamp")
         // Multi-line desc keeps parse order; plain lines stay one segment.
         let multi = BiliVideoDetail.descSegments("纯文字行\n第一段 0:10\n第二段 2:20")
         precondition(multi.count == 3
