@@ -68,65 +68,6 @@ struct SiriListenLaterIntent: AudioPlaybackIntent {
     }
 }
 
-/// 语音短语的声明面（同 MusicShortcuts 的形状约束）：applicationName
-/// 必须出现短语才过系统校验；安装时静态注册，快捷指令面板里可关。
-/// play 系短语的触发词压在与锁屏遥控一致的方向——"继续"对应 play。
-struct VoicePlaybackShortcuts: AppShortcutsProvider {
-    @AppShortcutsBuilder
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: SiriResumeIntent(),
-            phrases: [
-                "用 \(.applicationName) 继续播放",
-                "继续播放 在 \(.applicationName)",
-            ],
-            shortTitle: "继续播放",
-            systemImageName: "play.fill"
-        )
-        AppShortcut(
-            intent: SiriPauseIntent(),
-            phrases: [
-                "用 \(.applicationName) 暂停播放",
-                "暂停播放 在 \(.applicationName)",
-            ],
-            shortTitle: "暂停播放",
-            systemImageName: "pause.fill"
-        )
-        AppShortcut(
-            intent: SiriNextIntent(),
-            phrases: [
-                "用 \(.applicationName) 播放下一首",
-                "下一首 在 \(.applicationName)",
-            ],
-            shortTitle: "下一首",
-            systemImageName: "forward.end.fill"
-        )
-        AppShortcut(
-            intent: SiriPrevIntent(),
-            phrases: [
-                "用 \(.applicationName) 播放上一首",
-                "上一首 在 \(.applicationName)",
-            ],
-            shortTitle: "上一首",
-            systemImageName: "backward.end.fill"
-        )
-        AppShortcut(
-            intent: SiriLikeIntent(),
-            phrases: [
-                "用 \(.applicationName) 收藏这首歌",
-                "收藏这首歌 在 \(.applicationName)",
-            ],
-            shortTitle: "收藏这首歌",
-            systemImageName: "heart.fill"
-        )
-        AppShortcut(
-            intent: SiriListenLaterIntent(),
-            phrases: [
-                "用 \(.applicationName) 稍后听这首歌",
-                "稍后听这首歌 在 \(.applicationName)",
-            ],
-            shortTitle: "稍后听这首歌",
-            systemImageName: "clock.badge.checkmark"
-        )
-    }
-}
+// 语音短语声明面在 MusicShortcuts（PlayMusicIntents.swift）——
+// AppShortcutsProvider 每 app 只允许一个 conform，VoicePlaybackShortcuts
+// 独立声明在 appintentsmetadataprocessor 直接拒绝（48630517415 取证）。

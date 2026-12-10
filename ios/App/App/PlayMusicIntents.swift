@@ -24,6 +24,11 @@ struct PlayMusicIntent: AppIntent {
 /// Siri 短语的声明面：applicationName 必须出现，短语才通过系统校验；
 /// 关键词留成可替换槽位，让"用 xx 播放 yy"直接带着参数起播。协议要求
 /// appShortcuts 是静态属性，短语在安装时静态注册。
+/// feat 124 语音播控短语的声明面并入此处：AppShortcutsProvider 每 app
+/// 只允许一个 conform（appintentsmetadataprocessor 硬校验，双声明 CI 红：
+/// "Only 1 ... is allowed per app"），故 VoicePlaybackShortcuts 不可独立
+/// 存在。applicationName 必须出现短语才过系统校验；play 系短语的触发词
+/// 压在与锁屏遥控一致的方向——"继续"对应 play。
 struct MusicShortcuts: AppShortcutsProvider {
     @AppShortcutsBuilder
     static var appShortcuts: [AppShortcut] {
@@ -53,6 +58,60 @@ struct MusicShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "播放固定源",
             systemImageName: "play.square.stack"
+        )
+        AppShortcut(
+            intent: SiriResumeIntent(),
+            phrases: [
+                "用 \(.applicationName) 继续播放",
+                "继续播放 在 \(.applicationName)",
+            ],
+            shortTitle: "继续播放",
+            systemImageName: "play.fill"
+        )
+        AppShortcut(
+            intent: SiriPauseIntent(),
+            phrases: [
+                "用 \(.applicationName) 暂停播放",
+                "暂停播放 在 \(.applicationName)",
+            ],
+            shortTitle: "暂停播放",
+            systemImageName: "pause.fill"
+        )
+        AppShortcut(
+            intent: SiriNextIntent(),
+            phrases: [
+                "用 \(.applicationName) 播放下一首",
+                "下一首 在 \(.applicationName)",
+            ],
+            shortTitle: "下一首",
+            systemImageName: "forward.end.fill"
+        )
+        AppShortcut(
+            intent: SiriPrevIntent(),
+            phrases: [
+                "用 \(.applicationName) 播放上一首",
+                "上一首 在 \(.applicationName)",
+            ],
+            shortTitle: "上一首",
+            systemImageName: "backward.end.fill"
+        )
+        AppShortcut(
+            intent: SiriLikeIntent(),
+            phrases: [
+                "用 \(.applicationName) 收藏这首歌",
+                "收藏这首歌 在 \(.applicationName)",
+            ],
+            shortTitle: "收藏这首歌",
+            systemImageName: "heart.fill"
+        )
+        AppShortcut(
+            intent: SiriListenLaterIntent(),
+            phrases: [
+                "用 \(.applicationName) 稍后听这首歌",
+                "稍后听这首歌 在 \(.applicationName)",
+            ],
+            shortTitle: "稍后听这首歌",
+            systemImageName: "clock.badge.checkmark"
         )
     }
 }
