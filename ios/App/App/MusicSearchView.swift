@@ -727,13 +727,29 @@ struct SeasonDetailView: View {
                 }
                 .disabled(tracks.isEmpty || savedAsPlaylist)
             }
-            Section {
-                ForEach(season.items, id: \.bvid) { item in
-                    RemoteTrackRow(item: item, cid: season.cids[item.bvid], album: season.title,
-                                   showsPlayCount: false, afterPlay: { dismiss() })
+            if season.sections.count > 1 {
+                // feat 137 合集分节导航：≥2 个非空分节按分节拆 List
+                // Section，分节名做 header；分节名缺失兜底「第 n 节」。
+                // 行播放按 bvid+cid 自解析，拆分节不影响入队/播控。
+                ForEach(Array(season.sections.enumerated()), id: \.offset) { index, section in
+                    Section {
+                        ForEach(section.items, id: \.bvid) { item in
+                            RemoteTrackRow(item: item, cid: season.cids[item.bvid], album: season.title,
+                                           showsPlayCount: false, afterPlay: { dismiss() })
+                        }
+                    } header: {
+                        Text(section.title.isEmpty ? "第 \(index + 1) 节" : section.title)
+                    }
                 }
-            } header: {
-                Text("\(season.items.count) 集")
+            } else {
+                Section {
+                    ForEach(season.items, id: \.bvid) { item in
+                        RemoteTrackRow(item: item, cid: season.cids[item.bvid], album: season.title,
+                                       showsPlayCount: false, afterPlay: { dismiss() })
+                    }
+                } header: {
+                    Text("\(season.items.count) 集")
+                }
             }
         }
         .listStyle(.plain)

@@ -4560,6 +4560,41 @@ struct CorePlaybackTests {
         precondition(BiliSeason.decode(Data(seasonJSON.utf8))?.cids["BV2b"] == 510795623,
                      "the static season entry shares the fixture")
 
+        // feat 137 合集分节：sections[].title 随行走通，本节落行成功
+        // 才成节；丢光行的节整节丢弃（同款 fixture 第二节只有无时长
+        // 集），flat items 不受分节影响。分节名缺失归空串不炸。
+        let seasonSections = season?.sections ?? []
+        precondition(seasonSections.count == 1, "a section whose rows all drop is not a section")
+        precondition(seasonSections[0].title == "", "an absent section title lands empty, not a crash")
+        precondition(seasonSections[0].items.count == 2 && seasonSections[0].items[0].bvid == "BV1HS4y1r7Pn",
+                     "a surviving section mirrors the flat row order")
+
+        // 分节标题 decode + 跨节重复集：第二节把 BVe1 重播一遍，flat
+        // 行数是并集（重复各留一行），cids 仍首胜取首节 cid。
+        let twoSeasonJSON = """
+        {"code":0,"data":{"ugc_season":{"season_id":7,"title":"双节","sections":[
+        {"title":"正片","episodes":[{"bvid":"BVe1","cid":11,"title":"e1","arc":{"duration":100}},{"bvid":"BVe2","cid":12,"title":"e2","arc":{"duration":101}}]},
+        {"title":"花絮","episodes":[{"bvid":"BVe1","cid":19,"title":"e1-花絮","arc":{"duration":102}},{"bvid":"BVe3","cid":"13","title":"e3","arc":{"duration":"103"}}]}]}}}
+        """
+        let twoSeason = BiliSeason.decode(Data(twoSeasonJSON.utf8))
+        let twoSections = twoSeason?.sections ?? []
+        precondition(twoSections.count == 2 && twoSections[0].title == "正片" && twoSections[1].title == "花絮",
+                     "section titles decode in order")
+        precondition(twoSections[0].items.count == 2 && twoSections[1].items.count == 2,
+                     "a repeat episode keeps one row per section")
+        precondition(twoSections[1].items[0].bvid == "BVe1" && twoSections[1].items[1].durationSeconds == 103,
+                     "string-drifted cid/duration still map inside a section")
+        let twoCids = twoSeason?.cids ?? [:]
+        precondition(twoCids["BVe1"] == 11 && twoCids.count == 3,
+                     "cross-section repeats keep the first-seen cid")
+        precondition(twoSeason?.items.count == 4, "flat rows stay the union; sections only re-group")
+
+        // 显式 memberwise 构造器（init(from:) 在主体杀掉了隐式合成，
+        // probe 构造合集面全靠 extension 这份）：sections 缺省空。
+        let synthesized = BiliSeason(id: 9, title: "合成", items: [], cids: [:])
+        precondition(synthesized.sections.isEmpty && synthesized.id == 9,
+                     "the extension memberwise init defaults sections empty")
+
         // 分P（view 的 data.pages）decode：同一 bvid 下的页列表。真实
         // 形状实证（BV1fx411N7bU 周杰伦演唱会 200 P）：每页顶层带
         // cid/page/part/duration。漂移行（cid/duration 字符串形状）

@@ -458,6 +458,14 @@ struct BiliVideoDetail: Equatable {
 
 // MARK: - 合集
 
+/// ugc_season sections[] 的一节：标题 + 本节落行的集。plain struct
+/// 不做 Decodable——episode→行映射只在 BiliSeason.init(from:) 走
+/// 一遍，分节随行收拢，避免第二份解码器漂移。
+struct BiliSeasonSection: Equatable {
+    let title: String
+    let items: [BiliSearchItem]
+}
+
 /// view 响应 data.ugc_season：视频所属合集（YTM 专辑页的对应物）。
 /// 实测（BV147kWzTEkh 自制地图系列，528 集）单次 view 响应即全量
 /// 带出全部剧集挂在 sections[].episodes[] 下，无需翻页；每集自带
@@ -472,6 +480,9 @@ struct BiliSeason: Equatable, Decodable {
     let items: [BiliSearchItem]
     /// bvid → 合集内 cid：入队时现成，跳过 firstCID 请求。
     let cids: [String: UInt64]
+    /// 分节行（feat 137 合集分节导航）：只收落行成功的集，空分节
+    /// 丢弃——单分节/无分节时为空，UI 侧按 count>1 才切分节形态。
+    let sections: [BiliSeasonSection]
 
     private struct Episode: Decodable {
         let bvid: String
@@ -523,7 +534,7 @@ struct BiliSeason: Equatable, Decodable {
     private struct AnyElement: Decodable { init(from decoder: Decoder) throws {} }
 
     enum CodingKeys: String, CodingKey { case seasonId = "season_id", title, sections }
-    enum SectionKeys: String, CodingKey { case episodes }
+    enum SectionKeys: String, CodingKey { case title, episodes }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -536,24 +547,29 @@ struct BiliSeason: Equatable, Decodable {
         // episodes 收拢自 sections[].episodes[]：形状异常的 section
         // 跳过，单集解不出丢行（AnyElement 垫游标）
         var rows: [Episode] = []
+        var grouped: [(title: String, episodes: [Episode])] = []
         if var sections = try? c.nestedUnkeyedContainer(forKey: .sections) {
             while !sections.isAtEnd {
                 if let section = try? sections.nestedContainer(keyedBy: SectionKeys.self),
                    var list = try? section.nestedUnkeyedContainer(forKey: .episodes) {
+                    var group: [Episode] = []
                     while !list.isAtEnd {
                         if let ep = try? list.decode(Episode.self) {
                             rows.append(ep)
+                            group.append(ep)
                         } else {
                             _ = try? list.decode(AnyElement.self)
                         }
                     }
+                    grouped.append((title: (try? section.decodeIfPresent(String.self, forKey: .title)) ?? "",
+                                    episodes: group))
                 } else {
                     // 坏 section 不前进游标，垫一行跳过，否则死循环
                     _ = try? sections.decode(AnyElement.self)
                 }
             }
         }
-        let mapped = rows.compactMap { ep -> (BiliSearchItem, UInt64)? in
+        func row(for ep: Episode) -> (BiliSearchItem, UInt64)? {
             guard !ep.bvid.isEmpty, ep.cid != 0, let seconds = ep.seconds, seconds > 0 else { return nil }
             let row = BiliSearchItem(
                 bvid: ep.bvid,
@@ -565,9 +581,16 @@ struct BiliSeason: Equatable, Decodable {
             )
             return (row, ep.cid)
         }
+        let mapped = rows.compactMap(row(for:))
         items = mapped.map(\.0)
         // 同一视频可能在多个 section 重复出现，取首个
         cids = Dictionary(mapped.map { ($0.0.bvid, $0.1) }, uniquingKeysWith: { first, _ in first })
+        // 分节只收落行成功的集；空分节丢弃。flat items 与 cids 语义
+        // 不变——分节是平铺之上的分组视图，重复集各节各留一行。
+        sections = grouped.compactMap { group -> BiliSeasonSection? in
+            let groupItems = group.episodes.compactMap(row(for:)).map(\.0)
+            return groupItems.isEmpty ? nil : BiliSeasonSection(title: group.title, items: groupItems)
+        }
     }
 
     /// view 全响应的静态入口（core 测试用 fixture 走同一入口）。
@@ -580,6 +603,20 @@ struct BiliSeason: Equatable, Decodable {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
               let season = payload.data?.ugc_season, !season.items.isEmpty else { return nil }
         return season
+    }
+}
+
+extension BiliSeason {
+    /// 显式成员构造器：init(from:) 写在主体里杀掉了隐式 memberwise
+    /// 合成（自定义 init 只要在主体声明就抑制，放 extension 才不），
+    /// probe/钉测直接构造合集面全靠它。sections 缺省空——单分节
+    /// 调用方免传。
+    init(id: Int64, title: String, items: [BiliSearchItem], cids: [String: UInt64], sections: [BiliSeasonSection] = []) {
+        self.id = id
+        self.title = title
+        self.items = items
+        self.cids = cids
+        self.sections = sections
     }
 }
 

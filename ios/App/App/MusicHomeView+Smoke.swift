@@ -1098,6 +1098,14 @@ extension MusicHomeView {
             // 无网络腿; finishSmoke 终局自 135 移交。
             print("HARNESS seasonSaveProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeasonSaveProbe() }
+        }, seasonSectionProbe: {
+            // 137-season-section (feat 137 合集分节导航) 尾窗: 136 移交
+            // 链尾后走单拍——双分节合成 BiliSeason (正片两集+花絮一集)
+            // 挂 .season sheet, ≥2 非空分节切分节形态 (分节名 header 拆
+            // List Section), 还原清 sheet 净零; 本体无网络腿; finishSmoke
+            // 终局自 136 移交。
+            print("HARNESS seasonSectionProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSeasonSectionProbe() }
         })
     }
 
@@ -6070,9 +6078,56 @@ extension MusicHomeView {
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("season save probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (136 移交自 135)。
-        TestHarness.finishSmoke()
+        // done.txt 单点终局: 移交 137 (尾窗单点铁律, 全仓只留链尾一处)。
         TestHarness.writeMarker(mode: "smoke", name: "136-season-save-restored")
+    }
+
+    // 137-season-section (feat 137 合集分节导航): 链尾单拍净零探测——
+    // 双分节合成 BiliSeason (正片两集+花絮一集) 挂 .season sheet, ≥2
+    // 非空分节切分节形态 (分节名 header 拆 List Section, 分节行渲染
+    // 走真实呈现链), 分节名经 note 链报 (判据不走截图猜); 还原清 sheet
+    // 净零; 本体无网络腿; done.txt 终局自 136 移交。
+    func runSeasonSectionProbe() async {
+        // 链门: 136 的 restored marker (双门分离契约)。
+        print("HARNESS seasonSectionProbe: waiting for 136 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("136-season-save-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+
+        // 单拍: 分节形态合集面——两节 header + 三行。
+        print("HARNESS seasonSectionProbe: presenting sectioned season sheet"); fflush(stdout)
+        let items = [
+            BiliSearchItem(bvid: "BV1probeSection01", title: "probe section ep one", author: "probe uploader",
+                           durationSeconds: 305, pic: nil, play: 12000),
+            BiliSearchItem(bvid: "BV1probeSection02", title: "probe section ep two", author: "probe uploader",
+                           durationSeconds: 642, pic: nil, play: 8000),
+            BiliSearchItem(bvid: "BV1probeSection03", title: "probe section behind scene", author: "probe uploader",
+                           durationSeconds: 198, pic: nil, play: 5000),
+        ]
+        let cids: [String: UInt64] = [
+            "BV1probeSection01": 13701, "BV1probeSection02": 13702, "BV1probeSection03": 13703,
+        ]
+        let season = BiliSeason(id: 137, title: "probeSectionSet", items: items, cids: cids, sections: [
+            BiliSeasonSection(title: "正片", items: [items[0], items[1]]),
+            BiliSeasonSection(title: "花絮", items: [items[2]]),
+        ])
+        player.presentedSheet = .season(season)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("season sections presented sections=2 rows=3 titles=正片|花絮")
+        TestHarness.writeMarker(mode: "smoke", name: "137-season-section")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("137-season-section") { cont.resume() }
+        }
+
+        // 还原: 清 sheet 净零; 队列/播放/store 本 probe 全程未碰。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("season section probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (137 移交自 136)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "137-season-section-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
