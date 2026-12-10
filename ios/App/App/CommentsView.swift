@@ -15,6 +15,21 @@ struct CommentsView: View {
     @State private var errorMessage: String?
     @State private var sortMode = CommentSort.hot
 
+    // feat 103 评论发表：草稿、回复目标与发送流转收在 sheet 级（输入栏
+    // 是全 sheet 单例，行级状态教训只适用于列表行自己的展开/点赞态）。
+    @State private var draft = ""
+    @State private var replyTarget: ReplyTarget?
+    @State private var isPosting = false
+    @State private var postHint: String?
+
+    /// 回复目标：root=根评论 rpid，parent=直接回复的 rpid（行内回复
+    /// 两值同根）。name 只用于占位文案。
+    struct ReplyTarget: Equatable {
+        let root: Int64
+        let parent: Int64
+        let name: String
+    }
+
     private enum FetchStage { case first, more }
 
     /// mode=3 热门序（端点缺省）、mode=2 时间序（2026-12-05 探针：
@@ -33,12 +48,17 @@ struct CommentsView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if comments.isEmpty {
-                    emptyState
-                } else {
-                    listState
+            VStack(spacing: 0) {
+                Group {
+                    if comments.isEmpty {
+                        emptyState
+                    } else {
+                        listState
+                    }
                 }
+                // feat 103 发表/回复输入栏常驻底部；空态也有落点（没有
+                // 评论的场景恰恰最想发第一条）。
+                inputBar
             }
             .navigationTitle("评论")
             .navigationBarTitleDisplayMode(.inline)
@@ -75,12 +95,106 @@ struct CommentsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// feat 103 发表/回复输入栏。回复模式显示目标行与取消钮；提示行
+    /// 承载发送成败的确定文案（含未登录指引，同 101 行内 hint 风格）。
+    private var inputBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let target = replyTarget {
+                HStack(spacing: 6) {
+                    Text("回复 @\(target.name)")
+                        .font(.caption2)
+                        .foregroundStyle(Color.secondary)
+                    Button {
+                        replyTarget = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+                .padding(.horizontal, PlayerStyle.sidePadding)
+            }
+            if let hint = postHint {
+                Text(hint)
+                    .font(.caption2)
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+            }
+            HStack(spacing: 10) {
+                TextField(replyTarget.map { "回复 @\($0.name)：" } ?? "发条友善的评论", text: $draft, axis: .vertical)
+                    .font(.subheadline)
+                    .lineLimit(1...4)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(uiColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: 14))
+                Button {
+                    Task { await send() }
+                } label: {
+                    Text(isPosting ? "发送中" : "发送")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(CommentPost.isSendable(draft) && !isPosting ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(!CommentPost.isSendable(draft) || isPosting)
+            }
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// 行内回复入口把目标折成 ReplyTarget；非数字 rpid（smoke 种子行、
+    /// 服务端新形态）给确定提示不进回复态。
+    private func setReplyTarget(from comment: BiliComment) {
+        guard let rpid = Int64(comment.id) else {
+            postHint = "该行不是可回复的评论"
+            return
+        }
+        replyTarget = ReplyTarget(root: rpid, parent: rpid, name: comment.uname)
+    }
+
+    /// feat 103 发送：主楼或楼中楼按 replyTarget 分流。成败均给确定
+    /// 形态的输入栏文案（未登录/风控拒绝不吞错），成功后重拉首页把
+    /// 新评论从服务端带回来——发送回执只有 code，没有可乐观回填的
+    /// 评论体。
+    private func send() async {
+        guard CommentPost.isSendable(draft), !isPosting else { return }
+        isPosting = true
+        defer { isPosting = false }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentTarget = replyTarget
+        let outcome: BiliLikeOutcome
+        do {
+            if let target = currentTarget {
+                outcome = try await BiliDirectClient.shared.postReply(bvid: bvid, root: target.root, parent: target.parent, text: text)
+            } else {
+                outcome = try await BiliDirectClient.shared.postComment(bvid: bvid, text: text)
+            }
+        } catch {
+            outcome = .rejected
+        }
+        switch outcome {
+        case .ok:
+            draft = ""
+            postHint = currentTarget != nil ? "回复已发送" : "评论已发送"
+            replyTarget = nil
+            await load(.first)
+        case .notLoggedIn:
+            postHint = "未登录：在缓存设置粘贴 SESSDATA 与 bili_jct 后可评论"
+        case .rejected:
+            postHint = "发送被拒绝（风控或服务端），稍后再试"
+        }
+    }
+
     private var listState: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 sortChips
                 ForEach(comments) { comment in
-                    CommentRow(bvid: bvid, comment: comment)
+                    CommentRow(bvid: bvid, comment: comment, onReply: { target in
+                        setReplyTarget(from: target)
+                    })
                         .padding(.horizontal, PlayerStyle.sidePadding)
                     if comment.id != comments.last?.id { Divider().opacity(0.4) }
                 }
@@ -238,6 +352,8 @@ struct CommentsView: View {
 struct CommentRow: View {
     let bvid: String
     let comment: BiliComment
+    // feat 103 回复入口：行只上报被点的那条，目标折算收在父级输入栏。
+    private let onReply: ((BiliComment) -> Void)?
     @State private var isExpanded = false
     @State private var thread: [BiliComment]?
     @State private var threadFailed = false
@@ -249,9 +365,10 @@ struct CommentRow: View {
     @State private var hintText: String?
     @State private var isLikingInFlight = false
 
-    init(bvid: String, comment: BiliComment) {
+    init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil) {
         self.bvid = bvid
         self.comment = comment
+        self.onReply = onReply
         _liked = State(initialValue: comment.action == 1)
         _likeCount = State(initialValue: comment.like)
     }
@@ -287,6 +404,15 @@ struct CommentRow: View {
                         .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 }
                 Spacer(minLength: 0)
+                Button {
+                    onReply?(comment)
+                } label: {
+                    Image(systemName: "arrowshape.turn.up.left")
+                        .font(.caption2)
+                        .foregroundStyle(Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 10)
                 Button {
                     toggleLike()
                 } label: {

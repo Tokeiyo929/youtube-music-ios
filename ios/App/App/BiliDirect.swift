@@ -1562,6 +1562,63 @@ final class BiliDirectClient {
         print("COMMENT-LIKE reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         return .rejected
     }
+
+    /// feat 103 发表主楼评论：POST x/v2/reply/add。免 wbi 但必带 SESSDATA
+    /// + bili_jct（csrf），与 likeComment 同一 mutations 门禁。拒绝不抛错
+    /// 返回 outcome（-101 未登录 / 其他 code 风控或服务端拒绝），发送
+    /// 成败由 View 层按确定性形态展示。
+    func postComment(bvid: String, text: String) async throws -> BiliLikeOutcome {
+        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
+            return .notLoggedIn
+        }
+        guard let aid = BiliIDConverter.aid(from: bvid) else {
+            throw BiliDirectError.badBvid
+        }
+        let url = URL(string: "https://api.bilibili.com/x/v2/reply/add")!
+        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.httpBody = CommentPost.payload(aid: aid, text: text, csrf: jct).data(using: .utf8)
+        let (data, _) = try await session.data(for: r)
+        // 形状 {code: 0, message: "...", data: {rpid: ...}}；拒绝体同样
+        // 形但 code!=0，gaia 挑战(v_voucher)则完全没有 code。
+        struct Envelope: Decodable { let code: Int? }
+        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+            print("COMMENT-POST challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return .rejected
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        print("COMMENT-POST reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return .rejected
+    }
+
+    /// feat 103 发表楼中楼回复：POST x/v2/reply/reply/add。root=根评论
+    /// rpid，parent=直接回复的 rpid（行内回复时与 root 同值），plat=1
+    /// 是现行 web 端约定。
+    func postReply(bvid: String, root: Int64, parent: Int64, text: String) async throws -> BiliLikeOutcome {
+        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
+            return .notLoggedIn
+        }
+        guard let aid = BiliIDConverter.aid(from: bvid) else {
+            throw BiliDirectError.badBvid
+        }
+        let url = URL(string: "https://api.bilibili.com/x/v2/reply/reply/add")!
+        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.httpBody = CommentPost.replyPayload(aid: aid, root: root, parent: parent, text: text, csrf: jct).data(using: .utf8)
+        let (data, _) = try await session.data(for: r)
+        struct Envelope: Decodable { let code: Int? }
+        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+            print("COMMENT-REPLY challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return .rejected
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        print("COMMENT-REPLY reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return .rejected
+    }
 }
 
 /// feat 101 点赞结果的确定形态，View 层乐观回退按 outcome 分支。
@@ -1684,6 +1741,30 @@ enum CommentLike {
     static func countText(isLiked: Bool, initialLiked: Bool, count: Int) -> String {
         guard isLiked != initialLiked else { return String(count) }
         return String(isLiked ? count + 1 : max(0, count - 1))
+    }
+}
+
+/// feat 103 评论发表的纯函数面：POST body 的字段顺序、message 编码
+/// 与发送可点判据全收在 core。message 用与 wbi 同一 charset 的
+/// encodeURIComponent 级编码——表单里 & 和 = 会截断字段，CJK 原样
+/// 发出会撞风控面。
+enum CommentPost {
+    /// 主楼 body。oid=视频 aid，type=1（视频评论区）。
+    static func payload(aid: Int64, text: String, csrf: String) -> String {
+        let encoded = WbiSign.jsEncode(text)
+        return "oid=\(aid)&type=1&message=\(encoded)&csrf=\(csrf)"
+    }
+
+    /// 楼中楼 body。root=根评论 rpid，parent=直接回复的 rpid，
+    /// plat=1 现行 web 端约定。
+    static func replyPayload(aid: Int64, root: Int64, parent: Int64, text: String, csrf: String) -> String {
+        let encoded = WbiSign.jsEncode(text)
+        return "oid=\(aid)&type=1&root=\(root)&parent=\(parent)&message=\(encoded)&plat=1&csrf=\(csrf)"
+    }
+
+    /// 发送按钮可点判据：空/纯空白禁发（B 站会拒 message 空串）。
+    static func isSendable(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 

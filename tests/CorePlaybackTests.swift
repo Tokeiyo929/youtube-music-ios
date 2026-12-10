@@ -21,6 +21,7 @@ struct CorePlaybackTests {
         listenLaterChecks()
         biliFavChecks()
         commentLikeChecks()
+        commentPostChecks()
         dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
@@ -775,6 +776,28 @@ struct CorePlaybackTests {
             preconditionFailure("the thread like-state fixture decodes")
         }
         precondition(thread.comments[0].action == 1, "the full thread decodes the liked initial state")
+    }
+
+    /// feat 103 评论发表：CommentPost 纯函数面。body 字段顺序、message
+    /// 编码（JS encodeURIComponent 同 charset，与 wbi 一致）与发送可点
+    /// 判据在 core 钉死，View 层与 BiliDirect 方法只消费纯函数。
+    static func commentPostChecks() {
+        // 编码面：表单分隔符 & = 会截断字段，空格与 CJK 必须转义。
+        precondition(WbiSign.jsEncode("你好") == "%E4%BD%A0%E5%A5%BD", "CJK percent-encodes")
+        precondition(WbiSign.jsEncode("a&b=c d") == "a%26b%3Dc%20d", "form separators encode")
+        precondition(WbiSign.jsEncode("hi") == "hi", "ascii-safe text passes through")
+
+        // 主楼 body：oid/type/message/csrf 固定顺序。
+        precondition(CommentPost.payload(aid: 170001, text: "hi", csrf: "jct") == "oid=170001&type=1&message=hi&csrf=jct", "main body field order")
+        precondition(CommentPost.payload(aid: 1, text: "你好", csrf: "j") == "oid=1&type=1&message=%E4%BD%A0%E5%A5%BD&csrf=j", "main body encodes CJK message")
+
+        // 楼中楼 body：root/parent/plat=1 插在 message 前。
+        precondition(CommentPost.replyPayload(aid: 170001, root: 100, parent: 200, text: "x", csrf: "jct") == "oid=170001&type=1&root=100&parent=200&message=x&plat=1&csrf=jct", "reply body field order")
+
+        // 发送可点判据：空串与纯空白禁发，首尾空白裁掉后判。
+        precondition(CommentPost.isSendable(" hi ") == true, "trimmed non-empty is sendable")
+        precondition(CommentPost.isSendable("   ") == false, "whitespace-only is not sendable")
+        precondition(CommentPost.isSendable("") == false, "empty is not sendable")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's
