@@ -906,10 +906,22 @@ extension MusicHomeView {
             // net-zero, no API leg. The second seed row carries action=1,
             // putting the already-liked fill (thumb.fill + count) on the
             // same capture. Teardown closes the sheet and clears the seed
-            // + registry; finishSmoke's single finalizer moved here from
-            // 100. Body in runCommentLikeProbe().
+            // + registry; finishSmoke's single finalizer moved on from 100
+            // to 102. Body in runCommentLikeProbe().
             print("HARNESS commentLikeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCommentLikeProbe() }
+        }, playlistRadioProbe: {
+            // 102-playlist-radio: the playlist-detail menu 开始电台 window —
+            // waits for 101's restored marker (two-gate contract), drills
+            // saveQueueAsPlaylist + playPlaylistRadio on a throwaway
+            // radio-drill playlist (77/100 radio precedent, only network leg
+            // is the radio toggle's pull), asserts the pool/fold and
+            // restores the queue, then deletes the drill playlist.
+            // finishSmoke's single finalizer moved here from 101 — its
+            // done.txt write is this probe's own completion path. Body in
+            // runPlaylistRadioProbe().
+            print("HARNESS playlistRadioProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistRadioProbe() }
         })
     }
 
