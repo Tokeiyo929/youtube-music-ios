@@ -3571,6 +3571,16 @@ final class MusicPlayerModel {
         note("danmaku offset \(DanmakuSettings.offsetLabel(for: sanitized))")
     }
 
+    /// feat 107 弹幕高能条: the player page's strip toggle writes through
+    /// here — the same setter a harness probe drives — so the flag lands
+    /// in UserDefaults and the strip re-derives on the next render.
+    func setDanmakuHeatOn(_ on: Bool) {
+        guard on != danmakuHeatOn else { return }
+        danmakuHeatOn = on
+        UserDefaults.standard.set(on, forKey: "danmaku_heat")
+        note("danmaku heat \(on ? "开" : "关")")
+    }
+
     /// feat 49 画面比例: the fullscreen controls' gravity chip writes
     /// through here — the same setter a harness probe drives — so the
     /// mode lands in UserDefaults and the video layer re-derives its
@@ -3747,6 +3757,11 @@ final class MusicPlayerModel {
     /// re-drifting every session.
     private(set) var danmakuTimelineOffset = DanmakuSettings.sanitizedOffset(
         UserDefaults.standard.double(forKey: "danmaku_offset"))
+    /// feat 107 弹幕高能条: the player page's density strip toggle,
+    /// persisted like the danmaku knobs. Defaults on — the strip only
+    /// renders when the archive is non-empty, so the flag costs nothing on
+    /// tracks without danmaku.
+    private(set) var danmakuHeatOn = (UserDefaults.standard.object(forKey: "danmaku_heat") as? Bool) ?? true
     /// feat 49 画面比例: the fullscreen controls' gravity chip ("适应全屏" /
     /// "裁切填充"). Seeds sanitize whatever UserDefaults holds like the
     /// danmaku knobs, so a mangled stored value opens at the fit default.

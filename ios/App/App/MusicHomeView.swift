@@ -1055,6 +1055,15 @@ struct MusicHomeView: View {
         VStack(spacing: 2) {
             ScrubSlider(model: player, showsTimeLabels: true)
                 .padding(.horizontal, PlayerStyle.sidePadding)
+            // feat 107 弹幕高能条: B站 progress bar's density miniature,
+            // gated on the persisted toggle — the bucket computation only
+            // runs when the archive is non-empty and the duration is
+            // finite, so tracks without danmaku never pay for it.
+            if player.danmakuHeatOn {
+                DanmakuHeatStrip(buckets: DanmakuHeat.buckets(danmaku: player.danmaku,
+                                                              duration: player.duration))
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+            }
             HStack(spacing: 0) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                     .accessibilityValue(player.isShuffle ? "开启" : "关闭")

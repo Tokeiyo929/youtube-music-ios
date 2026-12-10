@@ -47,6 +47,7 @@ struct CorePlaybackTests {
         danmakuFontScaleChecks()
         danmakuPersistChecks()
         danmakuOffsetChecks()
+        danmakuHeatChecks()
         videoGravityChecks()
         backdropChecks()
         abLoopChecks()
@@ -1248,6 +1249,77 @@ struct CorePlaybackTests {
         precondition(
             DanmakuSettings.survivesKeywords("", blocked: ["高能"]),
             "an empty comment contains no keyword and survives"
+        )
+    }
+
+    /// feat 107 弹幕高能条 (DanmakuHeat.buckets): the density
+    /// normalization the player page's strip renders — equal time buckets,
+    /// peak-scaled heights, out-of-range comments dropped, and the
+    /// empty/zero-duration guards that hide the strip instead of drawing
+    /// a flat line.
+    static func danmakuHeatChecks() {
+        func close(_ actual: [Double], _ expected: [Double]) -> Bool {
+            guard actual.count == expected.count else { return false }
+            return zip(actual, expected).allSatisfy { abs($0 - $1) < 1e-9 }
+        }
+        // Guards: an empty archive, a non-positive duration (the
+        // free-floating clock state), and a zero bucket count all hide
+        // the strip.
+        precondition(
+            DanmakuHeat.buckets(danmaku: [], duration: 100).isEmpty,
+            "an empty archive hides the strip"
+        )
+        precondition(
+            DanmakuHeat.buckets(danmaku: [Danmaku(seconds: 5, mode: 1, color: 0, text: "a")],
+                                duration: 0).isEmpty,
+            "a zero duration hides the strip"
+        )
+        precondition(
+            DanmakuHeat.buckets(danmaku: [Danmaku(seconds: 5, mode: 1, color: 0, text: "a")],
+                                duration: 100, bucketCount: 0).isEmpty,
+            "a zero bucket count hides the strip"
+        )
+        // Single comment: its bucket is the peak (1.0), everything else 0.
+        let single = DanmakuHeat.buckets(
+            danmaku: [Danmaku(seconds: 55, mode: 1, color: 0, text: "a")],
+            duration: 100, bucketCount: 10)
+        precondition(close(single, [0, 0, 0, 0, 0, 1, 0, 0, 0, 0]),
+                     "one comment fills exactly its own bucket at 55s/100s/10")
+        // Two comments in separate buckets, equal counts: both read as
+        // the peak — normalization is against the busiest bucket, not the
+        // total count.
+        let even = DanmakuHeat.buckets(
+            danmaku: [Danmaku(seconds: 5, mode: 1, color: 0, text: "a"),
+                      Danmaku(seconds: 15, mode: 1, color: 0, text: "b")],
+            duration: 100, bucketCount: 10)
+        precondition(close(even, [1, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
+                     "two equal-count buckets both normalize to the peak")
+        // A cluster of three against a lone comment: the lone bucket
+        // scales to one third.
+        let cluster = DanmakuHeat.buckets(
+            danmaku: [Danmaku(seconds: 1, mode: 1, color: 0, text: "a"),
+                      Danmaku(seconds: 2, mode: 1, color: 0, text: "b"),
+                      Danmaku(seconds: 8, mode: 1, color: 0, text: "c"),
+                      Danmaku(seconds: 25, mode: 1, color: 0, text: "d")],
+            duration: 100, bucketCount: 10)
+        precondition(close(cluster, [1, 0, 1.0 / 3.0, 0, 0, 0, 0, 0, 0, 0]),
+                     "the busiest bucket is 1.0 and others scale against it")
+        // Out-of-range comments drop: at the duration itself, negative,
+        // and non-finite seconds never land in any bucket.
+        let dropped = DanmakuHeat.buckets(
+            danmaku: [Danmaku(seconds: 100, mode: 1, color: 0, text: "tail"),
+                      Danmaku(seconds: -1, mode: 1, color: 0, text: "neg"),
+                      Danmaku(seconds: .infinity, mode: 1, color: 0, text: "inf"),
+                      Danmaku(seconds: 45, mode: 1, color: 0, text: "in")],
+            duration: 100, bucketCount: 10)
+        precondition(close(dropped, [0, 0, 0, 0, 1, 0, 0, 0, 0, 0]),
+                     "seconds at, below, or beyond the duration drop out")
+        // No comment inside the duration leaves nothing to normalize —
+        // the strip hides rather than rendering all-zero bars.
+        precondition(
+            DanmakuHeat.buckets(danmaku: [Danmaku(seconds: 150, mode: 1, color: 0, text: "out")],
+                                duration: 100).isEmpty,
+            "a duration with no landing comment hides the strip"
         )
     }
 

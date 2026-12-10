@@ -584,3 +584,38 @@ enum DanmakuSettings {
         return entries.filter { $0.comment.mode == 4 || $0.lane < lanes }
     }
 }
+
+/// feat 107 弹幕高能条: B站 progress bar's 高能条 — the comment-density
+/// miniature under the scrubber. The archive splits into equal time
+/// buckets, each normalized against the busiest bucket, so the strip is a
+/// pure shape read off data the player already holds (no extra request).
+/// Kept pure so the core test layer pins the bucketing, and so the player
+/// page can recompute per render without touching playback state.
+enum DanmakuHeat {
+    /// 48 buckets ≈ one per 10 s on a 8-minute track: fine enough to show
+    /// the t=0 comment burst as a spike, coarse enough that the strip's
+    /// ~1.5pt bars stay drawable at the player column's width.
+    static let defaultBucketCount = 48
+
+    /// One density value per bucket in 0...1, normalized against the
+    /// busiest bucket (the site's own high-contrast read: the peak bar is
+    /// full height, everything else scales down). Comments past the
+    /// duration, negative, or non-finite drop out — the archive can
+    /// outlive a trimmed stream tail. Empty inputs, a non-positive
+    /// duration (the free-floating clock state), or a duration that no
+    /// comment lands inside return [] so the strip hides instead of
+    /// rendering a flat line.
+    static func buckets(danmaku: [Danmaku], duration: Double, bucketCount: Int = defaultBucketCount) -> [Double] {
+        guard bucketCount > 0, duration > 0, !danmaku.isEmpty else { return [] }
+        var counts = [Double](repeating: 0, count: bucketCount)
+        var peak = 0.0
+        for comment in danmaku {
+            guard comment.seconds.isFinite, comment.seconds >= 0, comment.seconds < duration else { continue }
+            let index = min(Int(comment.seconds / duration * Double(bucketCount)), bucketCount - 1)
+            counts[index] += 1
+            peak = max(peak, counts[index])
+        }
+        guard peak > 0 else { return [] }
+        return counts.map { $0 / peak }
+    }
+}

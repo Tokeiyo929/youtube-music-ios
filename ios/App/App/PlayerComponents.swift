@@ -415,3 +415,29 @@ private struct SubtitleLoginView: View {
         }
     }
 }
+
+/// feat 107 弹幕高能条: the density miniature under the player page's
+/// scrubber — one bar per time bucket, height normalized against the
+/// busiest bucket. Rendered straight off `DanmakuHeat.buckets` so the
+/// shape read lives in the core-pinned function and this view only draws.
+/// An empty bucket array (no archive, no finite duration, or the toggle
+/// off upstream) collapses to nothing rather than a flat line.
+struct DanmakuHeatStrip: View {
+    let buckets: [Double]
+
+    var body: some View {
+        if buckets.isEmpty {
+            Color.clear.frame(height: 0)
+        } else {
+            HStack(alignment: .bottom, spacing: 1.5) {
+                ForEach(buckets.indices, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Color.white.opacity(0.55))
+                        .frame(height: max(2, 18 * buckets[index]))
+                }
+            }
+            .frame(height: 18, alignment: .bottom)
+            .accessibilityLabel("弹幕高能条")
+        }
+    }
+}

@@ -234,6 +234,10 @@ private struct DanmakuSettingsDrawer: View {
     /// writes through the model's setter instead of a session-local
     /// channel, so the band survives relaunch.
     @Binding var areaRatio: Double
+    /// feat 107 高能条: persisted on the model like 显示区域 — the chip
+    /// flips the player page's density strip through the model's setter,
+    /// so the choice survives relaunch.
+    @Binding var heatOn: Bool
     /// The 屏蔽词 list lives on the model (persisted), so the drawer reads a
     /// snapshot and hands add/remove back through closures — same shape as
     /// the queue sheet's model handoffs.
@@ -289,6 +293,9 @@ private struct DanmakuSettingsDrawer: View {
             }
             chipRow(title: "显示区域", label: DanmakuSettings.areaLabel(for: areaRatio)) {
                 areaRatio = DanmakuSettings.nextAreaRatio(after: areaRatio)
+            }
+            chipRow(title: "高能条", label: heatOn ? "开" : "关") {
+                heatOn.toggle()
             }
             HStack(spacing: 10) {
                 modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
@@ -786,6 +793,13 @@ struct VideoFullscreenView: View {
                                       // next sample frame.
                                       areaRatio: Binding(get: { model.danmakuAreaRatio },
                                                          set: { model.setDanmakuAreaRatio($0) }),
+                                      // feat 107: 高能条 rides the same
+                                      // persisted-setter family as 显示区域,
+                                      // so the chip flip lands in
+                                      // UserDefaults and the player page's
+                                      // strip re-derives on the next render.
+                                      heatOn: Binding(get: { model.danmakuHeatOn },
+                                                      set: { model.setDanmakuHeatOn($0) }),
                                       keywords: model.danmakuKeywords,
                                       onAddKeyword: { model.addDanmakuKeyword($0) },
                                       onRemoveKeyword: { model.removeDanmakuKeyword($0) },
