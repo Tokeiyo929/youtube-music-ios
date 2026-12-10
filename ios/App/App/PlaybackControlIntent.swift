@@ -1,6 +1,9 @@
 import AppIntents
 import Foundation
 import WidgetKit
+#if canImport(ControlWidget)
+import ControlWidget
+#endif
 
 /// feat 120 锁屏/灵动岛播控的总线：AppIntent 按钮与正在跑的播放器之间
 /// 的进程内交接。与快捷指令的 UserDefaults 桥不同——播控按钮不能
@@ -66,8 +69,13 @@ struct PlaybackControlIntent: AudioPlaybackIntent {
 /// feat 123 控制中心：同一 intent 补 ControlActionIntent conformance——
 /// iOS 18 的 ControlWidgetButton 要求 Action: ControlActionIntent（协议
 /// 真名；ControlIntent 这个名字在 SDK 里不存在，写它即 cannot find
-/// type）；extension 的可用性可以比类型高，iOS 17 上本类型仍是普通
-/// AppIntent。perform 走同一条 bus，命令面零新增（activity: 前缀路由
-/// 与锁屏/桌面 Widget 共面）。
+/// type）。协议住在 ControlWidget 模块里，只 import AppIntents 透不出
+/// 来——33 连红链的真病灶就是缺这条 import（Widget.swift 同符号裸用
+/// 却编译过，是 SwiftUI/WidgetKit 侧的透出面在兜底，与本文件无关）；
+/// canImport 守卫让协议缺席的旧 SDK 直接编掉 extension，iOS 17 上本
+/// 类型仍是普通 AppIntent。perform 走同一条 bus，命令面零新增
+/// （activity: 前缀路由与锁屏/桌面 Widget 共面）。
+#if canImport(ControlWidget)
 @available(iOS 18.0, *)
 extension PlaybackControlIntent: ControlActionIntent {}
+#endif
