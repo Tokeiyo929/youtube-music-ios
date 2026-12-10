@@ -922,6 +922,20 @@ extension MusicHomeView {
             // runPlaylistRadioProbe().
             print("HARNESS playlistRadioProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistRadioProbe() }
+        }, commentPostProbe: {
+            // 103-comment-post: the comment composer's send window —
+            // waits for 102's restored marker (two-gate contract), flips
+            // harnessCommentsSeeded and presents the comments sheet (101
+            // shape), then prefills the draft through
+            // TestHarness.commentPostTrigger and fires the real send
+            // path: CI has no SESSDATA, so send's not-logged-in branch
+            // shows the composer hint and reports back synchronously —
+            // net-zero, no API leg. Teardown closes the sheet and clears
+            // the seed + registry; finishSmoke's single finalizer moved
+            // here from 102 — its done.txt write is this probe's own
+            // completion path. Body in runCommentPostProbe().
+            print("HARNESS commentPostProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCommentPostProbe() }
         })
     }
 
@@ -4863,10 +4877,52 @@ extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count
         print("HARNESS playlistRadioProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("playlist radio probe restored restoredOK=\(restoredOK)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
-        // 自身完成路径 (从 101 移交), restored marker 收尾。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底从本 probe 移交
+        // 103 (单点铁律), restored marker 只作 103 的门。
         TestHarness.writeMarker(mode: "smoke", name: "102-playlist-radio-restored")
+    }
+
+    /// 103-comment-post (feat 103 发表评论与楼中楼回复): 评论输入栏的
+    /// 发送净零探测。等 102 的 restored marker (双门契约), 翻
+    /// harnessCommentsSeeded 呈评论 sheet (101 形状), 触发器预填草稿走
+    /// 真发送路径——CI 无 SESSDATA, send 的未登录分支给确定输入栏文案
+    /// 并单次回报 (net-zero, 无 API 腿); 截图面 = 输入栏 hint 与草稿。
+    /// Teardown 清 sheet + 种子 + 注册表; 链尾: finishSmoke 从 102 移交
+    /// 到本 probe, restored marker 收尾。
+    private func runCommentPostProbe() async {
+        print("HARNESS commentPostProbe: waiting for 102 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("102-playlist-radio-restored", retries: 3840) { cont.resume() }
+        }
+        TestHarness.harnessCommentsSeeded = true
+        player.presentedSheet = .comments(player.track.bvid)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let report: String = await withCheckedContinuation { (cont: CheckedContinuation<String, Never>) in
+            TestHarness.commentPostReport = { cont.resume(returning: $0) }
+            if let trigger = TestHarness.commentPostTrigger {
+                trigger()
+            } else {
+                cont.resume(returning: "trigger-missing")
+            }
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("comment post probe report=\(report)")
+        print("HARNESS commentPostProbe: report=\(report), freezing sheet"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "103-comment-post")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("103-comment-post") { cont.resume() }
+        }
+        // Teardown: drop the sheet, clear the seed and the registry.
+        player.presentedSheet = nil
+        TestHarness.harnessCommentsSeeded = false
+        TestHarness.commentPostTrigger = nil
+        TestHarness.commentPostReport = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("comment post probe done report=\(report)")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
+        // 自身完成路径 (从 102 移交), restored marker 收尾。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "103-comment-post-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

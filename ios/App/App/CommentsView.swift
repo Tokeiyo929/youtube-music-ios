@@ -124,6 +124,8 @@ struct CommentsView: View {
             }
             HStack(spacing: 10) {
                 TextField(replyTarget.map { "回复 @\($0.name)：" } ?? "发条友善的评论", text: $draft, axis: .vertical)
+                    .onAppear { TestHarness.commentPostTrigger = { fireProbeSend() } }
+                    .onDisappear { TestHarness.commentPostTrigger = nil }
                     .font(.subheadline)
                     .lineLimit(1...4)
                     .padding(.horizontal, 12)
@@ -180,11 +182,23 @@ struct CommentsView: View {
             postHint = currentTarget != nil ? "回复已发送" : "评论已发送"
             replyTarget = nil
             await load(.first)
+            TestHarness.commentPostReport?("sent")
         case .notLoggedIn:
             postHint = "未登录：在缓存设置粘贴 SESSDATA 与 bili_jct 后可评论"
+            // smoke 车道的单次回报（probe 挂 continuation 接住，真机为 nil）。
+            TestHarness.commentPostReport?("not-logged-in hint")
         case .rejected:
             postHint = "发送被拒绝（风控或服务端），稍后再试"
+            TestHarness.commentPostReport?("rejected")
         }
+    }
+
+    /// smoke 车道的发送触发器：probe 预填草稿走真发送路径（CI 无
+    /// SESSDATA，send 的未登录分支给确定文案并单次回报；真机无人挂载，
+    /// 覆盖写入无害）。
+    private func fireProbeSend() {
+        draft = "smoke probe draft"
+        Task { await send() }
     }
 
     private var listState: some View {

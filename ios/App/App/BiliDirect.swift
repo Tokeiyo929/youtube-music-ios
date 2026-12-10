@@ -1750,14 +1750,14 @@ enum CommentLike {
 /// 发出会撞风控面。
 enum CommentPost {
     /// 主楼 body。oid=视频 aid，type=1（视频评论区）。
-    static func payload(aid: Int64, text: String, csrf: String) -> String {
+    static func payload(aid: UInt64, text: String, csrf: String) -> String {
         let encoded = WbiSign.jsEncode(text)
         return "oid=\(aid)&type=1&message=\(encoded)&csrf=\(csrf)"
     }
 
     /// 楼中楼 body。root=根评论 rpid，parent=直接回复的 rpid，
     /// plat=1 现行 web 端约定。
-    static func replyPayload(aid: Int64, root: Int64, parent: Int64, text: String, csrf: String) -> String {
+    static func replyPayload(aid: UInt64, root: Int64, parent: Int64, text: String, csrf: String) -> String {
         let encoded = WbiSign.jsEncode(text)
         return "oid=\(aid)&type=1&root=\(root)&parent=\(parent)&message=\(encoded)&plat=1&csrf=\(csrf)"
     }
