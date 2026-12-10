@@ -17,6 +17,8 @@
 
 曲库负责歌单管理，首页歌单卡片与曲库共用 [PlaylistViews.swift](../ios/App/App/PlaylistViews.swift) 的详情。搜索、榜单、投稿、合集、分 P 和相关推荐共用 [MusicSearchView.swift](../ios/App/App/MusicSearchView.swift) 的曲目行。
 
+播放历史按日期分组，并按曲名、艺人或视频 ID 搜索。喜欢与稍后听共用收藏列表和曲目行。点正在播放的歌曲可暂停或继续，更多菜单和侧滑提供移除操作。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
+
 
 本次参照的开源实现
 

@@ -1549,14 +1549,10 @@ enum LocalQueueStore {
 /// One History bucket (a section header plus its bvids): a struct rather
 /// than a labeled tuple because SwiftUI's ForEach travels by keypath over
 /// Hashable elements, and tuples can never conform.
-struct PlayHistoryGroup: Hashable {
+struct PlayHistoryGroup: Identifiable, Hashable {
+    let id: Date
     let label: String
     let bvids: [String]
-
-    init(_ label: String, _ bvids: [String]) {
-        self.label = label
-        self.bvids = bvids
-    }
 }
 
 enum LocalPlayHistory {
@@ -1594,8 +1590,16 @@ enum LocalPlayHistory {
     /// id — no per-row network probe (the view endpoint's WAF dice) needed.
     static let titlesKey = "local_play_history_titles"
 
+    static func titleSnapshots(defaults: UserDefaults = .standard) -> [String: String] {
+        (defaults.dictionary(forKey: titlesKey) ?? [:]).compactMapValues { $0 as? String }
+    }
+
+    static func picSnapshots(defaults: UserDefaults = .standard) -> [String: String] {
+        (defaults.dictionary(forKey: picsKey) ?? [:]).compactMapValues { $0 as? String }
+    }
+
     static func title(for bvid: String, defaults: UserDefaults = .standard) -> String? {
-        (defaults.object(forKey: titlesKey) as? [String: Any])?[bvid] as? String
+        (defaults.dictionary(forKey: titlesKey) ?? [:])[bvid] as? String
     }
 
     static func saveTitle(_ title: String, for bvid: String, defaults: UserDefaults = .standard) {
@@ -1723,7 +1727,7 @@ enum LocalPlayHistory {
         }
         return dayOrder.compactMap { dayStart in
             guard let bucket = byDay[dayStart], !bucket.bvids.isEmpty else { return nil }
-            return PlayHistoryGroup(bucket.label, bucket.bvids)
+            return PlayHistoryGroup(id: dayStart, label: bucket.label, bvids: bucket.bvids)
         }
     }
 
@@ -1740,12 +1744,17 @@ enum LocalPlayHistory {
     /// keeps orphan rows (the snapshot carries only a title) title-only.
     /// Pure: the caller owns recency order, the helper never re-sorts.
     static func filtering(bvids: [String], titles: [String: String], artists: [String: String] = [:], query: String) -> [String] {
+        filtering(bvids: bvids, query: query) { (title: titles[$0] ?? "", artist: artists[$0] ?? "") }
+    }
+
+    static func filtering(bvids: [String], query: String, metadata: (String) -> (title: String, artist: String)) -> [String] {
         let folded = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !folded.isEmpty else { return bvids }
         return bvids.filter { bvid in
-            (titles[bvid] ?? "").lowercased().contains(folded)
+            let row = metadata(bvid)
+            return row.title.lowercased().contains(folded)
                 || bvid.lowercased().contains(folded)
-                || (artists[bvid] ?? "").lowercased().contains(folded)
+                || row.artist.lowercased().contains(folded)
         }
     }
 }

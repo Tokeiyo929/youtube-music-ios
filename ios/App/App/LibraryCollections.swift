@@ -1,473 +1,268 @@
 import SwiftUI
 
-/// The full History page (YouTube Music's History): every play-history
-/// entry bucketed 今天/昨天/周X/日期 through the same `LocalPlayHistory
-/// .groups` the queue sheet's 最近播放 block reads. Unlike those
-/// queue-backed sections, entries whose bvid left the queue still render —
-/// the page records plays, not queue state — falling back to the raw bvid,
-/// and a row still in the queue reuses QueueRow (tap plays it, 删除 swipe
-/// shares the queue sheet's LocalPlayHistory.remove path). The paused
-/// banner explains a frozen timeline, mirroring YTM's paused-history note.
 struct HistoryPage: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
     var body: some View {
-        @Bindable var player = player
-        let historyGroups = groups
-        let queryIsBlank = query.trimmingCharacters(in: .whitespaces).isEmpty
+        let entries = player.recentBvids
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let titles = LocalPlayHistory.titleSnapshots()
+        let covers = LocalPlayHistory.picSnapshots()
+        let groups = term.isEmpty ? LocalPlayHistory.groups(from: player.historyTally()) : []
+        let matches = LocalPlayHistory.filtering(bvids: entries, query: term) { bvid in
+            let track = player.libraryTrack(bvid: bvid)
+            let title = player.displayName(for: bvid, fallback: track?.title ?? titles[bvid] ?? bvid)
+            return (title: title, artist: track?.artist ?? "")
+        }
+
         NavigationStack {
             List {
-                Section {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(Color.secondary)
-                        TextField("搜索播放历史", text: $query)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(Color.secondary)
-                            }
-                        }
-                    }
-                    .listRowBackground(Color.clear)
-                }
                 if player.isWatchHistoryPaused {
-                    Section {
-                        Label("历史记录已暂停，新播放不会保存", systemImage: "pause.circle")
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .listRowBackground(Color.clear)
-                    }
+                    Label("历史记录已暂停", systemImage: "pause.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
-                if historyGroups.isEmpty {
-                    Section {
-                        Label("还没有播放记录", systemImage: "clock")
-                            .foregroundStyle(Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .listRowBackground(Color.clear)
-                    }
-                }
-                ForEach(historyGroups, id: \.label) { group in
-                    // The dedicated page speaks YTM's own header language
-                    // (今天 / 昨天 / 周六 / 10月15日) — no 最近播放 prefix,
-                    // that qualifier belongs to the queue sheet's block.
-                    // The blank-query bucketed mode only: a typed query
-                    // swaps the buckets for YTM's flat 结果 list.
-                    if queryIsBlank {
+                if term.isEmpty {
+                    ForEach(groups) { group in
                         Section(group.label) {
                             ForEach(group.bvids, id: \.self) { bvid in
-                                historyRow(bvid)
+                                historyRow(bvid, title: titles[bvid], cover: covers[bvid])
                             }
                         }
                     }
-                }
-                if !queryIsBlank {
-                    if filteredBvids.isEmpty {
-                        Section {
-                            Label("无匹配的播放记录", systemImage: "questionmark.circle")
-                                .foregroundStyle(Color.secondary)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .listRowBackground(Color.clear)
-                        }
-                    } else {
-                        Section("结果") {
-                            ForEach(filteredBvids, id: \.self) { bvid in
-                                historyRow(bvid)
-                            }
-                        }
+                } else {
+                    ForEach(matches, id: \.self) { bvid in
+                        historyRow(bvid, title: titles[bvid], cover: covers[bvid])
                     }
                 }
             }
+            .listStyle(.plain)
+            .overlay {
+                if entries.isEmpty && !player.isWatchHistoryPaused {
+                    ContentUnavailableView("还没有播放记录", systemImage: "clock")
+                } else if !term.isEmpty && matches.isEmpty {
+                    ContentUnavailableView.search(text: term)
+                }
+            }
+            .searchable(text: $query, prompt: "搜索播放历史")
             .navigationTitle("播放历史")
             .navigationBarTitleDisplayMode(.inline)
-            .onAppear {
-                // The harness seeds the query before presenting (the
-                // 06-queue-filter pattern); production users type into
-                // the field above instead.
-                if let seeded = player.harnessHistorySearchQuery { query = seeded }
-            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // YTM's History overflow: pause and clear live right on
-                    // the page, same actions as the queue sheet's menu.
                     Menu {
-                        Button(player.isWatchHistoryPaused ? "暂停记录最近播放 ✓" : "暂停记录最近播放") {
-                            player.setWatchHistoryPaused(!player.isWatchHistoryPaused)
-                        }
+                        Toggle("暂停记录最近播放", isOn: Binding(
+                            get: { player.isWatchHistoryPaused },
+                            set: { player.setWatchHistoryPaused($0) }
+                        ))
                         Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
+                            .disabled(entries.isEmpty)
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
+                    .accessibilityLabel("历史记录操作")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
+            #if DEBUG
+            .onAppear {
+                if let seeded = player.harnessHistorySearchQuery { query = seeded }
+            }
+            #endif
         }
     }
 
-    /// The section model, derived per body pass — but the body must touch
-    /// the observable `recentBvids` mirror for a swipe-delete's write to
-    /// invalidate this page: the store itself lives in defaults (not
-    /// @Observable), so unlike the queue sheet (re-rendered constantly by
-    /// playback ticks) this standalone page would freeze after a deletion
-    /// unless the mirror drives it. The mirror's keys stay in sync with
-    /// the store (record/remove/seed all refresh it), so intersecting the
-    /// store's timestamps with the mirror's key set both buckets the same
-    /// entries and gives the re-render a reason.
-    private var groups: [PlayHistoryGroup] {
-        let mirror = player.recentBvids
-        let tally = player.historyTally()
-        let synced = Dictionary(uniqueKeysWithValues: mirror.compactMap { bvid in
-            tally[bvid].map { (bvid, $0) }
-        })
-        return LocalPlayHistory.groups(from: synced)
-    }
-
-    /// The flat 结果 list for a typed query: rows in recency order (the
-    /// buckets' within-day order is per-day, so the flat list re-sorts the
-    /// synced store newest-first), matched through the same effective
-    /// titles historyRow renders. Pure-local — filtering never touches
-    /// the store or the mirror.
-    private var filteredBvids: [String] {
-        let mirror = player.recentBvids
-        let tally = player.historyTally()
-        let synced = Dictionary(uniqueKeysWithValues: mirror.compactMap { bvid in
-            tally[bvid].map { (bvid, $0) }
-        })
-        let ordered = synced.sorted { $0.value > $1.value }.map { $0.key }
-        let titles = Dictionary(uniqueKeysWithValues: ordered.map { bvid in
-            (bvid, effectiveTitle(bvid))
-        })
-        // The artist arm: queue-resolved rows match on their queue item's
-        // artist (搜歌手名翻出听过的歌); orphans have no artist anywhere
-        // (the snapshot only stores a title), so they stay title-only.
-        let artists = Dictionary(uniqueKeysWithValues: ordered.compactMap { bvid in
-            player.libraryTrack(bvid: bvid).map { (bvid, $0.artist) }
-        })
-        return LocalPlayHistory.filtering(bvids: ordered, titles: titles, artists: artists, query: query)
-    }
-
-    /// The title a history row renders: queue-resolved bvids show the
-    /// queue item's title, orphans fall back to the record-time snapshot
-    /// and then the raw id — the filter must see exactly what the row
-    /// shows, so a query that matches the visible text matches the row.
-    private func effectiveTitle(_ bvid: String) -> String {
-        // feat 67 别名在阶梯最外层: alias wins over the queue item's
-        // title, the record-time snapshot, and the raw id alike, so the
-        // filter sees exactly what the row shows.
-        if let track = player.libraryTrack(bvid: bvid) {
-            return player.displayName(for: bvid, fallback: track.title)
-        }
-        return player.displayName(for: bvid, fallback: LocalPlayHistory.title(for: bvid) ?? bvid)
-    }
-
-    /// One history row: a queue-resolved bvid reuses QueueRow verbatim
-    /// (tap plays it; the icon marks it as history). An orphaned bvid is
-    /// still tappable (YouTube Music's history rows all play): the tap
-    /// goes through acceptSpotlight, whose queue-miss path resolves the
-    /// bvid over the pagelist chain and plays it — the row then re-renders
-    /// queue-resolved. The orphan shows its record-time title snapshot
-    /// (record 落的存储, the radio seeds' pattern) with a note icon,
-    /// falling back to the raw id plus a question mark only when neither
-    /// the queue nor the snapshot knows it. Both keep the 删除 swipe so
-    /// either path can clear the entry.
     @ViewBuilder
-    private func historyRow(_ bvid: String) -> some View {
+    private func historyRow(_ bvid: String, title: String?, cover: String?) -> some View {
         if let index = player.libraryIndex(bvid: bvid) {
-            QueueRow(
-                index: index,
-                icon: "clock.arrow.circlepath",
-                highlightsPlaying: false,
-                isLibraryTrack: true,
-                removeFromHistory: { player.removePlayHistory(bvid: bvid) }
-            )
-        } else if let snapshot = LocalPlayHistory.title(for: bvid) {
-            Button {
-                Task { await player.acceptSpotlight(bvid: bvid, title: snapshot) }
-            } label: {
-                HStack(spacing: 10) {
-                    if let picURL = LocalPlayHistory.pic(for: bvid).flatMap(URL.init(string:)) {
-                        // The record-time cover snapshot makes the orphan
-                        // row a real thumbnail row like YTM's history (and
-                        // like the search/chart rows): placeholder keeps
-                        // the old note icon when the URL is dead or
-                        // offline.
-                        AsyncImage(url: picURL) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Image(systemName: "music.note")
-                                .foregroundStyle(Color.secondary)
-                        }
-                        .frame(width: 32, height: 32)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                    } else {
-                        Image(systemName: "music.note")
-                            .foregroundStyle(Color.secondary)
-                    }
-                    Text(player.displayName(for: bvid, fallback: snapshot))
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .swipeActions(edge: .trailing) {
-                Button(role: .destructive) {
-                    player.removePlayHistory(bvid: bvid)
-                } label: {
-                    Label("删除", systemImage: "trash")
-                }
-            }
+            QueueRow(index: index, icon: "clock.arrow.circlepath", highlightsPlaying: true,
+                     isLibraryTrack: true, interaction: .collection,
+                     removeFromHistory: { player.removePlayHistory(bvid: bvid) })
         } else {
-            Button {
-                Task { await player.acceptSpotlight(bvid: bvid, title: "") }
-            } label: {
-                HStack {
-                    Image(systemName: "questionmark.circle")
-                        .foregroundStyle(Color.secondary)
-                    Text(bvid)
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .swipeActions(edge: .trailing) {
-                Button(role: .destructive) {
-                    player.removePlayHistory(bvid: bvid)
-                } label: {
-                    Label("删除", systemImage: "trash")
-                }
-            }
+            let item = BiliSearchItem(bvid: bvid, title: title ?? bvid, author: "",
+                                      durationSeconds: 0, pic: cover.flatMap(URL.init(string:)), play: 0)
+            CollectionTrackRow(item: item, isCurrent: player.track.bvid == bvid,
+                               removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
+                await player.playSearchResult(item, album: "播放历史")
+            }, remove: {
+                player.removePlayHistory(bvid: bvid)
+            })
         }
     }
 }
 
-/// The 稍后听 page (YTM's Listen Later, feat 64): a non-deletable system
-/// collection rendered as one flat list in stored order — new adds sit on
-/// top. A queued row taps through in place; an orphan (its track left the
-/// queue) rides the same playSearchResult lane the radio-seed row uses,
-/// bootstrapping from the record-time title snapshot. The mirror
-/// (listenLaterBvids) drives the list so a row-menu removal re-renders:
-/// the store lives in defaults, not @Observable.
-struct ListenLaterPage: View {
+struct SavedTracksPage: View {
+    enum Kind {
+        case liked, listenLater
+
+        var title: String { self == .liked ? "喜欢的歌曲" : "稍后听" }
+        var icon: String { self == .liked ? "heart" : "bookmark" }
+        var removeIcon: String { self == .liked ? "heart.slash" : "bookmark.slash" }
+    }
+
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
+    let kind: Kind
 
     var body: some View {
-        @Bindable var player = player
-        let entries = player.listenLaterBvids
+        let entries = kind == .liked ? player.orderedLikedBvids : player.listenLaterBvids
+        let tracks = player.libraryIndices(for: entries).map { player.libraryTracks[$0] }.filter { $0.cid != 0 }
         NavigationStack {
             List {
-                if entries.isEmpty {
-                    Section {
-                        Label("还没有稍后听曲目", systemImage: "bookmark")
-                            .foregroundStyle(Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .listRowBackground(Color.clear)
-                    }
-                }
-                Section {
-                    ForEach(entries, id: \.self) { bvid in
-                        listenLaterRow(bvid)
-                    }
+                ForEach(entries, id: \.self) { bvid in
+                    savedRow(bvid, tracks: tracks)
                 }
             }
-            .navigationTitle("稍后听")
+            .listStyle(.plain)
+            .overlay {
+                if entries.isEmpty {
+                    ContentUnavailableView(kind == .liked ? "还没有喜欢的歌曲" : "还没有稍后听曲目",
+                                           systemImage: kind.icon)
+                }
+            }
+            .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                // YTM's page menu: play all (the queue takeover) and the
-                // whole-list clear live right here.
-                if !entries.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            Task { await player.playListenLater() }
-                        } label: {
-                            Image(systemName: "play.circle")
-                        }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        Task { await player.playTracks(tracks) }
+                    } label: {
+                        Label(tracks.count == entries.count ? "播放全部" : "播放已加载曲目", systemImage: "play.circle")
                     }
+                    .disabled(tracks.isEmpty)
+                }
+                if kind == .listenLater && !entries.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Button("清空稍后听", role: .destructive) { player.clearListenLater() }
                         } label: {
                             Image(systemName: "ellipsis.circle")
                         }
+                        .accessibilityLabel("稍后听操作")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func listenLaterRow(_ bvid: String) -> some View {
-        // Queue-resolved rows render the live item; orphans fall back to
-        // the record-time snapshot, then the raw id — the History page's
-        // effectiveTitle ladder, minus the search layer.
-        let libraryIndex = player.libraryIndex(bvid: bvid)
-        let title = libraryIndex.map { player.libraryTracks[$0].title }
-            ?? LocalListenLater.title(for: bvid)
-            ?? bvid
-        Button {
-            if let index = libraryIndex {
-                Task { await player.playLibrary(indices: player.libraryIndices(for: player.listenLaterBvids), startingAt: index) }
+    private func savedRow(_ bvid: String, tracks: [DemoTrack]) -> some View {
+        let track = player.libraryTrack(bvid: bvid)
+        let title: String
+        if let track {
+            title = track.title
+        } else if kind == .liked {
+            title = LocalLikeStore.title(for: bvid)
+        } else {
+            title = LocalListenLater.title(for: bvid) ?? bvid
+        }
+        let cover = track?.artworkURL ?? (kind == .listenLater ? LocalListenLater.pic(for: bvid).flatMap(URL.init(string:)) : nil)
+        let item = BiliSearchItem(bvid: bvid, title: title, author: track?.artist ?? "",
+                                  durationSeconds: 0, pic: cover, play: 0)
+        let current = track.map { player.track.mediaID == $0.mediaID } ?? (player.track.bvid == bvid)
+        return CollectionTrackRow(item: item, isCurrent: current,
+                                  removeTitle: "从\(kind.title)移出", removeIcon: kind.removeIcon, play: {
+            if let start = tracks.firstIndex(where: { $0.bvid == bvid }) {
+                await player.playTracks(tracks, startingAt: start)
             } else {
-                Task {
-                    await player.playSearchResult(
-                        BiliSearchItem(bvid: bvid, title: title, author: "",
-                                       durationSeconds: 0, pic: nil, play: 0),
-                        album: "稍后听")
-                }
+                await player.playSearchResult(item, album: kind.title)
             }
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(player.displayName(for: bvid, fallback: title))
-                    .font(.body)
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                if libraryIndex == nil {
-                    Text("播放时获取曲目信息")
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
-                }
-                // 播放中标记：队列头就是这条时点亮（the radio-seed
-                // row's same-source condition）。
-                if player.queue.first?.bvid == bvid {
-                    HStack(spacing: 4) {
-                        Image(systemName: "play.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(Color.secondary)
-                        Text("播放中")
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button {
+        }, remove: {
+            if kind == .liked {
+                if player.likedBvids.contains(bvid) { player.toggleLike(bvid: bvid) }
+            } else {
                 player.removeListenLater(bvid: bvid)
-            } label: {
-                Label("从稍后听移出", systemImage: "bookmark.slash")
             }
-        }
+        })
     }
 }
 
-/// The 喜欢的歌曲 page (YTM's Likes playlist, feat 66): a non-deletable
-/// system collection rendered as one flat list in like order — newest like
-/// on top. A queued row taps through in place; an orphan rides the same
-/// playSearchResult lane as the listen-later row, bootstrapping from the
-/// like-time title snapshot. The mirror (likedBvids) drives re-renders —
-/// a row-menu unlike flips the same toggleLike(bvid:) the queue row menu
-/// uses, so both surfaces stay in step.
-struct LikedSongsPage: View {
+private struct CollectionTrackRow: View {
     @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
+    @State private var pending = false
+    let item: BiliSearchItem
+    let isCurrent: Bool
+    let removeTitle: String
+    let removeIcon: String
+    let play: @MainActor () async -> Void
+    let remove: () -> Void
 
     var body: some View {
-        @Bindable var player = player
-        // Like-ordered projection of the mirror: the store keeps the order,
-        // the mirror keeps the @Observable re-render trigger. Filtering by
-        // the mirror tolerates a transient store/mirror race.
-        let entries = LocalLikeStore.ordered().filter { player.likedBvids.contains($0) }
-        NavigationStack {
-            List {
-                if entries.isEmpty {
-                    Section {
-                        Label("还没有喜欢的歌曲", systemImage: "heart")
-                            .foregroundStyle(Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .listRowBackground(Color.clear)
+        let title = player.displayName(for: item.bvid, fallback: item.title)
+        let isActive = isCurrent && !player.queue.isEmpty
+        let isWaiting = pending && !isActive
+        HStack(spacing: 6) {
+            Button {
+                if isActive {
+                    player.togglePlayback()
+                } else {
+                    pending = true
+                    Task {
+                        defer { pending = false }
+                        await play()
                     }
                 }
-                Section {
-                    ForEach(entries, id: \.self) { bvid in
-                        likedRow(bvid)
+            } label: {
+                HStack(spacing: 12) {
+                    AsyncImage(url: item.pic) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Image(systemName: "music.note")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(.quaternary)
                     }
-                }
-            }
-            .navigationTitle("喜欢的歌曲")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // YTM's page menu: play all (the queue takeover). No
-                // whole-list clear — YTM's likes playlist has none.
-                if !entries.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            Task { await player.playLikedSongs() }
-                        } label: {
-                            Image(systemName: "play.circle")
+                    .frame(width: 42, height: 42)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(isActive ? .body.weight(.semibold) : .body)
+                            .lineLimit(1)
+                        if !item.author.isEmpty {
+                            Text(item.author)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
+                    Spacer(minLength: 0)
+                    if isWaiting || (isActive && player.isBuffering) {
+                        ProgressView()
+                    } else if isActive && player.isPlaying {
+                        PlayingBarsIndicator()
+                    }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(isWaiting)
+            .accessibilityHint(isActive && player.isPlaying ? "暂停" : "播放")
+
+            Menu {
+                removeAction
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("\(title)的更多操作")
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            removeAction
         }
     }
 
-    @ViewBuilder
-    private func likedRow(_ bvid: String) -> some View {
-        // Same row ladder as the listen-later page: queue-resolved live
-        // item, orphan falls back to the like-time snapshot, then the raw
-        // id (LocalLikeStore.title(for:) already ends at the raw bvid).
-        let libraryIndex = player.libraryIndex(bvid: bvid)
-        let title = libraryIndex.map { player.libraryTracks[$0].title }
-            ?? LocalLikeStore.title(for: bvid)
-        Button {
-            if let index = libraryIndex {
-                Task { await player.playLibrary(indices: player.libraryIndices(for: LocalLikeStore.ordered()), startingAt: index) }
-            } else {
-                Task {
-                    await player.playSearchResult(
-                        BiliSearchItem(bvid: bvid, title: title, author: "",
-                                       durationSeconds: 0, pic: nil, play: 0),
-                        album: "喜欢的歌曲")
-                }
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(player.displayName(for: bvid, fallback: title))
-                    .font(.body)
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                if libraryIndex == nil {
-                    Text("播放时获取曲目信息")
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
-                }
-                // 播放中标记：队列头就是这条时点亮（the listen-later
-                // row's same-source condition）。
-                if player.queue.first?.bvid == bvid {
-                    HStack(spacing: 4) {
-                        Image(systemName: "play.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(Color.secondary)
-                        Text("播放中")
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button {
-                player.toggleLike(bvid: bvid)
-            } label: {
-                Label("从喜欢的歌曲移出", systemImage: "heart.slash")
-            }
+    private var removeAction: some View {
+        Button(role: .destructive, action: remove) {
+            Label(removeTitle, systemImage: removeIcon)
         }
     }
 }

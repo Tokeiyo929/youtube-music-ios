@@ -2054,34 +2054,16 @@ final class MusicPlayerModel {
         listenLaterBvids = LocalListenLater.entries()
     }
 
-    /// 稍后听's play action: the same queue takeover as the daily mix —
-    /// entries that are still in the queue land in stored order, play
-    /// starts at 0. Entries that have left the queue are kept in the
-    /// collection (a page without playback bootstrap is slice-3 scope);
-    /// an all-missed collection takes over nothing.
-    func playListenLater() async {
-        let indices = libraryIndices(for: listenLaterBvids)
-        guard !indices.isEmpty else {
-            note("listen later has no queued tracks yet")
-            return
-        }
-        await playLibrary(indices: indices)
-        note("listen later started q=\(queue.count)")
+    var orderedLikedBvids: [String] {
+        let liked = likedBvids
+        return LocalLikeStore.ordered().filter { liked.contains($0) }
     }
 
-    /// YouTube Music's likes page play button: takes over the queue with
-    /// the liked rows in like order (newest first via LocalLikeStore's
-    /// ordered projection), an empty collection notes instead of clobbering
-    /// the queue — takeover isomorphic to playListenLater's.
+    #if DEBUG
     func playLikedSongs() async {
-        let indices = libraryIndices(for: LocalLikeStore.ordered())
-        guard !indices.isEmpty else {
-            note("liked songs has no queued tracks yet")
-            return
-        }
-        await playLibrary(indices: indices)
-        note("liked songs started q=\(queue.count)")
+        await playLibrary(indices: libraryIndices(for: orderedLikedBvids))
     }
+    #endif
 
     private func reloadRadioSeeds() {
         let all = LocalRadioSeeds.all()

@@ -501,6 +501,7 @@ struct QueueRow: View {
     enum Interaction {
         case standard
         case queue(select: (() -> Void)?)
+        case collection
         case reorder
         case select(checked: Bool, toggle: () -> Void)
     }
@@ -515,8 +516,10 @@ struct QueueRow: View {
     var removeFromHistory: (() -> Void)? = nil
 
     private var showsMenuButton: Bool {
-        if case .queue = interaction { return true }
-        return false
+        switch interaction {
+        case .queue, .collection: return true
+        default: return false
+        }
     }
 
     private var isReordering: Bool {
@@ -580,7 +583,11 @@ struct QueueRow: View {
         // the queue. removeQueue protects the playing row, so the action
         // shows on every row but only bites upcoming ones.
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if !isLibraryTrack, !isSelecting, !isReordering, index != player.queueIndex {
+            if let removeFromHistory {
+                Button(role: .destructive, action: removeFromHistory) {
+                    Label("从历史移除", systemImage: "clock.badge.xmark")
+                }
+            } else if !isLibraryTrack, !isSelecting, !isReordering, index != player.queueIndex {
                 Button(role: .destructive) { removeFromQueue(item) } label: {
                     Label("移出队列", systemImage: "minus.circle")
                 }
