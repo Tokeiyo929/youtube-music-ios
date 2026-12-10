@@ -1134,9 +1134,16 @@ extension MusicHomeView {
             // 141-coin-sheet (feat 141 投币) 尾窗: 140 移交链尾后走单拍——
             // presentedSheet = .coin(在播曲) 打开投币 sheet, CI 无凭据
             // preflight 确定性落 .notLoggedIn 降级面 (零网络腿), 双钮禁点
-            // 是稳定截图表面; 还原关 sheet 净零; done.txt 终局自 140 移交。
+            // 是稳定截图表面; 还原关 sheet 净零; done.txt 终局移交 142。
             print("HARNESS coinProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCoinProbe() }
+        }, outroSkipProbe: {
+            // 142-outro-skip (feat 142 跳过片尾) 尾窗: 141 移交链尾后走单拍
+            // ——清残留后种 30s, note 链报在播曲真实时长下的 cutPoint 判据
+            // (CI 免挂流时钟恒 0:00 走不到 tick 门, 判据全走 note), 还原
+            // 归 0; done.txt 终局自 141 移交。
+            print("HARNESS outroSkipProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runOutroSkipProbe() }
         })
     }
 
@@ -6356,7 +6363,7 @@ extension MusicHomeView {
     // coinStatus 守门处确定性短路成 .notLoggedIn (零网络腿), sheet 落
     // 「登录后才能投币」降级面且双钮禁点 (remaining=0), 这是本拍的稳定
     // 截图表面; note 链报呈现态; ack 后关 sheet 还原净零; done.txt 终局
-    // 自 140 移交 (单点随链生长迁移)。
+    // 移交 142 (单点随链生长迁移)。
     func runCoinProbe() async {
         // 链门: 140 的 restored marker (双门分离契约)。
         print("HARNESS coinProbe: waiting for 140 restored marker"); fflush(stdout)
@@ -6380,9 +6387,42 @@ extension MusicHomeView {
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("coin probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (141 移交自 140)。
-        TestHarness.finishSmoke()
+        // done.txt 终局移交 142: finishSmoke 摘调用随链尾生长迁移。
         TestHarness.writeMarker(mode: "smoke", name: "141-coin-sheet-restored")
+    }
+
+    // = 跳过片尾 判据单拍。CI 免挂流缓冲时钟恒 0:00, syncFromPlayer 的
+    // tick 门走不到 (elapsed < cut 永不越界), 所以本拍做三件确定性事实:
+    // 开头先清再种 30s (UserDefaults 跨 launch 残留会污染判据), note 链
+    // 报在播曲真实时长下 cutPoint 的活值 (armed=30 + cut=duration-30 就
+    // 是门禁在本机的一个真实判断; 三守卫边界形状由 core 钉测承载), 还原
+    // 归 0。本体无网络腿; 队列/播放全程未碰。
+    func runOutroSkipProbe() async {
+        // 链门: 141 的 restored marker (双门分离契约)。
+        print("HARNESS outroSkipProbe: waiting for 141 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("141-coin-sheet-restored", retries: 3840) { cont.resume() }
+        }
+        LocalOutroSkip.set(seconds: 0)
+        LocalOutroSkip.set(seconds: 30)
+        let armed = LocalOutroSkip.seconds()
+        let duration = player.duration
+        let cut = LocalOutroSkip.cutPoint(elapsed: max(0, duration - 30), seconds: armed, duration: duration)
+        let cutText = cut.map { String(format: "%.0f", $0) } ?? "nil"
+        print("HARNESS outroSkipProbe: armed=\(armed) duration=\(duration) cut=\(cutText)"); fflush(stdout)
+        player.note("outro probe armed=\(armed) duration=\(String(format: "%.0f", duration)) cut=\(cutText)")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        print("HARNESS outroSkipProbe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "142-outro-skip")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("142-outro-skip") { cont.resume() }
+        }
+        // 还原: 偏好归 0 净零。
+        LocalOutroSkip.set(seconds: 0)
+        player.note("outro probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (142 移交自 141)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "142-outro-skip-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

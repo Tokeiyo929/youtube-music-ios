@@ -5089,6 +5089,21 @@ final class MusicPlayerModel {
             seek(to: rewind * duration)
             return
         }
+        // feat 142 outro skip's tick gate: a crossed cut point ends the track
+        // on this very tick, riding handleTrackEnd's whole end-of-track
+        // semantics (repeat-one replay, stop-after-track, radio extension,
+        // advance). It wins over the crossfade ramp — the user asked for the
+        // tail not to play, so any armed fade is cleared before the end
+        // handler takes over. Ordering places it after the A-B loop's
+        // rewind, whose explicit loop intent owns the playhead first.
+        if LocalOutroSkip.cutPoint(elapsed: seconds, seconds: LocalOutroSkip.seconds(), duration: duration) != nil {
+            isCrossfadeFadingOut = false
+            isCrossfadeFadingIn = false
+            restoreCrossfadeLoudness()
+            note("outro skip at \(Int(seconds))s")
+            handleTrackEnd()
+            return
+        }
         applyCrossfadeRamp(elapsed: seconds)
         let bucket = (elapsedSeconds / 10).rounded(.down)
         if bucket != savedResumeBucket, progress > 0, progress < 1 {

@@ -274,6 +274,27 @@ struct MusicHomeView: View {
                 } label: {
                     Label("跳过片头", systemImage: LocalIntroSkip.seconds() > 0 ? "forward.end.fill" : "forward.end")
                 }
+                // 跳过片尾 (the intro skip's tail mirror): the playing tick
+                // ends the track early once it crosses duration - outro,
+                // riding the same end-of-track semantics as a natural end.
+                // A preference only — writing here never ends the sounding
+                // track early; the gate reads it from the next tick on.
+                Menu {
+                    ForEach(LocalOutroSkip.allowedChoices, id: \.self) { seconds in
+                        Button {
+                            LocalOutroSkip.set(seconds: seconds)
+                        } label: {
+                            let title = seconds == 0 ? "关闭" : "\(seconds) 秒"
+                            if LocalOutroSkip.seconds() == seconds {
+                                Label(title, systemImage: "checkmark")
+                            } else {
+                                Text(title)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("跳过片尾", systemImage: "scissors")
+                }
                 // 开始电台 (YTM's Start radio in the player overflow): the
                 // now-playing track takes the queue over with its related
                 // songs queued behind; playback keeps its position.

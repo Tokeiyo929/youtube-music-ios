@@ -1448,6 +1448,40 @@ enum LocalIntroSkip {
     }
 }
 
+/// Global outro-skip preference (the intro skip's tail mirror): the playing
+/// tick ends the track early once elapsed crosses duration - outro, riding
+/// handleTrackEnd's whole end-of-track semantics (repeat-one replay,
+/// stop-after-track, radio extension, advance). 0 encodes "off"; reads clamp
+/// out-of-family values back to off. Unlike the intro offset, an unknown
+/// duration can never fire — an early end needs the tail geometry — and the
+/// cut must leave a head margin of real content, so a choice that would
+/// swallow the whole clip lets the track play whole.
+enum LocalOutroSkip {
+    static let secondsKey = "local_outro_skip_seconds"
+    static let allowedChoices = [0, 10, 15, 30, 60]
+
+    static func seconds(defaults: UserDefaults = .standard) -> Int {
+        let stored = defaults.integer(forKey: secondsKey)
+        return allowedChoices.contains(stored) ? stored : 0
+    }
+
+    static func set(seconds: Int, defaults: UserDefaults = .standard) {
+        guard allowedChoices.contains(seconds) else { return }
+        defaults.set(seconds, forKey: secondsKey)
+    }
+
+    /// End-position policy: fire when elapsed has reached the cut point
+    /// (duration - outro). The cut point must survive the head margin —
+    /// otherwise the track is shorter than its own outro and plays whole.
+    static func cutPoint(elapsed: Double, seconds: Int, duration: Double,
+                         headMargin: Double = 10) -> Double? {
+        guard seconds > 0, duration > 0 else { return nil }
+        let cut = duration - Double(seconds)
+        guard cut >= headMargin, elapsed >= cut else { return nil }
+        return cut
+    }
+}
+
 /// Persisted video quality preference: the qn id of the tier the user picked
 /// in the quality menu, so it survives relaunches (YouTube Music remembers
 /// your quality). An absent entry reads as nil — "no preference", the
