@@ -1854,7 +1854,7 @@ enum DanmakuPost {
 
     /// feat 105 发送行色板（B 站网页发送框的官方八色，packed RGB）：
     /// 白/红/橙/黄/绿/天蓝/蓝/粉。hex 一次性折成 Int，Int(hex, radix:)
-    /// 对字面常量无输入风险；渲染复用 DanmakuSettings.colorChannels。
+    /// 对字面常量无输入风险；渲染复用 DanmakuLayout.colorChannels。
     static let colorPalette: [(color: Int, name: String)] = [
         (0xFFFFFF, "白"), (0xFE0302, "红"), (0xFFB027, "橙"), (0xFFF900, "黄"),
         (0x00CD13, "绿"), (0x00A0D0, "天蓝"), (0x0B62FF, "蓝"), (0xE53BA8, "粉"),

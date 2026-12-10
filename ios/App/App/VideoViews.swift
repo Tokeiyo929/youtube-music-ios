@@ -425,7 +425,7 @@ private struct DanmakuSettingsDrawer: View {
                     Button {
                         danmakuColor = entry.color
                     } label: {
-                        let channels = DanmakuSettings.colorChannels(for: entry.color)
+                        let channels = DanmakuLayout.colorChannels(for: entry.color)
                         Circle()
                             .fill(Color(red: channels.red, green: channels.green, blue: channels.blue))
                             .frame(width: 20, height: 20)
