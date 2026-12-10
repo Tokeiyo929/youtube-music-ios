@@ -3192,6 +3192,12 @@ struct CorePlaybackTests {
         precondition(anon?.faceURL == nil, "an empty face string decodes nil rather than an unusable URL")
         precondition(anon?.uname == "", "the logged-out nickname is blank, not a decode failure")
 
+        let stringMid = Data("""
+        {"code":0,"message":"0","data":{"isLogin":true,"mid":"6610942","uname":"tuqingyu","face":"http://i0.hdslb.com/bfs/face/abc.jpg"}}
+        """.utf8)
+        let strAccount = BiliNavAccount.decode(stringMid)
+        precondition(strAccount?.mid == 6610942, "a string-shaped mid decodes through the tolerant branch too")
+
         precondition(BiliNavAccount.decode(Data("<html>gaia challenge</html>".utf8)) == nil, "challenge HTML decodes nil")
     }
 

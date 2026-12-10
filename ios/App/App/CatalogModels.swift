@@ -1182,12 +1182,22 @@ struct BiliNavAccount: Equatable {
             let data: NavData?
         }
         // mid 双兼容独立解码：数字与字符串各试一次，漂移不炸整体。
-        struct MidPayload: Decodable { let mid: Int? }
+        // 两次试解都锚在 data 节点下（mid 不在顶层）。
+        struct MidNumPayload: Decodable {
+            struct NavData: Decodable { let mid: Int? }
+            let data: NavData?
+        }
+        struct MidStrPayload: Decodable {
+            struct NavData: Decodable { let mid: String? }
+            let data: NavData?
+        }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
               let navData = payload.data else { return nil }
         var mid: Int64?
-        if let midPayload = try? JSONDecoder().decode(MidPayload.self, from: data), let n = midPayload.mid {
+        if let num = try? JSONDecoder().decode(MidNumPayload.self, from: data), let n = num.data?.mid {
             mid = Int64(n)
+        } else if let str = try? JSONDecoder().decode(MidStrPayload.self, from: data), let s = str.data?.mid {
+            mid = Int64(s)
         }
         return BiliNavAccount(
             isLogin: navData.isLogin ?? false,
