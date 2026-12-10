@@ -385,7 +385,10 @@ struct MusicHomeView: View {
                 let halfWidth = stageSize(proxy).width / 2
                 switch PlaybackState.doubleTapCoverAction(isAudio: player.mode == .audio,
                                                           inLeftHalf: value.location.x < halfWidth) {
-                case .like: player.doubleTapLike()
+                case .like:
+                    let wasLiked = player.isLiked
+                    player.doubleTapLike()
+                    if wasLiked { Haptics.tap() } else { Haptics.success() }
                 case .seekBack: player.seekRelative(-10)
                 case .seekForward: player.seekRelative(10)
                 }
@@ -972,7 +975,11 @@ struct MusicHomeView: View {
             // and persists locally; the down thumb records 不感兴趣 — it
             // unlikes, drops the track from the daily mix and skips it.
             HStack(spacing: 0) {
-                Button { player.toggleLike() } label: {
+                Button {
+                    let wasLiked = player.isLiked
+                    player.toggleLike()
+                    if wasLiked { Haptics.tap() } else { Haptics.success() }
+                } label: {
                     HStack(spacing: 8) {
                         Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
                             .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
@@ -986,7 +993,10 @@ struct MusicHomeView: View {
                 }
                 .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
                 Divider().frame(height: 20)
-                Button { player.toggleDislike() } label: {
+                Button {
+                    Haptics.tap()
+                    player.toggleDislike()
+                } label: {
                     Image(systemName: player.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                         .foregroundStyle(player.isDisliked ? Color.yellow : Color.white)
                         .padding(.horizontal, 12)
@@ -1119,7 +1129,10 @@ struct MusicHomeView: View {
     }
 
     private func controlButton(_ symbol: String, label: String, active: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
             Image(systemName: symbol)
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(active ? Color.white : Color.white.opacity(0.42))

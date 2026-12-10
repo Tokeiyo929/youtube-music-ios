@@ -159,6 +159,20 @@ struct ScrubSlider: View {
     }
 }
 
+/// feat 122 触觉反馈 (YTM's tap feedback): transport 和喜欢动作用轻
+/// impact，点赞确认用 notification success。挂在动作位而不是状态
+/// 触发器上——状态 trigger 会把自然切歌也振成"用户按了"；模拟器上
+/// 生成器自动 no-op，不影响 smoke。
+enum Haptics {
+    static func tap() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+}
+
 struct PlaybackToggleButton: View {
     let model: MusicPlayerModel
     let size: CGFloat
@@ -172,7 +186,10 @@ struct PlaybackToggleButton: View {
     }
 
     var body: some View {
-        Button(action: model.togglePlayback) {
+        Button {
+            Haptics.tap()
+            model.togglePlayback()
+        } label: {
             ZStack {
                 Image(systemName: symbol)
                     .font(.system(size: iconSize, weight: .semibold))
