@@ -1524,12 +1524,18 @@ struct CorePlaybackTests {
         // 对照: 空格分隔的分P前缀不触发守卫, 保持真时间戳。
         precondition(secondsOf("P3 9:59") == [599],
             "a space-separated P3 9:59 stays a real stamp")
-        // Multi-line desc keeps parse order; plain lines stay one segment.
-        let multi = BiliVideoDetail.descSegments("纯文字行\n第一段 0:10\n第二段 2:20")
-        precondition(multi.count == 3
-            && multi[0] == BiliVideoDetail.DescSegment(text: "纯文字行", isStamp: false, seconds: 0)
-            && secondsOf("第一段 0:10") == [10] && secondsOf("第二段 2:20") == [140],
-            "lines split independently and keep their parse order")
+        // 渲染面逐行进(descLineView), 各行独立拆段: 无时间戳行整行
+        // 一段正文; 含时间戳行拆正文+染色段交替, 解析顺序保持。
+        let plain = BiliVideoDetail.descSegments("纯文字行")
+        precondition(plain.count == 1
+            && plain[0] == BiliVideoDetail.DescSegment(text: "纯文字行", isStamp: false, seconds: 0),
+            "a plain line stays one text segment")
+        let stamped = BiliVideoDetail.descSegments("第一段 0:10 尾注")
+        precondition(stamped.count == 3
+            && stamped[0] == BiliVideoDetail.DescSegment(text: "第一段 ", isStamp: false, seconds: 0)
+            && stamped[1] == BiliVideoDetail.DescSegment(text: "0:10", isStamp: true, seconds: 10)
+            && stamped[2] == BiliVideoDetail.DescSegment(text: " 尾注", isStamp: false, seconds: 0),
+            "a stamped line splits text and stamp segments in parse order")
         precondition(BiliVideoDetail.descSegments("没有时间戳的行") == [
             BiliVideoDetail.DescSegment(text: "没有时间戳的行", isStamp: false, seconds: 0),
         ], "a plain line stays one text segment")
