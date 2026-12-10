@@ -995,6 +995,20 @@ extension MusicHomeView {
             // runDanmakuHeatProbe().
             print("HARNESS heatProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDanmakuHeatProbe() }
+        }, queueSortProbe: {
+            // 108-queue-sort (feat 108 队列自动排序): the queue sheet's
+            // Sort by window — waits for 107's restored marker (two-gate
+            // contract), snapshots the pre-state (52's snapshot pair),
+            // seeds the 5-row free-stream queue (32 precedent) and fires
+            // sortQueue(by: .title): rows re-order codepoint-wise and the
+            // playing cursor migrates with them (the playing row lands
+            // last); the note chain pins the playback order and index.
+            // Restore writes the snapshot back and closes the sheet
+            // net-zero; finishSmoke's single finalizer moved here from
+            // 107 — its done.txt write is this probe's own completion
+            // path. Body in runQueueSortProbe().
+            print("HARNESS queueSortProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueSortProbe() }
         })
     }
 
@@ -5147,8 +5161,8 @@ extension MusicHomeView {
     // 幂等弹幕铺 (免挂流, 34 先例) + danmakuHeatOn 走 setDanmakuHeatOn (持久化
     // 族 setter), note 链报 buckets 数与时长判据; 107-danmaku-heat 拍条可见,
     // 关腿翻开关拍条隐藏 (78 一窗双拍); 还原把开关写回原值+清弹幕档案
-    // (净零, 不污染持久态); done.txt 随 finalizer 走: finishSmoke 单点兜底在
-    // 本 probe 的自身完成路径 (从 106 移交), restored marker 收尾。
+    // (净零, 不污染持久态); done.txt 随 finalizer 走: 单点兜底移交 108
+    // (新链尾), restored marker 收尾。
     func runDanmakuHeatProbe() async {
         print("HARNESS heatProbe: waiting for 106 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -5181,10 +5195,51 @@ extension MusicHomeView {
         player.danmaku = []
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("heat probe done restored=\(heatWasOn)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
-        // 自身完成路径 (从 106 移交), restored marker 收尾。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: 单点兜底移交 108 (fa90ceb 铁律:
+        // 摘调用不是写注释), restored marker 收尾。
         TestHarness.writeMarker(mode: "smoke", name: "107-danmaku-heat-restored")
+    }
+
+    // 108-queue-sort (feat 108 队列自动排序): 队列 sheet 三键排序的探测——
+    // 等 107 的 restored marker (双门契约, 108 是新链尾), harnessSnapshotQueue
+    // 留底 (52 先例) 后 harnessSeedIpadPane 种 5 行免挂流队列 (32 先例), 开
+    // 队列 sheet 稳定后 sortQueue(by: .title) 走 applyQueueOrder 共享路径:
+    // 码点序 样例接续 1..4 (样 U+6837 < 金 U+91D1) 排到 金玉良缘 DJ 降调版
+    // 之前, 游标随行迁移 queueIndex 0→4 (keepQueueRows 的 firstIndex 决定),
+    // note 链报 playbackOrder 与 index 双判据; 还原 harnessRestoreQueue 写回
+    // 快照 + 关 sheet 净零 (不污染持久态); done.txt 随 finalizer 走:
+    // finishSmoke 单点兜底在本 probe 的自身完成路径 (从 107 移交),
+    // restored marker 收尾。
+    func runQueueSortProbe() async {
+        print("HARNESS queueSortProbe: waiting for 107 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("107-danmaku-heat-restored", retries: 3840) { cont.resume() }
+        }
+        print("HARNESS queueSortProbe: snapshotting pre-state, seeding 5-row queue"); fflush(stdout)
+        let pre = player.harnessSnapshotQueue()
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.sortQueue(by: .title)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let order = player.queuePlaybackOrder.map { player.queue[$0].title }.joined(separator: "|")
+        print("HARNESS queueSortProbe: order=\(order) index=\(player.queueIndex) expected=4, writing marker"); fflush(stdout)
+        player.note("sort title order=\(order) index=\(player.queueIndex) expected=4")
+        TestHarness.writeMarker(mode: "smoke", name: "108-queue-sort")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("108-queue-sort") { cont.resume() }
+        }
+        // Teardown: close the sheet and write the snapshot back — rows,
+        // cursor and sounding track all untouched (net-zero, 52's pair).
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: pre.rows, storedIndex: pre.index, storedTrack: pre.track)
+        player.note("sort probe done restored")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
+        // 自身完成路径 (从 107 移交), restored marker 收尾。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "108-queue-sort-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
