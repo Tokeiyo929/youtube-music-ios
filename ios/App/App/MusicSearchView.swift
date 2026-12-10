@@ -1,3 +1,5 @@
+import AVFoundation
+import Speech
 import SwiftUI
 import UIKit
 
@@ -71,6 +73,13 @@ struct MusicSearchView: View {
     @State private var hotLoaded = false
     @State private var hotLoading = false
     @FocusState private var fieldFocused: Bool
+    /// feat 147 语音搜索面：麦克风按钮 → 识别会话 → cleanup 落词的同片
+    /// 三个状态。CI 模拟器没有麦克风，种子走 harnessVoiceTranscript 在
+    /// 按钮点直进 acceptTranscript，不碰真识别腿。
+    @State private var isListening = false
+    @State private var liveTranscript = ""
+    @State private var voiceFailure: String?
+    @State private var voiceEngine: VoiceSearchEngine?
 
     /// 最新投稿子分区（YTM New releases 的风格分档）。tids 探针实测
     /// （kw=音乐+pubdate，typename 与标签吻合才收录）：28 全部/31 翻
@@ -200,6 +209,9 @@ struct MusicSearchView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 searchField
+                if isListening || voiceFailure != nil {
+                    voiceStatus
+                }
                 if submittedQuery != nil {
                     searchFilters
                 }
@@ -218,6 +230,7 @@ struct MusicSearchView: View {
         .onChange(of: player.isPlayerPresented) { _, isPresented in
             if isPresented { fieldFocused = false }
         }
+        .onDisappear { stopVoiceSearch() }
         .onAppear {
             // Harness seed (the QueueView's harnessQueueFilter contract:
             // state exists before presentation, consumed exactly once at
@@ -244,6 +257,25 @@ struct MusicSearchView: View {
         }
     }
 
+    /// feat 147 聆听态条：实时转写或失败文案，单行不高亮，随结果列下移。
+    private var voiceStatus: some View {
+        HStack(spacing: 6) {
+            Image(systemName: isListening ? "waveform" : "exclamationmark.triangle")
+            Text(isListening ? (liveTranscript.isEmpty ? "正在聆听…" : liveTranscript)
+                             : (voiceFailure ?? "识别失败,请重试"))
+                .lineLimit(1)
+            Spacer()
+            if isListening {
+                Button("停止") { stopVoiceSearch() }
+                    .foregroundStyle(Color.accentColor)
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(Color.secondary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
@@ -253,6 +285,15 @@ struct MusicSearchView: View {
                 .submitLabel(.search)
                 .onSubmit { runSearch(query) }
                 .autocorrectionDisabled()
+            Button {
+                if isListening { stopVoiceSearch() } else { startVoiceSearch() }
+            } label: {
+                Image(systemName: isListening ? "waveform.circle.fill" : "mic.circle")
+                    .foregroundStyle(isListening ? Color.accentColor : Color.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("语音搜索")
             if !query.isEmpty {
                 Button {
                     resetSearchResults()
@@ -276,6 +317,72 @@ struct MusicSearchView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .padding(.top, 8)
+    }
+
+    // MARK: feat 147 语音搜索
+
+    /// 麦克风按钮入口。种子契约（harnessVoiceTranscript）在按钮点消费：
+    /// CI 模拟器没有麦克风与授权弹窗，种子直走 acceptTranscript 与真
+    /// final 结果同路；真路径先要语音授权再要麦克风授权。
+    private func startVoiceSearch() {
+        if let seed = player.harnessVoiceTranscript {
+            player.harnessVoiceTranscript = nil
+            acceptTranscript(seed)
+            return
+        }
+        guard voiceEngine == nil, !isListening else { return }
+        voiceFailure = nil
+        SFSpeechRecognizer.requestAuthorization { status in
+            Task { @MainActor in
+                guard status == .authorized else {
+                    voiceFailure = "语音识别未授权"
+                    return
+                }
+                AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                    Task { @MainActor in
+                        guard granted else {
+                            voiceFailure = "麦克风未授权"
+                            return
+                        }
+                        beginListening()
+                    }
+                }
+            }
+        }
+    }
+
+    private func beginListening() {
+        isListening = true
+        liveTranscript = ""
+        let engine = VoiceSearchEngine()
+        engine.onPartial = { text in liveTranscript = text }
+        engine.onFinal = { text in
+            stopVoiceSearch()
+            acceptTranscript(text)
+        }
+        engine.onFailure = { _ in
+            guard isListening else { return }
+            stopVoiceSearch()
+            voiceFailure = "识别失败,请重试"
+        }
+        voiceEngine = engine
+        engine.start(locale: Locale(identifier: "zh-CN"))
+    }
+
+    private func stopVoiceSearch() {
+        voiceEngine?.stop()
+        voiceEngine = nil
+        isListening = false
+        liveTranscript = ""
+    }
+
+    /// final 转写的统一收口：cleanup 落词进真搜索；纯噪声转写（剥完
+    /// 只剩符号）不落词，保持当前查询不动。
+    private func acceptTranscript(_ raw: String) {
+        let cleaned = VoiceQuery.cleanup(raw)
+        guard !cleaned.isEmpty else { return }
+        query = cleaned
+        runSearch(cleaned)
     }
 
     @ViewBuilder private var resultsList: some View {
@@ -1541,5 +1648,80 @@ private struct RemoteTrackRow: View {
             defer { pending = false }
             await action()
         }
+    }
+}
+
+// feat 147 语音识别引擎：一次听写会话的封装——音频 tap 把 PCM 喂给
+// SFSpeechRecognizer，首段 final 结果即收口交给 onFinal，部分结果走
+// onPartial。引擎与音频会话只在会话内存活，stop 后整体丢弃；结果闭
+// 包统一跳回主线程再上报。
+final class VoiceSearchEngine {
+    var onPartial: ((String) -> Void)?
+    var onFinal: ((String) -> Void)?
+    var onFailure: ((String) -> Void)?
+
+    private let audioEngine = AVAudioEngine()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+
+    /// zh-CN 识别器不可用或音频会话起不来都算 unavailable，由调用侧
+    /// 决定提示面，不静默吞掉。
+    func start(locale: Locale) {
+        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
+            onFailure?("unavailable")
+            return
+        }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            // playAndRecord 不打断本 app 正在播的歌；duckOthers 压低别家。
+            try session.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
+            try session.setActive(true)
+        } catch {
+            onFailure?("audio")
+            return
+        }
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        request = req
+        audioEngine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: audioEngine.inputNode.outputFormat(forBus: 0)) { buffer, _ in
+            req.append(buffer)
+        }
+        audioEngine.prepare()
+        do {
+            try audioEngine.start()
+        } catch {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            onFailure?("audio")
+            return
+        }
+        task = recognizer.recognitionTask(with: req) { [weak self] result, error in
+            guard let self else { return }
+            if let result {
+                let text = result.bestTranscription.formattedString
+                DispatchQueue.main.async {
+                    self.onPartial?(text)
+                    if result.isFinal {
+                        self.onFinal?(text)
+                        self.stop()
+                    }
+                }
+            }
+            if error != nil {
+                DispatchQueue.main.async {
+                    self.onFailure?("recognition")
+                    self.stop()
+                }
+            }
+        }
+    }
+
+    func stop() {
+        request?.endAudio()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        audioEngine.stop()
+        task?.cancel()
+        task = nil
+        request = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }

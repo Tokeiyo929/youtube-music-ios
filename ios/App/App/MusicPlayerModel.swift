@@ -655,6 +655,14 @@ final class MusicPlayerModel {
     /// the 全部时长 default untouched.
     var harnessSearchDuration: Int?
 
+    /// Test-only: feat 147's voice-search seed (the harnessSearchQuery
+    /// contract, but consumed at the mic button instead of onAppear). The
+    /// CI simulator has no mic and no speech authorization, so the probe
+    /// taps the mic with this set and the button routes the seeded
+    /// transcript through the same cleanup→runSearch path as a final
+    /// recognition result. nil leaves the real recognizer path untouched.
+    var harnessVoiceTranscript: String?
+
     /// Test-only: 134-search-hotlist's hot-word seed (the
     /// harnessSearchQuery contract — state exists before presentation,
     /// consumed exactly once at the search view's empty-state load). nil
