@@ -390,6 +390,7 @@ struct PlayerPreferencesView: View {
 
 private struct SubtitleLoginView: View {
     @State private var sessdata = BiliSessdataKey.value() ?? ""
+    @State private var jct = BiliJctKey.value() ?? ""
 
     var body: some View {
         Form {
@@ -398,12 +399,19 @@ private struct SubtitleLoginView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .onSubmit { BiliSessdataKey.save(sessdata) }
+                SecureField("bili_jct", text: $jct)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onSubmit { BiliJctKey.save(jct) }
             } footer: {
-                Text("用于加载需要登录的 B 站字幕。")
+                Text("用于加载需要登录的 B 站字幕和评论点赞。两个值都在浏览器登录后的 Cookie 里（开发者工具 → Application → Cookies）。")
             }
         }
         .navigationTitle("B 站字幕登录")
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear { BiliSessdataKey.save(sessdata) }
+        .onDisappear {
+            BiliSessdataKey.save(sessdata)
+            BiliJctKey.save(jct)
+        }
     }
 }

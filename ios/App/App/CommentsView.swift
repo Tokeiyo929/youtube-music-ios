@@ -180,7 +180,25 @@ struct CommentsView: View {
     /// 翻页加载。first 复位全部状态；more 追加。失败时保留已加载内容
     /// （more 在列表底部换错误行，first 在空态换重试按钮），错误文案
     /// 打 stdout 留证据，与 SEARCH/VIEW/COMMENTS 客户端行同一裁决链。
+    /// smoke 种子行：免网络给点赞面铺两行——一行未赞（点出未登录
+    /// hint），一行 action=1 已赞初始态（实心 + 计数不重复加）。
+    private static func smokeSeedComments() -> [BiliComment] {
+        [
+            BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前"),
+            BiliComment(id: "smoke-rpid-2", uname: "SmokeSeeder2", avatarURL: nil, message: "烟测种子评论 · 已赞行", like: 34, action: 1, nestedCount: 0, nested: [], timeText: "1小时前"),
+        ]
+    }
+
     private func load(_ stage: FetchStage) async {
+        // smoke 种子行（harness override）：CI 无登录拉不到评论，翻开
+        // 种子开关就走本地行，点赞面的未登录 hint 才有落点。
+        if TestHarness.harnessCommentsSeeded && stage == .first {
+            comments = Self.smokeSeedComments()
+            nextCursor = nil
+            isEnd = true
+            allCount = comments.count
+            return
+        }
         guard !isLoading else { return }
         let cursor: Int
         if stage == .first {
@@ -224,6 +242,19 @@ struct CommentRow: View {
     @State private var thread: [BiliComment]?
     @State private var threadFailed = false
     @State private var isLoadingThread = false
+    // feat 101 点赞态：初始值来自服务端 action 字段，交互后乐观更新，
+    // 接口失败回退。@State 不能引用成员属性，用显式 init 注入初始值。
+    @State private var liked = false
+    @State private var likeCount = 0
+    @State private var hintText: String?
+    @State private var isLikingInFlight = false
+
+    init(bvid: String, comment: BiliComment) {
+        self.bvid = bvid
+        self.comment = comment
+        _liked = State(initialValue: comment.action == 1)
+        _likeCount = State(initialValue: comment.like)
+    }
 
     /// 展开后展示的行：全量线程优先，否则用内联预览。
     private var visibleReplies: [BiliComment] {
@@ -256,16 +287,26 @@ struct CommentRow: View {
                         .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 4) {
-                    Image(systemName: "hand.thumbsup")
-                    Text(String(comment.like))
+                Button {
+                    toggleLike()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        Text(CommentLike.countText(isLiked: liked, initialLiked: comment.action == 1, count: comment.like))
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(liked ? Color.accentColor : Color.secondary)
                 }
-                .font(.caption2)
-                .foregroundStyle(Color.secondary)
+                .buttonStyle(.plain)
             }
             Text(comment.message)
                 .font(.subheadline)
                 .foregroundStyle(Color.primary)
+            if let hintText = hintText {
+                Text(hintText)
+                    .font(.caption2)
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+            }
             if comment.nestedCount > 0 {
                 if isExpanded {
                     ForEach(visibleReplies) { reply in
@@ -283,6 +324,42 @@ struct CommentRow: View {
                     .foregroundStyle(Color.secondary)
                 }
             }
+        }
+        // smoke 车道的点赞触发器：可见行把点赞动作挂进 TestHarness，
+        // probe 现场调用（真机无人挂载，覆盖写入无害）。
+        .onAppear { TestHarness.commentLikeTrigger = { toggleLike() } }
+        .onDisappear { TestHarness.commentLikeTrigger = nil }
+    }
+
+    /// feat 101 点赞/取消。未登录（SESSDATA 或 bili_jct 缺一）直接行内
+    /// hint 不发网络；已登录乐观翻转，接口失败回退并给出行内原因。
+    private func toggleLike() {
+        guard BiliSessdataKey.value() != nil, BiliJctKey.value() != nil else {
+            hintText = "登录后才可点赞 · 缓存设置粘贴 SESSDATA 与 bili_jct"
+            // smoke 车道的单次回报（probe 挂 continuation 接住，真机为 nil）。
+            TestHarness.commentLikeReport?("not-logged-in hint")
+            return
+        }
+        guard !isLikingInFlight else { return }
+        let wasLiked = liked
+        liked.toggle()
+        isLikingInFlight = true
+        let bvid = self.bvid
+        let rpid = comment.id
+        Task {
+            let outcome: BiliLikeOutcome
+            do {
+                outcome = try await BiliDirectClient.shared.likeComment(bvid: bvid, rpid: rpid, like: liked)
+            } catch {
+                outcome = .rejected
+            }
+            if outcome != .ok {
+                liked = wasLiked
+                hintText = outcome == .notLoggedIn
+                    ? "登录已失效 · 重新粘贴 SESSDATA 与 bili_jct"
+                    : "点赞失败 · 稍后再试"
+            }
+            isLikingInFlight = false
         }
     }
 

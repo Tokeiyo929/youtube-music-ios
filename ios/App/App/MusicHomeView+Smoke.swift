@@ -895,6 +895,21 @@ extension MusicHomeView {
             // (dfef762 contract). Body in runPlayerRadioProbe().
             print("HARNESS playerRadioProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlayerRadioProbe() }
+        }, commentLikeProbe: {
+            // 101-comment-like: the comments sheet's like button window —
+            // waits for 100's restored marker (two-gate contract), flips
+            // harnessCommentsSeeded so load(.first) skips the network and
+            // shows the seed rows, presents the comments sheet and fires
+            // the first visible row's like through TestHarness
+            // .commentLikeTrigger: CI has no SESSDATA, so the not-logged-in
+            // guard shows the inline hint synchronously and reports back —
+            // net-zero, no API leg. The second seed row carries action=1,
+            // putting the already-liked fill (thumb.fill + count) on the
+            // same capture. Teardown closes the sheet and clears the seed
+            // + registry; finishSmoke's single finalizer moved here from
+            // 100. Body in runCommentLikeProbe().
+            print("HARNESS commentLikeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCommentLikeProbe() }
         })
     }
 
@@ -4666,8 +4681,8 @@ extension MusicHomeView {
     /// network leg, folding empty on CI. The queue sheet freezes
     /// 100-player-radio over the folded row; teardown turns radio off,
     /// drops the sheet and harnessRestoreQueue's the seed snapshot.
-    /// Chain tail: this probe owns finishSmoke now (dfef762, moved out
-    /// of 99's probe), then the restored marker closes the gate.
+    /// Chain tail: finishSmoke moved on to 101's probe (single finalizer
+    /// contract), the restored marker closes the gate.
     private func runPlayerRadioProbe() async {
         print("HARNESS playerRadioProbe: waiting for 99 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -4719,10 +4734,53 @@ extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count
         print("HARNESS playerRadioProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("player radio probe restored restoredOK=\(restoredOK)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底移到本 probe 的
-        // 自身完成路径 (dfef762, 从 99 移交), restored marker 收尾。
-        TestHarness.finishSmoke()
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底移交 101
+        // (从 99 移交再移交, 单点铁律), restored marker 只作 101 的门。
         TestHarness.writeMarker(mode: "smoke", name: "100-player-radio-restored")
+    }
+
+    /// 101-comment-like (feat 101 评论点赞): 评论 sheet 点赞按钮的净零
+    /// 探测。等 100 的 restored marker (双门契约), 翻开
+    /// harnessCommentsSeeded 让 load(.first) 免网络走种子行, 呈现评论
+    /// sheet 后经 TestHarness.commentLikeTrigger 触发行点赞——CI 无
+    /// SESSDATA, 未登录 guard 同步出行内 hint 并回报 (report 是一次性
+    /// continuation, 不猜 sleep); 截图面 = hint 行 + action=1 种子行的
+    /// 已赞实心态。Teardown 关 sheet、清种子与注册器。链尾: 本 probe
+    /// 接管 finishSmoke, restored marker 收尾。
+    private func runCommentLikeProbe() async {
+        print("HARNESS commentLikeProbe: waiting for 100 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("100-player-radio-restored", retries: 3840) { cont.resume() }
+        }
+        TestHarness.harnessCommentsSeeded = true
+        player.presentedSheet = .comments(player.track.bvid)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let report: String = await withCheckedContinuation { (cont: CheckedContinuation<String, Never>) in
+            TestHarness.commentLikeReport = { cont.resume(returning: $0) }
+            if let trigger = TestHarness.commentLikeTrigger {
+                trigger()
+            } else {
+                cont.resume(returning: "trigger-missing")
+            }
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("comment like probe report=\(report)")
+        print("HARNESS commentLikeProbe: report=\(report), freezing sheet"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "101-comment-like")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("101-comment-like") { cont.resume() }
+        }
+        // Teardown: drop the sheet, clear the seed and the row registry.
+        player.presentedSheet = nil
+        TestHarness.harnessCommentsSeeded = false
+        TestHarness.commentLikeTrigger = nil
+        TestHarness.commentLikeReport = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("comment like probe done report=\(report)")
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底在本 probe 的
+        // 自身完成路径 (从 100 移交), restored marker 收尾。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "101-comment-like-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

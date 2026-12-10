@@ -1532,6 +1532,43 @@ final class BiliDirectClient {
         }
         return page
     }
+
+    /// feat 101 评论点赞：POST x/v2/reply/like。免 wbi 但必带 SESSDATA
+    /// + bili_jct（csrf 参数）—— mutations 都要 csrf，GET 族不需要。
+    /// 拒绝不抛错返回 outcome（-101 未登录 / 其他 code 风控或服务端
+    /// 拒绝），让 View 层做乐观回退时拿得到确定形态。
+    func likeComment(bvid: String, rpid: String, like: Bool) async throws -> BiliLikeOutcome {
+        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
+            return .notLoggedIn
+        }
+        guard let aid = BiliIDConverter.aid(from: bvid) else {
+            throw BiliDirectError.badBvid
+        }
+        let url = URL(string: "https://api.bilibili.com/x/v2/reply/like")!
+        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.httpBody = "oid=\(aid)&type=1&rpid=\(rpid)&like=\(CommentLike.apiValue(isLiked: like))&csrf=\(jct)".data(using: .utf8)
+        let (data, _) = try await session.data(for: r)
+        // 形状 {code: 0, message: "...", ttl: 1}；拒绝体同样形但 code!=0，
+        // gaia 挑战(v_voucher)则完全没有 code。
+        struct Envelope: Decodable { let code: Int? }
+        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+            print("COMMENT-LIKE challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return .rejected
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        print("COMMENT-LIKE reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return .rejected
+    }
+}
+
+/// feat 101 点赞结果的确定形态，View 层乐观回退按 outcome 分支。
+enum BiliLikeOutcome: Equatable {
+    case ok
+    case notLoggedIn
+    case rejected
 }
 
 enum BiliDirectError: Error {
@@ -1607,6 +1644,9 @@ struct BiliComment: Identifiable, Equatable {
     let avatarURL: URL?
     let message: String
     let like: Int
+    /// feat 101: 点赞初始态。reply/main 与 reply/reply 的每条目都带
+    /// action（1=已赞），未登录时恒 0。0 表示从未点过赞。
+    let action: Int
     /// 楼中楼回复数（rcount），0 表示没有内层回复。
     let nestedCount: Int
     /// reply/main 内联的楼中楼预览（最多 2 条，B 站固定只带前两条）。
@@ -1627,6 +1667,25 @@ struct BiliComment: Identifiable, Equatable {
     }
 }
 
+/// feat 101 评论点赞的纯函数面：View 层的乐观更新与展示全部走这里，
+/// core 钉测无需网络。B 站 POST x/v2/reply/like 的 like 参数 1=点赞
+/// 2=取消（不是布尔）。
+enum CommentLike {
+    /// 已赞状态翻转：点一下赞，再点一下取消。
+    static func flip(isLiked: Bool) -> Bool { !isLiked }
+
+    /// api like 参数值。action(1) 或乐观态 isLiked 为真 → 2（取消）。
+    static func apiValue(isLiked: Bool) -> Int { isLiked ? 2 : 1 }
+
+    /// 乐观计数展示：点赞瞬间 +1、取消瞬间回到原值，等接口回来才
+    /// 对齐服务端真值。action=1 的初始态已含在 count 里（服务端
+    /// like 计数本身含自己的赞），不重复加。
+    static func countText(isLiked: Bool, initialLiked: Bool, count: Int) -> String {
+        guard isLiked != initialLiked else { return String(count) }
+        return String(isLiked ? count + 1 : max(0, count - 1))
+    }
+}
+
 /// 一页评论 + 翻页游标。nextCursor 为 nil 或 isEnd 为真表示没有下一页。
 struct BiliCommentPage: Equatable {
     let comments: [BiliComment]
@@ -1643,6 +1702,8 @@ struct BiliCommentPage: Equatable {
                 struct Member: Decodable { let uname: String; let avatar: String }
                 struct Content: Decodable { let message: String }
                 let like: Int
+                // feat 101: 已赞标记，1=已赞；未登录恒缺省或 0。
+                let action: Int?
                 // 只有主楼带 rcount，楼中楼预览条目没有这个键。
                 let rcount: Int?
                 let ctime: Int
@@ -1673,6 +1734,7 @@ struct BiliCommentPage: Equatable {
                 avatarURL: URL(string: reply.member.avatar),
                 message: reply.content.message,
                 like: reply.like,
+                action: reply.action ?? 0,
                 nestedCount: reply.rcount ?? 0,
                 nested: (reply.replies ?? []).map(comment(from:)),
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now)
@@ -1702,6 +1764,8 @@ struct BiliThreadPage: Equatable {
                 struct Member: Decodable { let uname: String; let avatar: String }
                 struct Content: Decodable { let message: String }
                 let like: Int
+                // feat 101: 已赞标记（楼中楼全量条目同带）。
+                let action: Int?
                 let ctime: Int
                 let rpid_str: String
                 let member: Member
@@ -1724,6 +1788,7 @@ struct BiliThreadPage: Equatable {
                 avatarURL: URL(string: reply.member.avatar),
                 message: reply.content.message,
                 like: reply.like,
+                action: reply.action ?? 0,
                 nestedCount: 0,
                 nested: [],
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now)

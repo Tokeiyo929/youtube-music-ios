@@ -20,6 +20,7 @@ struct CorePlaybackTests {
         queueDeduplicationChecks()
         listenLaterChecks()
         biliFavChecks()
+        commentLikeChecks()
         dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
@@ -711,6 +712,46 @@ struct CorePlaybackTests {
         precondition(BiliFav.parseFid("media_id=abc") == nil, "a non-numeric value is not a fid")
         precondition(BiliFav.parseFid("") == nil, "an empty string is not a fid")
         precondition(BiliFav.parseFid("https://space.bilibili.com/1/favlist") == nil, "a favlist URL without the query is not a fid")
+    }
+
+    /// feat 101 评论点赞：CommentLike 纯函数面 + reply/main /
+    /// reply/reply 条目的 action(已赞标记) 解码。乐观翻转与 B 站 like
+    /// 参数约定（1=点赞 2=取消）在 core 层钉死，View 层只消费纯函数。
+    static func commentLikeChecks() {
+        precondition(CommentLike.flip(isLiked: false) == true, "unliked flips to liked")
+        precondition(CommentLike.flip(isLiked: true) == false, "liked flips to unliked")
+
+        precondition(CommentLike.apiValue(isLiked: true) == 1, "the like action sends like=1")
+        precondition(CommentLike.apiValue(isLiked: false) == 2, "the cancel action sends like=2")
+
+        // 计数展示与初始态同向 = 显示原值（服务端计数已含自己的赞，
+        // 不重复加）；点赞瞬间 +1、取消瞬间 -1 且钳到 0。
+        precondition(CommentLike.countText(isLiked: false, initialLiked: false, count: 42) == "42")
+        precondition(CommentLike.countText(isLiked: true, initialLiked: true, count: 42) == "42")
+        precondition(CommentLike.countText(isLiked: true, initialLiked: false, count: 42) == "43")
+        precondition(CommentLike.countText(isLiked: false, initialLiked: true, count: 1) == "0", "cancel clamps at zero")
+
+        // action=1 解码成已赞初始态；主楼与内联楼中楼同字段。
+        let pageJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"101\",\"like\":5,\"action\":1,\"rcount\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"u\",\"avatar\":\"\"},\"content\":{\"message\":\"m\"},\"replies\":[{\"rpid_str\":\"102\",\"like\":2,\"action\":1,\"ctime\":1760000100,\"member\":{\"uname\":\"v\",\"avatar\":\"\"},\"content\":{\"message\":\"r\"}}]}],\"cursor\":{\"next\":1,\"is_end\":false,\"all_count\":1}}}"
+        guard let page = BiliCommentPage.decode(Data(pageJSON.utf8), now: 1760000060) else {
+            preconditionFailure("the like-state fixture decodes")
+        }
+        precondition(page.comments[0].action == 1, "action=1 decodes as the liked initial state")
+        precondition(page.comments[0].nested[0].action == 1, "the inline reply carries the same action field")
+
+        // 未登录常见形态：action 缺省 → 0（从未点过）。
+        let bareJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"103\",\"like\":7,\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\"}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let bare = BiliCommentPage.decode(Data(bareJSON.utf8), now: 1760000060) else {
+            preconditionFailure("the action-less fixture still decodes")
+        }
+        precondition(bare.comments[0].action == 0, "a missing action decodes as never-liked")
+
+        // 楼中楼全量 (reply/reply) 条目同带 action。
+        let threadJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"104\",\"like\":3,\"action\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"x\",\"avatar\":\"\"},\"content\":{\"message\":\"m\"}}],\"page\":{\"count\":1}}}"
+        guard let thread = BiliThreadPage.decode(Data(threadJSON.utf8), now: 1760000060) else {
+            preconditionFailure("the thread like-state fixture decodes")
+        }
+        precondition(thread.comments[0].action == 1, "the full thread decodes the liked initial state")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's

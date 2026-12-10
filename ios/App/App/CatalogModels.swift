@@ -1137,6 +1137,30 @@ enum BiliSessdataKey {
     }
 }
 
+/// feat 101 (评论点赞): bili_jct cookie value, pasted alongside SESSDATA
+/// in 缓存设置. B 站 mutation endpoints (POST x/v2/reply/like) require
+/// the csrf parameter to equal the bili_jct cookie — SESSDATA alone
+/// authenticates reads but cannot authorize writes. Same browser-cookie
+/// paste flow as BiliSessdataKey.
+enum BiliJctKey {
+    static let storageKey = "bilibili_jct"
+
+    static func value(defaults: UserDefaults = .standard) -> String? {
+        let raw = defaults.string(forKey: storageKey) ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func save(_ value: String, defaults: UserDefaults = .standard) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            defaults.removeObject(forKey: storageKey)
+        } else {
+            defaults.set(trimmed, forKey: storageKey)
+        }
+    }
+}
+
 /// The cloud backup wire shapes (myfood-worker 的
 /// /api/music/playlists/backup): the upload posts {"payload": <backup
 /// text>} and answers {size, lists, tracks, updated_at}; the restore GET
