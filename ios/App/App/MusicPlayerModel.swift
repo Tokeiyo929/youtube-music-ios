@@ -529,12 +529,16 @@ final class MusicPlayerModel {
 
     /// feat 120: Live Activity 按钮命令与锁屏系统遥控落同一批入口——
     /// play/pause 共享 togglePlayback, 下一首共享 skipForward; feat 121
-    /// 补 prev 共享 skipBackward (桌面播控 Widget 的交互按钮同线串)。
+    /// 补 prev 共享 skipBackward (桌面播控 Widget 的交互按钮同线串);
+    /// feat 124 补 Siri 语音的确定性 play/pause——按当前态 no-op 而非
+    /// toggle, 语音语义"继续"永不变成暂停。
     func applyActivityCommand(_ command: ActivityCommand) {
         switch command {
         case .playPause: togglePlayback()
         case .next: Task { await skipForward() }
         case .prev: Task { await skipBackward() }
+        case .play: if !isPlaying { togglePlayback() }
+        case .pause: if isPlaying { togglePlayback() }
         }
     }
 

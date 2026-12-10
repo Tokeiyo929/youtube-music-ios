@@ -5200,6 +5200,10 @@ struct CorePlaybackTests {
                      "the wire form routes to the next-track command")
         precondition(ActivityCommand.route("activity:prev") == .prev,
                      "feat 121 the desktop widget's back button rides the same wire")
+        precondition(ActivityCommand.route("activity:play") == .play,
+                     "feat 124 the Siri resume command rides the same wire as the buttons")
+        precondition(ActivityCommand.route("activity:pause") == .pause,
+                     "feat 124 the Siri pause command routes to a distinct case, not the toggle")
         precondition(ActivityCommand.route("activity:shuffle") == nil,
                      "an unknown suffix rejects instead of firing a random command")
         precondition(ActivityCommand.route("activity:") == nil,

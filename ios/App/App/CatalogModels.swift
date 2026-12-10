@@ -2588,6 +2588,11 @@ enum ActivityCommand: String {
     case playPause
     case next
     case prev
+    /// feat 124 Siri 语音面：语音命令是确定性动作而非切换——"暂停"必须
+    /// 暂停、"继续"必须播放，不能落进 toggle 的掷骰。UI 面继续用
+    /// playPause，这两个新命令只给语音入口。
+    case play
+    case pause
 
     /// Unknown suffixes reject — a stale widget payload must not fire a
     /// random command; an unprefixed string stays unrouted (Spotlight's
