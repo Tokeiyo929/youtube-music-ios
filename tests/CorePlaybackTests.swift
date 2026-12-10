@@ -1517,8 +1517,8 @@ struct CorePlaybackTests {
         precondition(secondsOf("1:2:34") == [3754],
             "an unpadded h:m:s chain parses to exact seconds (1:02:34)")
         // A stamp preceded by a digit is suppressed.
-        precondition(secondsOf("P3 9:59").isEmpty,
-            "a match whose left neighbour is a digit is suppressed")
+        precondition(secondsOf("P39:59").isEmpty,
+            "a match whose left neighbour is a digit is suppressed (P3 9:59 with a space stays a real stamp)")
         // Multi-line desc keeps parse order; plain lines stay one segment.
         let multi = BiliVideoDetail.descSegments("纯文字行\n第一段 0:10\n第二段 2:20")
         precondition(multi.count == 3
