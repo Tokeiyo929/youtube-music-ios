@@ -33,7 +33,10 @@ struct MusicHomeView: View {
         @Environment(\.colorScheme) private var colorScheme
 
         var body: some View {
-            if player.selectedTab != .home {
+            // feat 99: visible on every tab except home-with-player-up
+            // (the player fills that surface); the feed and search/library
+            // all show it while the player is down.
+            if player.selectedTab != .home || !player.isPlayerPresented {
                 HStack(spacing: 12) {
                     AsyncImage(url: player.track.artworkURL) { image in
                         image.resizable().scaledToFill()
@@ -66,7 +69,12 @@ struct MusicHomeView: View {
                     ? Color(red: 0.11, green: 0.11, blue: 0.12)
                     : Color(.secondarySystemBackground))
                 .contentShape(Rectangle())
-                .onTapGesture { player.selectedTab = .home }
+                .onTapGesture {
+                    // From search/library: hop home with the player up.
+                    // From home (feed): just present the player.
+                    player.selectedTab = .home
+                    withAnimation { player.isPlayerPresented = true }
+                }
             }
         }
     }
@@ -77,20 +85,21 @@ struct MusicHomeView: View {
         // tab; 原 presenting 旗以计算属性桥接在 MusicPlayerModel 上,
         // harness 探针、菜单、快捷动作与组件命令的驱动点零改动。
         TabView(selection: $player.selectedTab) {
-        GeometryReader { proxy in
-            if horizontalSizeClass == .regular {
-                // feat 38 iPad split layout: in the regular size class the
-                // player column and the up-next pane stand side by side,
-                // matching YTM's wide layout; compact keeps the single
-                // column (and its strip) untouched.
-                HStack(spacing: 0) {
-                    playerColumn(proxy: proxy)
-                        .frame(maxWidth: .infinity)
-                    PlayerQueuePane()
-                        .frame(width: 340)
-                }
+        ZStack {
+            // feat 99 (YTM's real home): the 首页 tab's dual surfaces.
+            // The player column stays mounted (invisible) while the feed
+            // shows, so playback, lyrics timing and danmaku keep running
+            // across the flip — the flag is presentation-only state, never
+            // teardown. The feed branch carries the mini bar: the player
+            // surface fills the tab (pre-99 home), search/library mount
+            // their own bars below.
+            if player.isPlayerPresented {
+                playerSurface
+                    .transition(.move(edge: .bottom))
             } else {
-                playerColumn(proxy: proxy)
+                HomeFeedView()
+                    .safeAreaInset(edge: .bottom) { MiniPlayerBar() }
+                    .transition(.move(edge: .bottom))
             }
         }
         .tag(MusicTab.home)
@@ -157,9 +166,31 @@ struct MusicHomeView: View {
         #endif
     }
 
+    /// The pre-99 home tab surface: the full player column, split on size
+    /// class (feat 38 iPad pane). Extracted verbatim so the ZStack flip
+    /// between feed and player changes no pixels inside it.
+    private var playerSurface: some View {
+        GeometryReader { proxy in
+            if horizontalSizeClass == .regular {
+                HStack(spacing: 0) {
+                    playerColumn(proxy: proxy)
+                        .frame(maxWidth: .infinity)
+                    PlayerQueuePane()
+                        .frame(width: 340)
+                }
+            } else {
+                playerColumn(proxy: proxy)
+            }
+        }
+    }
+
     private var topBar: some View {
         HStack {
-            Button {} label: { Image(systemName: "chevron.down").font(.title3.weight(.medium)) }
+            // feat 99: YTM's player-top chevron dismisses the player to
+            // the home feed; the mini bar's tap presents it back.
+            Button {
+                withAnimation { player.isPlayerPresented = false }
+            } label: { Image(systemName: "chevron.down").font(.title3.weight(.medium)) }
                 .accessibilityLabel("关闭播放器")
             // The mode pill takes the bar's center, YouTube Music's
             // audio/video segmented control: the flexible middle centers it
@@ -1290,6 +1321,16 @@ private struct RoutePicker: UIViewRepresentable {
 private extension MusicHomeView {
     func startSmokeHarness(model: MusicPlayerModel) {
         print("HARNESS home task: player=\(ObjectIdentifier(model))"); fflush(stdout)
+        // feat 99: the real app cold-boots to the home feed (YTM parity),
+        // but the whole tour captures the player column as the 首页 tab's
+        // pre-99 surface — present it before the chain's first marker so
+        // every existing window keeps its pixels. Fires before
+        // startIfRequested, so both the -autoSmoke chain and the
+        // -autoIpadShot lane inherit the presented player.
+        if ProcessInfo.processInfo.arguments.contains("-autoSmoke")
+            || ProcessInfo.processInfo.arguments.contains("-autoIpadShot") {
+            model.isPlayerPresented = true
+        }
         TestHarness.startIfRequested(presentLyrics: {
             print("HARNESS presentLyrics fired"); fflush(stdout)
             model.harnessPresentLyrics()

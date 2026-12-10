@@ -38,6 +38,7 @@
 		AA0000CC00000000000000CEF /* PlaybackActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */; };
 		AA0000DD00000000000000DDB /* QuickActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000DD00000000000000DDA /* QuickActions.swift */; };
 		AA0000EE00000000000000EEB /* ShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000EE00000000000000EEA /* ShareCard.swift */; };
+	99FEED00000000000000FEEA /* HomeFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99FEED00000000000000FEE9 /* HomeFeedView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -98,6 +99,7 @@
 		AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackActivityAttributes.swift; sourceTree = "<group>"; };
 		AA0000DD00000000000000DDA /* QuickActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickActions.swift; sourceTree = "<group>"; };
 		AA0000EE00000000000000EEA /* ShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCard.swift; sourceTree = "<group>"; };
+	99FEED00000000000000FEE9 /* HomeFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeFeedView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -145,6 +147,7 @@
 				AACC0100000000000000000B /* CacheView.swift */,
 				AACC0100000000000000000A /* QueueView.swift */,
 				AACC01000000000000000009 /* LibraryView.swift */,
+				99FEED00000000000000FEE9 /* HomeFeedView.swift */,
 				AACC01000000000000000008 /* MusicSearchView.swift */,
 				AACC01000000000000000007 /* CommentsView.swift */,
 				AACC01000000000000000006 /* PlaybackStatsViews.swift */,
@@ -278,6 +281,7 @@
 				AACC0200000000000000000B /* CacheView.swift in Sources */,
 				AACC0200000000000000000A /* QueueView.swift in Sources */,
 				AACC02000000000000000009 /* LibraryView.swift in Sources */,
+				99FEED00000000000000FEEA /* HomeFeedView.swift in Sources */,
 				AACC02000000000000000008 /* MusicSearchView.swift in Sources */,
 				AACC02000000000000000007 /* CommentsView.swift in Sources */,
 				AACC02000000000000000006 /* PlaybackStatsViews.swift in Sources */,

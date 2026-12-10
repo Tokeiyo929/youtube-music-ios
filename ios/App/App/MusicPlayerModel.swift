@@ -54,6 +54,14 @@ final class MusicPlayerModel {
     var isQueuePresented = false
     /// Root tab selection (YTM bottom tab bar, 图4).
     var selectedTab: MusicTab = .home
+    /// feat 99 (YTM's real home): which surface the 首页 tab shows.
+    /// true = the full player column (the pre-99 home tab), false = the
+    /// YTM home feed (快乐开始 tiles + shelves). Cold boot lands on the
+    /// feed like YTM; the smoke tour's boot captures ride the harness
+    /// presenting the player before its first marker. The flag survives
+    /// tab switches — search/library are siblings of the player surface,
+    /// not replacements, so returning to 首页 re-reveals whatever was up.
+    var isPlayerPresented = false
     /// The Songs library presenting flag — now the root 曲库 tab. The
     /// guarded setter keeps "dismiss" from yanking the user off a tab
     /// they are not on (probe restore order runs flags in sequence).
