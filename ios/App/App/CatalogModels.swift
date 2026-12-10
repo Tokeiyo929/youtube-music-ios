@@ -594,10 +594,12 @@ enum LocalPlaylistStore {
     /// 找第一个空位；base 空闲或空白（空白原样返回，调用方自守）则不动。
     static func uniqueName(for base: String, existing: Set<String>) -> String {
         let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !existing.contains(trimmed) else { return trimmed }
-        var n = 2
-        while existing.contains("\(trimmed) (\(n))") { n += 1 }
-        return "\(trimmed) (\(n))"
+        guard !existing.contains(trimmed) else {
+            var n = 2
+            while existing.contains("\(trimmed) (\(n))") { n += 1 }
+            return "\(trimmed) (\(n))"
+        }
+        return trimmed
     }
 
     static func delete(_ name: String, defaults: UserDefaults = .standard) {
