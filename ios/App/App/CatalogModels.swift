@@ -2868,3 +2868,19 @@ enum SpotlightCatalog {
         return Array(out.prefix(maxEntries))
     }
 }
+
+// feat 147 语音搜索: 识别器原始转写 → 搜索词的纯函数整理面。
+enum VoiceQuery {
+    /// 剥首尾空白与结尾连续标点(识别器常给句子补句号),内部空白压成单空格;
+    /// 剥完只剩符号的转写返回空串,避免把纯噪声喂进搜索。
+    static func cleanup(_ transcript: String) -> String {
+        var text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = text.last, "。！？，、；,.!?;:".contains(last) {
+            text.removeLast()
+        }
+        let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+        let joined = words.joined(separator: " ")
+        guard joined.contains(where: { !$0.isPunctuation && !$0.isSymbol && !$0.isWhitespace }) else { return "" }
+        return joined
+    }
+}

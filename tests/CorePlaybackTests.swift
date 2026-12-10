@@ -144,6 +144,7 @@ struct CorePlaybackTests {
         queueRemainderChecks()
         trackTimestampChecks()
         importCommandParseChecks()
+        voiceQueryCleanupChecks()
         deepLinkBrowseParseChecks()
         roundTripDeepLinkChecks()
         playlistDeduplicationChecks()
@@ -5438,6 +5439,30 @@ struct CorePlaybackTests {
                      "whitespace-only trims to empty and parses nil")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?foo=BV1x")!) == nil,
                      "a stray query is not the bvid")
+    }
+
+    /// feat 147's voice-search cleanup: the recognizer hands back padded
+    /// transcripts with a trailing sentence punctuation; cleanup trims the
+    /// padding, strips only the trailing run, collapses interior whitespace
+    /// to single spaces, and yields an empty query for all-symbol noise.
+    /// Interior punctuation survives — it is part of the spoken phrase.
+    static func voiceQueryCleanupChecks() {
+        precondition(VoiceQuery.cleanup("  晴天  ") == "晴天",
+                     "outer whitespace trims")
+        precondition(VoiceQuery.cleanup("播放晴天。") == "播放晴天",
+                     "a trailing CJK period is stripped")
+        precondition(VoiceQuery.cleanup("hello world!") == "hello world",
+                     "trailing latin punctuation is stripped")
+        precondition(VoiceQuery.cleanup("。。。") == "",
+                     "all-punctuation noise yields an empty query")
+        precondition(VoiceQuery.cleanup("周杰伦 晴天, 继续听") == "周杰伦 晴天, 继续听",
+                     "interior punctuation survives")
+        precondition(VoiceQuery.cleanup("晴天。\n\n ") == "晴天",
+                     "newlines and padding trim together")
+        precondition(VoiceQuery.cleanup("") == "",
+                     "an empty transcript yields an empty query")
+        precondition(VoiceQuery.cleanup("晴天！？") == "晴天",
+                     "the trailing punctuation run strips to the last letter")
     }
 
     /// 131's browse deep links: playlist rides the same non-empty-only
