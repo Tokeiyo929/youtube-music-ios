@@ -9,7 +9,7 @@ struct DemoTrack {
     let album: String
     let artworkURL: URL
     let lyrics: [LyricLine]
-    let bilibiliURL: URL
+    var bilibiliURL: URL
     let bvid: String
     let cid: UInt64
     let duration: Double
@@ -2232,26 +2232,34 @@ enum WidgetCommand: Equatable {
     }
 }
 
-/// feat 94 分享链接: the canonical share URL for a track. Bilibili's watch
-/// page needs no query suffix — the bare bvid URL plays the first 分P, and
-/// copy targets (clipboard, share sheet, other apps) all resolve it the
-/// same way, so the string here is the single share contract.
 enum TrackLink {
-    static func url(for bvid: String) -> String {
-        "https://www.bilibili.com/video/\(bvid)"
+    private static let videoBase = URL(string: "https://www.bilibili.com/video")!
+
+    static func url(for bvid: String, page: Int? = nil) -> URL {
+        let url = videoBase.appendingPathComponent(bvid)
+        guard let page, page > 0, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        components.queryItems = [URLQueryItem(name: "p", value: String(page))]
+        return components.url ?? url
     }
 
-    /// feat 97 带进度分享: appends the `?t=` seek suffix when the playing
-    /// clock carries a whole second or more. A nil, non-finite, or
-    /// sub-second reading (a paused player can hold either) falls back to
-    /// the bare 94 URL — the share never advertises a progress the
-    /// recipient can't seek to. Seconds floor like FrameCapture, so 123.9
-    /// and 123.0 share one link and 0.9 never rounds up to 1.
-    static func url(for bvid: String, at seconds: Double?) -> String {
-        guard let seconds, seconds.isFinite, seconds >= 1 else {
-            return url(for: bvid)
+    static func timeStamped(_ url: URL, at seconds: Double?) -> URL {
+        guard let seconds, let time = Int(exactly: seconds.rounded(.down)), time > 0,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
         }
-        return url(for: bvid) + "?t=\(Int(seconds.rounded(.down)))"
+        var items = (components.queryItems ?? []).filter { $0.name != "t" }
+        items.append(URLQueryItem(name: "t", value: String(time)))
+        components.queryItems = items
+        return components.url ?? url
+    }
+
+    static func page(in url: URL) -> Int? {
+        guard let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "p" })?.value,
+              let page = Int(value), page > 0 else { return nil }
+        return page
     }
 }
 

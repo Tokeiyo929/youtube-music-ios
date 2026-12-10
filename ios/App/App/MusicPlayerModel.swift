@@ -1688,23 +1688,10 @@ final class MusicPlayerModel {
         }
     }
 
-    /// feat 94 分享链接: row menu's 复制链接 — clipboard gets the canonical
-    /// watch URL (TrackLink.url) and the shared bottom toast confirms it.
-    /// The pasteboard write is synchronous, so the copy lands even when the
-    /// toast is swallowed by a presented sheet above it.
-    func copyTrackLink(bvid: String) {
-        UIPasteboard.general.string = TrackLink.url(for: bvid)
-        note("track link copied: \(bvid)")
-        Task { await showAppendToast("链接已复制") }
-    }
-
-    /// feat 97 带进度分享: the playing row's 复制进度链接 — same toast, but
-    /// the clipboard URL carries the current clock as ?t= when a whole
-    /// second or more is on it (a nil clock keeps the bare 94 link).
-    func copyTrackLink(bvid: String, at seconds: Double?) {
-        let url = TrackLink.url(for: bvid, at: seconds)
-        UIPasteboard.general.string = url
-        note("track link copied: \(bvid) at \(url)")
+    func copyTrackLink(_ url: URL, at seconds: Double? = nil) {
+        let link = TrackLink.timeStamped(url, at: seconds)
+        UIPasteboard.general.string = link.absoluteString
+        note("track link copied: \(link)")
         Task { await showAppendToast("链接已复制") }
     }
 
@@ -2961,8 +2948,7 @@ final class MusicPlayerModel {
             return
         }
         guard searchResultIndex(item, cid: cid) == nil else { return }
-        let target = libraryTrack(bvid: item.bvid, cid: cid)
-            ?? Self.searchTrack(item, cid: cid, album: album, page: page)
+        let target = searchTrack(item, cid: cid, album: album, page: page)
         if !isIncognitoOn { rememberTracks([target]) }
         await appendToQueue([target])
     }
@@ -3044,22 +3030,27 @@ final class MusicPlayerModel {
     /// The track shape shared by both search-page actions (row tap plays,
     /// plus-button queues). Search hits come from bilibili, not the
     /// classified catalog — no badge until a real one exists.
-    static func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String = "搜索", page: Int? = nil) -> DemoTrack {
+    static func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String = "搜索") -> DemoTrack {
         let sample = DemoTrack.bilibiliSample
-        let url = TrackLink.url(for: item.bvid) + (page.map { "?p=\($0)" } ?? "")
         return DemoTrack(
             title: item.title,
             artist: item.author,
             album: album,
             artworkURL: item.pic ?? sample.artworkURL,
             lyrics: [],
-            bilibiliURL: URL(string: url)!,
+            bilibiliURL: TrackLink.url(for: item.bvid),
             bvid: item.bvid,
             cid: cid,
             duration: Double(item.durationSeconds),
             version: "",
             lyricsTranslation: []
         )
+    }
+
+    func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String, page: Int?) -> DemoTrack {
+        var track = libraryTrack(bvid: item.bvid, cid: cid) ?? Self.searchTrack(item, cid: cid, album: album)
+        if let page, page > 0 { track.bilibiliURL = TrackLink.url(for: item.bvid, page: page) }
+        return track
     }
 
     /// The result rows' 开始电台 (YTM's Start radio from the row menu): the
@@ -3265,16 +3256,25 @@ final class MusicPlayerModel {
     }
 
     private func rememberTracks(_ rows: [DemoTrack]) {
-        var additions: [DemoTrack] = []
-        for item in rows where libraryOffsets[item.mediaID] == nil {
-            let index = libraryTracks.count + additions.count
+        var tracks = libraryTracks
+        var changed = false
+        for item in rows {
+            if let index = libraryOffsets[item.mediaID] {
+                if tracks[index].bilibiliURL != item.bilibiliURL, TrackLink.page(in: item.bilibiliURL) != nil {
+                    tracks[index].bilibiliURL = item.bilibiliURL
+                    changed = true
+                }
+                continue
+            }
+            let index = tracks.count
             libraryOffsets[item.mediaID] = index
             if libraryFirstIndex[item.bvid] == nil { libraryFirstIndex[item.bvid] = index }
-            additions.append(item)
+            tracks.append(item)
+            changed = true
         }
-        guard !additions.isEmpty else { return }
-        libraryTracks += additions
-        if libraryBeforeFixture == nil { LocalLibraryStore.save(libraryTracks) }
+        guard changed else { return }
+        libraryTracks = tracks
+        if libraryBeforeFixture == nil { LocalLibraryStore.save(tracks) }
     }
 
     func libraryIndex(bvid: String) -> Int? { libraryFirstIndex[bvid] }

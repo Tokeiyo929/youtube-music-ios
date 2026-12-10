@@ -588,8 +588,7 @@ struct PagesDetailView: View {
                            author: sheet.author, durationSeconds: page.seconds, pic: sheet.pic, play: 0)
         }
         let tracks = zip(pages, items).map { page, item in
-            player.libraryTrack(bvid: sheet.bvid, cid: page.cid)
-                ?? MusicPlayerModel.searchTrack(item, cid: page.cid, album: sheet.title, page: page.page)
+            player.searchTrack(item, cid: page.cid, album: sheet.title, page: page.page)
         }
         return List {
             Section {

@@ -916,6 +916,14 @@ struct MusicHomeView: View {
         guard archiveSnapshot?.bvid == player.track.bvid else { return nil }
         return archiveSnapshot?.detail
     }
+
+    private var trackShareURL: URL {
+        let track = player.track
+        guard let detail = archiveDetail, detail.pages.count > 1,
+              let page = detail.pages.first(where: { $0.cid == track.cid && $0.page > 0 }) else { return track.bilibiliURL }
+        return TrackLink.url(for: track.bvid, page: page.page)
+    }
+
     @State private var isPlaylistPromptPresented = false
     @State private var newPlaylistName = ""
     @State private var playlistTrack: DemoTrack?
@@ -1017,10 +1025,11 @@ struct MusicHomeView: View {
             // stamped with ?t=<seconds> so Bilibili's web player opens the
             // recipient straight at this moment.
             Menu {
-                ShareLink(item: player.track.bilibiliURL) {
+                let url = trackShareURL
+                ShareLink(item: url) {
                     Label("分享", systemImage: "arrowshape.turn.up.right.fill")
                 }
-                ShareLink(item: BilibiliLink.timeStamped(player.track.bilibiliURL, at: player.progress * player.duration)) {
+                ShareLink(item: TrackLink.timeStamped(url, at: player.elapsedSeconds)) {
                     Label("从当前进度分享", systemImage: "clock")
                 }
             } label: {

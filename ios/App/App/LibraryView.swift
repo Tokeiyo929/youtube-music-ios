@@ -176,7 +176,7 @@ struct LibraryView: View {
                                 Label("从电台移出", systemImage: "dot.radiowaves.left.and.right.slash")
                             }
                             Button {
-                                player.copyTrackLink(bvid: bvid)
+                                player.copyTrackLink(TrackLink.url(for: bvid))
                             } label: {
                                 Label("复制链接", systemImage: "link")
                             }
@@ -329,7 +329,7 @@ private struct LibraryRowButton: View {
                           systemImage: player.isInListenLater(track.bvid) ? "bookmark.slash" : "bookmark")
                 }
                 Button {
-                    player.copyTrackLink(bvid: track.bvid)
+                    player.copyTrackLink(track.bilibiliURL)
                 } label: {
                     Label("复制链接", systemImage: "link")
                 }

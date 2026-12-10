@@ -2239,23 +2239,24 @@ struct CorePlaybackTests {
         precondition(LyricsTranslationPreference.isOn(defaults: defaults), "switching back on persists")
     }
 
-    /// Share-link time stamps (BilibiliLink.timeStamped): the ?t= query
+    /// Share-link time stamps (TrackLink.timeStamped): the ?t= query
     /// item lands on queryless URLs, merges into existing queries, replaces
     /// a stale stamp instead of stacking, and zero/negative or unparseable
     /// inputs return the URL untouched.
     static func bilibiliLinkChecks() {
-        let plain = URL(string: "https://www.bilibili.com/video/BV1abc")!
-        let stamped = BilibiliLink.timeStamped(plain, at: 204.7)
+        let plain = TrackLink.url(for: "BV1abc")
+        let stamped = TrackLink.timeStamped(plain, at: 204.7)
         precondition(stamped.absoluteString == "https://www.bilibili.com/video/BV1abc?t=204", "a queryless link gains ?t=")
-        let withQuery = URL(string: "https://www.bilibili.com/video/BV1abc?p=2")!
-        let merged = BilibiliLink.timeStamped(withQuery, at: 60)
+        let withQuery = TrackLink.url(for: "BV1abc", page: 2)
+        let merged = TrackLink.timeStamped(withQuery, at: 60)
         precondition(merged.query?.contains("p=2") == true && merged.query?.contains("t=60") == true, "an existing query keeps its items")
-        let restamped = BilibiliLink.timeStamped(URL(string: "https://www.bilibili.com/video/BV1abc?t=10")!, at: 90)
+        precondition(TrackLink.page(in: merged) == 2, "a timestamped part retains its page")
+        let restamped = TrackLink.timeStamped(URL(string: "https://www.bilibili.com/video/BV1abc?t=10")!, at: 90)
         precondition(restamped.query == "t=90", "a stale stamp is replaced, not stacked")
-        let zero = BilibiliLink.timeStamped(plain, at: 0)
-        precondition(zero == plain, "zero seconds shares the plain link")
-        let negative = BilibiliLink.timeStamped(plain, at: -3)
-        precondition(negative == plain, "a negative stamp is inert")
+        let invalidTimes: [Double?] = [nil, 0.5, 0, -3, .nan, .infinity, .greatestFiniteMagnitude]
+        for time in invalidTimes {
+            precondition(TrackLink.timeStamped(withQuery, at: time) == withQuery, "an invalid timestamp preserves the part link")
+        }
         let readback = URLComponents(url: stamped, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "t" })?.value
         precondition(readback == "204", "the stamp parses back as plain seconds")
@@ -4377,9 +4378,9 @@ struct CorePlaybackTests {
                      "near-miss host stays a foreground-only no-op")
         precondition(cmd("http://track?bvid=BV1x") == nil,
                      "foreign scheme is refused")
-        precondition(TrackLink.url(for: "BV1FT30Orphan0") == "https://www.bilibili.com/video/BV1FT30Orphan0",
+        precondition(TrackLink.url(for: "BV1FT30Orphan0").absoluteString == "https://www.bilibili.com/video/BV1FT30Orphan0",
                      "share URL is the bare watch page")
-        precondition(TrackLink.url(for: "bv1abc") == "https://www.bilibili.com/video/bv1abc",
+        precondition(TrackLink.url(for: "bv1abc").absoluteString == "https://www.bilibili.com/video/bv1abc",
                      "share URL passes the bvid through unchanged")
     }
 
@@ -4456,29 +4457,8 @@ struct CorePlaybackTests {
                      "infinite seconds clamp to zero")
     }
 
-    // feat 97: the timestamped share link — ?t= seconds ride the 94 track
-    // URL, the parse side keeps absent/empty/non-integer honest by dropping
-    // the seek, and the url side floors non-finite and sub-second readings
-    // back to the bare link.
+    // The track command accepts a whole-second timestamp and ignores malformed values.
     static func trackTimestampChecks() {
-        precondition(TrackLink.url(for: "BV1x", at: nil) == "https://www.bilibili.com/video/BV1x",
-                     "a nil clock shares the bare link")
-        precondition(TrackLink.url(for: "BV1x", at: 0.5) == "https://www.bilibili.com/video/BV1x",
-                     "a sub-second clock shares the bare link, never a fake t=1")
-        precondition(TrackLink.url(for: "BV1x", at: 0) == "https://www.bilibili.com/video/BV1x",
-                     "zero seconds share the bare link")
-        precondition(TrackLink.url(for: "BV1x", at: -3) == "https://www.bilibili.com/video/BV1x",
-                     "negative clocks fall back, never ?t=-3")
-        precondition(TrackLink.url(for: "BV1x", at: .nan) == "https://www.bilibili.com/video/BV1x",
-                     "a NaN clock shares the bare link (FrameCapture clamp lesson)")
-        precondition(TrackLink.url(for: "BV1x", at: .infinity) == "https://www.bilibili.com/video/BV1x",
-                     "an infinite clock shares the bare link")
-        precondition(TrackLink.url(for: "BV1x", at: 130) == "https://www.bilibili.com/video/BV1x?t=130",
-                     "a whole-second clock appends the seek suffix")
-        precondition(TrackLink.url(for: "BV1x", at: 123.9) == "https://www.bilibili.com/video/BV1x?t=123",
-                     "123.9 floors, not rounds, like FrameCapture")
-        precondition(TrackLink.url(for: "BV1x", at: 123.0) == "https://www.bilibili.com/video/BV1x?t=123",
-                     "123.0 and 123.9 share one link")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://track?bvid=BV1x&t=130")!)
                      == .track(bvid: "BV1x", t: 130),
                      "a t query rides the track command")

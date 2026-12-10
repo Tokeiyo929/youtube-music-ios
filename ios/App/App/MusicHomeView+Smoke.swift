@@ -848,8 +848,8 @@ extension MusicHomeView {
         }, tsProbe: {
             // 97-ts: the timestamped-link window — waits for 96's
             // restored marker (two-gate contract), then drives the
-            // TrackLink.url(for:at:) shapes in the note chain and
-            // copyTrackLink(bvid:at:) clipboard hard assertions
+            // TrackLink.timeStamped shapes in the note chain and
+            // copyTrackLink clipboard assertions
             // (free-streaming: no stream mount, no queue state, the
             // clipboard is OS-transient). Restores nothing — 94's
             // contract. Body in runTsProbe().
@@ -4284,16 +4284,16 @@ extension MusicHomeView {
         assertParse("youtubemusic://track", expect: nil)
         assertParse("youtubemusic://tracks?bvid=BV1x", expect: nil)
         let shareURL = TrackLink.url(for: "BV1FT30Orphan0")
-        player.note("link share " + shareURL
-                    + (shareURL == "https://www.bilibili.com/video/BV1FT30Orphan0" ? " OK" : " MISMATCH"))
+        player.note("link share " + shareURL.absoluteString
+                    + (shareURL.absoluteString == "https://www.bilibili.com/video/BV1FT30Orphan0" ? " OK" : " MISMATCH"))
         print("HARNESS linkProbe: parse leg done, executing copyTrackLink"); fflush(stdout)
         // 执行腿: copyTrackLink 走 model 方法 (row menu 同一入口), 剪贴板
         // 回读断言是硬判据, 链接已复制 toast 随冻结截留下证据面 (写是
         // 同步的, toast 在无 sheet 遮挡的主界面上完整可见)。
-        player.copyTrackLink(bvid: "BV1FT30Orphan0")
+        player.copyTrackLink(shareURL)
         let copied = UIPasteboard.general.string ?? ""
         player.note("link pasteboard " + copied
-                    + (copied == shareURL ? " OK" : " MISMATCH"))
+                    + (copied == shareURL.absoluteString ? " OK" : " MISMATCH"))
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         player.note("link probe toast surfaced=" + String(copied == UIPasteboard.general.string))
         TestHarness.writeMarker(mode: "smoke", name: "94-link")
@@ -4459,10 +4459,11 @@ extension MusicHomeView {
         let preRows = player.queue
         let preIndex = player.queueIndex
         let preTrack = player.track
-        // 解析腿: TrackLink.url 三形态走 note 链 (core 21 钉已钉死 floor
+        // 解析腿: TrackLink.timeStamped 三形态走 note 链 (core 21 钉已钉死 floor
         // 语义与 parse 双兼容, 这里只留 smoke 可见证据)。
+        let url = TrackLink.url(for: "BV1FT30Orphan0")
         func assertLink(_ seconds: Double?, expect: String) {
-            let got = TrackLink.url(for: "BV1FT30Orphan0", at: seconds)
+            let got = TrackLink.timeStamped(url, at: seconds).absoluteString
             player.note("ts link at=\(String(describing: seconds)) -> " + got
                         + (got == expect ? " OK" : " MISMATCH"))
         }
@@ -4471,15 +4472,15 @@ extension MusicHomeView {
         assertLink(130, expect: "https://www.bilibili.com/video/BV1FT30Orphan0?t=130")
         assertLink(123.9, expect: "https://www.bilibili.com/video/BV1FT30Orphan0?t=123")
         print("HARNESS tsProbe: parse leg done, executing clipboard legs"); fflush(stdout)
-        // 执行腿: copyTrackLink(bvid:at:) 同一入口两拍——带时钟落 ?t=,
+        // 执行腿: copyTrackLink 同一入口两拍——带时钟落 ?t=,
         // 亚秒时钟回落裸链接 (剪贴板回读是硬判据, 复制进度链接 toast
         // 随冻结截留在主界面证据面)。
-        player.copyTrackLink(bvid: "BV1FT30Orphan0", at: 130)
+        player.copyTrackLink(url, at: 130)
         let tsCopied = UIPasteboard.general.string ?? ""
         player.note("ts pasteboard " + tsCopied
                     + (tsCopied == "https://www.bilibili.com/video/BV1FT30Orphan0?t=130" ? " OK" : " MISMATCH"))
         try? await Task.sleep(nanoseconds: 1_200_000_000)
-        player.copyTrackLink(bvid: "BV1FT30Orphan0", at: 0.5)
+        player.copyTrackLink(url, at: 0.5)
         let bareCopied = UIPasteboard.general.string ?? ""
         player.note("ts pasteboard bare " + bareCopied
                     + (bareCopied == "https://www.bilibili.com/video/BV1FT30Orphan0" ? " OK" : " MISMATCH"))

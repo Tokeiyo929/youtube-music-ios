@@ -270,7 +270,7 @@ for ((second=0; second<900; second++)); do
 # the bvid round-trip, the nil cases and the share string through
 # the note chain (the pure functions are pinned in core, this leg is
 # the smoke-visible record), the execute leg calls
-# copyTrackLink(bvid:) (the row-menu entry point) and asserts the
+# copyTrackLink (the row-menu entry point) and asserts the
 # pasteboard round-trip while the 链接已复制 toast freezes into
 # 94-link over the unobstructed main surface; the restore leg is
 # idempotent (pasteboard and toast are OS-level transients not app
@@ -314,11 +314,11 @@ for ((second=0; second<900; second++)); do
 # 97-ts rides a fifty-sixth tail window (3s after 96's probe
 # starts: the ts probe waits for 96's restored marker (two-gate
 # contract, shallow anchor — no stream mount ahead of this window),
-# then drives the TrackLink.url(for:at:) shapes through the note
+# then drives the TrackLink.timeStamped shapes through the note
 # chain (nil → bare link, 0.5s → floor to bare, 130 → ?t=130,
 # 123.9 → floor to ?t=123; the pure function is pinned in core with
 # 21 pins, this leg is the smoke-visible record) and executes
-# copyTrackLink(bvid:at:) twice with pasteboard read-back hard
+# copyTrackLink twice with pasteboard read-back hard
 # assertions (timestamped clock → ?t=130, sub-second clock → bare
 # link; the 复制进度链接 toast freezes over the sheet-free main
 # surface, the 94-link precedent); the restore leg is the idempotent

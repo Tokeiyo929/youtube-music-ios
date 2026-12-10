@@ -869,7 +869,7 @@ struct QueueRow: View {
         // watch URL straight to the clipboard — no share sheet hop —
         // and the bottom toast confirms it.
         Button {
-            player.copyTrackLink(bvid: item.bvid)
+            player.copyTrackLink(item.bilibiliURL)
         } label: {
             Label("复制链接", systemImage: "link")
         }
@@ -879,7 +879,7 @@ struct QueueRow: View {
         if isCurrent {
             Button {
                 if isCurrentRow(item) {
-                    player.copyTrackLink(bvid: item.bvid, at: player.elapsedSeconds)
+                    player.copyTrackLink(item.bilibiliURL, at: player.elapsedSeconds)
                 }
             } label: {
                 Label("复制进度链接", systemImage: "link.circle.fill")
