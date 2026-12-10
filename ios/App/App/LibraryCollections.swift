@@ -493,7 +493,7 @@ struct FavFolderPickerSheet: View {
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.footnote)
-                    .foregroundStyle(Color.tertiaryLabel)
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
             }
         }
         .foregroundStyle(Color.primary)
