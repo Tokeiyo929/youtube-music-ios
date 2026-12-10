@@ -281,6 +281,7 @@ final class MusicPlayerModel {
     /// Bvids the radio tail appended, so the supermix pool can still count
     /// discovery-only tracks that have no local like/count/recency signal.
     private var radioBvids: Set<String> = []
+    @ObservationIgnored private var radioLoad: (id: UUID, revision: Int, task: Task<Void, Never>)?
     /// Lyrics font scale (LyricScale.steps), persisted like the quality.
     var lyricScale: Double = 1.0
     /// 外观 choice (LocalColorSchemeStore.Option), loaded with the other
@@ -3799,7 +3800,14 @@ final class MusicPlayerModel {
         LocalRadioStore.save(on)
         note("radio \(on ? "on" : "off")")
         if on {
-            Task { await extendQueueWithRadio() }
+            let revision = queueRevision
+            Task {
+                guard queueRevision == revision else { return }
+                await extendQueueWithRadio()
+            }
+        } else {
+            radioLoad?.task.cancel()
+            radioLoad = nil
         }
     }
 
@@ -3824,41 +3832,50 @@ final class MusicPlayerModel {
         note("appearance \(option.label)")
     }
 
-    /// Extends the queue with up to five related tracks, resolving a cid only when absent.
-    func extendQueueWithRadio() async {
+    private func extendQueueWithRadio() async {
         guard isRadioOn, let source = queue.last else { return }
-        let client = BiliDirectClient.shared
-        guard let archives = try? await client.radioArchives(bvid: source.bvid) else {
-            note("radio fetch failed")
+        let revision = queueRevision
+        if let radioLoad, radioLoad.revision == revision {
+            await radioLoad.task.value
             return
         }
-        let queued = Set(queue.map(\.bvid))
-        let candidates = archives.compactMap { archive in archive.item.map { (archive, $0) } }
-        let admitted = Set(PlaybackState.radioAdmissions(
-            bvids: candidates.map { $0.1.bvid }, queued: queued, disliked: dislikedBvids))
-        var fresh: [DemoTrack] = []
-        for (archive, item) in candidates.lazy.filter({ admitted.contains($0.1.bvid) }).prefix(5) {
-            guard let cid = await client.radioCID(for: archive),
-                  let url = URL(string: "https://www.bilibili.com/video/\(item.bvid)") else { continue }
-            fresh.append(DemoTrack(
-                title: item.title,
-                artist: item.author,
-                album: "自动连播",
-                artworkURL: item.pic ?? DemoTrack.bilibiliSample.artworkURL,
-                lyrics: [],
-                bilibiliURL: url,
-                bvid: item.bvid,
-                cid: cid,
-                duration: Double(item.durationSeconds),
-                    version: "",
-                lyricsTranslation: []
-            ))
+
+        radioLoad?.task.cancel()
+        let id = UUID()
+        let task = Task {
+            defer { if radioLoad?.id == id { radioLoad = nil } }
+            await loadRadioTracks(from: source.bvid, revision: revision)
         }
-        guard isRadioOn, queue.last?.bvid == source.bvid else { return }
-        let existing = Set(queue.map(\.bvid))
-        // Recheck both gates at landing: the queue and the dislike list can
-        // both move while the fetch was in flight.
-        fresh.removeAll { existing.contains($0.bvid) || dislikedBvids.contains($0.bvid) }
+        radioLoad = (id, revision, task)
+        await task.value
+    }
+
+    private func loadRadioTracks(from bvid: String, revision: Int) async {
+        let client = BiliDirectClient.shared
+        guard let archives = try? await client.radioArchives(bvid: bvid) else {
+            if !Task.isCancelled, queueRevision == revision { note("radio fetch failed") }
+            return
+        }
+        guard !Task.isCancelled, isRadioOn, queueRevision == revision else { return }
+
+        let admitted = Set(PlaybackState.radioAdmissions(
+            bvids: archives.compactMap(\.bvid), queued: Set(queue.map(\.bvid)), disliked: dislikedBvids
+        ))
+        var seen: Set<String> = []
+        let candidates = archives.compactMap { archive -> (BiliRelated.Archive, BiliSearchItem)? in
+            guard let item = archive.item, admitted.contains(item.bvid),
+                  !blockedArtists.contains(item.author), seen.insert(item.bvid).inserted else { return nil }
+            return (archive, item)
+        }
+        var fresh: [DemoTrack] = []
+        for (archive, item) in candidates.prefix(5) {
+            guard !Task.isCancelled, queueRevision == revision else { return }
+            if let cid = await client.radioCID(for: archive) {
+                fresh.append(Self.searchTrack(item, cid: cid, album: "自动连播"))
+            }
+        }
+        guard !Task.isCancelled, isRadioOn, queueRevision == revision else { return }
+        fresh.removeAll { dislikedBvids.contains($0.bvid) || blockedArtists.contains($0.artist) }
         guard !fresh.isEmpty else {
             note("radio found nothing new")
             return
