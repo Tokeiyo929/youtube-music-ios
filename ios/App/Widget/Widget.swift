@@ -184,15 +184,14 @@ struct PlaybackControlWidget: Widget {
 /// 与桌面播控 Widget (feat 121) 和锁屏卡片 (feat 120) 同一条 bus+route
 /// 线, 冷启动也可靠。控件拿不到播放状态 (无 App Group, 与桌面 Widget
 /// 同案), 字形固定 playpause/forward 双态形由 App 自行判定。deployment
-/// target 17.0 不受阻: @available(iOS 18) 控件在 iOS 17 的 WidgetBundle
-/// 里自动忽略, 编译期只在 18+ SDK 检查。
+/// target 17.0 不受阻: WidgetBundle body 用 if #available 门控注册
+/// (Xcode 16 的 @WidgetBundleBuilder 支持 buildLimitedAvailability),
+/// iOS 17 上走空分支自然忽略。
 @available(iOS 18.0, *)
 struct PlayPauseControlWidget: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "PlayPauseControlWidget") {
-            ControlWidgetButton {
-                PlaybackControlIntent(command: "playPause")
-            } label: {
+            ControlWidgetButton(action: PlaybackControlIntent(command: "playPause")) {
                 Image(systemName: "playpause.fill")
             }
         }
@@ -205,9 +204,7 @@ struct PlayPauseControlWidget: ControlWidget {
 struct NextTrackControlWidget: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "NextTrackControlWidget") {
-            ControlWidgetButton {
-                PlaybackControlIntent(command: "next")
-            } label: {
+            ControlWidgetButton(action: PlaybackControlIntent(command: "next")) {
                 Image(systemName: "forward.fill")
             }
         }
@@ -226,7 +223,9 @@ struct QuickPlayWidgetBundle: WidgetBundle {
         QuickPlayWidget()
         PlaybackControlWidget()
         PlaybackLiveActivity()
-        PlayPauseControlWidget()
-        NextTrackControlWidget()
+        if #available(iOS 18.0, *) {
+            PlayPauseControlWidget()
+            NextTrackControlWidget()
+        }
     }
 }

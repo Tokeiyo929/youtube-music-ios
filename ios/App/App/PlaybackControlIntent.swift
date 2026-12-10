@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import WidgetKit
 
 /// feat 120 锁屏/灵动岛播控的总线：AppIntent 按钮与正在跑的播放器之间
 /// 的进程内交接。与快捷指令的 UserDefaults 桥不同——播控按钮不能
