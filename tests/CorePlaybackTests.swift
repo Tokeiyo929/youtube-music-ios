@@ -128,6 +128,7 @@ struct CorePlaybackTests {
         shareTextChecks()
         albumShareTextChecks()
         artistShareTextChecks()
+        seasonShareTextChecks()
         m3uChecks()
         m3uImportChecks()
         favSubStoreChecks()
@@ -3673,6 +3674,16 @@ struct CorePlaybackTests {
         precondition(PlaybackState.artistShareText(name: "空", rows: []) == "艺人「空」", "an empty artist shares the header alone")
     }
 
+    /// Season share text (feat 159, PlaybackState.seasonShareText): the
+    /// artist share's sibling — the same numbered rows under a header
+    /// that reads 合集 instead of 艺人; an empty season shares the header
+    /// alone.
+    static func seasonShareTextChecks() {
+        let rows = [(title: "第一集", artist: "老番茄"), (title: "第二集", artist: "老番茄")]
+        precondition(PlaybackState.seasonShareText(name: "整活合集", rows: rows) == "合集「整活合集」\n1. 第一集 - 老番茄\n2. 第二集 - 老番茄", "the season share text keeps the artist row layout under an 合集 header")
+        precondition(PlaybackState.seasonShareText(name: "空", rows: []) == "合集「空」", "an empty season shares the header alone")
+    }
+
     /// Playlist m3u export (PlaybackState.playlistM3U): the EXTM3U header
     /// plus #PLAYLIST name, per-row #EXTINF with rounded seconds under the
     /// "artist - title" convention and the URL line; non-positive
@@ -5917,6 +5928,21 @@ struct CorePlaybackTests {
                      "an empty artist name parses nil, like album")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?foo=Artist")!) == nil,
                      "a stray artist query is not the name")
+        // feat 159 的合集深链: the artist pins' sibling — the bvid host
+        // keeps track's non-empty-only contract (the anchor is ASCII, so
+        // no CJK pin rides along).
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://season?bvid=BV1abc"))!
+                     == .openSeason(bvid: "BV1abc"),
+                     "a plain bvid anchors the season command")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://season?bvid=%20BV1abc%20")!)
+                     == .openSeason(bvid: "BV1abc"),
+                     "season bvid whitespace trims before the command lands")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://season")!) == nil,
+                     "a queryless season host is not a command")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://season?bvid=")!) == nil,
+                     "an empty season bvid parses nil, like track")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://season?foo=BV1abc")!) == nil,
+                     "a stray season query is not the bvid")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://source?raw=liked")!)
                      == .openSource(.liked),
                      "a known source raw lands the enum")
@@ -5973,6 +5999,16 @@ struct CorePlaybackTests {
                      "the outbound artist URL is wire-encoded, not raw CJK")
         precondition(WidgetCommand.parse(AppDeepLink.artist("")) == nil,
                      "the generator does not pre-filter — the parse side keeps the empty-name refusal")
+        // feat 159 的合集出站面: the season link round-trips like its
+        // track sibling — the bvid anchor rides out verbatim and parses
+        // back as the same command.
+        let seasonURL = AppDeepLink.season("BV1abc")
+        precondition(WidgetCommand.parse(seasonURL) == .openSeason(bvid: "BV1abc"),
+                     "a season link round-trips to the season command")
+        precondition(seasonURL.absoluteString.contains("season?bvid=BV1abc"),
+                     "the outbound season URL keeps the bvid verbatim (ASCII)")
+        precondition(WidgetCommand.parse(AppDeepLink.season("")) == nil,
+                     "the generator does not pre-filter — the parse side keeps the empty-bvid refusal")
     }
 
     /// 98's playlist dedupe plan: first occurrence survives, later repeats

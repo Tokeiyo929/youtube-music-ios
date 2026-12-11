@@ -2847,6 +2847,12 @@ enum WidgetCommand: Equatable {
     /// name 只守非空（同 album 契约）；匹配不到的艺人是
     /// presentedSheet 的既有语义，不在 URL 层另设防。
     case openArtist(name: String)
+    /// feat 159 合集深链: youtubemusic://season?bvid=BV 落合集详情
+    /// sheet（presentedSheet 的 .season 面，货架行点开同落点）。bvid 只
+    /// 守非空（同 track/import 契约）——锚是合集任一集的 bvid（成员的
+    /// view 响应都折回同一 ugc_season），view 抓取失败/空合集是既有
+    /// 抓取语义，不在 URL 层另设防。
+    case openSeason(bvid: String)
     /// feat 131 的电台侧: youtubemusic://source?raw=Y 起播固定源电台
     /// （supermix/liked/listenLater/libraryShuffle），raw 走 ShortcutSource
     /// 解析——未命中回 nil，不脑补成默认源（同 unknownSource 哲学）。
@@ -2859,6 +2865,7 @@ enum WidgetCommand: Equatable {
     static let playlistHost = "playlist"
     static let albumHost = "album"
     static let artistHost = "artist"
+    static let seasonHost = "season"
     static let sourceHost = "source"
 
     static func parse(_ url: URL) -> WidgetCommand? {
@@ -2954,6 +2961,18 @@ enum WidgetCommand: Equatable {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let name, !name.isEmpty else { return nil }
             return .openArtist(name: name)
+        case seasonHost:
+            // feat 159 合集深链: the bvid query value is the whole
+            // command — the same non-empty-only contract as track/import.
+            // A missing or empty value parses nil = front-only; resolving
+            // the bvid against view() stays the model layer's job.
+            let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first { $0.name.lowercased() == "bvid" }?
+                .value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let bvid, !bvid.isEmpty else { return nil }
+            return .openSeason(bvid: bvid)
         case sourceHost:
             // feat 131 电台深链: raw 解析走 ShortcutSource 枚举——只有
             // 真命中的源落命令，未知 raw 回 nil 不脑补成默认源（同
@@ -3057,13 +3076,24 @@ enum AppDeepLink {
     /// youtubemusic://artist?name=<名>——feat 158 的艺人详情出站面，
     /// 与 album 构造器同形：CJK 由 URLComponents 自动 percent 编码，
     /// parse 侧解码+trim，往返净效果一致。
-    static func artist(_ name: String) -> URL {
-        var components = URLComponents()
-        components.scheme = WidgetCommand.scheme
-        components.host = WidgetCommand.artistHost
-        components.queryItems = [URLQueryItem(name: "name", value: name)]
-        return components.url!
-    }
+        static func artist(_ name: String) -> URL {
+            var components = URLComponents()
+            components.scheme = WidgetCommand.scheme
+            components.host = WidgetCommand.artistHost
+            components.queryItems = [URLQueryItem(name: "name", value: name)]
+            return components.url!
+        }
+
+        /// youtubemusic://season?bvid=<bv>——feat 159 的合集详情出站面，
+        /// 与 track 构造器同形：锚是合集任一集的 bvid，AV 号字段由
+        /// URLComponents 自动 percent 编码（bvid 是 ASCII，直落原样）。
+        static func season(_ bvid: String) -> URL {
+            var components = URLComponents()
+            components.scheme = WidgetCommand.scheme
+            components.host = WidgetCommand.seasonHost
+            components.queryItems = [URLQueryItem(name: "bvid", value: bvid)]
+            return components.url!
+        }
 }
 
 /// feat 95 视频画面截图: the share filename for one captured frame. The

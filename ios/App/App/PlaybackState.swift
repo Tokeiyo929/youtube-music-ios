@@ -1153,6 +1153,19 @@ struct PlaybackState {
         return body.isEmpty ? "艺人「\(name)」" : "艺人「\(name)」\n" + body
     }
 
+    /// Season share text (feat 159, the season page's sibling of the
+    /// artist share): the same numbered "title - artist" export with a
+    /// 「name」 header — only the header's kind word differs, so a
+    /// receiving friend reads 合集 instead of 艺人. An empty season
+    /// shares the header alone. Pure so the core test layer pins the
+    /// layout next to its artist sibling.
+    static func seasonShareText(name: String, rows: [(title: String, artist: String)]) -> String {
+        let body = rows.enumerated().map { index, row in
+            "\(index + 1). \(row.title) - \(row.artist)"
+        }.joined(separator: "\n")
+        return body.isEmpty ? "合集「\(name)」" : "合集「\(name)」\n" + body
+    }
+
     /// Playlist m3u export (the interop sibling of the JSON backup): a
     /// standard EXTM3U document — a #EXTM3U header, a #PLAYLIST name
     /// line, then per row an #EXTINF seconds line (the "artist - title"

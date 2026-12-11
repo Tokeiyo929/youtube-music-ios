@@ -1068,6 +1068,11 @@ struct SeasonDetailView: View {
     @State private var savedAsPlaylist = false
 
     var body: some View {
+        // feat 159 the page hosts its own NavigationStack (feat 157's
+        // lesson: every presentation site is a bare sheet, so a page-owned
+        // stack is the only host that keeps the toolbar alive at every
+        // call site with zero call-site changes).
+        NavigationStack {
         List {
             Section {
                 // feat 127 合集批量动作：分P页 (PagesDetailView) 同款
@@ -1120,7 +1125,42 @@ struct SeasonDetailView: View {
         .listStyle(.plain)
         .navigationTitle(season.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                // The page-owned stack's one way out: every presentation
+                // site is a sheet, so the environment dismiss closes it
+                // from inside — the playlist detail's 完成 by another door.
+                Button("完成") { dismiss() }
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                // feat 159 the season page's action menu, the playlist
+                // detail's overflow menu reaching this page: the plain-text
+                // export under an 合集 header, then the app's own deep link
+                // (youtubemusic://season?bvid=) for recipients who have the
+                // app installed. The anchor is one episode's bvid — decode
+                // guarantees at least one playable row, so the empty case
+                // is the disabled surface, not a broken link.
+                Menu {
+                    ShareLink(item: player.seasonShareText(season)) {
+                        Label("分享", systemImage: "square.and.arrow.up")
+                    }
+                    ShareLink(item: AppDeepLink.season(season.items.first?.bvid ?? "")) {
+                        Label("App 内链接", systemImage: "app")
+                    }
+                    Button {
+                        player.copySeasonLink(season.items.first?.bvid ?? "")
+                    } label: {
+                        Label("复制链接", systemImage: "link")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("分享合集")
+                .disabled(season.items.isEmpty)
+            }
+        }
         .appColorScheme()
+        }
     }
 
     private var tracks: [DemoTrack] {

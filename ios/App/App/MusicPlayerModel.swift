@@ -1976,6 +1976,12 @@ final class MusicPlayerModel {
             // feat 158 艺人深链: 落点同艺人行的 .artist sheet——匹配不到
             // 的艺人是既有呈现语义, URL 层不加防。
             presentedSheet = .artist(name)
+        case .openSeason(let bvid):
+            // feat 159 合集深链: 落点同货架行点开的 .season sheet——但
+            // 合集没有本地目录, bvid 落 view 抓取(138 点开通路同一入口,
+            // harness 侧门种子优先)。抓取失败/空合集不呈现, 与货架点开
+            // 的单次回报同姿态。
+            Task { await openSeasonDeepLink(bvid) }
         case .openSource(let source):
             // feat 131 电台深链: 直接落 ShortcutRoute 分派后的终点
             // playShortcutSource, 与快捷指令/CarPlay 同一批播放入口。
@@ -2003,6 +2009,21 @@ final class MusicPlayerModel {
             }
             importListenLater(bvid)
         }
+    }
+
+    /// feat 159 合集深链的落点腿: bvid → view 抓取 → ugc_season →
+    /// .season sheet。138 货架点开的同一条通路（harnessSpaceSeason 侧门
+    /// 种子优先，smoke 免网络腿）；侧门为空才走网络。空合集/抓取失败
+    /// 不呈现不回报——深链接收方没有货架上下文，静默归 front-only。
+    private func openSeasonDeepLink(_ bvid: String) async {
+        let season: BiliSeason?
+        if let seeded = TestHarness.harnessSpaceSeason {
+            season = seeded
+        } else {
+            season = (try? await BiliDirectClient.shared.view(bvid: bvid))?.season
+        }
+        guard let season, !season.items.isEmpty else { return }
+        presentedSheet = .season(season)
     }
 
     func copyTrackLink(_ url: URL, at seconds: Double? = nil) {
@@ -3030,6 +3051,25 @@ final class MusicPlayerModel {
         let link = AppDeepLink.artist(name)
         UIPasteboard.general.string = link.absoluteString
         note("artist link copied: \(link)")
+        Task { await showAppendToast("链接已复制") }
+    }
+
+    /// The season's plain-text export (feat 159): the season's own rows
+    /// in season order under the playlist share's layout — the artist
+    /// share's sibling, only the header's kind word differs.
+    func seasonShareText(_ season: BiliSeason) -> String {
+        let rows = season.items.map { (title: $0.title, artist: $0.author) }
+        return PlaybackState.seasonShareText(name: season.title, rows: rows)
+    }
+
+    /// The season page's 复制链接 (feat 159): the outbound deep link
+    /// straight to the pasteboard with the copy toast — the artist
+    /// copy's sibling one host over. The anchor is one episode's bvid:
+    /// any member's view response folds back to the same ugc_season.
+    func copySeasonLink(_ bvid: String) {
+        let link = AppDeepLink.season(bvid)
+        UIPasteboard.general.string = link.absoluteString
+        note("season link copied: \(link)")
         Task { await showAppendToast("链接已复制") }
     }
 
