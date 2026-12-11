@@ -13,6 +13,7 @@ struct CorePlaybackTests {
         danmakuSettingsChecks()
         repeatDecisionChecks()
         qualityStoreChecks()
+        downloadQualityChecks()
         playlistSortChecks()
         playlistSearchChecks()
         libraryRowsChecks()
@@ -506,6 +507,36 @@ struct CorePlaybackTests {
         precondition(LocalAudioQualityStore.quality(defaults: defaults) == 30216, "a new audio id overwrites")
         LocalAudioQualityStore.clear(defaults: defaults)
         precondition(LocalAudioQualityStore.quality(defaults: defaults) == nil, "clearing returns to the default audio choice")
+    }
+
+    /// Download quality (feat 154): the store persists an explicit tier
+    /// under its own key and culls anything off the DASH audio ladder;
+    /// the plan's fallback chain is pinned rule by rule — an explicit
+    /// download tier wins, nil follows the streaming quality, and when
+    /// neither names a tier the resolver's default applies.
+    static func downloadQualityChecks() {
+        let suite = "coretest.downloadquality.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalDownloadQualityStore.quality(defaults: defaults) == nil, "a fresh install follows the streaming quality")
+        LocalDownloadQualityStore.save(30280, defaults: defaults)
+        precondition(LocalDownloadQualityStore.quality(defaults: defaults) == 30280, "the download tier persists")
+        LocalDownloadQualityStore.save(30216, defaults: defaults)
+        precondition(LocalDownloadQualityStore.quality(defaults: defaults) == 30216, "a new download tier overwrites")
+        LocalDownloadQualityStore.save(999, defaults: defaults)
+        precondition(LocalDownloadQualityStore.quality(defaults: defaults) == nil, "an unknown tier folds back to following")
+        LocalDownloadQualityStore.clear(defaults: defaults)
+        precondition(LocalDownloadQualityStore.quality(defaults: defaults) == nil, "clearing returns to following")
+
+        // Plan chain, one rule per group: explicit tier beats streaming,
+        // nil follows streaming, both nil rides the resolver default,
+        // and an off-ladder download tier is treated as follow.
+        precondition(DownloadQualityPlan.audioID(downloadTier: 30232, streamTier: 30280) == 30232, "an explicit download tier wins over the streaming quality")
+        precondition(DownloadQualityPlan.audioID(downloadTier: nil, streamTier: 30280) == 30280, "following resolves to the streaming tier")
+        precondition(DownloadQualityPlan.audioID(downloadTier: nil, streamTier: nil) == nil, "both unset rides the resolver default")
+        precondition(DownloadQualityPlan.audioID(downloadTier: 999, streamTier: 30216) == 30216, "an off-ladder download tier falls through to streaming")
     }
 
     /// Playlist "Sort by" (PlaybackState.playlistSorted): custom passes the

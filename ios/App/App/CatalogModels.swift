@@ -1719,6 +1719,48 @@ enum LocalAudioQualityStore {
     }
 }
 
+/// Download quality (feat 154, YouTube Music's download quality setting):
+/// its own key so downloads can pin a lower or higher tier than the
+/// streaming quality without the streaming menu ever touching it. The
+/// read validates against the DASH audio ladder — a stale or tampered
+/// store folds back to "follow the streaming quality" instead of feeding
+/// an unknown id into the download resolver. Kept here so the
+/// Foundation-only core test layer can exercise it with an isolated
+/// defaults suite, exactly like LocalAudioQualityStore.
+enum LocalDownloadQualityStore {
+    static let storageKey = "local_download_quality_id"
+
+    static func quality(defaults: UserDefaults = .standard) -> Int? {
+        let value = defaults.integer(forKey: storageKey)
+        guard value > 0, DownloadQualityPlan.audioLadder.contains(value) else { return nil }
+        return value
+    }
+
+    static func save(_ quality: Int, defaults: UserDefaults = .standard) {
+        defaults.set(quality, forKey: storageKey)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
+/// The download-tier resolution rules (feat 154): an explicit download
+/// tier wins; nil means "follow the streaming quality", so the download
+/// matches what the user hears; when neither side names a tier the
+/// download rides the resolver's default. All checks are pure so the
+/// core test layer pins the whole fallback chain.
+enum DownloadQualityPlan {
+    /// The Bilibili DASH audio ladder the downloads can pin to — the
+    /// same tiers qualityLabel prints.
+    static let audioLadder = [30216, 30232, 30280]
+
+    static func audioID(downloadTier: Int?, streamTier: Int?) -> Int? {
+        if let tier = downloadTier, audioLadder.contains(tier) { return tier }
+        return streamTier
+    }
+}
+
 /// Persisted playback-mode preference: the repeat mode and shuffle state
 /// survive relaunches the way YouTube Music remembers them. The repeat mode
 /// is stored under its raw spelling so a corrupted entry falls back to
