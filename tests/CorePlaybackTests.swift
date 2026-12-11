@@ -5931,7 +5931,7 @@ struct CorePlaybackTests {
         // feat 159 的合集深链: the artist pins' sibling — the bvid host
         // keeps track's non-empty-only contract (the anchor is ASCII, so
         // no CJK pin rides along).
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://season?bvid=BV1abc"))!
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://season?bvid=BV1abc")!)
                      == .openSeason(bvid: "BV1abc"),
                      "a plain bvid anchors the season command")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://season?bvid=%20BV1abc%20")!)
