@@ -126,6 +126,7 @@ struct CorePlaybackTests {
         supermixChecks()
         curatedStationChecks()
         shareTextChecks()
+        albumShareTextChecks()
         m3uChecks()
         m3uImportChecks()
         favSubStoreChecks()
@@ -3651,6 +3652,16 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistShareText(name: "空", rows: []) == "歌单「空」", "an empty list shares the header alone")
     }
 
+    /// Album share text (feat 157, PlaybackState.albumShareText): the
+    /// playlist share's sibling — the same numbered rows under a header
+    /// that reads 专辑 instead of 歌单; an empty album shares the header
+    /// alone.
+    static func albumShareTextChecks() {
+        let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
+        precondition(PlaybackState.albumShareText(name: "范特西", rows: rows) == "专辑「范特西」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the album share text keeps the playlist row layout under an 专辑 header")
+        precondition(PlaybackState.albumShareText(name: "空", rows: []) == "专辑「空」", "an empty album shares the header alone")
+    }
+
     /// Playlist m3u export (PlaybackState.playlistM3U): the EXTM3U header
     /// plus #PLAYLIST name, per-row #EXTINF with rounded seconds under the
     /// "artist - title" convention and the URL line; non-positive
@@ -5867,6 +5878,20 @@ struct CorePlaybackTests {
                      "an empty name parses nil, like track")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?foo=MyList")!) == nil,
                      "a stray query is not the name")
+        // feat 157 的专辑深链: the playlist pins' sibling — the same
+        // non-empty-only contract one host over.
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album?name=%E8%8C%83%E7%89%B9%E8%A5%BF")!)
+                     == .openAlbum(name: "范特西"),
+                     "a percent-encoded CJK album name decodes to the library key")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album?name=%20Album%20")!)
+                     == .openAlbum(name: "Album"),
+                     "album name whitespace trims before the command lands")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album")!) == nil,
+                     "a queryless album host is not a command")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album?name=")!) == nil,
+                     "an empty album name parses nil, like playlist")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album?foo=Album")!) == nil,
+                     "a stray album query is not the name")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://source?raw=liked")!)
                      == .openSource(.liked),
                      "a known source raw lands the enum")
@@ -5905,6 +5930,15 @@ struct CorePlaybackTests {
                      "a source link round-trips through its raw value")
         precondition(WidgetCommand.parse(AppDeepLink.source(.listenLater)) == .openSource(.listenLater),
                      "every raw routes by its declared value, no defaulting")
+        // feat 157 的专辑出站面: the album link round-trips like its
+        // playlist sibling — wire-encoded out, decoded back in.
+        let albumURL = AppDeepLink.album("范特西")
+        precondition(WidgetCommand.parse(albumURL) == .openAlbum(name: "范特西"),
+                     "a CJK album link percent-encodes out and decodes to the library key")
+        precondition(albumURL.absoluteString.contains("%E8%8C%83"),
+                     "the outbound album URL is wire-encoded, not raw CJK")
+        precondition(WidgetCommand.parse(AppDeepLink.album("")) == nil,
+                     "the generator does not pre-filter — the parse side keeps the empty-name refusal")
     }
 
     /// 98's playlist dedupe plan: first occurrence survives, later repeats

@@ -1968,6 +1968,10 @@ final class MusicPlayerModel {
             // 路由的 playlist 分支——歌单详情 sheet 由 store 域按名解析,
             // 匹配不到是既有呈现语义, URL 层不加防。
             presentedSheet = .playlist(name)
+        case .openAlbum(let name):
+            // feat 157 专辑深链: 落点同播放页标题行的 .album sheet——
+            // 匹配不到的专辑是既有呈现语义, URL 层不加防。
+            presentedSheet = .album(name)
         case .openSource(let source):
             // feat 131 电台深链: 直接落 ShortcutRoute 分派后的终点
             // playShortcutSource, 与快捷指令/CarPlay 同一批播放入口。
@@ -2986,6 +2990,25 @@ final class MusicPlayerModel {
     func playlistShareText(_ name: String) -> String {
         let rows = playlistTracks(name: name).map { (title: $0.title, artist: $0.artist) }
         return PlaybackState.playlistShareText(name: name, rows: rows)
+    }
+
+    /// The album's plain-text export for the detail page's ShareLink
+    /// (feat 157): the album's catalog rows in catalog order under the
+    /// playlist share's layout — only the header's kind word differs.
+    func albumShareText(_ name: String) -> String {
+        let rows = albumIndices(name).map { (title: libraryTracks[$0].title, artist: libraryTracks[$0].artist) }
+        return PlaybackState.albumShareText(name: name, rows: rows)
+    }
+
+    /// The album page's 复制链接 (feat 157): the outbound deep link
+    /// straight to the pasteboard with the copy toast — the track row's
+    /// 复制链接 by another door, minus the timestamp gate a track has to
+    /// re-derive.
+    func copyAlbumLink(_ name: String) {
+        let link = AppDeepLink.album(name)
+        UIPasteboard.general.string = link.absoluteString
+        note("album link copied: \(link)")
+        Task { await showAppendToast("链接已复制") }
     }
 
     /// One .m3u temp file per non-empty playlist (CacheView's 歌单备份

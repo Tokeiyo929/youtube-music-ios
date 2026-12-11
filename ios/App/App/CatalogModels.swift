@@ -2837,6 +2837,11 @@ enum WidgetCommand: Equatable {
     /// import 契约）；匹配不到的歌单是 presentedSheet 的既有语义，不
     /// 在 URL 层另设防。
     case openPlaylist(name: String)
+    /// feat 157 专辑深链: youtubemusic://album?name=X 落专辑详情
+    /// sheet（presentedSheet 的 .album 面，播放页标题行已是同一落点）。
+    /// name 只守非空（同 playlist 契约）；匹配不到的专辑是
+    /// presentedSheet 的既有语义，不在 URL 层另设防。
+    case openAlbum(name: String)
     /// feat 131 的电台侧: youtubemusic://source?raw=Y 起播固定源电台
     /// （supermix/liked/listenLater/libraryShuffle），raw 走 ShortcutSource
     /// 解析——未命中回 nil，不脑补成默认源（同 unknownSource 哲学）。
@@ -2847,6 +2852,7 @@ enum WidgetCommand: Equatable {
     static let trackHost = "track"
     static let importHost = "import"
     static let playlistHost = "playlist"
+    static let albumHost = "album"
     static let sourceHost = "source"
 
     static func parse(_ url: URL) -> WidgetCommand? {
@@ -2918,6 +2924,18 @@ enum WidgetCommand: Equatable {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let name, !name.isEmpty else { return nil }
             return .openPlaylist(name: name)
+        case albumHost:
+            // feat 157 专辑深链: the name query value is the whole
+            // command — the same non-empty-only contract as playlist. A
+            // missing or empty value parses nil = front-only; resolving
+            // the name against the library stays the model layer's job.
+            let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first { $0.name.lowercased() == "name" }?
+                .value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let name, !name.isEmpty else { return nil }
+            return .openAlbum(name: name)
         case sourceHost:
             // feat 131 电台深链: raw 解析走 ShortcutSource 枚举——只有
             // 真命中的源落命令，未知 raw 回 nil 不脑补成默认源（同
@@ -3004,6 +3022,17 @@ enum AppDeepLink {
         components.scheme = WidgetCommand.scheme
         components.host = WidgetCommand.sourceHost
         components.queryItems = [URLQueryItem(name: "raw", value: source.rawValue)]
+        return components.url!
+    }
+
+    /// youtubemusic://album?name=<名>——feat 157 的专辑详情出站面，
+    /// 与 playlist 构造器同形：CJK 由 URLComponents 自动 percent 编码，
+    /// parse 侧解码+trim，往返净效果一致。
+    static func album(_ name: String) -> URL {
+        var components = URLComponents()
+        components.scheme = WidgetCommand.scheme
+        components.host = WidgetCommand.albumHost
+        components.queryItems = [URLQueryItem(name: "name", value: name)]
         return components.url!
     }
 }

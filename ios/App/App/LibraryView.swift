@@ -561,6 +561,7 @@ struct ArtistDetailView: View {
 /// generic row menu.
 struct AlbumDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
     let name: String
     /// Artist-link tap-through (YTM's album page): the artist line under
     /// the runtime opens the artist page as a sheet over this one.
@@ -574,6 +575,12 @@ struct AlbumDetailView: View {
     var body: some View {
         let indices = player.albumIndices(name)
         let albumArtist = indices.first.map { player.libraryTracks[$0].artist }
+        // feat 157 the page hosts its own NavigationStack (feat 148's
+        // lesson: all three presentation sites present this page as a
+        // bare sheet, so a page-owned stack is the only host that keeps
+        // the toolbar's overflow menu alive at every call site with zero
+        // call-site changes).
+        NavigationStack {
         List {
             Section {
                 HStack(spacing: 16) {
@@ -657,6 +664,27 @@ struct AlbumDetailView: View {
                             .background(.quaternary, in: Capsule())
                         }
                         .disabled(indices.isEmpty)
+                        // feat 157 开始电台 (YTM's album-page Radio pill):
+                        // the artist page's radio pill reaching this page —
+                        // one seeded die roll picks one of the album's own
+                        // rows as the start track, then the radio's related
+                        // material rolls on beyond the catalog, exactly the
+                        // playlist detail's radio contract.
+                        Button {
+                            let tracks = indices.map { player.libraryTracks[$0] }
+                            Task { await player.playPlaylistRadio(tracks) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "dot.radiowaves.left.and.right")
+                                Text("开始电台")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
+                        .disabled(indices.isEmpty)
                     }
                 }
                 ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
@@ -683,6 +711,38 @@ struct AlbumDetailView: View {
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                // The page-owned stack's one way out: every presentation
+                // site is a sheet, so the environment dismiss closes it
+                // from inside — the playlist detail's 完成 by another door.
+                Button("完成") { dismiss() }
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                // feat 157 the album page's action menu, the playlist
+                // detail's overflow menu reaching this page: the plain-text
+                // export under an 专辑 header, then the app's own deep link
+                // (youtubemusic://album?name=) for recipients who have the
+                // app installed.
+                Menu {
+                    ShareLink(item: player.albumShareText(name)) {
+                        Label("分享", systemImage: "square.and.arrow.up")
+                    }
+                    ShareLink(item: AppDeepLink.album(name)) {
+                        Label("App 内链接", systemImage: "app")
+                    }
+                    Button {
+                        player.copyAlbumLink(name)
+                    } label: {
+                        Label("复制链接", systemImage: "link")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("分享专辑")
+                .disabled(indices.isEmpty)
+            }
+        }
         .sheet(isPresented: $isArtistDetailPresented) {
             ArtistDetailView(name: artistDetailName)
         }
@@ -690,6 +750,7 @@ struct AlbumDetailView: View {
             AlbumDetailView(name: siblingAlbumName)
         }
         .appColorScheme()
+        }
     }
 }
 
