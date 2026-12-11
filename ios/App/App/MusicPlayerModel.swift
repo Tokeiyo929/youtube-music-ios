@@ -1226,7 +1226,7 @@ final class MusicPlayerModel {
     /// restore is harnessRestoreCuratedLibrary's job via the pre-state.
     func harnessSeedCuratedLibrary() {
         let base = DemoTrack.bilibiliSample
-        let shapes: [(String, Int)] = [("stA", 120), ("stB", 299), ("stC", 300), ("stD", 301)]
+        let shapes: [(String, Double)] = [("stA", 120), ("stB", 299), ("stC", 300), ("stD", 301)]
         let rows = shapes.map { name, dur -> DemoTrack in
             DemoTrack(
                 title: name,
