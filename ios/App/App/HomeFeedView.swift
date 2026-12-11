@@ -63,7 +63,13 @@ struct HomeFeedView: View {
                       enabled: !player.libraryTracks.isEmpty) {
                 Task { await player.playLibraryShuffled(indices: player.visibleLibraryIndices()) }
             },
-        ]
+        ] + PlaybackState.CuratedStation.allCases.map { station in
+            RadioTile(id: "station-\(station.rawValue)", title: station.title,
+                      colors: stationTileColors(station),
+                      enabled: stationEnabled(station)) {
+                Task { await player.playCuratedStation(station) }
+            }
+        }
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
                                    GridItem(.flexible(), spacing: 12)],
                          spacing: 12) {
@@ -97,6 +103,32 @@ struct HomeFeedView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("快乐开始")
+    }
+
+    // MARK: - 精选电台 tile 支持 (148)
+
+    /// 站点 tile 的可用性:圈池函数以 limit 1 探测——池非空才可点,与
+    /// 曲库随机 tile 的空曲库禁用同一契约。
+    private func stationEnabled(_ station: PlaybackState.CuratedStation) -> Bool {
+        let tracks = player.libraryTracks
+        return !PlaybackState.curatedStationPool(
+            station: station,
+            bvids: tracks.map(\.bvid),
+            durations: tracks.map(\.duration),
+            counts: player.playCounts,
+            seed: 0,
+            limit: 1
+        ).isEmpty
+    }
+
+    /// 站点主题色:UI 侧映射,不进 core(PlaybackState 在 Foundation-only
+    /// 测试层编译,拿不到 SwiftUI 的 Color)。
+    private func stationTileColors(_ station: PlaybackState.CuratedStation) -> [Color] {
+        switch station {
+        case .longform: return [Color(red: 0.10, green: 0.45, blue: 0.55), Color(red: 0.16, green: 0.30, blue: 0.68)]
+        case .onRepeat: return [Color(red: 0.82, green: 0.62, blue: 0.16), Color(red: 0.88, green: 0.45, blue: 0.10)]
+        case .discovery: return [Color(red: 0.58, green: 0.22, blue: 0.66), Color(red: 0.80, green: 0.30, blue: 0.50)]
+        }
     }
 
     // MARK: - 继续播放 shelf (YTM's Continue watching row)

@@ -3722,6 +3722,32 @@ final class MusicPlayerModel {
         note("library shuffled q=\(queue.count) roll=\(libraryShuffleRolls)")
     }
 
+    /// 148 精选电台's roll counter: same per-tap re-roll contract as the
+    /// supermix / artist / playlist radio families, so two taps inside the
+    /// same epoch second still land different orders.
+    var curatedStationRolls = 0
+
+    /// 148 精选电台's play action: pool by the station's rule, then the
+    /// same queue takeover as the other radios. An empty pool (e.g. no
+    /// five-minute rows yet) is a no-op note, not a silent restart.
+    func playCuratedStation(_ station: PlaybackState.CuratedStation) async {
+        curatedStationRolls += 1
+        let indices = PlaybackState.curatedStationPool(
+            station: station,
+            bvids: libraryTracks.map(\.bvid),
+            durations: libraryTracks.map(\.duration),
+            counts: playCounts,
+            seed: UInt64(bitPattern: Int64(Date().timeIntervalSince1970)) &+ UInt64(curatedStationRolls),
+            limit: 30
+        )
+        guard !indices.isEmpty else {
+            note("\(station.title) pool empty")
+            return
+        }
+        await playLibrary(indices: indices)
+        note("\(station.title) started q=\(queue.count) roll=\(curatedStationRolls)")
+    }
+
     /// 热门 50's rows: the pure chart over this queue's play counts.
     var hotChartBvids: [String] {
         PlaybackState.hotChart(counts: playCounts, catalogBvids: libraryTracks.map(\.bvid), limit: 50)
