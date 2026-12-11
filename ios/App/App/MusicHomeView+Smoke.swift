@@ -1209,6 +1209,12 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS shortCodeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runShortCodeProbe() }
+        }, speedDialProbe: {
+            // 153-speed-dial (feat 153 Speed dial) 尾窗: 152 移交链尾后
+            // 走单拍——种两个置顶歌单, home 顶部瓦片带照 SpeedDialPlan
+            // 规则成表 (免挂流契约, 零网络腿); done.txt 单点终局承接。
+            print("HARNESS speedDialProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSpeedDialProbe() }
         })
     }
 
@@ -6903,7 +6909,62 @@ extension MusicHomeView {
         player.showTab(.home)
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("short code probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (152 移接自 151)——happy path
+        // 移交 153: 本窗恢复腿只落 restored marker 供 153 的链门消费,
+        // done.txt 单点终局随链移接 (95/96 教训: 移交=摘调用不是写注释)。
+        TestHarness.writeMarker(mode: "smoke", name: "152-short-code-restored")
+    }
+    // 153-speed-dial (feat 153 Speed dial 首页快捷瓦片) 的净零单拍——
+    // 152 移交链尾后走单拍: 种两个置顶歌单 (全 ASCII 合成名, 2 首/1 首
+    // 各一) → home 顶部瓦片带照 SpeedDialPlan 规则成表 (pin 组 name 升
+    // 序, trackCount 区分), 截图面即证据; tap 入口与 113 快捷链路同构
+    // (playShortcutPlaylist), 本体不真挂流免网络腿; teardown 删歌单净
+    // 零; done.txt 终局承接 152。
+    func runSpeedDialProbe() async {
+        // 链门: 152 的 restored marker (双门分离契约, 深锚预算同 152)。
+        print("HARNESS speedDialProbe: waiting for 152 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("152-short-code-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+
+        // 种子态快照——若同名残留先拆 (跨 launch 残留铁律, 种前先清)。
+        LocalPlaylistStore.delete("probe speed dial")
+        LocalPlaylistStore.delete("probe speed dial b")
+        PinnedPlaylistStore.toggle("probe speed dial b", defaults: .standard)
+        PinnedPlaylistStore.toggle("probe speed dial", defaults: .standard)
+
+        // 两个置顶歌单: pin 组 name 升序 → "probe speed dial"(2 首)
+        // 在 "probe speed dial b"(1 首) 之前。歌单行纯静态展示, 合成
+        // bvid 安全 (无队列派生消费, 本体不点播放)。
+        LocalPlaylistStore.create("probe speed dial")
+        LocalPlaylistStore.append(bvids: ["probeSD-alpha", "probeSD-beta"], name: "probe speed dial")
+        LocalPlaylistStore.create("probe speed dial b")
+        LocalPlaylistStore.append(bvids: ["probeSD-gamma"], name: "probe speed dial b")
+        PinnedPlaylistStore.toggle("probe speed dial", defaults: .standard)
+        PinnedPlaylistStore.toggle("probe speed dial b", defaults: .standard)
+        player.harnessRefreshPlaylists()
+        player.showTab(.home)
+        try? await Task.sleep(nanoseconds: 7_000_000_000)
+
+        let names = SpeedDialPlan.tiles(
+            playlists: LocalPlaylistStore.playlists(),
+            isPinned: { PinnedPlaylistStore.isPinned($0) }).map(\.name)
+        player.note("speed dial tiles=\(names.count) head=\(names.first ?? "nil") second=\(names.count > 1 ? names[1] : "nil")")
+        TestHarness.writeMarker(mode: "smoke", name: "153-speed-dial")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("153-speed-dial") { cont.resume() }
+        }
+
+        // teardown: 拆 pin+删歌单, home 净零。
+        PinnedPlaylistStore.toggle("probe speed dial", defaults: .standard)
+        PinnedPlaylistStore.toggle("probe speed dial b", defaults: .standard)
+        LocalPlaylistStore.delete("probe speed dial")
+        LocalPlaylistStore.delete("probe speed dial b")
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("speed dial probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (153 移接自 152)——happy path
         // finishSmoke 全仓回到本窗链尾一处。
         TestHarness.finishSmoke()
     }
