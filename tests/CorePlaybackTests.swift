@@ -3514,7 +3514,7 @@ struct CorePlaybackTests {
         precondition(onRepeat == [0], "on repeat keeps only rows played twice or more; once and never both stay out")
         // 未听之旅:零计数进池,听过的全出池。
         let discovery = PlaybackState.curatedStationPool(station: .discovery, bvids: bvids, durations: durations, counts: counts, seed: 7, limit: 30)
-        precondition(Set(discovery) == [1, 2, 3], "discovery keeps every never-played row")
+        precondition(Set(discovery) == [2, 3], "discovery keeps every never-played row; B played once stays out")
         // 重掷新序:16 个新种子至少落出两种顺序——有界的确定性钉测。
         let orders = Set((1...16).map { PlaybackState.curatedStationPool(station: .discovery, bvids: bvids, durations: durations, counts: counts, seed: UInt64($0), limit: 30) })
         precondition(orders.count > 1, "fresh seeds re-roll the order")
