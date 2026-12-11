@@ -3479,8 +3479,9 @@ final class MusicPlayerModel {
     }
 
     /// 歌单路由的执行端：名不在存储里（被删/旧桥残留）note 降级，不
-    /// 起播也不脑补空队列。
-    private func playShortcutPlaylist(_ name: String) async {
+    /// 起播也不脑补空队列。feat 153 的 Speed dial 瓦片也走这一入口——
+    /// UI 侧（HomeFeedView）与快捷指令/CarPlay 同源，不另起派生队列。
+    func playShortcutPlaylist(_ name: String) async {
         guard LocalPlaylistStore.playlists().contains(where: { $0.name == name }) else {
             note("shortcut playlist missing: \(name)")
             return

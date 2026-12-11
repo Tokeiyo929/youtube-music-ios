@@ -7,6 +7,7 @@ struct HomeFeedView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
+                    speedDialShelf
                     startTiles
                     let resume = player.resumeCandidates()
                     if !resume.isEmpty { resumeShelf(resume) }
@@ -39,6 +40,53 @@ struct HomeFeedView: View {
         let colors: [Color]
         let enabled: Bool
         let action: () -> Void
+    }
+
+    // MARK: - Speed dial (feat 153, YTM's home Speed dial)
+
+    /// The pinned playlists as quick-launch tiles above the Start radio
+    /// row — YTM's Speed dial sits at the top of home. The strip reads
+    /// SpeedDialPlan so every rule (pinned only, empty out, caller order,
+    /// eight-tile cap) stays pinned in the core test layer, and hides
+    /// entirely when nothing qualifies so an unpinned home keeps the
+    /// pre-existing surface byte for byte. A tile taps through to the
+    /// shortcut playlist entry — the same one CarPlay and Siri use — so
+    /// playback never forks into a derived queue.
+    @ViewBuilder
+    private var speedDialShelf: some View {
+        let tiles = SpeedDialPlan.tiles(
+            playlists: player.playlists,
+            isPinned: { PinnedPlaylistStore.isPinned($0) })
+        if !tiles.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Speed dial").font(.title3.bold())
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(tiles, id: \.name) { tile in
+                            Button {
+                                Task { await player.playShortcutPlaylist(tile.name) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(tile.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                    Text("\(tile.trackCount) 首")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(12)
+                                .frame(width: 148, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(.quaternary.opacity(0.45)))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("播放歌单 \(tile.name)")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var startTiles: some View {
