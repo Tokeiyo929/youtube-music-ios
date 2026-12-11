@@ -47,7 +47,9 @@ struct CacheView: View {
                     // nil keeps new caches riding the streaming tier, so
                     // the default stays byte-identical to the old resolver.
                     Picker("下载音质", selection: Binding(
-                        get: { LocalDownloadQualityStore.quality() },
+                        // 镜像属性非直读 store (149 教训): setDownloadQuality
+                        // 只动属性, didSet 才写 store, 直读会漏重渲染。
+                        get: { player.downloadQualityTier },
                         set: { player.setDownloadQuality($0) }
                     )) {
                         Text("跟随流媒体音质").tag(nil as Int?)

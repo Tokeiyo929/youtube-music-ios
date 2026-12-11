@@ -4912,13 +4912,26 @@ final class MusicPlayerModel {
         requestStreams(force: true)
     }
 
+    /// 下载音质固定档 (feat 154): nil 表示跟随流媒体音质。模型存储属性
+    /// 镜像 LocalDownloadQualityStore——Picker Binding 的 get 读属性才
+    /// 会触发重渲染, 直读 store 不重渲染 (149 cacheQuotaChoice 同款教
+    /// 训); didSet 是 store 的唯一写入方, downloadAudio 消费点继续直读
+    /// store, 两面天然同步。
+    private(set) var downloadQualityTier: Int? = LocalDownloadQualityStore.quality() {
+        didSet {
+            guard downloadQualityTier != oldValue else { return }
+            if let downloadQualityTier { LocalDownloadQualityStore.save(downloadQualityTier) } else { LocalDownloadQualityStore.clear() }
+        }
+    }
+
     /// 下载音质 menu action (feat 154): its own key under the streaming
     /// menu — a pinned tier applies to every new audio download, and nil
     /// folds back to "follow the streaming quality". Pure storage with a
     /// note for evidence; the resolver chain (DownloadQualityPlan) does
     /// the rest at download time, so no stream reload is needed here.
     func setDownloadQuality(_ id: Int?) {
-        if let id { LocalDownloadQualityStore.save(id) } else { LocalDownloadQualityStore.clear() }
+        guard id != downloadQualityTier else { return }
+        downloadQualityTier = id
         note("download quality → \(id.map(String.init) ?? "default")")
     }
 

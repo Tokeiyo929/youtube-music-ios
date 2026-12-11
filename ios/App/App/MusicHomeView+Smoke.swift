@@ -1215,6 +1215,14 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS shortCodeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runShortCodeProbe() }
+        }, downloadQualityProbe: {
+            // 154-download-quality (feat 154 Download quality) 尾窗: 153
+            // 移交链尾后走双拍——CacheView 下载音质 Picker 同 149 配额
+            // 面 (isCacheManagerPresented 呈现, 免挂流契约零网络腿);
+            // 首拍缺省 nil, 选档拍 30216 固定档 (Picker 镜像重渲染走模
+            // 型存储属性); done.txt 单点终局承接。
+            print("HARNESS downloadQualityProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDownloadQualityProbe() }
         })
     }
 
@@ -6964,7 +6972,53 @@ extension MusicHomeView {
         player.harnessRefreshPlaylists()
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("speed dial probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (153 移接自 152)——happy path
+        // 移交 154: 本窗恢复腿只落 restored marker 供 154 的链门消费,
+        // done.txt 单点终局随链移接 (95/96 教训: 移交=摘调用不是写注释)。
+        TestHarness.writeMarker(mode: "smoke", name: "153-speed-dial-restored")
+    }
+    // 154-download-quality (feat 154 下载音质) 的净零双拍——149 配额
+    // Picker 同面同构 (isCacheManagerPresented 呈现 CacheView, 免挂流
+    // 契约零网络腿): 首拍缺省 nil (Picker 显示"跟随流媒体音质"), 选档
+    // 拍 30216 固定档 (Picker 镜像重渲染走模型存储属性, didSet 写
+    // store), 还原回 nil+关 sheet 净零; done.txt 单点终局从 153 移接
+    // (链尾铁律)。
+    func runDownloadQualityProbe() async {
+        // 链门: 153 的 restored marker (双门分离契约, 深锚预算同 152)。
+        print("HARNESS downloadQualityProbe: waiting for 153 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("153-speed-dial-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+
+        // 种子态归缺省: 走模型方法让 didSet 同步 store+镜像 (跨 launch
+        // UserDefaults 残留清净; 直清 store 会漂移属性, 149 种前先清铁律)。
+        player.setDownloadQuality(nil)
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        player.note("download quality default store=" + (LocalDownloadQualityStore.quality().map(String.init) ?? "follow"))
+        TestHarness.writeMarker(mode: "smoke", name: "154-download-quality")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("154-download-quality") { cont.resume() }
+        }
+
+        // 选档拍: 模型存储属性 didSet 持久化, Picker 镜像重渲染显示 64K。
+        player.setDownloadQuality(30216)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("download quality now store=" + (LocalDownloadQualityStore.quality().map(String.init) ?? "follow") + " label=" + (BilibiliStreamResolver.audioLabel(for: 30216) ?? "30216"))
+        TestHarness.writeMarker(mode: "smoke", name: "154-download-quality-tier")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("154-download-quality-tier") { cont.resume() }
+        }
+
+        // 还原: 固定档回跟随 (didSet 清 store 同步镜像), 关 sheet 净零;
+        // restore 不走 recordPlay。
+        player.setDownloadQuality(nil)
+        LocalDownloadQualityStore.clear()
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("download quality probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (154 移接自 153)——happy path
         // finishSmoke 全仓回到本窗链尾一处。
         TestHarness.finishSmoke()
     }
