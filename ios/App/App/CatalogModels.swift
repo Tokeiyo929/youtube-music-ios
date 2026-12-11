@@ -2730,6 +2730,81 @@ enum LocalLoudnessTargetStore {
     }
 }
 
+/// feat 155 跳过静音: 已测曲目的静音区间存储, 形状镜像 LocalLoudnessStore
+/// (键 `bvid-cid`、按 cid 隔离、读写双侧防御过滤)。值 = 扁平 [start, end]
+/// 秒对; 空数组 = "测过但无静音" 的合法测量, 与缺键 (未测) 区分开,
+/// 分析 hook 按缺键重测。
+enum LocalSilenceStore {
+    static let storageKey = "local_silence_windows"
+
+    static func key(bvid: String, cid: UInt64) -> String {
+        "\(bvid)-\(cid)"
+    }
+
+    /// 全量读出; 每对必须恰两元素、均 finite、0 ≤ start < end, 其余剔除
+    /// (手改 plist 容错, 同 loudness 的非 finite 防御)。
+    static func allWindows(defaults: UserDefaults = .standard) -> [String: [SilenceDetection.Window]] {
+        let raw = defaults.dictionary(forKey: storageKey) ?? [:]
+        var out: [String: [SilenceDetection.Window]] = [:]
+        out.reserveCapacity(raw.count)
+        for (k, list) in raw {
+            guard let pairs = list as? [[Double]] else { continue }
+            let valid = pairs.compactMap { pair -> SilenceDetection.Window? in
+                guard pair.count == 2 else { return nil }
+                let s = pair[0], e = pair[1]
+                guard s.isFinite, e.isFinite, s >= 0, s < e else { return nil }
+                return SilenceDetection.Window(start: s, end: e)
+            }
+            out[k] = valid
+        }
+        return out
+    }
+
+    static func windows(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) -> [SilenceDetection.Window] {
+        allWindows(defaults: defaults)[key(bvid: bvid, cid: cid)] ?? []
+    }
+
+    /// 是否测过 (含"无静音"的空测量); 分析 hook 的重测门。
+    static func isMeasured(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) -> Bool {
+        defaults.dictionary(forKey: storageKey)?[key(bvid: bvid, cid: cid)] != nil
+    }
+
+    /// 只写合法区间, 其余静默剔除; 空数组照写 (标记"测过, 无静音")。
+    static func save(bvid: String, cid: UInt64, _ windows: [SilenceDetection.Window], defaults: UserDefaults = .standard) {
+        let valid = windows.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.start < $0.end }
+        var all = allWindows(defaults: defaults)
+        all[key(bvid: bvid, cid: cid)] = valid
+        defaults.set(all.mapValues { $0.map { window in [window.start, window.end] } }, forKey: storageKey)
+    }
+
+    /// 缓存条目删除联动: 删掉 .audio 文件即清测量, 视频文件删除不动。
+    static func remove(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) {
+        var all = allWindows(defaults: defaults)
+        guard all.removeValue(forKey: key(bvid: bvid, cid: cid)) != nil else { return }
+        defaults.set(all.mapValues { $0.map { window in [window.start, window.end] } }, forKey: storageKey)
+    }
+
+    /// 全清 (clearStreamCache 联动)。
+    static func removeAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
+/// feat 155 跳过静音开关 (settings Toggle 持久化)。默认关——无区间数据
+/// 时门裁决恒 nil, 特性零风险 opt-in; 测量不受开关门控, 开启时已测曲目
+/// 立即生效。
+enum LocalSkipSilencePrefStore {
+    static let storageKey = "skip_silence_on"
+
+    static func isOn() -> Bool {
+        UserDefaults.standard.object(forKey: storageKey) as? Bool ?? false
+    }
+
+    static func save(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: storageKey)
+    }
+}
+
 /// feat 93: 播放控制 Widget 的命令 URL (YTM widget 的 transport row)。
 /// 入口组 widget 只前台化; 这一组命令按钮经 widgetURL 回主 App 后由
 /// onOpenURL 执行——纯解析函数, 主 App 与 smoke probe 共用同一裁决。

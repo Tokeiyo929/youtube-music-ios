@@ -140,6 +140,8 @@ struct CorePlaybackTests {
         colorSchemeChecks()
         loudnessMathChecks()
         loudnessStoreChecks()
+        silenceMathChecks()
+        silenceStoreChecks()
         widgetCommandChecks()
         trackLinkChecks()
         frameCaptureChecks()
@@ -5406,6 +5408,133 @@ struct CorePlaybackTests {
         LocalLoudnessTargetStore.save(-17.0, defaults: defaults)
         precondition(LocalLoudnessTargetStore.target(defaults: defaults) == -12.0,
                      "off-choice save must be refused")
+    }
+
+    /// feat 155 SilenceDetection: 合并/最短时长/严格阈值/非 finite 防御,
+    /// 以及 skipTarget 左闭右开裁决与 epsilon 落点。
+    static func silenceMathChecks() {
+        // 20 个全静音窗 → 合并成一段 [0, 10)。
+        let allSilent = SilenceDetection.windows(meanSquares: [Double](repeating: 0.0, count: 20),
+                                                 windowSeconds: 0.5)
+        precondition(allSilent == [SilenceDetection.Window(start: 0, end: 10.0)],
+                     "one silent run must merge to one window: \(allSilent)")
+
+        // 10 窗: 前 4 静 (2.0s 保留) + 1 响 + 后 2 静 (1.0s 丢弃)。
+        var mixed = [Double](repeating: 0.0, count: 4)
+        mixed.append(0.5)
+        mixed.append(contentsOf: [Double](repeating: 0.0, count: 2))
+        let shortTail = SilenceDetection.windows(meanSquares: mixed, windowSeconds: 0.5)
+        precondition(shortTail == [SilenceDetection.Window(start: 0, end: 2.0)],
+                     "sub-minimum run must be dropped: \(shortTail)")
+
+        // 20 窗: 5 静 (0–2.5) + 2 响 + 5 静 (3.5–6.0) → 两段。
+        var twoRuns = [Double](repeating: 0.0, count: 5)
+        twoRuns.append(contentsOf: [0.5, 0.5])
+        twoRuns.append(contentsOf: [Double](repeating: 0.0, count: 5))
+        let runs = SilenceDetection.windows(meanSquares: twoRuns, windowSeconds: 0.5)
+        precondition(runs == [SilenceDetection.Window(start: 0, end: 2.5),
+                              SilenceDetection.Window(start: 3.5, end: 6.0)],
+                     "two runs must yield two windows: \(runs)")
+
+        // 最短入选边界: 恰 4 窗 (2.0s) 保留, 3 窗 (1.5s) 丢弃。
+        var boundary = [Double](repeating: 0.0, count: 4)
+        boundary.append(0.5)
+        boundary.append(contentsOf: [Double](repeating: 0.0, count: 3))
+        let exact = SilenceDetection.windows(meanSquares: boundary, windowSeconds: 0.5)
+        precondition(exact == [SilenceDetection.Window(start: 0, end: 2.0)],
+                     "exactly-minimum run must be kept: \(exact)")
+
+        // 非 finite 均方按响亮算; 恰在阈值上的窗按响亮 (严格 <)。
+        var withNaN = [Double.nan]
+        withNaN.append(contentsOf: [Double](repeating: 1e-4, count: 4))
+        let nanCase = SilenceDetection.windows(meanSquares: withNaN, windowSeconds: 0.5)
+        precondition(nanCase == [SilenceDetection.Window(start: 0.5, end: 2.5)],
+                     "nan window must break the run and threshold must be strict: \(nanCase)")
+        precondition(SilenceDetection.windows(meanSquares: [Double](repeating: 1e-4, count: 5),
+                                              windowSeconds: 0.5).isEmpty,
+                     "window exactly at threshold counts as loud")
+        let under = SilenceDetection.windows(meanSquares: [Double](repeating: 9e-5, count: 5),
+                                             windowSeconds: 0.5)
+        precondition(under == [SilenceDetection.Window(start: 0, end: 2.5)],
+                     "just under threshold counts as silent: \(under)")
+
+        // 降级: 空输入 / windowSeconds ≤ 0 → 空。
+        precondition(SilenceDetection.windows(meanSquares: [], windowSeconds: 0.5).isEmpty,
+                     "empty input must read empty")
+        precondition(SilenceDetection.windows(meanSquares: [0.0], windowSeconds: 0).isEmpty,
+                     "zero windowSeconds must read empty")
+
+        // skipTarget: 左闭右开 + epsilon 落点。t == start 命中 (含), t == end
+        // 不命中 (跳到窗尾及以后即停), 非 finite 恒 nil。
+        let w = [SilenceDetection.Window(start: 2.0, end: 10.0)]
+        precondition(SilenceDetection.skipTarget(atSeconds: 1.99, in: w) == nil,
+                     "before the window stays put")
+        precondition(SilenceDetection.skipTarget(atSeconds: 2.0, in: w) == 10.0 + 0.25,
+                     "window start is included")
+        precondition(SilenceDetection.skipTarget(atSeconds: 9.99, in: w) == 10.0 + 0.25,
+                     "inside the window seeks to end + epsilon")
+        precondition(SilenceDetection.skipTarget(atSeconds: 10.0, in: w) == nil,
+                     "window end is excluded (right-open)")
+        precondition(SilenceDetection.skipTarget(atSeconds: 10.01, in: w) == nil,
+                     "past the window stays put")
+        precondition(SilenceDetection.skipTarget(atSeconds: .nan, in: w) == nil,
+                     "non-finite position stays put")
+    }
+
+    /// LocalSilenceStore: 键 `bvid-cid`、按 cid 隔离、非法区间剔除、空数组
+    /// = 已测无静音 (isMeasured 区分缺键)、删除联动三态。
+    static func silenceStoreChecks() {
+        let suite = "coretest.silence.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalSilenceStore.key(bvid: "BV1", cid: 7) == "BV1-7",
+                     "key must mirror the StreamCache file name layout")
+        precondition(!LocalSilenceStore.isMeasured(bvid: "BV1x", cid: 1, defaults: defaults),
+                     "unmeasured track must read unmeasured")
+        precondition(LocalSilenceStore.windows(bvid: "BV1x", cid: 1, defaults: defaults).isEmpty,
+                     "unmeasured track reads no windows")
+
+        // 往返 + 按 cid 隔离。
+        let fixture = [SilenceDetection.Window(start: 0, end: 3.0),
+                       SilenceDetection.Window(start: 5.0, end: 7.5)]
+        LocalSilenceStore.save(bvid: "BV1x", cid: 1, fixture, defaults: defaults)
+        precondition(LocalSilenceStore.windows(bvid: "BV1x", cid: 1, defaults: defaults) == fixture,
+                     "windows must roundtrip")
+        precondition(LocalSilenceStore.isMeasured(bvid: "BV1x", cid: 1, defaults: defaults),
+                     "save must mark the track measured")
+        precondition(LocalSilenceStore.windows(bvid: "BV1x", cid: 2, defaults: defaults).isEmpty,
+                     "keys are per-cid")
+
+        // 写侧防御: start==end / start<0 / start>end 剔除, 合法邻行保留。
+        let garbage = [SilenceDetection.Window(start: 3.0, end: 3.0),
+                       SilenceDetection.Window(start: -1.0, end: 2.0),
+                       SilenceDetection.Window(start: 2.0, end: 1.0),
+                       SilenceDetection.Window(start: 4.0, end: 6.0)]
+        LocalSilenceStore.save(bvid: "BV1x", cid: 1, garbage, defaults: defaults)
+        precondition(LocalSilenceStore.windows(bvid: "BV1x", cid: 1, defaults: defaults)
+                         == [SilenceDetection.Window(start: 4.0, end: 6.0)],
+                     "invalid windows must be dropped on save")
+
+        // 空数组 = "测过, 无静音": isMeasured 仍 true (重测门按它放行)。
+        LocalSilenceStore.save(bvid: "BV1x", cid: 3, [], defaults: defaults)
+        precondition(LocalSilenceStore.isMeasured(bvid: "BV1x", cid: 3, defaults: defaults),
+                     "empty measurement must mark the track measured")
+        precondition(LocalSilenceStore.windows(bvid: "BV1x", cid: 3, defaults: defaults).isEmpty,
+                     "empty measurement reads no windows")
+
+        // 删除联动: remove 缺键不动他人; 命中清条目回未测; removeAll 全清。
+        LocalSilenceStore.save(bvid: "BV1x", cid: 1, fixture, defaults: defaults)
+        LocalSilenceStore.remove(bvid: "BV1x", cid: 9, defaults: defaults)
+        precondition(LocalSilenceStore.isMeasured(bvid: "BV1x", cid: 1, defaults: defaults),
+                     "remove on an absent key must not disturb others")
+        LocalSilenceStore.remove(bvid: "BV1x", cid: 1, defaults: defaults)
+        precondition(!LocalSilenceStore.isMeasured(bvid: "BV1x", cid: 1, defaults: defaults),
+                     "remove must clear the entry")
+        LocalSilenceStore.removeAll(defaults: defaults)
+        precondition(!LocalSilenceStore.isMeasured(bvid: "BV1x", cid: 3, defaults: defaults),
+                     "removeAll must clear everything")
     }
 
     /// feat 93: 播放控制 Widget 的命令 URL 解析。每条钉测对应 parse 的

@@ -1536,6 +1536,67 @@ enum LoudnessMath {
     }
 }
 
+// MARK: - feat 155 跳过静音
+
+/// 静音区间检测的纯数学件: 窗口均方数组 → 合并后的静音区间, 以及播放
+/// 位置的跳转裁决。与 LoudnessMath 同族——解码壳 (SilenceMeter) 喂窗口
+/// 均方, 本体不依赖 AVFoundation, 核心车道直接钉测。
+enum SilenceDetection {
+    /// 一段静音区间 (秒), [start, end) 左闭右开, 恒 start < end。
+    struct Window: Equatable {
+        let start: Double
+        let end: Double
+    }
+
+    /// 静音判据: 窗口均方功率低于此值 (≈ -80 dBFS 全刻度) 算静音,
+    /// 严格小于——恰在门上的窗按响亮算。
+    static let thresholdLinear = 1e-4
+    /// 区间入选下限: 短于该时长的静音不值得 seek (2s, 与 YTM 同量级)。
+    static let minimumSeconds = 2.0
+    /// seek 落点余量: 跳到窗尾后 0.25s, 吸收 seek 欠冲避免逐拍回跳。
+    static let seekEpsilon = 0.25
+
+    /// 窗口均方数组 → 合并后的静音区间。窗口 i 覆盖
+    /// [i*windowSeconds, (i+1)*windowSeconds); 相邻静音窗合并成一段;
+    /// 时长 < minimumSeconds 的丢弃; windowSeconds ≤ 0 / 空输入 → 空;
+    /// 非 finite 均方按响亮算 (防御性)。
+    static func windows(meanSquares: [Double], windowSeconds: Double,
+                        threshold: Double = thresholdLinear,
+                        minimumSeconds: Double = minimumSeconds) -> [Window] {
+        guard windowSeconds > 0, !meanSquares.isEmpty else { return [] }
+        var out: [Window] = []
+        var runStart: Int?
+        func flush(_ endExclusive: Int) {
+            guard let s = runStart else { return }
+            if Double(endExclusive - s) * windowSeconds >= minimumSeconds {
+                out.append(Window(start: Double(s) * windowSeconds,
+                                  end: Double(endExclusive) * windowSeconds))
+            }
+            runStart = nil
+        }
+        for (i, ms) in meanSquares.enumerated() {
+            if ms.isFinite && ms < threshold {
+                if runStart == nil { runStart = i }
+            } else {
+                flush(i)
+            }
+        }
+        flush(meanSquares.count)
+        return out
+    }
+
+    /// 播放位置裁决: t 落在某个窗内 → seek 目标 = 窗尾 + epsilon
+    /// (吸收欠冲); 窗外/非 finite t → nil。左闭右开: t == end 不算窗内,
+    /// 落点在窗尾及以后即停, 不构成回环。
+    static func skipTarget(atSeconds t: Double, in windows: [Window]) -> Double? {
+        guard t.isFinite else { return nil }
+        for w in windows where t >= w.start && t < w.end {
+            return w.end + seekEpsilon
+        }
+        return nil
+    }
+}
+
 /// K 加权双二阶级联 (BS.1770-4 Annex): 高架 + RLB 高通, 系数按标准公式
 /// 随采样率现算 (B 站音频 44.1k/48k 均覆盖)。每声道持一个实例, 逐样本
 /// 喂入; 差分方程为 y[n] = b0x[n] + b1x[n-1] + b2x[n-2] − a1y[n-1] − a2y[n-2]。

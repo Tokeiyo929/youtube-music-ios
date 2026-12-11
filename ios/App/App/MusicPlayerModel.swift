@@ -4964,11 +4964,13 @@ final class MusicPlayerModel {
     private func removeCachedFile(_ name: String) {
         guard StreamCache.remove(name), let entry = StreamCache.parsed(name), entry.kind == "audio" else { return }
         LocalLoudnessStore.remove(bvid: entry.bvid, cid: entry.cid)
+        LocalSilenceStore.remove(bvid: entry.bvid, cid: entry.cid)
     }
 
     func clearStreamCache() {
         StreamCache.clearAll()
         LocalLoudnessStore.removeAll()
+        LocalSilenceStore.removeAll()
         refreshCacheStats()
         note("cache cleared")
     }
@@ -5137,8 +5139,28 @@ final class MusicPlayerModel {
         if ok {
             refreshCacheStats()
             queueLoudnessAnalysis(for: target, file: destination)
+            queueSilenceAnalysis(for: target, file: destination)
         }
         return ok
+    }
+
+    /// feat 155 静音测量 hook: 缓存落地后一次性后台分析 (已测曲目跳过,
+    /// 含"无静音"的空测量)。解码失败静默——未测恒等降级。
+    private func queueSilenceAnalysis(for target: DemoTrack, file: URL) {
+        guard !LocalSilenceStore.isMeasured(bvid: target.bvid, cid: target.cid) else { return }
+        let bvid = target.bvid
+        let cid = target.cid
+        let title = target.title
+        Task.detached(priority: .utility) {
+            // measureAndStore 内部含成功落盘; 失败即无副作用。
+            await SilenceMeter.measureAndStore(bvid: bvid, cid: cid, fileURL: file)
+            let count = LocalSilenceStore.windows(bvid: bvid, cid: cid).count
+            if count > 0 {
+                await MainActor.run {
+                    self.note("静音区间 \(count) 段「\(title)」")
+                }
+            }
+        }
     }
 
     /// feat 59 响度测量 hook: 缓存落地后一次性后台分析 (数据源唯一 =
@@ -5489,6 +5511,68 @@ enum LoudnessMeter {
             position += AVAudioFramePosition(buffer.frameLength)
         }
         return LoudnessMath.integratedLUFS(blockMeanSquares: accumulator.blockMeanSquares)
+    }
+}
+
+// MARK: - feat 155 静音区间测量解码壳
+//
+// 同一 .audio 缓存文件的第二种读法: 逐 0.5s 窗口累计跨通道均方 (不加 K
+// 加权——阈值按原始线性幅度定标), 喂进 SilenceDetection.windows 合并成
+// 静音区间。成功结果落 LocalSilenceStore (空数组=合法"无静音"测量),
+// 失败不落盘按"未测"降级——与 LoudnessMeter 同族: 不碰播放路径, 后台
+// utility 执行。尾部不满窗丢弃: 把不足窗按整窗记会报出超过曲长的
+// 窗尾, seek 钳到曲长后位置恒 < 窗尾, 构成尾端 seek 回环。
+enum SilenceMeter {
+    /// 窗口粒度 0.5s: 与 minimumSeconds 2.0s 的最小可检区间成 4 窗。
+    static let windowSeconds: Double = 0.5
+
+    static func measureAndStore(bvid: String, cid: UInt64, fileURL: URL) async {
+        let windowSeconds = windowSeconds
+        let windows = await Task.detached(priority: .utility) {
+            analyze(fileURL, windowSeconds: windowSeconds)
+        }.value
+        if let windows = windows {
+            LocalSilenceStore.save(bvid: bvid, cid: cid, windows)
+        }
+    }
+
+    private static func analyze(_ fileURL: URL, windowSeconds: Double) -> [SilenceDetection.Window]? {
+        guard let file = try? AVAudioFile(forReading: fileURL) else { return nil }
+        let format = file.processingFormat
+        let channels = Int(format.channelCount)
+        guard channels >= 1, format.sampleRate > 0, file.length > 0 else { return nil }
+        guard let framesPerWindow = AVAudioFramePosition(exactly: windowSeconds * format.sampleRate),
+              framesPerWindow > 0 else { return nil }
+        let targetPerWindow = Int(framesPerWindow)
+        // 约 10 秒一块的读取粒度, 与 LoudnessMeter 相同的 IO 折中。
+        let chunkFrames = min(file.length, AVAudioFramePosition(480_000))
+        var meanSquares: [Double] = []
+        var blockSum = 0.0
+        var blockFrames = 0
+        var position: AVAudioFramePosition = 0
+        while position < file.length {
+            let frames = AVAudioFrameCount(min(chunkFrames, file.length - position))
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+                  (try? file.read(into: buffer, frameCount: frames)) != nil,
+                  buffer.frameLength > 0 else { return nil }
+            let n = Int(buffer.frameLength)
+            for i in 0..<n {
+                var framePower = 0.0
+                for c in 0..<channels {
+                    let v = Double(buffer.floatChannelData![c][i])
+                    framePower += v * v
+                }
+                blockSum += framePower
+                blockFrames += 1
+                if blockFrames >= targetPerWindow {
+                    meanSquares.append(blockSum / Double(blockFrames))
+                    blockSum = 0
+                    blockFrames = 0
+                }
+            }
+            position += AVAudioFramePosition(buffer.frameLength)
+        }
+        return SilenceDetection.windows(meanSquares: meanSquares, windowSeconds: windowSeconds)
     }
 }
 
