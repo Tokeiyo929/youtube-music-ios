@@ -4010,6 +4010,7 @@ final class MusicPlayerModel {
         guard !urls.isEmpty else { return [] }
         var ledger = LocalImportStore.rows()
         var imported: [LocalImportTrack] = []
+        var failedFiles = 0
         for url in urls {
             let fileName = url.lastPathComponent
             let destination = LocalImportStore.importDirectory().appendingPathComponent(fileName)
@@ -4018,6 +4019,7 @@ final class MusicPlayerModel {
                 try FileManager.default.copyItem(at: url, to: destination)
             } catch {
                 note("导入失败: \(fileName)")
+                failedFiles += 1
                 continue
             }
             let parsed = LocalImportPlan.parseFileName(fileName)
@@ -4037,10 +4039,22 @@ final class MusicPlayerModel {
             }
             imported.append(row)
         }
-        guard !imported.isEmpty else { return [] }
+        guard !imported.isEmpty else {
+            // feat 162 片4: 全部导入失败也要 UI 回执，不能只有 stdout。
+            if failedFiles > 0 {
+                note("导入失败 \(failedFiles) 个文件")
+                Task { await showAppendToast("导入失败，请检查文件后重试") }
+            }
+            return []
+        }
         LocalImportStore.save(ledger)
         rememberTracks(imported.map(LocalImportPlan.track(from:)))
         note("已导入 \(imported.count) 首本地音乐")
+        if failedFiles > 0 {
+            Task { await showAppendToast("已导入 \(imported.count) 首，\(failedFiles) 个文件失败") }
+        } else {
+            Task { await showAppendToast("已导入 \(imported.count) 首本地音乐") }
+        }
         return imported
     }
 
@@ -4547,14 +4561,19 @@ final class MusicPlayerModel {
         let plan = PlaybackState.batchLikePlan(bvids: queue.map(\.bvid),
                                                selected: indices, liked: likedBvids)
         guard !plan.isEmpty else {
+            // feat 162 片4: 空计划(全部已藏)也回执——多选收藏按下零
+            // 反馈比重复收藏更迷惑。
             note("所选曲目已在收藏中")
+            Task { await showAppendToast("所选曲目已在收藏中") }
             return
         }
         for bvid in plan {
             LocalLikeStore.toggle(bvid, title: queue.first { $0.bvid == bvid }?.title)
         }
         likedBvids = LocalLikeStore.liked()
-        note(PlaybackState.batchLikeToast(count: plan.count))
+        let likeToast = PlaybackState.batchLikeToast(count: plan.count)
+        note(likeToast)
+        Task { await showAppendToast(likeToast) }
         kickPrecache()
         syncFeedbackActive()
     }
