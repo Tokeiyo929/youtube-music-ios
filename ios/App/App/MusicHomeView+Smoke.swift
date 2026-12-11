@@ -1244,6 +1244,13 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS albumProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAlbumProbe() }
+        }, artistProbe: {
+            // 158-artist-detail (feat 158 艺人详情页动作对齐) 尾窗: 157 移交
+            // 链尾后走双拍——艺人 sheet 面 (完成键+溢出菜单同位冻结)
+            // + AppDeepLink 生成→parse→dispatch 全链重呈现 (深链腿);
+            // done.txt 单点终局承接。
+            print("HARNESS artistProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runArtistProbe() }
         })
     }
 
@@ -7221,10 +7228,73 @@ extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count
         print("HARNESS albumProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("album probe restored restoredOK=\(restoredOK)")
-        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局:
-        // 链尾最后一只 (157 移接自 156, fa90ceb 契约)——happy path
-        // finishSmoke 全仓回到本窗链尾一处。
+        // 双门分离: restore 末尾写 -restored marker。done.txt 单点终局
+        // 移交到 158 (fa90ceb 契约)——本窗只开门不终局。
         TestHarness.writeMarker(mode: "smoke", name: "157-album-detail-restored")
+    }
+    // 158-artist-detail (feat 158 艺人详情页动作对齐) 的净零双拍——拍1
+    // harnessSeedBrowseQueue 种 4 行 (Seed Artist One 占 2 行) 免挂流队
+    // 列, presentedSheet 直开 .artist 冻结完成键+溢出菜单面; 拍2 关
+    // sheet 后走 AppDeepLink.artist 生成 URL→WidgetCommand.parse→
+    // applyWidgetCommand 全链重呈现 (深链腿, 与核心钉测同一真实形状,
+    // 拍面同拍1 但链路走了 URL 层)。还原=关 sheet+78 契约
+    // harnessRestoreQueue 回种子前队列。finishSmoke 单点终局从 157 移
+    // 交到此。
+    func runArtistProbe() async {
+        // 链门: 157 的 restored marker (双门分离契约)。
+        print("HARNESS artistProbe: waiting for 157 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("157-album-detail-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.isSearchPresented = false
+
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedBrowseQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+
+        // 拍1: 艺人 sheet 面——完成键+溢出菜单同位冻结。
+        print("HARNESS artistProbe: beat1 artist sheet"); fflush(stdout)
+        player.presentedSheet = .artist("Seed Artist One")
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("artist detail presented")
+        TestHarness.writeMarker(mode: "smoke", name: "158-artist-detail")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("158-artist-detail") { cont.resume() }
+        }
+
+        // 拍2: 深链腿——生成→parse→dispatch 全链重呈现 (真 URL 形状)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS artistProbe: beat2 deeplink round trip"); fflush(stdout)
+        let artistURL = AppDeepLink.artist("Seed Artist One")
+        if let parsed = WidgetCommand.parse(artistURL) {
+            player.applyWidgetCommand(parsed)
+        } else {
+            player.note("artist deeplink parse FAILED")
+        }
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("artist deeplink represented url=\(artistURL.absoluteString)")
+        TestHarness.writeMarker(mode: "smoke", name: "158-artist-link")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("158-artist-link") { cont.resume() }
+        }
+
+        // 还原: 关 sheet + 78 契约队列回填, 净零。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count
+        print("HARNESS artistProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("artist probe restored restoredOK=\(restoredOK)")
+        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局:
+        // 链尾最后一只 (158 移接自 157, fa90ceb 契约)——happy path
+        // finishSmoke 全仓回到本窗链尾一处。
+        TestHarness.writeMarker(mode: "smoke", name: "158-artist-detail-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
