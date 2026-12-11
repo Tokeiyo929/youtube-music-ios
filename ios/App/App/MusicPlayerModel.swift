@@ -1926,8 +1926,8 @@ final class MusicPlayerModel {
 
     private var nextSkipIndex: Int? {
         guard queue.count > 1,
-              let next = PlaybackState.repeatAdvance(mode: repeatMode == .all ? .all : .off,
-                                                     index: playbackOrderPosition, count: queue.count) else { return nil }
+              let next = PlaybackState.manualSkipAdvance(mode: repeatMode,
+                                                         index: playbackOrderPosition, count: queue.count) else { return nil }
         return shuffledOrder?[next] ?? next
     }
 
@@ -1940,7 +1940,7 @@ final class MusicPlayerModel {
 
     func skipBackward() async {
         let position = playbackOrderPosition
-        if elapsedSeconds > 3 || (position == 0 && (repeatMode != .all || queue.count < 2)) {
+        if elapsedSeconds > 3 || (position == 0 && (repeatMode == .off || queue.count < 2)) {
             restartTrack()
             return
         }

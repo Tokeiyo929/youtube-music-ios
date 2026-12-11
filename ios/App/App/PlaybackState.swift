@@ -149,6 +149,30 @@ struct PlaybackState {
         }
     }
 
+    /// 手动传输键（上一首/下一首按钮）的推进语义：任何重复模式开启时队尾
+    /// 环绕回首曲——repeat-one 只约束自动续播原地重启，不该锁死手动跳轨
+    /// （YTM 同语义：重复开着，next 按钮永远可按并绕回队首）；repeat-off
+    /// 队尾止步。上一键共用此折算（首曲 .off 就地重启，.one/.all 环绕到
+    /// 尾曲）。
+    static func manualSkipAdvance(mode: RepeatMode, index: Int, count: Int) -> Int? {
+        repeatAdvance(mode: mode == .off ? .off : .all, index: index, count: count)
+    }
+
+    /// 失败面的人话文案：已知 B 站降级形状各给对应指引（need_login 墙、
+    /// gaia 挑战），未知错误（URLError/解码外溢）归网络一条。raw debug
+    /// 形状只进 stdout，不上 UI。
+    static func failureText(for error: Error) -> String {
+        switch error as? BiliDirectError {
+        case .needLogin: return "需要登录 B 站后才能使用此功能"
+        case .badNavResponse, .badSearchResponse, .badPageListResponse, .badSubtitleResponse,
+             .badViewResponse, .badStatResponse, .badCommentsResponse, .badSpaceResponse,
+             .badRelatedResponse, .badRankingResponse, .badHotSearchResponse, .badFavResponse,
+             .badBvid:
+            return "风控可能拦下了这次请求，稍后再试"
+        case nil: return "网络请求失败，请检查网络后重试"
+        }
+    }
+
     /// 播放失败的自动跳过（YTM's auto-skip on playback failure）：失败曲不
     /// 重播，直接队列下一首；到队尾或连续失败达熔断线返回 nil 停住。
     /// 熔断（bailout）防的是系统性故障——风控全拦或断网时把整队空烧，

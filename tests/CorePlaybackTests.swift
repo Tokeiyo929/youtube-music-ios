@@ -12,6 +12,8 @@ struct CorePlaybackTests {
         danmakuParserChecks()
         danmakuSettingsChecks()
         repeatDecisionChecks()
+        manualSkipDecisionChecks()
+        failureTextChecks()
         qualityStoreChecks()
         downloadQualityChecks()
         playlistSortChecks()
@@ -4210,6 +4212,29 @@ struct CorePlaybackTests {
         precondition(PlaybackState.repeatAdvance(mode: .all, index: 0, count: 0) == nil, "empty queue must not crash")
         precondition(PlaybackState.repeatAdvance(mode: .all, index: 0, count: 1) == 0, "single track still loops under repeat-all")
         precondition(PlaybackState.repeatAdvance(mode: .one, index: 0, count: 1) == 0)
+    }
+
+    /// Manual transport skips: repeat-one/repeat-all both wrap at the queue
+    /// end (repeat-one only pins auto-advance in place — it must not disable
+    /// the next button), while repeat-off stops. Same normalization covers
+    /// the previous button (first track under .off restarts in place).
+    static func manualSkipDecisionChecks() {
+        precondition(PlaybackState.manualSkipAdvance(mode: .one, index: 4, count: 5) == 0, "repeat-one manual skip wraps at the end")
+        precondition(PlaybackState.manualSkipAdvance(mode: .all, index: 4, count: 5) == 0)
+        precondition(PlaybackState.manualSkipAdvance(mode: .one, index: 2, count: 5) == 3)
+        precondition(PlaybackState.manualSkipAdvance(mode: .off, index: 2, count: 5) == 3)
+        precondition(PlaybackState.manualSkipAdvance(mode: .off, index: 4, count: 5) == nil, "repeat-off stops at the last track")
+        precondition(PlaybackState.manualSkipAdvance(mode: .one, index: 0, count: 1) == 0, "single track still loops under repeat-one skip")
+        precondition(PlaybackState.manualSkipAdvance(mode: .off, index: 0, count: 0) == nil, "empty queue must not crash")
+    }
+
+    /// Failure-face copy: known Bili shapes map to their guidance lines and
+    /// foreign errors (URLError etc.) collapse into the generic network line.
+    static func failureTextChecks() {
+        precondition(PlaybackState.failureText(for: BiliDirectError.needLogin).contains("登录"))
+        precondition(PlaybackState.failureText(for: BiliDirectError.badRelatedResponse).contains("风控"))
+        precondition(PlaybackState.failureText(for: BiliDirectError.badViewResponse).contains("风控"))
+        precondition(PlaybackState.failureText(for: URLError(.timedOut)).contains("网络"))
     }
 
     /// LRC parsing: both timestamp spellings, multi-timestamp fan-out, and

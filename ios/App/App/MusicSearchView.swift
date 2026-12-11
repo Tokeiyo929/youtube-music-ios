@@ -1469,7 +1469,8 @@ struct SpaceVideosView: View {
             if let seeded = TestHarness.harnessSpaceSeasons {
                 seasons = seeded
             } else {
-                failureDetail = String(describing: error)
+                failureDetail = PlaybackState.failureText(for: error)
+                print("SPACE error: \(error)"); fflush(stdout)
             }
         }
     }
@@ -1649,6 +1650,12 @@ struct RelatedVideosView: View {
                     Label("无法加载相关推荐", systemImage: "dot.radiowaves.left.and.right")
                 } description: {
                     Text(failureDetail)
+                } actions: {
+                    Button("重试") {
+                        failure = false
+                        isResolving = true
+                        Task { await load() }
+                    }
                 }
             } else if isResolving {
                 ProgressView()
@@ -1684,8 +1691,8 @@ struct RelatedVideosView: View {
             print("RELATED ok rows=\(rows.count)"); fflush(stdout)
         } catch {
             failure = true
-            failureDetail = String(describing: error)
-            print("RELATED error: \(failureDetail)"); fflush(stdout)
+            failureDetail = PlaybackState.failureText(for: error)
+            print("RELATED error: \(error)"); fflush(stdout)
         }
     }
 
