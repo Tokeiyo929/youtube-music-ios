@@ -5446,7 +5446,7 @@ struct CorePlaybackTests {
 
         // 非 finite 均方按响亮算; 恰在阈值上的窗按响亮 (严格 <)。
         var withNaN = [Double.nan]
-        withNaN.append(contentsOf: [Double](repeating: 1e-4, count: 4))
+        withNaN.append(contentsOf: [Double](repeating: 9e-5, count: 4))
         let nanCase = SilenceDetection.windows(meanSquares: withNaN, windowSeconds: 0.5)
         precondition(nanCase == [SilenceDetection.Window(start: 0.5, end: 2.5)],
                      "nan window must break the run and threshold must be strict: \(nanCase)")
