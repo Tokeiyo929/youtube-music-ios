@@ -834,6 +834,34 @@ enum PinnedPlaylistStore {
     }
 }
 
+/// Speed dial tiles (feat 153, YTM's home Speed dial): the pinned
+/// playlists surfaced as quick-launch tiles at the top of the home page.
+/// A pure read over the lists the caller already resolved — the UI passes
+/// LocalPlaylistStore.playlists() and PinnedPlaylistStore.isPinned — so
+/// the Foundation-only core test layer can pin every rule with literal
+/// fixtures. Rules: only pinned lists become tiles, an empty list has
+/// nothing to start so it never renders, tile order follows the caller's
+/// (pinned leading, name-ascending), and the strip caps at YTM Speed
+/// dial's full rack of eight tiles.
+struct SpeedDialTile: Equatable {
+    let name: String
+    let trackCount: Int
+}
+
+enum SpeedDialPlan {
+    static let tileLimit = 8
+
+    static func tiles(
+        playlists: [(name: String, bvids: [String])],
+        isPinned: (String) -> Bool
+    ) -> [SpeedDialTile] {
+        playlists
+            .filter { isPinned($0.name) && !$0.bvids.isEmpty }
+            .prefix(tileLimit)
+            .map { SpeedDialTile(name: $0.name, trackCount: $0.bvids.count) }
+    }
+}
+
 /// Playlist group bindings (feat 80, YTM's playlist folders): a separate
 /// key so the playlist dictionary's [name: bvids] shape — and with it
 /// every backup and restore path — stays untouched, exactly like the pin

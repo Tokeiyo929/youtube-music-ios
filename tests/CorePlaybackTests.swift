@@ -5063,6 +5063,26 @@ struct CorePlaybackTests {
         precondition(BiliShortCodeProbe.detect("b23.tv/") == nil, "an empty body yields nil")
         precondition(BiliShortCodeProbe.detect("晴天周杰伦") == nil, "plain search text yields nil")
 
+        // feat 153 speed dial tiles: the home strip is a pure projection of
+        // the resolved playlist list — only pinned lists render, an empty
+        // pinned list has nothing to start so it never renders, tile order
+        // follows the caller's (pinned leading, name-ascending), and the
+        // strip caps at eight.
+        let dialLists: [(name: String, bvids: [String])] = [
+            ("甲", ["B1", "B2"]), ("乙", []), ("丙", ["B3"]), ("丁", ["B4"]),
+        ]
+        let dialPinned = Set(["甲", "乙", "丁"])
+        precondition(SpeedDialPlan.tiles(playlists: [], isPinned: dialPinned.contains).isEmpty, "empty input yields no tiles")
+        precondition(
+            SpeedDialPlan.tiles(playlists: dialLists, isPinned: dialPinned.contains)
+                == [SpeedDialTile(name: "甲", trackCount: 2), SpeedDialTile(name: "丁", trackCount: 1)],
+            "only pinned nonempty lists render in caller order")
+        precondition(SpeedDialPlan.tiles(playlists: dialLists, isPinned: { _ in false }).isEmpty, "nothing pinned renders nothing")
+        let rackLists: [(name: String, bvids: [String])] = (0..<10).map { ("歌单\($0)", ["B"]) }
+        precondition(SpeedDialPlan.tiles(playlists: rackLists, isPinned: { _ in true }).count == SpeedDialPlan.tileLimit, "the strip caps at eight tiles")
+        precondition(SpeedDialPlan.tiles(playlists: rackLists, isPinned: { _ in true }).first?.name == "歌单0", "the cap keeps the caller's head")
+        precondition(SpeedDialPlan.tiles(playlists: Array(dialLists.prefix(2)), isPinned: dialPinned.contains).count == 1, "under the cap nothing is invented")
+
         // Comments decode: reply/main's page shape — replies may be null on
         // an empty archive, cursor carries pagination, and the relative time
         // comes from an injected now so the assertion is deterministic.
