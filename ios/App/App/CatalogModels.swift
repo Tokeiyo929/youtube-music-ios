@@ -1649,6 +1649,25 @@ enum LocalImportPlan {
         }
         return (artist: fallbackArtist, title: stem)
     }
+
+    /// feat 150: ledger row → library row. Imported files are audio-only:
+    /// cid stays 0, artwork and page link are the inert blank URLs, and
+    /// the empty version renders no release badge.
+    static func track(from row: LocalImportTrack) -> DemoTrack {
+        DemoTrack(
+            title: row.title,
+            artist: row.artist,
+            album: "",
+            artworkURL: blankArtwork,
+            lyrics: [],
+            bilibiliURL: blankLink,
+            bvid: row.bvid,
+            cid: 0,
+            duration: row.duration,
+            version: "",
+            lyricsTranslation: []
+        )
+    }
 }
 
 /// Persisted audio-quality preference (the 音质 selector): the DASH audio

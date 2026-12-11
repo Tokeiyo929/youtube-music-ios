@@ -3877,23 +3877,63 @@ final class MusicPlayerModel {
     /// already brought back, so this only re-injects when the library was
     /// rebuilt without the local rows.
     func injectLocalImports() {
-        let rows = LocalImportStore.rows().map { row -> DemoTrack in
-            DemoTrack(
-                title: row.title,
-                artist: row.artist,
-                album: "",
-                artworkURL: LocalImportPlan.blankArtwork,
-                lyrics: [],
-                bilibiliURL: LocalImportPlan.blankLink,
-                bvid: row.bvid,
-                cid: 0,
-                duration: row.duration,
-                version: "",
-                lyricsTranslation: []
-            )
-        }
+        let rows = LocalImportStore.rows().map(LocalImportPlan.track(from:))
         guard !rows.isEmpty else { return }
         rememberTracks(rows)
+    }
+
+    /// feat 150: the import funnel. Copies picked audio files into
+    /// Documents/LocalImports, updates the persisted ledger, and joins
+    /// the rows to the library. The fileImporter handler and the smoke
+    /// probe both land here (the system picker cannot be driven in CI;
+    /// the model funnel is the view evidence, same contract as
+    /// importM3U). A re-import of the same file name overwrites the copy
+    /// and its ledger row; the library row survives untouched because
+    /// rememberTracks skips an existing mediaID.
+    @discardableResult
+    func importFiles(at urls: [URL]) -> [LocalImportTrack] {
+        guard !urls.isEmpty else { return [] }
+        var ledger = LocalImportStore.rows()
+        var imported: [LocalImportTrack] = []
+        for url in urls {
+            let fileName = url.lastPathComponent
+            let destination = LocalImportStore.importDirectory().appendingPathComponent(fileName)
+            try? FileManager.default.removeItem(at: destination)
+            do {
+                try FileManager.default.copyItem(at: url, to: destination)
+            } catch {
+                note("导入失败: \(fileName)")
+                continue
+            }
+            let parsed = LocalImportPlan.parseFileName(fileName)
+            let bvid = LocalImportStore.syntheticBvid(for: fileName)
+            let row = LocalImportTrack(
+                bvid: bvid,
+                title: parsed.title,
+                artist: parsed.artist,
+                duration: Self.audioDuration(of: destination),
+                fileName: fileName,
+                addedAt: Date()
+            )
+            if let index = ledger.firstIndex(where: { $0.bvid == bvid }) {
+                ledger[index] = row
+            } else {
+                ledger.append(row)
+            }
+            imported.append(row)
+        }
+        guard !imported.isEmpty else { return [] }
+        LocalImportStore.save(ledger)
+        rememberTracks(imported.map(LocalImportPlan.track(from:)))
+        note("已导入 \(imported.count) 首本地音乐")
+        return imported
+    }
+
+    /// Reads the track length straight from the copied file; a file the
+    /// audio stack cannot open imports at duration 0 instead of failing.
+    private static func audioDuration(of url: URL) -> Double {
+        let seconds = CMTimeGetSeconds(AVURLAsset(url: url).duration)
+        return seconds.isFinite && seconds > 0 ? seconds : 0
     }
 
     private func rememberTracks(_ rows: [DemoTrack]) {
