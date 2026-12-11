@@ -330,6 +330,10 @@ final class MusicPlayerModel {
     /// 关闭恒 1。不持久化——换曲时 prepareTrack/adoptAutoAdvance 从
     /// LocalLoudnessStore 重算, 启动首曲同路。
     private(set) var loudnessAmp: Float = 1.0
+    /// feat 155 跳过静音开关 (settings Toggle, LocalSkipSilencePrefStore
+    /// 持久化, 默认关)。开启时播放 tick 逐拍查 LocalSilenceStore 裁决
+    /// seek; 无区间数据恒不跳, 特性零风险。
+    private(set) var isSkipSilenceOn = LocalSkipSilencePrefStore.isOn()
     private(set) var libraryTracks: [DemoTrack] = []
     @ObservationIgnored private var libraryOffsets: [DemoTrack.MediaID: Int] = [:]
 
@@ -5389,6 +5393,23 @@ final class MusicPlayerModel {
             handleTrackEnd()
             return
         }
+        // feat 155 skip-silence's tick gate: a position inside a measured
+        // silence window jumps to the window tail (+ epsilon cushion) on this
+        // very tick. Placement after outro skip keeps the track-end semantics
+        // first (tail silence ends the song rather than extending it); the
+        // early return follows the A-B gate's discipline — the crossfade ramp
+        // and resume save below belong to the old position's math. A target
+        // at/past duration skips nothing: the sub-0.25s tail plays out into
+        // the natural end, which also rules out a clamped-seek loop.
+        if isSkipSilenceOn,
+           let target = SilenceDetection.skipTarget(
+               atSeconds: seconds,
+               in: LocalSilenceStore.windows(bvid: track.bvid, cid: track.cid)),
+           target < duration {
+            note("skip silence at \(Int(seconds))s")
+            seek(to: target)
+            return
+        }
         applyCrossfadeRamp(elapsed: seconds)
         let bucket = (elapsedSeconds / 10).rounded(.down)
         if bucket != savedResumeBucket, progress > 0, progress < 1 {
@@ -5456,6 +5477,15 @@ final class MusicPlayerModel {
         loudnessAmp = LocalLoudnessStore.linearAmp(bvid: track.bvid, cid: track.cid, enabled: on)
         syncPlayerVolume(factor: 1)
         note(on ? "响度均衡开 (目标 \(Int(LocalLoudnessTargetStore.target())) LUFS)" : "响度均衡关")
+    }
+
+    /// feat 155 跳过静音开关: 仅持久化。区间数据不受开关门控 (download 即
+    /// 测), 开启即刻生效; tick 门按开关+数据裁决, 关闭即全部不动。
+    func setSkipSilence(_ on: Bool) {
+        guard isSkipSilenceOn != on else { return }
+        isSkipSilenceOn = on
+        LocalSkipSilencePrefStore.save(on)
+        note(on ? "跳过静音开" : "跳过静音关")
     }
 
     /// feat 59 切片C 目标档位切换: 持久化 + 同 setLoudnessNormalization

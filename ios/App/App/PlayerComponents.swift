@@ -339,6 +339,10 @@ struct PlayerPreferencesView: View {
                 }
                 .onChange(of: loudnessTarget) { _, target in player.setLoudnessTarget(target) }
             }
+            Toggle("跳过静音", isOn: Binding(
+                get: { player.isSkipSilenceOn },
+                set: { player.setSkipSilence($0) }
+            ))
         }
     }
 
