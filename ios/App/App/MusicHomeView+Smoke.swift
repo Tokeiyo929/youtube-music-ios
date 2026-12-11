@@ -1230,6 +1230,13 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS skipSilenceProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSkipSilenceProbe() }
+        }, bestMatchProbe: {
+            // 156-best-match (feat 156 搜索最佳匹配置顶卡) 尾窗: 155 移交
+            // 链尾后走双拍——搜索 sheet 侧门直注三行免网络腿 (卡面截图,
+            // 置顶卡行排列表中间验评分挑出) + topCard 纯函数种子直驱
+            // note (评分面); done.txt 单点终局承接。
+            print("HARNESS bestMatchProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runBestMatchProbe() }
         })
     }
 
@@ -7077,10 +7084,77 @@ extension MusicHomeView {
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("skip silence probe done restored")
-        // 双门分离: restore 末尾写 -restored marker (155 暂无后窗, 写满契
-        // 约); done.txt 单点终局: 链尾最后一只 (155 移接自 154)——happy
-        // path finishSmoke 全仓回到本窗链尾一处。
+        // 双门分离: restore 末尾写 -restored marker 供 156 的链门消费;
+        // done.txt 单点终局已移交 156-best-match (fa90ceb 契约: 移交=摘
+        // 调用)——happy path finishSmoke 全仓回到新链尾一处。
         TestHarness.writeMarker(mode: "smoke", name: "155-skip-silence-restored")
+    }
+    // 156-best-match (feat 156 搜索最佳匹配置顶卡) 的净零双拍——拍1 走
+    // harnessBestMatchQuery+Rows 双侧门 (harnessSearchQuery 契约) 直注
+    // 三行免网络腿: 置顶卡行 ("晴天" 词级+包含命中) 排列表中间, 验评分
+    // 挑出而非靠列表首位; CI gaia 降级下真搜索恒空, 卡面渲染必走种子。
+    // 拍2 走 BestMatchPlan.topCard 纯函数种子直驱 (免挂流契约), note 报
+    // 命中 bvid 判据 (BV1bm2=包含60+词级15)。还原=关 sheet+清四侧门,
+    // 队列/播放全程未碰。finishSmoke 单点终局从 155 移交到此。
+    func runBestMatchProbe() async {
+        // 链门: 155 的 restored marker (双门分离契约)。
+        print("HARNESS bestMatchProbe: waiting for 155 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("155-skip-silence-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.isSearchPresented = false
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+
+        // 拍1: 卡面——三行种子, 置顶卡行排列表中间, 验评分挑出而非靠
+        // 列表顺序; 零分行 ("路人甲"/"随机主题" 与 query 无交集) 不进卡。
+        print("HARNESS bestMatchProbe: beat1 seed rows+query"); fflush(stdout)
+        let bmRows = [
+            BiliSearchItem(bvid: "BV1bm1", title: "路人甲的日常记录", author: "upA",
+                           durationSeconds: 100, pic: nil, play: 1000),
+            BiliSearchItem(bvid: "BV1bm2", title: "晴天 MV 高清修复版", author: "upB",
+                           durationSeconds: 200, pic: nil, play: 2000),
+            BiliSearchItem(bvid: "BV1bm3", title: "随机主题的杂谈", author: "upC",
+                           durationSeconds: 300, pic: nil, play: 3000)
+        ]
+        player.harnessBestMatchRows = bmRows
+        player.harnessBestMatchQuery = "晴天"
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let consumed = player.harnessBestMatchRows == nil && player.harnessBestMatchQuery == nil
+        print("HARNESS bestMatchProbe: beat1 presented consumed=\(consumed)"); fflush(stdout)
+        player.note("best match seeded consumed=\(consumed)")
+        TestHarness.writeMarker(mode: "smoke", name: "156-best-match")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("156-best-match") { cont.resume() }
+        }
+
+        // 拍2: 纯函数直驱——同一种子行喂 topCard, note 报命中判据
+        // (免挂流契约零网络腿; 行构造与拍1同构)。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS bestMatchProbe: beat2 topCard direct"); fflush(stdout)
+        let top = BiliSearch.BestMatchPlan.topCard(items: bmRows, query: "晴天")?.bvid
+        print("HARNESS bestMatchProbe: beat2 top=\(top ?? "nil") expect=BV1bm2"); fflush(stdout)
+        player.note("best match top=\(top ?? "nil")")
+        TestHarness.writeMarker(mode: "smoke", name: "156-best-match-gate")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("156-best-match-gate") { cont.resume() }
+        }
+
+        // 还原: 关 sheet + 清四侧门, 净零。队列/播放本 probe 全程未碰。
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+        player.harnessBestMatchRows = nil
+        player.harnessBestMatchQuery = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("best match probe done restored")
+        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局:
+        // 链尾最后一只 (156 移接自 155, fa90ceb 契约)——happy path
+        // finishSmoke 全仓回到本窗链尾一处。
+        TestHarness.writeMarker(mode: "smoke", name: "156-best-match-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

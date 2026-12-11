@@ -685,6 +685,15 @@ final class MusicPlayerModel {
     /// unproven, so the smoke capture rides synthetic rows instead of the
     /// network leg.
     var harnessRegionRankRows: [BiliSearchItem]?
+
+    /// Test-only: feat 156's best-match top-card seed (the
+    /// harnessSearchQuery contract — state exists before presentation,
+    /// consumed exactly once at the search view's onAppear). The query
+    /// rides harnessBestMatchQuery; CI gaia downgrades the live search to
+    /// an empty result, so the smoke capture rides synthetic rows instead
+    /// of the network leg and the card renders straight from the seed.
+    var harnessBestMatchRows: [BiliSearchItem]?
+    var harnessBestMatchQuery: String?
     /// Test-only: 139 综合热门种子(nil=无种子,读侧正常拉取)。侧门直注
     /// 免网络腿,与 harnessRegionRankRows 同契约。
     var harnessPopularRows: [BiliSearchItem]?

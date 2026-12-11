@@ -343,6 +343,17 @@ struct MusicSearchView: View {
         }
         .onDisappear { stopVoiceSearch() }
         .onAppear {
+            // feat 156 最佳匹配置顶卡: harness 侧门直注行集+query
+            // (harnessSearchQuery 契约), 免网络腿直接落结果列表——CI gaia
+            // 降级下真搜索恒空, 置顶卡渲染必走种子。评分本身在
+            // BiliSearch.BestMatchPlan (core 域) 钉死, 这里只负责喂行。
+            if let rows = player.harnessBestMatchRows, let seed = player.harnessBestMatchQuery {
+                player.harnessBestMatchRows = nil
+                player.harnessBestMatchQuery = nil
+                submittedQuery = seed
+                results = rows
+                kind = .videos
+            }
             // Harness seed (the QueueView's harnessQueueFilter contract:
             // state exists before presentation, consumed exactly once at
             // onAppear), so the seventh smoke capture shows the real
