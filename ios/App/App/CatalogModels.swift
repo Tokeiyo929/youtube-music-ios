@@ -1552,6 +1552,101 @@ enum LocalCacheQuotaStore {
     }
 }
 
+/// feat 150 (本地音乐导入, YTM uploads 对应物): a locally imported audio
+/// file joined to the library as a first-class track. The bvid is
+/// synthetic ("local:" prefix) so every keyed surface (queue, history,
+/// stats, Spotlight, dedupe) keeps working untouched; the audio file is
+/// copied into Documents/LocalImports at import time, which sidesteps
+/// security-scoped bookmark expiry entirely.
+struct LocalImportTrack: Codable, Equatable {
+    let bvid: String
+    let title: String
+    let artist: String
+    let duration: Double
+    /// File name inside the LocalImports directory (no bookmarks).
+    let fileName: String
+    let addedAt: Date
+}
+
+/// feat 150: persisted import ledger + the on-disk copy directory. The
+/// ledger survives library refreshes that rebuild rows from the worker
+/// catalog, so re-injection can re-run rememberTracks after every refresh.
+enum LocalImportStore {
+    static let storageKey = "local_import_tracks"
+    static let directoryName = "LocalImports"
+    /// Synthetic bvid prefix; makes imported rows unmistakable downstream.
+    static let bvidPrefix = "local:"
+
+    static func rows(defaults: UserDefaults = .standard) -> [LocalImportTrack] {
+        guard let data = defaults.data(forKey: storageKey) else { return [] }
+        return (try? JSONDecoder().decode([LocalImportTrack].self, from: data)) ?? []
+    }
+
+    static func save(_ rows: [LocalImportTrack], defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(rows) else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+
+    /// bvid scheme "local:<fileName>", unique per file name so a re-import
+    /// of the same file lands as an update instead of a duplicate row.
+    static func syntheticBvid(for fileName: String) -> String {
+        bvidPrefix + fileName
+    }
+
+    static func isLocalBvid(_ bvid: String) -> Bool {
+        bvid.hasPrefix(bvidPrefix)
+    }
+
+    /// The Documents/LocalImports copy directory, created on demand.
+    static func importDirectory() -> URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = docs.appendingPathComponent(directoryName)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    static func fileURL(for track: LocalImportTrack) -> URL {
+        importDirectory().appendingPathComponent(track.fileName)
+    }
+}
+
+/// feat 150 pure planning: derive track metadata from a picked file name.
+/// File names in the wild split artist and title with a dash (spaced
+/// " - " first, bare "-", full-width "－"); a stem without any usable
+/// split keeps the whole text as the title and falls back to the generic
+/// 本地导入 artist, mirroring what YTM shows for untagged uploads.
+enum LocalImportPlan {
+    static let fallbackArtist = "本地导入"
+    /// Audio extensions stripped from the picked file's stem before parsing.
+    static let audioExtensions = ["mp3", "m4a", "flac", "wav", "aac", "opus", "ogg", "wma", "ape"]
+
+    static func parseFileName(_ rawName: String) -> (artist: String, title: String) {
+        let trimmed = rawName.trimmingCharacters(in: .whitespaces)
+        let lowered = trimmed.lowercased()
+        var stem = trimmed
+        for ext in audioExtensions where lowered.hasSuffix("." + ext) {
+            stem = String(trimmed.dropLast(ext.count + 1))
+            break
+        }
+        for separator in [" - ", "-", "－"] {
+            if let range = stem.range(of: separator) {
+                let left = stem[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+                let right = stem[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                if !left.isEmpty && !right.isEmpty {
+                    return (artist: left, title: right)
+                }
+            }
+        }
+        return (artist: fallbackArtist, title: stem)
+    }
+}
+
 /// Persisted audio-quality preference (the 音质 selector): the DASH audio
 /// id survives relaunches the way the video qn does. Kept beside
 /// LocalQualityStore so the core test layer can exercise both with an
