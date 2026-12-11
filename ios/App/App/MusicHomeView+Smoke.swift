@@ -1201,6 +1201,14 @@ extension MusicHomeView {
             // 免网络腿, 真实 bvid+cid 挂载必成; done.txt 单点终局承接。
             print("HARNESS offsiteBVProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runOffsiteBVProbe() }
+        }, shortCodeProbe: {
+            // 152-short-code (feat 152 b23.tv 短码直达) 尾窗: 151 移交链
+            // 尾后走单拍——零视图改动, 短码种子 "https://b23.tv/fZcXWbF"
+            // 走 MusicSearchView onAppear 既有消费契约 (151 同构) 驱动
+            // 短码分支; 重定向+页表双侧门免网络腿, 真 bvid+cid 挂载必成;
+            // done.txt 单点终局承接。
+            print("HARNESS shortCodeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runShortCodeProbe() }
         })
     }
 
@@ -6833,11 +6841,72 @@ extension MusicHomeView {
         player.showTab(.home)
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("offsite bv probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (151 移接自 150)——happy path
+        // done.txt 单点终局移交 152-short-code (fa90ceb 契约: 移交=摘调
+        // 用, 中间窗抢跑 finish 会杀链)——本窗只落 restored marker 供
+        // 152 的链门消费。
+        TestHarness.writeMarker(mode: "smoke", name: "151-offsite-bv-restored")
+    }
+
+    // 152-short-code (feat 152 b23.tv 短码直达) 的净零单拍——151 移交后
+    // 走单拍: harnessSearchQuery 种 "https://b23.tv/fZcXWbF" (短码形状,
+    // 151 的 BV 探测对它 miss) → BiliShortCodeProbe 命中 →
+    // openOffsiteShortCode → 重定向侧门免网络腿探出 BV → 共享
+    // mountOffsiteBV 尾 (页表注入侧门, 真cid 豁免挂载必成) → dismiss 回
+    // 播放面。证据=note 链: presented=false (只有成功 dismiss 会关
+    // sheet) + track.bvid 对上 BV 号。
+    func runShortCodeProbe() async {
+        // 链门: 151 的 restored marker (双门分离契约, 深锚预算 3840)。
+        print("HARNESS shortCodeProbe: waiting for 151 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("151-offsite-bv-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.harnessSearchResults = nil
+
+        // 队列/在播快照——harnessRestoreQueue 的 nil 兜底是
+        // [.bilibiliSample] 种子行, 还原必须传真快照别传 nil。
+        let preQueue = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+
+        // 重定向侧门: 短码 fZcXWbF → 终态 URL (带真 BV); 页表侧门同
+        // 151 种子 (BV=bilibiliSample 真实 bvid, openOffsiteBV 的
+        // playSearchResult(knownCID: 38935396652) 挂载走真cid 豁免)。
+        TestHarness.harnessShortCodeRedirect = [
+            "fZcXWbF": "https://www.bilibili.com/video/BV1d6Et6WE8E"
+        ]
+        TestHarness.harnessOffsitePageList = [
+            "BV1d6Et6WE8E": (try? JSONDecoder().decode([BiliPage].self, from: Data(
+                "{\"page\":1,\"cid\":38935396652,\"duration\":181,\"part\":\"金玉良缘 DJ 降调版\"}".utf8))) ?? []
+        ]
+
+        // 种子即武装: onAppear 消费即跑 runSearch, BV 探测 miss → 短码
+        // 分支 → 侧门解析 → 共享挂载尾。
+        player.harnessSearchQuery = "https://b23.tv/fZcXWbF"
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 7_000_000_000)
+
+        player.note("short code track=\(player.track.bvid) presented=\(player.isSearchPresented) queue=\(player.queue.count)")
+        TestHarness.writeMarker(mode: "smoke", name: "152-short-code")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("152-short-code") { cont.resume() }
+        }
+
+        // teardown: 清注入+种子, 队列/在播快照还原, 回 home 净零。
+        player.isSearchPresented = false
+        TestHarness.harnessShortCodeRedirect = nil
+        TestHarness.harnessOffsitePageList = nil
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+        player.harnessRestoreQueue(storedRows: preQueue, storedIndex: preIndex, storedTrack: preTrack)
+        player.showTab(.home)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("short code probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (152 移接自 151)——happy path
         // finishSmoke 全仓回到本窗链尾一处。
         TestHarness.finishSmoke()
     }
-
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
     // 免挂流队列 (1 在播+4 接续), 开队列 sheet 稳定后 removeQueue(at: 2)
     // (撤销 pill 就地武装), 移出与 marker 同一 tick 落笔, 让 pill 的 5s
