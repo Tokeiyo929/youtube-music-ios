@@ -1194,6 +1194,13 @@ extension MusicHomeView {
             // 终局移交 150。
             print("HARNESS localImportProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLocalImportProbe() }
+        }, offsiteBVProbe: {
+            // 151-offsite-bv (feat 151 站外 BV 直达) 尾窗: 150 移交链尾后
+            // 走单拍——零视图改动, harnessSearchQuery 种子走 MusicSearchView
+            // onAppear 既有消费契约 (133 同构) 驱动 BV 分支; 页表注入侧门
+            // 免网络腿, 真实 bvid+cid 挂载必成; done.txt 单点终局承接。
+            print("HARNESS offsiteBVProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runOffsiteBVProbe() }
         })
     }
 
@@ -6767,7 +6774,67 @@ extension MusicHomeView {
         player.showTab(.home)
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("local import probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (150 移交自 149)。
+        // done.txt 单点终局移交 151-offsite-bv (fa90ceb 契约: 移交=摘调
+        // 用, 中间窗抢跑 finish 会杀链)——本窗只落 restored marker 供
+        // 151 的链门消费。
+        TestHarness.writeMarker(mode: "smoke", name: "150-local-import-restored")
+    }
+
+    // 151-offsite-bv (feat 151 站外 BV 直达) 的净零单拍——零视图改动:
+    // harnessSearchQuery 种子走 MusicSearchView onAppear 既有消费契约
+    // (133 同构) → runSearch("BV1d6Et6WE8E") → BiliVideoLinkProbe.detect
+    // 命中 → openOffsiteBV → 页表注入侧门免网络腿 → playSearchResult
+    // (真实 bvid+cid=种子行身份, 真cid 豁免契约挂载必成) → dismiss 回
+    // 播放面。detect 契约归片1钉测; 证据=note 链: presented=false
+    // (只有成功 dismiss 会关 sheet) + track.bvid 对上 BV 号。
+    func runOffsiteBVProbe() async {
+        // 链门: 150 的 restored marker (双门分离契约, 深锚预算 3840)。
+        print("HARNESS offsiteBVProbe: waiting for 150 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("150-local-import-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.harnessSearchResults = nil
+
+        // 队列/在播快照——harnessRestoreQueue 的 nil 兜底是
+        // [.bilibiliSample] 种子行, 还原必须传真快照别传 nil。
+        let preQueue = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+
+        // 页表注入: BiliPage 无 memberwise init (Decodable 主体杀构造器),
+        // 走 JSONDecoder 真解码, 顺带盖容错 init 本体。BV 号=bilibiliSample
+        // 真实 bvid, openOffsiteBV 的 playSearchResult(knownCID: 38935396652)
+        // 与库行 cid 对上, 挂载走真cid 豁免。
+        TestHarness.harnessOffsitePageList = [
+            "BV1d6Et6WE8E": (try? JSONDecoder().decode([BiliPage].self, from: Data(
+                "{\"page\":1,\"cid\":38935396652,\"duration\":181,\"part\":\"金玉良缘 DJ 降调版\"}".utf8))) ?? []
+        ]
+
+        // 种子即武装: onAppear 消费即跑 runSearch, BV 分支短路整套搜索
+        // 机器 (resetSearchResults/recordSearch 都不碰)。
+        player.harnessSearchQuery = "BV1d6Et6WE8E"
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 7_000_000_000)
+
+        player.note("offsite bv track=\(player.track.bvid) presented=\(player.isSearchPresented) queue=\(player.queue.count)")
+        TestHarness.writeMarker(mode: "smoke", name: "151-offsite-bv")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("151-offsite-bv") { cont.resume() }
+        }
+
+        // teardown: 清注入+种子, 队列/在播快照还原, 回 home 净零。
+        player.isSearchPresented = false
+        TestHarness.harnessOffsitePageList = nil
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+        player.harnessRestoreQueue(storedRows: preQueue, storedIndex: preIndex, storedTrack: preTrack)
+        player.showTab(.home)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("offsite bv probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (151 移接自 150)——happy path
+        // finishSmoke 全仓回到本窗链尾一处。
         TestHarness.finishSmoke()
     }
 

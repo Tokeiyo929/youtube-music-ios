@@ -186,7 +186,13 @@ struct MusicSearchView: View {
         searchTask = Task {
             defer { if searchGeneration == generation { isSearching = false } }
             do {
-                let pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
+                // 151 侧门: 注入页表免网络腿 (probe 呈现前种、还原清)。
+                let pages: [BiliPage]
+                if let injected = TestHarness.harnessOffsitePageList?[bvid] {
+                    pages = injected
+                } else {
+                    pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
+                }
                 guard !Task.isCancelled, searchGeneration == generation else { return }
                 guard let first = pages.first else { throw BiliDirectError.badPageListResponse }
                 let item = BiliSearchItem(bvid: bvid, title: first.title, author: "站外视频", durationSeconds: first.seconds, pic: nil, play: 0)
