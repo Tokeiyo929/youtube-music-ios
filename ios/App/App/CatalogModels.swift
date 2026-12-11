@@ -1623,6 +1623,10 @@ enum LocalImportStore {
 /// 本地导入 artist, mirroring what YTM shows for untagged uploads.
 enum LocalImportPlan {
     static let fallbackArtist = "本地导入"
+    /// Imported rows carry no artwork and no bilibili page; these inert
+    /// URLs keep DemoTrack's non-optional fields while never being fetched.
+    static let blankArtwork = URL(string: "about:blank")!
+    static let blankLink = URL(string: "about:blank")!
     /// Audio extensions stripped from the picked file's stem before parsing.
     static let audioExtensions = ["mp3", "m4a", "flac", "wav", "aac", "opus", "ogg", "wma", "ape"]
 

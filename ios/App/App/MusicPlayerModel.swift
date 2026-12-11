@@ -492,6 +492,7 @@ final class MusicPlayerModel {
         let oldTracks = (restored?.tracks ?? []).filter { !savedIDs.contains($0.mediaID) }
         let initial = DemoTrack.mergingCatalog(oldTracks, into: loaded, addingNewTracks: true)
         setLibrary(initial.isEmpty ? [.bilibiliSample] : initial, persist: !oldTracks.isEmpty)
+        injectLocalImports()
         if let restored {
             queueRows = (restored.tracks, restored.tracks.map { _ in UUID() })
             queueIndex = restored.index
@@ -1675,6 +1676,10 @@ final class MusicPlayerModel {
     }
 
     private func loadStreams(for target: DemoTrack, intent: StreamIntent, id: UUID) async {
+        if LocalImportStore.isLocalBvid(target.bvid) {
+            await loadLocalFile(for: target, intent: intent, id: id)
+            return
+        }
         await StreamProxyServer.shared.start()
         guard acceptsStream(id) else { return }
         let report: (String) -> Void = { [weak self] message in
@@ -1728,6 +1733,34 @@ final class MusicPlayerModel {
     }
 
     private func acceptsStream(_ id: UUID) -> Bool { !Task.isCancelled && streamLoad?.id == id }
+
+    /// feat 150: locally imported audio files mount straight from the
+    /// LocalImports directory — no proxy, no injected headers, no resolve.
+    /// A video request still gets the audio item; imported files are
+    /// audio-only, so the video player is emptied and the playback mode
+    /// flag stays untouched for the next bilibili row.
+    private func loadLocalFile(for target: DemoTrack, intent: StreamIntent, id: UUID) async {
+        guard acceptsStream(id) else { return }
+        let fileName = String(target.bvid.dropFirst(LocalImportStore.bvidPrefix.count))
+        let url = LocalImportStore.importDirectory().appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            note("本地文件缺失: \(fileName)")
+            if needsStream { failPlayback(advance: true) }
+            return
+        }
+        isPendingAudioSwap = false
+        selectedAudioQuality = 0
+        audioTiers = []
+        backups["audio"] = []
+        replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
+        if intent.mode == .video, videoPlayer.currentItem != nil {
+            replaceItem(nil, on: videoPlayer, label: "video")
+            qualityLabel = nil
+            note("本地曲目仅音频")
+        }
+        isResolveFailed = false
+        updateNowPlaying()
+    }
 
     @discardableResult
     private func suppressVideoIfNeeded() -> Bool {
@@ -3837,6 +3870,30 @@ final class MusicPlayerModel {
         libraryFirstIndex = Dictionary(rows.enumerated().map { ($0.element.bvid, $0.offset) },
                                        uniquingKeysWith: { first, _ in first })
         if persist, libraryBeforeFixture == nil { LocalLibraryStore.save(rows) }
+    }
+
+    /// feat 150: re-join persisted imports to the library. Runs once at
+    /// init after the restore; rememberTracks skips rows LocalLibraryStore
+    /// already brought back, so this only re-injects when the library was
+    /// rebuilt without the local rows.
+    func injectLocalImports() {
+        let rows = LocalImportStore.rows().map { row -> DemoTrack in
+            DemoTrack(
+                title: row.title,
+                artist: row.artist,
+                album: "",
+                artworkURL: LocalImportPlan.blankArtwork,
+                lyrics: [],
+                bilibiliURL: LocalImportPlan.blankLink,
+                bvid: row.bvid,
+                cid: 0,
+                duration: row.duration,
+                version: "",
+                lyricsTranslation: []
+            )
+        }
+        guard !rows.isEmpty else { return }
+        rememberTracks(rows)
     }
 
     private func rememberTracks(_ rows: [DemoTrack]) {
