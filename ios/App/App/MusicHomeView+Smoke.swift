@@ -1201,6 +1201,12 @@ extension MusicHomeView {
             // 免网络腿, 真实 bvid+cid 挂载必成; done.txt 单点终局承接。
             print("HARNESS offsiteBVProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runOffsiteBVProbe() }
+        }, speedDialProbe: {
+            // 153-speed-dial (feat 153 Speed dial) 尾窗: 152 移交链尾后
+            // 走单拍——种两个置顶歌单, home 顶部瓦片带照 SpeedDialPlan
+            // 规则成表 (免挂流契约, 零网络腿); done.txt 单点终局承接。
+            print("HARNESS speedDialProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSpeedDialProbe() }
         }, shortCodeProbe: {
             // 152-short-code (feat 152 b23.tv 短码直达) 尾窗: 151 移交链
             // 尾后走单拍——零视图改动, 短码种子 "https://b23.tv/fZcXWbF"
@@ -1209,12 +1215,6 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS shortCodeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runShortCodeProbe() }
-        }, speedDialProbe: {
-            // 153-speed-dial (feat 153 Speed dial) 尾窗: 152 移交链尾后
-            // 走单拍——种两个置顶歌单, home 顶部瓦片带照 SpeedDialPlan
-            // 规则成表 (免挂流契约, 零网络腿); done.txt 单点终局承接。
-            print("HARNESS speedDialProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSpeedDialProbe() }
         })
     }
 
