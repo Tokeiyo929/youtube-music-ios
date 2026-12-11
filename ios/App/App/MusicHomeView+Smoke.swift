@@ -1178,6 +1178,14 @@ extension MusicHomeView {
             // 队列接管证据; done.txt 终局移交 148。
             print("HARNESS curatedStationProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCuratedStationProbe() }
+        }, cacheQuotaProbe: {
+            // 149-cache-quota (feat 149 缓存配额) 尾窗: 148 移交链尾后走
+            // 单拍——CacheView 配额 Picker 空列表照渲染 (免挂流契约, 零网
+            // 络腿), 缺省档 200 MB 先拍, setCacheQuota 换 1 GB 拍选后档位
+            // (didSet 持久化+enforceQuota), 还原清 store 关 sheet; done.txt
+            // 终局移交 149。
+            print("HARNESS cacheQuotaProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCacheQuotaProbe() }
         })
     }
 
@@ -6648,13 +6656,57 @@ extension MusicHomeView {
         player.note("station playing idx=\(player.queueIndex) q=\(player.queue.count)")
 
         // 还原: 库快照+计数镜像+roll counter 净零; 站点接管后的队列保留
-        // (播放本就是 app 常态, 链尾无后窗依赖)。restore 不走 recordPlay。
+        // (播放本就是 app 常态)。restore 不走 recordPlay。
         player.harnessRestoreCuratedLibrary(mirrorCounts: preCounts)
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("station probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (148 移交自 147)。
-        TestHarness.finishSmoke()
+        // done.txt 终局移交 149 (链尾铁律: 摘调用不是写注释)。
         TestHarness.writeMarker(mode: "smoke", name: "148-curated-stations-restored")
+    }
+
+    // 149-cache-quota: 链尾单拍净零探测——clearStreamCache 清空 derived
+    // 流缓存让配额 Section 成为 List 唯一段永在首屏 (缓存行多会推过折叠
+    // 线), setCacheQuota(.mb200) 先归缺省档 (跨 launch UserDefaults 残
+    // 留清净); CacheView 空列表照渲染配额 Picker (免挂流契约零网络腿),
+    // 首拍缺省 200 MB, 选档拍 1 GB 档位, 还原回缺省+清 key+关 sheet。
+    func runCacheQuotaProbe() async {
+        // 链门: 148 的 restored marker (双门分离契约)。
+        print("HARNESS cacheQuotaProbe: waiting for 148 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("148-curated-stations-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        player.note("quota picker default " + LocalCacheQuotaStore.choice().label + " used bytes " + String(player.cacheBytesUsed))
+        TestHarness.writeMarker(mode: "smoke", name: "149-cache-quota")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("149-cache-quota") { cont.resume() }
+        }
+
+        // 选档: didSet 持久化+enforceQuota+refresh, Picker 镜像重渲染。
+        player.setCacheQuota(.gb1)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("quota picker now " + LocalCacheQuotaStore.choice().label + " after setCacheQuota")
+        TestHarness.writeMarker(mode: "smoke", name: "149-cache-quota-gb1")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("149-cache-quota-gb1") { cont.resume() }
+        }
+
+        // 还原: 配额回缺省 (mirror+store), 关 sheet 净零; 流缓存是
+        // derived 产物不再回填。restore 不走 recordPlay。
+        player.setCacheQuota(.mb200)
+        LocalCacheQuotaStore.clear()
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("quota probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (149 移交自 148)。
+        TestHarness.finishSmoke()
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
