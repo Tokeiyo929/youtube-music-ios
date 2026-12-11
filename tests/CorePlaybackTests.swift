@@ -5024,6 +5024,23 @@ struct CorePlaybackTests {
         precondition(BiliIDConverter.aid(from: "BV1d6Et6WE8") == nil, "a short bvid yields nil")
         precondition(BiliIDConverter.aid(from: "AV1d6Et6WE8E") == nil, "a wrong prefix yields nil")
 
+        // feat 151 offsite BV direct-open: the probe pulls a 12-char bvid out
+        // of arbitrary pasted text — bare id, full/mobile URL with query,
+        // CJK prose, trailing CJK punctuation all hit; glued tokens, lowercase
+        // prefixes, non-ASCII bodies and 15-char runs all stay out.
+        precondition(BiliVideoLinkProbe.detect("BV1GJ411x7h7") == "BV1GJ411x7h7", "a bare bvid is detected")
+        precondition(BiliVideoLinkProbe.detect("https://www.bilibili.com/video/BV1GJ411x7h7?p=1") == "BV1GJ411x7h7", "a full URL yields its bvid")
+        precondition(BiliVideoLinkProbe.detect("m.bilibili.com/video/BV1GJ411x7h7?share_source=copy") == "BV1GJ411x7h7", "the mobile URL yields its bvid")
+        precondition(BiliVideoLinkProbe.detect("看这个 www.bilibili.com/video/BV1GJ411x7h7 好活") == "BV1GJ411x7h7", "a bvid embedded in CJK prose is found")
+        precondition(BiliVideoLinkProbe.detect("BV1GJ411x7h7。") == "BV1GJ411x7h7", "trailing CJK punctuation is a valid boundary")
+        precondition(BiliVideoLinkProbe.detect("BV1GJ411x7h6 BV1GJ411x7h7") == "BV1GJ411x7h6", "the first hit wins")
+        precondition(BiliVideoLinkProbe.detect("BV1GJ411x7h7abc") == nil, "a longer run is not a 12-char bvid")
+        precondition(BiliVideoLinkProbe.detect("xBV1GJ411x7h7") == nil, "a left-glued token is not a bvid")
+        precondition(BiliVideoLinkProbe.detect("bv1GJ411x7h7") == nil, "a lowercase prefix is not detected")
+        precondition(BiliVideoLinkProbe.detect("BV1中文中文中文") == nil, "non-ASCII body chars are not a bvid")
+        precondition(BiliVideoLinkProbe.detect("") == nil, "empty text yields nil")
+        precondition(BiliVideoLinkProbe.detect("BV1GJ411") == nil, "a short body yields nil")
+
         // Comments decode: reply/main's page shape — replies may be null on
         // an empty archive, cursor carries pagination, and the relative time
         // comes from an injected now so the assertion is deterministic.

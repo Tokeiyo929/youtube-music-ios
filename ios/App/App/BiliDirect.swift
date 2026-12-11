@@ -2385,6 +2385,53 @@ enum BiliIDConverter {
     }
 }
 
+// MARK: - 站外 BV 链接探测（feat 151）
+
+/// feat 151 站外 BV 直达：从用户粘贴的任意文本里探出一条站外视频的
+/// BV 号。裸 BV 号、bilibili.com/video/ 站内 URL（带不带域名/query 均
+/// 可）、混在中文散文里的链接都算命中；b23.tv 短链若路径里直接带 BV
+/// 同样命中，不透明短码探测不出（返回 nil 走全文搜索）。大小写敏感：
+/// 前缀恒 "BV1"，小写 bv1 不算。表内字符校验不在此层——探测只认
+/// ASCII 字母数字体，转换/加载归 BiliIDConverter 与网络腿。
+enum BiliVideoLinkProbe {
+    /// 命中返回首个 12 位 BV 号（"BV1" + 9 位），没有返回 nil。
+    static func detect(_ text: String) -> String? {
+        let chars = Array(text)
+        guard chars.count >= 12 else { return nil }
+        // BV 号字符域是 ASCII 字母数字；isLetter 单独用会把 CJK 字也算
+        // 进体字符，"BV1中文…" 会被误判成 BV。
+        func isASCIIAlnum(_ c: Character) -> Bool {
+            c.isASCII && (c.isLetter || c.isNumber)
+        }
+        var i = 0
+        while i <= chars.count - 12 {
+            guard chars[i] == "B", chars[i + 1] == "V", chars[i + 2] == "1" else {
+                i += 1
+                continue
+            }
+            // 左边界：前一字符若还是 ASCII 字母数字，说明这 12 位只是更
+            // 长 token 的碎片（如 "xBV1..."），不算。
+            if i > 0, isASCIIAlnum(chars[i - 1]) {
+                i += 1
+                continue
+            }
+            guard chars[(i + 3)..<(i + 12)].allSatisfy(isASCIIAlnum) else {
+                i += 1
+                continue
+            }
+            // 右边界：第 13 位若还是 ASCII 字母数字，整段不是 12 位 BV
+            //（如 15 位拼接串）；CJK 标点/空格/斜杠/query 分隔符都算边界。
+            let next = i + 12
+            if next < chars.count, isASCIIAlnum(chars[next]) {
+                i += 1
+                continue
+            }
+            return String(chars[i..<(i + 12)])
+        }
+        return nil
+    }
+}
+
 // MARK: - 评论解码
 
 /// x/v2/reply/main 的一条评论。rpid/oid 这些 int8 大数不参与定位（列表
