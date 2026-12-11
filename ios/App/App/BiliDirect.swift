@@ -315,6 +315,62 @@ enum BiliSearch {
             )
         }
     }
+
+    // MARK: - feat 156 搜索最佳匹配
+
+    /// 从视频结果里评出"最佳匹配"置顶卡,对齐 YouTube Music 搜索页的
+    /// Top result 大卡。评分逐规则累加、由组合钉逐项手算钉死:整串相等
+    /// (100)>标题包含整串(60)>词级覆盖(+15/词)>UP主命中(整串12/
+    /// 逐词4),同分由播放量裁决。零命中返回 nil——没有可靠的最佳匹配
+    /// 就不置顶,结果列表保持原序。标题已过 stripEmTags,高亮标记不
+    /// 参与匹配。
+    enum BestMatchPlan {
+        /// query 分词:按空白/标点/符号切开,单字符词剔除(噪声大);
+        /// 全被剔除时词级规则空转,整串匹配不受影响。
+        static func queryTerms(_ query: String) -> [String] {
+            query
+                .split { $0.isWhitespace || $0.isPunctuation || $0.isSymbol }
+                .map(String.init)
+                .filter { $0.count >= 2 }
+        }
+
+        static func score(item: BiliSearchItem, query: String) -> Int {
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return 0 }
+            let lowerTitle = item.title.lowercased()
+            let lowerAuthor = item.author.lowercased()
+            let lowerQuery = trimmed.lowercased()
+            var total = 0
+            if lowerTitle == lowerQuery {
+                total += 100
+            } else if lowerTitle.contains(lowerQuery) {
+                total += 60
+            }
+            let terms = queryTerms(trimmed)
+            for term in terms where lowerTitle.contains(term.lowercased()) {
+                total += 15
+            }
+            if lowerAuthor.contains(lowerQuery) {
+                total += 12
+            } else {
+                for term in terms where lowerAuthor.contains(term.lowercased()) {
+                    total += 4
+                }
+            }
+            return total
+        }
+
+        static func topCard(items: [BiliSearchItem], query: String) -> BiliSearchItem? {
+            let scored = items
+                .map { (item: $0, value: score(item: $0, query: query)) }
+                .filter { $0.value > 0 }
+            guard let best = scored.max(by: {
+                if $0.value != $1.value { return $0.value < $1.value }
+                return $0.item.play < $1.item.play
+            }) else { return nil }
+            return best.item
+        }
+    }
 }
 
 /// 视频详情：view(bvid) 的 UP 主与播放/点赞/评论。搜索结果只带作者名，

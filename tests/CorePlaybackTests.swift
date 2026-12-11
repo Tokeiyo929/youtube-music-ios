@@ -4580,6 +4580,56 @@ struct CorePlaybackTests {
         precondition(driftedFirst.play == 64157644, "string play coerces to int")
         precondition(driftedFirst.durationSeconds == 419, "integer duration becomes seconds")
 
+        // feat 156 best-match top card. Weights: full equality 100,
+        // title contains the query 60, +15 per query term in the title,
+        // author full match 12 / +4 per term. Rule sums are enumerated
+        // per pin — a containing title always also earns its term hits,
+        // so a "rules are exclusive" expectation would pin wrong.
+        func bmItem(_ bvid: String, _ title: String, _ author: String, play: Int) -> BiliSearchItem {
+            BiliSearchItem(bvid: bvid, title: title, author: author, durationSeconds: 240, pic: nil, play: play)
+        }
+        precondition(BiliSearch.BestMatchPlan.topCard(items: [], query: "晴天") == nil,
+                     "an empty result list has no top card")
+        precondition(BiliSearch.BestMatchPlan.topCard(
+            items: [bmItem("BV1a", "晴天", "人", play: 5)], query: "   ") == nil,
+            "a blank query never promotes a card")
+        precondition(BiliSearch.BestMatchPlan.topCard(
+            items: [bmItem("BV1b", "随便一个视频", "阿婆主", play: 999)], query: "雨天") == nil,
+            "zero hits in title and author stay unranked")
+        let equalityCase = bmItem("BV1eq", "qing tian", "nobody", play: 1)
+        precondition(
+            BiliSearch.BestMatchPlan.score(item: equalityCase, query: "Qing Tian") == 130,
+            "equality earns 100 plus both term hits (qing/tian) = 130")
+        let containsCase = bmItem("BV1in", "晴天 MV 合集", "阿婆", play: 1)
+        precondition(
+            BiliSearch.BestMatchPlan.score(item: containsCase, query: "晴天 MV") == 90,
+            "containing title earns 60 plus two term hits = 90")
+        let authorFull = bmItem("BV1af", "游戏实况", "老番茄", play: 1)
+        precondition(
+            BiliSearch.BestMatchPlan.score(item: authorFull, query: "老番茄") == 12,
+            "an author-only full match earns 12")
+        let authorTerms = bmItem("BV1at", "游戏实况", "老番茄tv", play: 1)
+        precondition(
+            BiliSearch.BestMatchPlan.score(item: authorTerms, query: "老番茄 hi") == 8,
+            "per-term author hits split 老/番茄/hi, two land = 8")
+        let titleWord = bmItem("BV1tw", "街角雨天", "路人", play: 1)
+        let authorOnly = bmItem("BV1ao", "晴天", "雨天", play: 1000)
+        precondition(
+            BiliSearch.BestMatchPlan.topCard(items: [titleWord, authorOnly], query: "雨天 街")?.bvid == "BV1tw",
+            "title term coverage (雨天+街 = 30) outranks a per-term author hit (15) regardless of play")
+        let playLow = bmItem("BV1lo", "晴天", "人", play: 500)
+        let playHigh = bmItem("BV1hi", "晴天", "人", play: 900)
+        precondition(
+            BiliSearch.BestMatchPlan.topCard(items: [playLow, playHigh], query: "晴天")?.bvid == "BV1hi",
+            "tied scores break by the larger play count")
+        precondition(BiliSearch.BestMatchPlan.topCard(
+            items: [bmItem("BV1c", "a", "晴", play: 5)], query: "a 晴") == nil,
+            "single-character terms are culled, so nothing ranks")
+        let punctuated = bmItem("BV1p", "晴天精选", "人", play: 1)
+        precondition(
+            BiliSearch.BestMatchPlan.score(item: punctuated, query: "《晴天》") == 15,
+            "punctuation-wrapped query splits to one term hit = 15")
+
         // gaia risk-control challenge: code:0 with only v_voucher in data
         // (the exact shape the app's URLSession got on CI). This is the
         // trigger for the unsigned-endpoint fallback in BiliDirectClient.
