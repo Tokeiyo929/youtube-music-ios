@@ -139,6 +139,12 @@ struct MusicSearchView: View {
             openOffsiteBV(bvid)
             return
         }
+        // feat 152: 不透明短码(b23.tv/xxxx)——BV 探测 miss 后进来，302
+        // 重定向解析出 BV 回 151 挂流链；解析不出走全文搜索。
+        if let code = BiliShortCodeProbe.detect(keyword) {
+            openOffsiteShortCode(code)
+            return
+        }
         resetSearchResults()
         submittedQuery = keyword
         query = keyword
@@ -185,24 +191,52 @@ struct MusicSearchView: View {
         let generation = searchGeneration
         searchTask = Task {
             defer { if searchGeneration == generation { isSearching = false } }
+            await mountOffsiteBV(bvid, generation: generation)
+        }
+    }
+
+    /// feat 152 不透明短码：BV 探测 miss 后进来，b23.tv 短码先走 302
+    /// 重定向解析出 BV，再回 151 挂流链；解析不出只落 toast/note，
+    /// 不降级全文搜索（用户明确给了链接，搜出来的是别的东西）。
+    private func openOffsiteShortCode(_ code: String) {
+        resetSearchResults()
+        isSearching = true
+        let generation = searchGeneration
+        searchTask = Task {
+            defer { if searchGeneration == generation { isSearching = false } }
             do {
-                // 151 侧门: 注入页表免网络腿 (probe 呈现前种、还原清)。
-                let pages: [BiliPage]
-                if let injected = TestHarness.harnessOffsitePageList?[bvid] {
-                    pages = injected
-                } else {
-                    pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
-                }
+                let bvid = try await BiliShortCodeResolver.resolve(code)
                 guard !Task.isCancelled, searchGeneration == generation else { return }
-                guard let first = pages.first else { throw BiliDirectError.badPageListResponse }
-                let item = BiliSearchItem(bvid: bvid, title: first.title, author: "站外视频", durationSeconds: first.seconds, pic: nil, play: 0)
-                await player.playSearchResult(item, knownCID: first.cid, album: "站外直开")
-                if player.track.bvid == bvid { dismiss() }
+                await mountOffsiteBV(bvid, generation: generation)
             } catch {
                 guard !Task.isCancelled, searchGeneration == generation else { return }
-                player.note("offsite open failed for \(bvid)")
+                player.note("short code resolve failed for \(code)")
                 Task { await player.showAppendToast("打不开这条链接") }
             }
+        }
+    }
+
+    /// 151/152 共用挂流尾：BV 号 → 页表 → P1 组 item → playSearchResult
+    /// → 命中即退出搜索页。只能在调用方已建好的 searchTask 内执行
+    /// （重入 resetSearchResults 会 cancel 当前 searchTask）。
+    private func mountOffsiteBV(_ bvid: String, generation: UUID) async {
+        do {
+            // 151 侧门: 注入页表免网络腿 (probe 呈现前种、还原清)。
+            let pages: [BiliPage]
+            if let injected = TestHarness.harnessOffsitePageList?[bvid] {
+                pages = injected
+            } else {
+                pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
+            }
+            guard !Task.isCancelled, searchGeneration == generation else { return }
+            guard let first = pages.first else { throw BiliDirectError.badPageListResponse }
+            let item = BiliSearchItem(bvid: bvid, title: first.title, author: "站外视频", durationSeconds: first.seconds, pic: nil, play: 0)
+            await player.playSearchResult(item, knownCID: first.cid, album: "站外直开")
+            if player.track.bvid == bvid { dismiss() }
+        } catch {
+            guard !Task.isCancelled, searchGeneration == generation else { return }
+            player.note("offsite open failed for \(bvid)")
+            Task { await player.showAppendToast("打不开这条链接") }
         }
     }
 

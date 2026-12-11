@@ -1670,6 +1670,10 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 3) { lockProbe() }
     // 151 侧门种子: 站外 BV 号 → 注入的 BiliPage 页表 (nil=生产
     // pageList 腿)。probe 呈现前种、还原清。
     static var harnessOffsitePageList: [String: [BiliPage]]?
+    // 152 侧门种子: b23.tv 短码 → 注入的重定向终态 URL (nil=生产
+    // URLSession 302 腿)。值里直接带 BV,resolve 据此免网络腿。probe
+    // 呈现前种、还原清。
+    static var harnessShortCodeRedirect: [String: String]?
     static var harnessSpaceSeason: BiliSeason?
     /// Internal for the same 21-radio-ui probe self-drive reason as
     /// waitForAck above.
