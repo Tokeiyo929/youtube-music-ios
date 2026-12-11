@@ -1237,6 +1237,13 @@ extension MusicHomeView {
             // note (评分面); done.txt 单点终局承接。
             print("HARNESS bestMatchProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runBestMatchProbe() }
+        }, albumProbe: {
+            // 157-album-detail (feat 157 专辑详情页动作对齐) 尾窗: 156 移交
+            // 链尾后走双拍——专辑 sheet 面 (开始电台 pill+溢出菜单同位冻结)
+            // + AppDeepLink 生成→parse→dispatch 全链重呈现 (深链腿);
+            // done.txt 单点终局承接。
+            print("HARNESS albumProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAlbumProbe() }
         })
     }
 
@@ -7151,10 +7158,73 @@ extension MusicHomeView {
         player.harnessBestMatchQuery = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("best match probe done restored")
-        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局:
-        // 链尾最后一只 (156 移接自 155, fa90ceb 契约)——happy path
-        // finishSmoke 全仓回到本窗链尾一处。
+        // 双门分离: restore 末尾写 -restored marker。done.txt 单点终局
+        // 移交到 157 (fa90ceb 契约)——本窗只开门不终局。
         TestHarness.writeMarker(mode: "smoke", name: "156-best-match-restored")
+    }
+    // 157-album-detail (feat 157 专辑详情页动作对齐) 的净零双拍——拍1
+    // harnessSeedBrowseQueue 种 4 行 (两专辑各 2 行) 免挂流队列,
+    // presentedSheet 直开 .album 冻结开始电台 pill+溢出菜单面; 拍2 关
+    // sheet 后走 AppDeepLink.album 生成 URL→WidgetCommand.parse→
+    // applyWidgetCommand 全链重呈现 (深链腿, 与核心钉测同一真实形状,
+    // 拍面同拍1 但链路走了 URL 层)。还原=关 sheet+78 契约
+    // harnessRestoreQueue 回种子前队列。finishSmoke 单点终局从 156 移
+    // 交到此。
+    func runAlbumProbe() async {
+        // 链门: 156 的 restored marker (双门分离契约)。
+        print("HARNESS albumProbe: waiting for 156 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("156-best-match-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.isSearchPresented = false
+
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedBrowseQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+
+        // 拍1: 专辑 sheet 面——开始电台 pill+溢出菜单同位冻结。
+        print("HARNESS albumProbe: beat1 album sheet"); fflush(stdout)
+        player.presentedSheet = .album("Seed Album One")
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("album detail presented")
+        TestHarness.writeMarker(mode: "smoke", name: "157-album-detail")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("157-album-detail") { cont.resume() }
+        }
+
+        // 拍2: 深链腿——生成→parse→dispatch 全链重呈现 (真 URL 形状)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS albumProbe: beat2 deeplink round trip"); fflush(stdout)
+        let albumURL = AppDeepLink.album("Seed Album One")
+        if let parsed = WidgetCommand.parse(albumURL) {
+            player.applyWidgetCommand(parsed)
+        } else {
+            player.note("album deeplink parse FAILED")
+        }
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("album deeplink represented url=\(albumURL.absoluteString)")
+        TestHarness.writeMarker(mode: "smoke", name: "157-album-link")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("157-album-link") { cont.resume() }
+        }
+
+        // 还原: 关 sheet + 78 契约队列回填, 净零。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count
+        print("HARNESS albumProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("album probe restored restoredOK=\(restoredOK)")
+        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局:
+        // 链尾最后一只 (157 移接自 156, fa90ceb 契约)——happy path
+        // finishSmoke 全仓回到本窗链尾一处。
+        TestHarness.writeMarker(mode: "smoke", name: "157-album-detail-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
