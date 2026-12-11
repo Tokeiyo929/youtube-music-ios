@@ -2063,6 +2063,44 @@ struct CorePlaybackTests {
         precondition(StreamCache.formattedSize(0) == "0.0 MB", "an empty cache formats as 0.0 MB")
         precondition(StreamCache.formattedSize(1_048_576) == "1.0 MB", "a mebibyte formats as 1.0 MB")
         precondition(StreamCache.formattedSize(2_621_440) == "2.5 MB", "fractions keep one decimal")
+        // 149 cache-quota: the 不限 choice (cap 0) is inert — eviction must
+        // not read "everything exceeds zero" and wipe the directory.
+        precondition(StreamCache.evictionPlan(files, capBytes: 0) == [], "an unlimited cap evicts nothing")
+        cacheQuotaChecks()
+    }
+
+    /// Cache quota choice + store (feat 149): the byte/label mapping for
+    /// every picker row, the absent-key default, save/read round-trips and
+    /// the corrupt-value fallback, all through an isolated defaults suite.
+    static func cacheQuotaChecks() {
+        let suites: [String] = ["ytm_quota_a", "ytm_quota_b"]
+        for name in suites { UserDefaults().removePersistentDomain(forName: name) }
+        let suite = UserDefaults(suiteName: suites[0])
+        precondition(suite != nil, "isolated defaults suite missing")
+
+        precondition(CacheQuotaChoice.mb200.bytes == 200 * 1024 * 1024, "the default choice maps to the historical 200 MB cap")
+        precondition(CacheQuotaChoice.mb500.bytes == 500 * 1024 * 1024, "500 MB maps to its byte count")
+        precondition(CacheQuotaChoice.gb1.bytes == 1024 * 1024 * 1024, "1 GB maps to its byte count")
+        precondition(CacheQuotaChoice.gb2.bytes == 2 * 1024 * 1024 * 1024, "2 GB maps to its byte count")
+        precondition(CacheQuotaChoice.unlimited.bytes == 0, "unlimited maps to the inert zero cap")
+        precondition(CacheQuotaChoice.mb200.label == "200 MB", "sub-gigabyte rows label in MB")
+        precondition(CacheQuotaChoice.gb1.label == "1 GB", "gigabyte rows label in GB")
+        precondition(CacheQuotaChoice.gb2.label == "2 GB", "two gigabytes label as 2 GB")
+        precondition(CacheQuotaChoice.unlimited.label == "不限", "the unlimited row labels 不限")
+        precondition(CacheQuotaChoice.allCases.count == 5, "the picker offers five rows")
+
+        precondition(LocalCacheQuotaStore.choice(defaults: suite!) == .mb200, "an absent key reads as the 200 MB default, not unlimited")
+        LocalCacheQuotaStore.save(.gb1, defaults: suite!)
+        precondition(LocalCacheQuotaStore.choice(defaults: suite!) == .gb1, "a saved choice round-trips")
+        LocalCacheQuotaStore.save(.unlimited, defaults: suite!)
+        precondition(LocalCacheQuotaStore.choice(defaults: suite!) == .unlimited, "the explicit unlimited choice survives a round-trip")
+        suite!.set(7777, forKey: LocalCacheQuotaStore.storageKey)
+        precondition(LocalCacheQuotaStore.choice(defaults: suite!) == .mb200, "a corrupt raw value falls back to the default")
+        LocalCacheQuotaStore.clear(defaults: suite!)
+        precondition(LocalCacheQuotaStore.choice(defaults: suite!) == .mb200, "clearing restores the default")
+        let other = UserDefaults(suiteName: suites[1])
+        precondition(other != nil && LocalCacheQuotaStore.choice(defaults: other!) == .mb200, "suites stay isolated")
+        for name in suites { UserDefaults().removePersistentDomain(forName: name) }
     }
 
     /// Smart Downloads worklist (StreamCache.precacheOrder): likes lead,

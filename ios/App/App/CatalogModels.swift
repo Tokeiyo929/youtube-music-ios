@@ -1507,6 +1507,51 @@ enum LocalQualityStore {
     }
 }
 
+/// Cache-quota choice for the stream cache: how much disk the warmed
+/// downloads may hold before oldest-first eviction. Megabyte raw values
+/// keep the store trivially serializable; 0 means "no cap" (the OS can
+/// purge Caches anyway). Default stays the historical 200 MB so existing
+/// installs keep their footprint.
+enum CacheQuotaChoice: Int, CaseIterable, Identifiable {
+    case mb200 = 200
+    case mb500 = 500
+    case gb1 = 1024
+    case gb2 = 2048
+    case unlimited = 0
+
+    var id: Int { rawValue }
+
+    /// Bytes the cache may hold before eviction; 0 = no cap (inert).
+    var bytes: Int { rawValue * 1024 * 1024 }
+
+    /// "500 MB" / "1 GB" / "不限" for the picker; deterministic so the
+    /// core test layer can pin the mapping.
+    var label: String {
+        rawValue == 0 ? "不限" : rawValue < 1024 ? "\(rawValue) MB" : "\(rawValue / 1024) GB"
+    }
+}
+
+/// Persisted cache-quota preference. The absent key must read as the
+/// 200 MB default and not as `.unlimited`, so lookup goes through
+/// object(forKey:) rather than integer(forKey:).
+enum LocalCacheQuotaStore {
+    static let storageKey = "local_cache_quota_mb"
+
+    static func choice(defaults: UserDefaults = .standard) -> CacheQuotaChoice {
+        guard let raw = defaults.object(forKey: storageKey) as? Int,
+              let matched = CacheQuotaChoice(rawValue: raw) else { return .mb200 }
+        return matched
+    }
+
+    static func save(_ choice: CacheQuotaChoice, defaults: UserDefaults = .standard) {
+        defaults.set(choice.rawValue, forKey: storageKey)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// Persisted audio-quality preference (the 音质 selector): the DASH audio
 /// id survives relaunches the way the video qn does. Kept beside
 /// LocalQualityStore so the core test layer can exercise both with an

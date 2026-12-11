@@ -13,9 +13,10 @@ enum StreamCache {
         let modified: Date
     }
 
-    /// Total bytes the cache may hold before oldest-first eviction; the OS
-    /// can purge Caches anyway, this just keeps one library from squatting.
-    static let capacityBytes = 200 * 1024 * 1024
+    /// Total bytes the cache may hold before oldest-first eviction; the
+    /// user's quota choice (200 MB by default, 0 = no cap). The OS can
+    /// purge Caches anyway, this just keeps one library from squatting.
+    static var capacityBytes: Int { LocalCacheQuotaStore.choice().bytes }
 
     static var directory: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -175,10 +176,12 @@ enum StreamCache {
     }
 
     /// Oldest-first eviction until the directory fits the cap. Returns the
-    /// file names to delete, in deletion order. Pure so the core test layer
-    /// can pin the ordering and the fits-already and single-oversize cases.
+    /// file names to delete, in deletion order. A cap of 0 means "no cap"
+    /// (the 不限 quota choice) and is inert alongside negative caps. Pure so
+    /// the core test layer can pin the ordering and the fits-already and
+    /// single-oversize cases.
     static func evictionPlan(_ entries: [Entry], capBytes: Int) -> [String] {
-        guard capBytes >= 0 else { return [] }
+        guard capBytes > 0 else { return [] }
         var total = entries.reduce(0) { $0 + $1.size }
         guard total > capBytes else { return [] }
         let sorted = entries.sorted { $0.modified < $1.modified }
