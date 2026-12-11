@@ -1251,6 +1251,14 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS artistProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runArtistProbe() }
+        }, seasonProbe: {
+            // 159-season-detail (feat 159 合集详情页动作对齐) 尾窗: 158 移交
+            // 链尾后走双拍——合集 sheet 面 (harnessSpaceSeason 侧门直注合成
+            // 整季, 完成键+溢出菜单同位冻结) + AppDeepLink.season 生成→
+            // parse→dispatch 全链重呈现 (深链腿同走 harnessSpaceSeason 侧门
+            // 免 view 网络腿); done.txt 单点终局承接。
+            print("HARNESS seasonProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSeasonProbe() }
         })
     }
 
@@ -7291,10 +7299,88 @@ extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count
         print("HARNESS artistProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("artist probe restored restoredOK=\(restoredOK)")
-        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局:
-        // 链尾最后一只 (158 移接自 157, fa90ceb 契约)——happy path
-        // finishSmoke 全仓回到本窗链尾一处。
+        // 双门分离: restore 末尾写 -restored marker。done.txt 单点终局
+        // 移交到 159 (fa90ceb 契约)——本窗只开门不终局。
         TestHarness.writeMarker(mode: "smoke", name: "158-artist-detail-restored")
+    }
+    // 159-season-detail (feat 159 合集详情页动作对齐) 的净零双拍——拍1
+    // harnessSeedBrowseQueue 种 4 行免挂流队列 + harnessSpaceSeason 侧门
+    // 直注合成整季 (138 同构, 免 view 网络腿), presentedSheet=.season 冻
+    // 结完成键+溢出菜单面; 拍2 关 sheet 后走 AppDeepLink.season (锚
+    // items.first bvid——BiliSeason.decode 保证 items 非空) 生成 URL→
+    // WidgetCommand.parse→applyWidgetCommand 全链重呈现, 分派腿
+    // openSeasonDeepLink 同走 harnessSpaceSeason 侧门免网络。还原=关
+    // sheet+清侧门种子+78 契约 harnessRestoreQueue 回种子前队列。
+    // finishSmoke 单点终局从 158 移交到此。
+    func runSeasonProbe() async {
+        // 链门: 158 的 restored marker (双门分离契约)。
+        print("HARNESS seasonProbe: waiting for 158 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("158-artist-detail-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.isSearchPresented = false
+
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedBrowseQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+
+        // 合成整季 (138 拍2 同构): 2 集非空 items, 锚 bvid=首集。
+        let probeSeason = BiliSeason(
+            id: 15901, title: "probe season one",
+            items: [
+                BiliSearchItem(bvid: "BV1probeOpen01", title: "probe season ep one", author: "probe uploader",
+                               durationSeconds: 240, pic: nil, play: 900),
+                BiliSearchItem(bvid: "BV1probeOpen02", title: "probe season ep two", author: "probe uploader",
+                               durationSeconds: 512, pic: nil, play: 700),
+            ],
+            cids: ["BV1probeOpen01": 15901, "BV1probeOpen02": 15902])
+        TestHarness.harnessSpaceSeason = probeSeason
+
+        // 拍1: 合集 sheet 面——完成键+溢出菜单同位冻结 (直挂种子, 零网络)。
+        print("HARNESS seasonProbe: beat1 season sheet"); fflush(stdout)
+        player.presentedSheet = .season(probeSeason)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("season detail presented title=\(probeSeason.title)")
+        TestHarness.writeMarker(mode: "smoke", name: "159-season-detail")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("159-season-detail") { cont.resume() }
+        }
+
+        // 拍2: 深链腿——生成→parse→dispatch 全链重呈现 (真 URL 形状);
+        // 侧门种子保持, openSeasonDeepLink 免 view 网络腿。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS seasonProbe: beat2 deeplink round trip"); fflush(stdout)
+        let seasonURL = AppDeepLink.season("BV1probeOpen01")
+        if let parsed = WidgetCommand.parse(seasonURL) {
+            player.applyWidgetCommand(parsed)
+        } else {
+            player.note("season deeplink parse FAILED")
+        }
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("season deeplink represented url=\(seasonURL.absoluteString)")
+        TestHarness.writeMarker(mode: "smoke", name: "159-season-link")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("159-season-link") { cont.resume() }
+        }
+
+        // 还原: 关 sheet + 清侧门种子 + 78 契约队列回填, 净零。
+        player.presentedSheet = nil
+        TestHarness.harnessSpaceSeason = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count
+        print("HARNESS seasonProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("season probe restored restoredOK=\(restoredOK)")
+        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局:
+        // 链尾最后一只 (159 移接自 158, fa90ceb 契约)——happy path
+        // finishSmoke 全仓回到本窗链尾一处。
+        TestHarness.writeMarker(mode: "smoke", name: "159-season-detail-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
