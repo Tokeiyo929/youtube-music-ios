@@ -1186,6 +1186,14 @@ extension MusicHomeView {
             // 终局移交 149。
             print("HARNESS cacheQuotaProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCacheQuotaProbe() }
+        }, localImportProbe: {
+            // 150-local-import (feat 150 本地音乐导入) 尾窗: 149 移交链尾后
+            // 走单拍——probe 直写 stub 音频文件后走 importFiles 模型漏斗
+            // (fileImporter handler 同一函数, 75-m3u 契约"模型漏斗即视图
+            // 证据", 免挂流零网络腿), 曲库 tab 拍面见导入行; done.txt
+            // 终局移交 150。
+            print("HARNESS localImportProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLocalImportProbe() }
         })
     }
 
@@ -6705,7 +6713,61 @@ extension MusicHomeView {
         player.isCacheManagerPresented = false
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("quota probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (149 移交自 148)。
+        // done.txt 终局移交 150 (链尾铁律: 摘调用不是写注释, happy path
+        // 全仓只剩链尾一处; restored marker 是 150 的链门)。
+        TestHarness.writeMarker(mode: "smoke", name: "149-cache-quota-restored")
+    }
+
+    // 150-local-import: 链尾单拍净零探测——probe 直写两个 stub 音频文件
+    // (ASCII 名防 CJK 截断, "Lin Qing - Star Dust.m4a" 证 parseFileName
+    // 艺人-标题拆分, "Solo Ballad.m4a" 证无分隔符回落"本地导入"; 字节内
+    // 容无关, AVURLAsset 读不出时长回 0 是设计内回落), 走 importFiles
+    // 模型漏斗 (fileImporter handler 同一函数, 75-m3u 契约"模型漏斗即视
+    // 图证据"), 曲库 tab 拍面见两行导入行; teardown 库快照 persist 回写
+    // (rememberTracks 落过 LocalLibraryStore, 与 curated seed 的
+    // persist:false 不同)+清 ledger+删副本目录, 回 home 净零; done.txt
+    // 单点终局从 149 移交 (链尾铁律)。
+    func runLocalImportProbe() async {
+        // 链门: 149 的 restored marker (双门分离契约, 深锚预算 3840)。
+        print("HARNESS localImportProbe: waiting for 149 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("149-cache-quota-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+
+        let preTracks = player.libraryTracks
+        LocalImportStore.clear()
+        let importDir = LocalImportStore.importDirectory()
+        if let leftovers = try? FileManager.default.contentsOfDirectory(at: importDir, includingPropertiesForKeys: nil) {
+            for file in leftovers { try? FileManager.default.removeItem(at: file) }
+        }
+        var picked: [URL] = []
+        for name in ["Lin Qing - Star Dust.m4a", "Solo Ballad.m4a"] {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            try? Data("smoke-stub".utf8).write(to: file)
+            picked.append(file)
+        }
+        let imported = player.importFiles(at: picked)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.showTab(.library)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let rows = LocalImportStore.rows()
+        let joined = rows.filter { player.libraryIndex(bvid: $0.bvid) != nil }.count
+        let first = rows.first.map { "\($0.title) / \($0.artist) / \(Int($0.duration))s" } ?? "nil"
+        player.note("local import rows=\(imported.count) ledger=\(rows.count) inLibrary=\(joined) first=\(first)")
+        TestHarness.writeMarker(mode: "smoke", name: "150-local-import")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("150-local-import") { cont.resume() }
+        }
+
+        // 还原: 库快照 persist 回写+清 ledger+删副本目录, 回 home 净零;
+        // restore 不走 recordPlay。
+        player.harnessRestoreLocalImports(preTracks: preTracks)
+        player.showTab(.home)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("local import probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (150 移交自 149)。
         TestHarness.finishSmoke()
     }
 

@@ -1266,6 +1266,20 @@ final class MusicPlayerModel {
         curatedStationRolls = 0
     }
 
+    /// Test-only restore for 150: rememberTracks persisted the import rows
+    /// into LocalLibraryStore (libraryBeforeFixture is nil on this lane), so
+    /// the snapshot goes back through setLibrary with persist — unlike the
+    /// curated fixture's persist:false. The ledger and copy directory are
+    /// wiped for cross-launch cleanliness.
+    func harnessRestoreLocalImports(preTracks: [DemoTrack]) {
+        setLibrary(preTracks, persist: true)
+        LocalImportStore.clear()
+        let dir = LocalImportStore.importDirectory()
+        if let leftovers = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            for file in leftovers { try? FileManager.default.removeItem(at: file) }
+        }
+    }
+
     /// Test-only entry for the smoke tour's share capture: the share chip is
     /// a SwiftUI Menu holding ShareLink, and a Menu cannot be opened
     /// programmatically — so the tour presents the same system share sheet
