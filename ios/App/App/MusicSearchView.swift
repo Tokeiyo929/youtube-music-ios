@@ -10,6 +10,47 @@ private enum MusicSearchKind: Hashable, CaseIterable {
     var label: String { self == .videos ? "视频" : "UP主" }
 }
 
+// MARK: - b23.tv 短码重定向解析
+
+/// feat 152 短码解析失败（终态 URL 里探不出 BV——短码过期/失效落到
+/// 错误页时正是这个形状）。
+enum BiliShortCodeError: Error { case badRedirect }
+
+/// 短码 → BV 号。URLSession 跟随 302，终态 URL（response.url）带
+/// 真视频页地址，用 151 的 BiliVideoLinkProbe 从中探出 BV。重定向
+/// 链只需 GET 一次（终态页也不必等它加载完——response 在拿到响应头
+/// 即返回）；浏览器 UA 与 B 站 web 接口门禁同理带上。
+/// 住在本文件而非 BiliDirect.swift：core 车道（CorePlaybackTests 那组
+/// swiftc 文件清单）不含 TestHarness.swift，而 resolve 读
+/// TestHarness.harnessShortCodeRedirect 侧门——引用 TestHarness 的
+/// 代码不得住 core 车道文件（151 的 harnessOffsitePageList 消费侧
+/// 同理住在 app 层）。
+enum BiliShortCodeResolver {
+    static func resolve(_ code: String, session: URLSession = .shared) async throws -> String {
+        let finalURL: String
+        if let injected = TestHarness.harnessShortCodeRedirect?[code] {
+            // 152 侧门: 注入重定向终态免网络腿 (probe 呈现前种、还原清)。
+            finalURL = injected
+        } else {
+            guard let url = URL(string: "https://b23.tv/\(code)") else {
+                throw BiliShortCodeError.badRedirect
+            }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 10
+            request.setValue(BiliDirectClient.browserUA, forHTTPHeaderField: "User-Agent")
+            let (_, response) = try await session.data(for: request)
+            guard let final = response.url?.absoluteString else {
+                throw BiliShortCodeError.badRedirect
+            }
+            finalURL = final
+        }
+        guard let bvid = BiliVideoLinkProbe.detect(finalURL) else {
+            throw BiliShortCodeError.badRedirect
+        }
+        return bvid
+    }
+}
+
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
