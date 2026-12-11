@@ -1256,9 +1256,17 @@ extension MusicHomeView {
             // 链尾后走双拍——合集 sheet 面 (harnessSpaceSeason 侧门直注合成
             // 整季, 完成键+溢出菜单同位冻结) + AppDeepLink.season 生成→
             // parse→dispatch 全链重呈现 (深链腿同走 harnessSpaceSeason 侧门
-            // 免 view 网络腿); done.txt 单点终局承接。
+            // 免 view 网络腿); done.txt 单点终局移交 161。
             print("HARNESS seasonProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeasonProbe() }
+        }, polishProbe: {
+            // 161-polish (feat 161 打磨) 尾窗: 159 移交链尾后走双拍——
+            // 播放页 repeat-one 队尾 canSkipForward 解锁面 (manualSkipAdvance
+            // 门, .off 对照钉, 免挂流零 play) + .related 失败脸 (harness
+            // 侧门 behavior fail 零网络, 人话文案+重试按钮同位冻结);
+            // done.txt 单点终局承接。
+            print("HARNESS polishProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPolishProbe() }
         })
     }
 
@@ -7377,10 +7385,83 @@ extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count
         print("HARNESS seasonProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("season probe restored restoredOK=\(restoredOK)")
-        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局:
-        // 链尾最后一只 (159 移接自 158, fa90ceb 契约)——happy path
-        // finishSmoke 全仓回到本窗链尾一处。
+        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局
+        // 移交到 161 (fa90ceb 契约)——本窗只开门不终局。
         TestHarness.writeMarker(mode: "smoke", name: "159-season-detail-restored")
+    }
+    // 161-polish (feat 161 打磨) 的净零双拍——拍1 播放页传输键面:
+    // harnessSeedBrowseQueue 种 4 行免挂流队列 + harnessRestoreQueue 摆尾
+    // (游标停末行), repeatMode=.one 时 canSkipForward=true (manualSkipAdvance
+    // 解锁面, 旧行为 false), .off 同位对照钉 false (止步面);
+    // isPlayerPresented 冻 feed 让传输键 (MusicHomeView:1245
+    // .disabled(!canSkipForward)) 同位入镜, 零 play 零挂流。拍2 .related
+    // 失败脸: TestHarness.harnessRelatedBehavior="fail" 侧门零网络
+    // (MusicSearchView:1691 直设 failure), ContentUnavailableView 人话文案
+    // +重试按钮同位冻结。还原=repeatMode 回填+关 sheet+清侧门种子+78 契约
+    // 队列回填, 净零。finishSmoke 单点终局从 159 移交到此 (fa90ceb 契约)。
+    func runPolishProbe() async {
+        // 链门: 159 的 restored marker (双门分离契约)。
+        print("HARNESS polishProbe: waiting for 159 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("159-season-detail-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.isSearchPresented = false
+
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        let preRepeat = player.repeatMode
+        player.harnessSeedBrowseQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // 摆尾: restore 路径把游标停到队列末行 (免构造 DemoTrack 行)。
+        player.harnessRestoreQueue(storedRows: player.queue,
+                                   storedIndex: player.queue.count - 1,
+                                   storedTrack: player.queue.last)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+
+        // 拍1: repeat-one 队尾传输键——canSkipForward=true 入镜。
+        player.repeatMode = .one
+        let skipOne = player.canSkipForward
+        player.isPlayerPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("polish repeat-one tail skip=\(skipOne) index=\(player.queueIndex) count=\(player.queue.count)")
+        TestHarness.writeMarker(mode: "smoke", name: "161-polish-repeat")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("161-polish-repeat") { cont.resume() }
+        }
+        // .off 同位对照 (止步面) 只进 note 不占截图拍。
+        player.repeatMode = .off
+        let skipOff = player.canSkipForward
+        player.isPlayerPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+
+        // 拍2: .related 失败脸——侧门 behavior=fail 零网络, 人话文案+
+        // 重试按钮同位冻结; 两个布尔判据聚到本拍 note。
+        TestHarness.harnessRelatedBehavior = "fail"
+        player.presentedSheet = .related("BV1probePolish1")
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("polish related failure skipOne=\(skipOne) skipOff=\(skipOff)")
+        TestHarness.writeMarker(mode: "smoke", name: "161-polish-related")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("161-polish-related") { cont.resume() }
+        }
+
+        // 还原: 关 sheet+清侧门种子+repeatMode 回填+队列回填, 净零。
+        player.presentedSheet = nil
+        TestHarness.harnessRelatedBehavior = nil
+        TestHarness.harnessRelatedRows = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.repeatMode = preRepeat
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count
+        print("HARNESS polishProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
+        player.note("polish probe restored restoredOK=\(restoredOK)")
+        // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局
+        // (161 承接 159, fa90ceb 契约)——链尾最后一只 finishSmoke。
+        TestHarness.writeMarker(mode: "smoke", name: "161-polish-repeat-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

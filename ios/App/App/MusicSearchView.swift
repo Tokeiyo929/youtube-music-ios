@@ -1686,6 +1686,19 @@ struct RelatedVideosView: View {
 
     private func load() async {
         defer { isResolving = false }
+        // 161 侧门: 行为门先行 ("fail"=失败脸零网络), 行注入次之
+        // (两者 nil=生产 relatedVideos 腿)。probe 呈现前种、还原清。
+        if TestHarness.harnessRelatedBehavior == "fail" {
+            failure = true
+            failureDetail = PlaybackState.failureText(for: BiliDirectError.badRelatedResponse)
+            print("RELATED harness fail"); fflush(stdout)
+            return
+        }
+        if let seeded = TestHarness.harnessRelatedRows {
+            rows = seeded
+            print("RELATED harness rows=\(rows.count)"); fflush(stdout)
+            return
+        }
         do {
             rows = try await BiliDirectClient.shared.relatedVideos(bvid: bvid)
             print("RELATED ok rows=\(rows.count)"); fflush(stdout)
