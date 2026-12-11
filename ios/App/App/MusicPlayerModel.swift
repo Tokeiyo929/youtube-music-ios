@@ -1219,6 +1219,52 @@ final class MusicPlayerModel {
         supermixRolls = 0
     }
 
+    /// Test-only seed for 148-curated-stations: four library rows shaped
+    /// for the curated pool rules (durations 120/299/300/301, tallies
+    /// A:2/B:1/C:0/D:0) all sharing bilibiliSample's real cid so the
+    /// station's mount leg resolves in CI; the library snapshot and count
+    /// restore is harnessRestoreCuratedLibrary's job via the pre-state.
+    func harnessSeedCuratedLibrary() {
+        let base = DemoTrack.bilibiliSample
+        let shapes: [(String, Int)] = [("stA", 120), ("stB", 299), ("stC", 300), ("stD", 301)]
+        let rows = shapes.map { name, dur -> DemoTrack in
+            DemoTrack(
+                title: name,
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVcur\(name)",
+                cid: base.cid,
+                duration: dur,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
+        setLibrary(rows, persist: false)
+        var tally = LocalPlayCounter.counts()
+        tally["BVcurstA"] = 2
+        tally["BVcurstB"] = 1
+        UserDefaults.standard.set(tally, forKey: LocalPlayCounter.storageKey)
+        playCounts = LocalPlayCounter.counts()
+        print("HARNESS curated library seed: rows=\(rows.count) a=\(rows[0].duration) b=\(rows[1].duration) c=\(rows[2].duration) d=\(rows[3].duration)"); fflush(stdout)
+    }
+
+    /// Test-only restore for 148: the library snapshot goes back through
+    /// the same setLibrary path the fixture seeded, the count mirror
+    /// reinstates the caller's captured pre-state, and the roll counter
+    /// returns to zero.
+    func harnessRestoreCuratedLibrary(mirrorCounts: [String: Int]) {
+        if let snapshot = libraryBeforeFixture {
+            setLibrary(snapshot, persist: false)
+            libraryBeforeFixture = nil
+        }
+        playCounts = mirrorCounts
+        curatedStationRolls = 0
+    }
+
     /// Test-only entry for the smoke tour's share capture: the share chip is
     /// a SwiftUI Menu holding ShareLink, and a Menu cannot be opened
     /// programmatically — so the tour presents the same system share sheet

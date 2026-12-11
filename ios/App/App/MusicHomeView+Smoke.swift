@@ -1170,6 +1170,14 @@ extension MusicHomeView {
             // 化), cleanup→真搜索→结果行三件同框; done.txt 终局移交 147。
             print("HARNESS voiceSearchProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runVoiceSearchProbe() }
+        }, curatedStationProbe: {
+            // 148-curated-stations (feat 148 精选电台) 尾窗: 147 移交链尾后
+            // 走单拍——harnessSeedCuratedLibrary 种四行时长/计数形状曲库
+            // (全行共用真 cid 挂载必成), 首拍 home 快乐开始三站点 tile 同框,
+            // playCuratedStation(.longform) 真挂载起播, note 链自带 q=2
+            // 队列接管证据; done.txt 终局移交 148。
+            print("HARNESS curatedStationProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCuratedStationProbe() }
         })
     }
 
@@ -6603,9 +6611,50 @@ extension MusicHomeView {
         player.isSearchPresented = false
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("voice probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (147 移交自 145)。
-        TestHarness.finishSmoke()
+        // done.txt 终局移交 148 (链尾铁律: 摘调用不是写注释)。
         TestHarness.writeMarker(mode: "smoke", name: "147-voice-search-restored")
+    }
+
+    // 148-curated-stations: 链尾单拍净零探测——种子四行曲库按圈池规则塑形
+    // (时长 120/299/300/301, 计数 A:2/B:1/C:0/D:0, 全行共用 bilibiliSample
+    // 真 cid 挂载必成), 首拍 home 快乐开始网格三站点 tile 同框 (长歌连播池
+    // =C+D 非空可点, B 299s 差 1s 出长歌池, A 只入常听回响); 起播
+    // playCuratedStation(.longform) 真挂载, note 链自带 started q=N 队列
+    // 接管证据; 还原库快照+计数镜像+roll counter 净零。
+    func runCuratedStationProbe() async {
+        // 链门: 147 的 restored marker (双门分离契约)。
+        print("HARNESS curatedStationProbe: waiting for 147 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("147-voice-search-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+
+        let preCounts = player.playCounts
+        player.harnessSeedCuratedLibrary()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.selectedTab = .home
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("station tiles: longform=C+D onRepeat=A discovery=C+D")
+        TestHarness.writeMarker(mode: "smoke", name: "148-curated-stations")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("148-curated-stations") { cont.resume() }
+        }
+
+        // 起播长歌连播: 圈池 C(300s)+D(301s) 两行真挂载起播 (62/64/76
+        // supermix 家族同构, 真cid种子豁免), 挂载后 note 链补拍面证据。
+        await player.playCuratedStation(.longform)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("station playing idx=\(player.queueIndex) q=\(player.queue.count)")
+
+        // 还原: 库快照+计数镜像+roll counter 净零; 站点接管后的队列保留
+        // (播放本就是 app 常态, 链尾无后窗依赖)。restore 不走 recordPlay。
+        player.harnessRestoreCuratedLibrary(mirrorCounts: preCounts)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("station probe done restored")
+        // done.txt 单点终局: 链尾最后一只 (148 移交自 147)。
+        TestHarness.finishSmoke()
+        TestHarness.writeMarker(mode: "smoke", name: "148-curated-stations-restored")
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
