@@ -359,6 +359,7 @@ private struct LibraryRowButton: View {
 /// track by that artist in catalog order. QueueRow keeps the generic row menu.
 struct ArtistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
     let name: String
     /// 专辑 section's tap-through (YTM's artist-page albums): a row opens
     /// the album page as a sheet over this one.
@@ -537,6 +538,38 @@ struct ArtistDetailView: View {
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                // The page-owned stack's one way out: every presentation
+                // site is a sheet, so the environment dismiss closes it
+                // from inside — the album page's 完成 by another door.
+                Button("完成") { dismiss() }
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                // feat 158 the artist page's action menu, the album
+                // page's overflow menu one host over: the plain-text
+                // export under an 艺人 header, then the app's own deep
+                // link (youtubemusic://artist?name=) for recipients who
+                // have the app installed.
+                Menu {
+                    ShareLink(item: player.artistShareText(name)) {
+                        Label("分享", systemImage: "square.and.arrow.up")
+                    }
+                    ShareLink(item: AppDeepLink.artist(name)) {
+                        Label("App 内链接", systemImage: "app")
+                    }
+                    Button {
+                        player.copyArtistLink(name)
+                    } label: {
+                        Label("复制链接", systemImage: "link")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("分享艺人")
+                .disabled(indices.isEmpty)
+            }
+        }
         .sheet(isPresented: $isAlbumDetailPresented) {
             AlbumDetailView(name: albumDetailName)
         }

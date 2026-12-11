@@ -127,6 +127,7 @@ struct CorePlaybackTests {
         curatedStationChecks()
         shareTextChecks()
         albumShareTextChecks()
+        artistShareTextChecks()
         m3uChecks()
         m3uImportChecks()
         favSubStoreChecks()
@@ -3662,6 +3663,16 @@ struct CorePlaybackTests {
         precondition(PlaybackState.albumShareText(name: "空", rows: []) == "专辑「空」", "an empty album shares the header alone")
     }
 
+    /// Artist share text (feat 158, PlaybackState.artistShareText): the
+    /// album share's sibling — the same numbered rows under a header
+    /// that reads 艺人 instead of 专辑; an empty artist shares the header
+    /// alone.
+    static func artistShareTextChecks() {
+        let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
+        precondition(PlaybackState.artistShareText(name: "周杰倫", rows: rows) == "艺人「周杰倫」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the artist share text keeps the album row layout under an 艺人 header")
+        precondition(PlaybackState.artistShareText(name: "空", rows: []) == "艺人「空」", "an empty artist shares the header alone")
+    }
+
     /// Playlist m3u export (PlaybackState.playlistM3U): the EXTM3U header
     /// plus #PLAYLIST name, per-row #EXTINF with rounded seconds under the
     /// "artist - title" convention and the URL line; non-positive
@@ -5892,6 +5903,20 @@ struct CorePlaybackTests {
                      "an empty album name parses nil, like playlist")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://album?foo=Album")!) == nil,
                      "a stray album query is not the name")
+        // feat 158 的艺人深链: the album pins' sibling — the same
+        // non-empty-only contract one host over.
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?name=%E5%91%A8%E6%9D%B0%E4%BC%A6")!)
+                     == .openArtist(name: "周杰伦"),
+                     "a percent-encoded CJK artist name decodes to the library key")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?name=%20Artist%20")!)
+                     == .openArtist(name: "Artist"),
+                     "artist name whitespace trims before the command lands")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist")!) == nil,
+                     "a queryless artist host is not a command")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?name=")!) == nil,
+                     "an empty artist name parses nil, like album")
+        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?foo=Artist")!) == nil,
+                     "a stray artist query is not the name")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://source?raw=liked")!)
                      == .openSource(.liked),
                      "a known source raw lands the enum")
@@ -5938,6 +5963,15 @@ struct CorePlaybackTests {
         precondition(albumURL.absoluteString.contains("%E8%8C%83"),
                      "the outbound album URL is wire-encoded, not raw CJK")
         precondition(WidgetCommand.parse(AppDeepLink.album("")) == nil,
+                     "the generator does not pre-filter — the parse side keeps the empty-name refusal")
+        // feat 158 的艺人出站面: the artist link round-trips like its
+        // album sibling — wire-encoded out, decoded back in.
+        let artistURL = AppDeepLink.artist("周杰伦")
+        precondition(WidgetCommand.parse(artistURL) == .openArtist(name: "周杰伦"),
+                     "a CJK artist link percent-encodes out and decodes to the library key")
+        precondition(artistURL.absoluteString.contains("%E5%91%A8"),
+                     "the outbound artist URL is wire-encoded, not raw CJK")
+        precondition(WidgetCommand.parse(AppDeepLink.artist("")) == nil,
                      "the generator does not pre-filter — the parse side keeps the empty-name refusal")
     }
 

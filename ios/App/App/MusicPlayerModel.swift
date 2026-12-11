@@ -1972,6 +1972,10 @@ final class MusicPlayerModel {
             // feat 157 专辑深链: 落点同播放页标题行的 .album sheet——
             // 匹配不到的专辑是既有呈现语义, URL 层不加防。
             presentedSheet = .album(name)
+        case .openArtist(let name):
+            // feat 158 艺人深链: 落点同艺人行的 .artist sheet——匹配不到
+            // 的艺人是既有呈现语义, URL 层不加防。
+            presentedSheet = .artist(name)
         case .openSource(let source):
             // feat 131 电台深链: 直接落 ShortcutRoute 分派后的终点
             // playShortcutSource, 与快捷指令/CarPlay 同一批播放入口。
@@ -3008,6 +3012,24 @@ final class MusicPlayerModel {
         let link = AppDeepLink.album(name)
         UIPasteboard.general.string = link.absoluteString
         note("album link copied: \(link)")
+        Task { await showAppendToast("链接已复制") }
+    }
+
+    /// The artist page's plain-text export (feat 158): the artist's own
+    /// rows in catalog order under the playlist share's layout — the
+    /// album share's sibling, only the header's kind word differs.
+    func artistShareText(_ name: String) -> String {
+        let rows = artistIndices(name).map { (title: libraryTracks[$0].title, artist: libraryTracks[$0].artist) }
+        return PlaybackState.artistShareText(name: name, rows: rows)
+    }
+
+    /// The artist page's 复制链接 (feat 158): the outbound deep link
+    /// straight to the pasteboard with the copy toast — the album
+    /// copy's sibling one host over.
+    func copyArtistLink(_ name: String) {
+        let link = AppDeepLink.artist(name)
+        UIPasteboard.general.string = link.absoluteString
+        note("artist link copied: \(link)")
         Task { await showAppendToast("链接已复制") }
     }
 
