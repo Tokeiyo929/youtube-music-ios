@@ -524,6 +524,15 @@ struct MusicSearchView: View {
             .listStyle(.plain)
         } else if kind == .videos && !results.isEmpty {
             List {
+                // feat 156 最佳匹配置顶卡:评分在 BiliSearch.BestMatchPlan
+                // (core 域)钉死,零命中不渲染本节。行复用 RemoteTrackRow
+                // ——点击/长按/入队与普通结果行同链,播放路径零分叉。
+                if let top = BiliSearch.BestMatchPlan.topCard(
+                    items: results, query: submittedQuery ?? query) {
+                    Section("最佳匹配") {
+                        RemoteTrackRow(item: top, showsMenu: true, onPlay: { fieldFocused = false })
+                    }
+                }
                 ForEach(results, id: \.bvid) { item in
                     RemoteTrackRow(item: item, showsMenu: true, onPlay: { fieldFocused = false })
                 }
