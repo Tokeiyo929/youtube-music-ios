@@ -4225,6 +4225,8 @@ struct CorePlaybackTests {
         precondition(PlaybackState.manualSkipAdvance(mode: .off, index: 2, count: 5) == 3)
         precondition(PlaybackState.manualSkipAdvance(mode: .off, index: 4, count: 5) == nil, "repeat-off stops at the last track")
         precondition(PlaybackState.manualSkipAdvance(mode: .one, index: 0, count: 1) == 0, "single track still loops under repeat-one skip")
+        precondition(PlaybackState.manualSkipAdvance(mode: .all, index: 0, count: 1) == 0, "single track replays in place under repeat-all (feat 162 C1)")
+        precondition(PlaybackState.manualSkipAdvance(mode: .off, index: 0, count: 1) == nil, "repeat-off single track still stops")
         precondition(PlaybackState.manualSkipAdvance(mode: .off, index: 0, count: 0) == nil, "empty queue must not crash")
     }
 

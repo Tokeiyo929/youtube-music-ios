@@ -86,13 +86,13 @@ struct PlaylistBackupView: View {
                 .disabled(cloudBusy)
             Button("上传到云端", systemImage: "icloud.and.arrow.up") {
                 runCloudAction("上传中…") {
-                    await player.uploadCloudBackup() ?? "上传失败"
+                    await player.uploadCloudBackup() ?? "上传时出现问题，请稍后重试"
                 }
             }
             .disabled(cloudBusy)
             Button("从云端恢复", systemImage: "icloud.and.arrow.down") {
                 runCloudAction("恢复中…") {
-                    let message = await player.restoreCloudBackup() ?? "恢复失败"
+                    let message = await player.restoreCloudBackup() ?? "恢复时出现问题，请稍后重试"
                     updateExports()
                     return message
                 }
@@ -114,7 +114,7 @@ struct PlaylistBackupView: View {
                 }
             Button("立即同步播放次数", systemImage: "arrow.clockwise") {
                 runCloudAction("同步中…") {
-                    await player.syncDevicePlayCounts() ? "已同步本机播放次数" : "同步失败"
+                    await player.syncDevicePlayCounts() ? "已同步本机播放次数" : "同步时出现问题，请稍后重试"
                 }
             }
             .disabled(!syncPlaybackOnThisDevice || cloudBusy)

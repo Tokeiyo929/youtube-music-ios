@@ -1924,9 +1924,11 @@ final class MusicPlayerModel {
 
     private var playbackOrderPosition: Int { shuffledOrder?.firstIndex(of: queueIndex) ?? queueIndex }
 
+    /// feat 162: 不再按队列长度先拦——单曲队列在 repeat .one/.all 下按下
+    /// next 即就地重放（纯函数 count==1 返回同一 index），repeat-off 仍
+    /// 止步、空队列恒 nil（YTM 同语义：重复开着 next 永远可按）。
     private var nextSkipIndex: Int? {
-        guard queue.count > 1,
-              let next = PlaybackState.manualSkipAdvance(mode: repeatMode,
+        guard let next = PlaybackState.manualSkipAdvance(mode: repeatMode,
                                                          index: playbackOrderPosition, count: queue.count) else { return nil }
         return shuffledOrder?[next] ?? next
     }
@@ -5283,12 +5285,19 @@ final class MusicPlayerModel {
         }
     }
 
-    func cacheTrack(_ target: DemoTrack) async {
+    /// feat 162: 单曲缓存也走 snackbar 回执（YTM download 的"已下载/下载
+    /// 时出现问题"）——此前成败只有 note 日志，行菜单点"立即缓存"失败零
+    /// 反馈。批量路径传 announce:false 静默逐首，由调用方聚合一条回执。
+    @discardableResult
+    func cacheTrack(_ target: DemoTrack, announce: Bool = true) async -> Bool {
         if await downloadAudio(for: target) {
             note("已缓存「\(target.title)」")
-        } else {
-            note("缓存失败 \(target.title)")
+            if announce { await showAppendToast("已下载「\(target.title)」") }
+            return true
         }
+        note("缓存失败 \(target.title)")
+        if announce { await showAppendToast("下载时出现问题，请稍后重试") }
+        return false
     }
 
     /// Fires one precache pass off the main flow: catalog load and a fresh

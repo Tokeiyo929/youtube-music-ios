@@ -753,7 +753,21 @@ struct PlaylistPlaybackActions: View {
                     isCachingAll = true
                     Task {
                         defer { isCachingAll = false }
-                        for track in tracks { await player.cacheTrack(track) }
+                        // feat 162: 逐首静默缓存，聚合一条回执——失败也报
+                        // 数，不再无声。空歌单直接免回执，别把 0==0 误
+                        // 报成失败。
+                        guard !tracks.isEmpty else { return }
+                        var failed = 0
+                        for track in tracks {
+                            if !(await player.cacheTrack(track, announce: false)) { failed += 1 }
+                        }
+                        if failed == tracks.count {
+                            await player.showAppendToast("下载时出现问题，请稍后重试")
+                        } else if failed > 0 {
+                            await player.showAppendToast("\(tracks.count - failed) 首已下载，\(failed) 首失败")
+                        } else {
+                            await player.showAppendToast("已下载 \(tracks.count) 首")
+                        }
                     }
                 } label: {
                     Label("缓存全部", systemImage: "arrow.down.circle")
