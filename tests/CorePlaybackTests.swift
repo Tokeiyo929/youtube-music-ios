@@ -123,6 +123,7 @@ struct CorePlaybackTests {
         queueStoreChecks()
         dailyMixChecks()
         supermixChecks()
+        curatedStationChecks()
         shareTextChecks()
         m3uChecks()
         m3uImportChecks()
@@ -3492,6 +3493,37 @@ struct CorePlaybackTests {
         let discovery = PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: ["E"], catalogBvids: catalog, shuffleSeed: 3, limit: 30)
         precondition(discovery == ["E"], "a related-only track enters the mix without any local signal")
         precondition(PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: [], catalogBvids: [], shuffleSeed: 5, limit: 30).isEmpty, "an empty catalog rolls nothing")
+    }
+
+    /// Curated stations (PlaybackState.curatedStationPool): each station
+    /// pools by its own rule — longform keeps full five-minute rows, on
+    /// repeat keeps twice-played rows, discovery keeps never-played rows —
+    /// the same seed replays the order, fresh seeds re-roll it, the cap
+    /// trims, and the defensive cases (empty catalog, mismatched durations,
+    /// non-positive limit) roll nothing.
+    static func curatedStationChecks() {
+        let bvids = ["A", "B", "C", "D"]
+        let durations = [120.0, 299.0, 300.0, 301.0]
+        let counts = ["A": 2, "B": 1]
+        // 长歌连播:299 秒出池,边界 300 秒整进池。
+        let longform = PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations, counts: counts, seed: 7, limit: 30)
+        precondition(Set(longform) == [2, 3], "longform keeps only rows at five minutes or longer; the 299s row stays out")
+        precondition(PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations, counts: counts, seed: 7, limit: 30) == longform, "the same seed replays the same order")
+        // 常听回响:计数两次进池,一次与零次都出池。
+        let onRepeat = PlaybackState.curatedStationPool(station: .onRepeat, bvids: bvids, durations: durations, counts: counts, seed: 7, limit: 30)
+        precondition(onRepeat == [0], "on repeat keeps only rows played twice or more; once and never both stay out")
+        // 未听之旅:零计数进池,听过的全出池。
+        let discovery = PlaybackState.curatedStationPool(station: .discovery, bvids: bvids, durations: durations, counts: counts, seed: 7, limit: 30)
+        precondition(Set(discovery) == [1, 2, 3], "discovery keeps every never-played row")
+        // 重掷新序:16 个新种子至少落出两种顺序——有界的确定性钉测。
+        let orders = Set((1...16).map { PlaybackState.curatedStationPool(station: .discovery, bvids: bvids, durations: durations, counts: counts, seed: UInt64($0), limit: 30) })
+        precondition(orders.count > 1, "fresh seeds re-roll the order")
+        // 上限裁剪与防守用例:空目录、长短错位、非正上限都滚出空池。
+        precondition(PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations, counts: counts, seed: 9, limit: 1).count == 1, "the cap trims the shuffled pool")
+        precondition(PlaybackState.curatedStationPool(station: .onRepeat, bvids: [], durations: [], counts: [:], seed: 5, limit: 30).isEmpty, "an empty catalog rolls nothing")
+        precondition(PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations.dropLast(), counts: counts, seed: 5, limit: 30).isEmpty, "a mismatched durations projection is a misuse and rolls nothing")
+        precondition(PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations, counts: counts, seed: 5, limit: 0).isEmpty, "a non-positive limit plays nothing")
+        precondition(PlaybackState.curatedStationPool(station: .onRepeat, bvids: bvids, durations: durations, counts: [:], seed: 5, limit: 30).isEmpty, "a station whose pool matches nothing rolls nothing")
     }
 
     /// Playlist share text (PlaybackState.playlistShareText): a header

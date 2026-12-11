@@ -793,6 +793,43 @@ struct PlaybackState {
         tracks.compactMap { track in libraryBvids.firstIndex(of: track) }
     }
 
+    /// 148 精选电台的三个站点身份:数据驱动的主题池,不在代码里烤死任
+    /// 何歌单——曲库是用户自己的 B 站行,站点按曲目属性圈池。
+    enum CuratedStation: String, CaseIterable {
+        /// 长篇连播:满五分钟的行才进池。
+        case longform
+        /// 常听回响:播放计数两次及以上的行进池。
+        case onRepeat
+        /// 未听之旅:从未播放过的行进池。
+        case discovery
+
+        var title: String {
+            switch self {
+            case .longform: return "长歌连播"
+            case .onRepeat: return "常听回响"
+            case .discovery: return "未听之旅"
+            }
+        }
+    }
+
+    /// 148 精选电台的池:按站点规则从曲库圈出索引池,再走 62 的种子洗
+    /// 牌定序——同一种子重放同序(可钉测),新种子重掷新序(YTM 每次点
+    /// 开都不同)。bvids 与 durations 必须同长(都是 libraryTracks 的投
+    /// 影),错位视为误用直接空池。纯函数让 core 测试层钉住圈池规则、
+    /// 确定性、上限与空池。
+    static func curatedStationPool(station: CuratedStation, bvids: [String], durations: [Double], counts: [String: Int], seed: UInt64, limit: Int) -> [Int] {
+        guard limit > 0, bvids.count == durations.count else { return [] }
+        let pool: [Int] = bvids.indices.filter { index in
+            switch station {
+            case .longform: return durations[index] >= 300
+            case .onRepeat: return (counts[bvids[index]] ?? 0) >= 2
+            case .discovery: return (counts[bvids[index]] ?? 0) == 0
+            }
+        }
+        guard !pool.isEmpty else { return [] }
+        return Array(libraryShuffleOrder(indices: pool, seed: seed).prefix(limit))
+    }
+
     /// YouTube Music's playlist "Sort by": display-only reordering of the
     /// playlist's catalog indices. Custom keeps the stored order untouched;
     /// title and artist sort case-insensitively ascending, duration sorts
