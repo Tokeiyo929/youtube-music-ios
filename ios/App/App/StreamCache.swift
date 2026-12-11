@@ -194,6 +194,11 @@ enum StreamCache {
         return doomed
     }
 
+    /// Re-run the eviction pass now; the quota picker calls this after a
+    /// cap drop so the directory immediately fits the new choice instead
+    /// of waiting for the next warm.
+    static func enforceQuota() { evict() }
+
     private static func evict() {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]

@@ -4838,6 +4838,26 @@ final class MusicPlayerModel {
         note("cache cleared")
     }
 
+    // MARK: Cache quota (feat 149)
+
+    /// The user's cache cap; StreamCache.capacityBytes reads the same store
+    /// so eviction and the picker see one source of truth. Observable-backed
+    /// (not a computed read) so choosing a tier re-renders the picker.
+    private(set) var cacheQuotaChoice: CacheQuotaChoice = LocalCacheQuotaStore.choice() {
+        didSet {
+            guard cacheQuotaChoice != oldValue else { return }
+            LocalCacheQuotaStore.save(cacheQuotaChoice)
+            StreamCache.enforceQuota()
+            refreshCacheStats()
+        }
+    }
+
+    func setCacheQuota(_ choice: CacheQuotaChoice) {
+        guard choice != cacheQuotaChoice else { return }
+        cacheQuotaChoice = choice
+        note("cache quota \(choice.label)")
+    }
+
     // MARK: Smart pre-cache (Smart Downloads: liked first, then recent)
 
     private var isPrecaching = false

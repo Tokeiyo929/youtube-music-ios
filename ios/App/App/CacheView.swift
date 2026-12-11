@@ -27,6 +27,20 @@ struct CacheView: View {
                         }
                     }
                 }
+                Section {
+                    Picker("缓存上限", selection: Binding(
+                        get: { player.cacheQuotaChoice },
+                        set: { player.setCacheQuota($0) }
+                    )) {
+                        ForEach(CacheQuotaChoice.allCases) { choice in
+                            Text(choice.label).tag(choice)
+                        }
+                    }
+                } header: {
+                    Text("缓存上限")
+                } footer: {
+                    Text("超出上限时从最旧开始自动清理。")
+                }
             }
             .listStyle(.plain)
             .overlay {
