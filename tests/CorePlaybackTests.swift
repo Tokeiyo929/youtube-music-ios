@@ -5041,6 +5041,28 @@ struct CorePlaybackTests {
         precondition(BiliVideoLinkProbe.detect("") == nil, "empty text yields nil")
         precondition(BiliVideoLinkProbe.detect("BV1GJ411") == nil, "a short body yields nil")
 
+        // feat 152 opaque short-code probe: a b23.tv/<code> link redirects
+        // server-side to the real video page — 6 positives (bare/URL/CJK
+        // prose/case-insensitive host/4-char floor/first-valid-wins past a
+        // too-short candidate) and 8 negatives (left-glued alnum, left-glued
+        // dot subdomain, too-short, too-long run, full-length BV1 token
+        // owned by the 151 probe, CJK-punct short body, empty body, plain
+        // search text).
+        precondition(BiliShortCodeProbe.detect("b23.tv/fZcXWbF") == "fZcXWbF", "a bare short link is detected")
+        precondition(BiliShortCodeProbe.detect("https://b23.tv/ab12CD") == "ab12CD", "a full short URL yields its code")
+        precondition(BiliShortCodeProbe.detect("看这个 https://b23.tv/xY7k2q 很好") == "xY7k2q", "a code embedded in CJK prose is found")
+        precondition(BiliShortCodeProbe.detect("HTTPS://B23.TV/code9") == "code9", "the host matches case-insensitively")
+        precondition(BiliShortCodeProbe.detect("b23.tv/abcd") == "abcd", "the 4-char floor is inclusive")
+        precondition(BiliShortCodeProbe.detect("x b23.tv/q1 b23.tv/ok99") == "ok99", "the first valid code wins past a too-short one")
+        precondition(BiliShortCodeProbe.detect("xb23.tv/abc123") == nil, "a left-glued alnum token is not the host")
+        precondition(BiliShortCodeProbe.detect("m.b23.tv/abc123") == nil, "a dot-glued subdomain is not the host")
+        precondition(BiliShortCodeProbe.detect("b23.tv/ab") == nil, "a too-short body yields nil")
+        precondition(BiliShortCodeProbe.detect("b23.tv/aBcDeFgHiJkLmNo") == nil, "a too-long run yields nil")
+        precondition(BiliShortCodeProbe.detect("b23.tv/BV1d6Et6WE8E") == nil, "a full-length BV1 token belongs to the 151 probe")
+        precondition(BiliShortCodeProbe.detect("b23.tv/x。") == nil, "a CJK-punct-truncated body yields nil")
+        precondition(BiliShortCodeProbe.detect("b23.tv/") == nil, "an empty body yields nil")
+        precondition(BiliShortCodeProbe.detect("晴天周杰伦") == nil, "plain search text yields nil")
+
         // Comments decode: reply/main's page shape — replies may be null on
         // an empty archive, cursor carries pagination, and the relative time
         // comes from an injected now so the assertion is deterministic.

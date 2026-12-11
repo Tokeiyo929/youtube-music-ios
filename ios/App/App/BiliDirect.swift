@@ -2432,6 +2432,66 @@ enum BiliVideoLinkProbe {
     }
 }
 
+// MARK: - b23.tv 不透明短码探测
+
+/// feat 152 站外短链跳转：b23.tv 的不透明短码（如 b23.tv/fZcXWbF）由 B 站
+/// 服务端 302 重定向到真正的视频页。151 的 BiliVideoLinkProbe 只认路径
+/// 直接带 BV 的形态，短码探测不出——本枚举补上中间分支：runSearch 里
+/// BV 探测 miss 后进来，命中短码走网络腿解析出 BV，再回到 151 的
+/// openOffsiteBV 挂流链。边界条件与 151 同族惯例：
+///   - 域名 "b23.tv" 大小写不敏感（PlaybackState 出站链接同判定）;
+///   - 短码体是 ASCII 字母数字，4..12 位（真实短码 6-8 位上下,边界
+///     收着防误判）;
+///   - 左边界前一字符不能是字母数字或 '.'——"xb23.tv"、"m.b23.tv"
+///     是别的域名的尾巴;
+///   - 体连跑超过 12 位整段不算;
+///   - "BV1"+9 位整长 token 不算——那是 151 的辖区（BV 探测先手，
+///     探测不到自有其理,短码分支不越权抢救）;
+///   - 多处出现取首个命中;没有返回 nil 走全文搜索。
+enum BiliShortCodeProbe {
+    /// 命中返回首个短码 token；没有返回 nil。
+    static func detect(_ text: String) -> String? {
+        // 小写折叠只发生在比较处，不整体 lowercased——部分 Unicode 字符
+        // 小写化会变长，String.Index 与字符数组会错位。
+        let chars = Array(text)
+        let host: [UInt8] = Array("b23.tv/".utf8)
+        func foldASCII(_ c: Character) -> UInt8? {
+            guard let b = c.asciiValue else { return nil }
+            return (b >= 65 && b <= 90) ? b + 32 : b
+        }
+        func isASCIIAlnum(_ c: Character) -> Bool {
+            c.isASCII && (c.isLetter || c.isNumber)
+        }
+        var i = 0
+        while i + host.count <= chars.count {
+            guard (0..<host.count).allSatisfy({
+                foldASCII(chars[i + $0]) == host[$0]
+            }) else {
+                i += 1
+                continue
+            }
+            if i > 0 {
+                let prev = chars[i - 1]
+                if isASCIIAlnum(prev) || prev == "." {
+                    i += 1
+                    continue
+                }
+            }
+            var j = i + host.count
+            while j < chars.count, isASCIIAlnum(chars[j]) { j += 1 }
+            let length = j - (i + host.count)
+            if length >= 4, length <= 12 {
+                let token = String(chars[(i + host.count)..<j])
+                if !(length == 12 && token.hasPrefix("BV1")) {
+                    return token
+                }
+            }
+            i = j
+        }
+        return nil
+    }
+}
+
 // MARK: - 评论解码
 
 /// x/v2/reply/main 的一条评论。rpid/oid 这些 int8 大数不参与定位（列表
