@@ -41,6 +41,25 @@ struct CacheView: View {
                 } footer: {
                     Text("超出上限时从最旧开始自动清理。")
                 }
+                Section {
+                    // Download quality (feat 154, YTM's download quality
+                    // setting): an own ladder under the streaming menu.
+                    // nil keeps new caches riding the streaming tier, so
+                    // the default stays byte-identical to the old resolver.
+                    Picker("下载音质", selection: Binding(
+                        get: { LocalDownloadQualityStore.quality() },
+                        set: { player.setDownloadQuality($0) }
+                    )) {
+                        Text("跟随流媒体音质").tag(nil as Int?)
+                        ForEach(DownloadQualityPlan.audioLadder, id: \.self) { tier in
+                            Text(BilibiliStreamResolver.audioLabel(for: tier) ?? "\(tier)").tag(tier as Int?)
+                        }
+                    }
+                } header: {
+                    Text("下载音质")
+                } footer: {
+                    Text("固定档位后,新缓存一律按该档下载;未固定时跟随当前流媒体音质。")
+                }
             }
             .listStyle(.plain)
             .overlay {

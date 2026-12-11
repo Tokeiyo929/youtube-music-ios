@@ -4912,6 +4912,16 @@ final class MusicPlayerModel {
         requestStreams(force: true)
     }
 
+    /// 下载音质 menu action (feat 154): its own key under the streaming
+    /// menu — a pinned tier applies to every new audio download, and nil
+    /// folds back to "follow the streaming quality". Pure storage with a
+    /// note for evidence; the resolver chain (DownloadQualityPlan) does
+    /// the rest at download time, so no stream reload is needed here.
+    func setDownloadQuality(_ id: Int?) {
+        if let id { LocalDownloadQualityStore.save(id) } else { LocalDownloadQualityStore.clear() }
+        note("download quality → \(id.map(String.init) ?? "default")")
+    }
+
     // MARK: Offline cache stats (Smart Downloads management)
 
     /// Bytes on disk in Caches/streams; the overflow menu displays it and
@@ -5095,7 +5105,17 @@ final class MusicPlayerModel {
         guard target.cid != 0 else { return false }
         if let pending = pendingAudioDownloads[destination] { return await pending.value }
         let download = Task {
-            guard let audio = await musicService.resolveStream(bvid: target.bvid, cid: target.cid, audioOnly: true)?.audioURL else { return false }
+            // feat 154: an explicit download tier wins; nil (or an invalid
+            // store value) follows the streaming side folded exactly like
+            // requestStreams (data saver included, since a download is a
+            // byte transfer too), and both nil ride the resolver's default.
+            let streamTier = PlaybackState.dataSaverAudioID(
+                dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: preferredAudioQuality,
+                lowID: BilibiliStreamResolver.dataSaverLowAudioID)
+            let audioID = DownloadQualityPlan.audioID(
+                downloadTier: LocalDownloadQualityStore.quality(),
+                streamTier: streamTier)
+            guard let audio = await musicService.resolveStream(bvid: target.bvid, cid: target.cid, preferredAudioID: audioID, audioOnly: true)?.audioURL else { return false }
             return await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination)
         }
         pendingAudioDownloads[destination] = download
