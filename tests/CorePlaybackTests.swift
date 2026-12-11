@@ -4608,15 +4608,15 @@ struct CorePlaybackTests {
         precondition(
             BiliSearch.BestMatchPlan.score(item: authorFull, query: "老番茄") == 12,
             "an author-only full match earns 12")
-        let authorTerms = bmItem("BV1at", "游戏实况", "老番茄tv", play: 1)
+        let authorTerms = bmItem("BV1at", "游戏实况", "老番茄hi", play: 1)
         precondition(
             BiliSearch.BestMatchPlan.score(item: authorTerms, query: "老番茄 hi") == 8,
-            "per-term author hits split 老/番茄/hi, two land = 8")
+            "per-term author hits two land = 8; terms split on whitespace so 老番茄 stays one word")
         let titleWord = bmItem("BV1tw", "街角雨天", "路人", play: 1)
         let authorOnly = bmItem("BV1ao", "晴天", "雨天", play: 1000)
         precondition(
             BiliSearch.BestMatchPlan.topCard(items: [titleWord, authorOnly], query: "雨天 街")?.bvid == "BV1tw",
-            "title term coverage (雨天+街 = 30) outranks a per-term author hit (15) regardless of play")
+            "title term coverage (雨天+街 = 30) outranks a per-term author hit (4) regardless of play")
         let playLow = bmItem("BV1lo", "晴天", "人", play: 500)
         let playHigh = bmItem("BV1hi", "晴天", "人", play: 900)
         precondition(
