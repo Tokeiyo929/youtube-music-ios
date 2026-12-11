@@ -12,6 +12,7 @@ private enum MusicSearchKind: Hashable, CaseIterable {
 
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var submittedQuery: String?
     @State private var searchTask: Task<Void, Never>?
@@ -134,6 +135,10 @@ struct MusicSearchView: View {
     private func runSearch(_ term: String) {
         let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
+        if let bvid = BiliVideoLinkProbe.detect(keyword) {
+            openOffsiteBV(bvid)
+            return
+        }
         resetSearchResults()
         submittedQuery = keyword
         query = keyword
@@ -166,6 +171,31 @@ struct MusicSearchView: View {
             } catch {
                 guard !Task.isCancelled, searchGeneration == generation else { return }
                 failure = true
+            }
+        }
+    }
+
+    /// feat 151 站外 BV 直达：粘贴文本探出 BV 号后跳过全文搜索，直接
+    /// pagelist 取 P1 组 BiliSearchItem 走 playSearchResult 挂流（命中
+    /// 曲库/队列则免挂流），成功后退出搜索页回播放面；失败只落
+    /// toast/note，搜索页保持。不记搜索历史（recordSearch 跳过）。
+    private func openOffsiteBV(_ bvid: String) {
+        resetSearchResults()
+        isSearching = true
+        let generation = searchGeneration
+        searchTask = Task {
+            defer { if searchGeneration == generation { isSearching = false } }
+            do {
+                let pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
+                guard !Task.isCancelled, searchGeneration == generation else { return }
+                guard let first = pages.first else { throw BiliDirectError.badPageListResponse }
+                let item = BiliSearchItem(bvid: bvid, title: first.title, author: "站外视频", durationSeconds: first.seconds, pic: nil, play: 0)
+                await player.playSearchResult(item, knownCID: first.cid, album: "站外直开")
+                if player.track.bvid == bvid { dismiss() }
+            } catch {
+                guard !Task.isCancelled, searchGeneration == generation else { return }
+                player.note("offsite open failed for \(bvid)")
+                Task { await player.showAppendToast("打不开这条链接") }
             }
         }
     }
