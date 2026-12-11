@@ -5398,18 +5398,10 @@ final class MusicPlayerModel {
         // very tick. Placement after outro skip keeps the track-end semantics
         // first (tail silence ends the song rather than extending it); the
         // early return follows the A-B gate's discipline — the crossfade ramp
-        // and resume save below belong to the old position's math. A target
-        // at/past duration skips nothing: the sub-0.25s tail plays out into
-        // the natural end, which also rules out a clamped-seek loop.
-        if isSkipSilenceOn,
-           let target = SilenceDetection.skipTarget(
-               atSeconds: seconds,
-               in: LocalSilenceStore.windows(bvid: track.bvid, cid: track.cid)),
-           target < duration {
-            note("skip silence at \(Int(seconds))s")
-            seek(to: target)
-            return
-        }
+        // and resume save below belong to the old position's math. The
+        // decision body lives in skipSilenceGateTick(at:) so the smoke tail
+        // window drives the same verdict (免挂流 CI 无真实播放时钟).
+        if skipSilenceGateTick(at: seconds) { return }
         applyCrossfadeRamp(elapsed: seconds)
         let bucket = (elapsedSeconds / 10).rounded(.down)
         if bucket != savedResumeBucket, progress > 0, progress < 1 {
@@ -5486,6 +5478,22 @@ final class MusicPlayerModel {
         isSkipSilenceOn = on
         LocalSkipSilencePrefStore.save(on)
         note(on ? "跳过静音开" : "跳过静音关")
+    }
+
+    /// feat 155 tick 门体抽出: syncFromPlayer 的真路径与 smoke 尾窗 probe
+    /// 走同一裁决 (免挂流 CI 无真实播放时钟, probe 以种子窗+显式位置直驱
+    /// 同一函数)。命中 = seek 到窗尾+0.25 余量并 note, 返回是否跳了。
+    /// Target at/past duration skips nothing: the sub-0.25s tail plays out
+    /// into the natural end, which also rules out a clamped-seek loop.
+    func skipSilenceGateTick(at seconds: Double) -> Bool {
+        guard isSkipSilenceOn,
+              let target = SilenceDetection.skipTarget(
+                  atSeconds: seconds,
+                  in: LocalSilenceStore.windows(bvid: track.bvid, cid: track.cid)),
+              target < duration else { return false }
+        note("skip silence at \(Int(seconds))s")
+        seek(to: target)
+        return true
     }
 
     /// feat 59 切片C 目标档位切换: 持久化 + 同 setLoudnessNormalization

@@ -1223,6 +1223,13 @@ extension MusicHomeView {
             // 型存储属性); done.txt 单点终局承接。
             print("HARNESS downloadQualityProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDownloadQualityProbe() }
+        }, skipSilenceProbe: {
+            // 155-skip-silence (feat 155 跳过静音) 尾窗: 154 移交链尾后走
+            // 双拍——设置 sheet Toggle 面 (响度开关同位) + 抽出门体直驱
+            // (种子窗 [0,5]+位置 0→target 5.25, 免挂流契约零网络腿);
+            // done.txt 单点终局承接。
+            print("HARNESS skipSilenceProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSkipSilenceProbe() }
         })
     }
 
@@ -7018,8 +7025,62 @@ extension MusicHomeView {
         player.isCacheManagerPresented = false
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("download quality probe done restored")
-        // done.txt 单点终局: 链尾最后一只 (154 移接自 153)——happy path
-        // finishSmoke 全仓回到本窗链尾一处。
+        // 双门分离: restore 末尾写 -restored marker, 155 的门等这一只;
+        // done.txt 单点终局移交 155 (链尾铁律, 153→154→155)。
+        TestHarness.writeMarker(mode: "smoke", name: "154-download-quality-restored")
+    }
+    // 155-skip-silence (feat 155 跳过静音) 尾窗: 设置 sheet 的跳过静音
+    // Toggle 面 (响度开关同位) + tick 门直驱面。门体抽出的
+    // skipSilenceGateTick 与 syncFromPlayer 真路径同函数——免挂流 CI 无
+    // 真实播放时钟, probe 以种子窗 [0,5] + 显式位置 0 直驱同一裁决
+    // (期望 target=5.25=窗尾+0.25 余量, note 链报 pref/fired/target/回
+    // 读)。种子/还原走 LocalSilenceStore+模型开关方法净零 (149 种前先清
+    // 铁律); done.txt 单点终局从 154 移接 (链尾铁律)。
+    func runSkipSilenceProbe() async {
+        // 链门: 154 的 restored marker (双门分离契约, 深锚预算同 154)。
+        print("HARNESS skipSilenceProbe: waiting for 154 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("154-download-quality-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律); 种前先清。
+        player.presentedSheet = nil
+        LocalSilenceStore.removeAll()
+
+        // 开关面: 种子窗先落 (键直读模型当前曲), 开 sheet, 开 Toggle。
+        LocalSilenceStore.save(
+            bvid: player.track.bvid, cid: player.track.cid,
+            [SilenceDetection.Window(start: 0, end: 5)]
+        )
+        player.setSkipSilence(true)
+        player.presentedSheet = .preferences
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        player.note("skip silence pref=" + (LocalSkipSilencePrefStore.isOn() ? "1" : "0")
+                    + " window=[0,5]")
+        TestHarness.writeMarker(mode: "smoke", name: "155-skip-silence")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("155-skip-silence") { cont.resume() }
+        }
+
+        // 门面: 真路径同函数直驱, 位置 0 在窗内 → target 5.25 免挂流。
+        let fired = player.skipSilenceGateTick(at: 0)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let back = LocalSilenceStore.windows(bvid: player.track.bvid, cid: player.track.cid)
+        player.note("silence gate fired=" + (fired ? "1" : "0") + " target=5.25 windows=\(back.count)")
+        TestHarness.writeMarker(mode: "smoke", name: "155-skip-silence-gate")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("155-skip-silence-gate") { cont.resume() }
+        }
+
+        // 还原: 关开关+清 store+关 sheet 净零; restore 不走 recordPlay。
+        player.setSkipSilence(false)
+        LocalSilenceStore.removeAll()
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("skip silence probe done restored")
+        // 双门分离: restore 末尾写 -restored marker (155 暂无后窗, 写满契
+        // 约); done.txt 单点终局: 链尾最后一只 (155 移接自 154)——happy
+        // path finishSmoke 全仓回到本窗链尾一处。
+        TestHarness.writeMarker(mode: "smoke", name: "155-skip-silence-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
