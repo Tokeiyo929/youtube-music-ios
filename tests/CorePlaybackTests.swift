@@ -4431,7 +4431,7 @@ struct CorePlaybackTests {
         precondition(DanmakuParser.unescaped("a&amp;b &#39;c&quot;d") == "a&b 'c\"d", "amp decodes last so entity forms survive")
 
         let scrolled = DanmakuParser.danmaku(attrs: "3.2,1,25,255,0,0,0,0", text: "hi")
-        precondition(scrolled == Danmaku(seconds: 3.2, mode: 1, color: 255, text: "hi"))
+        precondition(scrolled == Danmaku(seconds: 3.2, mode: 1, color: 255, text: "hi", sender: "0"), "the parser passes the sixth attr field through as the sender")
         precondition(DanmakuParser.danmaku(attrs: "3.2,7,25,255,0,0,0,0", text: "hi") == nil, "mode 7 (advanced) is not renderable")
         precondition(DanmakuParser.danmaku(attrs: "3.2,1,25,255,0,0,0,0", text: "  ") == nil, "a blank text is not a comment")
 
