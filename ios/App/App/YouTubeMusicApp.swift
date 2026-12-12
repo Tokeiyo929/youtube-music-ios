@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     // app 流量挤一个池子, 封面被换出→每次打开都重拉。B站封面 CDN 回
     // max-age=1y 且 URL 稳定, 完全可缓——给 AsyncImage 一块专属大池子,
     // init 里设(任何请求发出前)。
-    init() {
+    override init() {
         URLCache.shared = URLCache(
             memoryCapacity: 32 * 1024 * 1024,
             diskCapacity: 256 * 1024 * 1024,

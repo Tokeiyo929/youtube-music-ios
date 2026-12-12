@@ -23,7 +23,7 @@ jobs:
               return v.replace("\\", "\\\\").replace('"', '\\"')
           s = s.replace("__BILI_BAKED_SESSDATA__", lit(os.environ.get("BILI_SESSDATA", "").strip()))
           s = s.replace("__BILI_BAKED_JCT__", lit(os.environ.get("BILI_JCT", "").strip()))
-          if "__BILI_BAKED" in s:
+          if "__BILI_BAKED_SESSDATA__" in s or "__BILI_BAKED_JCT__" in s:
               raise SystemExit("credential placeholder survived baking")
           p.write_text(s, encoding="utf-8")
           print("baked credentials present:", bool(os.environ.get("BILI_SESSDATA", "").strip()))
