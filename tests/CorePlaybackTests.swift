@@ -53,6 +53,7 @@ struct CorePlaybackTests {
         danmakuOffsetChecks()
         danmakuHeatChecks()
         danmakuListChecks()
+        danmakuSenderChecks()
         descTimestampsChecks()
         queueSortChecks()
         videoGravityChecks()
@@ -1524,6 +1525,74 @@ struct CorePlaybackTests {
             DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF),
         ], "a blank keyword is a no-op, not a match-all")
         precondition(DanmakuSettings.listRows([], blocked: [], offset: 0) == [], "an empty source yields an empty list")
+    }
+
+    /// feat 168 发送者屏蔽: the sender axis — the parser carries the dm
+    /// attribute line's sixth field, the survivesSender gate drops exact
+    /// names while an empty sender always survives (the blank-keyword
+    /// no-op's mirror), the list panel filters rows by the blocked set,
+    /// and the store's toggle round-trips per-sender in an isolated suite.
+    static func danmakuSenderChecks() {
+        precondition(
+            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,0,U00,101,0", text: "hi")?.sender == "U00",
+            "the parser carries the attribute line's sixth field as the sender"
+        )
+        precondition(
+            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,0,,101,0", text: "hi")?.sender == "",
+            "an empty sixth field parses to an empty sender"
+        )
+        precondition(
+            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,0,U00", text: "hi") == nil,
+            "a truncated attribute line missing the dmid drops out"
+        )
+        precondition(
+            DanmakuSettings.survivesSender("U00", blocked: []),
+            "no blocked senders means every comment survives"
+        )
+        precondition(
+            !DanmakuSettings.survivesSender("U00", blocked: ["U00"]),
+            "an exact sender name is filtered"
+        )
+        precondition(
+            DanmakuSettings.survivesSender("U01", blocked: ["U00"]),
+            "a different sender survives"
+        )
+        precondition(
+            DanmakuSettings.survivesSender("", blocked: ["", "U00"]),
+            "an empty sender always survives — a mangled store cannot nuke every comment"
+        )
+        precondition(
+            DanmakuSettings.survivesSender("高能", blocked: ["DM01"]),
+            "a CJK sender rides the same exact-name gate"
+        )
+        let kept: [Danmaku] = [
+            Danmaku(seconds: 2, mode: 1, color: 0x00A1D6, text: "first", sender: "U00"),
+            Danmaku(seconds: 5, mode: 4, color: 0xFFFFFF, text: "second", sender: "U01"),
+        ]
+        precondition(DanmakuSettings.listRows(kept, blocked: [], senders: ["U00"], offset: 0) == [
+            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF, sender: "U01"),
+        ], "the blocked-sender set drops exactly that user's rows")
+        precondition(
+            DanmakuSettings.listRows(kept, blocked: [], senders: ["U00", "U01"], offset: 0) == [],
+            "blocking both senders empties the list without touching the source"
+        )
+        precondition(DanmakuSettings.listRows(kept, blocked: [], senders: [], offset: 0) == [
+            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6, sender: "U00"),
+            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF, sender: "U01"),
+        ], "an empty blocked-sender set keeps both rows with their senders")
+        let suite = "coretest.senders.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalDanmakuBlockedSenderStore.isBlocked("U00", defaults: defaults), "a fresh sender starts unblocked")
+        precondition(LocalDanmakuBlockedSenderStore.toggle("U00", defaults: defaults), "the first toggle blocks")
+        precondition(LocalDanmakuBlockedSenderStore.isBlocked("U00", defaults: defaults), "the block persists in the store")
+        precondition(!LocalDanmakuBlockedSenderStore.toggle("U00", defaults: defaults), "a second toggle unblocks")
+        precondition(!LocalDanmakuBlockedSenderStore.isBlocked("U00", defaults: defaults))
+        LocalDanmakuBlockedSenderStore.toggle("U01", defaults: defaults)
+        precondition(LocalDanmakuBlockedSenderStore.isBlocked("U01", defaults: defaults), "blocks are per-sender")
+        precondition(LocalDanmakuBlockedSenderStore.blockedSenders(defaults: defaults) == Set(["U01"]), "the snapshot reads back the persisted set")
     }
 
     /// feat 145 简介时间戳 (BiliVideoDetail.descSegments): the parse the

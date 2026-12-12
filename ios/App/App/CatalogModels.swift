@@ -533,6 +533,34 @@ enum LocalDanmakuKeywordStore {
     }
 }
 
+/// feat 168 弹幕发送者屏蔽（Bilibili 弹幕列表长按 → 屏蔽发送者）：a
+/// sender-ID set — no order semantics, unlike the keyword list's newest-
+/// first chips, so it mirrors LocalBlockedArtistStore's shape instead.
+/// Kept here so the Foundation-only core test layer can exercise it with
+/// an isolated defaults suite, exactly like the sibling preference sets.
+enum LocalDanmakuBlockedSenderStore {
+    static let storageKey = "local_danmaku_blocked_senders"
+
+    static func isBlocked(_ sender: String, defaults: UserDefaults = .standard) -> Bool {
+        blockedSenders(defaults: defaults).contains(sender)
+    }
+
+    /// Flips the block and reports the new state. Entries written outside
+    /// this type must not sink the rest, so the read is defensive too —
+    /// same shape as the block-artist store.
+    @discardableResult
+    static func toggle(_ sender: String, defaults: UserDefaults = .standard) -> Bool {
+        var set = blockedSenders(defaults: defaults)
+        if set.contains(sender) { set.remove(sender) } else { set.insert(sender) }
+        defaults.set(Array(set), forKey: storageKey)
+        return set.contains(sender)
+    }
+
+    static func blockedSenders(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: storageKey) ?? [])
+    }
+}
+
 /// Older playlists contain bare video IDs. A CID suffix records an exact part.
 struct PlaylistTrackReference {
     let bvid: String

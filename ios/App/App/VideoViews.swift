@@ -128,6 +128,10 @@ private struct DanmakuOverlayView: View {
     /// overlay stays a pure renderer: entries whose text contains any of
     /// these keywords never reach the lane grid.
     var blockedKeywords: [String] = []
+    /// feat 168 发送者屏蔽, passed down like the keywords so a blocked
+    /// user's comments never reach the lane grid either — the block is
+    /// room-wide, not a list-only trick.
+    var blockedSenders: Set<String> = []
     /// The drawer's 密度 cap, passed down like the other settings: after
     /// the mode and keyword filters, only the earliest-arriving entries up
     /// to this count render. 0 = 不限.
@@ -165,6 +169,7 @@ private struct DanmakuOverlayView: View {
                     let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: window)
                         .filter { DanmakuSettings.allows(mode: $0.comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom) }
                         .filter { DanmakuSettings.survivesKeywords($0.comment.text, blocked: blockedKeywords) }
+                        .filter { DanmakuSettings.survivesSender($0.comment.sender, blocked: blockedSenders) }
                     let areaed = DanmakuSettings.areaCapped(entries, ratio: areaRatio)
                     let visible = DanmakuSettings.densityCapped(areaed, cap: densityCap)
                     ZStack {
@@ -259,6 +264,12 @@ private struct DanmakuSettingsDrawer: View {
     let danmaku: [Danmaku]
     @Binding var showsList: Bool
     let onSeek: (Double) -> Void
+    /// feat 168 发送者屏蔽: the blocked senders snapshot plus the toggle
+    /// closure — the list row's 屏蔽 button flips one user, and the
+    /// keyword-style chip row unblocks (the list filters blocked senders
+    /// out, so the chips are the only way back).
+    let blockedSenders: Set<String>
+    let onToggleSender: (String) -> Void
     @State private var keywordDraft = ""
     // feat 105 发送行的色板/模式选择：会话态不持久化（B 站网页同构），
     // 关抽屉即复位；发送闭包把两个值一起带走。
@@ -334,7 +345,7 @@ private struct DanmakuSettingsDrawer: View {
     /// same keyword filter as the overlay and the 校时 shift; the height
     /// cap keeps the drawer a bottom card even in a busy room.
     private var danmakuListSection: some View {
-        let rows = DanmakuSettings.listRows(danmaku, blocked: keywords, offset: offset)
+        let rows = DanmakuSettings.listRows(danmaku, blocked: keywords, senders: blockedSenders, offset: offset)
         return Group {
             if rows.isEmpty {
                 Text("这条视频还没有弹幕")
@@ -346,23 +357,46 @@ private struct DanmakuSettingsDrawer: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.15)) { showsList = false }
-                                onSeek(row.seconds)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Text(PlaybackState.clockText(row.seconds))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.white.opacity(0.6))
-                                    let channels = DanmakuLayout.colorChannels(for: row.color)
-                                    Text(row.text)
-                                        .font(.caption)
-                                        .foregroundStyle(Color(red: channels.red, green: channels.green, blue: channels.blue))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
+                            HStack(spacing: 10) {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.15)) { showsList = false }
+                                    onSeek(row.seconds)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Text(PlaybackState.clockText(row.seconds))
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.white.opacity(0.6))
+                                        let channels = DanmakuLayout.colorChannels(for: row.color)
+                                        Text(row.text)
+                                            .font(.caption)
+                                            .foregroundStyle(Color(red: channels.red, green: channels.green, blue: channels.blue))
+                                            .lineLimit(1)
+                                        Spacer(minLength: 0)
+                                    }
                                 }
-                                .padding(.vertical, 5)
+                                // feat 168: the dm attribute line's sender,
+                                // dimmed like the clock; the 屏蔽 capsule
+                                // flips one user out of the list (the seek
+                                // tap stays on the row's own Button).
+                                if !row.sender.isEmpty {
+                                    Text(row.sender)
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.5))
+                                        .lineLimit(1)
+                                    Button {
+                                        onToggleSender(row.sender)
+                                    } label: {
+                                        Text("屏蔽")
+                                            .font(.caption2)
+                                            .foregroundStyle(.white.opacity(0.8))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(Color.white.opacity(0.15), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
+                            .padding(.vertical, 5)
                         }
                     }
                 }
@@ -423,6 +457,42 @@ private struct DanmakuSettingsDrawer: View {
                                     .foregroundStyle(.white.opacity(0.6))
                             }
                             .accessibilityLabel("移除屏蔽词 \(word)")
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.15), in: Capsule())
+                    }
+                }
+            }
+            // feat 168 已屏蔽用户: same chip shape as the keywords — the
+            // list hides blocked senders' rows, so these capsules are the
+            // only way back. Set iteration is unordered; sorted() keeps
+            // the grid stable across renders.
+            if !blockedSenders.isEmpty {
+                HStack {
+                    Text("已屏蔽用户")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.7))
+                    Spacer()
+                    Text("\(blockedSenders.count)")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(blockedSenders.sorted(), id: \.self) { sender in
+                        HStack(spacing: 4) {
+                            Text(sender)
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Button {
+                                onToggleSender(sender)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.6))
+                            }
+                            .accessibilityLabel("解除屏蔽 \(sender)")
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -774,6 +844,7 @@ struct VideoFullscreenView: View {
                                    allowTop: allowTop,
                                    allowBottom: allowBottom,
                                    blockedKeywords: model.danmakuKeywords,
+                                   blockedSenders: model.danmakuBlockedSenders,
                                    densityCap: danmakuDensityCap,
                                    fontScale: danmakuFontScale,
                                    timelineOffset: model.danmakuTimelineOffset,
@@ -883,7 +954,12 @@ struct VideoFullscreenView: View {
                                       // state so the drill can arm it.
                                       danmaku: model.danmaku,
                                       showsList: $showsList,
-                                      onSeek: { model.seek(to: $0) })
+                                      onSeek: { model.seek(to: $0) },
+                                      // feat 168: the sender axis rides the
+                                      // model's persisted mirror like the
+                                      // keywords above.
+                                      blockedSenders: model.danmakuBlockedSenders,
+                                      onToggleSender: { model.toggleDanmakuSenderBlock($0) })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let frame = model.capturedFrame {

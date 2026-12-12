@@ -198,12 +198,17 @@ enum LyricShareCard {
 
 /// One danmaku comment (Bilibili's signature scrolling overlay): the
 /// second it appears, its display mode (1-3 scroll, 4 bottom-fixed, 5
-/// top-fixed), its packed RGB color, and the text.
+/// top-fixed), its packed RGB color, and the text. The sender rides the
+/// dm attribute line's sixth field — feat 168 发送者屏蔽 reads it to
+/// drop one user's comments everywhere. A var with a default so the
+/// memberwise initializer keeps compiling every pre-168 construction
+/// site; the parser always passes it explicitly.
 struct Danmaku: Equatable {
     let seconds: Double
     let mode: Int
     let color: Int
     let text: String
+    var sender: String = ""
 }
 
 /// Parses Bilibili's dm/list.so XML (Foundation-only, core-testable): one
@@ -242,7 +247,11 @@ enum DanmakuParser {
               let color = Int(fields[3]),
               (1...5).contains(mode),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return Danmaku(seconds: seconds, mode: mode, color: color, text: text)
+        // The documented attribute line carries the sender in field six
+        // (time,mode,fontSize,color,pool,sender,dmid) — the guard above
+        // requires all seven, so the index is always in bounds.
+        return Danmaku(seconds: seconds, mode: mode, color: color, text: text,
+                       sender: String(fields[5]))
     }
 
     /// The five entities the dm XML actually carries; &amp; last so the
@@ -400,6 +409,16 @@ enum DanmakuSettings {
         }
     }
 
+    /// feat 168 发送者屏蔽: a comment survives when its sender is not in
+    /// the blocked set — exact-name match (Bilibili's dm sender is a user
+    /// ID, so substring matching would be wrong here, unlike the keyword
+    /// list's text semantics). An empty sender always survives so a
+    /// mangled store can never nuke every comment the way a blank
+    /// keyword would.
+    static func survivesSender(_ sender: String, blocked: Set<String>) -> Bool {
+        sender.isEmpty || !blocked.contains(sender)
+    }
+
     /// feat 144 弹幕列表: one comment as the drawer's list panel shows it —
     /// the moment it appears (the comment's video-time onset plus the 校时
     /// offset, the same instant the overlay renders it), its text, and its
@@ -408,6 +427,11 @@ enum DanmakuSettings {
         let seconds: Double
         let text: String
         let color: Int
+        /// feat 168: the row's sender — the panel shows it dimmed and the
+        /// row's trailing 屏蔽 capsule flips it into the blocked set. A var
+        /// with a default so the memberwise initializer keeps compiling
+        /// every pre-168 construction site (same design as Danmaku.sender).
+        var sender: String = ""
     }
 
     /// The list panel's rows: the same keyword filter the overlay applies
@@ -416,15 +440,18 @@ enum DanmakuSettings {
     /// order preserved — a filter over a sorted list stays sorted. Mode
     /// toggles and density/area caps deliberately don't apply: they shape
     /// the lane grid, not what the room said.
-    static func listRows(_ danmaku: [Danmaku], blocked: [String], offset: Double) -> [DanmakuListRow] {
+    static func listRows(_ danmaku: [Danmaku], blocked: [String],
+                         senders: Set<String> = [], offset: Double) -> [DanmakuListRow] {
         // The list trusts only the walk's own offset steps — a foreign
         // value sanitizes to 0s here, the same gate the overlay rides —
         // and a negative shift whose onset lands before zero is dropped:
-        // the clock column never shows a negative time.
+        // the clock column never shows a negative time. The default
+        // senders param keeps every pre-168 call site compiling.
         let sanitized = sanitizedOffset(offset)
         return danmaku
             .filter { survivesKeywords($0.text, blocked: blocked) }
-            .map { DanmakuListRow(seconds: $0.seconds + sanitized, text: $0.text, color: $0.color) }
+            .filter { survivesSender($0.sender, blocked: senders) }
+            .map { DanmakuListRow(seconds: $0.seconds + sanitized, text: $0.text, color: $0.color, sender: $0.sender) }
             .filter { $0.seconds >= 0 }
     }
 

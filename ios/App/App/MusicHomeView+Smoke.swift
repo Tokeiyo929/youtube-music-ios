@@ -1305,6 +1305,13 @@ extension MusicHomeView {
             // 承接 (167 承接 166)。
             print("HARNESS hapticsToggleProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHapticsToggleProbe() }
+        }, danmakuSenderProbe: {
+            // 168-danmaku-sender (feat 168) 尾窗: 167 移交链尾后走双拍——
+            // 列表面板行 sender 徽章+屏蔽 capsule 全部在场 (拍1), 屏蔽
+            // U01 后 U01 行消失+已屏蔽用户 chip 区现身 (拍2); 还原解除
+            // +清 drawer/list 键净零; done.txt 单点终局承接 (168 承接 167)。
+            print("HARNESS danmakuSenderProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuSenderProbe() }
         })
     }
 
@@ -7740,6 +7747,53 @@ extension MusicHomeView {
         // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
         // done.txt 单点终局 (167 承接 166)——链尾最后一只 finishSmoke。
         TestHarness.writeMarker(mode: "smoke", name: "167-haptics-toggle-restored")
+        // done.txt 终局移交 168: finishSmoke 摘调用随链尾生长迁移 (fa90ceb 契约)。
+    }
+
+    /// 168-danmaku-sender-panel: 弹幕发送者屏蔽净零双拍——列表面板行
+    /// sender 徽章 U00/U01/U02 + 屏蔽 capsule 全部在场 (拍1), 屏蔽 U01
+    /// 后 U01 行消失 + 已屏蔽用户 chip 区现身 (拍2); 还原再 toggle 解除
+    /// + 关 fullscreen + 清 drawer/list 键净零。判据走 note, 无网络腿。
+    func runDanmakuSenderProbe() async {
+        // 链门: 167 的 restored marker (双门分离契约)。
+        print("HARNESS danmakuSenderProbe: waiting for 167 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("167-haptics-toggle-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 跨 launch 的 blocked store 清空 (种子态敏感页免重激活)。
+        for sender in [String](player.danmakuBlockedSenders) {
+            player.toggleDanmakuSenderBlock(sender)
+        }
+        player.harnessSeedDanmaku()
+        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
+        UserDefaults.standard.set(true, forKey: "danmaku_list_open")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("sender panel planted rows=\(player.danmaku.count) blocked=\(player.danmakuBlockedSenders.count) expected=0")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        print("HARNESS danmakuSenderProbe: writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "168-danmaku-sender-panel")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("168-danmaku-sender-panel") { cont.resume() }
+        }
+        // 拍2: 屏蔽 U01——面板行即时消失 + 已屏蔽用户 chip 区现身。
+        player.toggleDanmakuSenderBlock("U01")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.note("sender panel blocked U01 blocked=\(player.danmakuBlockedSenders.count) expected=1")
+        TestHarness.writeMarker(mode: "smoke", name: "168-danmaku-sender-panel-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("168-danmaku-sender-panel-2") { cont.resume() }
+        }
+        // 还原: 再 toggle 解除 + 关 fullscreen + 清 drawer/list 键净零。
+        player.toggleDanmakuSenderBlock("U01")
+        isVideoFullscreen = false
+        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+        UserDefaults.standard.removeObject(forKey: "danmaku_list_open")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("sender probe done restored blocked=\(player.danmakuBlockedSenders.count) expected=0")
+        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
+        // done.txt 单点终局 (168 承接 167)——链尾最后一只 finishSmoke。
+        TestHarness.writeMarker(mode: "smoke", name: "168-danmaku-sender-panel-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

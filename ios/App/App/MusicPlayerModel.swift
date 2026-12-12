@@ -488,6 +488,7 @@ final class MusicPlayerModel {
         blockedArtists = LocalBlockedArtistStore.blockedArtists()
         followedArtists = LocalFollowedArtistStore.followedArtists()
         danmakuKeywords = LocalDanmakuKeywordStore.keywords()
+        danmakuBlockedSenders = LocalDanmakuBlockedSenderStore.blockedSenders()
         recentBvids = LocalPlayHistory.recentBvids()
         listenLaterBvids = LocalListenLater.entries()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
@@ -1437,7 +1438,8 @@ final class MusicPlayerModel {
             seeded.append(Danmaku(seconds: 0,
                                   mode: modes[index % modes.count],
                                   color: colors[index % colors.count],
-                                  text: String(format: "DM%02d", index)))
+                                  text: String(format: "DM%02d", index),
+                                  sender: String(format: "U%02d", index % 3)))
         }
         var second = 3.0
         while second < playbackState.duration {
@@ -1445,7 +1447,8 @@ final class MusicPlayerModel {
             seeded.append(Danmaku(seconds: second,
                                   mode: modes[index % modes.count],
                                   color: colors[index % colors.count],
-                                  text: String(format: "DM%02d", index)))
+                                  text: String(format: "DM%02d", index),
+                                  sender: String(format: "U%02d", index % 3)))
             second += 3
         }
         danmaku = seeded
@@ -4309,6 +4312,17 @@ final class MusicPlayerModel {
         note("danmaku keyword remove \(word)")
     }
 
+    /// feat 168 发送者屏蔽: flips one sender in the persisted set and
+    /// mirrors it — the overlay's next sample and the panel's next render
+    /// both obey, same contract as the keyword add/remove above.
+    @discardableResult
+    func toggleDanmakuSenderBlock(_ sender: String) -> Bool {
+        let blocked = LocalDanmakuBlockedSenderStore.toggle(sender)
+        danmakuBlockedSenders = LocalDanmakuBlockedSenderStore.blockedSenders()
+        note("danmaku sender block \(blocked) \(sender)")
+        return blocked
+    }
+
     /// feat 46 弹幕设置持久化: the drawer's 透明度/滚动速度 chips write
     /// through here — the same setters a harness probe drives — so every
     /// tap lands in UserDefaults and the next launch opens at the same
@@ -4537,6 +4551,10 @@ final class MusicPlayerModel {
     /// observes changes; the overlay filters any comment whose text
     /// contains one of these keywords.
     private(set) var danmakuKeywords: [String] = []
+    /// feat 168 弹幕发送者屏蔽: mirrors LocalDanmakuBlockedSenderStore so
+    /// SwiftUI observes the toggle — the overlay and the list panel both
+    /// read this snapshot, exactly like the keyword mirror above.
+    private(set) var danmakuBlockedSenders: Set<String> = []
     /// feat 46 弹幕设置持久化: the drawer's opacity/speed ride the model
     /// (like the keyword block) so SwiftUI observes the drawer's taps and a
     /// harness probe can drive the same write path. Seeds sanitize whatever
