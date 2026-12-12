@@ -118,7 +118,23 @@ struct QueueView: View {
                             player.moveQueue(from: IndexSet(offsets.map { start + $0 }), to: start + destination)
                         } : nil)
                 } header: {
-                    Text("接下来播放")
+                    // feat 165 队列时长统计: browse 模式头副行报全量/剩余
+                    // (含当前曲), search/select/reorder 模式只留原头。
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("接下来播放")
+                        if mode == .browse {
+                            let summary = PlaybackState.queueDurationSummary(
+                                order: player.queuePlaybackOrder,
+                                durations: player.queue.map(\.duration),
+                                currentIndex: player.queueIndex)
+                            Text(PlaybackState.queueDurationLabel(
+                                count: player.queue.count,
+                                total: summary.total,
+                                remaining: summary.remaining))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if mode == .browse && !played.isEmpty {
                     Section {

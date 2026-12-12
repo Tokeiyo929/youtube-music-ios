@@ -79,6 +79,31 @@ struct PlaybackState {
         return "\(seconds / 60):" + String(format: "%02d", seconds % 60)
     }
 
+    /// feat 165 队列时长统计: 沿播放顺序 order 汇总全量与剩余(含当前曲)
+    /// 时长。durations 按 queue 下标取值, 越界下标按 0 跳过; currentIndex
+    /// 不在 order 内(空队列或游标越出)按剩余 0 处理。语义全部由纯函数
+    /// 钉测背书, UI 只渲染 label。
+    static func queueDurationSummary(order: [Int], durations: [Double], currentIndex: Int)
+        -> (total: Double, remaining: Double) {
+        var total = 0.0
+        var remaining = 0.0
+        var seenCurrent = false
+        for index in order {
+            let seconds = durations.indices.contains(index) ? max(durations[index], 0) : 0
+            total += seconds
+            if index == currentIndex { seenCurrent = true }
+            if seenCurrent { remaining += seconds }
+        }
+        return (total, remaining)
+    }
+
+    /// feat 165 队列头副行文案: "共 N 首 · 总时长 m:ss · 剩余 m:ss"。
+    /// count 为 0 返回空串(UI 侧空队列本就整行隐藏, 这里双保险)。
+    static func queueDurationLabel(count: Int, total: Double, remaining: Double) -> String {
+        guard count > 0 else { return "" }
+        return "共 \(count) 首 · 总时长 \(clockText(total)) · 剩余 \(clockText(remaining))"
+    }
+
     init(duration: Double, lyricTimes: [Double]) {
         self.duration = duration.isFinite ? max(duration, 0) : 0
         self.lyricTimes = lyricTimes.sorted()

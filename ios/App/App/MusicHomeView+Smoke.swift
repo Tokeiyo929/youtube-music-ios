@@ -1281,6 +1281,14 @@ extension MusicHomeView {
             // harnessRestoreQueue 净零; done.txt 单点终局承接。
             print("HARNESS statsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runStatsProbe() }
+        }, queueDurationProbe: {
+            // 165-queue-duration (feat 165) 尾窗: 164 移交链尾后走双拍——
+            // 队列 sheet browse 头副行 (共 N 首 · 总时长 · 剩余); 种子走
+            // harnessSeedStatsQueue (免挂流零 play) + harnessSetQueueIndex(2)
+            // 让剩余侧减半; 还原走 harnessRestoreQueue 净零; done.txt
+            // 单点终局承接 (165 承接 164)。
+            print("HARNESS queueDurationProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueDurationProbe() }
         })
     }
 
@@ -7572,9 +7580,66 @@ extension MusicHomeView {
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("stats probe restored artists=\(player.listenStatsArtists.count) top=\(player.listenStatsAllRows.count)")
-        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
-        // done.txt 单点终局 (164 承接 163)——链尾最后一只 finishSmoke。
+        // 双门分离: restore 末尾写 -restored marker (族规=首拍名)。
+        // done.txt 终局移交 165: finishSmoke 摘调用随链尾生长迁移。
         TestHarness.writeMarker(mode: "smoke", name: "164-library-stats-restored")
+    }
+    // 165-queue-duration: 队列时长统计尾窗——队列 sheet browse 头副行
+    // (共 N 首 · 总时长 · 剩余)。链门=164 的 restored marker (双门分离
+    // 契约)。种子走 harnessSeedStatsQueue (四行免挂流, queueIndex=0,
+    // total=remaining=4d) + harnessSetQueueIndex(2) 让拍2 的剩余侧
+    // 减半成对照; note 两判据 (拍1 全量/剩余同值, 拍2 剩余减半),
+    // 还原双向净零 (queue)。
+    // finishSmoke 单点终局从 164 移交到此 (fa90ceb 契约)。
+    func runQueueDurationProbe() async {
+        print("HARNESS queueDurationProbe: waiting for 164 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("164-library-stats-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+
+        player.harnessSeedStatsQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+
+        // 拍1: browse 队列头副行——游标在首行, total 与 remaining 同值。
+        player.presentedSheet = .queue
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let first = PlaybackState.queueDurationSummary(
+            order: player.queuePlaybackOrder,
+            durations: player.queue.map(\.duration),
+            currentIndex: player.queueIndex)
+        player.note("queue duration head count=\(player.queue.count) total=\(first.total) remaining=\(first.remaining) label=\(PlaybackState.queueDurationLabel(count: player.queue.count, total: first.total, remaining: first.remaining))")
+        TestHarness.writeMarker(mode: "smoke", name: "165-queue-duration")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("165-queue-duration") { cont.resume() }
+        }
+
+        // 拍2: 游标推到第三行——剩余侧减半 (2d), total 不动, 同位对照。
+        player.harnessSetQueueIndex(2)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let mid = PlaybackState.queueDurationSummary(
+            order: player.queuePlaybackOrder,
+            durations: player.queue.map(\.duration),
+            currentIndex: player.queueIndex)
+        player.note("queue duration mid index=\(player.queueIndex) total=\(mid.total) remaining=\(mid.remaining)")
+        TestHarness.writeMarker(mode: "smoke", name: "165-queue-duration-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("165-queue-duration-2") { cont.resume() }
+        }
+
+        // 还原: 收 sheet + 队列净零; 判据走 note (161 的 .off 同位对照族)。
+        player.presentedSheet = nil
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("queue duration probe restored count=\(player.queue.count)")
+        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
+        // done.txt 单点终局 (165 承接 164)——链尾最后一只 finishSmoke。
+        TestHarness.writeMarker(mode: "smoke", name: "165-queue-duration-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

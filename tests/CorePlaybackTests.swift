@@ -105,6 +105,7 @@ struct CorePlaybackTests {
         bilibiliLinkChecks()
         listenStatsChecks()
         playlistOrderChecks()
+        queueDurationSummaryChecks()
         batchQueueIndicesChecks()
         localPlaylistStoreChecks()
         playlistMergeChecks()
@@ -3036,6 +3037,26 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistOrder(catalogBvids: catalog, wanted: ["A", "A", "C", "A"]) == [0, 2], "duplicate mentions keep one row each")
         precondition(PlaybackState.playlistOrder(catalogBvids: ["A", "B", "A", "C"], wanted: ["A"]) == [0], "a repeated catalog bvid keeps its first position")
         precondition(PlaybackState.playlistOrder(catalogBvids: [], wanted: ["A"]) == [], "an empty catalog maps nothing")
+    }
+
+    /// The queue sheet's duration summary (feat 165): the total rides the
+    /// playback order, the remaining side starts at the current row and
+    /// keeps its full length, out-of-range cursors and empty queues stay
+    /// safe, and the label formats through the app clock (h:mm:ss past
+    /// one hour).
+    static func queueDurationSummaryChecks() {
+        let durations: [Double] = [90, 120, 45]
+        precondition(PlaybackState.queueDurationSummary(order: [0, 1, 2], durations: durations, currentIndex: 0).total == 255, "the total sums every row in the playback order")
+        precondition(PlaybackState.queueDurationSummary(order: [0, 1, 2], durations: durations, currentIndex: 0).remaining == 255, "the remaining side from the first row keeps every row")
+        precondition(PlaybackState.queueDurationSummary(order: [0, 1, 2], durations: durations, currentIndex: 1).remaining == 165, "the remaining side from a mid row keeps it plus the tail")
+        precondition(PlaybackState.queueDurationSummary(order: [0, 1, 2], durations: durations, currentIndex: 2).remaining == 45, "the remaining side from the last row is that row alone")
+        precondition(PlaybackState.queueDurationSummary(order: [0, 1, 2], durations: durations, currentIndex: 9).remaining == 0, "an out-of-range current index leaves nothing remaining")
+        precondition(PlaybackState.queueDurationSummary(order: [0, 1, 2], durations: durations, currentIndex: 1).total == 255, "a mid-row cursor leaves the total whole")
+        precondition(PlaybackState.queueDurationSummary(order: [], durations: [], currentIndex: 0).total == 0, "an empty queue sums to zero")
+        precondition(PlaybackState.queueDurationSummary(order: [1, 0], durations: [10, 20], currentIndex: 0).total == 30, "a shuffled order still covers every row")
+        precondition(PlaybackState.queueDurationLabel(count: 3, total: 255, remaining: 165) == "共 3 首 · 总时长 4:15 · 剩余 2:45", "the label speaks count, total and remaining through the app clock")
+        precondition(PlaybackState.queueDurationLabel(count: 2, total: 3780, remaining: 120).contains("1:03:00"), "a total past an hour rolls into h:mm:ss")
+        precondition(PlaybackState.queueDurationLabel(count: 0, total: 0, remaining: 0).isEmpty, "an empty count speaks nothing")
     }
 
     /// Local playlist storage (LocalPlaylistStore): the CRUD round-trips

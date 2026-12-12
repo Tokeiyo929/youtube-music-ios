@@ -1116,6 +1116,14 @@ final class MusicPlayerModel {
         print("HARNESS stats queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// Test-only cursor move for 165-queue-duration: shifts the queue
+    /// cursor without any mount leg (selectQueueIndex persists + syncs
+    /// only) so the duration summary's remaining side can be re-read
+    /// from a mid-row position inside the queue sheet.
+    func harnessSetQueueIndex(_ index: Int) {
+        selectQueueIndex(index)
+    }
+
     /// Test-only defense for 66-liked-page: the like store (entries + title
     /// snapshots) persists across launches, so the probe wipes both tables
     /// and resets the mirror before seeding — cross-launch residue must not
