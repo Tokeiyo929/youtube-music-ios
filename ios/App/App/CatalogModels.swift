@@ -207,6 +207,20 @@ enum ListenStats {
         }
         return seen.count
     }
+
+    /// Top artists aggregated over the play tally: each tally key resolves
+    /// through the bvid→artist map, so plays of tracks the library no
+    /// longer knows contribute nothing rather than an unknown-artist
+    /// bucket. Heaviest first; ties break by name so the order stays
+    /// deterministic across launches (same contract as topTracks).
+    static func topArtists(_ tally: [String: Int], artists: [String: String]) -> [(name: String, count: Int)] {
+        var sums: [String: Int] = [:]
+        for (bvid, count) in tally where count > 0 {
+            if let artist = artists[bvid] { sums[artist, default: 0] += count }
+        }
+        return sums.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .map { (name: $0.key, count: $0.value) }
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

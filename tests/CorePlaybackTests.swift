@@ -3009,6 +3009,18 @@ struct CorePlaybackTests {
         precondition(ListenStats.activeDays(history: history, now: now, window: 365, calendar: calendar) == 3, "a wide window counts every day")
         precondition(ListenStats.activeDays(history: [:], now: now, window: 7, calendar: calendar) == 0, "no history means no active days")
         precondition(ListenStats.activeDays(history: history, now: now, window: 0, calendar: calendar) == 0, "a zero window lists nothing")
+
+        // The stats page's top-artists aggregation: tally weights resolve
+        // through the bvid→artist map and sum per artist, unresolved bvids
+        // and zero counts contribute nothing, and ties break by name
+        // ascending.
+        let artistMap = ["a": "One", "b": "One", "c": "Two", "d": "Three"]
+        precondition(ListenStats.topArtists(tally, artists: artistMap).map(\.name) == ["One", "Two", "Three"], "tally weights sum per resolved artist, heaviest first")
+        precondition(ListenStats.topArtists(tally, artists: artistMap).map(\.count) == [4, 3, 1], "the artist sums match the tally weights")
+        precondition(ListenStats.topArtists(["x": 2, "y": 2], artists: ["x": "Ann", "y": "Bob"]).map(\.name) == ["Ann", "Bob"], "equal counts break ties by name ascending")
+        precondition(ListenStats.topArtists(["x": 5], artists: [:]).isEmpty, "an unresolved bvid forms no unknown bucket")
+        precondition(ListenStats.topArtists(["x": 0], artists: ["x": "One"]).isEmpty, "a zero-count entry contributes nothing")
+        precondition(ListenStats.topArtists([:], artists: artistMap).isEmpty, "an empty tally lists no artists")
     }
 
     /// Loading a local playlist (PlaybackState.playlistOrder): catalog

@@ -157,6 +157,7 @@ struct MusicHomeView: View {
         case .favoritesImport: FavImportPage()
         case .artists: LibraryArtistsPage()
         case .albums: LibraryAlbumsPage()
+        case .stats: LibraryStatsPage()
         #if DEBUG
         case .fixturePlaylist:
             NavigationStack {

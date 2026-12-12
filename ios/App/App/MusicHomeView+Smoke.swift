@@ -1274,6 +1274,13 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS aboutZoomProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAboutZoomProbe() }
+        }, statsProbe: {
+            // 164-library-stats (feat 164) 尾窗: 163 移交链尾后走双拍——
+            // 统计页 hero 三卡 + 艺人榜 + 四行异 bvid 榜; 种子走
+            // harnessSeedStatsQueue (免挂流零 play), 还原走
+            // harnessRestoreQueue 净零; done.txt 单点终局承接。
+            print("HARNESS statsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runStatsProbe() }
         })
     }
 
@@ -7476,7 +7483,7 @@ extension MusicHomeView {
     // 静态 Form, 放大 viewer 与舞台同一 AsyncImage 载荷 (挂载失败也是
     // 同面: black+note 占位)。旗驱呈现与 112-account 同族 (probe 走
     // harness 侧同一呈现路径, 不模拟手势)。还原=两旗回填净零。
-    // finishSmoke 单点终局从 161 移交到此 (fa90ceb 契约)。
+    // finishSmoke 单点终局从 161 移交到此再移交 164 (fa90ceb 契约)。
     func runAboutZoomProbe() async {
         print("HARNESS aboutZoomProbe: waiting for 161 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -7512,9 +7519,62 @@ extension MusicHomeView {
         player.isCoverZoomPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("about zoom probe restored")
-        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
-        // done.txt 单点终局 (163 承接 161)——链尾最后一只 finishSmoke。
+        // 双门分离: restore 末尾写 -restored marker (族规=首拍名)。
+        // done.txt 终局移交 164: finishSmoke 摘调用随链尾生长迁移。
         TestHarness.writeMarker(mode: "smoke", name: "163-about-zoom-restored")
+    }
+    // 164-library-stats: 片6 尾窗——曲库统计页单面双判据。链门=163 的
+    // restored marker (双门分离契约)。种子走 harnessSeedStatsQueue (四行
+    // 异 bvid BVstat0-3, 库即队列两艺人两专辑, 免挂流零 play) +
+    // harnessSeedRecap (tally 12/5/3/1 让榜四行全序, 艺人聚合 17/4);
+    // note 三判据 total/艺人/曲目, 还原双向净零 (queue+recap)。
+    // finishSmoke 单点终局从 163 移交到此 (fa90ceb 契约)。
+    func runStatsProbe() async {
+        print("HARNESS statsProbe: waiting for 163 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("163-about-zoom-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        let defaults = UserDefaults.standard
+        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldCounts = player.playCounts
+        let oldRecent = player.recentBvids
+
+        player.harnessSeedStatsQueue()
+        let now = Date().timeIntervalSince1970
+        player.harnessSeedRecap(
+            tally: ["BVstat0": 12, "BVstat1": 5, "BVstat2": 3, "BVstat3": 1],
+            history: ["BVstat0": now, "BVstat1": now, "BVstat2": now, "BVstat3": now]
+        )
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+
+        // 拍1: 统计页全貌——hero 三卡 + 艺人榜 (17/4) + 四行异 bvid 曲目榜。
+        player.presentedSheet = .stats
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let artists = player.listenStatsArtists
+        player.note("stats total=\(player.listenStatsTotal) artists=\(artists.map { "\($0.name):\($0.count)" }.joined(separator: "|")) top=\(player.listenStatsAllRows.count)")
+        TestHarness.writeMarker(mode: "smoke", name: "164-library-stats")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("164-library-stats") { cont.resume() }
+        }
+
+        // 还原: 收 sheet + queue/recap 双向净零; 净零判据走 note (161 的
+        // .off 同位对照族)——还原后艺人/曲目榜应双双清空。
+        player.presentedSheet = nil
+        player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
+                                   mirrorCounts: oldCounts, mirrorRecent: oldRecent)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("stats probe restored artists=\(player.listenStatsArtists.count) top=\(player.listenStatsAllRows.count)")
+        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
+        // done.txt 单点终局 (164 承接 163)——链尾最后一只 finishSmoke。
+        TestHarness.writeMarker(mode: "smoke", name: "164-library-stats-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

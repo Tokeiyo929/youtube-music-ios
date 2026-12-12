@@ -103,6 +103,8 @@ struct LibraryView: View {
                 Button { player.presentedSheet = .albums } label: { Label("专辑", systemImage: "square.stack") }
                 Spacer()
                 Button { player.presentedSheet = .artists } label: { Label("艺人", systemImage: "person.3") }
+                Spacer()
+                Button { player.presentedSheet = .stats } label: { Label("统计", systemImage: "chart.bar") }
             }
             .labelStyle(.titleOnly)
             .buttonStyle(.borderless)

@@ -10,7 +10,7 @@ import Network
 
 enum PlayerSheet: Identifiable {
     case queue, lyrics, cache, shareCard, recap, diagnostics, preferences, account, about
-    case history, listenLater, liked, favoritesImport, artists, albums
+    case history, listenLater, liked, favoritesImport, artists, albums, stats
     #if DEBUG
     case fixturePlaylist
     #endif
@@ -1083,6 +1083,37 @@ final class MusicPlayerModel {
         replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
         print("HARNESS browse queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only seed for 164-library-stats: four rows with distinct
+    /// synthetic bvids (BVstat0-3, same contract as harnessSeedLikedQueue)
+    /// so the stats page's top-tracks ranking has four separate keys — the
+    /// browse seed shares one bvid, which would collapse the ranking to a
+    /// single row. Two artists x two albums keep the top-artists
+    /// aggregation meaningful; no play() is ever called in the probe, so
+    /// the cids need no mount leg.
+    func harnessSeedStatsQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<4).map { i -> DemoTrack in
+            let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
+            let album: String = (i % 2 == 0 ? "Seed Album One" : "Seed Album Two")
+            return DemoTrack(
+                title: "stat\(i)",
+                artist: artist,
+                album: album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVstat\(i)",
+                cid: base.cid,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS stats queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
     /// Test-only defense for 66-liked-page: the like store (entries + title
@@ -2560,6 +2591,26 @@ final class MusicPlayerModel {
     var listenStatsTopRows: [(bvid: String, count: Int, title: String, artist: String, duration: Int?)] {
         let durations = listenStatsDurations
         return listenStatsTop.map { entry in
+            let match = libraryTrack(bvid: entry.bvid)
+            return (entry.bvid, entry.count,
+                    match?.title ?? String(entry.bvid.prefix(12)),
+                    match?.artist ?? "",
+                    durations[entry.bvid].map(Int.init))
+        }
+    }
+    /// The library stats page's top-artists ranking: the library supplies
+    /// the bvid→artist resolution (a bvid that left the library drops out
+    /// rather than forming an unknown-artist bucket), the tally supplies
+    /// the weights.
+    var listenStatsArtists: [(name: String, count: Int)] {
+        let map = Dictionary(libraryTracks.map { ($0.bvid, $0.artist) }, uniquingKeysWith: { first, _ in first })
+        return ListenStats.topArtists(playCounts, artists: map)
+    }
+    /// Full top-tracks ranking for the stats page (recap shows only three):
+    /// same resolution contract as listenStatsTopRows, no cap.
+    var listenStatsAllRows: [(bvid: String, count: Int, title: String, artist: String, duration: Int?)] {
+        let durations = listenStatsDurations
+        return ListenStats.topTracks(playCounts, limit: playCounts.count).map { entry in
             let match = libraryTrack(bvid: entry.bvid)
             return (entry.bvid, entry.count,
                     match?.title ?? String(entry.bvid.prefix(12)),
@@ -6155,6 +6206,11 @@ extension MusicPlayerModel {
     var isLibraryAlbumsPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.albums.id }
         set { setSheet(.albums, isPresented: newValue) }
+    }
+
+    var isLibraryStatsPresented: Bool {
+        get { presentedSheet?.id == PlayerSheet.stats.id }
+        set { setSheet(.stats, isPresented: newValue) }
     }
 }
 #endif

@@ -163,3 +163,109 @@ private struct RecapRow: View {
         .padding(.vertical, 10)
     }
 }
+
+/// The library stats page (the account-level statistics surface YTM keeps
+/// behind its account sheet, this app keeps beside the library's cache/
+/// albums/artists row): the same three recap hero cards, then the
+/// top-artists ranking and the uncapped top-tracks list. All numbers come
+/// from the pure `ListenStats` layer; rows reuse RecapRow so the rank
+/// chip and count badge stay one visual family with the recap sheet.
+struct LibraryStatsPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    HStack(spacing: 14) {
+                        statsCard(value: player.listenStatsTotal, label: "累计播放")
+                        statsCard(value: player.listenStatsMinutes, label: "收听分钟")
+                        statsCard(value: player.listenStatsActiveDays(window: 7), label: "7 天活跃")
+                    }
+                    let artists = player.listenStatsArtists
+                    if !artists.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(artists.enumerated()), id: \.element.name) { rank, row in
+                                StatsArtistRow(rank: rank + 1, row: row)
+                                if rank < artists.count - 1 {
+                                    Divider().padding(.leading, 44)
+                                }
+                            }
+                        }
+                        .background(PlayerStyle.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    }
+                    let top = player.listenStatsAllRows
+                    if top.isEmpty {
+                        Text("还没有收听记录")
+                            .foregroundStyle(PlayerStyle.muted)
+                            .padding(.top, 32)
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(Array(top.enumerated()), id: \.element.bvid) { rank, row in
+                                RecapRow(rank: rank + 1, row: row)
+                                if rank < top.count - 1 {
+                                    Divider().padding(.leading, 44)
+                                }
+                            }
+                        }
+                        .background(PlayerStyle.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    }
+                }
+                .padding(18)
+            }
+            .background(PlayerStyle.background.ignoresSafeArea())
+            .navigationTitle("统计")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .appColorScheme()
+    }
+
+    /// Same stat-card family as RecapSheet's recapCard; kept local because
+    /// that one is private to its struct.
+    private func statsCard(value: Int, label: String) -> some View {
+        VStack(spacing: 6) {
+            Text("\(value)")
+                .font(.system(size: 30, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(PlayerStyle.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .background(PlayerStyle.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// One stats rank row for an artist: the rank chip, the name, and the
+/// aggregated play-count badge — the artists sibling of RecapRow.
+private struct StatsArtistRow: View {
+    let rank: Int
+    let row: (name: String, count: Int)
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("\(rank)")
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(rank <= 3 ? .white : PlayerStyle.muted)
+                .frame(width: 24)
+            Text(row.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text("\(row.count) 次")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(PlayerStyle.surface)
+                .clipShape(Capsule())
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+}
