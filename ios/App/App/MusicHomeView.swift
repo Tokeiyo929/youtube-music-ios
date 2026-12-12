@@ -122,6 +122,15 @@ struct MusicHomeView: View {
         .onChange(of: player.mode) { _, mode in
             if mode == .audio && playerCover == .video { playerCover = nil }
         }
+        // 片5 (封面放大): cover-over-cover viewer, raised by the audio
+        // cover's single tap and by the smoke probe via the same model flag
+        // — dismissal also folds it from the viewer's tap.
+        .fullScreenCover(isPresented: Binding(
+            get: { player.isCoverZoomPresented },
+            set: { player.isCoverZoomPresented = $0 }
+        )) {
+            CoverZoomViewer()
+        }
         #if DEBUG
         .onChange(of: player.isLyricsPresented) { _, up in
             print("HARNESS onChange lyrics: \(up)"); fflush(stdout)
@@ -141,6 +150,7 @@ struct MusicHomeView: View {
         case .diagnostics: NerdStatsSheet()
         case .preferences: PlayerPreferencesView()
         case .account: AccountView()
+        case .about: AboutSheet()
         case .history: HistoryPage()
         case .listenLater: SavedTracksPage(kind: .listenLater)
         case .liked: SavedTracksPage(kind: .liked)
@@ -436,6 +446,14 @@ struct MusicHomeView: View {
                 }
             }
         )
+        // 片5 (cover zoom): a single tap on the audio cover opens the
+        // fullscreen artwork viewer, YTM's cover affordance — video mode
+        // keeps its own gestures (double-tap seek, pinch zoom). SwiftUI
+        // disambiguates count:1 vs count:2 by the double-tap window, so
+        // both share the stage without stealing each other.
+        .onTapGesture {
+            if player.mode == .audio { player.isCoverZoomPresented = true }
+        }
         // Horizontal swipe to skip, YouTube Music's track gesture: left
         // advances, right goes back. Horizontal must win over vertical or a
         // lazy vertical drag half-triggers a skip on release.

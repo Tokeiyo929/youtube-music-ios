@@ -1267,6 +1267,13 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS polishProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPolishProbe() }
+        }, aboutZoomProbe: {
+            // 163-about-zoom (feat 163 片5) 尾窗: 161 移交链尾后走双拍——
+            // 关于 sheet 面 (播放设置入口同一路径, 独立 sheet 旗) + 封面
+            // 放大 viewer (单拍手势置的同一 model 旗, 全屏黑底 artwork);
+            // done.txt 单点终局承接。
+            print("HARNESS aboutZoomProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAboutZoomProbe() }
         })
     }
 
@@ -7462,6 +7469,52 @@ extension MusicHomeView {
         // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局
         // (161 承接 159, fa90ceb 契约)——链尾最后一只 finishSmoke。
         TestHarness.writeMarker(mode: "smoke", name: "161-polish-repeat-restored")
+        TestHarness.finishSmoke()
+    }
+    // 163-about-zoom: 片5 尾窗——关于 sheet 面 + 封面放大 viewer 双拍。
+    // 链门=161 的 restored marker (双门分离契约)。两拍零网络: 关于页是
+    // 静态 Form, 放大 viewer 与舞台同一 AsyncImage 载荷 (挂载失败也是
+    // 同面: black+note 占位)。旗驱呈现与 112-account 同族 (probe 走
+    // harness 侧同一呈现路径, 不模拟手势)。还原=两旗回填净零。
+    // finishSmoke 单点终局从 161 移交到此 (fa90ceb 契约)。
+    func runAboutZoomProbe() async {
+        print("HARNESS aboutZoomProbe: waiting for 161 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("161-polish-repeat-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet/放大面先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.isCoverZoomPresented = false
+
+        // 拍1: 关于 sheet 面——版本+数据来源说明。
+        player.isAboutPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("about sheet presented about=\(player.isAboutPresented)")
+        TestHarness.writeMarker(mode: "smoke", name: "163-about-zoom")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("163-about-zoom") { cont.resume() }
+        }
+
+        // 拍2: 封面放大 viewer——单拍手势置的同一 model 旗, 全屏黑底
+        // artwork 面。先关 about sheet (sheet→cover 串行呈现, 独立
+        // 上下文不叠拍)。
+        player.isAboutPresented = false
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.isCoverZoomPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("cover zoom presented zoom=\(player.isCoverZoomPresented)")
+        TestHarness.writeMarker(mode: "smoke", name: "163-about-zoom-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("163-about-zoom-2") { cont.resume() }
+        }
+
+        // 还原: 关放大面净零。
+        player.isCoverZoomPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("about zoom probe restored")
+        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
+        // done.txt 单点终局 (163 承接 161)——链尾最后一只 finishSmoke。
+        TestHarness.writeMarker(mode: "smoke", name: "163-about-zoom-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

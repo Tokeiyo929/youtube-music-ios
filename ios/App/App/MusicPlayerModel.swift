@@ -9,7 +9,7 @@ import CoreImage.CIFilterBuiltins
 import Network
 
 enum PlayerSheet: Identifiable {
-    case queue, lyrics, cache, shareCard, recap, diagnostics, preferences, account
+    case queue, lyrics, cache, shareCard, recap, diagnostics, preferences, account, about
     case history, listenLater, liked, favoritesImport, artists, albums
     #if DEBUG
     case fixturePlaylist
@@ -40,6 +40,7 @@ enum PlayerSheet: Identifiable {
         case .diagnostics: "diagnostics"
         case .preferences: "preferences"
         case .account: "account"
+        case .about: "about"
         case .history: "history"
         case .listenLater: "listenLater"
         case .liked: "liked"
@@ -112,6 +113,18 @@ final class MusicPlayerModel {
         get { presentedSheet?.id == PlayerSheet.account.id }
         set { setSheet(.account, isPresented: newValue) }
     }
+
+    /// 片5 (关于页): same model-side sheet contract as the account page —
+    /// 播放设置入口置旗,smoke probe 直接呈现同一面。
+    var isAboutPresented: Bool {
+        get { presentedSheet?.id == PlayerSheet.about.id }
+        set { setSheet(.about, isPresented: newValue) }
+    }
+
+    /// 片5 (封面放大): the zoom viewer is a cover-over-cover, not a
+    /// PlayerSheet — the presenting artwork stage binds it, and the smoke
+    /// probe raises the same flag the tap gesture sets.
+    var isCoverZoomPresented = false
 
     var shouldLoadSubtitles: Bool {
         (mode == .video && isSubtitlesOn) || (track.lyrics.isEmpty && presentedSheet?.id == PlayerSheet.lyrics.id)

@@ -369,6 +369,9 @@ struct PlayerPreferencesView: View {
             // feat 112: 账号页入口——置旗走独立 sheet(同 smoke probe 的
             // 呈现路径),不用 NavigationLink 嵌套栈。
             Button("账号") { player.isAccountPresented = true }
+            // 片5: 关于页入口——同账号页的独立 sheet 旗,smoke probe
+            // 走同一条呈现路径。
+            Button("关于") { player.isAboutPresented = true }
             NavigationLink("B 站字幕登录") {
                 SubtitleLoginView()
             }
@@ -660,5 +663,70 @@ struct CoinSheetView: View {
             hint = "投币失败，稍后再试"
         }
         busy = false
+    }
+}
+
+/// 片5 (关于页): PlayerSheet.about 的内容面——版本行 + 数据来源说明。
+/// 自包 NavigationStack + 完成 按钮（sheet-bare-presentation 教训），
+/// 呈现契约与账号页同族：播放设置"关于"入口置旗，smoke probe 走
+/// 同一条独立 sheet 路径。
+struct AboutSheet: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("关于本应用") {
+                    LabeledContent("版本", value: Self.version)
+                    LabeledContent("数据来源", value: "哔哩哔哩")
+                    LabeledContent("界面参考", value: "YouTube Music")
+                }
+                Section {
+                    Text("本应用为个人使用而构建，音频与元数据均来自哔哩哔哩站内资源，仅供个人离线欣赏。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("关于")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") {
+                        player.isAboutPresented = false
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 片5 (封面放大): fullscreen artwork viewer over the audio cover —
+/// tap anywhere folds back to the player. The image is the same AsyncImage
+/// payload as the stage, just unscaled by the card frame; dismissal writes
+/// the model flag so smoke probe raises/lowers the same surface.
+struct CoverZoomViewer: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            AsyncImage(url: player.track.artworkURL) { image in
+                image.resizable().scaledToFit()
+            } placeholder: {
+                Image(systemName: "music.note")
+                    .font(.system(size: 44).weight(.light))
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+            .padding(16)
+        }
+        .onTapGesture {
+            player.isCoverZoomPresented = false
+            dismiss()
+        }
     }
 }
