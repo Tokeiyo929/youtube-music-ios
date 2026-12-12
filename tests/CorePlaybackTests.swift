@@ -54,6 +54,7 @@ struct CorePlaybackTests {
         danmakuHeatChecks()
         danmakuListChecks()
         danmakuSenderChecks()
+        danmakuMergeChecks()
         descTimestampsChecks()
         queueSortChecks()
         videoGravityChecks()
@@ -1651,6 +1652,49 @@ struct CorePlaybackTests {
         ], "a plain line stays one text segment")
         precondition(BiliVideoDetail.descSegments("").isEmpty, "an empty line yields nothing")
         precondition(BiliVideoDetail.descTimestamps("").isEmpty, "an empty desc yields no stamps")
+    }
+
+    static func danmakuMergeChecks() {
+        func entry(_ seconds: Double, _ text: String, sender: String = "U00") -> Danmaku {
+            Danmaku(seconds: seconds, mode: 1, color: 16777215, text: text, sender: sender)
+        }
+        // 同文本窗内折叠: 3 行 run 折成 1 行, dupCount 承载行长, 行头身份
+        // (seconds/sender) 保留——seek 落在房间第一次说它的时刻。
+        let run = DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(4, "DM00"), entry(9, "DM00")])
+        precondition(run.count == 1 && run[0].dupCount == 3,
+            "three same-text comments inside the window collapse into one row of three")
+        precondition(run[0].seconds == 0 && run[0].sender == "U00",
+            "the merged row keeps the run head's identity")
+        // 不同文本间隔夹着重复: 各自独立, 不跨文本折叠。
+        let mixed = DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(4, "DM01"), entry(8, "DM00")])
+        precondition(mixed.count == 3 && mixed.allSatisfy { $0.dupCount == 1 },
+            "different texts between the repeats keep every comment")
+        // 超 window 不折叠: 40-0 > 30。
+        let spaced = DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(40, "DM00")])
+        precondition(spaced.count == 2 && spaced[1].dupCount == 1,
+            "a repeat past the window opens a new row")
+        // 刻意钉门 (≤ 语义): 间隔恰等于 window 折叠, 30.1 不折叠。
+        precondition(DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(30, "DM00")]).count == 1,
+            "a repeat exactly at the window edge still collapses")
+        precondition(DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(30.1, "DM00")]).count == 2,
+            "a repeat just past the window edge opens a new row")
+        // 慢滴: 窗口按 run 头比较而非上一条——0/10/20 为一 run, 31-0>30
+        // 另起 run, 32 归入 31 的 run。
+        let drip = DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(10, "DM00"), entry(20, "DM00"), entry(31, "DM00"), entry(32, "DM00")])
+        precondition(drip.count == 2 && drip[0].dupCount == 3 && drip[1].dupCount == 2,
+            "the window counts from the run head, so a slow drip splits rows")
+        // 单条与空表: 单条 dupCount=1, 空表折叠为空。
+        let single = DanmakuSettings.mergedByContent([entry(5, "DM07")])
+        precondition(single.count == 1 && single[0].dupCount == 1, "a lone comment stays one row of one")
+        precondition(DanmakuSettings.mergedByContent([]).isEmpty, "an empty list merges to nothing")
+        // 列表通路: 合并源过 listRows, dupCount 进行体。
+        let rows = DanmakuSettings.listRows(DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(2, "DM00"), entry(3, "DM01")]),
+                                            blocked: [], senders: [], offset: 0)
+        precondition(rows.count == 2 && rows[0].dupCount == 2 && rows[1].dupCount == 1,
+            "listRows carries the merged run size into the rows")
+        // 合并只看内容不看发送者: 不同 sender 同文本照样折叠。
+        precondition(DanmakuSettings.mergedByContent([entry(0, "DM00", sender: "U00"), entry(2, "DM00", sender: "U01")]).count == 1,
+            "merging is by text only, whatever the sender")
     }
 
     static func danmakuHeatChecks() {

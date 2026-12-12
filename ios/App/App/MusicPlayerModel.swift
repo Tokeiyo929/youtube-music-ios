@@ -1455,6 +1455,22 @@ final class MusicPlayerModel {
         note("danmaku seeded n=\(seeded.count)")
     }
 
+    /// feat 169 弹幕列表合并相同内容: test-only — appends three repeats of
+    /// the harness seed's DM00 comment at seconds 4/9/14, all inside the
+    /// 30-second merge window of the seconds-0 head, so the merged list
+    /// shows the DM00 row once with an x4 badge where the raw list shows
+    /// four rows. Must run after harnessSeedDanmaku.
+    func harnessSeedDanmakuDupes() {
+        guard ProcessInfo.processInfo.arguments.contains("-autoSmoke") else { return }
+        var seeded = danmaku
+        for (index, second) in [4.0, 9.0, 14.0].enumerated() {
+            seeded.append(Danmaku(seconds: second, mode: 1, color: 0xFFFFFF, text: "DM00", sender: "U0\(index % 3)"))
+        }
+        seeded.sort { $0.seconds < $1.seconds }
+        danmaku = seeded
+        note("danmaku dupes seeded n=\(seeded.count)")
+    }
+
     /// Test-only seed for the smoke tour's 57-captions capture: the sample
     /// archive's real CC list is empty (probe would show no cue), so the
     /// shot would prove nothing about the overlay. Seeds ASCII lines every
@@ -4399,6 +4415,16 @@ final class MusicPlayerModel {
         note("danmaku heat \(on ? "开" : "关")")
     }
 
+    /// feat 169 弹幕列表合并相同内容: the list panel's collapse toggle,
+    /// the same setter a harness probe drives — the flag lands in
+    /// UserDefaults and the list re-derives on the next render.
+    func setDanmakuListMerge(_ on: Bool) {
+        guard on != danmakuListMerge else { return }
+        danmakuListMerge = on
+        UserDefaults.standard.set(on, forKey: "danmaku_list_merge")
+        note("danmaku list merge \(on ? "开" : "关")")
+    }
+
     /// feat 49 画面比例: the fullscreen controls' gravity chip writes
     /// through here — the same setter a harness probe drives — so the
     /// mode lands in UserDefaults and the video layer re-derives its
@@ -4584,6 +4610,11 @@ final class MusicPlayerModel {
     /// renders when the archive is non-empty, so the flag costs nothing on
     /// tracks without danmaku.
     private(set) var danmakuHeatOn = (UserDefaults.standard.object(forKey: "danmaku_heat") as? Bool) ?? true
+    /// feat 169 弹幕列表合并相同内容: the list panel's duplicate-collapse
+    /// toggle, persisted like the danmaku knobs. Defaults off — the list
+    /// opens showing every comment, so the flag costs nothing until the
+    /// drawer opts into merging.
+    private(set) var danmakuListMerge = (UserDefaults.standard.object(forKey: "danmaku_list_merge") as? Bool) ?? false
     /// feat 49 画面比例: the fullscreen controls' gravity chip ("适应全屏" /
     /// "裁切填充"). Seeds sanitize whatever UserDefaults holds like the
     /// danmaku knobs, so a mangled stored value opens at the fit default.

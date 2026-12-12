@@ -1312,6 +1312,13 @@ extension MusicHomeView {
             // +清 drawer/list 键净零; done.txt 单点终局承接 (168 承接 167)。
             print("HARNESS danmakuSenderProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDanmakuSenderProbe() }
+        }, danmakuMergeProbe: {
+            // 169-danmaku-merge (feat 169) 尾窗: 168 移交链尾后走双拍——
+            // merge 开后 DM00 四条折一行带 x4 徽章 (拍1), merge 关后恢复
+            // 4 行独立 (拍2); 还原关 fullscreen+清 drawer/list 键净零;
+            // done.txt 单点终局承接 (169 承接 168)。
+            print("HARNESS danmakuMergeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDanmakuMergeProbe() }
         })
     }
 
@@ -7794,6 +7801,52 @@ extension MusicHomeView {
         // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
         // done.txt 单点终局 (168 承接 167)——链尾最后一只 finishSmoke。
         TestHarness.writeMarker(mode: "smoke", name: "168-danmaku-sender-panel-restored")
+        // done.txt 终局移交 169: finishSmoke 摘调用随链尾生长迁移 (fa90ceb 契约)。
+    }
+
+    /// 169-danmaku-merge: 弹幕列表合并相同内容净零双拍——种 DM00 重复 3 条
+    /// (4/9/14s, 都在 0s 头的 30s 合并窗内), merge 开后列表 DM00 行折叠成
+    /// 一行带 x4 徽章 (拍1), merge 关后恢复 4 行独立 (拍2); 还原关 merge
+    /// + 关 fullscreen + 清 drawer/list 键净零。判据走 note, 无网络腿。
+    func runDanmakuMergeProbe() async {
+        // 链门: 168 的 restored marker (双门分离契约)。
+        print("HARNESS danmakuMergeProbe: waiting for 168 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("168-danmaku-sender-panel-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: merge 旗跨 launch 回默认关 (种子态敏感页免重激活)。
+        player.setDanmakuListMerge(false)
+        player.harnessSeedDanmaku()
+        player.harnessSeedDanmakuDupes()
+        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
+        UserDefaults.standard.set(true, forKey: "danmaku_list_open")
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 拍1: merge 开——DM00 四条折一行带 x4 徽章, 其余行不变。
+        player.setDanmakuListMerge(true)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.note("merge on raw=\(player.danmaku.count) merged=\(DanmakuSettings.mergedByContent(player.danmaku).count) expected=raw-3")
+        TestHarness.writeMarker(mode: "smoke", name: "169-danmaku-merge")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("169-danmaku-merge") { cont.resume() }
+        }
+        // 拍2: merge 关——恢复 4 行独立 DM00。
+        player.setDanmakuListMerge(false)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.note("merge off raw=\(player.danmaku.count) merged=\(DanmakuSettings.mergedByContent(player.danmaku).count) expected=merged=raw")
+        TestHarness.writeMarker(mode: "smoke", name: "169-danmaku-merge-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("169-danmaku-merge-2") { cont.resume() }
+        }
+        // 还原: 关 fullscreen + 清 drawer/list 键; merge 已在拍2 置回关, 净零。
+        isVideoFullscreen = false
+        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
+        UserDefaults.standard.removeObject(forKey: "danmaku_list_open")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("merge probe done restored merge=\(player.danmakuListMerge ? 1 : 0) expected=0")
+        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
+        // done.txt 单点终局 (169 承接 168)——链尾最后一只 finishSmoke。
+        TestHarness.writeMarker(mode: "smoke", name: "169-danmaku-merge-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

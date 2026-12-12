@@ -209,6 +209,11 @@ struct Danmaku: Equatable {
     let color: Int
     let text: String
     var sender: String = ""
+    /// feat 169 弹幕列表合并相同内容: the merged run's size — one means
+    /// the comment stands alone. A var with a default so the memberwise
+    /// initializer keeps compiling every pre-169 construction site (same
+    /// design as Danmaku.sender).
+    var dupCount: Int = 1
 }
 
 /// Parses Bilibili's dm/list.so XML (Foundation-only, core-testable): one
@@ -432,6 +437,33 @@ enum DanmakuSettings {
         /// with a default so the memberwise initializer keeps compiling
         /// every pre-168 construction site (same design as Danmaku.sender).
         var sender: String = ""
+        /// feat 169: the merged run's size, carried straight from the
+        /// merged source — one means the row stands alone (no badge).
+        var dupCount: Int = 1
+    }
+
+    /// feat 169 弹幕列表合并相同内容: collapses runs of same-text comments
+    /// within `window` seconds of the run's head into one comment whose
+    /// dupCount carries the run size — the row keeps the earliest comment's
+    /// identity (its seconds/mode/color/sender), so a merged run still
+    /// seeks to where the room first said it. The input must already be in
+    /// the parser's time order (DanmakuParser.parse sorts); the window
+    /// counts from the run's head, not the previous member, so a slow drip
+    /// of repeats stays one row rather than growing an unbounded tail. The
+    /// overlay keeps rendering every comment — this only shapes the list
+    /// panel, where repeated spam reads as one line plus an "xN" badge.
+    static func mergedByContent(_ danmaku: [Danmaku], window: Double = 30) -> [Danmaku] {
+        var out: [Danmaku] = []
+        for comment in danmaku {
+            if let last = out.last,
+               last.text == comment.text,
+               comment.seconds - last.seconds <= window {
+                out[out.count - 1].dupCount += 1
+            } else {
+                out.append(comment)
+            }
+        }
+        return out
     }
 
     /// The list panel's rows: the same keyword filter the overlay applies
@@ -451,7 +483,7 @@ enum DanmakuSettings {
         return danmaku
             .filter { survivesKeywords($0.text, blocked: blocked) }
             .filter { survivesSender($0.sender, blocked: senders) }
-            .map { DanmakuListRow(seconds: $0.seconds + sanitized, text: $0.text, color: $0.color, sender: $0.sender) }
+            .map { DanmakuListRow(seconds: $0.seconds + sanitized, text: $0.text, color: $0.color, sender: $0.sender, dupCount: $0.dupCount) }
             .filter { $0.seconds >= 0 }
     }
 

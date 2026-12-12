@@ -270,6 +270,10 @@ private struct DanmakuSettingsDrawer: View {
     /// out, so the chips are the only way back).
     let blockedSenders: Set<String>
     let onToggleSender: (String) -> Void
+    /// feat 169 列表合并相同内容: persisted on the model like 高能条 —
+    /// the chip writes through the model's setter, so the choice survives
+    /// relaunch and the list re-derives on the next render.
+    @Binding var mergeOn: Bool
     @State private var keywordDraft = ""
     // feat 105 发送行的色板/模式选择：会话态不持久化（B 站网页同构），
     // 关抽屉即复位；发送闭包把两个值一起带走。
@@ -319,6 +323,12 @@ private struct DanmakuSettingsDrawer: View {
             chipRow(title: "弹幕列表", label: showsList ? "开" : "关") {
                 withAnimation(.easeInOut(duration: 0.15)) { showsList.toggle() }
             }
+            // feat 169 列表合并相同内容: the collapse toggle only shapes
+            // the list panel below — the overlay keeps rendering every
+            // comment either way.
+            chipRow(title: "合并相同内容", label: mergeOn ? "开" : "关") {
+                mergeOn.toggle()
+            }
             if showsList {
                 danmakuListSection
             }
@@ -345,7 +355,11 @@ private struct DanmakuSettingsDrawer: View {
     /// same keyword filter as the overlay and the 校时 shift; the height
     /// cap keeps the drawer a bottom card even in a busy room.
     private var danmakuListSection: some View {
-        let rows = DanmakuSettings.listRows(danmaku, blocked: keywords, senders: blockedSenders, offset: offset)
+        // feat 169: the merge shapes the source before the shared filter —
+        // merged runs ride the same keyword/sender gates and 校时 shift as
+        // every comment, and the run's head keeps the seek instant.
+        let source = mergeOn ? DanmakuSettings.mergedByContent(danmaku) : danmaku
+        let rows = DanmakuSettings.listRows(source, blocked: keywords, senders: blockedSenders, offset: offset)
         return Group {
             if rows.isEmpty {
                 Text("这条视频还没有弹幕")
@@ -373,6 +387,14 @@ private struct DanmakuSettingsDrawer: View {
                                             .lineLimit(1)
                                         Spacer(minLength: 0)
                                     }
+                                }
+                                // feat 169: the merged run's size badge —
+                                // only runs above one carry it, so the
+                                // unmerged list renders byte-identical.
+                                if row.dupCount > 1 {
+                                    Text("x\(row.dupCount)")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.white.opacity(0.7))
                                 }
                                 // feat 168: the dm attribute line's sender,
                                 // dimmed like the clock; the 屏蔽 capsule
@@ -959,7 +981,11 @@ struct VideoFullscreenView: View {
                                       // model's persisted mirror like the
                                       // keywords above.
                                       blockedSenders: model.danmakuBlockedSenders,
-                                      onToggleSender: { model.toggleDanmakuSenderBlock($0) })
+                                      onToggleSender: { model.toggleDanmakuSenderBlock($0) },
+                                      // feat 169: the merge toggle rides the
+                                      // same persisted-setter family as 高能条.
+                                      mergeOn: Binding(get: { model.danmakuListMerge },
+                                                       set: { model.setDanmakuListMerge($0) }) )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let frame = model.capturedFrame {
