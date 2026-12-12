@@ -1235,10 +1235,38 @@ enum CloudBackupKey {
 /// a residential IP with this cookie are the only egress that gets real
 /// CC lyrics (the worker's egress IP is 412-blocked by bilibili, so
 /// proxying through it is dead).
+///
+/// 单用户装机即登录(feat 170):仓库内恒是占位串(非真凭据);CI 在
+/// build-ios.yml 的烘焙步骤把占位串替换成 secrets.BILI_SESSDATA /
+/// secrets.BILI_JCT 的值(无 secret 时替换成空串)后编译,真凭据只存
+/// 在于 CI 构建,不进仓库。装机后第
+/// 一次读到空存储就从烘焙值播种进 UserDefaults,用户从此无需再在缓存
+/// 设置粘贴。smoke/autotest 车道(-autoSmoke/-autoTest 启动参)恒不播
+/// 种——那两道车道靠未登录分支出确定性文案,且带凭据会把探针的点赞/
+/// 评论/关注变成对真实账号的写操作。
+enum BiliBakedCredentials {
+    static let sessdata = "__BILI_BAKED_SESSDATA__"
+    static let jct = "__BILI_BAKED_JCT__"
+
+    /// 存储为空(nil)且烘焙值非空且不是漏替换的占位串时播种一次。
+    /// 运行侧手贴/清除的值永远优先:存储非空则不动。
+    @discardableResult
+    static func seedIfEmpty(storageKey: String, baked: String, defaults: UserDefaults = .standard) -> Bool {
+        let raw = baked.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, !raw.hasPrefix("__BILI_BAKED") else { return false }
+        let arguments = ProcessInfo.processInfo.arguments
+        guard !arguments.contains("-autoSmoke"), !arguments.contains("-autoTest") else { return false }
+        guard defaults.string(forKey: storageKey) == nil else { return false }
+        defaults.set(raw, forKey: storageKey)
+        return true
+    }
+}
+
 enum BiliSessdataKey {
     static let storageKey = "bilibili_sessdata"
 
     static func value(defaults: UserDefaults = .standard) -> String? {
+        BiliBakedCredentials.seedIfEmpty(storageKey: storageKey, baked: BiliBakedCredentials.sessdata, defaults: defaults)
         let raw = defaults.string(forKey: storageKey) ?? ""
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
@@ -1263,6 +1291,7 @@ enum BiliJctKey {
     static let storageKey = "bilibili_jct"
 
     static func value(defaults: UserDefaults = .standard) -> String? {
+        BiliBakedCredentials.seedIfEmpty(storageKey: storageKey, baked: BiliBakedCredentials.jct, defaults: defaults)
         let raw = defaults.string(forKey: storageKey) ?? ""
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed

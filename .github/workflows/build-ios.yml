@@ -10,6 +10,24 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Bake B站 credentials from secrets
+        env:
+          BILI_SESSDATA: ${{ secrets.BILI_SESSDATA }}
+          BILI_JCT: ${{ secrets.BILI_JCT }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          p = pathlib.Path("ios/App/App/CatalogModels.swift")
+          s = p.read_text(encoding="utf-8")
+          def lit(v):
+              return v.replace("\\", "\\\\").replace('"', '\\"')
+          s = s.replace("__BILI_BAKED_SESSDATA__", lit(os.environ.get("BILI_SESSDATA", "").strip()))
+          s = s.replace("__BILI_BAKED_JCT__", lit(os.environ.get("BILI_JCT", "").strip()))
+          if "__BILI_BAKED" in s:
+              raise SystemExit("credential placeholder survived baking")
+          p.write_text(s, encoding="utf-8")
+          print("baked credentials present:", bool(os.environ.get("BILI_SESSDATA", "").strip()))
+          PY
       - name: Core playback self test
         timeout-minutes: 5
         run: |
