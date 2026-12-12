@@ -94,7 +94,7 @@ struct HistoryPage: View {
                      removeFromHistory: { player.removePlayHistory(bvid: bvid) })
         } else {
             let item = BiliSearchItem(bvid: bvid, title: title ?? bvid, author: "",
-                                      durationSeconds: 0, pic: cover.flatMap(URL.init(string:)), play: 0)
+                                      durationSeconds: 0, pic: cover.flatMap(BiliSearch.httpsPic), play: 0)
             CollectionTrackRow(item: item, isCurrent: player.track.bvid == bvid,
                                removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
                 await player.playSearchResult(item, album: "播放历史")
@@ -178,7 +178,7 @@ struct SavedTracksPage: View {
         } else {
             title = LocalListenLater.title(for: bvid) ?? bvid
         }
-        let cover = track?.artworkURL ?? (kind == .listenLater ? LocalListenLater.pic(for: bvid).flatMap(URL.init(string:)) : nil)
+        let cover = track?.artworkURL ?? (kind == .listenLater ? LocalListenLater.pic(for: bvid).flatMap(BiliSearch.httpsPic) : nil)
         let item = BiliSearchItem(bvid: bvid, title: title, author: track?.artist ?? "",
                                   durationSeconds: 0, pic: cover, play: 0)
         let current = track.map { player.track.mediaID == $0.mediaID } ?? (player.track.bvid == bvid)
