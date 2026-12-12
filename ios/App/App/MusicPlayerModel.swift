@@ -47,6 +47,7 @@ enum PlayerSheet: Identifiable {
         case .favoritesImport: "favoritesImport"
         case .artists: "artists"
         case .albums: "albums"
+        case .stats: "stats"
         #if DEBUG
         case .fixturePlaylist: "fixturePlaylist"
         #endif
