@@ -1657,7 +1657,7 @@ final class MusicPlayerModel {
             } catch {
                 guard !Task.isCancelled, subtitleRequest?.id == id else { return }
                 subtitleLoadState = .failed
-                note("subtitles failed \(error.localizedDescription)")
+                note("subtitles failed \(PlaybackState.failureText(for: error))")
             }
         }
         subtitleRequest = (id, task)

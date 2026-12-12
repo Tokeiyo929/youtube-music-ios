@@ -1267,18 +1267,28 @@ enum BiliSessdataKey {
 
     static func value(defaults: UserDefaults = .standard) -> String? {
         BiliBakedCredentials.seedIfEmpty(storageKey: storageKey, baked: BiliBakedCredentials.sessdata, defaults: defaults)
-        let raw = defaults.string(forKey: storageKey) ?? ""
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        let normalized = normalize(defaults.string(forKey: storageKey) ?? "")
+        return normalized.isEmpty ? nil : normalized
     }
 
     static func save(_ value: String, defaults: UserDefaults = .standard) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        let normalized = normalize(value)
+        if normalized.isEmpty {
             defaults.removeObject(forKey: storageKey)
         } else {
-            defaults.set(trimmed, forKey: storageKey)
+            defaults.set(normalized, forKey: storageKey)
         }
+    }
+
+    /// 从浏览器 devtools 整对复制的粘贴常带 "SESSDATA=" 前缀——原样入库
+    /// 会让 Cookie 头变成 "SESSDATA=SESSDATA=…",服务端解析为无效值
+    /// (字幕/收藏全落登录墙形状)。读写两侧都归一,旧坏粘贴读时自愈。
+    static func normalize(_ value: String) -> String {
+        var s = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.lowercased().hasPrefix("sessdata=") {
+            s = String(s.dropFirst("sessdata=".count)).trimmingCharacters(in: .whitespaces)
+        }
+        return s
     }
 }
 
@@ -1292,18 +1302,26 @@ enum BiliJctKey {
 
     static func value(defaults: UserDefaults = .standard) -> String? {
         BiliBakedCredentials.seedIfEmpty(storageKey: storageKey, baked: BiliBakedCredentials.jct, defaults: defaults)
-        let raw = defaults.string(forKey: storageKey) ?? ""
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        let normalized = normalize(defaults.string(forKey: storageKey) ?? "")
+        return normalized.isEmpty ? nil : normalized
     }
 
     static func save(_ value: String, defaults: UserDefaults = .standard) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        let normalized = normalize(value)
+        if normalized.isEmpty {
             defaults.removeObject(forKey: storageKey)
         } else {
-            defaults.set(trimmed, forKey: storageKey)
+            defaults.set(normalized, forKey: storageKey)
         }
+    }
+
+    /// 同 BiliSessdataKey.normalize 的粘贴前缀 hazard,这里剥 "bili_jct="。
+    static func normalize(_ value: String) -> String {
+        var s = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.lowercased().hasPrefix("bili_jct=") {
+            s = String(s.dropFirst("bili_jct=".count)).trimmingCharacters(in: .whitespaces)
+        }
+        return s
     }
 }
 

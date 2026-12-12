@@ -1883,7 +1883,13 @@ final class BiliDirectClient {
             let url = URL(string: "https://api.bilibili.com/x/player/wbi/v2?\(query)")!
             let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/", cookie: cookie))
             if let list = Self.decodeSubtitleList(data) {
-                return try await pickAndLoad(list)
+                if list.rows.isEmpty, list.needLogin {
+                    // 登录墙:need_login_subtitle=true 且清单恒空。两腿
+                    // 同墙,再打降级腿只会复现同一形状——直接显性失败,
+                    // 让 UI 挂"需要登录"而不是静默"暂无歌词"。
+                    throw BiliDirectError.needLogin
+                }
+                return try await pickAndLoad(list.rows)
             }
             let challenge = BiliSearch.isChallenge(data)
             print("SUBTITLE signed decode fail challenge=\(challenge): \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1894,7 +1900,10 @@ final class BiliDirectClient {
             print("SUBTITLE fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badSubtitleResponse
         }
-        return try await pickAndLoad(list)
+        if list.rows.isEmpty, list.needLogin {
+            throw BiliDirectError.needLogin
+        }
+        return try await pickAndLoad(list.rows)
     }
 
     /// feat 100: CC 字幕的登录墙腿 — 未登录 player/v2 回 need_login_subtitle
@@ -1927,25 +1936,31 @@ final class BiliDirectClient {
         return cues
     }
 
-    /// 解析 player/v2 的字幕清单: nil = 结构坏(风控/异形), 空 = 该视频
-    /// 无 CC。core 测试 fixture 走同一入口。
-    static func decodeSubtitleList(_ data: Data) -> [(lan: String, subtitleURL: String)]? {
+    /// 解析 player/v2 的字幕清单: nil = 结构坏(风控/异形), rows 空 +
+    /// needLogin=false = 该视频无 CC(合法空); rows 空 + needLogin=true
+    /// = 登录墙(need_login_subtitle, 凭据缺失或失效), 调用方显性抛
+    /// needLogin 而不是静默"暂无歌词"。core 测试 fixture 走同一入口。
+    static func decodeSubtitleList(_ data: Data) -> (rows: [(lan: String, subtitleURL: String)], needLogin: Bool)? {
         struct Payload: Decodable {
             struct Subtitle: Decodable {
                 let lan: String?
                 let subtitleURL: String?
                 enum CodingKeys: String, CodingKey { case lan, subtitleURL = "subtitle_url" }
             }
-            struct Box: Decodable { let subtitles: [Subtitle]? }
+            struct Box: Decodable {
+                let subtitles: [Subtitle]?
+                let needLoginSubtitle: Bool?
+                enum CodingKeys: String, CodingKey { case subtitles, needLoginSubtitle = "need_login_subtitle" }
+            }
             let subtitle: Box?
             enum CodingKeys: String, CodingKey { case subtitle = "data" }
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
-        let rows = payload.subtitle?.subtitles ?? []
-        return rows.compactMap { row in
+        let rows = (payload.subtitle?.subtitles ?? []).compactMap { row in
             guard let subtitleURL = row.subtitleURL else { return nil }
             return (lan: row.lan ?? "", subtitleURL: subtitleURL)
         }
+        return (rows, payload.subtitle?.needLoginSubtitle ?? false)
     }
 
     /// 解析 aisubtitle JSON: {body: [{from,to,content}]} → SubtitleCue
