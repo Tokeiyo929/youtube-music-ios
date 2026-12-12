@@ -687,16 +687,8 @@ final class MusicPlayerModel {
     /// recognition result. nil leaves the real recognizer path untouched.
     var harnessVoiceTranscript: String?
 
-    /// Test-only: 134-search-hotlist's hot-word seed (the
-    /// harnessSearchQuery contract — state exists before presentation,
-    /// consumed exactly once at the search view's empty-state load). nil
-    /// leaves the real search/square fetch untouched. CI gaia downgrades
-    /// the live hot list to an empty result ("空成功"), so the smoke
-    /// capture rides synthetic words instead of the network leg.
-    var harnessHotSearchWords: [String]?
-
     /// Test-only: 135-region-chart's region ranking seed (the
-    /// harnessHotSearchWords contract — armed before the chip tap,
+    /// harnessSearchQuery contract — armed before the chip tap,
     /// consumed exactly once by the region chip's load path). nil leaves
     /// the live ranking/region fetch untouched. The endpoint is guest-free
     /// (no wbi, no cookie), but CI's gaia shape for this family is

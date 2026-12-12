@@ -1072,13 +1072,6 @@ extension MusicHomeView {
             // 侧门走 note 链, 净零还原; finishSmoke 终局自 132 移交。
             print("HARNESS searchDurationProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchDurationProbe() }
-        }, searchHotProbe: {
-            // 134-search-hotlist (feat 134 搜索空态热词榜) 尾窗: harness
-            // 种子自驱双拍 (06-queue-filter 模式) — 空态热词行拍 + 首行
-            // 词的 runSearch 落地拍, 行渲染/消费经 harnessHotSearchWords
-            // 侧门走 note 链, 净零还原; finishSmoke 终局自 133 移交。
-            print("HARNESS searchHotProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSearchHotProbe() }
         }, searchRegionProbe: {
             // 135-search-region (feat 135 音乐区分区榜) 尾窗: harness
             // 种子自驱 (06-queue-filter 模式) — ranking/region 免签可达
@@ -1086,7 +1079,7 @@ extension MusicHomeView {
             // harnessRegionRankRows 侧门直注三行合成行, 验 seed 掀面
             // (probe 够不到视图本地 @State chip, 消费点 onAppear 直接翻
             // chartShowsRegion) + 行渲染 + 一次性消费, 净零还原;
-            // finishSmoke 终局自 134 移交。
+            // finishSmoke 终局自 133 移交。
             print("HARNESS searchRegionProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchRegionProbe() }
         }, seasonSaveProbe: {
@@ -6110,71 +6103,9 @@ extension MusicHomeView {
         player.harnessSearchDuration = nil
         player.harnessSearchResults = nil
         player.note("duration probe done restored")
-        // done.txt 终局已移交 134-search-hotlist (fa90ceb 契约: 移交=摘调
-        // 用, 中间窗抢跑 finish 会杀链)——本窗只落 restored marker 供
-        // 134 的链门消费。
+        // done.txt 终局在链尾 (fa90ceb 契约: 移交=摘调用, 中间窗抢跑
+        // finish 会杀链)——本窗只落 restored marker 供 135 的链门消费。
         TestHarness.writeMarker(mode: "smoke", name: "133-search-duration-restored")
-    }
-
-    // 134-search-hotlist (feat 134 搜索空态热词榜) 的净零双拍——harness
-    // 种子自驱模式 (06-queue-filter 契约): 热搜走空态 Section 的行点击
-    // 面, CI gaia 把 search/square 降成空结果 ("空成功"形状, 榜行数 0
-    // 才是降级信号), 所以拍1 经 harnessHotSearchWords 侧门直注三行热
-    // 词验榜行渲染+一次性消费; 拍2 用首行词重呈现验 runSearch 落地面
-    // (行数走 note 不做硬断言, 网络侧结果集不归 probe 裁决)。还原=关
-    // sheet+清种子侧门, 队列/播放全程未碰。finishSmoke 单点终局从 133
-    // 移交到此 (fa90ceb 契约: 移交=摘调用)。
-    private func runSearchHotProbe() async {
-        // 链门: 133 的 restored marker (双门分离契约)。
-        print("HARNESS searchHotProbe: waiting for 133 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("133-search-duration-restored", retries: 3840) { cont.resume() }
-        }
-        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
-        player.presentedSheet = nil
-        player.harnessSearchResults = nil
-
-        // 拍1: 空态热词榜——种子直注, 空态 Section 渲染三行热词。
-        print("HARNESS searchHotProbe: beat1 seed hot words"); fflush(stdout)
-        player.harnessHotSearchWords = ["probe hot one", "probe hot two", "probe hot three"]
-        player.isSearchPresented = true
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        let consumed = player.harnessHotSearchWords == nil
-        print("HARNESS searchHotProbe: beat1 presented consumed=\(consumed)"); fflush(stdout)
-        player.note("hot list seeded consumed=\(consumed)")
-        TestHarness.writeMarker(mode: "smoke", name: "134-search-hotlist")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("134-search-hotlist") { cont.resume() }
-        }
-
-        // 拍2: 首行热词的提交落地面——tap 行走的同一 runSearch 函数带
-        // 词重呈现, 结果行数只走 note (网络侧结果集不归 probe 裁决)。
-        player.isSearchPresented = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS searchHotProbe: beat2 seed query=probe hot one"); fflush(stdout)
-        player.harnessSearchQuery = "probe hot one"
-        player.isSearchPresented = true
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
-        let beat2Rows = player.harnessSearchResults?.count ?? -1
-        print("HARNESS searchHotProbe: beat2 rows=\(beat2Rows)"); fflush(stdout)
-        player.note("hot tap rows=\(beat2Rows)")
-        TestHarness.writeMarker(mode: "smoke", name: "134-search-hotlist-tap")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("134-search-hotlist-tap") { cont.resume() }
-        }
-
-        // 还原: 关 sheet + 清种子/侧门, 净零。队列/播放本 probe 全程未碰。
-        player.isSearchPresented = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessSearchQuery = nil
-        player.harnessSearchDuration = nil
-        player.harnessHotSearchWords = nil
-        player.harnessSearchResults = nil
-        player.note("hot probe done restored")
-        // done.txt 终局已移交 135-search-region (fa90ceb 契约: 移交=摘调
-        // 用, 中间窗抢跑 finish 会杀链)——本窗只落 restored marker 供
-        // 135 的链门消费。
-        TestHarness.writeMarker(mode: "smoke", name: "134-search-hotlist-restored")
     }
 
     // 135-search-region (feat 135 音乐区分区榜) 的净零单拍——harness
@@ -6183,13 +6114,13 @@ extension MusicHomeView {
     // harnessRegionRankRows 侧门直注三行合成行, 验 seed 掀面 (probe
     // 够不到视图本地 @State chip, 消费点 onAppear 直接翻
     // chartShowsRegion) + 行渲染 + 一次性消费; 还原=关 sheet+清侧门,
-    // 队列/播放全程未碰。finishSmoke 单点终局从 134 移交到此 (fa90ceb
+    // 队列/播放全程未碰。finishSmoke 单点终局从 133 移交到此 (fa90ceb
     // 契约: 移交=摘调用)。
     private func runSearchRegionProbe() async {
-        // 链门: 134 的 restored marker (双门分离契约)。
-        print("HARNESS searchRegionProbe: waiting for 134 restored marker"); fflush(stdout)
+        // 链门: 133 的 restored marker (双门分离契约)。
+        print("HARNESS searchRegionProbe: waiting for 133 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("134-search-hotlist-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("133-search-duration-restored", retries: 3840) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil

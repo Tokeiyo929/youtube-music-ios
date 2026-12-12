@@ -191,7 +191,7 @@ struct PlaybackState {
         case .needLogin: return "需要登录 B 站后才能使用此功能"
         case .badNavResponse, .badSearchResponse, .badPageListResponse, .badSubtitleResponse,
              .badViewResponse, .badStatResponse, .badCommentsResponse, .badSpaceResponse,
-             .badRelatedResponse, .badRankingResponse, .badHotSearchResponse, .badFavResponse,
+             .badRelatedResponse, .badRankingResponse, .badFavResponse,
              .badBvid:
             return "风控可能拦下了这次请求，稍后再试"
         case nil: return "网络请求失败，请检查网络后重试"

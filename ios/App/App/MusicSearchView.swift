@@ -109,11 +109,6 @@ struct MusicSearchView: View {
     @State private var preciousLoaded = false
     @State private var preciousLoading = false
     @State private var preciousFailure = false
-    /// 空态热词榜（YTM Trending searches 的同位面）：失败静默收场，不占
-    /// 重试面——它是空态的点缀，历史列表与榜单才是主体。
-    @State private var hotWords: [BiliHotWord] = []
-    @State private var hotLoaded = false
-    @State private var hotLoading = false
     @FocusState private var fieldFocused: Bool
     /// feat 147 语音搜索面：麦克风按钮 → 识别会话 → cleanup 落词的同片
     /// 三个状态。CI 模拟器没有麦克风，种子走 harnessVoiceTranscript 在
@@ -616,32 +611,6 @@ struct MusicSearchView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .listRowBackground(Color.clear)
             }
-            if hotLoading {
-                Section {
-                    ProgressView("正在加载热搜")
-                }
-            } else if !hotWords.isEmpty {
-                // 134-search-hotlist：空态热词行（B站热搜榜），tap 即以
-                // keyword 提交搜索——YTM Trending searches 的同位交互。
-                Section("B站热搜") {
-                    ForEach(Array(hotWords.enumerated()), id: \.offset) { pair in
-                        Button {
-                            runSearch(pair.element.keyword)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Text("\(pair.offset + 1)")
-                                    .font(.footnote.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(pair.offset < 3 ? Color.orange : Color.secondary)
-                                    .frame(minWidth: 18)
-                                Text(pair.element.keyword)
-                                    .foregroundStyle(Color.primary)
-                                Spacer()
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-                }
-            }
             Section {
                 ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -770,11 +739,9 @@ struct MusicSearchView: View {
             }
         }
         .task { await loadChart() }
-        .task { await loadHotWords() }
         // 135 分区榜种子自驱：probe 够不到视图本地 @State chip，所以
         // 侧门在出现即跑的消费点直接掀 region 面——armed 即翻旗+触发
-        // loadRegion（loadRegion 内消费一次即清，harnessHotSearchWords
-        // 契约同款）。
+        // loadRegion（loadRegion 内消费一次即清）。
         .task {
             if player.harnessRegionRankRows != nil {
                 chartShowsRegion = true
@@ -793,33 +760,6 @@ struct MusicSearchView: View {
                 chartShowsPrecious = true
                 loadPrecious()
             }
-        }
-    }
-
-    private func loadHotWords() async {
-        guard !hotLoaded, !hotLoading else { return }
-        hotLoading = true
-        defer { hotLoading = false }
-        // 134-search-hotlist harness seed: the harnessSearchDuration
-        // contract — armed before presentation, consumed exactly once
-        // here. CI gaia downgrades the live search/square leg to an empty
-        // result, so the smoke capture rides synthetic words instead.
-        if let seeds = player.harnessHotSearchWords {
-            player.harnessHotSearchWords = nil
-            hotWords = seeds.enumerated().map { pair in
-                BiliHotWord(keyword: pair.element, heatScore: 1000 - pair.offset)
-            }
-            hotLoaded = true
-            return
-        }
-        do {
-            let fetched = try await BiliDirectClient.shared.hotSearch()
-            guard !Task.isCancelled else { return }
-            hotWords = fetched
-            hotLoaded = true
-        } catch {
-            guard !Task.isCancelled else { return }
-            hotLoaded = true // 失败静默收场：不出重试面
         }
     }
 
@@ -912,8 +852,8 @@ struct MusicSearchView: View {
 
     /// 135 分区榜拉取：免签端点无 wbi 无降级腿，失败/空数组都归
     /// regionFailure 渲染重试面，与 loadLatest 的 Task 包装同款。
-    /// harnessRegionRankRows 侧门沿 harnessHotSearchWords 契约：armed
-    /// before presentation，这里消费一次即清，真网络腿不碰。
+    /// harnessRegionRankRows 侧门：armed before presentation，这里消费
+    /// 一次即清，真网络腿不碰。
     private func loadRegion() {
         guard !regionLoaded, !regionLoading else { return }
         regionLoading = true

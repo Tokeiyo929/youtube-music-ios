@@ -1043,57 +1043,6 @@ enum BiliRanking {
     }
 }
 
-// MARK: - 搜索热词(feat 134)
-
-/// 搜索空态热词行（YTM 空态 Trending searches 的同位面）。search/square
-/// 是全站热度榜不筛音乐，keyword 原样入行；show_name/icon/uri/goto 可
-/// 空不保。行键只保 keyword+heat_score，排序吃 heat_score。
-struct BiliHotWord: Equatable {
-    let keyword: String
-    let heatScore: Int
-}
-
-enum BiliHotSearch {
-    /// data.trending.list 是 data 下嵌两层的数组（related 一层、ranking
-    /// 一层），行可 null；keyword 漂移/空行剔除，heat_score 缺失按 0。
-    /// 榜单契约是 heat_score 降序但不赌远端排序——解码后本地稳定重排。
-    /// 纯函数，core 测试钉嵌层/null/类型漂移/重排四面。
-    static func decodeWords(_ data: Data) -> [BiliHotWord]? {
-        struct Row: Decodable {
-            let keyword: String?
-            let heatScore: Int?
-            private enum Keys: String, CodingKey {
-                case keyword
-                case heatScore = "heat_score"
-            }
-            init(from decoder: Decoder) throws {
-                let c = try decoder.container(keyedBy: Keys.self)
-                keyword = try c.decodeIfPresent(String.self, forKey: .keyword)
-                if let n = try? c.decodeIfPresent(Int.self, forKey: .heatScore) {
-                    heatScore = n
-                } else if let s = try? c.decodeIfPresent(String.self, forKey: .heatScore),
-                          let n = Int(s) {
-                    heatScore = n
-                } else {
-                    heatScore = nil
-                }
-            }
-        }
-        struct Trending: Decodable { let list: [Row?]? }
-        struct Payload: Decodable {
-            struct PayloadData: Decodable { let trending: Trending? }
-            let data: PayloadData?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              let rows = payload.data?.trending?.list else { return nil }
-        return rows.compactMap { row in
-            guard let row, let keyword = row.keyword, !keyword.isEmpty else { return nil }
-            return BiliHotWord(keyword: keyword, heatScore: row.heatScore ?? 0)
-        }
-        .sorted { $0.heatScore > $1.heatScore }
-    }
-}
-
 /// 音乐区分区榜（135）：x/web-interface/ranking/region rid=28。行形状
 /// 平铺——author/play/duration/pic 全在顶层（related 是 owner/stat 嵌
 /// 套），无 cid，入队走 RemoteTrackRow 的 cid 兜底链与最新投稿同款。
@@ -1754,21 +1703,6 @@ final class BiliDirectClient {
         return rows
     }
 
-    /// 搜索热词榜：search/square 免签可达（2026-12-11 探针 code:0，10 行
-    /// keyword/heat_score）。空行数组即降级信号（gaia code:0 空成功形状
-    /// 同款），调用方 catch 后按无热词渲染，不影响历史列表与榜单。
-    func hotSearch() async throws -> [BiliHotWord] {
-        let url = URL(string: "https://api.bilibili.com/x/web-interface/search/square?limit=10")!
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/")
-        )
-        guard let words = BiliHotSearch.decodeWords(data), !words.isEmpty else {
-            print("HOT decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badHotSearchResponse
-        }
-        return words
-    }
-
     /// 音乐区分区榜（135）：ranking/region rid=28 day=1 免签可达（
     /// 2026-12-11 探针 code:0 十一行，duration 平铺字符串无 cid）。
     /// 行数 0 即降级信号，与 rankingChart 同契约。
@@ -1823,7 +1757,7 @@ final class BiliDirectClient {
     }
 
     /// UP主合集货架（feat 138）：x/polymer/web-space/home/seasons_list。
-    /// 免签名端点（同 ranking/hotSearch 族，wbi 不拦），referer 挂
+    /// 免签名端点（同 ranking 族，wbi 不拦），referer 挂
     /// space 域对齐 web 前台。一页 page_size=20（货架横滚，绝大多数
     /// UP 主一页装下；翻页属后续）。行解析失败归空货架由调用侧降级。
     func seasonsList(mid: UInt64) async throws -> [BiliSeasonSummary] {
@@ -2392,7 +2326,6 @@ enum BiliDirectError: Error {
     case badSpaceResponse
     case badRelatedResponse
     case badRankingResponse
-    case badHotSearchResponse
     case badFavResponse
     case needLogin
     case badBvid
