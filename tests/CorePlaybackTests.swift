@@ -3620,6 +3620,16 @@ struct CorePlaybackTests {
         CloudBackupKey.save("   ", defaults: defaults)
         precondition(CloudBackupKey.token(defaults: defaults) == nil, "a blank save erases the key — a mistyped token never lingers")
 
+        // 设备播放次数同步默认开 (记录播放是这个 app 的第一目的):
+        // 未写键 = 开; 只有显式写过 false 才关; 显式 true 也读真。
+        precondition(CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "an unset sync flag defaults to ON")
+        defaults.set(false, forKey: CloudBackupKey.devicePlaySyncKey)
+        precondition(!CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "an explicit opt-out stays off")
+        defaults.set(true, forKey: CloudBackupKey.devicePlaySyncKey)
+        precondition(CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "an explicit opt-in reads true")
+        defaults.removeObject(forKey: CloudBackupKey.devicePlaySyncKey)
+        precondition(CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "removing the key returns to the ON default")
+
         let body = PlaylistCloudBackup.uploadBody(payload: "备份文本")
         precondition(body != nil, "the upload body serializes")
         let bodyJSON = try! JSONSerialization.jsonObject(with: body!) as? [String: String]

@@ -14,7 +14,7 @@ struct PlaylistBackupView: View {
     }
 
     @Environment(MusicPlayerModel.self) private var player
-    @AppStorage(CloudBackupKey.devicePlaySyncKey) private var syncPlaybackOnThisDevice = false
+    @AppStorage(CloudBackupKey.devicePlaySyncKey) private var syncPlaybackOnThisDevice = true
     @State private var cloudToken = CloudBackupKey.token() ?? ""
     @State private var cloudStatus: String?
     @State private var cloudBusy = false
