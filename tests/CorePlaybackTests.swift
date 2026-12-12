@@ -321,6 +321,13 @@ struct CorePlaybackTests {
         LocalDislikeStore.toggle("BV11113zgENH", defaults: defaults)
         precondition(LocalDislikeStore.isDisliked("BV11113zgENH", defaults: defaults), "dislikes are per-track")
         precondition(!LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "the like store stays untouched")
+        // like-side clear must be targeted, not a flip: clearing an
+        // undisliked track is a no-op (the old toggle call planted a
+        // thumbs-down on every fresh like), clearing a disliked one removes it.
+        precondition(!LocalDislikeStore.clearing("BV1d6Et6WE8E", defaults: defaults), "clearing an undisliked track reports no removal")
+        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "clearing must never add a dislike")
+        precondition(LocalDislikeStore.clearing("BV11113zgENH", defaults: defaults), "clearing a disliked track removes it")
+        precondition(!LocalDislikeStore.isDisliked("BV11113zgENH", defaults: defaults), "the cleared track leaves the store")
     }
 
     /// Resume positions (LocalResumePosition): the offset decision skips

@@ -447,6 +447,18 @@ enum LocalDislikeStore {
     static func disliked(defaults: UserDefaults = .standard) -> Set<String> {
         Set(defaults.stringArray(forKey: storageKey) ?? [])
     }
+
+    /// 点赞侧清踩用的定向清除：有踩才摘，缺席键原样返回不落盘。
+    /// like 清踩绝不能走 toggle——翻转语义会给未踩行反加一踩
+    /// （a0c2a6f 批量收藏路径已点名绕开，单行路径同坑）。
+    @discardableResult
+    static func clearing(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
+        guard disliked(defaults: defaults).contains(bvid) else { return false }
+        var set = disliked(defaults: defaults)
+        set.remove(bvid)
+        defaults.set(Array(set), forKey: storageKey)
+        return true
+    }
 }
 
 /// 屏蔽歌手（YouTube Music 的队列行长按 → 屏蔽歌手）：an artist-name

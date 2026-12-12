@@ -4684,8 +4684,9 @@ final class MusicPlayerModel {
 
     func toggleLike() {
         let liked = LocalLikeStore.toggle(track.bvid, title: track.title)
-        if liked {
-            LocalDislikeStore.toggle(track.bvid) // liking clears the thumbs-down
+        // Liking clears the thumbs-down, but only when one is actually
+        // there — the old flip call planted a dislike on fresh tracks.
+        if liked, LocalDislikeStore.clearing(track.bvid) {
             dislikedBvids = LocalDislikeStore.disliked()
         }
         likedBvids = LocalLikeStore.liked()
@@ -4711,8 +4712,9 @@ final class MusicPlayerModel {
     /// Same store, same Smart Downloads bump as the playing-row button.
     func toggleLike(bvid: String) {
         let liked = LocalLikeStore.toggle(bvid, title: queue.first { $0.bvid == bvid }?.title)
-        if liked {
-            LocalDislikeStore.toggle(bvid) // liking clears the thumbs-down
+        // Same guarded clear as the playing-row toggle: a like must never
+        // plant a thumbs-down on an undisliked row.
+        if liked, LocalDislikeStore.clearing(bvid) {
             dislikedBvids = LocalDislikeStore.disliked()
         }
         likedBvids = LocalLikeStore.liked()
