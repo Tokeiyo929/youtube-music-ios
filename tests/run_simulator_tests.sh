@@ -21,7 +21,10 @@ rm -f "$directory"/done.txt "$directory"/result.txt "$directory"/now-* "$directo
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 xcrun simctl launch --console "$udid" "$bundle" "$argument" > "$mode-console.txt" 2>&1 &
 pid=$!
-for ((second=0; second<900; second++)); do
+# 1200s: the probe chain keeps growing (167/168/169 ride 166's tail), and
+# 48909882760 proved 900s expires mid-restore with the last screenshots
+# done but the restored marker and done.txt never landing.
+for ((second=0; second<1200; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
 # 46872177096 proved the app loses foreground within seconds of launch
