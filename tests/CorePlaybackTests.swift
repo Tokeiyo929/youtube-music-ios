@@ -76,10 +76,8 @@ struct CorePlaybackTests {
         aliasStoreChecks()
         playlistCoverStoreChecks()
         localDislikeStoreChecks()
-        resumePositionChecks()
         introSkipChecks()
         outroSkipChecks()
-        resumeCandidatesChecks()
         playHistoryChecks()
         playHistoryRemoveChecks()
         playHistoryGroupChecks()
@@ -330,61 +328,20 @@ struct CorePlaybackTests {
         precondition(!LocalDislikeStore.isDisliked("BV11113zgENH", defaults: defaults), "the cleared track leaves the store")
     }
 
-    /// Resume positions (LocalResumePosition): the offset decision skips
-    /// intros and near-finished tracks, the store persists per-track in the
-    /// injected defaults suite, bucketed saves throttle writes, and a
-    /// finished track's entry goes away.
-    static func resumePositionChecks() {
-        precondition(LocalResumePosition.resumeOffset(saved: nil, duration: 300) == nil, "nothing saved restarts")
-        precondition(LocalResumePosition.resumeOffset(saved: 2, duration: 300) == nil, "an intro-sized offset restarts")
-        precondition(LocalResumePosition.resumeOffset(saved: 5, duration: 300) == 5, "the minimum offset resumes")
-        precondition(LocalResumePosition.resumeOffset(saved: 120, duration: 300) == 120, "a mid-track offset resumes")
-        precondition(LocalResumePosition.resumeOffset(saved: 295, duration: 300) == nil, "a near-finished offset restarts")
-        precondition(LocalResumePosition.resumeOffset(saved: 300, duration: 0) == 300, "an unknown duration still resumes")
-        let suite = "coretest.resume.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let part1 = DemoTrack.MediaID(bvid: "BV1d6Et6WE8E", cid: 1)
-        let part2 = DemoTrack.MediaID(bvid: part1.bvid, cid: 2)
-        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == nil, "fresh track has no offset")
-        defaults.set([part1.bvid: 90.0], forKey: LocalResumePosition.storageKey)
-        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == nil, "ambiguous legacy offsets stay unused")
-        precondition(LocalResumePosition.position(for: part1, allowLegacy: { true }, defaults: defaults) == 90,
-                     "an unambiguous old track can resume")
-        LocalResumePosition.save(part1, seconds: 75, defaults: defaults)
-        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == 75)
-        precondition(LocalResumePosition.position(for: part2, allowLegacy: { true }, defaults: defaults) == nil,
-                     "saving a part retires the unqualified position")
-        LocalResumePosition.saveBucketed(part2, seconds: 14, defaults: defaults)
-        precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 10, "bucketed saves round down")
-        LocalResumePosition.saveBucketed(part2, seconds: 17.5, defaults: defaults)
-        precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 10, "an unchanged bucket writes nothing")
-        LocalResumePosition.saveBucketed(part2, seconds: 21, defaults: defaults)
-        precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 20, "a new bucket persists")
-        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == 75, "parts keep independent offsets")
-        LocalResumePosition.remove(part1, defaults: defaults)
-        LocalResumePosition.remove(part1, defaults: defaults)
-        precondition(LocalResumePosition.position(for: part1, defaults: defaults) == nil, "the finished part restarts")
-        precondition(LocalResumePosition.position(for: part2, defaults: defaults) == 20, "removal leaves other parts intact")
-    }
-
-    /// Intro skip (LocalIntroSkip): the start-position policy is resume
-    /// first — a surviving resume point (even a clamped-out nil from
-    /// resumeOffset means "no surviving point") defers to intro skip only
-    /// when the choice is armed, and the tail margin keeps short tracks
-    /// whole. An unknown duration applies unclamped like resume. The store
-    /// persists the single integer key, reads clamp out-of-family values to
-    /// off, and writes outside the choice family are refused.
+    /// Intro skip (LocalIntroSkip): the start-position policy is one-shot
+    /// — the armed choice applies its offset once at playback start and
+    /// never consults a saved position, because the app keeps none (feat
+    /// 109 removed). The tail margin keeps short tracks whole; an unknown
+    /// duration applies unclamped. The store persists the single integer
+    /// key, reads clamp out-of-family values to off, and writes outside
+    /// the choice family are refused.
     static func introSkipChecks() {
-        precondition(LocalIntroSkip.startOffset(resume: 120, seconds: 15, duration: 300) == nil, "a resume point outranks intro skip")
-        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 0, duration: 300) == nil, "the off choice skips nothing")
-        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 15, duration: 300) == 15, "a mid-track offset applies")
-        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 15, duration: 24.9) == nil, "a short track keeps its tail margin")
-        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 15, duration: 25) == 15, "the margin boundary exactly applies")
-        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 60, duration: 300) == 60, "the largest offset applies")
-        precondition(LocalIntroSkip.startOffset(resume: nil, seconds: 15, duration: 0) == 15, "an unknown duration applies unclamped")
+        precondition(LocalIntroSkip.startOffset(seconds: 0, duration: 300) == nil, "the off choice skips nothing")
+        precondition(LocalIntroSkip.startOffset(seconds: 15, duration: 300) == 15, "a mid-track offset applies")
+        precondition(LocalIntroSkip.startOffset(seconds: 15, duration: 24.9) == nil, "a short track keeps its tail margin")
+        precondition(LocalIntroSkip.startOffset(seconds: 15, duration: 25) == 15, "the margin boundary exactly applies")
+        precondition(LocalIntroSkip.startOffset(seconds: 60, duration: 300) == 60, "the largest offset applies")
+        precondition(LocalIntroSkip.startOffset(seconds: 15, duration: 0) == 15, "an unknown duration applies unclamped")
         let suite = "coretest.introskip.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             preconditionFailure("isolated defaults suite missing")
@@ -432,68 +389,6 @@ struct CorePlaybackTests {
         precondition(LocalOutroSkip.seconds(defaults: defaults) == 0, "a refused write leaves the clamp in place")
         LocalOutroSkip.set(seconds: 10, defaults: defaults)
         precondition(LocalOutroSkip.seconds(defaults: defaults) == 10, "the smallest armed choice persists")
-    }
-
-    /// Continue-playing shelf (LocalResumePosition.candidates): the offset
-    /// filter reuses resumeOffset's floor and tail margin, the order history
-    /// floats the most recently saved track first, installs without an
-    /// order history fall back to library order, and stale keys are skipped.
-    /// The save/remove writers keep the order list pruned and re-armed.
-    static func resumeCandidatesChecks() {
-        let base = DemoTrack.bilibiliSample
-        func row(_ title: String, _ cid: UInt64, _ duration: Double) -> DemoTrack {
-            DemoTrack(title: title, artist: base.artist, album: base.album, artworkURL: base.artworkURL,
-                      lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: base.bvid, cid: cid,
-                      duration: duration, version: base.version, lyricsTranslation: base.lyricsTranslation)
-        }
-        let alpha = row("甲", 1, 300)
-        let beta = row("乙", 2, 300)
-        let gamma = row("丙", 3, 300)
-        func key(_ track: DemoTrack) -> String { "\(track.bvid)/\(track.cid)" }
-        precondition(LocalResumePosition.candidates(tracks: [alpha], positions: [:]).isEmpty,
-                     "an empty store renders no shelf")
-        precondition(LocalResumePosition.candidates(tracks: [alpha], positions: [key(alpha): 2]).isEmpty,
-                     "an intro-sized breakpoint renders no shelf")
-        precondition(LocalResumePosition.candidates(tracks: [alpha], positions: [key(alpha): 295]).isEmpty,
-                     "a near-finished breakpoint renders no shelf")
-        precondition(LocalResumePosition.candidates(tracks: [alpha], positions: [key(alpha): 120]).count == 1,
-                     "a mid-track breakpoint renders the shelf")
-        let libraryOrder = LocalResumePosition.candidates(
-            tracks: [alpha, beta],
-            positions: [key(alpha): 60, key(beta): 90])
-        precondition(libraryOrder.map { $0.0.title } == ["甲", "乙"], "library order backs installs without history")
-        let recency = LocalResumePosition.candidates(
-            tracks: [alpha, beta],
-            positions: [key(alpha): 60, key(beta): 90],
-            orderedKeys: [key(beta), key(alpha)])
-        precondition(recency.map { $0.0.title } == ["乙", "甲"], "the order history floats the latest save first")
-        let stale = LocalResumePosition.candidates(
-            tracks: [alpha, beta, gamma],
-            positions: [key(alpha): 60, key(beta): 90, key(gamma): 100],
-            orderedKeys: [key(gamma), "BV1d6Et6WE8E/9", key(alpha)])
-        precondition(stale.map { $0.0.title } == ["丙", "甲", "乙"], "stale keys are skipped and library order drains the rest")
-        let missing = LocalResumePosition.candidates(
-            tracks: [alpha, beta],
-            positions: [key(beta): 90],
-            orderedKeys: [key(alpha), key(beta)])
-        precondition(missing.map { $0.0.title } == ["乙"], "an ordered key without a position is skipped")
-        // Writers keep the order list current: re-saving floats the key to
-        // the front and removing prunes it.
-        let suite = "coretest.resumeorder.\(UUID().uuidString)"
-        guard let orderDefaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { orderDefaults.removePersistentDomain(forName: suite) }
-        let first = DemoTrack.MediaID(bvid: "BV1d6Et6WE8E", cid: 11)
-        let second = DemoTrack.MediaID(bvid: "BV1d6Et6WE8E", cid: 12)
-        LocalResumePosition.save(first, seconds: 30, defaults: orderDefaults)
-        LocalResumePosition.save(second, seconds: 40, defaults: orderDefaults)
-        LocalResumePosition.save(first, seconds: 50, defaults: orderDefaults)
-        precondition(LocalResumePosition.recentKeyOrder(defaults: orderDefaults) ==
-                     ["BV1d6Et6WE8E/11", "BV1d6Et6WE8E/12"], "re-saving floats the key to the front")
-        LocalResumePosition.remove(first, defaults: orderDefaults)
-        precondition(LocalResumePosition.recentKeyOrder(defaults: orderDefaults) ==
-                     ["BV1d6Et6WE8E/12"], "removing prunes the order entry")
     }
 
     /// LocalQualityStore: nil until chosen, the pick persists, and clearing

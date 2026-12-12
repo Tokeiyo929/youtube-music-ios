@@ -1004,25 +1004,11 @@ extension MusicHomeView {
             // playing cursor migrates with them (the playing row lands
             // last); the note chain pins the playback order and index.
             // Restore writes the snapshot back and closes the sheet
-            // net-zero; the single finalizer moved on to 109 (its
-            // done.txt write is 109's own completion path). Body in
+            // net-zero; the single finalizer moved on to 110 (its
+            // done.txt write is 110's own completion path). Body in
             // runQueueSortProbe().
             print("HARNESS queueSortProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueSortProbe() }
-        }, resumeRowProbe: {
-            // 109-resume-row (feat 109 首页继续播放行): the home feed's
-            // Continue-playing shelf — waits for 108's restored marker
-            // (two-gate contract), snapshots the resume store (52's
-            // snapshot pair), clears and re-seeds one mid-track breakpoint
-            // (no play path — the store is written directly), bumps the
-            // shelf revision and drops the player presentation so the feed
-            // freezes with the shelf and its 上次播到 badge visible
-            // (99's feed precedent); the restore leg writes the store back
-            // and re-presents the player net-zero; finishSmoke's single
-            // finalizer moved here from 108 — its done.txt write is this
-            // probe's own completion path. Body in runResumeRowProbe().
-            print("HARNESS resumeRowProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runResumeRowProbe() }
         }, historyBucketProbe: {
             // 110-history-bucket: 历史页粒度切换 (日/周/月聚合) 尾窗,
             // 26-history-page 的免挂流种子/还原契约 + 双拍 (day → week)。
@@ -5532,81 +5518,9 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.harnessRestoreQueue(storedRows: pre.rows, storedIndex: pre.index, storedTrack: pre.track)
         player.note("sort probe done restored")
-        // done.txt 随 finalizer 走: 单点兜底移交 109 (fa90ceb 铁律:
-        // 摘调用不是写注释), restored marker 收尾 (109 的双门契约)。
+        // done.txt 随 finalizer 走: 单点兜底移交 110 (fa90ceb 铁律:
+        // 摘调用不是写注释), restored marker 收尾 (110 的双门契约)。
         TestHarness.writeMarker(mode: "smoke", name: "108-queue-sort-restored")
-    }
-
-    // 109-resume-row (feat 109 首页继续播放行): 首页 feed 继续播放 shelf
-    // 的净零探测——等 108 的 restored marker (双门契约), 快照断点 store
-    // (52 先例) 后清库重种一个曲目中段的断点 (免挂流契约: store 直写不
-    // 走 play 路径), harnessRefreshResumeShelf 翻 revision 锚让 shelf
-    // 重渲染 (UserDefaults 落笔不可观测, 65 的 harnessRefreshPlaylists
-    // 先例), 再落 isPlayerPresented 冻 feed (99 先例: 断点徽标 上次播到
-    // X:XX 的像素就是表面证据, 诊断栏只在 player 列渲染); 还原写回 store
-    // 快照 + 再呈 player 净零; done.txt 随 finalizer 走: finishSmoke
-    // 单点兜底在本 probe 的自身完成路径 (从 108 移交), restored marker
-    // 收尾 (链在此终结)。
-    func runResumeRowProbe() async {
-        print("HARNESS resumeRowProbe: waiting for 108 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("108-queue-sort-restored", retries: 3840) { cont.resume() }
-        }
-        // Store snapshot: positions dict + recency order (net-zero pair).
-        let defaults = UserDefaults.standard
-        let prePositions = defaults.dictionary(forKey: LocalResumePosition.storageKey) as? [String: Double] ?? [:]
-        let preOrder = defaults.stringArray(forKey: LocalResumePosition.orderKey) ?? []
-        let preCount = player.resumeCandidates().count
-        print("HARNESS resumeRowProbe: pre-candidates=\(preCount), reseeding store"); fflush(stdout)
-        defaults.removeObject(forKey: LocalResumePosition.storageKey)
-        defaults.removeObject(forKey: LocalResumePosition.orderKey)
-        // Seed one mid-track breakpoint on a real library row so the shelf
-        // matches it back (no play path — the store is written directly).
-        guard let seed = player.libraryTracks.first(where: { $0.duration >= 40 }) else {
-            player.note("resume probe: no library row to seed, capturing bare feed")
-            TestHarness.writeMarker(mode: "smoke", name: "109-resume-row")
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                TestHarness.waitForAck("109-resume-row") { cont.resume() }
-            }
-            player.note("resume probe done bare")
-            TestHarness.finishSmoke()
-            TestHarness.writeMarker(mode: "smoke", name: "109-resume-row-restored")
-            return
-        }
-        let at = max(8, seed.duration * 0.4)
-        LocalResumePosition.save(seed.mediaID, seconds: at)
-        player.harnessRefreshResumeShelf()
-        player.note("resume probe seed=\(seed.title) at=\(at) presenting feed")
-        player.isPlayerPresented = false
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        print("HARNESS resumeRowProbe: feed up candidates=\(player.resumeCandidates().count), writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "109-resume-row")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("109-resume-row") { cont.resume() }
-        }
-        // Teardown: write the store snapshot back, re-arm the shelf and
-        // re-present the player over the home tab — rows, cursor and
-        // sounding track all untouched (net-zero, 52's pair).
-        if prePositions.isEmpty {
-            defaults.removeObject(forKey: LocalResumePosition.storageKey)
-        } else {
-            defaults.set(prePositions, forKey: LocalResumePosition.storageKey)
-        }
-        if preOrder.isEmpty {
-            defaults.removeObject(forKey: LocalResumePosition.orderKey)
-        } else {
-            defaults.set(preOrder, forKey: LocalResumePosition.orderKey)
-        }
-        player.harnessRefreshResumeShelf()
-        player.selectedTab = .home
-        openPlayer()
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS resumeRowProbe: restored candidates=\(player.resumeCandidates().count)"); fflush(stdout)
-        player.note("resume probe done restored shelf=\(seed.title)@\(at)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底从本 probe 移交到
-        // 110 (链尾再迁, fa90ceb 铁律: 摘调用不是写注释), restored marker
-        // 只作 110 的链门。
-        TestHarness.writeMarker(mode: "smoke", name: "109-resume-row-restored")
     }
 
     // 110-history-bucket: 历史页日/周/月聚合粒度的净零尾窗——26-history-page
@@ -5620,11 +5534,11 @@ extension MusicHomeView {
     // 粒度走默认键直写 + 重呈现, 首帧即新聚合); 还原双向走 model 的
     // harness 方法, 粒度键一并回快照。全程无网络腿, 20s 外限不变。
     private func runHistoryBucketProbe() async {
-        // 链门: 109 的 restored marker (双门分离契约——同文件同瞬是 109
+        // 链门: 108 的 restored marker (双门分离契约——同文件同瞬是 108
         // restore 的放行凭证, 本窗等它落笔才开拍)。
-        print("HARNESS historyBucketProbe: waiting for 109 restored marker"); fflush(stdout)
+        print("HARNESS historyBucketProbe: waiting for 108 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("109-resume-row-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("108-queue-sort-restored", retries: 3840) { cont.resume() }
         }
         print("HARNESS historyBucketProbe probe: seeding history page (synthetic keys)"); fflush(stdout)
         let defaults = UserDefaults.standard
@@ -6433,10 +6347,10 @@ extension MusicHomeView {
 
     // 140-intro-skip (feat 140 跳过片头): 链尾单拍净零探测——
     // harnessApplyIntroSkip(15) 在在播曲上重挂一次 start-position 政策
-    // (先清该曲 resume 点, 断 resume 胜出旁路), 接线内部 note "intro skip
+    // (一次成型, 无既有断点可争), 接线内部 note "intro skip
     // at 15s" 是判据; 免挂流态时钟非有限, seek 走 requestedStartTime 延迟
-    // 落位不构成画面证据, 判据走 note 链; 还原偏好归 0 (关) 并把该曲
-    // resume 点原样摘除; done.txt 终局自 139 移交。
+    // 落位不构成画面证据, 判据走 note 链; 还原偏好归 0 (关);
+    // done.txt 终局自 139 移交。
     func runIntroSkipProbe() async {
         // 链门: 139 的 restored marker (双门分离契约)。
         print("HARNESS introSkipProbe: waiting for 139 restored marker"); fflush(stdout)
@@ -6444,22 +6358,18 @@ extension MusicHomeView {
             TestHarness.waitForMarker("139-search-precious-restored", retries: 3840) { cont.resume() }
         }
 
-        // 拍1: 重挂政策——清在播曲 resume 点 (防既有断点抢跑), 15s 直注。
-        let mounted = player.track.mediaID
-        let savedResume = LocalResumePosition.position(for: mounted)
-        LocalResumePosition.remove(mounted)
+        // 拍1: 重挂政策, 15s 直注。
         player.harnessApplyIntroSkip(seconds: 15)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        print("HARNESS introSkipProbe: applied seconds=15 hadResume=\(savedResume != nil) elapsed=\(player.elapsedSeconds)"); fflush(stdout)
-        player.note("intro skip probe applied seconds=15 hadResume=\(savedResume != nil)")
+        print("HARNESS introSkipProbe: applied seconds=15 elapsed=\(player.elapsedSeconds)"); fflush(stdout)
+        player.note("intro skip probe applied seconds=15")
         TestHarness.writeMarker(mode: "smoke", name: "140-intro-skip")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("140-intro-skip") { cont.resume() }
         }
 
-        // 还原: 偏好归 0 (关), resume 点原样归还, 不再重挂政策 (免二次 seek)。
+        // 还原: 偏好归 0 (关), 不再重挂政策 (免二次 seek)。
         LocalIntroSkip.set(seconds: 0)
-        if let savedResume { LocalResumePosition.save(mounted, seconds: savedResume) }
         player.note("intro skip probe done restored")
         // done.txt 终局移交 141 (单点随链生长迁移, 链尾唯一持有者)。
         TestHarness.writeMarker(mode: "smoke", name: "140-intro-skip-restored")

@@ -149,7 +149,7 @@
 - account B站 nav 解码三件套
 - fav 账号收藏夹 picker(导入收藏夹选 B 站文件夹)
 - history 播放历史日/周/月聚合粒度
-- home 继续播放行(断点 shelf 最近优先)
+- ~~home 继续播放行~~ 已整体移除(音乐类 app 不应记住播放位置;store/首页 shelf/烟测窗/钉测全链摘净,140 跳过片头同步改为一次性 start-position 政策)
 - queue 队列自动排序(标题/艺人/时长)
 - danmaku 弹幕高能条 / 发送行色板与滚动模式 / 抽屉发送行
 - bilibili 关注 UP主(relation/modify)

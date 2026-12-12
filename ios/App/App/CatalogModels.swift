@@ -1445,121 +1445,11 @@ enum PlaylistCloudBackup {
     }
 }
 
-/// Resume positions are stored per playable part. Bare video IDs belong to older versions.
-enum LocalResumePosition {
-    static let storageKey = "local_resume_seconds"
-    /// Companion recency list for the continue-playing shelf: partKeys,
-    /// most recently saved first. Empty on installs that predate it.
-    static let orderKey = "local_resume_order"
-
-    static func resumeOffset(saved: Double?, duration: Double, minimum: Double = 5, tailMargin: Double = 10) -> Double? {
-        guard let saved, saved.isFinite, saved >= minimum else { return nil }
-        guard duration <= 0 || saved <= duration - tailMargin else { return nil }
-        return saved
-    }
-
-    static func saveBucketed(_ track: DemoTrack.MediaID, seconds: Double, defaults: UserDefaults = .standard) {
-        save(track, seconds: (seconds / 10).rounded(.down) * 10, defaults: defaults)
-    }
-
-    static func save(_ track: DemoTrack.MediaID, seconds: Double, defaults: UserDefaults = .standard) {
-        guard seconds.isFinite, seconds >= 0 else { return }
-        var positions = all(defaults: defaults)
-        let key = partKey(track)
-        let removedLegacy = positions.removeValue(forKey: track.bvid) != nil
-        guard removedLegacy || positions[key] != seconds else { return }
-        positions[key] = seconds
-        defaults.set(positions, forKey: storageKey)
-        // Recency shelf: the continue-playing row reads this order (most
-        // recently saved first) so a fresh breakpoint floats to the front.
-        // Keys whose position vanished are pruned here.
-        let existing = defaults.stringArray(forKey: orderKey) ?? []
-        let pruned = existing.filter { $0 != key && positions[$0] != nil }
-        defaults.set([key] + pruned, forKey: orderKey)
-    }
-
-    static func remove(_ track: DemoTrack.MediaID, defaults: UserDefaults = .standard) {
-        var positions = all(defaults: defaults)
-        let removedLegacy = positions.removeValue(forKey: track.bvid) != nil
-        let removedPart = positions.removeValue(forKey: partKey(track)) != nil
-        guard removedLegacy || removedPart else { return }
-        defaults.set(positions, forKey: storageKey)
-        let key = partKey(track)
-        let existing = defaults.stringArray(forKey: orderKey) ?? []
-        let pruned = existing.filter { $0 != key && positions[$0] != nil }
-        if pruned.count != existing.count { defaults.set(pruned, forKey: orderKey) }
-    }
-
-    /// Saved breakpoints keyed by `bvid/cid`; the continue-playing shelf
-    /// matches these back to library tracks. Exposed for the UI layer,
-    /// which cannot reach the private reader.
-    static func savedPositions(defaults: UserDefaults = .standard) -> [String: Double] {
-        all(defaults: defaults)
-    }
-
-    /// Keys ordered most-recently-saved first; empty when no order history
-    /// exists (older installs predate the shelf), which callers read as
-    /// "fall back to library order".
-    static func recentKeyOrder(defaults: UserDefaults = .standard) -> [String] {
-        let order = defaults.stringArray(forKey: orderKey) ?? []
-        let positions = all(defaults: defaults)
-        return order.filter { positions[$0] != nil }
-    }
-
-    /// The continue-playing shelf: saved breakpoints mapped back to library
-    /// tracks, filtered to offsets worth resuming (resumeOffset's 5 s floor
-    /// and 10 s tail margin), most recently saved first when an order
-    /// history exists and library order otherwise. Keys without a matching
-    /// library track are skipped.
-    static func candidates(tracks: [DemoTrack], positions: [String: Double],
-                           orderedKeys: [String]? = nil) -> [(DemoTrack, Double)] {
-        var byKey: [String: (DemoTrack, Double)] = [:]
-        for track in tracks {
-            let key = partKey(track.mediaID)
-            guard let saved = positions[key],
-                  let offset = resumeOffset(saved: saved, duration: track.duration) else { continue }
-            byKey[key] = (track, offset)
-        }
-        var result: [(DemoTrack, Double)] = []
-        func drainInLibraryOrder() {
-            for track in tracks {
-                let key = partKey(track.mediaID)
-                if let entry = byKey.removeValue(forKey: key) { result.append(entry) }
-            }
-        }
-        if let order = orderedKeys, !order.isEmpty {
-            for key in order {
-                if let entry = byKey.removeValue(forKey: key) { result.append(entry) }
-            }
-            drainInLibraryOrder()
-        } else {
-            drainInLibraryOrder()
-        }
-        return result
-    }
-
-    static func position(for track: DemoTrack.MediaID, allowLegacy: () -> Bool = { false },
-                         defaults: UserDefaults = .standard) -> Double? {
-        let positions = all(defaults: defaults)
-        if let seconds = positions[partKey(track)] { return seconds }
-        if let legacy = positions[track.bvid], allowLegacy() { return legacy }
-        return nil
-    }
-
-    private static func partKey(_ track: DemoTrack.MediaID) -> String { "\(track.bvid)/\(track.cid)" }
-
-    private static func all(defaults: UserDefaults) -> [String: Double] {
-        let raw = defaults.dictionary(forKey: storageKey) ?? [:]
-        return raw.compactMapValues { ($0 as? NSNumber)?.doubleValue }
-    }
-}
-
 /// Global intro-skip preference (YouTube Music's podcast "skip intro"):
-/// every mount whose start-position policy has no surviving resume point
-/// begins at the configured offset. 0 encodes "off", so one key carries the
-/// whole setting; reads clamp out-of-family values back to off. Kept here
-/// so the Foundation-only core test layer can exercise the policy with an
-/// isolated defaults suite, exactly like LocalResumePosition.
+/// every fresh mount begins at the configured offset. 0 encodes "off", so
+/// one key carries the whole setting; reads clamp out-of-family values back
+/// to off. Kept here so the Foundation-only core test layer can exercise
+/// the policy with an isolated defaults suite.
 enum LocalIntroSkip {
     static let secondsKey = "local_intro_skip_seconds"
     static let allowedChoices = [0, 10, 15, 30, 60]
@@ -1574,14 +1464,12 @@ enum LocalIntroSkip {
         defaults.set(seconds, forKey: secondsKey)
     }
 
-    /// Start-position policy mirroring the resume clamp: a surviving resume
-    /// point wins; otherwise the offset applies only when the tail margin
+    /// Start-position policy: the offset applies only when the tail margin
     /// still leaves room. An unknown duration (<= 0) applies unclamped —
-    /// the seek defers through requestedStartTime until the item is ready,
-    /// same as resume.
-    static func startOffset(resume: Double?, seconds: Int, duration: Double,
+    /// the seek defers through requestedStartTime until the item is ready.
+    static func startOffset(seconds: Int, duration: Double,
                             tailMargin: Double = 10) -> Double? {
-        guard resume == nil, seconds > 0 else { return nil }
+        guard seconds > 0 else { return nil }
         guard duration <= 0 || Double(seconds) <= duration - tailMargin else { return nil }
         return Double(seconds)
     }

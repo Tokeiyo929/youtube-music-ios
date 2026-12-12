@@ -351,27 +351,6 @@ final class MusicPlayerModel {
     private(set) var libraryTracks: [DemoTrack] = []
     @ObservationIgnored private var libraryOffsets: [DemoTrack.MediaID: Int] = [:]
 
-    /// Tracked revision the smoke harness bumps after writing the resume
-    /// store directly: UserDefaults writes aren't observable, so the shelf
-    /// needs an anchor flip to re-render (65's harnessRefreshPlaylists
-    /// precedent).
-    private(set) var resumeShelfRevision = 0
-
-    /// Continue-playing shelf for the home feed: saved breakpoints mapped to
-    /// library tracks, most recently saved first (LocalResumePosition's
-    /// order history) and library order for older installs. Reads
-    /// UserDefaults on demand; the isPlaying anchor keeps the row refreshing
-    /// across pause/track changes so a just-saved breakpoint floats up.
-    func resumeCandidates() -> [(DemoTrack, Double)] {
-        _ = isPlaying
-        _ = resumeShelfRevision
-        return LocalResumePosition.candidates(tracks: libraryTracks,
-                                              positions: LocalResumePosition.savedPositions(),
-                                              orderedKeys: LocalResumePosition.recentKeyOrder())
-    }
-
-    /// Re-render hook for the smoke harness after direct store writes.
-    func harnessRefreshResumeShelf() { resumeShelfRevision += 1 }
     private var libraryFirstIndex: [String: Int] = [:]
     private var libraryBeforeFixture: [DemoTrack]?
 
@@ -465,8 +444,7 @@ final class MusicPlayerModel {
     @ObservationIgnored private var streamLoad: (id: UUID, intent: StreamIntent, task: Task<Void, Never>)?
     private var seekRequest: UUID?
     private var requestedStartTime: Double?
-    private var shouldRestoreResume = true
-    private var savedResumeBucket: Double = 0
+    private var shouldApplyIntroSkip = true
     private var countedSelection: UUID?
 
     init() {
@@ -977,12 +955,12 @@ final class MusicPlayerModel {
 
     /// Test-only intro-skip probe (140): writes the preference, re-arms the
     /// one-shot start-position policy on the sounding track, and lets the
-    /// resume/intro branch run — the resulting seek (or its requestedStart
-    /// deferral) is the evidence the diagnostic note records.
+    /// intro branch run — the resulting seek (or its requestedStart deferral)
+    /// is the evidence the diagnostic note records.
     func harnessApplyIntroSkip(seconds: Int) {
         LocalIntroSkip.set(seconds: seconds)
-        shouldRestoreResume = true
-        applyStoredResumeIfNeeded()
+        shouldApplyIntroSkip = true
+        applyIntroSkipIfNeeded()
     }
 
     /// Test-only detail probe (143): decodes the caller-supplied view-response
@@ -1672,8 +1650,7 @@ final class MusicPlayerModel {
         cancelStreamLoad()
         seekRequest = nil
         requestedStartTime = nil
-        shouldRestoreResume = true
-        savedResumeBucket = 0
+        shouldApplyIntroSkip = true
         isHoldSpeedActive = false
         abLoopStart = nil
         abLoopEnd = nil
@@ -1970,7 +1947,7 @@ final class MusicPlayerModel {
             pausePlayback()
         } else {
             if progress >= 1 { seek(to: 0) }
-            applyStoredResumeIfNeeded()
+            applyIntroSkipIfNeeded()
             let retry = isResolveFailed
             if retry {
                 isResolveFailed = false
@@ -1983,7 +1960,6 @@ final class MusicPlayerModel {
     }
 
     private func pausePlayback() {
-        saveResumePosition()
         playbackState.pause()
         audioPlayer.pause()
         videoPlayer.pause()
@@ -1995,24 +1971,12 @@ final class MusicPlayerModel {
         updateNowPlaying()
     }
 
-    private func applyStoredResumeIfNeeded() {
-        guard shouldRestoreResume else { return }
-        shouldRestoreResume = false
-        let id = track.mediaID
-        let saved = LocalResumePosition.position(for: id, allowLegacy: {
-            !libraryTracks.contains { $0.bvid == id.bvid && $0.cid != id.cid }
-                && !queue.contains { $0.bvid == id.bvid && $0.cid != id.cid }
-        })
-        let resume = LocalResumePosition.resumeOffset(saved: saved, duration: duration)
-        if let resume {
-            note("resume at \(Int(resume))s")
-            seek(to: resume)
-            return
-        }
-        // Intro skip rides the same one-shot start-position policy: only
-        // mounts with no surviving resume point honor it, and an explicit
-        // seek afterwards clears the armed flag as before.
-        let offset = LocalIntroSkip.startOffset(resume: resume, seconds: LocalIntroSkip.seconds(), duration: duration)
+    private func applyIntroSkipIfNeeded() {
+        guard shouldApplyIntroSkip else { return }
+        shouldApplyIntroSkip = false
+        // One-shot start-position policy: an explicit seek afterwards clears
+        // the armed flag as before.
+        let offset = LocalIntroSkip.startOffset(seconds: LocalIntroSkip.seconds(), duration: duration)
         if let offset {
             note("intro skip at \(Int(offset))s")
             seek(to: offset)
@@ -2447,14 +2411,11 @@ final class MusicPlayerModel {
         } else {
             restoreCrossfadeLoudness()
         }
-        // Park the outgoing track's position before leaving it; resume stores
-        // survive relaunches so reopening a long track continues where it left.
-        saveResumePosition()
         selectQueueIndex(index)
         prepareTrack(queue[index])
         if !isIncognitoOn { rememberTracks([track]) }
         note("switch \(track.bvid)")
-        if let seconds { seek(to: seconds) } else { applyStoredResumeIfNeeded() }
+        if let seconds { seek(to: seconds) } else { applyIntroSkipIfNeeded() }
         startPlayback()
         updateNowPlaying()
         await requestStreams()?.value
@@ -4100,14 +4061,6 @@ final class MusicPlayerModel {
         await playLibrary(indices: indices)
     }
 
-    /// Parks the current track's playhead in the resume store. Cheap enough
-    /// to call on every progress tick — the store buckets writes internally.
-    private func saveResumePosition() {
-        guard progress > 0, progress < 1 else { return }
-        LocalResumePosition.save(track.mediaID, seconds: elapsedSeconds)
-        savedResumeBucket = (elapsedSeconds / 10).rounded(.down)
-    }
-
     /// Mirrors LocalPlayHistory so the queue sheet observes changes; the
     /// store stays the source of truth across launches. The inline default
     /// keeps init's early self-calls legal before the load line.
@@ -4876,8 +4829,6 @@ final class MusicPlayerModel {
         audioPlayer.pause()
         videoPlayer.pause()
         updateNowPlaying()
-        // A finished track restarts from the top on the next open.
-        LocalResumePosition.remove(track.mediaID)
         // 播完本曲 beats every advance path, including repeat-one replay.
         if isStopAfterTrackArmed {
             isStopAfterTrackArmed = false
@@ -5051,17 +5002,13 @@ final class MusicPlayerModel {
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
         let target = max(seconds, 0)
-        shouldRestoreResume = false
+        shouldApplyIntroSkip = false
         if duration == 0, target > 0 {
             requestedStartTime = target
             return
         }
         requestedStartTime = nil
         playbackState.sync(seconds: target)
-        if target == 0 {
-            LocalResumePosition.remove(track.mediaID)
-            savedResumeBucket = 0
-        }
         seekActivePlayer()
         isCrossfadeFadingOut = false
         isCrossfadeFadingIn = false
@@ -5694,16 +5641,11 @@ final class MusicPlayerModel {
         // very tick. Placement after outro skip keeps the track-end semantics
         // first (tail silence ends the song rather than extending it); the
         // early return follows the A-B gate's discipline — the crossfade ramp
-        // and resume save below belong to the old position's math. The
+        // below belongs to the old position's math. The
         // decision body lives in skipSilenceGateTick(at:) so the smoke tail
         // window drives the same verdict (免挂流 CI 无真实播放时钟).
         if skipSilenceGateTick(at: seconds) { return }
         applyCrossfadeRamp(elapsed: seconds)
-        let bucket = (elapsedSeconds / 10).rounded(.down)
-        if bucket != savedResumeBucket, progress > 0, progress < 1 {
-            savedResumeBucket = bucket
-            LocalResumePosition.saveBucketed(track.mediaID, seconds: elapsedSeconds)
-        }
     }
 
     /// The 0.5 s sync tick drives both 曲间过渡 ramps: the fade-out arms once
