@@ -35,6 +35,7 @@ struct QueueView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         NavigationStack {
             VStack(spacing: 0) {
                 switch mode {
@@ -87,6 +88,37 @@ struct QueueView: View {
         .appColorScheme()
         .presentationDragIndicator(.visible)
         .overlay(alignment: .bottom) { removalUndoPill }
+        .overlay(alignment: .bottomTrailing) { queueJumpPill(proxy) }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { recenterCurrentRow(proxy) }
+        }
+        .onChange(of: player.currentQueueRowID) { _, _ in recenterCurrentRow(proxy) }
+        }
+    }
+
+    // feat 166 队列定位: browse 模式打开/切曲自动居中当前曲; 右下浮钮一键跳回。
+    private func recenterCurrentRow(_ proxy: ScrollViewProxy) {
+        guard mode == .browse, !player.queue.isEmpty else { return }
+        withAnimation { proxy.scrollTo(player.currentQueueRowID, anchor: .center) }
+    }
+
+    @ViewBuilder
+    private func queueJumpPill(_ proxy: ScrollViewProxy) -> some View {
+        if mode == .browse, player.queue.count > 1 {
+            Button {
+                recenterCurrentRow(proxy)
+            } label: {
+                Label("回到当前", systemImage: "arrow.down.to.line")
+                    .font(.footnote.weight(.semibold))
+            }
+            .labelStyle(.titleAndIcon)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(.thinMaterial, in: Capsule())
+            .padding(.trailing, 14)
+            .padding(.bottom, 44)
+        }
     }
 
     private var queueList: some View {
@@ -160,6 +192,7 @@ struct QueueView: View {
     private func queueRows(_ indices: [Int], upcomingIndex: Int? = nil) -> some DynamicViewContent {
         ForEach(player.queuePositions(indices), id: \.id) { row in
             queueRow(row.index, id: row.id, upcomingIndex: upcomingIndex)
+                .id(row.id)
         }
     }
 

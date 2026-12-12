@@ -1289,6 +1289,15 @@ extension MusicHomeView {
             // 单点终局承接 (165 承接 164)。
             print("HARNESS queueDurationProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueDurationProbe() }
+        }, queueJumpProbe: {
+            // 166-queue-jump (feat 166) 尾窗: 165 移交链尾后走双拍——
+            // 队列 sheet 打开自动居中当前曲 + 游标推进 onChange 跟随;
+            // 浮钮常显 (队列>1); 种子走 harnessSeedStatsQueue +
+            // harnessSetQueueIndex (免挂流零 play), 还原走
+            // harnessRestoreQueue 净零; done.txt 单点终局承接
+            // (166 承接 165)。
+            print("HARNESS queueJumpProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueJumpProbe() }
         })
     }
 
@@ -7640,6 +7649,52 @@ extension MusicHomeView {
         // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
         // done.txt 单点终局 (165 承接 164)——链尾最后一只 finishSmoke。
         TestHarness.writeMarker(mode: "smoke", name: "165-queue-duration-restored")
+        // done.txt 终局移交 166: finishSmoke 摘调用随链尾生长迁移 (fa90ceb 契约)。
+    }
+
+    // finishSmoke 单点终局从 165 移交到此 (fa90ceb 契约)。
+    func runQueueJumpProbe() async {
+        print("HARNESS queueJumpProbe: waiting for 165 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("165-queue-duration-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+
+        player.harnessSeedStatsQueue()
+        player.harnessSetQueueIndex(1)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+
+        // 拍1: 打开队列 sheet——onAppear 自动居中定位行1 (四行中部)。
+        player.presentedSheet = .queue
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("queue jump open index=\(player.queueIndex) count=\(player.queue.count) id=\(player.currentQueueRowID)")
+        TestHarness.writeMarker(mode: "smoke", name: "166-queue-jump")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("166-queue-jump") { cont.resume() }
+        }
+
+        // 拍2: 游标推到行3——onChange 自动重定位, 同位对照居中跟随。
+        player.harnessSetQueueIndex(3)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.note("queue jump follow index=\(player.queueIndex) id=\(player.currentQueueRowID)")
+        TestHarness.writeMarker(mode: "smoke", name: "166-queue-jump-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("166-queue-jump-2") { cont.resume() }
+        }
+
+        // 还原: 收 sheet + 队列净零; 判据走 note。
+        player.presentedSheet = nil
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("queue jump probe restored count=\(player.queue.count)")
+        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
+        // done.txt 单点终局 (166 承接 165)——链尾最后一只 finishSmoke。
+        TestHarness.writeMarker(mode: "smoke", name: "166-queue-jump-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
