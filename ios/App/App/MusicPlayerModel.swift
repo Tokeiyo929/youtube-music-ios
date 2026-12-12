@@ -1805,7 +1805,46 @@ final class MusicPlayerModel {
             selectedAudioQuality = stream.audioQualityID
             audioTiers = stream.audioTiers
             backups["audio"] = stream.audioBackups.filter { $0 != audio }
-            replaceItem(mediaItem(for: audio), on: audioPlayer, label: "audio")
+            // Mount-grade probing for the audio leg, mirroring the video
+            // composition path: the CDN edges reject unevenly, and a bare
+            // mount only learns of a rejection through the asynchronous
+            // item failure — by which point the whole backup list (same
+            // CDN family, same rejection) has burned with it. Probe the
+            // primary, then each backup, then fall back to the progressive
+            // muxed file (video mode's stable leg) before the asynchronous
+            // swap ever gets a turn.
+            var audioItem = await makeAudioItem(for: audio, muxed: stream.isMuxed)
+            var mountedBackups = stream.audioBackups.filter { $0 != audio }
+            var mountedQuality = stream.audioQualityID
+            var mountedTiers = stream.audioTiers
+            if audioItem == nil, !stream.isMuxed {
+                // Backups carry the same rendition, only a different CDN,
+                // so the quality bookkeeping survives the swap.
+                while let next = mountedBackups.first {
+                    guard acceptsStream(id) else { return }
+                    mountedBackups.removeFirst()
+                    if let candidate = await makeAudioItem(for: next, muxed: false) {
+                        audioItem = candidate
+                        break
+                    }
+                }
+            }
+            if audioItem == nil, !stream.isMuxed {
+                guard acceptsStream(id),
+                      let fallback = await musicService.resolveProgressive(bvid: target.bvid, cid: target.cid, note: report) else { return }
+                audioItem = mediaItem(for: fallback.audioURL ?? audio)
+                mountedBackups = fallback.audioBackups
+                // Muxed payloads spell no separate audio rendition.
+                mountedQuality = nil
+                mountedTiers = []
+            }
+            guard acceptsStream(id) else { return }
+            if let audioItem {
+                selectedAudioQuality = mountedQuality
+                audioTiers = mountedTiers
+                backups["audio"] = mountedBackups
+                replaceItem(audioItem, on: audioPlayer, label: "audio")
+            }
         }
         if intent.mode == .video {
             var videoStream = stream
@@ -1890,6 +1929,25 @@ final class MusicPlayerModel {
         if let local = StreamProxyServer.shared.proxyURL(for: remote) { return AVURLAsset(url: local) }
         let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": StreamProxyServer.injectedHeaders]
         return AVURLAsset(url: remote, options: options)
+    }
+
+    /// Mounts the audio rendition only after the asset proves itself with a
+    /// track load — the same synchronous probe the video composition path
+    /// applies to both of its assets. Muxed (progressive) files skip the
+    /// probe: they are the stable leg both modes fall back to. Probe
+    /// failure returns nil so the caller can walk the backups and the
+    /// muxed fallback instead of waiting for an asynchronous item failure
+    /// to burn them one by one.
+    private func makeAudioItem(for remote: URL, muxed: Bool) async -> AVPlayerItem? {
+        if muxed { return mediaItem(for: remote) }
+        let asset = mediaAsset(for: remote)
+        do {
+            let tracks = try await asset.loadTracks(withMediaType: .audio)
+            guard !tracks.isEmpty else { return nil }
+            return AVPlayerItem(asset: asset)
+        } catch {
+            return nil
+        }
     }
 
     private func makeVideoItem(from stream: BilibiliStream) async -> AVPlayerItem? {
