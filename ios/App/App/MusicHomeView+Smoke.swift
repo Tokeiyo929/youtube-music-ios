@@ -1298,6 +1298,13 @@ extension MusicHomeView {
             // (166 承接 165)。
             print("HARNESS queueJumpProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueJumpProbe() }
+        }, hapticsToggleProbe: {
+            // 167-haptics-toggle (feat 167) 尾窗: 166 移交链尾后走双拍——
+            // 设置 sheet 触感反馈行默认开, 拍2 setHaptics(false) 关;
+            // 还原 setHaptics(true)+关 sheet 净零; done.txt 单点终局
+            // 承接 (167 承接 166)。
+            print("HARNESS hapticsToggleProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHapticsToggleProbe() }
         })
     }
 
@@ -7491,9 +7498,8 @@ extension MusicHomeView {
         print("HARNESS polishProbe: restored rows=\(player.queue.count) expected=\(preRows.count) restoredOK=\(restoredOK)"); fflush(stdout)
         player.note("polish probe restored restoredOK=\(restoredOK)")
         // 双门分离: restore 末尾写 -restored marker; done.txt 单点终局
-        // (161 承接 159, fa90ceb 契约)——链尾最后一只 finishSmoke。
+        // 已从 161 逐窗移交至 167 链尾 (fa90ceb 契约)——此处只落 marker。
         TestHarness.writeMarker(mode: "smoke", name: "161-polish-repeat-restored")
-        TestHarness.finishSmoke()
     }
     // 163-about-zoom: 片5 尾窗——关于 sheet 面 + 封面放大 viewer 双拍。
     // 链门=161 的 restored marker (双门分离契约)。两拍零网络: 关于页是
@@ -7693,8 +7699,47 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("queue jump probe restored count=\(player.queue.count)")
         // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
-        // done.txt 单点终局 (166 承接 165)——链尾最后一只 finishSmoke。
+        // done.txt 单点终局 (166 承接 165)。
         TestHarness.writeMarker(mode: "smoke", name: "166-queue-jump-restored")
+        // done.txt 终局移交 167: finishSmoke 摘调用随链尾生长迁移 (fa90ceb 契约)。
+    }
+
+    // finishSmoke 单点终局从 166 移交到此 (fa90ceb 契约)。
+    func runHapticsToggleProbe() async {
+        print("HARNESS hapticsToggleProbe: waiting for 166 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("166-queue-jump-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 左残 sheet 先清; 开关面先显式回默认开 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.setHaptics(true)
+
+        // 拍1: 设置 sheet 的触感反馈行, 默认态 on。
+        player.presentedSheet = .preferences
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        player.note("haptics pref=1 (default)")
+        TestHarness.writeMarker(mode: "smoke", name: "167-haptics-toggle")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("167-haptics-toggle") { cont.resume() }
+        }
+
+        // 拍2: setHaptics(false) 同一 row 翻成 off——开关面+静态门同源。
+        player.setHaptics(false)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.note("haptics pref=0 (tapped off) gate=" + (Haptics.isEnabled ? "1" : "0"))
+        TestHarness.writeMarker(mode: "smoke", name: "167-haptics-toggle-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("167-haptics-toggle-2") { cont.resume() }
+        }
+
+        // 还原: 开关回默认开 + 关 sheet 净零; 判据走 note。
+        player.setHaptics(true)
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("haptics probe done restored=1")
+        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
+        // done.txt 单点终局 (167 承接 166)——链尾最后一只 finishSmoke。
+        TestHarness.writeMarker(mode: "smoke", name: "167-haptics-toggle-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

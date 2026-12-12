@@ -164,11 +164,16 @@ struct ScrubSlider: View {
 /// 触发器上——状态 trigger 会把自然切歌也振成"用户按了"；模拟器上
 /// 生成器自动 no-op，不影响 smoke。
 enum Haptics {
+    /// feat 167 开关门: 读与模型态同一存储, 关闭后所有动作位静默。
+    static var isEnabled: Bool { LocalHapticsPrefStore.isOn() }
+
     static func tap() {
+        guard isEnabled else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     static func success() {
+        guard isEnabled else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 }
@@ -342,6 +347,10 @@ struct PlayerPreferencesView: View {
             Toggle("跳过静音", isOn: Binding(
                 get: { player.isSkipSilenceOn },
                 set: { player.setSkipSilence($0) }
+            ))
+            Toggle("触感反馈", isOn: Binding(
+                get: { player.isHapticsOn },
+                set: { player.setHaptics($0) }
             ))
         }
     }

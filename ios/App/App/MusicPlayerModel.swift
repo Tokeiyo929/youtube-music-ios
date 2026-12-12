@@ -348,6 +348,9 @@ final class MusicPlayerModel {
     /// 持久化, 默认关)。开启时播放 tick 逐拍查 LocalSilenceStore 裁决
     /// seek; 无区间数据恒不跳, 特性零风险。
     private(set) var isSkipSilenceOn = LocalSkipSilencePrefStore.isOn()
+    /// feat 167 触感反馈开关 (LocalHapticsPrefStore 持久化, 默认开)。
+    /// Haptics 动作位静态门读同一存储, 模型态只承载设置面呈现。
+    private(set) var isHapticsOn = LocalHapticsPrefStore.isOn()
     private(set) var libraryTracks: [DemoTrack] = []
     @ObservationIgnored private var libraryOffsets: [DemoTrack.MediaID: Int] = [:]
 
@@ -5673,6 +5676,15 @@ final class MusicPlayerModel {
         isSkipSilenceOn = on
         LocalSkipSilencePrefStore.save(on)
         note(on ? "跳过静音开" : "跳过静音关")
+    }
+
+    /// feat 167 触感反馈开关: 仅持久化。动作位门在 Haptics.isEnabled
+    /// (读同一存储), 关闭即刻静默, 无需逐调用点接线。
+    func setHaptics(_ on: Bool) {
+        guard isHapticsOn != on else { return }
+        isHapticsOn = on
+        LocalHapticsPrefStore.save(on)
+        note(on ? "触感反馈开" : "触感反馈关")
     }
 
     /// feat 155 tick 门体抽出: syncFromPlayer 的真路径与 smoke 尾窗 probe

@@ -2819,6 +2819,21 @@ enum LocalSkipSilencePrefStore {
     }
 }
 
+/// feat 167 触感反馈开关 (settings Toggle 持久化)。默认开——feat 122 的
+/// 触觉动作本体已在, 这里只加控制面; Haptics 静态门与模型态读同一存储,
+/// 单一真源避免双状态漂移。
+enum LocalHapticsPrefStore {
+    static let storageKey = "haptics_on"
+
+    static func isOn() -> Bool {
+        UserDefaults.standard.object(forKey: storageKey) as? Bool ?? true
+    }
+
+    static func save(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: storageKey)
+    }
+}
+
 /// feat 93: 播放控制 Widget 的命令 URL (YTM widget 的 transport row)。
 /// 入口组 widget 只前台化; 这一组命令按钮经 widgetURL 回主 App 后由
 /// onOpenURL 执行——纯解析函数, 主 App 与 smoke probe 共用同一裁决。
