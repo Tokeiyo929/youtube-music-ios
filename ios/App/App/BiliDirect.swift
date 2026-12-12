@@ -184,9 +184,14 @@ enum BiliSearch {
         return seconds
     }
 
-    /// pic 形如 "//i0.hdslb.com/..."，缺协议就补 https:。
+    /// pic 形如 "//i0.hdslb.com/..."，缺协议就补 https:。明文 http://
+    /// (view 接口实测形状) 也升 https——图片 CDN 支持 https 且 ATS 默认拦
+    /// 明文 http, 放行即真机封面全灭; 只动自家 CDN 域不误伤外站链接。
     static func httpsPic(_ text: String) -> URL? {
         if text.hasPrefix("//") { return URL(string: "https:\(text)") }
+        if text.hasPrefix("http://"), let host = URL(string: text)?.host, host.hasSuffix("hdslb.com") {
+            return URL(string: "https://" + text.dropFirst("http://".count))
+        }
         if text.hasPrefix("http") { return URL(string: text) }
         return nil
     }

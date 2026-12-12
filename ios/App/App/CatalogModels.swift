@@ -112,7 +112,10 @@ extension DemoTrack: Codable {
         title = try c.decode(String.self, forKey: .title)
         artist = try c.decode(String.self, forKey: .artist)
         album = try c.decode(String.self, forKey: .album)
-        artworkURL = try c.decode(URL.self, forKey: .artworkURL)
+        // 历史 worker/缓存快照可能存 http:// 或 //i0.hdslb.com 形状; 统一升
+        // https——ATS 拦明文 http, 不归一真机封面永远空, URLCache 也救不了。
+        let picText = try c.decode(String.self, forKey: .artworkURL)
+        artworkURL = BiliSearch.httpsPic(picText) ?? URL(string: picText) ?? LocalImportPlan.blankArtwork
         lyrics = try c.decode([LyricLine].self, forKey: .lyrics)
         // Pre-translation caches lack the key; decodeIfPresent keeps them
         // loading (one missing key must not sink the restored queue).
@@ -1316,7 +1319,7 @@ struct BiliNavAccount: Equatable {
         return BiliNavAccount(
             isLogin: navData.isLogin ?? false,
             uname: navData.uname ?? "",
-            faceURL: navData.face.flatMap(URL.init(string:)),
+            faceURL: navData.face.flatMap(BiliSearch.httpsPic),
             mid: mid
         )
     }

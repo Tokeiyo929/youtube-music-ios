@@ -3648,7 +3648,7 @@ struct CorePlaybackTests {
         precondition(account != nil, "the logged-in wire decodes")
         precondition(account?.isLogin == true, "the logged-in wire reports isLogin")
         precondition(account?.uname == "tuqingyu", "the logged-in wire carries the nickname")
-        precondition(account?.faceURL == URL(string: "http://i0.hdslb.com/bfs/face/abc.jpg"), "the face reads straight off the data node")
+        precondition(account?.faceURL == URL(string: "https://i0.hdslb.com/bfs/face/abc.jpg"), "the http face upgrades to https (ATS kills plain http images)")
         precondition(account?.mid == 6610942, "the numeric mid passes through")
 
         let loggedOut = Data("""
