@@ -2179,55 +2179,6 @@ final class BiliDirectClient {
         return .rejected
     }
 
-    /// feat 141 投币预检：GET x/web-interface/archive/coins?bvid=。读接口
-    /// 只要 SESSDATA 不要 jct；data.multiply 是该视频已投枚数（0-2）。
-    /// 挑战/解不出形状落 .rejected（print 留 stdout 证据），与评论族
-    /// 同一回报模式。
-    func coinStatus(bvid: String) async throws -> BiliCoinStatus {
-        guard let sessdata = BiliSessdataKey.value() else {
-            return .notLoggedIn
-        }
-        let url = URL(string: "https://api.bilibili.com/x/web-interface/archive/coins?bvid=\(bvid)")!
-        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata)"))
-        guard let status = BiliCoin.status(from: data) else {
-            print("COIN-STATUS challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            return .rejected
-        }
-        return status
-    }
-
-    /// feat 141 投币：POST x/web-interface/coin/add。multiply 只许 1/2
-    /// （单视频上限 2 枚，越域写侧直接拒发），sel=1 是「不转发动态」的
-    /// 现行 web 默认。回报复用 BiliLikeOutcome（-101 未登录）。
-    func coinVideo(bvid: String, multiply: Int) async throws -> BiliLikeOutcome {
-        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
-            return .notLoggedIn
-        }
-        guard let aid = BiliIDConverter.aid(from: bvid) else {
-            throw BiliDirectError.badBvid
-        }
-        guard let m = BiliCoin.validMultiply(multiply) else {
-            return .rejected
-        }
-        let url = URL(string: "https://api.bilibili.com/x/web-interface/coin/add")!
-        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
-        r.httpMethod = "POST"
-        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        r.httpBody = BiliCoin.payload(aid: aid, multiply: m, csrf: jct).data(using: .utf8)
-        let (data, _) = try await session.data(for: r)
-        // 形状 {code: 0}；拒绝体同样形但 code!=0，gaia 挑战(v_voucher)
-        // 则完全没有 code。
-        struct Envelope: Decodable { let code: Int? }
-        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
-            print("COIN-ADD challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            return .rejected
-        }
-        if code == 0 { return .ok }
-        if code == -101 { return .notLoggedIn }
-        print("COIN-ADD reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        return .rejected
-    }
-
     /// feat 103 发表楼中楼回复：POST x/v2/reply/reply/add。root=根评论
     /// rpid，parent=直接回复的 rpid（行内回复时与 root 同值），plat=1
     /// 是现行 web 端约定。
@@ -2575,65 +2526,6 @@ enum CommentPost {
     /// 发送按钮可点判据：空/纯空白禁发（B 站会拒 message 空串）。
     static func isSendable(_ text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-}
-
-/// feat 141 投币状态：coined(n) 是 archive/coins 的 data.multiply
-/// （该视频已投枚数 0-2）；未登录/拒绝复用 -101 语义。
-enum BiliCoinStatus: Equatable {
-    case coined(Int)
-    case notLoggedIn
-    case rejected
-}
-
-/// feat 141 投币纯函数面：multiply 只许 1/2（B 站单视频上限 2 枚），
-/// payload 字段序与评论族同门禁，sel=1 是「不转发动态」的现行 web
-/// 默认。remaining 驱动 sheet 双钮禁点面（CI 未登录确定表面由此而来）。
-enum BiliCoin {
-    /// multiply 越域拒收（B 站对 3 枚会回拒绝，写侧直接不发自找没趣）。
-    static func validMultiply(_ n: Int) -> Int? {
-        (n == 1 || n == 2) ? n : nil
-    }
-
-    /// POST coin/add body：csrf 即 bili_jct，与评论族同一 mutations 门禁。
-    static func payload(aid: UInt64, multiply: Int, csrf: String) -> String {
-        "aid=\(aid)&multiply=\(multiply)&sel=1&csrf=\(csrf)"
-    }
-
-    /// 还能投几枚：coined(n) → max(0, 2-n)；未登录/拒绝/未知一概 0
-    /// （按钮禁点）。超额已投（服务端历史值 >2）钳到 0。
-    static func remaining(status: BiliCoinStatus?) -> Int {
-        guard case let .coined(n) = status else { return 0 }
-        return max(0, 2 - n)
-    }
-
-    /// GET archive/coins 全响应：{code:0, data:{multiply:N}}。multiply
-    /// 数字/字符串双兼容（同 BiliVideoDetail.flexibleInt 惯用法），缺省
-    /// 视 0；-101 未登录、其他 code 风控拒绝；无 code（gaia 挑战
-    /// v_voucher）或解不出归 nil，由调用侧 print 留证据后落 .rejected。
-    static func status(from data: Data) -> BiliCoinStatus? {
-        struct Envelope: Decodable {
-            struct Data_: Decodable {
-                let multiply: Int?
-                init(from decoder: Decoder) throws {
-                    let c = try decoder.container(keyedBy: AnyKey.self)
-                    multiply = BiliVideoDetail.flexibleInt(c, .multiply)
-                }
-                enum AnyKey: String, CodingKey { case multiply }
-            }
-            let code: Int?
-            let data: Data_?
-            init(from decoder: Decoder) throws {
-                let c = try decoder.container(keyedBy: AnyKey.self)
-                code = BiliVideoDetail.flexibleInt(c, .code)
-                data = try? c.decodeIfPresent(Data_.self, forKey: .data)
-            }
-            enum AnyKey: String, CodingKey { case code, data }
-        }
-        guard let env = try? JSONDecoder().decode(Envelope.self, from: data) else { return nil }
-        if env.code == -101 { return .notLoggedIn }
-        guard env.code == 0 else { return env.code == nil ? nil : .rejected }
-        return .coined(env.data?.multiply ?? 0)
     }
 }
 

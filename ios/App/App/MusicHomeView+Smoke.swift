@@ -1123,15 +1123,8 @@ extension MusicHomeView {
             // 据), 还原偏好归 0+resume 点原样归还; done.txt 终局自 139 移交。
             print("HARNESS introSkipProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runIntroSkipProbe() }
-        }, coinProbe: {
-            // 141-coin-sheet (feat 141 投币) 尾窗: 140 移交链尾后走单拍——
-            // presentedSheet = .coin(在播曲) 打开投币 sheet, CI 无凭据
-            // preflight 确定性落 .notLoggedIn 降级面 (零网络腿), 双钮禁点
-            // 是稳定截图表面; 还原关 sheet 净零; done.txt 终局移交 142。
-            print("HARNESS coinProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runCoinProbe() }
         }, outroSkipProbe: {
-            // 142-outro-skip (feat 142 跳过片尾) 尾窗: 141 移交链尾后走单拍
+            // 142-outro-skip (feat 142 跳过片尾) 尾窗: 140 移交链尾后走单拍
             // ——清残留后种 30s, note 链报在播曲真实时长下的 cutPoint 判据
             // (CI 免挂流时钟恒 0:00 走不到 tick 门, 判据全走 note), 还原
             // 归 0; done.txt 终局移交 143。
@@ -6472,39 +6465,6 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "140-intro-skip-restored")
     }
 
-    // 141-coin-sheet (feat 141 投币): 链尾单拍净零探测——presentedSheet
-    // = .coin(在播曲 bvid) 打开投币 sheet。CI 无 SESSDATA, preflight 在
-    // coinStatus 守门处确定性短路成 .notLoggedIn (零网络腿), sheet 落
-    // 「登录后才能投币」降级面且双钮禁点 (remaining=0), 这是本拍的稳定
-    // 截图表面; note 链报呈现态; ack 后关 sheet 还原净零; done.txt 终局
-    // 移交 142 (单点随链生长迁移)。
-    func runCoinProbe() async {
-        // 链门: 140 的 restored marker (双门分离契约)。
-        print("HARNESS coinProbe: waiting for 140 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("140-intro-skip-restored", retries: 3840) { cont.resume() }
-        }
-
-        // 拍1: 打开投币 sheet——镜像投币 chip 的直注路径 (presentedSheet
-        // = .coin), 免走 UI 命中。
-        let bvid = player.track.bvid
-        player.presentedSheet = .coin(bvid)
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS coinProbe: presented coin sheet bvid=\(bvid)"); fflush(stdout)
-        player.note("coin probe presented bvid=\(bvid)")
-        TestHarness.writeMarker(mode: "smoke", name: "141-coin-sheet")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("141-coin-sheet") { cont.resume() }
-        }
-
-        // 还原: 关 sheet 净零。队列/播放本 probe 全程未碰。
-        player.presentedSheet = nil
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("coin probe done restored")
-        // done.txt 终局移交 142: finishSmoke 摘调用随链尾生长迁移。
-        TestHarness.writeMarker(mode: "smoke", name: "141-coin-sheet-restored")
-    }
-
     // = 跳过片尾 判据单拍。CI 免挂流缓冲时钟恒 0:00, syncFromPlayer 的
     // tick 门走不到 (elapsed < cut 永不越界), 所以本拍做三件确定性事实:
     // 开头先清再种 30s (UserDefaults 跨 launch 残留会污染判据), note 链
@@ -6512,10 +6472,11 @@ extension MusicHomeView {
     // 是门禁在本机的一个真实判断; 三守卫边界形状由 core 钉测承载), 还原
     // 归 0。本体无网络腿; 队列/播放全程未碰。
     func runOutroSkipProbe() async {
-        // 链门: 141 的 restored marker (双门分离契约)。
-        print("HARNESS outroSkipProbe: waiting for 141 restored marker"); fflush(stdout)
+        // 链门: 140 的 restored marker (双门分离契约; 141-coin 砍除后
+        // 直取上一窗 restored)。
+        print("HARNESS outroSkipProbe: waiting for 140 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("141-coin-sheet-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("140-intro-skip-restored", retries: 3840) { cont.resume() }
         }
         LocalOutroSkip.set(seconds: 0)
         LocalOutroSkip.set(seconds: 30)
