@@ -2149,6 +2149,33 @@ final class BiliDirectClient {
         return .rejected
     }
 
+    /// 喜欢歌曲↔B站点赞接线：POST x/web-interface/archive/like。与评论
+    /// 点赞同一 mutations 门禁（SESSDATA + bili_jct csrf），但 bvid 直接
+    /// 进表单不用换 aid。拒绝不抛错返回 outcome，同 likeComment 形状
+    /// （-101 未登录 / 其他 code 风控或服务端拒绝 / 无 code 是 gaia 挑战）。
+    /// 调用侧（MusicPlayerModel.pushVideoLike）fire-and-forget：拒单不回退
+    /// 本地喜欢状态。
+    func likeVideo(bvid: String, like: Bool) async throws -> BiliLikeOutcome {
+        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
+            return .notLoggedIn
+        }
+        let url = URL(string: "https://api.bilibili.com/x/web-interface/archive/like")!
+        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.httpBody = VideoLike.payload(bvid: bvid, isLiked: like, csrf: jct).data(using: .utf8)
+        let (data, _) = try await session.data(for: r)
+        struct Envelope: Decodable { let code: Int? }
+        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+            print("VIDEO-LIKE challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return .rejected
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        print("VIDEO-LIKE reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return .rejected
+    }
+
     /// feat 103 发表主楼评论：POST x/v2/reply/add。免 wbi 但必带 SESSDATA
     /// + bili_jct（csrf），与 likeComment 同一 mutations 门禁。拒绝不抛错
     /// 返回 outcome（-101 未登录 / 其他 code 风控或服务端拒绝），发送
@@ -2502,6 +2529,19 @@ enum CommentLike {
     static func countText(isLiked: Bool, initialLiked: Bool, count: Int) -> String {
         guard isLiked != initialLiked else { return String(count) }
         return String(isLiked ? count + 1 : max(0, count - 1))
+    }
+}
+
+/// 喜欢歌曲↔B站点赞的纯函数面：表单字段顺序与 like 参数值收进 core
+/// 钉测。B 站 POST x/web-interface/archive/like 的 like 参数与评论同族
+/// 1=点赞 2=取消；bvid 纯 ASCII 无需编码，csrf 同。
+enum VideoLike {
+    /// api like 参数值。feat 101 同族教训：按参数名字面直译会写反。
+    static func apiValue(isLiked: Bool) -> Int { isLiked ? 1 : 2 }
+
+    /// 表单字段顺序即契约：bvid/like/csrf（& 和 = 会截断字段）。
+    static func payload(bvid: String, isLiked: Bool, csrf: String) -> String {
+        "bvid=\(bvid)&like=\(apiValue(isLiked: isLiked))&csrf=\(csrf)"
     }
 }
 

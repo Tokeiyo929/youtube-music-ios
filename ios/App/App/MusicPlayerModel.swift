@@ -4527,6 +4527,7 @@ final class MusicPlayerModel {
         }
         likedBvids = LocalLikeStore.liked()
         note("like \(liked ? "on" : "off")")
+        pushVideoLike(bvid: track.bvid, liked: liked)
         // A fresh like jumps the track to the head of the Smart Downloads
         // worklist, so warm it right away instead of waiting for next launch.
         if liked { kickPrecache() }
@@ -4555,8 +4556,25 @@ final class MusicPlayerModel {
         }
         likedBvids = LocalLikeStore.liked()
         note("like \(liked ? "on" : "off")")
+        pushVideoLike(bvid: bvid, liked: liked)
         if liked { kickPrecache() }
         syncFeedbackActive()
+    }
+
+    /// 喜欢歌曲↔B站点赞接线：本地翻转落定后把同语义顺带推给 B 站
+    /// （like=1 点亮 / like=2 取消）。单向不回拉——B 站拒单（风控/未登录/
+    /// 挑战）不回退本地状态，本地喜欢是 app 自己的域。autoSmoke/autoTest
+    /// 豁免：探针里这颗按钮会变真账号写操作（feat 170 教训）。72 的批量
+    /// 收藏故意不推——一次几十发请求是风控单，批量留在本地域。
+    private func pushVideoLike(bvid: String, liked: Bool) {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
+        #endif
+        Task {
+            let outcome = (try? await BiliDirectClient.shared.likeVideo(bvid: bvid, like: liked)) ?? .rejected
+            note("bilibili like \(outcome)")
+        }
     }
 
     /// 72's batch-like (the queue multiselect 收藏 pill): only-add through

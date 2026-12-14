@@ -805,6 +805,13 @@ struct CorePlaybackTests {
         precondition(CommentLike.apiValue(isLiked: true) == 1, "the like action sends like=1")
         precondition(CommentLike.apiValue(isLiked: false) == 2, "the cancel action sends like=2")
 
+        // 喜欢歌曲↔B站点赞：archive/like 的 like 参数与评论同族
+        // （1=点亮 2=取消），表单字段顺序即契约。
+        precondition(VideoLike.apiValue(isLiked: true) == 1, "the video like action sends like=1")
+        precondition(VideoLike.apiValue(isLiked: false) == 2, "the video cancel action sends like=2")
+        precondition(VideoLike.payload(bvid: "BV1d6Et6WE8E", isLiked: true, csrf: "tok") == "bvid=BV1d6Et6WE8E&like=1&csrf=tok", "form field order is the contract")
+        precondition(VideoLike.payload(bvid: "BV1d6Et6WE8E", isLiked: false, csrf: "tok") == "bvid=BV1d6Et6WE8E&like=2&csrf=tok", "cancel rides the same form shape")
+
         // 计数展示与初始态同向 = 显示原值（服务端计数已含自己的赞，
         // 不重复加）；点赞瞬间 +1、取消瞬间 -1 且钳到 0。
         precondition(CommentLike.countText(isLiked: false, initialLiked: false, count: 42) == "42")
