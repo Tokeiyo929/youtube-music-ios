@@ -159,6 +159,7 @@ struct CorePlaybackTests {
         carplayCatalogChecks()
         carplaySearchChecks()
         carplayQueueChecks()
+        carplayNowPlayingChecks()
         keyboardRouteChecks()
         splitSidebarChecks()
         spotlightRouteChecks()
@@ -6114,6 +6115,23 @@ struct CorePlaybackTests {
                      "the three arrays truncate to the shortest; a cursor inside the truncated count still marks")
         precondition(CarplayCatalog.queueRows(titles: [], artists: [], ids: [], currentIndex: nil).isEmpty,
                      "an empty queue folds to no rows and the delegate renders its 队列为空 placeholder face")
+    }
+
+    /// feat 174 CarPlay now-playing buttons: nowPlayingButtons is the
+    /// pure mirror fold the delegate renders into CPNowPlayingImageButtons
+    /// and dispatches verbatim onto the ActivityCommandBus — so the pins
+    /// hold the exact bus string (no delegate-side reassembly), the
+    /// single-button face, and the deterministic (input-free) fold.
+    static func carplayNowPlayingChecks() {
+        let buttons = CarplayCatalog.nowPlayingButtons()
+        precondition(buttons.count == 1,
+                     "the fold exposes exactly one button: 收藏 — extra car buttons belong in their own feat, not smuggled into the mirror")
+        precondition(buttons[0] == CarplayCatalog.NowPlayingButton(icon: "heart", command: "activity:like"),
+                     "the mirror pins the SF Symbol and the full bus command verbatim — the delegate dispatches button.command with zero reassembly, riding the feat 128 activity:like line")
+        precondition(buttons[0].command.hasPrefix("activity:"),
+                     "the command carries the activity: prefix — ActivityCommandBus routes on the prefix, a bare \"like\" would fall through unrouted")
+        precondition(buttons == CarplayCatalog.nowPlayingButtons(),
+                     "the fold is deterministic and input-free — reconfiguring the template on every push replays the same mirror")
     }
 
     static func keyboardRouteChecks() {

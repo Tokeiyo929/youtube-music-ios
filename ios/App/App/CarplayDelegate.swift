@@ -133,6 +133,18 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func pushNowPlayingIfNeeded() {
         guard !didPushNowPlaying, let interfaceController else { return }
         didPushNowPlaying = true
+        // 正在播放页收藏按钮（feat 174）：按钮镜像由 core 折叠
+        // （CarplayCatalog.nowPlayingButtons）出，delegate 只做 UIImage
+        // 渲染与 CPNowPlayingImageButton 包壳；点选直投 ActivityCommandBus
+        // （feat 120 进程内总线，feat 128 收藏面同一条 activity:like 线，
+        // 语义是切换不查当前态）。SF Symbol 渲染失败折空按钮集，不崩。
+        let buttons = CarplayCatalog.nowPlayingButtons().compactMap { button -> CPNowPlayingImageButton? in
+            guard let image = UIImage(systemName: button.icon) else { return nil }
+            return CPNowPlayingImageButton(image: image) { _ in
+                ActivityCommandBus.shared.dispatch(button.command)
+            }
+        }
+        CPNowPlayingTemplate.shared.updateNowPlayingButtons(buttons)
         interfaceController.pushTemplate(CPNowPlayingTemplate.shared, animated: true) { _, _ in }
     }
 

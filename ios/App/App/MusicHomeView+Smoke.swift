@@ -1288,10 +1288,19 @@ extension MusicHomeView {
             // 证据走 note 链: harnessSeedQueue 走 replaceQueue 真漏斗,
             // CarplayQueueStore 快照 1:1 投影+逐次出现行 ID (拍1),
             // rowID 反查跳行解析+外来 ID 不崩+同快照幂等 (拍2); 本体
-            // 免挂流无网络腿, 无 UI 残留; done.txt 单点终局承接
-            // (173 承接 172)。
+            // 免挂流无网络腿, 无 UI 残留; done.txt 单点终局已移交 174
+            // (173 承接 172, 174 承接 173)。
             print("HARNESS carplayQueueProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCarplayQueueProbe() }
+        }, carplayNowPlayingProbe: {
+            // 174-carplay-now-playing (feat 174) 尾窗: 173 移交链尾后
+            // 走双拍——车机正在播放页的截图面为零 (CarPlay scene 模拟
+            // 器开不出), 证据走 note 链: CarplayCatalog.nowPlayingButtons
+            // 折叠契约 (拍1), ActivityCommandBus 全链直投 isLiked 翻转
+            // 净零 (拍2); 本体免挂流无网络腿, 无 UI 残留; done.txt 单
+            // 点终局承接 (174 承接 173)。
+            print("HARNESS carplayNowPlayingProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCarplayNowPlayingProbe() }
         })
     }
 
@@ -7638,6 +7647,52 @@ extension MusicHomeView {
         player.harnessRestoreQueue(storedRows: pre.rows, storedIndex: pre.index, storedTrack: nil)
         player.note("carplay queue probe done")
         TestHarness.writeMarker(mode: "smoke", name: "173-carplay-queue-restored")
+        // done.txt 单点终局移交 174 (fa90ceb 契约: 移交=摘调用, 不是
+        // 写注释); finishSmoke 全仓只留链尾一处。
+    }
+
+    /// 174-carplay-now-playing (feat 174) 的 probe 本体：车机正在播放
+    /// 页收藏按钮的证据链。CarPlay scene 要真车机 (截图面为零), 证据
+    /// 走 note 链双拍——拍1: CarplayCatalog.nowPlayingButtons 折叠契
+    /// 约 (单按钮 heart→activity:like/route 解析命中 .like/重调幂等);
+    /// 拍2: ActivityCommandBus 全链直投——dispatch 同步打到模型绑定
+    /// 的 applyActivityCommand(.like)→toggleLike→isLiked 翻转, 二投
+    /// 回翻净零 (pushVideoLike 在 -autoSmoke 下硬门短路, 零网络零账
+    /// 号写); 本体免挂流无 UI 残留; done.txt 单点终局承接 (174 承接
+    /// 173)。
+    private func runCarplayNowPlayingProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("173-carplay-queue-restored", retries: 3840) { cont.resume() }
+        }
+        // 拍1: 折叠契约。delegate 拿到的按钮镜像就是 core 纯函数输出,
+        // command 存全串 (含 activity: 前缀), delegate 零重组直投 bus。
+        let buttons = CarplayCatalog.nowPlayingButtons()
+        let shape = buttons == [CarplayCatalog.NowPlayingButton(icon: "heart", command: "activity:like")]
+        let routed = buttons.allSatisfy { ActivityCommand.route($0.command) == .like }
+        let stable = CarplayCatalog.nowPlayingButtons() == buttons
+        player.note("carplay np buttons=\(buttons.count) expected=1 shape=\(shape) routed=\(routed) stable=\(stable) expected=true true true")
+        TestHarness.writeMarker(mode: "smoke", name: "174-carplay-now-playing")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("174-carplay-now-playing") { cont.resume() }
+        }
+
+        // 拍2: 全链直投。bus 同步分发到模型 applyActivityCommand(.like)
+        // →toggleLike→isLiked 翻转; 二投回翻=净零 (LocalLikeStore 回到
+        // 拍前态; -autoSmoke 硬门保证零账号写)。
+        let preLiked = player.isLiked
+        ActivityCommandBus.shared.dispatch(buttons[0].command)
+        let flipped = player.isLiked != preLiked
+        ActivityCommandBus.shared.dispatch(buttons[0].command)
+        let restored = player.isLiked == preLiked
+        player.note("carplay np2 preLiked=\(preLiked) flipped=\(flipped) restored=\(restored) expected=true true")
+        TestHarness.writeMarker(mode: "smoke", name: "174-carplay-now-playing-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("174-carplay-now-playing-2") { cont.resume() }
+        }
+        // 还原: 二投 toggle 语义自净零, isLiked 已回拍前态; 本体不落
+        // 持久态。done.txt 单点终局从 173 移交到这里。
+        player.note("carplay now-playing probe done")
+        TestHarness.writeMarker(mode: "smoke", name: "174-carplay-now-playing-restored")
         TestHarness.finishSmoke()
     }
 

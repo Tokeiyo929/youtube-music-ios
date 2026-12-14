@@ -1896,4 +1896,21 @@ enum CarplayCatalog {
             return QueueRow(id: ids[offset], title: titles[offset], detail: artist.isEmpty ? nil : artist, isCurrent: false)
         }
     }
+
+    /// 车机正在播放页收藏按钮的折叠（feat 174）：按钮镜像（SF Symbol
+    /// 名 + activity 命令名）的决策在这层纯函数，delegate 只做 UIImage
+    /// 渲染与 CPNowPlayingImageButton 包壳（CPNowPlayingButton 子类
+    /// 进不了 core 车道，判据折叠钉这层——同 searchRows/queueRows 的
+    /// 判据折叠位）。命令走 activity:like，与 feat 128 Siri 收藏面同
+    /// 一条 ActivityCommandBus 线：语义本就是切换，再按一次取消收藏，
+    /// 无态短路问题。command 存全串（含 activity: 前缀），delegate 零
+    /// 重组直投 bus。
+    struct NowPlayingButton: Equatable {
+        let icon: String
+        let command: String
+    }
+
+    static func nowPlayingButtons() -> [NowPlayingButton] {
+        [NowPlayingButton(icon: "heart", command: "activity:like")]
+    }
 }
