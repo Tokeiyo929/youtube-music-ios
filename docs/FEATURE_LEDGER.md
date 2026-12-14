@@ -85,7 +85,6 @@
 - 101 评论点赞
 - 102-112 域前缀纪元,编号未在提交信息出现(见下节)
 - 113 快捷指令参数化播放(歌单/固定源 App Intents)
-- 114 CarPlay 车机列表
 - 115 键盘快捷键(iPad 硬件键盘)
 - 116 小组件大尺寸
 
@@ -142,10 +141,6 @@
 - 169 弹幕内容合并(30s 窗+xN 徽章)
 - 170 装机即登录(CI secret 烘焙 SESSDATA/bili_jct,空存储首读播种;smoke/autotest 车道豁免)
 - 171 蜂窝独立音质档(音质菜单蜂窝 Section;nil=跟随 Wi-Fi 档;isExpensive 门+data saver 末位定谳;local_cellular_quality_id)
-- 172 CarPlay 车机搜索(CPSearchTemplate 逐键搜索+结果行反查原件装箱投回 playSearchResult;CarplayCatalog.searchRows 折叠 1:1+空 UP 主折 nil;空词/失败折空行集走车机无结果面)
-- 173 CarPlay 车机队列面(CPListTemplate 队列模板;CarplayQueueStore 静态仓照 LocalPlaylistStore 先例+replaceQueue/selectQueueIndex/prepareTrack 三漏斗显式刷新不挂 didSet;行形状=core queueRows 折叠位直透;点选经 queuePickNotification 装箱投回 playQueueRow 同行播放异行跳;空快照折占位行+变更即时 update 重拍)
-- 174 CarPlay 正在播放页收藏按钮(CPNowPlayingTemplate.updateNowPlayingButtons;CarplayCatalog.nowPlayingButtons 折叠镜像 icon+全串 command,delegate 只做 UIImage 渲染+包壳零重组;点选直投 ActivityCommandBus 同 feat 120/128 一条 activity:like 线,与 feat 101 收藏面同语义;SF Symbol 渲染失败折空按钮集不崩)
-- 175 CarPlay 收藏钮状态镜像(CarplayLikeStore 静态仓照 CarplayQueueStore 先例+prepareTrack/toggleLike 两写侧漏斗显式刷新不挂 track didSet——selectQueueIndex 只推游标,挂那里会把上一曲收藏态投给新曲;isLiked 变更经 changedNotification 到 delegate refreshLikeButtons 原地重拍,车机正停在正在播放页图标即翻;态未变 replace 短路免挂曲高频重放刷屏;nowPlayingButtons(isLiked:) 双态折叠钉测)
 
 (134 热搜已整体移除→见拒绝清单;146/160 无实现提交,是两轮选型耗尽定谳)
 
@@ -200,6 +195,7 @@
 | B站热搜榜(feat 134) | 曾实现→整体移除 | 全站热度榜不筛音乐,与音乐软件定位冲突(项目宗旨锚) | commit 69936ec |
 | B站投币(feat 141) | 曾实现→整体移除 | 交互意义弱(投币对音乐软件无增益),用户裁定砍除;UI/纯函数/smoke 窗/钉块全链摘净 | commit 本批 |
 | 稍后听(feat 64,含 126 import 深链与 129 Siri 入口) | 曾实现→整体移除 | 稍后听是视频/追更概念,纯音乐播放器无此需求;模型/枚举/UI/Widget/Siri/深链/烟测窗/钉测全链摘净 | commit 本批 |
+| CarPlay 车机面(feat 114+172-175: 车机列表/搜索/队列面/正在播放收藏钮/收藏钮状态镜像) | 曾实现→整体移除 | 车机场景维护面大(delegate 全文件+场景声明+五特征钉测族)而真实使用价值不抵,用户裁定砍除;delegate/目录折叠/场景声明/消费接线/smoke 窗/钉测全链摘净 | commit 本批 |
 | equalizer 均衡器 | 拒绝(选型二轮终局) | 唯一零命中候选,但实现=播放引擎重构,毁 gapless AVQueuePlayer 迁移定案 | feat 160 定谳 |
 | YTM credits(贡献者页) | 拒绝(feat 69 sweep) | 数据源死:YouTube 数据源不引,B 站无对等接口 | feat 69 定谳 |
 | 章节特性(chapters/时间轴导航) | 数据链路判死 | 未登录 view_points 恒空 9/9;desc 时间轴命中 0/9;B站接口需 API UA 而非浏览器 UA | 章节数据源判死记忆 |

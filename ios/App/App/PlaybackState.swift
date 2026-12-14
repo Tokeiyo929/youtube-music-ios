@@ -1775,6 +1775,10 @@ enum ShortcutRoute: Equatable {
     case plain(text: String)
     case playlist(name: String)
     case source(ShortcutSource)
+    /// feat 176 车机浏览面：艺人/专辑分组行的桥前缀，直接接管 feat
+    /// 77/78 既有播放入口（playArtist/playAlbum）。
+    case artist(name: String)
+    case album(name: String)
     /// source 前缀后跟无效 raw（旧桥残留/手写值）：单列出来让消费端
     /// note 降级，不脑补成某个默认源。
     case unknownSource(raw: String)
@@ -1790,131 +1794,14 @@ enum ShortcutRoute: Equatable {
             if let source = ShortcutSource(rawValue: raw) { return .source(source) }
             return .unknownSource(raw: raw)
         }
+        if query.hasPrefix("artist:") {
+            let name = String(query.dropFirst("artist:".count))
+            return name.isEmpty ? .plain(text: query) : .artist(name: name)
+        }
+        if query.hasPrefix("album:") {
+            let name = String(query.dropFirst("album:".count))
+            return name.isEmpty ? .plain(text: query) : .album(name: name)
+        }
         return .plain(text: query)
-    }
-}
-
-// MARK: - feat 114 CarPlay 车机浏览树
-
-/// CarPlay 车机列表的 core 折叠：模板是 UI，决策全在这层纯函数。节点
-/// id 就是快捷指令桥的前缀查询串（playlist:/source:），选择动作在 App
-/// 侧走同一条 ShortcutRoute 路由，复用 feat 113 的两个播放入口——车机
-/// 只是第三个前端，不另起派生队列。
-enum CarplayCatalog {
-    enum NodeKind: String, Equatable { case source, playlist }
-
-    struct Node: Equatable, Identifiable {
-        /// 桥前缀查询串，见 ShortcutRoute；选择回投即播。
-        let id: String
-        let title: String
-        /// 歌单：非空时 "N 首"；空歌单与固定源 nil。
-        let subtitle: String?
-        let kind: NodeKind
-    }
-
-    /// 车机列表的节段：固定源段在前，歌单段在后（kind 折两段）。
-    struct Section: Equatable {
-        let kind: NodeKind
-        let nodes: [Node]
-    }
-
-    /// 固定源显示名。与 AppIntents 面板文案保持一致——那边因
-    /// LocalizedStringResource 只吃编译期字面量而各写一份，这里以注释
-    /// 声明对齐义务，改文案两处一起改。
-    static func title(for source: ShortcutSource) -> String {
-        switch source {
-        case .supermix: return "超级混播"
-        case .liked: return "喜欢的歌曲"
-        case .libraryShuffle: return "全库随机"
-        }
-    }
-
-    /// 折叠：固定源三项（ShortcutSource 声明序）在前，歌单随后保持
-    /// store 序（置顶优先+名称码点序是 LocalPlaylistStore 的约定，这层
-    /// 只保序不重排——重排会跟每个菜单打架）。
-    static func nodes(playlists: [(name: String, bvids: [String])]) -> [Node] {
-        var result: [Node] = []
-        for source in [ShortcutSource.supermix, .liked, .libraryShuffle] {
-            result.append(Node(id: "source:\(source.rawValue)", title: title(for: source), subtitle: nil, kind: .source))
-        }
-        for playlist in playlists {
-            let subtitle = playlist.bvids.isEmpty ? nil : "\(playlist.bvids.count) 首"
-            result.append(Node(id: "playlist:\(playlist.name)", title: playlist.name, subtitle: subtitle, kind: .playlist))
-        }
-        return result
-    }
-
-    /// 节段折叠：固定源段在前、歌单段在后，空段整段折掉（固定源永
-    /// 不空，所以至少一段）。
-    static func sections(nodes: [Node]) -> [Section] {
-        return [NodeKind.source, .playlist].compactMap { kind in
-            let grouped = nodes.filter { $0.kind == kind }
-            return grouped.isEmpty ? nil : Section(kind: kind, nodes: grouped)
-        }
-    }
-
-    /// 车机搜索结果行的折叠（feat 172）：B 站搜索行 → 车机行形状，
-    /// delegate 层只做 CPListItem 包壳（CarPlay 框架进不了 core 车道，
-    /// 判据折叠钉在这层）。detail 透传 UP 主名，空名折 nil 让车机只
-    /// 出标题行；折叠是 1:1 map 不去重——同名同 UP 主的行在车机搜索
-    /// 页语义上等价，去重是队列域（63）的事。
-    struct SearchRow: Equatable {
-        let title: String
-        let detail: String?
-        let bvid: String
-    }
-
-    static func searchRows(results: [BiliSearchItem]) -> [SearchRow] {
-        results.map { item in
-            SearchRow(title: item.title, detail: item.author.isEmpty ? nil : item.author, bvid: item.bvid)
-        }
-    }
-
-    /// 车机队列行的折叠（feat 173）：快照行（标题/UP主/逐次出现独立
-    /// 的行 ID）→ 车机行形状，delegate 层只做 CPListItem 包壳（同
-    /// searchRows 的判据折叠位）。行 ID 逐次出现独立（同曲重复副本
-    /// 各自成行），点选经 rowID 反查跳行；当前曲标记折进 detail（
-    /// "正在播放"），其余行透传 UP 主名（空名折 nil）。行集三数组取
-    /// 短收口（模型恒同长，防御快照错位窄窗），游标越界只丢标记不
-    /// 崩——折叠是展示层，脏游标由 store 侧 bounds-guard 拦截，这里
-    /// 再兜一道。
-    struct QueueRow: Equatable {
-        let id: UUID
-        let title: String
-        let detail: String?
-        let isCurrent: Bool
-    }
-
-    static func queueRows(titles: [String], artists: [String], ids: [UUID], currentIndex: Int?) -> [QueueRow] {
-        let count = min(titles.count, min(artists.count, ids.count))
-        let current = currentIndex.flatMap { (0..<count).contains($0) ? $0 : nil }
-        return (0..<count).map { offset in
-            if offset == current {
-                return QueueRow(id: ids[offset], title: titles[offset], detail: "正在播放", isCurrent: true)
-            }
-            let artist = artists[offset]
-            return QueueRow(id: ids[offset], title: titles[offset], detail: artist.isEmpty ? nil : artist, isCurrent: false)
-        }
-    }
-
-    /// 车机正在播放页收藏按钮的折叠（feat 174）：按钮镜像（SF Symbol
-    /// 名 + activity 命令名）的决策在这层纯函数，delegate 只做 UIImage
-    /// 渲染与 CPNowPlayingImageButton 包壳（CPNowPlayingButton 子类
-    /// 进不了 core 车道，判据折叠钉这层——同 searchRows/queueRows 的
-    /// 判据折叠位）。命令走 activity:like，与 feat 128 Siri 收藏面同
-    /// 一条 ActivityCommandBus 线：语义本就是切换，再按一次取消收藏，
-    /// 无态短路问题。command 存全串（含 activity: 前缀），delegate 零
-    /// 重组直投 bus。
-    struct NowPlayingButton: Equatable {
-        let icon: String
-        let command: String
-    }
-
-    /// 收藏态镜像进 icon（feat 175，车机收藏钮状态镜像）：已收藏折
-    /// 实心 heart.fill，未收藏空心 heart——驾驶场景里按钮翻转就是唯
-    /// 一即时反馈，app 内喜欢面看不见。命令不随态变（切换语义），只
-    /// 换图标。
-    static func nowPlayingButtons(isLiked: Bool) -> [NowPlayingButton] {
-        [NowPlayingButton(icon: isLiked ? "heart.fill" : "heart", command: "activity:like")]
     }
 }

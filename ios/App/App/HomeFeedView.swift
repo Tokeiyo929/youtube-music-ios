@@ -48,7 +48,7 @@ struct HomeFeedView: View {
     /// eight-tile cap) stays pinned in the core test layer, and hides
     /// entirely when nothing qualifies so an unpinned home keeps the
     /// pre-existing surface byte for byte. A tile taps through to the
-    /// shortcut playlist entry — the same one CarPlay and Siri use — so
+    /// shortcut playlist entry — the same one Siri uses — so
     /// playback never forks into a derived queue.
     @ViewBuilder
     private var speedDialShelf: some View {

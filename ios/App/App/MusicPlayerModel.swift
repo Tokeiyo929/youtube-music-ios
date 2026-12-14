@@ -1673,8 +1673,6 @@ final class MusicPlayerModel {
         loadArtworkIfNeeded()
         updateNowPlaying()
         SpotlightIndexer.donate(target)
-        refreshCarplayQueueSnapshot()
-        refreshCarplayLikeSnapshot()
     }
 
     var canSelectVideo: Bool {
@@ -2042,7 +2040,7 @@ final class MusicPlayerModel {
             Task { await openSeasonDeepLink(bvid) }
         case .openSource(let source):
             // feat 131 电台深链: 直接落 ShortcutRoute 分派后的终点
-            // playShortcutSource, 与快捷指令/CarPlay 同一批播放入口。
+            // playShortcutSource, 与快捷指令同一批播放入口。
             Task { await playShortcutSource(source) }
         case .playPause:
             togglePlayback()
@@ -2222,38 +2220,6 @@ final class MusicPlayerModel {
         queueUndoSnapshot = nil
         persistQueue()
         syncNextTrackCommand()
-        refreshCarplayQueueSnapshot()
-    }
-
-    /// 车机队列快照单点刷新（feat 173，车机队列面）：行集变更
-    /// （replaceQueue）、游标推进（selectQueueIndex/prepareTrack）三
-    /// 处漏斗各调一次，不挂 didSet——replaceQueue 里 queueRows 写完
-    /// 时 queueIndex 还没重排，didSet 只会投脏游标。折叠走 core 纯
-    /// 函数零决策，投影进 CarplayQueueStore 静态仓（delegate 不持有
-    /// model，快照即车机队列页的读侧，照 LocalPlaylistStore 先例）。
-    /// 游标越界（快照错位窄窗）投 nil 标记不崩。
-    private func refreshCarplayQueueSnapshot() {
-        let rows = CarplayCatalog.queueRows(
-            titles: queue.map(\.title),
-            artists: queue.map(\.artist),
-            ids: queueRowIDs,
-            currentIndex: queue.indices.contains(queueIndex) ? queueIndex : nil
-        ).map { row in
-            CarplayQueueStore.Row(id: row.id, title: row.title, detail: row.detail, isCurrent: row.isCurrent)
-        }
-        CarplayQueueStore.shared.replace(
-            rows: rows,
-            currentRowID: queue.indices.contains(queueIndex) ? currentQueueRowID : nil
-        )
-    }
-
-    /// 车机收藏钮快照单点刷新（feat 175，车机收藏钮状态镜像）：isLiked
-    /// 读当前曲的喜欢态投进 CarplayLikeStore 静态仓。写侧只挂两处漏斗
-    /// ——prepareTrack 尾段（挂曲/跳轨，随曲变化）与 toggleLike（收藏
-    /// 切换）；selectQueueIndex 不挂：它只推游标不写 track，播放面还
-    /// 停在旧曲，镜像跟着 track 走才是对的。store 侧未变不推送。
-    private func refreshCarplayLikeSnapshot() {
-        CarplayLikeStore.shared.replace(isLiked: isLiked)
     }
 
     private func persistQueue() {
@@ -2278,7 +2244,6 @@ final class MusicPlayerModel {
             persistQueue()
         }
         syncNextTrackCommand()
-        refreshCarplayQueueSnapshot()
     }
 
     func clearUpNext() {
@@ -3609,7 +3574,7 @@ final class MusicPlayerModel {
 
     /// 歌单路由的执行端：名不在存储里（被删/旧桥残留）note 降级，不
     /// 起播也不脑补空队列。feat 153 的 Speed dial 瓦片也走这一入口——
-    /// UI 侧（HomeFeedView）与快捷指令/CarPlay 同源，不另起派生队列。
+    /// UI 侧（HomeFeedView）与快捷指令同源，不另起派生队列。
     func playShortcutPlaylist(_ name: String) async {
         guard LocalPlaylistStore.playlists().contains(where: { $0.name == name }) else {
             note("shortcut playlist missing: \(name)")
@@ -3629,20 +3594,6 @@ final class MusicPlayerModel {
             await playLikedSongs()
         case .libraryShuffle:
             await playLibraryShuffled(indices: Array(libraryTracks.indices))
-        }
-    }
-
-    /// CarPlay 车机列表的选择（feat 114）：节点 id 由 CarplayCatalog 生
-    /// 成，恒是桥前缀形状，直接走 ShortcutRoute 分派到与快捷指令同一批
-    /// 入口；plain/unknown 形状在这里不可能出现，保底 no-op。
-    func playCarplaySelection(_ query: String) async {
-        switch ShortcutRoute.route(query) {
-        case .playlist(let name):
-            await playShortcutPlaylist(name)
-        case .source(let source):
-            await playShortcutSource(source)
-        case .plain, .unknownSource:
-            break
         }
     }
 
@@ -4567,7 +4518,6 @@ final class MusicPlayerModel {
         // worklist, so warm it right away instead of waiting for next launch.
         if liked { kickPrecache() }
         syncFeedbackActive()
-        refreshCarplayLikeSnapshot()
     }
 
     /// 73's double-tap-cover like (音频封面双击): only-add — a tap over an
