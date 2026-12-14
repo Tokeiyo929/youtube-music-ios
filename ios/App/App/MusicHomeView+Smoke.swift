@@ -418,7 +418,7 @@ extension MusicHomeView {
             print("HARNESS dedupeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDedupeProbe() }
         }, favImportProbe: {
-            // 65-fav-import: 收藏夹导入的净零探测——等 63 的 restored
+            // 65-fav-import: 收藏夹绑定(原导入)的净零探测——等 63 的 restored
             // marker 串行化 (双门契约), 种 3 行免挂流队列 (bvid 与导入
             // 条目共享), 开曲库 sheet + FavImportPage 冻结输入面 marker,
             // ack 后 applyFavImport 走 store 半体 (行全走已入队 skip,
@@ -1005,7 +1005,7 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runHistoryBucketProbe() }
         }, favFolderPickerProbe: {
             // 111-fav-folder-picker (feat 111 账号收藏夹 picker) 尾窗:
-            // 曲库 sheet → 导入收藏夹 → picker sheet 的三层呈现双拍,
+            // 曲库 sheet → 绑定收藏夹 → picker sheet 的三层呈现双拍,
             // CI 无 SESSDATA 走 needLogin 提示面 (零网络腿), 净零还原。
             print("HARNESS favFolderPickerProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFavFolderPickerProbe() }
@@ -2041,7 +2041,7 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "63-dedupe-restored")
     }
 
-    // 65-fav-import: 收藏夹导入的净零探测——等 63 的 restored marker 串
+    // 65-fav-import: 收藏夹绑定(原导入)的净零探测——等 63 的 restored marker 串
     // 行化 (双门契约), 快照队列后种 3 行免挂流队列 (bvid 与导入条目共享),
     // 开曲库 sheet 再叠 FavImportPage 输入面冻结 marker (输入框+按钮,
     // 零网络腿); ack 后 applyFavImport 走 store 半体: 共享行全命中已入队
@@ -5499,8 +5499,8 @@ extension MusicHomeView {
     }
 
     // 111-fav-folder-picker (feat 111 账号收藏夹 picker): 三层呈现双拍
-    // 尾窗——曲库 sheet → 导入收藏夹 → picker sheet。第一拍冻结导入面
-    // (输入框 + 「从账号收藏夹选择」入口行, 65-fav-import 的输入面契约);
+    // 尾窗——曲库 sheet → 绑定收藏夹 → picker sheet。第一拍冻结绑定面
+    // (输入框 + 「从账号收藏夹选择」入口行, 65-fav-import 的输入面契约——绑定改版后输入框+入口行原样);
     // 第二拍置 isFavPickerPresented 叠 picker sheet, CI 无 SESSDATA,
     // fetchFavFolders 走 needLogin 短路 (零网络腿), picker 冻结
     // 「未登录 B 站」提示面。无种子无持久态改动, 还原纯关三层净零。
@@ -5510,7 +5510,7 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("110-history-bucket-restored", retries: 3840) { cont.resume() }
         }
-        // 第一拍: 曲库 → 导入收藏夹 sheet, 冻结输入面 + 入口行。
+        // 第一拍: 曲库 → 绑定收藏夹 sheet, 冻结输入面 + 入口行。
         player.isLibraryPresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         player.isFavImportPresented = true
@@ -5528,7 +5528,7 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("111-fav-folder-picker-login") { cont.resume() }
         }
-        // 还原: 关 picker → 关导入 → 关曲库, 净零 (无种子无存储改动)。
+        // 还原: 关 picker → 关绑定 → 关曲库, 净零 (无种子无存储改动)。
         player.isFavPickerPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.isFavImportPresented = false

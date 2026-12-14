@@ -129,7 +129,7 @@ struct LibraryView: View {
             Button {
                 player.presentedSheet = .favoritesImport
             } label: {
-                Label("导入收藏夹", systemImage: "square.and.arrow.down")
+                Label("绑定收藏夹", systemImage: "square.and.arrow.down")
             }
         }
         .foregroundStyle(Color.primary)

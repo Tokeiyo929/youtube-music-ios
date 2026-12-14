@@ -3163,17 +3163,15 @@ final class MusicPlayerModel {
     /// goes.
     private(set) var favImportStatus: String?
 
-    /// feat 76 订阅: the last successful fav import's (fid, title), so the
-    /// sheet can offer the subscription toggle without re-parsing the
-    /// field — only the funnel knows which folder actually landed.
-    private(set) var lastFavImport: (fid: String, title: String)?
-
-    /// The playlists page's B 站收藏夹导入: a shared folder link or bare
-    /// fid pulls page by page, and every valid row joins the catalog and
-    /// the new playlist. Unrecognized input and a pull that returns
-    /// nothing both note and return nil (the sheet's failure line); the
-    /// fetch half stops at 5 pages (100 rows) so a huge folder can't run
-    /// the network leg forever.
+    /// The playlists page's B 站收藏夹绑定(原导入,feat 65): a shared
+    /// folder link or bare fid pulls page by page, and every valid row
+    /// joins the catalog and the same-name playlist. The successful pull
+    /// also records the fid↔playlist binding (一一对应) so the folder
+    /// syncs its newcomers through the feat 76 chain — 摘掉了导入与订阅
+    /// 的两步漏斗, unbinding stays the playlist menu's 取消订阅 row.
+    /// Unrecognized input and a pull that returns nothing both note and
+    /// return nil (the sheet's failure line); the fetch half stops at 5
+    /// pages (100 rows) so a huge folder can't run the network leg forever.
     @discardableResult
     func importBiliFavorites(input: String) async -> String? {
         guard let fid = BiliFav.parseFid(input) else {
@@ -3184,7 +3182,7 @@ final class MusicPlayerModel {
         var all: [BiliSearchItem] = []
         var total = 0
         for page in 1...5 {
-            favImportStatus = "导入中 第 \(page) 页…"
+            favImportStatus = "绑定中 第 \(page) 页…"
             guard let leg = try? await BiliDirectClient.shared.favFolderItems(fid: fid, page: page) else {
                 note("fav import page \(page) failed")
                 break
@@ -3200,9 +3198,11 @@ final class MusicPlayerModel {
         }
         let added = await applyFavImport(items: all, folderTitle: title)
         favImportStatus = nil
-        lastFavImport = (fid: fid, title: title)
+        // 一一对应: 绑定即导入的落款 — 同名歌单从这一刻起跟收藏夹走,
+        // 新增曲目由 feat 76 的同步链补齐(零新增首轮只是盖 synced 戳)。
+        recordFavSubscription(fid: fid, title: title)
         note("fav import \(added) into \(title) (folder total \(total))")
-        return "已导入 \(added) 首到《\(title)》"
+        return "已绑定《\(title)》,本次新增 \(added) 首"
     }
 
     /// Imports tracks into the library and the chosen playlist without altering playback order.
@@ -3240,9 +3240,9 @@ final class MusicPlayerModel {
 
     // MARK: 收藏夹订阅同步 (feat 76, YTM's auto-synced playlist)
 
-    /// The import sheet's 订阅 toggle (via the funnel's lastFavImport) and
-    /// the playlist menu's 取消订阅 row both land here — the store is the
-    /// only state, so the wrappers stay one line each.
+    /// The import sheet's automatic bind-on-import (via importBiliFavorites)
+    /// and the playlist menu's 取消订阅 row both land here — the store is
+    /// the only state, so the wrappers stay one line each.
     func recordFavSubscription(fid: String, title: String) {
         LocalFavSubStore.record(fid: fid, playlistName: title)
         note("fav subscribe \(fid) → \(title)")

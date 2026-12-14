@@ -246,29 +246,25 @@ private struct CollectionTrackRow: View {
     }
 }
 
-/// The 收藏夹导入 sheet (feat 65, no YTM counterpart — B 站's shared
-/// favorites folder): one link/fid field, an import button, and the live
-/// status line. The import runs the model's two halves — the page pull
+/// The 收藏夹绑定 sheet (feat 65, 摘导入流程后的形状 — B 站's shared
+/// favorites folder): one link/fid field, a bind button, and the live
+/// status line. The bind runs the model's halves — the page pull
 /// (network) then applyFavImport (catalog+playlist writes) — and the
-/// sheet reports the one-line outcome; failures surface as the same line
-/// instead of a toast so a failed pull stays readable.
+/// model records the fid↔same-name-playlist binding in the same call
+/// (一一对应,feat 76 同步链从这一刻接管); the sheet reports the one-line
+/// outcome and failures surface as the same line instead of a toast so a
+/// failed pull stays readable.
 struct FavImportPage: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     /// The field holds a shared link (…favlist?media_id=…) or bare digits;
     /// BiliFav.parseFid sorts the shapes out.
     @State private var input = ""
-    /// The import's outcome line, nil while a run is in flight or before
+    /// The bind's outcome line, nil while a run is in flight or before
     /// the first attempt. favImportStatus (the model's own) carries the
     /// in-flight progress.
     @State private var outcome: String?
     @State private var isImporting = false
-    /// feat 76 订阅: the folder the last successful import landed, plus
-    /// the toggle's rendered state — captured from the funnel's
-    /// lastFavImport once the import returns, since the sheet itself only
-    /// sees the outcome line.
-    @State private var lastSub: (fid: String, title: String)?
-    @State private var subscribedNow = false
 
     var body: some View {
         NavigationStack {
@@ -280,7 +276,7 @@ struct FavImportPage: View {
                         .keyboardType(.URL)
                         .disabled(isImporting)
                 } footer: {
-                    Text("粘贴 B 站收藏夹分享链接（含 media_id=…）或纯数字 fid；导入的曲目会保存到曲库和歌单，同名歌单只补缺少的曲目。")
+                    Text("粘贴 B 站收藏夹分享链接（含 media_id=…）或纯数字 fid；曲目保存到曲库和同名歌单，歌单与收藏夹一一对应并自动同步新增。")
                 }
                 Section {
                     // feat 111 账号收藏夹 picker: model-side sheet flag so
@@ -298,15 +294,11 @@ struct FavImportPage: View {
                         outcome = nil
                         Task {
                             let result = await player.importBiliFavorites(input: input)
-                            outcome = result ?? "导入失败：检查链接或网络"
-                            if result != nil, let last = player.lastFavImport {
-                                lastSub = last
-                                subscribedNow = LocalFavSubStore.isSubscribed(last.fid)
-                            }
+                            outcome = result ?? "绑定失败：检查链接或网络"
                             isImporting = false
                         }
                     } label: {
-                        Label("导入", systemImage: "square.and.arrow.down")
+                        Label("绑定", systemImage: "square.and.arrow.down")
                     }
                     .disabled(isImporting || input.trimmingCharacters(in: .whitespaces).isEmpty)
                     // Progress (第 N 页…) and the finished outcome share
@@ -320,25 +312,9 @@ struct FavImportPage: View {
                             .font(.footnote)
                             .foregroundStyle(Color.secondary)
                     }
-                    // 收藏夹订阅 (feat 76): offered only after a successful
-                    // import, over the funnel's lastFavImport binding; the
-                    // label flips so the row is its own confirmation.
-                    if let last = lastSub {
-                        Button {
-                            if subscribedNow {
-                                player.removeFavSubscription(fid: last.fid)
-                            } else {
-                                player.recordFavSubscription(fid: last.fid, title: last.title)
-                            }
-                            subscribedNow.toggle()
-                        } label: {
-                            Label(subscribedNow ? "已订阅（点按取消）" : "订阅此收藏夹，自动同步新增",
-                                  systemImage: subscribedNow ? "bell.fill" : "bell")
-                        }
-                    }
                 }
             }
-            .navigationTitle("导入收藏夹")
+            .navigationTitle("绑定收藏夹")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -347,7 +323,7 @@ struct FavImportPage: View {
             }
             // feat 111: the picker is a model-side sheet (isFavPickerPresented)
             // so the smoke probe can present it; a pick writes the fid back
-            // into the field for the same 导入 flow.
+            // into the field for the same 绑定 flow.
             .sheet(isPresented: Binding(
                 get: { player.isFavPickerPresented },
                 set: { player.isFavPickerPresented = $0 }
@@ -361,8 +337,8 @@ struct FavImportPage: View {
 }
 
 /// feat 111 账号收藏夹 picker: the signed-in account's created folders as
-/// tappable rows; a pick hands the fid back to the host sheet's import
-/// field for the same 导入 flow. CI runs credential-less, so the needLogin
+/// tappable rows; a pick hands the fid back to the host sheet's field
+/// for the same 绑定 flow. CI runs credential-less, so the needLogin
 /// hint is the smoke-visible surface (zero network legs) — the loaded
 /// rows leg runs only on a real device with SESSDATA filled.
 struct FavFolderPickerSheet: View {
