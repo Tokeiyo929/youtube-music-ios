@@ -106,20 +106,11 @@ struct HistoryPage: View {
 }
 
 struct SavedTracksPage: View {
-    enum Kind {
-        case liked, listenLater
-
-        var title: String { self == .liked ? "喜欢的歌曲" : "稍后听" }
-        var icon: String { self == .liked ? "heart" : "bookmark" }
-        var removeIcon: String { self == .liked ? "heart.slash" : "bookmark.slash" }
-    }
-
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
-    let kind: Kind
 
     var body: some View {
-        let entries = kind == .liked ? player.orderedLikedBvids : player.listenLaterBvids
+        let entries = player.orderedLikedBvids
         let tracks = player.libraryIndices(for: entries).map { player.libraryTracks[$0] }.filter { $0.cid != 0 }
         NavigationStack {
             List {
@@ -130,11 +121,10 @@ struct SavedTracksPage: View {
             .listStyle(.plain)
             .overlay {
                 if entries.isEmpty {
-                    ContentUnavailableView(kind == .liked ? "还没有喜欢的歌曲" : "还没有稍后听曲目",
-                                           systemImage: kind.icon)
+                    ContentUnavailableView("还没有喜欢的歌曲", systemImage: "heart")
                 }
             }
-            .navigationTitle(kind.title)
+            .navigationTitle("喜欢的歌曲")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -145,22 +135,6 @@ struct SavedTracksPage: View {
                     }
                     .disabled(tracks.isEmpty)
                 }
-                if kind == .listenLater {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            // 剪贴板导入 (feat 125)：空列表也要能导——首条
-                            // 收藏恰恰发生在列表还空着的时候，入口不能压在
-                            // 非空条件下；清空保留原非空门。
-                            Button("从剪贴板导入") { player.importListenLaterFromClipboard() }
-                            if !entries.isEmpty {
-                                Button("清空稍后听", role: .destructive) { player.clearListenLater() }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                        }
-                        .accessibilityLabel("稍后听操作")
-                    }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
@@ -170,31 +144,19 @@ struct SavedTracksPage: View {
 
     private func savedRow(_ bvid: String, tracks: [DemoTrack]) -> some View {
         let track = player.libraryTrack(bvid: bvid)
-        let title: String
-        if let track {
-            title = track.title
-        } else if kind == .liked {
-            title = LocalLikeStore.title(for: bvid)
-        } else {
-            title = LocalListenLater.title(for: bvid) ?? bvid
-        }
-        let cover = track?.artworkURL ?? (kind == .listenLater ? LocalListenLater.pic(for: bvid).flatMap(BiliSearch.httpsPic) : nil)
+        let title = track?.title ?? LocalLikeStore.title(for: bvid)
         let item = BiliSearchItem(bvid: bvid, title: title, author: track?.artist ?? "",
-                                  durationSeconds: 0, pic: cover, play: 0)
+                                  durationSeconds: 0, pic: track?.artworkURL, play: 0)
         let current = track.map { player.track.mediaID == $0.mediaID } ?? (player.track.bvid == bvid)
         return CollectionTrackRow(item: item, isCurrent: current,
-                                  removeTitle: "从\(kind.title)移出", removeIcon: kind.removeIcon, play: {
+                                  removeTitle: "从喜欢的歌曲移出", removeIcon: "heart.slash", play: {
             if let start = tracks.firstIndex(where: { $0.bvid == bvid }) {
                 await player.playTracks(tracks, startingAt: start)
             } else {
-                await player.playSearchResult(item, album: kind.title)
+                await player.playSearchResult(item, album: "喜欢的歌曲")
             }
         }, remove: {
-            if kind == .liked {
-                if player.likedBvids.contains(bvid) { player.toggleLike(bvid: bvid) }
-            } else {
-                player.removeListenLater(bvid: bvid)
-            }
+            if player.likedBvids.contains(bvid) { player.toggleLike(bvid: bvid) }
         })
     }
 }

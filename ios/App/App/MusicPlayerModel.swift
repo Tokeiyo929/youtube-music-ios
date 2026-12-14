@@ -10,7 +10,7 @@ import Network
 
 enum PlayerSheet: Identifiable {
     case queue, lyrics, cache, shareCard, recap, diagnostics, preferences, account, about
-    case history, listenLater, liked, favoritesImport, artists, albums, stats
+    case history, liked, favoritesImport, artists, albums, stats
     #if DEBUG
     case fixturePlaylist
     #endif
@@ -40,7 +40,6 @@ enum PlayerSheet: Identifiable {
         case .account: "account"
         case .about: "about"
         case .history: "history"
-        case .listenLater: "listenLater"
         case .liked: "liked"
         case .favoritesImport: "favoritesImport"
         case .artists: "artists"
@@ -464,7 +463,6 @@ final class MusicPlayerModel {
         danmakuKeywords = LocalDanmakuKeywordStore.keywords()
         danmakuBlockedSenders = LocalDanmakuBlockedSenderStore.blockedSenders()
         recentBvids = LocalPlayHistory.recentBvids()
-        listenLaterBvids = LocalListenLater.entries()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
         reloadRadioSeeds()
         preferredVideoQuality = LocalQualityStore.quality()
@@ -543,9 +541,6 @@ final class MusicPlayerModel {
         case .play: if !isPlaying { togglePlayback() }
         case .pause: if isPlaying { togglePlayback() }
         case .like: toggleLike()
-        // feat 129 语音"稍后听这首歌"落在 UI 行菜单的同一条 toggleListenLater
-        // 路上（置顶加/移出 + toast + reload），不另起旁路。
-        case .listenLater: toggleListenLater(track: track)
         }
     }
 
@@ -2024,8 +2019,6 @@ final class MusicPlayerModel {
             // feat 116 大尺寸小组件: the large tile's catalog rows land on
             // the same sheets the library UI presents.
             presentedSheet = .liked
-        case .openListenLater:
-            presentedSheet = .listenLater
         case .openPlaylist(let name):
             // feat 131 分享面浏览深链: 落点同 feat 119 Spotlight 曲库
             // 路由的 playlist 分支——歌单详情 sheet 由 store 域按名解析,
@@ -2061,16 +2054,6 @@ final class MusicPlayerModel {
             // 分享: t 是顺路的寻址装饰 — 命中且带 t 时落秒跳转, 其余形态
             // 照旧落轨 (装饰不该拦下 94 的命令)。
             Task { await acceptSpotlight(bvid: bvid, title: "", seekSeconds: t) }
-        case .importListenLater(let raw):
-            // feat 126 无 extension 分享面: parse 只守非空, 形状归一在这
-            // 侧——raw 允许裸 BV 号或完整分享 URL（Shortcuts 原样透传），
-            // 复用 feat 125 的四腿文本提取。落点与剪贴板导入同体：置顶
-            // 加入 + toast；提取不中报原因不装成功。
-            guard let bvid = PlaybackState.bvid(fromClipboard: raw) else {
-                Task { await showAppendToast("链接里没有 B 站视频") }
-                return
-            }
-            importListenLater(bvid)
         }
     }
 
@@ -2473,72 +2456,6 @@ final class MusicPlayerModel {
         LocalRadioSeeds.removeOne(bvid: bvid)
         reloadRadioSeeds()
         note("radio seed removed \(bvid)")
-    }
-
-    /// 稍后听 toggle (the row menus): the store upserts on add (repeat
-    /// add moves to top) and is a silent no-op on remove of an absent
-    /// key. The title/cover snapshots are captured at add time — same
-    /// record-time pattern as play history — so a later Listen-Later row
-    /// whose track left the queue still renders fully.
-    func toggleListenLater(track: DemoTrack) {
-        let bvid = track.bvid
-        if isInListenLater(bvid) {
-            LocalListenLater.remove(bvid: bvid)
-        } else {
-            LocalListenLater.add(bvid: bvid,
-                                 title: track.title,
-                                 pic: track.artworkURL.absoluteString)
-        }
-        reloadListenLater()
-        note("listen later \(isInListenLater(bvid) ? "on" : "off") \(bvid)")
-    }
-
-    /// Single-entry removal (the 稍后听 page row menu): absent key is a
-    /// silent no-op, same contract as the radio-seed removal.
-    func removeListenLater(bvid: String) {
-        LocalListenLater.remove(bvid: bvid)
-        reloadListenLater()
-        note("listen later removed \(bvid)")
-    }
-
-    /// The whole-list clear (the 稍后听 page menu): entries and both
-    /// snapshot tables go together, mirroring the store's clearAll.
-    func clearListenLater() {
-        LocalListenLater.clearAll()
-        reloadListenLater()
-        note("listen later cleared")
-    }
-
-    /// 剪贴板导入 (feat 125)：从剪贴板文本提取一个 bvid 并置顶加入
-    /// 稍后听，YTM「添加到 YouTube Music」分享面的免 App Group 等价物
-    /// （extension 进程写不进 .standard，主 App 内读剪贴板是唯一活路）。
-    /// 结果走 showAppendToast（同 copyTrackLink 惯例）——成功报加入，
-    /// 提取不中报原因，UI 入口保持哑按钮。导入时标题/封面未知
-    /// （title(for:) 回退到 bvid），曲库命中行会自然盖住展示名。
-    func importListenLaterFromClipboard() {
-        guard let text = UIPasteboard.general.string,
-              let bvid = PlaybackState.bvid(fromClipboard: text) else {
-            Task { await showAppendToast("剪贴板里没有 B 站视频链接") }
-            return
-        }
-        importListenLater(bvid)
-    }
-
-    /// feat 125/126 共享导入体：置顶加入 + 重载 + note + toast，剪贴板
-    /// 按钮与 import URL 路由（applyWidgetCommand）两条腿落同一处。
-    private func importListenLater(_ bvid: String) {
-        LocalListenLater.add(bvid: bvid)
-        reloadListenLater()
-        note("listen later imported \(bvid)")
-        Task { await showAppendToast("已加入稍后听") }
-    }
-
-    func isInListenLater(_ bvid: String) -> Bool {
-        listenLaterBvids.contains(bvid)
-    }
-
-    private func reloadListenLater() {
-        listenLaterBvids = LocalListenLater.entries()
     }
 
     var orderedLikedBvids: [String] {
@@ -3592,16 +3509,15 @@ final class MusicPlayerModel {
 
     /// feat 119 曲库全库索引: builds the whole-library snapshot and hands
     /// it to the indexer — the persisted library as tracks, every playlist
-    /// row with its count, the liked / listen-later lists when non-empty,
-    /// and the same album/artist aggregates the browse tabs show. The
-    /// core cap keeps a flood from stalling the index write.
+    /// row with its count, the liked list when non-empty, and the same
+    /// album/artist aggregates the browse tabs show. The core cap keeps a
+    /// flood from stalling the index write.
     func refreshSpotlightCatalog() {
         let tracks = libraryTracks
         let snapshot = SpotlightCatalog.Snapshot(
             tracks: tracks,
             playlists: playlists.map { ($0.name, $0.bvids.count) },
             likedCount: likedBvids.count,
-            listenLaterCount: listenLaterBvids.count,
             albums: PlaybackState.albumGroups(albums: tracks.map(\.album)).map(\.name),
             artists: PlaybackState.artistGroups(artists: tracks.map(\.artist)).map(\.name)
         )
@@ -3676,9 +3592,6 @@ final class MusicPlayerModel {
             await playSupermix()
         case .liked:
             await playLikedSongs()
-        case .listenLater:
-            let tracks = libraryIndices(for: listenLaterBvids).map { libraryTracks[$0] }.filter { $0.cid != 0 }
-            await playTracks(tracks)
         case .libraryShuffle:
             await playLibraryShuffled(indices: Array(libraryTracks.indices))
         }
@@ -4040,11 +3953,6 @@ final class MusicPlayerModel {
     /// store stays the source of truth across launches. The inline default
     /// keeps init's early self-calls legal before the load line.
     private(set) var recentBvids: [String] = []
-
-    /// Mirrors LocalListenLater's ordered entries so the library entry and
-    /// the 稍后听 page observe changes; array order IS the page order and
-    /// the play order. Same inline-default pattern as recentBvids.
-    private(set) var listenLaterBvids: [String] = []
 
     // MARK: Catalog refresh (Up Next pull to refresh)
 
@@ -6201,11 +6109,6 @@ extension MusicPlayerModel {
     var isHistoryPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.history.id }
         set { setSheet(.history, isPresented: newValue) }
-    }
-
-    var isListenLaterPresented: Bool {
-        get { presentedSheet?.id == PlayerSheet.listenLater.id }
-        set { setSheet(.listenLater, isPresented: newValue) }
     }
 
     var isFavImportPresented: Bool {

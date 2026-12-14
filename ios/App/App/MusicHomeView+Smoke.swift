@@ -417,26 +417,15 @@ extension MusicHomeView {
             // 路径（dfef762 契约）。本体在 runDedupeProbe()。
             print("HARNESS dedupeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDedupeProbe() }
-        }, listenLaterProbe: {
-            // 64-listen-later: 稍后听收藏夹的净零探测——等 63 的
-            // restored marker 串行化 (双门契约), 依次 toggle 三行免挂流
-            // 曲目进 LocalListenLater (本地存储, 零网络腿), 断言镜像
-            // listenLaterBvids 与 storage 一致; 开曲库 sheet 冻结「稍后听」
-            // 入口 + 计数, ack 后 toggle 回头去 + remove + 再 add (upsert
-            // 顶到首位顺序断言), clearAll + harnessRestoreQueue 回预态;
-            // finishSmoke 单点兜底再从本 probe 移交到 65 (dfef762 契约)。
-            // 本体在 runListenLaterProbe()。
-            print("HARNESS listenLaterProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runListenLaterProbe() }
         }, favImportProbe: {
-            // 65-fav-import: 收藏夹导入的净零探测——等 64 的 restored
+            // 65-fav-import: 收藏夹导入的净零探测——等 63 的 restored
             // marker 串行化 (双门契约), 种 3 行免挂流队列 (bvid 与导入
             // 条目共享), 开曲库 sheet + FavImportPage 冻结输入面 marker,
             // ack 后 applyFavImport 走 store 半体 (行全走已入队 skip,
             // 零挂载腿; 第 4 条假 bvid 走 cid-hop skip), 断言歌单 bvid
             // 精确序 + 合并重导 (append 去重 joined 0) + 队列不增 +
             // skip 行两头都不入; 删歌单 + 快照还原 + 写 restored marker,
-            // finishSmoke 单点兜底从 64 经本 probe 移交到 66
+            // finishSmoke 单点兜底从 63 经本 probe 移交到 66
             // (dfef762 契约)。本体在 runFavImportProbe()。
             print("HARNESS favImportProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFavImportProbe() }
@@ -2003,7 +1992,7 @@ extension MusicHomeView {
     // deduplicateQueue (plan→removeQueueIndices, 零网络腿): 断言 count 6→5、
     // 游标不动 (在播行保留槽位)、移除后 bvid 无重复 (移走的是首现之外的那
     // 份) + toast 落 note 链; 还原预态 (track 快照回挂) 后双门分离写
-    // 63-dedupe-restored marker, finishSmoke 从 62 再移交到 64
+    // 63-dedupe-restored marker, finishSmoke 从 62 再移交到 65
     // (dfef762 契约, 单点兜底)。
     func runDedupeProbe() async {
         // Serializes with 62's probe (two-gate handoff, CI 47941000118):
@@ -2044,115 +2033,27 @@ extension MusicHomeView {
         let finalCount = player.queue.count
         print("HARNESS dedupeProbe probe: restored rows=\(finalCount) expected=\(preRows.count)"); fflush(stdout)
         player.note("dedupe probe restored")
-        // Two-gate handoff: 64's probe gates on this marker instead of
+        // Two-gate handoff: 65's probe gates on this marker instead of
         // the capture ack, so its seed can't race this restore leg (CI
-        // 47941000118). The single finalizer moved to runListenLaterProbe
+        // 47941000118). The single finalizer moved to runFavImportProbe
         // (dfef762 contract) — done.txt only after the last window's own
         // teardown, never from a concurrent timer (47722516304).
         TestHarness.writeMarker(mode: "smoke", name: "63-dedupe-restored")
     }
 
-    // 64-listen-later: 稍后听收藏夹的净零探测——等 63 的 restored marker
-    // 串行化 (双门契约), 依次 toggle 三行免挂流曲目进 LocalListenLater
-    // (toggle→store+镜像 reload, 零网络腿, 队列零触碰), 断言镜像置顶顺序
-    // [2,1,0]; 开曲库 sheet 冻结「稍后听」入口+计数 marker 后 ack, 再走
-    // toggle 回头去 + 重复 add (upsert 顶到首位顺序断言) + 单条 remove +
-    // clearAll 全落 note 链; finishSmoke 单点兜底再从本 probe 移交到 65
-    // (dfef762 契约)。
-    func runListenLaterProbe() async {
-        // Serializes with 63's probe (two-gate handoff, CI 47941000118):
-        // the +3s dispatch fires while 63 still runs, so gate on 63's
-        // restored marker — the capture ack would resume this window at
-        // the same instant 63's restore leg started. Deep-drain budget
-        // 960s (see runLibrarySelectProbe).
-        print("HARNESS listenLaterProbe probe: waiting for 63 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("63-dedupe-restored", retries: 3840) { cont.resume() }
-        }
-        func laterRow(_ i: Int) -> DemoTrack {
-            let base = DemoTrack.bilibiliSample
-            return DemoTrack(
-                title: "later\(i)",
-                artist: base.artist,
-                album: base.album,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: "BVlater\(i)",
-                cid: 0,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        // UserDefaults outlives the app process, so a previous smoke run's
-        // leftovers would poison the mirror-order assertion — wipe the
-        // collection before seeding (same stale-state defense as the
-        // queue seeds' harnessSeed* contract).
-        player.clearListenLater()
-        player.toggleListenLater(track: laterRow(0))
-        player.toggleListenLater(track: laterRow(1))
-        player.toggleListenLater(track: laterRow(2))
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        let mirror = player.listenLaterBvids
-        let seededOK = mirror == ["BVlater2", "BVlater1", "BVlater0"]
-        print("HARNESS listenLaterProbe probe: seeded mirror=\(mirror) ok=\(seededOK), presenting library"); fflush(stdout)
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        player.note("listen later probe seeded=\(seededOK) count=\(mirror.count)")
-        print("HARNESS listenLaterProbe probe: library presented, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "64-listen-later")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("64-listen-later") { cont.resume() }
-        }
-        // Toggle round-trip: row0 out (removal contract), then back in —
-        // the store's upsert re-adds at top, so the mirror's head must be
-        // row0 again. Then single-entry removal and the whole-list clear;
-        // every step routes through the model so sheet count and store
-        // agree (probe-mutates-via-model-methods contract).
-        player.toggleListenLater(track: laterRow(0))
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let afterOut = player.listenLaterBvids
-        let outOK = !afterOut.contains("BVlater0") && afterOut.count == 2
-        player.toggleListenLater(track: laterRow(0))
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let afterBack = player.listenLaterBvids
-        let backOK = afterBack.first == "BVlater0" && afterBack.count == 3
-        player.removeListenLater(bvid: "BVlater2")
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let afterRemove = player.listenLaterBvids
-        let removeOK = afterRemove == ["BVlater0", "BVlater1"]
-        player.clearListenLater()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let cleared = player.listenLaterBvids.isEmpty
-        print("HARNESS listenLaterProbe probe: out=\(outOK) back=\(backOK) remove=\(removeOK) cleared=\(cleared)"); fflush(stdout)
-        player.note("listen later probe out=\(outOK) back=\(backOK) remove=\(removeOK) cleared=\(cleared)")
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.note("listen later probe restored")
-        // Two-gate handoff to 65 (CI 47941000118): the capture ack is the
-        // same file this probe's own waitForAck polls, so the next window
-        // gates on this restored marker instead — 65's seed can't race this
-        // restore leg across await points. The single finalizer moved to
-        // runFavImportProbe (dfef762 contract) — done.txt only after the
-        // last window's own teardown, never from a concurrent timer
-        // (47722516304).
-        TestHarness.writeMarker(mode: "smoke", name: "64-listen-later-restored")
-    }
-
-    // 65-fav-import: 收藏夹导入的净零探测——等 64 的 restored marker 串
+    // 65-fav-import: 收藏夹导入的净零探测——等 63 的 restored marker 串
     // 行化 (双门契约), 快照队列后种 3 行免挂流队列 (bvid 与导入条目共享),
     // 开曲库 sheet 再叠 FavImportPage 输入面冻结 marker (输入框+按钮,
     // 零网络腿); ack 后 applyFavImport 走 store 半体: 共享行全命中已入队
     // skip (零挂载腿), 第 4 条假 bvid 走 cid-hop skip (唯一网络腿 ~2s),
     // 断言歌单 bvid 精确序 + 二次合并重导 (append 去重 joined 0, store
     // 序不变) + 队列零增长 + 假 bvid 两头都不入; 删歌单 + 快照还原 +
-    // 写 restored marker, finishSmoke 单点兜底从 64 经本 probe 移交到
+    // 写 restored marker, finishSmoke 单点兜底从 63 经本 probe 移交到
     // 66 (dfef762 契约)。
     func runFavImportProbe() async {
-        print("HARNESS favImportProbe probe: waiting for 64 restored"); fflush(stdout)
+        print("HARNESS favImportProbe probe: waiting for 63 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("64-listen-later-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("63-dedupe-restored", retries: 3840) { cont.resume() }
         }
         // Same stale-state defense as the queue seeds: a previous run's
         // probe playlist would break the exact-order assertion, and

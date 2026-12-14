@@ -243,14 +243,13 @@ enum LocalLikeStore {
     }
 
     /// 点赞落盘的纯函数：新键置顶、旧键原位保留(YTM 喜欢列表按点赞
-    /// 时间倒序)。同构 LocalListenLater.upserting。
+    /// 时间倒序)。
     static func upserting(_ bvid: String, into entries: [String]) -> [String] {
         guard !bvid.isEmpty else { return entries }
         return [bvid] + entries.filter { $0 != bvid }
     }
 
-    /// 取消点赞的纯函数：缺席键原样返回，重放一次移出不炸不碰邻行，
-    /// 同构 LocalListenLater.removing。
+    /// 取消点赞的纯函数：缺席键原样返回，重放一次移出不炸不碰邻行。
     static func removing(_ bvid: String, from entries: [String]) -> [String] {
         guard entries.contains(bvid) else { return entries }
         var entries = entries
@@ -290,8 +289,7 @@ enum LocalLikeStore {
         Set(ordered(defaults: defaults))
     }
 
-    /// 页面行阶梯：孤儿行回退点赞时捕获的标题，再退到裸 bvid，
-    /// 同构 LocalListenLater.title(for:)。
+    /// 页面行阶梯：孤儿行回退点赞时捕获的标题，再退到裸 bvid。
     static func title(for bvid: String, defaults: UserDefaults = .standard) -> String {
         let titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
         let title = titles[bvid] ?? ""
@@ -2276,99 +2274,6 @@ enum LocalPlayHistory {
     }
 }
 
-/// 稍后听（YTM 的 Listen Later）：一个不可删的系统集合，有序数组存
-/// bvid、新加入置顶——页面即数组序，播放也按数组序接管队列。标题与
-/// 封面快照双表同构 LocalPlayHistory（record-time 捕获，曲目离开队列
-/// 后行仍完整渲染）。独立于 LocalPlaylistStore 是因为 Listen Later
-/// 不能被删除或改名，是系统语义不是用户集合。
-enum LocalListenLater {
-    static let storageKey = "local_listen_later"
-    static let titlesKey = "local_listen_later_titles"
-    static let picsKey = "local_listen_later_pics"
-
-    /// 加入的纯函数：已存在的条目从原位抽出置顶（YTM 的重复加入即
-    /// 移动到顶），新条目直接置顶。Core test layer 钉三臂：空库、
-    /// 重复置顶、全新前置。
-    static func upserting(_ bvid: String, into entries: [String]) -> [String] {
-        guard !bvid.isEmpty else { return entries }
-        var entries = entries.filter { $0 != bvid }
-        entries.insert(bvid, at: 0)
-        return entries
-    }
-
-    /// 单条移出的纯函数，同一契约同构 LocalPlayHistory.removing：
-    /// 缺席键原样返回，重放一次移出不炸不碰邻行。
-    static func removing(_ bvid: String, from entries: [String]) -> [String] {
-        guard entries.contains(bvid) else { return entries }
-        var entries = entries
-        entries.removeAll { $0 == bvid }
-        return entries
-    }
-
-    /// 加入落盘：置顶 + 标题/封面快照随行捕获。
-    static func add(bvid: String, title: String? = nil, pic: String? = nil, defaults: UserDefaults = .standard) {
-        let updated = upserting(bvid, into: entries(defaults: defaults))
-        defaults.set(updated, forKey: storageKey)
-        if let title { saveTitle(title, for: bvid, defaults: defaults) }
-        if let pic { savePic(pic, for: bvid, defaults: defaults) }
-    }
-
-    static func remove(bvid: String, defaults: UserDefaults = .standard) {
-        let entries = entries(defaults: defaults)
-        let updated = removing(bvid, from: entries)
-        guard updated.count != entries.count else { return }
-        defaults.set(updated, forKey: storageKey)
-        // 快照双表各自独立剥离：缺一张表不得连坐另一张。
-        var titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
-        if titles[bvid] != nil {
-            titles[bvid] = nil
-            defaults.set(titles, forKey: titlesKey)
-        }
-        var pics = defaults.object(forKey: picsKey) as? [String: String] ?? [:]
-        if pics[bvid] != nil {
-            pics[bvid] = nil
-            defaults.set(pics, forKey: picsKey)
-        }
-    }
-
-    /// 防御读：外界写坏的条目（空串、非字符串元素已由 as? 兜住）不落行。
-    static func entries(defaults: UserDefaults = .standard) -> [String] {
-        (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty }
-    }
-
-    static func contains(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
-        entries(defaults: defaults).contains(bvid)
-    }
-
-    /// 清空（YTM 稍后听页菜单）：条目与两张快照表一起走。
-    static func clearAll(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: storageKey)
-        defaults.removeObject(forKey: titlesKey)
-        defaults.removeObject(forKey: picsKey)
-    }
-
-    // 标题/封面快照双表，读写形状同构 LocalPlayHistory 的同名表。
-    static func title(for bvid: String, defaults: UserDefaults = .standard) -> String? {
-        (defaults.object(forKey: titlesKey) as? [String: Any])?[bvid] as? String
-    }
-
-    static func saveTitle(_ title: String, for bvid: String, defaults: UserDefaults = .standard) {
-        var table = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
-        table[bvid] = title
-        defaults.set(table, forKey: titlesKey)
-    }
-
-    static func pic(for bvid: String, defaults: UserDefaults = .standard) -> String? {
-        (defaults.object(forKey: picsKey) as? [String: Any])?[bvid] as? String
-    }
-
-    static func savePic(_ pic: String, for bvid: String, defaults: UserDefaults = .standard) {
-        var table = defaults.object(forKey: picsKey) as? [String: String] ?? [:]
-        table[bvid] = pic
-        defaults.set(table, forKey: picsKey)
-    }
-}
-
 /// 收藏电台种子（YTM 对电台的持久化缺口在 B 站侧的一等化）：一个种子
 /// = 一个 bvid + 重建电台所需的标题快照。标题落存储是因为重播入口
 /// startSearchResultRadio 只吃最小 item（firstCID 兜底拉 cid），不回查
@@ -2765,7 +2670,7 @@ enum WidgetCommand: Equatable {
     /// feat 116 大尺寸小组件: the large tile's catalog rows ride the same
     /// host-split parse surface as queue/search — new rows are new hosts,
     /// never divergent query shapes.
-    case openLiked, openListenLater
+    case openLiked
     /// feat 94 链接直达: a shared youtubemusic://track?bvid=BV... URL drops
     /// the recipient straight onto the track, the same contract Spotlight
     /// continuation rides (queue hit plays in place, else appends+plays).
@@ -2774,17 +2679,10 @@ enum WidgetCommand: Equatable {
     /// still lands on the track (the timestamp is a decoration, not the
     /// command).
     case track(bvid: String, t: Int?)
-    /// feat 126 无 extension 分享面: youtubemusic://import?bvid=<链接或BV号>
-    /// 把一个 B 站视频置顶进稍后听——用户自建 Shortcut 收到 B 站链接后
-    /// open 这条 URL 即复刻「添加到 YouTube Music」的分享面。bvid 参数值
-    /// 允许裸 BV 号或完整分享 URL（Shortcuts 侧原样透传）；parse 只守
-    /// 非空，形状归一在模型层复用 feat 125 的四腿提取，URL 层不做形状
-    /// 裁决。
-    case importListenLater(bvid: String)
     /// feat 131 分享面浏览深链: youtubemusic://playlist?name=X 落歌单
     /// 详情 sheet（同 feat 119 Spotlight 曲库路由的落点），share 到
-    /// Shortcuts 的歌单页链接 open 即复刻。name 只守非空（同 track/
-    /// import 契约）；匹配不到的歌单是 presentedSheet 的既有语义，不
+    /// Shortcuts 的歌单页链接 open 即复刻。name 只守非空（同 track
+    /// 契约）；匹配不到的歌单是 presentedSheet 的既有语义，不
     /// 在 URL 层另设防。
     case openPlaylist(name: String)
     /// feat 157 专辑深链: youtubemusic://album?name=X 落专辑详情
@@ -2799,19 +2697,18 @@ enum WidgetCommand: Equatable {
     case openArtist(name: String)
     /// feat 159 合集深链: youtubemusic://season?bvid=BV 落合集详情
     /// sheet（presentedSheet 的 .season 面，货架行点开同落点）。bvid 只
-    /// 守非空（同 track/import 契约）——锚是合集任一集的 bvid（成员的
+    /// 守非空（同 track 契约）——锚是合集任一集的 bvid（成员的
     /// view 响应都折回同一 ugc_season），view 抓取失败/空合集是既有
     /// 抓取语义，不在 URL 层另设防。
     case openSeason(bvid: String)
     /// feat 131 的电台侧: youtubemusic://source?raw=Y 起播固定源电台
-    /// （supermix/liked/listenLater/libraryShuffle），raw 走 ShortcutSource
+    /// （supermix/liked/libraryShuffle），raw 走 ShortcutSource
     /// 解析——未命中回 nil，不脑补成默认源（同 unknownSource 哲学）。
     case openSource(ShortcutSource)
 
     static let scheme = "youtubemusic"
     static let commandHost = "command"
     static let trackHost = "track"
-    static let importHost = "import"
     static let playlistHost = "playlist"
     static let albumHost = "album"
     static let artistHost = "artist"
@@ -2828,8 +2725,6 @@ enum WidgetCommand: Equatable {
             return .openSearch
         case "liked":
             return .openLiked
-        case "listenlater":
-            return .openListenLater
         case commandHost:
             let action = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?
@@ -2862,22 +2757,9 @@ enum WidgetCommand: Equatable {
                 .value
                 .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             return .track(bvid: bvid, t: t)
-        case importHost:
-            // 导入面 (feat 126): the bvid query value is the whole command
-            // — same non-empty-only contract as track, and the same honest
-            // nil for a missing or empty value. 形状 (裸 BV vs 完整 URL)
-            // 不在此裁决: the model layer normalizes through the shared
-            // text extractor, so a Shortcut can pass the share URL as-is.
-            let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?
-                .first { $0.name.lowercased() == "bvid" }?
-                .value?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let bvid, !bvid.isEmpty else { return nil }
-            return .importListenLater(bvid: bvid)
         case playlistHost:
             // feat 131 浏览深链: the name query value is the whole
-            // command — same non-empty-only contract as track/import. A
+            // command — same non-empty-only contract as track. A
             // missing or empty value parses nil = front-only; resolving
             // the name against the store stays the model layer's job.
             let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -2913,7 +2795,7 @@ enum WidgetCommand: Equatable {
             return .openArtist(name: name)
         case seasonHost:
             // feat 159 合集深链: the bvid query value is the whole
-            // command — the same non-empty-only contract as track/import.
+            // command — the same non-empty-only contract as track.
             // A missing or empty value parses nil = front-only; resolving
             // the bvid against view() stays the model layer's job.
             let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -3143,9 +3025,6 @@ enum ActivityCommand: String {
     /// feat 128 Siri 收藏面：语音"收藏这首歌"——对当前播放曲 toggleLike，
     /// 语义本就是切换（再喊一次取消收藏），无态短路问题。
     case like
-    /// feat 129 Siri 稍后听面：语音"稍后听这首歌"——对当前播放曲
-    /// toggleListenLater，同为切换语义（再喊一次移出），复用 UI 行菜单路。
-    case listenLater
 
     /// Unknown suffixes reject — a stale widget payload must not fire a
     /// random command; an unprefixed string stays unrouted (Spotlight's
@@ -3171,7 +3050,6 @@ enum SpotlightCatalog {
         var tracks: [DemoTrack] = []
         var playlists: [(name: String, count: Int)] = []
         var likedCount = 0
-        var listenLaterCount = 0
         var albums: [String] = []
         var artists: [String] = []
     }
@@ -3196,10 +3074,6 @@ enum SpotlightCatalog {
         if snapshot.likedCount > 0 {
             out.append(Entry(identifier: "playlist:喜欢的歌曲", title: "喜欢的歌曲",
                              subtitle: "\(snapshot.likedCount) 首", kind: "playlist"))
-        }
-        if snapshot.listenLaterCount > 0 {
-            out.append(Entry(identifier: "playlist:稍后听", title: "稍后听",
-                             subtitle: "\(snapshot.listenLaterCount) 首", kind: "playlist"))
         }
         var seenAlbums = Set<String>()
         for album in snapshot.albums where !album.isEmpty && !seenAlbums.contains(album) {

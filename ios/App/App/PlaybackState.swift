@@ -1252,45 +1252,6 @@ struct PlaybackState {
         return segment.hasPrefix("BV") && segment.count > 2 ? segment : nil
     }
 
-    /// 剪贴板导入 (feat 125)：分享出去的文本是散文包着链接——B 站 App
-    /// 分享形如「【标题】 https://www.bilibili.com/video/BVxxx?splat=...」，
-    /// 网页复制是裸 URL，b23.tv 短链是 https://b23.tv/BVxxx（没有
-    /// /video/ 段）。提取序：先按空白与书名号分词逐个试 bvid(fromURL:)，
-    /// 再认 bvid= 查询参数，然后按 b23.tv 直链路径兜底，最后扫散文里
-    /// 裸挂的 BV id。真实 BV id 是 BV+10 个字母数字共 12 位——直链、
-    /// 参数、裸挂三条兜底都按 12 位收口（比 bvid(fromURL:) 的裸前缀
-    /// 规则严，散文里 3 位的 "BV5" 是误报不是 id）；bvid(fromURL:) 的
-    /// 分词腿保持原宽容度不动。返回第一个命中的 id，全文不中才是 nil。
-    static func bvid(fromClipboard text: String) -> String? {
-        let separators = CharacterSet(charactersIn: " \t\n\r「」『』【】()（）,、。\"'")
-        for token in text.components(separatedBy: separators) where !token.isEmpty {
-            if let bvid = bvid(fromURL: token) { return bvid }
-        }
-        let idCharset = CharacterSet(charactersIn: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
-        func scopedIdentifier(after marker: String, in source: String) -> String? {
-            guard let range = source.range(of: marker, options: .caseInsensitive) else { return nil }
-            let rest = source[range.upperBound...]
-            let end = rest.firstIndex(where: { !$0.unicodeScalars.allSatisfy(idCharset.contains) }) ?? rest.endIndex
-            return String(rest[..<end])
-        }
-        if let segment = scopedIdentifier(after: "bvid=", in: text), segment.count == 12, segment.hasPrefix("BV") {
-            return segment
-        }
-        for token in text.components(separatedBy: .whitespacesAndNewlines) {
-            if token.range(of: "b23.tv", options: .caseInsensitive) != nil,
-               let path = token.split(separator: "/").last.map(String.init) {
-                let id = String(path.split(separator: "?").first ?? "")
-                if id.count == 12, id.hasPrefix("BV") { return id }
-            }
-        }
-        for token in text.components(separatedBy: separators)
-        where token.count == 12 && token.hasPrefix("BV")
-            && token.dropFirst(2).allSatisfy({ $0.unicodeScalars.allSatisfy(idCharset.contains) }) {
-            return token
-        }
-        return nil
-    }
-
     /// m3u import (feat 75, the other half of the 74 export): scans a
     /// whole document back into ordered, deduplicated bvids. "#" lines
     /// (#EXTM3U, #PLAYLIST, #EXTINF) and blanks are the format's
@@ -1791,7 +1752,7 @@ extension PlaybackState {
 /// 播放固定源的种类：raw 值与 AppIntents 侧的 AppEnum 对齐（同一字符串
 /// 过桥），core 不 import AppIntents。
 enum ShortcutSource: String, Equatable {
-    case supermix, liked, listenLater, libraryShuffle
+    case supermix, liked, libraryShuffle
 }
 
 /// 快捷指令桥里的查询词折成的路由。AppIntents 只能写桥字符串（跨进程
@@ -1853,17 +1814,16 @@ enum CarplayCatalog {
         switch source {
         case .supermix: return "超级混播"
         case .liked: return "喜欢的歌曲"
-        case .listenLater: return "稍后听"
         case .libraryShuffle: return "全库随机"
         }
     }
 
-    /// 折叠：固定源四项（ShortcutSource 声明序）在前，歌单随后保持
+    /// 折叠：固定源三项（ShortcutSource 声明序）在前，歌单随后保持
     /// store 序（置顶优先+名称码点序是 LocalPlaylistStore 的约定，这层
     /// 只保序不重排——重排会跟每个菜单打架）。
     static func nodes(playlists: [(name: String, bvids: [String])]) -> [Node] {
         var result: [Node] = []
-        for source in [ShortcutSource.supermix, .liked, .listenLater, .libraryShuffle] {
+        for source in [ShortcutSource.supermix, .liked, .libraryShuffle] {
             result.append(Node(id: "source:\(source.rawValue)", title: title(for: source), subtitle: nil, kind: .source))
         }
         for playlist in playlists {

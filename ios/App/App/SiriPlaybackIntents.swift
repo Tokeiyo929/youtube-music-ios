@@ -58,16 +58,6 @@ struct SiriLikeIntent: AudioPlaybackIntent {
     }
 }
 
-struct SiriListenLaterIntent: AudioPlaybackIntent {
-    static var title: LocalizedStringResource = "稍后听这首歌"
-    static var description = IntentDescription("把当前播放的歌曲加入稍后听")
-
-    func perform() async throws -> some IntentResult {
-        ActivityCommandBus.shared.dispatch("activity:listenLater")
-        return .result()
-    }
-}
-
 // 语音短语声明面在 MusicShortcuts（PlayMusicIntents.swift）——
 // AppShortcutsProvider 每 app 只允许一个 conform，VoicePlaybackShortcuts
 // 独立声明在 appintentsmetadataprocessor 直接拒绝（48630517415 取证）。

@@ -104,15 +104,6 @@ struct MusicShortcuts: AppShortcutsProvider {
             shortTitle: "收藏这首歌",
             systemImageName: "heart.fill"
         )
-        AppShortcut(
-            intent: SiriListenLaterIntent(),
-            phrases: [
-                "用 \(.applicationName) 稍后听这首歌",
-                "稍后听这首歌 在 \(.applicationName)",
-            ],
-            shortTitle: "稍后听这首歌",
-            systemImageName: "clock.badge.checkmark"
-        )
     }
 }
 
@@ -149,7 +140,7 @@ struct PlaylistEntityQuery: EntityQuery {
 /// 播放固定源枚举：raw 值与 core 的 ShortcutSource 对齐（同一字符串过
 /// 桥，core 侧 rawValue 还原），显示名走 YTM 的既有中文叫法。
 enum ShortcutSourceOption: String, AppEnum {
-    case supermix, liked, listenLater, libraryShuffle
+    case supermix, liked, libraryShuffle
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation {
         TypeDisplayRepresentation(name: "播放源")
@@ -159,7 +150,6 @@ enum ShortcutSourceOption: String, AppEnum {
         [
             .supermix: .init(title: "超级混播"),
             .liked: .init(title: "喜欢的歌曲"),
-            .listenLater: .init(title: "稍后听"),
             .libraryShuffle: .init(title: "全库随机"),
         ]
     }
@@ -182,11 +172,11 @@ struct PlayPlaylistIntent: AppIntent {
     }
 }
 
-/// 播放固定源（超级混播/喜欢的歌曲/稍后听/全库随机）：桥写
+/// 播放固定源（超级混播/喜欢的歌曲/全库随机）：桥写
 /// "source:<raw>"，消费端按 core 的 ShortcutSource 分派。
 struct PlaySourceIntent: AppIntent {
     static var title: LocalizedStringResource = "播放固定源"
-    static var description = IntentDescription("超级混播、喜欢的歌曲、稍后听或全库随机")
+    static var description = IntentDescription("超级混播、喜欢的歌曲或全库随机")
     static var openAppWhenRun = true
 
     @Parameter(title: "播放源") var source: ShortcutSourceOption?

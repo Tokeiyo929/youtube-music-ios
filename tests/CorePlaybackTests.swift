@@ -21,7 +21,6 @@ struct CorePlaybackTests {
         libraryRowsChecks()
         libraryVisibleIndicesChecks()
         queueDeduplicationChecks()
-        listenLaterChecks()
         biliFavChecks()
         favFolderPickerChecks()
         commentLikeChecks()
@@ -150,7 +149,6 @@ struct CorePlaybackTests {
         frameCaptureChecks()
         queueRemainderChecks()
         trackTimestampChecks()
-        importCommandParseChecks()
         voiceQueryCleanupChecks()
         deepLinkBrowseParseChecks()
         roundTripDeepLinkChecks()
@@ -618,62 +616,6 @@ struct CorePlaybackTests {
 
         // Wording pin.
         precondition(PlaybackState.deduplicationToast(count: 3) == "已去重 3 首", "the toast names the removed count")
-    }
-
-    /// 稍后听 store: the pure upsert/removal pair, the snapshot tables
-    /// riding along, and the defensive read. Each rule pins with its own
-    /// minimal key set — no mixed groups.
-    static func listenLaterChecks() {
-        // Pure upsert: three arms, one rule each.
-        precondition(LocalListenLater.upserting("a", into: []) == ["a"], "an empty list takes the entry")
-        precondition(LocalListenLater.upserting("d", into: ["a", "b", "c"]) == ["d", "a", "b", "c"], "a fresh entry prepends")
-        precondition(LocalListenLater.upserting("b", into: ["a", "b", "c"]) == ["b", "a", "c"], "a repeat moves to the top")
-        precondition(LocalListenLater.upserting("", into: ["a"]) == ["a"], "a blank bvid is inert")
-
-        // Pure removal: present and absent.
-        precondition(LocalListenLater.removing("b", from: ["a", "b", "c"]) == ["a", "c"], "a present entry drops out")
-        precondition(LocalListenLater.removing("z", from: ["a", "b", "c"]) == ["a", "b", "c"], "an absent entry is a no-op")
-
-        // Store round-trip: order, snapshots, repeat-to-top.
-        let suite = "coretest.listenlater.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalListenLater.entries(defaults: defaults).isEmpty, "no listen-later entries stored yet")
-
-        LocalListenLater.add(bvid: "A", title: "夜跑", pic: "https://pic/a", defaults: defaults)
-        LocalListenLater.add(bvid: "B", defaults: defaults)
-        LocalListenLater.add(bvid: "C", title: "晨骑", defaults: defaults)
-        precondition(LocalListenLater.entries(defaults: defaults) == ["C", "B", "A"], "adds stack newest-first")
-        precondition(LocalListenLater.title(for: "A", defaults: defaults) == "夜跑", "the title snapshot rides the add")
-        precondition(LocalListenLater.pic(for: "A", defaults: defaults) == "https://pic/a", "the cover snapshot rides the add")
-        precondition(LocalListenLater.title(for: "B", defaults: defaults) == nil, "a snapshot-less entry reads nil, not a guess")
-
-        LocalListenLater.add(bvid: "A", title: "夜跑新版", defaults: defaults)
-        precondition(LocalListenLater.entries(defaults: defaults) == ["A", "C", "B"], "re-adding moves the entry to the top")
-        precondition(LocalListenLater.title(for: "A", defaults: defaults) == "夜跑新版", "the title snapshot refreshes on re-add")
-
-        // Single-entry removal strips the snapshots; a second removal is
-        // a no-op that leaves the rest untouched.
-        LocalListenLater.remove(bvid: "A", defaults: defaults)
-        precondition(LocalListenLater.entries(defaults: defaults) == ["C", "B"], "the removal drops the entry")
-        precondition(LocalListenLater.title(for: "A", defaults: defaults) == nil, "the title strip goes with the entry")
-        precondition(LocalListenLater.pic(for: "A", defaults: defaults) == nil, "the cover strip goes with the entry")
-        LocalListenLater.remove(bvid: "A", defaults: defaults)
-        precondition(LocalListenLater.entries(defaults: defaults) == ["C", "B"], "a repeated removal is inert")
-        precondition(LocalListenLater.title(for: "C", defaults: defaults) == "晨骑", "an unrelated snapshot survives the removal")
-
-        // Contains and the defensive read.
-        precondition(LocalListenLater.contains("C", defaults: defaults), "contains sees membership")
-        defaults.set(["C", "", "B"], forKey: LocalListenLater.storageKey)
-        precondition(LocalListenLater.entries(defaults: defaults) == ["C", "B"], "blank entries never reach the rows")
-
-        // Clear-all takes the entries and both snapshot tables.
-        LocalListenLater.clearAll(defaults: defaults)
-        precondition(LocalListenLater.entries(defaults: defaults).isEmpty, "the clear empties the list")
-        precondition(LocalListenLater.title(for: "C", defaults: defaults) == nil, "the title table clears with the list")
-        precondition(LocalListenLater.pic(for: "C", defaults: defaults) == nil, "the cover table clears with the list")
     }
 
     /// 收藏夹导入(feat 65): decodeMedias 的 bv 兜底/失效行剔除/total
@@ -5618,12 +5560,12 @@ struct CorePlaybackTests {
         // 分流 — 新行是新 host, 不是第二套 query 形状。
         precondition(cmd("youtubemusic://liked") == .openLiked,
                      "liked host routes to .openLiked")
-        precondition(cmd("youtubemusic://listenlater") == .openListenLater,
-                     "listenlater host routes to .openListenLater")
+        precondition(cmd("youtubemusic://listenlater") == nil,
+                     "the removed listen-later host stays a foreground-only no-op")
         precondition(cmd("youtubemusic://LIKED") == .openLiked,
                      "liked host is case-insensitive")
-        precondition(cmd("youtubemusic://ListenLater") == .openListenLater,
-                     "listenlater host is case-insensitive")
+        precondition(cmd("youtubemusic://ListenLater") == nil,
+                     "the removed listen-later host is case-insensitively gone")
         precondition(cmd("youtubemusic://likeds") == nil,
                      "near-miss liked host stays a foreground-only no-op")
         precondition(cmd("youtubemusic://listen") == nil,
@@ -5791,36 +5733,6 @@ struct CorePlaybackTests {
                      "a TT near-name is not the seek")
     }
 
-    /// 126's import host: the same non-empty-only contract as track — a
-    /// bare BV and a percent-encoded share URL both ride through raw,
-    /// because shape normalization is the model layer's job (the 125
-    /// extractor), not the URL layer's. A missing or empty value parses
-    /// nil; the bare import host with no query parses nil like any
-    /// unknown host payload.
-    static func importCommandParseChecks() {
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=BV1FT30Orphan0")!)
-                     == .importListenLater(bvid: "BV1FT30Orphan0"),
-                     "a bare BV rides through unchanged")
-        precondition(WidgetCommand.parse(URL(string:
-            "youtubemusic://import?bvid=https%3A%2F%2Fwww.bilibili.com%2Fvideo%2FBV1FT30Orphan0%3Fp%3D1")!)
-                     == .importListenLater(bvid: "https://www.bilibili.com/video/BV1FT30Orphan0?p=1"),
-                     "a percent-encoded share URL decodes to its raw shape")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=https%3A%2F%2Fb23.tv%2FBV1FT30Orphan0")!)
-                     == .importListenLater(bvid: "https://b23.tv/BV1FT30Orphan0"),
-                     "a short-link value rides through raw too")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=%20%20BV1x%20%20")!)
-                     == .importListenLater(bvid: "BV1x"),
-                     "bvid whitespace trims before the command lands")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import")!) == nil,
-                     "a queryless import host is not a command")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=")!) == nil,
-                     "an empty bvid value parses nil, like track")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?bvid=%20")!) == nil,
-                     "whitespace-only trims to empty and parses nil")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://import?foo=BV1x")!) == nil,
-                     "a stray query is not the bvid")
-    }
-
     /// feat 147's voice-search cleanup: the recognizer hands back padded
     /// transcripts with a trailing sentence punctuation; cleanup trims the
     /// padding, strips only the trailing run, collapses interior whitespace
@@ -5942,8 +5854,6 @@ struct CorePlaybackTests {
                      "the generator does not pre-filter — the parse side keeps the empty-name refusal")
         precondition(WidgetCommand.parse(AppDeepLink.source(.libraryShuffle)) == .openSource(.libraryShuffle),
                      "a source link round-trips through its raw value")
-        precondition(WidgetCommand.parse(AppDeepLink.source(.listenLater)) == .openSource(.listenLater),
-                     "every raw routes by its declared value, no defaulting")
         // feat 157 的专辑出站面: the album link round-trips like its
         // playlist sibling — wire-encoded out, decoded back in.
         let albumURL = AppDeepLink.album("范特西")
@@ -6024,8 +5934,8 @@ struct CorePlaybackTests {
                      "an empty playlist name folds back to plain text")
         precondition(ShortcutRoute.route("source:liked") == .source(.liked),
                      "a valid source raw folds to the enum case")
-        precondition(ShortcutRoute.route("source:listenLater") == .source(.listenLater),
-                     "each raw value routes to its own case")
+        precondition(ShortcutRoute.route("source:listenLater") == .unknownSource(raw: "listenLater"),
+                     "a source removed from the enum becomes old-bridge residue, never a guessed default")
         precondition(ShortcutRoute.route("source:vanished") == .unknownSource(raw: "vanished"),
                      "a dead raw is listed as unknown, never guessed to a default source")
         precondition(ShortcutRoute.route("source:") == .plain(text: "source:"),
@@ -6043,13 +5953,11 @@ struct CorePlaybackTests {
                      "source display titles never drift from the AppIntents panel wording")
         precondition(CarplayCatalog.title(for: .liked) == "喜欢的歌曲",
                      "liked's title is exact")
-        precondition(CarplayCatalog.title(for: .listenLater) == "稍后听",
-                     "listen later's title is exact")
         precondition(CarplayCatalog.title(for: .libraryShuffle) == "全库随机",
                      "library shuffle's title is exact")
         let empty = CarplayCatalog.nodes(playlists: [])
-        precondition(empty.count == 4, "four fixed sources, nothing else")
-        precondition(empty.map { $0.id } == ["source:supermix", "source:liked", "source:listenLater", "source:libraryShuffle"],
+        precondition(empty.count == 3, "three fixed sources, nothing else")
+        precondition(empty.map { $0.id } == ["source:supermix", "source:liked", "source:libraryShuffle"],
                      "source ids follow ShortcutSource declaration order")
         precondition(empty.allSatisfy { $0.kind == .source && $0.subtitle == nil },
                      "source nodes carry no subtitle")
@@ -6059,21 +5967,21 @@ struct CorePlaybackTests {
             ("Beta", ["b2"]),
         ]
         let nodes = CarplayCatalog.nodes(playlists: playlists)
-        precondition(nodes.count == 7, "4 sources + 3 store-ordered playlists")
-        precondition(Array(nodes.dropFirst(4).map { $0.id }) == ["playlist:Alpha", "playlist:Empty", "playlist:Beta"],
+        precondition(nodes.count == 6, "3 sources + 3 store-ordered playlists")
+        precondition(Array(nodes.dropFirst(3).map { $0.id }) == ["playlist:Alpha", "playlist:Empty", "playlist:Beta"],
                      "playlist nodes keep the store order; this layer never re-sorts")
-        precondition(nodes[4].subtitle == "2 首", "a populated playlist shows its count")
-        precondition(nodes[5].subtitle == nil, "an empty playlist drops the subtitle")
-        precondition(nodes[6].subtitle == "1 首", "the single-track count is exact")
+        precondition(nodes[3].subtitle == "2 首", "a populated playlist shows its count")
+        precondition(nodes[4].subtitle == nil, "an empty playlist drops the subtitle")
+        precondition(nodes[5].subtitle == "1 首", "the single-track count is exact")
         let sections = CarplayCatalog.sections(nodes: CarplayCatalog.nodes(playlists: playlists))
         precondition(sections.map { $0.kind } == [.source, .playlist],
                      "the source section precedes the playlist section")
-        precondition(sections[0].nodes.count == 4 && sections[1].nodes.count == 3,
+        precondition(sections[0].nodes.count == 3 && sections[1].nodes.count == 3,
                      "each section folds its own kind")
         let sectionsOfEmpty = CarplayCatalog.sections(nodes: CarplayCatalog.nodes(playlists: []))
         precondition(sectionsOfEmpty.count == 1 && sectionsOfEmpty[0].kind == .source,
                      "with no playlists the empty section is folded away entirely")
-        for source in [ShortcutSource.supermix, .liked, .listenLater, .libraryShuffle] {
+        for source in [ShortcutSource.supermix, .liked, .libraryShuffle] {
             let id = "source:\(source.rawValue)"
             guard case .source(let routed) = ShortcutRoute.route(id) else {
                 preconditionFailure("a minted source id must route back to a source")
@@ -6148,7 +6056,7 @@ struct CorePlaybackTests {
     }
 
     /// feat 119 Spotlight 曲库索引: the catalog builder's order (tracks,
-    /// playlists, liked, listen later, albums, artists), its dedupe
+    /// playlists, liked, albums, artists), its dedupe
     /// (repeated bvids and repeated album/artist names keep first), its
     /// blank filters, and the cap.
     static func spotlightCatalogChecks() {
@@ -6166,7 +6074,6 @@ struct CorePlaybackTests {
             tracks: [row("甲", "BVoNE000001"), row("甲", "BVoNE000001"), row("乙", "BVoNE000002"), noAlbum],
             playlists: [("深夜电台", 7), ("", 3), ("拉丁选集", 2)],
             likedCount: 12,
-            listenLaterCount: 0,
             albums: ["国风大慢摇", "国风大慢摇", ""],
             artists: ["守家老锤石", "守家老锤石"]
         )
@@ -6183,8 +6090,6 @@ struct CorePlaybackTests {
                      "playlists follow the tracks with their count line")
         precondition(entries[5].identifier == "playlist:喜欢的歌曲" && entries[5].subtitle == "12 首",
                      "the liked row indexes only when it holds songs")
-        precondition(!entries.contains { $0.identifier == "playlist:稍后听" },
-                     "an empty listen-later row stays out of the index")
         precondition(entries[6] == SpotlightCatalog.Entry(identifier: "album:国风大慢摇", title: "国风大慢摇",
                                                           subtitle: "专辑", kind: "album"),
                      "albums dedupe to one row each")
@@ -6235,8 +6140,8 @@ struct CorePlaybackTests {
                      "feat 124 the Siri pause command routes to a distinct case, not the toggle")
         precondition(ActivityCommand.route("activity:like") == .like,
                      "feat 128 the Siri like command rides the same bus as the transport commands")
-        precondition(ActivityCommand.route("activity:listenLater") == .listenLater,
-                     "feat 129 the Siri listen-later command rides the same bus as the transport commands")
+        precondition(ActivityCommand.route("activity:listenLater") == nil,
+                     "the removed Siri listen-later suffix rejects like any unknown command")
         precondition(ActivityCommand.route("activity:shuffle") == nil,
                      "an unknown suffix rejects instead of firing a random command")
         precondition(ActivityCommand.route("activity:") == nil,

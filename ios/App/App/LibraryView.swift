@@ -121,12 +121,6 @@ struct LibraryView: View {
                 Label("播放历史", systemImage: "clock.arrow.circlepath")
             }
             Button {
-                player.presentedSheet = .listenLater
-            } label: {
-                Label(player.listenLaterBvids.isEmpty ? "稍后听" : "稍后听 · \(player.listenLaterBvids.count)",
-                      systemImage: "bookmark")
-            }
-            Button {
                 player.presentedSheet = .liked
             } label: {
                 Label(player.likedBvids.isEmpty ? "喜欢的歌曲" : "喜欢的歌曲 · \(player.likedBvids.count)",
@@ -339,12 +333,6 @@ private struct LibraryRowButton: View {
                 } label: {
                     Label(player.isSeededRadio(track.bvid) ? "从电台移出" : "加入电台",
                           systemImage: player.isSeededRadio(track.bvid) ? "dot.radiowaves.left.and.right.slash" : "dot.radiowaves.left.and.right")
-                }
-                Button {
-                    player.toggleListenLater(track: track)
-                } label: {
-                    Label(player.isInListenLater(track.bvid) ? "从稍后听移出" : "加入稍后听",
-                          systemImage: player.isInListenLater(track.bvid) ? "bookmark.slash" : "bookmark")
                 }
                 Button {
                     player.copyTrackLink(track.bilibiliURL)
