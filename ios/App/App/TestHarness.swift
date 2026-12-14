@@ -1476,9 +1476,9 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 3) { lockProbe() }
                                     // 172-carplay-search rides 171's
                                     // restored marker; 3s cadence uniform.
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { carplaySearchProbe() }
-                                    DispatchQueue.main.// 173-carplay-queue rides 172's
-                                    DispatchQueue.main.// restored marker; 3s cadence uniform.
-                                    DispatchQueue.main.DispatchQueue.main.asyncAfter(deadline: .now() + 3) { carplayQueueProbe() }
+                                    // 173-carplay-queue rides 172's
+                                    // restored marker; 3s cadence uniform.
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { carplayQueueProbe() }
                                                                                                                     }
                                                                                                                         }
                                                                                                                         }
