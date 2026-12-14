@@ -76,8 +76,6 @@ struct CorePlaybackTests {
         aliasStoreChecks()
         playlistCoverStoreChecks()
         localDislikeStoreChecks()
-        introSkipChecks()
-        outroSkipChecks()
         playHistoryChecks()
         playHistoryRemoveChecks()
         playHistoryGroupChecks()
@@ -326,69 +324,6 @@ struct CorePlaybackTests {
         precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "clearing must never add a dislike")
         precondition(LocalDislikeStore.clearing("BV11113zgENH", defaults: defaults), "clearing a disliked track removes it")
         precondition(!LocalDislikeStore.isDisliked("BV11113zgENH", defaults: defaults), "the cleared track leaves the store")
-    }
-
-    /// Intro skip (LocalIntroSkip): the start-position policy is one-shot
-    /// — the armed choice applies its offset once at playback start and
-    /// never consults a saved position, because the app keeps none (feat
-    /// 109 removed). The tail margin keeps short tracks whole; an unknown
-    /// duration applies unclamped. The store persists the single integer
-    /// key, reads clamp out-of-family values to off, and writes outside
-    /// the choice family are refused.
-    static func introSkipChecks() {
-        precondition(LocalIntroSkip.startOffset(seconds: 0, duration: 300) == nil, "the off choice skips nothing")
-        precondition(LocalIntroSkip.startOffset(seconds: 15, duration: 300) == 15, "a mid-track offset applies")
-        precondition(LocalIntroSkip.startOffset(seconds: 15, duration: 24.9) == nil, "a short track keeps its tail margin")
-        precondition(LocalIntroSkip.startOffset(seconds: 15, duration: 25) == 15, "the margin boundary exactly applies")
-        precondition(LocalIntroSkip.startOffset(seconds: 60, duration: 300) == 60, "the largest offset applies")
-        precondition(LocalIntroSkip.startOffset(seconds: 15, duration: 0) == 15, "an unknown duration applies unclamped")
-        let suite = "coretest.introskip.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalIntroSkip.seconds(defaults: defaults) == 0, "a fresh install reads off")
-        LocalIntroSkip.set(seconds: 30, defaults: defaults)
-        precondition(LocalIntroSkip.seconds(defaults: defaults) == 30, "a family choice persists")
-        defaults.set(99, forKey: LocalIntroSkip.secondsKey)
-        precondition(LocalIntroSkip.seconds(defaults: defaults) == 0, "an out-of-family value clamps to off")
-        LocalIntroSkip.set(seconds: 45, defaults: defaults)
-        precondition(LocalIntroSkip.seconds(defaults: defaults) == 0, "a refused write leaves the clamp in place")
-        LocalIntroSkip.set(seconds: 10, defaults: defaults)
-        precondition(LocalIntroSkip.seconds(defaults: defaults) == 10, "the smallest armed choice persists")
-    }
-
-    /// Outro skip (LocalOutroSkip): the end-position policy mirrors the
-    /// intro's store family, but the geometry is inverted — the tick fires
-    /// when elapsed crosses duration - outro, so an unknown duration can
-    /// never fire (unlike the intro's unclamped defer) and the cut point
-    /// must survive a head margin, keeping a track shorter than its own
-    /// outro whole. Writes outside the choice family are refused and reads
-    /// clamp out-of-family values to off.
-    static func outroSkipChecks() {
-        precondition(LocalOutroSkip.cutPoint(elapsed: 275, seconds: 0, duration: 300) == nil, "the off choice ends nothing early")
-        precondition(LocalOutroSkip.cutPoint(elapsed: 275, seconds: 30, duration: 0) == nil, "an unknown duration can never fire")
-        precondition(LocalOutroSkip.cutPoint(elapsed: 275, seconds: 30, duration: -1) == nil, "a negative duration never fires")
-        precondition(LocalOutroSkip.cutPoint(elapsed: 275, seconds: 30, duration: 300) == 270, "a crossed cut point fires at the tail")
-        precondition(LocalOutroSkip.cutPoint(elapsed: 270, seconds: 30, duration: 300) == 270, "the boundary elapsed exactly fires")
-        precondition(LocalOutroSkip.cutPoint(elapsed: 269.5, seconds: 30, duration: 300) == nil, "the tick before the cut keeps playing")
-        precondition(LocalOutroSkip.cutPoint(elapsed: 15, seconds: 10, duration: 15) == nil, "a track shorter than its outro plays whole")
-        precondition(LocalOutroSkip.cutPoint(elapsed: 10, seconds: 10, duration: 20) == 10, "the margin boundary cut applies")
-        precondition(LocalOutroSkip.cutPoint(elapsed: 10, seconds: 60, duration: 65) == nil, "a cut inside the head margin is refused")
-        let suite = "coretest.outroskip.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalOutroSkip.seconds(defaults: defaults) == 0, "a fresh install reads off")
-        LocalOutroSkip.set(seconds: 60, defaults: defaults)
-        precondition(LocalOutroSkip.seconds(defaults: defaults) == 60, "a family choice persists")
-        defaults.set(99, forKey: LocalOutroSkip.secondsKey)
-        precondition(LocalOutroSkip.seconds(defaults: defaults) == 0, "an out-of-family value clamps to off")
-        LocalOutroSkip.set(seconds: 45, defaults: defaults)
-        precondition(LocalOutroSkip.seconds(defaults: defaults) == 0, "a refused write leaves the clamp in place")
-        LocalOutroSkip.set(seconds: 10, defaults: defaults)
-        precondition(LocalOutroSkip.seconds(defaults: defaults) == 10, "the smallest armed choice persists")
     }
 
     /// LocalQualityStore: nil until chosen, the pick persists, and clearing

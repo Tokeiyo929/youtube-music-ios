@@ -1102,20 +1102,6 @@ extension MusicHomeView {
             // 种子净零; finishSmoke 终局自 138 移交。
             print("HARNESS searchPopularProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchPopularProbe() }
-        }, introSkipProbe: {
-            // 140-intro-skip (feat 140 跳过片头) 尾窗: 139 移交链尾后走单
-            // 拍——清在播曲 resume 点后 harnessApplyIntroSkip(15) 重挂一次
-            // start-position 政策 (接线内部 note "intro skip at 15s" 是判
-            // 据), 还原偏好归 0+resume 点原样归还; done.txt 终局自 139 移交。
-            print("HARNESS introSkipProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runIntroSkipProbe() }
-        }, outroSkipProbe: {
-            // 142-outro-skip (feat 142 跳过片尾) 尾窗: 140 移交链尾后走单拍
-            // ——清残留后种 30s, note 链报在播曲真实时长下的 cutPoint 判据
-            // (CI 免挂流时钟恒 0:00 走不到 tick 门, 判据全走 note), 还原
-            // 归 0; done.txt 终局移交 143。
-            print("HARNESS outroSkipProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runOutroSkipProbe() }
         }, tagsProbe: {
             // 143-tags (feat 143 话题标签) 尾窗: 142 移交链尾后走单拍——
             // harnessSetArchiveDetailJSON 直注在播曲详情快照 (零网络腿),
@@ -6345,70 +6331,6 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "139-search-precious-restored")
     }
 
-    // 140-intro-skip (feat 140 跳过片头): 链尾单拍净零探测——
-    // harnessApplyIntroSkip(15) 在在播曲上重挂一次 start-position 政策
-    // (一次成型, 无既有断点可争), 接线内部 note "intro skip
-    // at 15s" 是判据; 免挂流态时钟非有限, seek 走 requestedStartTime 延迟
-    // 落位不构成画面证据, 判据走 note 链; 还原偏好归 0 (关);
-    // done.txt 终局自 139 移交。
-    func runIntroSkipProbe() async {
-        // 链门: 139 的 restored marker (双门分离契约)。
-        print("HARNESS introSkipProbe: waiting for 139 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("139-search-precious-restored", retries: 3840) { cont.resume() }
-        }
-
-        // 拍1: 重挂政策, 15s 直注。
-        player.harnessApplyIntroSkip(seconds: 15)
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        print("HARNESS introSkipProbe: applied seconds=15 elapsed=\(player.elapsedSeconds)"); fflush(stdout)
-        player.note("intro skip probe applied seconds=15")
-        TestHarness.writeMarker(mode: "smoke", name: "140-intro-skip")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("140-intro-skip") { cont.resume() }
-        }
-
-        // 还原: 偏好归 0 (关), 不再重挂政策 (免二次 seek)。
-        LocalIntroSkip.set(seconds: 0)
-        player.note("intro skip probe done restored")
-        // done.txt 终局移交 141 (单点随链生长迁移, 链尾唯一持有者)。
-        TestHarness.writeMarker(mode: "smoke", name: "140-intro-skip-restored")
-    }
-
-    // = 跳过片尾 判据单拍。CI 免挂流缓冲时钟恒 0:00, syncFromPlayer 的
-    // tick 门走不到 (elapsed < cut 永不越界), 所以本拍做三件确定性事实:
-    // 开头先清再种 30s (UserDefaults 跨 launch 残留会污染判据), note 链
-    // 报在播曲真实时长下 cutPoint 的活值 (armed=30 + cut=duration-30 就
-    // 是门禁在本机的一个真实判断; 三守卫边界形状由 core 钉测承载), 还原
-    // 归 0。本体无网络腿; 队列/播放全程未碰。
-    func runOutroSkipProbe() async {
-        // 链门: 140 的 restored marker (双门分离契约; 141-coin 砍除后
-        // 直取上一窗 restored)。
-        print("HARNESS outroSkipProbe: waiting for 140 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("140-intro-skip-restored", retries: 3840) { cont.resume() }
-        }
-        LocalOutroSkip.set(seconds: 0)
-        LocalOutroSkip.set(seconds: 30)
-        let armed = LocalOutroSkip.seconds()
-        let duration = player.duration
-        let cut = LocalOutroSkip.cutPoint(elapsed: max(0, duration - 30), seconds: armed, duration: duration)
-        let cutText = cut.map { String(format: "%.0f", $0) } ?? "nil"
-        print("HARNESS outroSkipProbe: armed=\(armed) duration=\(duration) cut=\(cutText)"); fflush(stdout)
-        player.note("outro probe armed=\(armed) duration=\(String(format: "%.0f", duration)) cut=\(cutText)")
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        print("HARNESS outroSkipProbe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "142-outro-skip")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("142-outro-skip") { cont.resume() }
-        }
-        // 还原: 偏好归 0 净零。
-        LocalOutroSkip.set(seconds: 0)
-        player.note("outro probe done restored")
-        // done.txt 单点终局移交 143 (链尾铁律: 只留最后一只)。
-        TestHarness.writeMarker(mode: "smoke", name: "142-outro-skip-restored")
-    }
-
     // 143-tags (feat 143 话题标签): 链尾单拍净零探测——CI 免挂流没有详情
     // 网络腿, 详情卡 chips 走 harnessSetArchiveDetailJSON 直注的 detail 快
     // 照 (fixture 形与 core 钉测同源: 3 个合法 tag 行)。note 链报 tag 行
@@ -6416,10 +6338,11 @@ extension MusicHomeView {
     // 还原 = 重注 tags 为空的 detail 快照, chips 行消失回到净零, 队列/播
     // 放全程未碰。本体零网络腿。
     func runTagsProbe() async {
-        // 链门: 142 的 restored marker (双门分离契约)。
-        print("HARNESS tagsProbe: waiting for 142 restored marker"); fflush(stdout)
+        // 链门: 139 的 restored marker (双门分离契约; 140/142 砍除后
+        // 直取上一存留窗 restored)。
+        print("HARNESS tagsProbe: waiting for 139 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("142-outro-skip-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("139-search-precious-restored", retries: 3840) { cont.resume() }
         }
         let fixture = """
         {"code":0,"data":{"owner":{"name":"tags","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[{"tag_id":101,"tag_name":"guitar"},{"tag_id":102,"tag_name":"piano"},{"tag_id":"103","tag_name":"cover"}]}}

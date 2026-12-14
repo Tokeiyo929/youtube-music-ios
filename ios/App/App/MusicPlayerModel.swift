@@ -444,7 +444,6 @@ final class MusicPlayerModel {
     @ObservationIgnored private var streamLoad: (id: UUID, intent: StreamIntent, task: Task<Void, Never>)?
     private var seekRequest: UUID?
     private var requestedStartTime: Double?
-    private var shouldApplyIntroSkip = true
     private var countedSelection: UUID?
 
     init() {
@@ -951,16 +950,6 @@ final class MusicPlayerModel {
     /// the private reload path rerun after those direct store mutations.
     func harnessRefreshPlaylists() {
         refreshPlaylists()
-    }
-
-    /// Test-only intro-skip probe (140): writes the preference, re-arms the
-    /// one-shot start-position policy on the sounding track, and lets the
-    /// intro branch run — the resulting seek (or its requestedStart deferral)
-    /// is the evidence the diagnostic note records.
-    func harnessApplyIntroSkip(seconds: Int) {
-        LocalIntroSkip.set(seconds: seconds)
-        shouldApplyIntroSkip = true
-        applyIntroSkipIfNeeded()
     }
 
     /// Test-only detail probe (143): decodes the caller-supplied view-response
@@ -1650,7 +1639,6 @@ final class MusicPlayerModel {
         cancelStreamLoad()
         seekRequest = nil
         requestedStartTime = nil
-        shouldApplyIntroSkip = true
         isHoldSpeedActive = false
         abLoopStart = nil
         abLoopEnd = nil
@@ -1947,7 +1935,6 @@ final class MusicPlayerModel {
             pausePlayback()
         } else {
             if progress >= 1 { seek(to: 0) }
-            applyIntroSkipIfNeeded()
             let retry = isResolveFailed
             if retry {
                 isResolveFailed = false
@@ -1969,18 +1956,6 @@ final class MusicPlayerModel {
         isCrossfadeFadingIn = false
         restoreCrossfadeLoudness()
         updateNowPlaying()
-    }
-
-    private func applyIntroSkipIfNeeded() {
-        guard shouldApplyIntroSkip else { return }
-        shouldApplyIntroSkip = false
-        // One-shot start-position policy: an explicit seek afterwards clears
-        // the armed flag as before.
-        let offset = LocalIntroSkip.startOffset(seconds: LocalIntroSkip.seconds(), duration: duration)
-        if let offset {
-            note("intro skip at \(Int(offset))s")
-            seek(to: offset)
-        }
     }
 
     private var activePlaybackRate: Float { Float(isHoldSpeedActive ? 2 : playbackSpeed) }
@@ -2415,7 +2390,7 @@ final class MusicPlayerModel {
         prepareTrack(queue[index])
         if !isIncognitoOn { rememberTracks([track]) }
         note("switch \(track.bvid)")
-        if let seconds { seek(to: seconds) } else { applyIntroSkipIfNeeded() }
+        if let seconds { seek(to: seconds) }
         startPlayback()
         updateNowPlaying()
         await requestStreams()?.value
@@ -5002,7 +4977,6 @@ final class MusicPlayerModel {
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
         let target = max(seconds, 0)
-        shouldApplyIntroSkip = false
         if duration == 0, target > 0 {
             requestedStartTime = target
             return
@@ -5619,21 +5593,6 @@ final class MusicPlayerModel {
         // below the gate, so the next tick reads it as free play again.
         if let rewind = PlaybackState.abLoopEndpoint(current: playbackState.progress, start: abLoopStart, end: abLoopEnd) {
             seek(to: rewind * duration)
-            return
-        }
-        // feat 142 outro skip's tick gate: a crossed cut point ends the track
-        // on this very tick, riding handleTrackEnd's whole end-of-track
-        // semantics (repeat-one replay, stop-after-track, radio extension,
-        // advance). It wins over the crossfade ramp — the user asked for the
-        // tail not to play, so any armed fade is cleared before the end
-        // handler takes over. Ordering places it after the A-B loop's
-        // rewind, whose explicit loop intent owns the playhead first.
-        if LocalOutroSkip.cutPoint(elapsed: seconds, seconds: LocalOutroSkip.seconds(), duration: duration) != nil {
-            isCrossfadeFadingOut = false
-            isCrossfadeFadingIn = false
-            restoreCrossfadeLoudness()
-            note("outro skip at \(Int(seconds))s")
-            handleTrackEnd()
             return
         }
         // feat 155 skip-silence's tick gate: a position inside a measured
