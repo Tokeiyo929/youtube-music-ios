@@ -2,7 +2,6 @@ import Foundation
 
 @MainActor final class MusicService {
     private let playsEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/device-plays")!
-    private let playlistsBackupEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/playlists/backup")!
 
     func syncPlayCounts(_ counts: [(key: String, value: Int)], token: String) async -> Bool {
         struct Count: Encodable {
@@ -153,61 +152,4 @@ import Foundation
         return PlayingArchive(detail: detail, pages: pageList ?? [])
     }
 
-    /// Uploads one backup text to the worker's playlist backup route (the
-    /// token rides the x-backup-token header, the payload as JSON body).
-    /// Same failure doctrine as load: nil on any transport/status/decode
-    /// problem with `note` carrying the distinction for the screen.
-    func uploadBackup(token: String, payload: String, note: @escaping (String) -> Void = { _ in }) async -> PlaylistCloudBackup.UploadResult? {
-        guard let body = PlaylistCloudBackup.uploadBody(payload: payload) else {
-            note("backup upload body failed")
-            return nil
-        }
-        var request = URLRequest(url: playlistsBackupEndpoint)
-        request.timeoutInterval = 8
-        request.httpMethod = "POST"
-        request.httpBody = body
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(token, forHTTPHeaderField: "x-backup-token")
-        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-            note("backup upload transport failed")
-            return nil
-        }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-        guard status == 200, let result = PlaylistCloudBackup.uploadResult(from: data) else {
-            note("backup upload http=\(status) bytes=\(data.count)")
-            return nil
-        }
-        note("backup uploaded lists=\(result.lists) tracks=\(result.tracks)")
-        return result
-    }
-
-    /// Fetches the stored backup text. notFound is the worker's 404 — the
-    /// token has no cloud copy yet, a legitimate first-run state the UI
-    /// words differently from a transport failure.
-    enum BackupRestoreOutcome {
-        case stored(PlaylistCloudBackup.StoredBackup)
-        case notFound
-        case failed
-    }
-
-    func restoreBackup(token: String, note: @escaping (String) -> Void = { _ in }) async -> BackupRestoreOutcome {
-        var request = URLRequest(url: playlistsBackupEndpoint)
-        request.timeoutInterval = 8
-        request.setValue(token, forHTTPHeaderField: "x-backup-token")
-        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-            note("backup restore transport failed")
-            return .failed
-        }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-        if status == 404 {
-            note("backup restore: 云端还没有备份")
-            return .notFound
-        }
-        guard status == 200, let stored = PlaylistCloudBackup.storedBackup(from: data) else {
-            note("backup restore http=\(status)")
-            return .failed
-        }
-        note("backup restore http=200 bytes=\(data.count)")
-        return .stored(stored)
-    }
 }

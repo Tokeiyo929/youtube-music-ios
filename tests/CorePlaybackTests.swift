@@ -3423,11 +3423,9 @@ struct CorePlaybackTests {
                      "removing one part preserves the other")
     }
 
-    /// Cloud playlist backup (CloudBackupKey + PlaylistCloudBackup wire
-    /// helpers): the token reads and saves trim with a blank save erasing
-    /// the key, the upload body carries the text under "payload", both
-    /// wire decoders pin the snake_case updated_at spelling, and garbage
-    /// bytes decode nil.
+    /// Device-plays sync token (CloudBackupKey): the token reads and
+    /// saves trim with a blank save erasing the key, and the sync flag
+    /// defaults ON unless explicitly written false.
     static func cloudBackupChecks() {
         let suite = "coretest.cloudbackup.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
@@ -3450,20 +3448,6 @@ struct CorePlaybackTests {
         precondition(CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "an explicit opt-in reads true")
         defaults.removeObject(forKey: CloudBackupKey.devicePlaySyncKey)
         precondition(CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "removing the key returns to the ON default")
-
-        let body = PlaylistCloudBackup.uploadBody(payload: "备份文本")
-        precondition(body != nil, "the upload body serializes")
-        let bodyJSON = try! JSONSerialization.jsonObject(with: body!) as? [String: String]
-        precondition(bodyJSON?["payload"] == "备份文本", "the body carries the text under the payload key")
-
-        let upload = PlaylistCloudBackup.uploadResult(from: Data("{\"size\":42,\"lists\":3,\"tracks\":11,\"updated_at\":\"2026-12-05\"}".utf8))
-        precondition(upload == .init(size: 42, lists: 3, tracks: 11, updatedAt: "2026-12-05"), "the upload wire decodes with the snake_case timestamp")
-
-        let stored = PlaylistCloudBackup.storedBackup(from: Data("{\"payload\":\"备份文本\",\"updated_at\":\"2026-12-05\"}".utf8))
-        precondition(stored == .init(payload: "备份文本", updatedAt: "2026-12-05"), "the restore wire hands back the original text")
-
-        precondition(PlaylistCloudBackup.uploadResult(from: Data("not json".utf8)) == nil, "garbage upload bytes are nil")
-        precondition(PlaylistCloudBackup.storedBackup(from: Data("{\"size\":1}".utf8)) == nil, "a wire shape without payload is nil")
     }
 
     /// Bilibili nav wire decode (BiliNavAccount): the logged-in shape

@@ -1254,11 +1254,11 @@ enum PlaylistBackup {
     }
 }
 
-/// Cloud backup token (歌单云备份): the passcode gating the worker's
-/// backup route, persisted locally like the playlists it protects. Reads
-/// and saves trim, and a blank save erases the key so a mistyped token
-/// never lingers. Kept here so the core test layer can pin it with an
-/// isolated defaults suite.
+/// Device-plays sync token (本机播放次数): the passcode gating the
+/// worker's device-plays route, persisted locally alongside the play
+/// counts it protects. Reads and saves trim, and a blank save erases the
+/// key so a mistyped token never lingers. Kept here so the core test
+/// layer can pin it with an isolated defaults suite.
 enum CloudBackupKey {
     static let devicePlaySyncKey = "sync_device_play_counts"
     static var isDevicePlaySyncEnabled: Bool { isDevicePlaySyncEnabled() }
@@ -1429,60 +1429,6 @@ struct BiliNavAccount: Equatable {
             faceURL: navData.face.flatMap(BiliSearch.httpsPic),
             mid: mid
         )
-    }
-}
-
-/// The cloud backup wire shapes (myfood-worker 的
-/// /api/music/playlists/backup): the upload posts {"payload": <backup
-/// text>} and answers {size, lists, tracks, updated_at}; the restore GET
-/// answers {payload, updated_at} with the original backup text. Decode
-/// helpers stay Foundation-pure so the core test layer can pin them
-/// without network, exactly like PlaylistBackup itself.
-enum PlaylistCloudBackup {
-    struct UploadResult: Equatable {
-        var size: Int
-        var lists: Int
-        var tracks: Int
-        var updatedAt: String?
-    }
-
-    struct StoredBackup: Equatable {
-        var payload: String
-        var updatedAt: String?
-    }
-
-    private struct UploadWire: Decodable {
-        var size: Int
-        var lists: Int
-        var tracks: Int
-        var updatedAt: String?
-        enum CodingKeys: String, CodingKey {
-            case size, lists, tracks
-            case updatedAt = "updated_at"
-        }
-    }
-
-    private struct StoredWire: Decodable {
-        var payload: String
-        var updatedAt: String?
-        enum CodingKeys: String, CodingKey {
-            case payload
-            case updatedAt = "updated_at"
-        }
-    }
-
-    static func uploadBody(payload: String) -> Data? {
-        try? JSONSerialization.data(withJSONObject: ["payload": payload])
-    }
-
-    static func uploadResult(from data: Data) -> UploadResult? {
-        guard let wire = try? JSONDecoder().decode(UploadWire.self, from: data) else { return nil }
-        return UploadResult(size: wire.size, lists: wire.lists, tracks: wire.tracks, updatedAt: wire.updatedAt)
-    }
-
-    static func storedBackup(from data: Data) -> StoredBackup? {
-        guard let wire = try? JSONDecoder().decode(StoredWire.self, from: data) else { return nil }
-        return StoredBackup(payload: wire.payload, updatedAt: wire.updatedAt)
     }
 }
 

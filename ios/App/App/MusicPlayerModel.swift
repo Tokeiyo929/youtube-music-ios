@@ -5366,50 +5366,15 @@ final class MusicPlayerModel {
         Task { await precacheAudio() }
     }
 
-    // MARK: 歌单云备份 (myfood-worker 的 /api/music/playlists/backup)
+    // MARK: 歌单备份导入 (本地文件; 云端备份已下线)
 
-    /// Uploads the current store's export text under the saved cloud
-    /// token; the worker keeps one latest backup per token. Returns a
-    /// one-line outcome for the CacheView row (nil = nothing to upload,
-    /// no token, or transport failure — all noted).
-    @discardableResult
-    func uploadCloudBackup() async -> String? {
-        guard let token = CloudBackupKey.token() else {
-            note("cloud backup no token")
-            return nil
-        }
-        guard let payload = PlaylistBackup.exportJSON() else { return nil }
-        guard let result = await musicService.uploadBackup(token: token, payload: payload, note: note) else { return nil }
-        return "云端已更新：\(result.lists) 个歌单，\(result.tracks) 首歌"
-    }
-
-    /// Fetches the stored backup text and runs the same merge import as
-    /// the file path, so a stale cloud copy can never wipe newer local
-    /// edits either. Returns a one-line outcome.
+    /// Runs the same merge import as the file path, so a stale copy can
+    /// never wipe newer local edits either. Returns a one-line outcome.
     @discardableResult
     func importPlaylistBackup(_ text: String) -> PlaylistBackup.ImportOutcome? {
         guard let outcome = PlaylistBackup.importJSON(text, identity: playlistIdentity) else { return nil }
         refreshPlaylists()
         return outcome
-    }
-
-    func restoreCloudBackup() async -> String? {
-        guard let token = CloudBackupKey.token() else {
-            note("cloud restore no token")
-            return nil
-        }
-        switch await musicService.restoreBackup(token: token, note: note) {
-        case .notFound:
-            return "云端还没有备份，先在别的设备上传"
-        case .failed:
-            return nil
-        case .stored(let stored):
-            guard let outcome = importPlaylistBackup(stored.payload) else {
-                note("cloud restore unrecognized")
-                return "云端备份无法识别"
-            }
-            return "恢复完成：新建 \(outcome.listsCreated) 个歌单，并入 \(outcome.listsMerged) 个，新增 \(outcome.tracksAdded) 首歌"
-        }
     }
 
     // MARK: Sleep timer (YouTube Music's overflow menu)

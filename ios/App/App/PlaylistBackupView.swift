@@ -27,7 +27,6 @@ struct PlaylistBackupView: View {
     var body: some View {
         Form {
             localFiles
-            cloudBackup
             playCountSync
             if let cloudStatus {
                 Text(cloudStatus)
@@ -78,31 +77,12 @@ struct PlaylistBackupView: View {
         }
     }
 
-    private var cloudBackup: some View {
-        Section("云端备份") {
-            SecureField("云端口令", text: $cloudToken)
+    private var playCountSync: some View {
+        Section("本机播放次数") {
+            SecureField("同步口令", text: $cloudToken)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .disabled(cloudBusy)
-            Button("上传到云端", systemImage: "icloud.and.arrow.up") {
-                runCloudAction("上传中…") {
-                    await player.uploadCloudBackup() ?? "上传时出现问题，请稍后重试"
-                }
-            }
-            .disabled(cloudBusy)
-            Button("从云端恢复", systemImage: "icloud.and.arrow.down") {
-                runCloudAction("恢复中…") {
-                    let message = await player.restoreCloudBackup() ?? "恢复时出现问题，请稍后重试"
-                    updateExports()
-                    return message
-                }
-            }
-            .disabled(cloudBusy)
-        }
-    }
-
-    private var playCountSync: some View {
-        Section("本机播放次数") {
             Toggle("同步此设备的播放次数", isOn: $syncPlaybackOnThisDevice)
                 .onChange(of: syncPlaybackOnThisDevice) { _, enabled in
                     guard enabled else { return }
@@ -139,7 +119,7 @@ struct PlaylistBackupView: View {
     private func saveCloudToken() -> Bool {
         let trimmed = cloudToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            cloudStatus = "请填写云端口令"
+            cloudStatus = "请填写同步口令"
             return false
         }
         CloudBackupKey.save(trimmed)
