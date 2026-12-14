@@ -8,7 +8,7 @@ import UIKit
 /// 只会投脏游标。变更有推送，车机正停在队列模板里时即时重拍行，
 /// 避免自动跳过失败曲后"正在播放"标记停在旧行。
 final class CarplayQueueStore {
-    /// 折叠位直通：行形状就是 core 折叠（PlaybackState.queueRows）的
+    /// 折叠位直通：行形状就是 core 折叠（CarplayCatalog.queueRows）的
     /// 输出——当前曲 detail 折"正在播放"，其余行透传 UP 主（空折
     /// nil）；id 是逐次出现独立的行 ID，点选反查跳行用。
     struct Row: Equatable {

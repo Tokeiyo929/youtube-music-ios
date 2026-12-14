@@ -2232,7 +2232,7 @@ final class MusicPlayerModel {
     /// model，快照即车机队列页的读侧，照 LocalPlaylistStore 先例）。
     /// 游标越界（快照错位窄窗）投 nil 标记不崩。
     private func refreshCarplayQueueSnapshot() {
-        let rows = PlaybackState.queueRows(
+        let rows = CarplayCatalog.queueRows(
             titles: queue.map(\.title),
             artists: queue.map(\.artist),
             ids: queueRowIDs,
