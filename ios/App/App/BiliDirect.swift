@@ -1956,7 +1956,7 @@ final class BiliDirectClient {
             enum CodingKeys: String, CodingKey { case subtitle = "data" }
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
-        let rows = (payload.subtitle?.subtitles ?? []).compactMap { row in
+        let rows: [(lan: String, subtitleURL: String)] = (payload.subtitle?.subtitles ?? []).compactMap { row in
             guard let subtitleURL = row.subtitleURL else { return nil }
             return (lan: row.lan ?? "", subtitleURL: subtitleURL)
         }
