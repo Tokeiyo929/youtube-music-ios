@@ -1266,6 +1266,14 @@ extension MusicHomeView {
             // done.txt 单点终局承接 (169 承接 168)。
             print("HARNESS danmakuMergeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDanmakuMergeProbe() }
+        }, audioCellularProbe: {
+            // 171-audio-cellular (feat 171) 尾窗: 169 移交链尾后走双拍——
+            // 蜂窝档开: resolvedStreamAudioID 镜像四形态+data saver 末位
+            // 定谳 (拍1), 清档跟随 Wi-Fi 档 (拍2); chip Menu 无法编程呈现,
+            // 证据走 note 链, 存储侧 LocalCellularQualityStore 同步落笔;
+            // 还原清档净零; done.txt 单点终局承接 (171 承接 169)。
+            print("HARNESS audioCellularProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAudioCellularProbe() }
         })
     }
 
@@ -7471,8 +7479,52 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("merge probe done restored merge=\(player.danmakuListMerge ? 1 : 0) expected=0")
         // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
-        // done.txt 单点终局 (169 承接 168)——链尾最后一只 finishSmoke。
+        // done.txt 终局移交 171: finishSmoke 摘调用随链尾生长迁移 (fa90ceb 契约)。
         TestHarness.writeMarker(mode: "smoke", name: "169-danmaku-merge-restored")
+    }
+
+    /// 171-audio-cellular: 蜂窝独立音质档净零双拍——chip Menu 无法编程
+    /// 呈现, 证据全走 note 链 (诊断栏 overlay 落在 01 底部): 镜像钉
+    /// resolvedStreamAudioID 四形态 (蜂窝咬合/Wi-Fi 休眠/nil 跟随) +
+    /// data saver 末位定谳, 存储侧 LocalCellularQualityStore 同步落笔。
+    /// setCellularQuality 只在 pathIsExpensive 时强制重解析, CI 模拟器
+    /// 是 Wi-Fi 面, 全程无网络腿。
+    func runAudioCellularProbe() async {
+        // 链门: 169 的 restored marker (双门分离契约)。
+        print("HARNESS audioCellularProbe: waiting for 169 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("169-danmaku-merge-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 蜂窝档跨 launch 回跟随 Wi-Fi (存储键持久化)。
+        player.setCellularQuality(nil)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // 拍1: 蜂窝档开——30280 存储侧落笔; 纯函数镜像: 蜂窝链上咬合,
+        // Wi-Fi 链上休眠, nil 跟随, data saver 末位仍压成低档。
+        player.setCellularQuality(30280)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cellRes = PlaybackState.resolvedStreamAudioID(requested: 30216, cellular: player.preferredCellularQuality, isExpensive: true)
+        let wifiRes = PlaybackState.resolvedStreamAudioID(requested: 30216, cellular: player.preferredCellularQuality, isExpensive: false)
+        let followRes = PlaybackState.resolvedStreamAudioID(requested: 30216, cellular: nil, isExpensive: true)
+        let saverRes = PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: cellRes, lowID: 30216)
+        player.note("cellular on live=\(player.preferredCellularQuality ?? -1) stored=\(LocalCellularQualityStore.quality() ?? -1) exp=\(cellRes ?? -1) wifi=\(wifiRes ?? -1) follow=\(followRes ?? -1) saver=\(saverRes ?? -1) expected=30280:30280:30280:30216:30216:30216")
+        TestHarness.writeMarker(mode: "smoke", name: "171-audio-cellular")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("171-audio-cellular") { cont.resume() }
+        }
+        // 拍2: 清档——跟随 Wi-Fi 档, 存储侧净零 (nil 写回)。
+        player.setCellularQuality(nil)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let clearedRes = PlaybackState.resolvedStreamAudioID(requested: 30216, cellular: player.preferredCellularQuality, isExpensive: true)
+        player.note("cellular off live=\(player.preferredCellularQuality ?? -1) stored=\(LocalCellularQualityStore.quality() ?? -1) exp=\(clearedRes ?? -1) expected=-1:-1:30216")
+        TestHarness.writeMarker(mode: "smoke", name: "171-audio-cellular-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("171-audio-cellular-2") { cont.resume() }
+        }
+        // 还原净零: 根页无呈现残留, 蜂窝档已在拍2 清除。双门分离:
+        // restore 末尾写 -restored marker (族规=首拍名)——done.txt
+        // 单点终局承接 (171 承接 169), 链尾最后一只 finishSmoke。
+        player.note("cellular probe done restored live=\(player.preferredCellularQuality ?? -1) expected=-1")
+        TestHarness.writeMarker(mode: "smoke", name: "171-audio-cellular-restored")
         TestHarness.finishSmoke()
     }
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

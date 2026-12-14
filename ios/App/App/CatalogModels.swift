@@ -1667,6 +1667,31 @@ enum LocalDownloadQualityStore {
     }
 }
 
+/// Cellular streaming quality (feat 171, YouTube Music's mobile audio
+/// quality): its own key so a cellular link can pin a cheaper tier than
+/// the Wi-Fi pick without the 音质 menu ever touching the Wi-Fi side.
+/// nil reads as "follow the Wi-Fi tier" so existing installs keep their
+/// behavior. Mirrors LocalAudioQualityStore's raw tolerance — both tiers
+/// feed the same resolveStream ladder path, so no off-ladder folding
+/// beyond the empty store. Kept here so the Foundation-only core test
+/// layer can exercise it with an isolated defaults suite.
+enum LocalCellularQualityStore {
+    static let storageKey = "local_cellular_quality_id"
+
+    static func quality(defaults: UserDefaults = .standard) -> Int? {
+        let value = defaults.integer(forKey: storageKey)
+        return value > 0 ? value : nil
+    }
+
+    static func save(_ quality: Int, defaults: UserDefaults = .standard) {
+        defaults.set(quality, forKey: storageKey)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// The download-tier resolution rules (feat 154): an explicit download
 /// tier wins; nil means "follow the streaming quality", so the download
 /// matches what the user hears; when neither side names a tier the

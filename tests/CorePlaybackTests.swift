@@ -16,6 +16,7 @@ struct CorePlaybackTests {
         failureTextChecks()
         qualityStoreChecks()
         downloadQualityChecks()
+        cellularQualityChecks()
         playlistSortChecks()
         playlistSearchChecks()
         libraryRowsChecks()
@@ -422,6 +423,43 @@ struct CorePlaybackTests {
         precondition(DownloadQualityPlan.audioID(downloadTier: nil, streamTier: 30280) == 30280, "following resolves to the streaming tier")
         precondition(DownloadQualityPlan.audioID(downloadTier: nil, streamTier: nil) == nil, "both unset rides the resolver default")
         precondition(DownloadQualityPlan.audioID(downloadTier: 999, streamTier: 30216) == 30216, "an off-ladder download tier falls through to streaming")
+    }
+
+    /// 171 蜂窝独立音质档: the cellular store mirrors the Wi-Fi store's
+    /// raw tolerance (fresh install follows, persists, overwrites, zeroed
+    /// folds back), and the resolution chain lets an explicit cellular
+    /// tier win only on an expensive link while the data saver keeps the
+    /// final say. One rule per group.
+    static func cellularQualityChecks() {
+        let suite = "coretest.cellularquality.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalCellularQualityStore.quality(defaults: defaults) == nil, "a fresh install follows the Wi-Fi tier")
+        LocalCellularQualityStore.save(30216, defaults: defaults)
+        precondition(LocalCellularQualityStore.quality(defaults: defaults) == 30216, "the cellular tier persists")
+        LocalCellularQualityStore.save(30280, defaults: defaults)
+        precondition(LocalCellularQualityStore.quality(defaults: defaults) == 30280, "a new cellular tier overwrites")
+        LocalCellularQualityStore.save(0, defaults: defaults)
+        precondition(LocalCellularQualityStore.quality(defaults: defaults) == nil, "a zeroed store folds back to following")
+        LocalCellularQualityStore.clear(defaults: defaults)
+        precondition(LocalCellularQualityStore.quality(defaults: defaults) == nil, "clearing returns to following")
+
+        // Resolution chain, one rule per group: the cellular tier wins
+        // only while the link is expensive; unset keeps following; the
+        // cellular pick can supply a tier the Wi-Fi side never named.
+        precondition(PlaybackState.resolvedStreamAudioID(requested: 30280, cellular: 30216, isExpensive: true) == 30216, "an explicit cellular tier wins on an expensive link")
+        precondition(PlaybackState.resolvedStreamAudioID(requested: 30280, cellular: 30216, isExpensive: false) == 30280, "Wi-Fi keeps the Wi-Fi tier even with a cellular pick saved")
+        precondition(PlaybackState.resolvedStreamAudioID(requested: 30280, cellular: nil, isExpensive: true) == 30280, "an unset cellular pick follows the Wi-Fi tier on cellular")
+        precondition(PlaybackState.resolvedStreamAudioID(requested: nil, cellular: 30216, isExpensive: true) == 30216, "a cellular pick supplies a tier when the Wi-Fi side has none")
+        precondition(PlaybackState.resolvedStreamAudioID(requested: nil, cellular: nil, isExpensive: true) == nil, "both unset rides the resolver default")
+        // Feeding order: the resolved tier enters dataSaverAudioID as its
+        // requested tier, so the saver still forces the low tier while an
+        // idle saver lets the cellular pick stand.
+        let saved = PlaybackState.resolvedStreamAudioID(requested: 30280, cellular: 30216, isExpensive: true)
+        precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: saved, lowID: 30216) == 30216, "the data saver still forces the low tier after the cellular pick resolves")
+        precondition(PlaybackState.dataSaverAudioID(dataSaverOn: false, isExpensive: true, requested: saved, lowID: 30216) == 30216, "an idle saver lets the cellular pick stand on an expensive link")
     }
 
     /// Playlist "Sort by" (PlaybackState.playlistSorted): custom passes the

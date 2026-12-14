@@ -1490,6 +1490,17 @@ struct PlaybackState {
         return lowID ?? requested
     }
 
+    /// 171 蜂窝独立音质档: an explicit cellular tier applies only while
+    /// the active network posture is expensive (YTM's "Audio quality on
+    /// mobile networks"); nil reads as "follow the Wi-Fi tier". The
+    /// result feeds dataSaverAudioID as its requested tier, so the data
+    /// saver keeps the final say on the same link. Pure so the core test
+    /// layer pins the whole fallback chain.
+    static func resolvedStreamAudioID(requested: Int?, cellular: Int?, isExpensive: Bool) -> Int? {
+        guard isExpensive, let cellular else { return requested }
+        return cellular
+    }
+
     /// 56-nerdstats buffer health (YTM's "Stats for nerds" Buffer Health
     /// row): the seconds of already-buffered stream remaining past the
     /// playhead. Buffers that end behind the playhead count as zero; a

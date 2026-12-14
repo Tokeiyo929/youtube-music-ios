@@ -814,6 +814,32 @@ struct MusicHomeView: View {
                     if player.preferredAudioQuality != nil {
                         Button("默认音质") { player.setAudioQuality(nil) }
                     }
+                    // 171 蜂窝独立音质档 (YTM's "Audio quality on mobile
+                    // networks"): a cellular tier only bites on expensive
+                    // links; unset follows the Wi-Fi pick above.
+                    Section("蜂窝网络音质") {
+                        ForEach(player.audioTiers, id: \.id) { tier in
+                            Button {
+                                player.setCellularQuality(tier.id)
+                            } label: {
+                                let name = BilibiliStreamResolver.audioLabel(for: tier.id) ?? "\(tier.id)"
+                                if tier.id == player.preferredCellularQuality {
+                                    Label(name, systemImage: "checkmark")
+                                } else {
+                                    Text(name)
+                                }
+                            }
+                        }
+                        Button {
+                            player.setCellularQuality(nil)
+                        } label: {
+                            if player.preferredCellularQuality == nil {
+                                Label("跟随 Wi-Fi 档", systemImage: "checkmark")
+                            } else {
+                                Text("跟随 Wi-Fi 档")
+                            }
+                        }
+                    }
                 } label: {
                     Text(BilibiliStreamResolver.audioLabel(for: player.selectedAudioQuality) ?? "音质")
                         .font(.caption.weight(.bold))

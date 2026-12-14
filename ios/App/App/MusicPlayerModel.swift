@@ -393,7 +393,7 @@ final class MusicPlayerModel {
         // The loopback proxy host means the stream rides StreamProxy's
         // header-injection lane; anything else hits the CDN directly.
         lines.append("挂载 \(host == "127.0.0.1" ? "本地代理" : host == "未挂流" ? "未挂流" : "直连")")
-        lines.append("音质 \(BilibiliStreamResolver.qualityLabel(for: preferredAudioQuality) ?? "默认")")
+        lines.append("音质 \(BilibiliStreamResolver.qualityLabel(for: preferredAudioQuality) ?? "默认") 蜂窝档 \(preferredCellularQuality.flatMap { BilibiliStreamResolver.qualityLabel(for: $0) } ?? "跟随")")
         let ranges = activePlayer.currentItem?.loadedTimeRanges.map { range -> (Double, Double) in
             let r = range.timeRangeValue
             return (r.start.seconds, r.start.seconds + r.duration.seconds)
@@ -1696,7 +1696,7 @@ final class MusicPlayerModel {
     private func requestStreams(force: Bool = false) -> Task<Void, Never>? {
         suppressVideoIfNeeded()
         let audioQuality = PlaybackState.dataSaverAudioID(
-            dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: preferredAudioQuality,
+            dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: PlaybackState.resolvedStreamAudioID(requested: preferredAudioQuality, cellular: preferredCellularQuality, isExpensive: pathIsExpensive),
             lowID: BilibiliStreamResolver.dataSaverLowAudioID
         )
         let intent = StreamIntent(selection: trackSelection, mode: mode,
@@ -5026,6 +5026,19 @@ final class MusicPlayerModel {
     private(set) var selectedAudioQuality: Int?
     private(set) var audioTiers: [BilibiliStream.Tier] = []
 
+    /// 171 蜂窝独立音质档 (YTM's mobile audio quality): nil reads as
+    /// "follow the Wi-Fi tier" and rides preferredAudioQuality's tier on
+    /// any link. Mirrors LocalCellularQualityStore through a stored
+    /// property so the menu Binding re-renders (149 cacheQuota 教训);
+    /// didSet is the store's only writer, the resolve sites keep reading
+    /// the property directly.
+    private(set) var preferredCellularQuality: Int? = LocalCellularQualityStore.quality() {
+        didSet {
+            guard preferredCellularQuality != oldValue else { return }
+            if let preferredCellularQuality { LocalCellularQualityStore.save(preferredCellularQuality) } else { LocalCellularQualityStore.clear() }
+        }
+    }
+
     /// The user's remembered tier (YouTube Music remembers your quality);
     /// nil means no preference and keeps the progressive-first default.
     private(set) var preferredVideoQuality: Int?
@@ -5070,6 +5083,18 @@ final class MusicPlayerModel {
         if let id { LocalAudioQualityStore.save(id) } else { LocalAudioQualityStore.clear() }
         note("audio quality → \(id.map(String.init) ?? "default")")
         requestStreams(force: true)
+    }
+
+    /// 蜂窝档 menu action (feat 171): nil returns to "follow the Wi-Fi
+    /// tier". No forced re-resolve by default — on Wi-Fi the tier waits
+    /// for the next expensive resolve; an active expensive link
+    /// re-resolves immediately, mirroring setAudioQuality's same-link
+    /// contract.
+    func setCellularQuality(_ id: Int?) {
+        guard id != preferredCellularQuality else { return }
+        preferredCellularQuality = id
+        note("cellular quality → \(id.map(String.init) ?? "follow Wi-Fi")")
+        if pathIsExpensive { requestStreams(force: true) }
     }
 
     /// 下载音质固定档 (feat 154): nil 表示跟随流媒体音质。模型存储属性
@@ -5285,7 +5310,7 @@ final class MusicPlayerModel {
             // requestStreams (data saver included, since a download is a
             // byte transfer too), and both nil ride the resolver's default.
             let streamTier = PlaybackState.dataSaverAudioID(
-                dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: preferredAudioQuality,
+                dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: PlaybackState.resolvedStreamAudioID(requested: preferredAudioQuality, cellular: preferredCellularQuality, isExpensive: pathIsExpensive),
                 lowID: BilibiliStreamResolver.dataSaverLowAudioID)
             let audioID = DownloadQualityPlan.audioID(
                 downloadTier: LocalDownloadQualityStore.quality(),
