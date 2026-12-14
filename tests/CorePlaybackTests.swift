@@ -157,6 +157,7 @@ struct CorePlaybackTests {
         playlistDeduplicationChecks()
         shortcutRouteChecks()
         carplayCatalogChecks()
+        carplaySearchChecks()
         keyboardRouteChecks()
         splitSidebarChecks()
         spotlightRouteChecks()
@@ -6051,6 +6052,25 @@ struct CorePlaybackTests {
             preconditionFailure("a minted playlist id must route back to a playlist")
         }
         precondition(name == "Alpha", "playlist node id round-trips to its own name")
+    }
+
+    /// feat 172 CarPlay 车机搜索折叠: searchRows is the pure fold the
+    /// delegate wraps into CPListItems, and the selectedResult back-lookup
+    /// (text/detailText equality) only round-trips if the fold keeps the
+    /// exact strings — so the pins hold the fold to identity on both legs.
+    static func carplaySearchChecks() {
+        let rows: [BiliSearchItem] = [
+            BiliSearchItem(bvid: "b0", title: "晴天", author: "周杰伦", durationSeconds: 269, pic: nil, play: 100),
+            BiliSearchItem(bvid: "b1", title: "无名曲", author: "", durationSeconds: 30, pic: nil, play: 5),
+            BiliSearchItem(bvid: "b0", title: "晴天", author: "周杰伦", durationSeconds: 269, pic: nil, play: 100),
+        ]
+        let folded = CarplayCatalog.searchRows(results: rows)
+        precondition(folded.count == 3, "the fold is a 1:1 map; dedupe belongs to the queue domain (63), not the car search page")
+        precondition(folded[0] == CarplayCatalog.SearchRow(title: "晴天", detail: "周杰伦", bvid: "b0"),
+                     "a populated row passes title/author/bvid through verbatim — the delegate's back-lookup matches on these exact strings")
+        precondition(folded[1].detail == nil, "an empty author folds to nil so the car shows a title-only row")
+        precondition(folded[0] == folded[2], "same-key duplicates fold to equal rows; the first-match back-lookup picks one and the car page treats them as equivalent")
+        precondition(CarplayCatalog.searchRows(results: []).isEmpty, "an empty result set folds to no rows and the car renders its own no-results face")
     }
 
     static func keyboardRouteChecks() {

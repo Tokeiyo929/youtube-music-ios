@@ -1852,4 +1852,21 @@ enum CarplayCatalog {
             return grouped.isEmpty ? nil : Section(kind: kind, nodes: grouped)
         }
     }
+
+    /// 车机搜索结果行的折叠（feat 172）：B 站搜索行 → 车机行形状，
+    /// delegate 层只做 CPListItem 包壳（CarPlay 框架进不了 core 车道，
+    /// 判据折叠钉在这层）。detail 透传 UP 主名，空名折 nil 让车机只
+    /// 出标题行；折叠是 1:1 map 不去重——同名同 UP 主的行在车机搜索
+    /// 页语义上等价，去重是队列域（63）的事。
+    struct SearchRow: Equatable {
+        let title: String
+        let detail: String?
+        let bvid: String
+    }
+
+    static func searchRows(results: [BiliSearchItem]) -> [SearchRow] {
+        results.map { item in
+            SearchRow(title: item.title, detail: item.author.isEmpty ? nil : item.author, bvid: item.bvid)
+        }
+    }
 }

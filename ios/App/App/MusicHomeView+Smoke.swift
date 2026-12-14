@@ -1274,6 +1274,14 @@ extension MusicHomeView {
             // 还原清档净零; done.txt 单点终局承接 (171 承接 169)。
             print("HARNESS audioCellularProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAudioCellularProbe() }
+        }, carplaySearchProbe: {
+            // 172-carplay-search (feat 172) 尾窗: 171 移交链尾后走双拍——
+            // CPSearchTemplate 车机场景模拟器开不出来, 证据走 note 链:
+            // searchRows 折叠契约 1:1 map+空 UP 主折 nil (拍1), 空结果折
+            // 空行集+SearchPickCarrier 装箱往返保真 (拍2); 本体无网络腿,
+            // 无 UI 残留; done.txt 单点终局承接 (172 承接 171)。
+            print("HARNESS carplaySearchProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCarplaySearchProbe() }
         })
     }
 
@@ -7525,8 +7533,55 @@ extension MusicHomeView {
         // 单点终局承接 (171 承接 169), 链尾最后一只 finishSmoke。
         player.note("cellular probe done restored live=\(player.preferredCellularQuality ?? -1) expected=-1")
         TestHarness.writeMarker(mode: "smoke", name: "171-audio-cellular-restored")
+    }
+
+    /// 172-carplay-search 的 probe 本体: CPSearchTemplate 车机场景在
+    /// CI 模拟器开不出来（CarPlay scene 需要 connected head unit），
+    /// 证据走纯函数折叠 + note 链: searchRows 的 1:1 折叠契约、空 UP
+    /// 主折 nil、空结果折空行集、SearchPickCarrier 装箱往返保真。
+    /// 本体无网络腿、无 UI 残留。
+    func runCarplaySearchProbe() async {
+        // 链门: 171 的 restored marker (双门分离契约)。
+        print("HARNESS carplaySearchProbe: waiting for 171 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("171-audio-cellular-restored", retries: 3840) { cont.resume() }
+        }
+        // 拍1: 3 行 fixture 折叠——行集与原件 1:1 保序, 空 UP 主折 nil
+        // (CPListItem detailText 传 nil 面不画副行); 反查契约: 车机点选
+        // 行 (title+detail) 反查回首个同名同 UP 主原件的 bvid。
+        let items = [
+            BiliSearchItem(bvid: "BVprobeA", title: "晴天", author: "周杰伦", durationSeconds: 269, pic: "", play: 0),
+            BiliSearchItem(bvid: "BVprobeB", title: "七里香", author: "", durationSeconds: 290, pic: "", play: 0),
+            BiliSearchItem(bvid: "BVprobeC", title: "晴天", author: "周杰伦", durationSeconds: 269, pic: "", play: 0)
+        ]
+        let rows = CarplayCatalog.searchRows(results: items)
+        let rowDesc = rows.map { "\($0.title)|\($0.detail ?? "nil")" }.joined(separator: " # ")
+        let picked = rows.indices.first { rows[$0].title == "晴天" && rows[$0].detail == "周杰伦" }
+        let pickedBvid = picked.flatMap { items[$0].bvid }
+        player.note("carplay fold rows=\(rows.count) [\(rowDesc)] picked=\(pickedBvid ?? "?") expected=3 [晴天|周杰伦 # 七里香|nil # 晴天|周杰伦] picked=BVprobeA")
+        TestHarness.writeMarker(mode: "smoke", name: "172-carplay-search")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("172-carplay-search") { cont.resume() }
+        }
+        // 拍2: 空结果折空行集 (车机呈现"无结果"面) + SearchPickCarrier
+        // 装箱往返保真 (NotificationCenter.object 只收类实例, struct
+        // BiliSearchItem 过桥不散架)。
+        let emptyRows = CarplayCatalog.searchRows(results: [])
+        let carrier = CarplaySceneDelegate.SearchPickCarrier(item: items[0])
+        let roundtrip = carrier.item.bvid == "BVprobeA" && carrier.item.author == "周杰伦"
+        player.note("carplay empty rows=\(emptyRows.count) carrier=\(roundtrip ? "ok" : "lost") expected=0 carrier=ok")
+        TestHarness.writeMarker(mode: "smoke", name: "172-carplay-search-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("172-carplay-search-2") { cont.resume() }
+        }
+        // 还原净零: 本体零状态改动, 无呈现残留。双门分离: restore 末尾
+        // 写 -restored marker (族规=首拍名)——done.txt 单点终局承接
+        // (172 承接 171), 链尾最后一只 finishSmoke。
+        player.note("carplay probe done")
+        TestHarness.writeMarker(mode: "smoke", name: "172-carplay-search-restored")
         TestHarness.finishSmoke()
     }
+
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
     // 免挂流队列 (1 在播+4 接续), 开队列 sheet 稳定后 removeQueue(at: 2)
     // (撤销 pill 就地武装), 移出与 marker 同一 tick 落笔, 让 pill 的 5s
