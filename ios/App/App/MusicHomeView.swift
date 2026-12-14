@@ -362,7 +362,7 @@ struct MusicHomeView: View {
                 // Audio mode shows the video's own cover (the payload's
                 // cover_url is the Bilibili archive thumbnail; hdslb serves it
                 // without a Referer). A placeholder covers the load window.
-                AsyncImage(url: player.track.artworkURL) { image in
+                CachedArtwork(url: player.track.artworkURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     ZStack {
@@ -925,7 +925,7 @@ struct MusicHomeView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
                         if let pic = detail.pic {
-                            AsyncImage(url: pic) { image in
+                            CachedArtwork(url: pic) { image in
                                 image.resizable().scaledToFill()
                             } placeholder: {
                                 Rectangle().fill(Color.white.opacity(0.12))

@@ -1,6 +1,106 @@
 import SwiftUI
 import UIKit
 
+/// 封面的进程级内存图层：AsyncImage 没有任何内存缓存，每次重新出现都要
+/// 走一遍异步加载跳变（URLCache 命中也一样），列表滚动时封面先灰后亮。
+/// 这里按绝对 URL 字符串存解码好的 UIImage，命中即同步直出——无占位帧。
+/// 磁盘/HTTP 层仍是 AppDelegate init 里扩容的 URLCache.shared（B 站封面
+/// CDN 回 max-age=1y 且 URL 稳定），这只消除内存命中外的那个异步跳变。
+enum ArtworkMemoryCache {
+    static let shared: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 256
+        return cache
+    }()
+}
+
+/// CachedArtwork / CachedArtworkPhase：AsyncImage 的封面专用替身，两个
+/// struct 分担两种调用面（同名双 init 会让单闭包的 phase 调用被误绑到
+/// content 形参，故不合并）。语义逐字对齐 AsyncImage：内存命中同步出图，
+/// 未命中经 URLSession.shared 拉取（吃 URLCache 磁盘层），about:blank 等
+/// 不可加载形状永久落占位，file:// 同步直读（烟测 fixture）。失败态用
+/// .empty 表达（现网无 site 读 phase.error，行为等价）。
+@MainActor
+enum ArtworkImageLoader {
+    static func phase(for url: URL?) async -> AsyncImagePhase {
+        guard let url else { return .empty }
+        let key = url.absoluteString as NSString
+        if let hit = ArtworkMemoryCache.shared.object(forKey: key) {
+            return .success(Image(uiImage: hit))
+        }
+        if url.isFileURL {
+            if let local = UIImage(contentsOfFile: url.path) {
+                ArtworkMemoryCache.shared.setObject(local, forKey: key)
+                return .success(Image(uiImage: local))
+            }
+            return .empty
+        }
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return .empty
+        }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            if let decoded = UIImage(data: data) {
+                ArtworkMemoryCache.shared.setObject(decoded, forKey: key)
+                return .success(Image(uiImage: decoded))
+            }
+        } catch {
+            // 取消或网络失败保持 .empty——占位面与 AsyncImage 的失败面一致
+        }
+        return .empty
+    }
+}
+
+/// AsyncImage(url:content:placeholder:) 的缓存替身——封面调用点
+/// （两闭包形）的一字换名面。
+struct CachedArtwork<Content: View, Placeholder: View>: View {
+    private let url: URL?
+    private let content: (Image) -> Content
+    private let placeholder: () -> Placeholder
+    @State private var phase: AsyncImagePhase = .empty
+
+    init(url: URL?,
+         @ViewBuilder content: @escaping (Image) -> Content,
+         @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.url = url
+        self.content = content
+        self.placeholder = placeholder
+    }
+
+    var body: some View {
+        Group {
+            if let image = phase.image {
+                content(image)
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            phase = await ArtworkImageLoader.phase(for: url)
+        }
+    }
+}
+
+/// AsyncImage(url:content:) 的缓存替身——phase 形调用点的换名面。
+/// 失败落 .empty（无 site 读 error），与 AsyncImage 现网行为等价。
+struct CachedArtworkPhase<Content: View>: View {
+    private let url: URL?
+    private let render: (AsyncImagePhase) -> Content
+    @State private var phase: AsyncImagePhase = .empty
+
+    init(url: URL?, @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
+        self.url = url
+        self.render = content
+    }
+
+    var body: some View {
+        render(phase)
+            .task(id: url) {
+                phase = await ArtworkImageLoader.phase(for: url)
+            }
+    }
+}
+
 /// Two-layer color contract (feat 36): surface/muted/background are the
 /// BRAND-DARK layer, valid only on views with an explicit brand root
 /// (player page, LyricsView, RecapSheet, video layer). Sheet chrome uses
@@ -226,7 +326,7 @@ struct MiniPlayerBar: View {
         HStack(spacing: 8) {
             Button(action: openPlayer) {
                 HStack(spacing: 12) {
-                    AsyncImage(url: player.track.artworkURL) { image in
+                    CachedArtwork(url: player.track.artworkURL) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Color.gray.opacity(0.3)
@@ -613,7 +713,7 @@ struct CoverZoomViewer: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            AsyncImage(url: player.track.artworkURL) { image in
+            CachedArtwork(url: player.track.artworkURL) { image in
                 image.resizable().scaledToFit()
             } placeholder: {
                 Image(systemName: "music.note")

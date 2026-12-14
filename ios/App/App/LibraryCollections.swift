@@ -188,7 +188,7 @@ private struct CollectionTrackRow: View {
                 }
             } label: {
                 HStack(spacing: 12) {
-                    AsyncImage(url: item.pic) { image in
+                    CachedArtwork(url: item.pic) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Image(systemName: "music.note")

@@ -1291,7 +1291,7 @@ struct SpaceVideosView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 ZStack(alignment: .bottomTrailing) {
                                     if let cover = summary.cover, let url = URL(string: cover) {
-                                        AsyncImage(url: url) { phase in
+                                        CachedArtworkPhase(url: url) { phase in
                                             if let image = phase.image {
                                                 image.resizable().scaledToFill()
                                             } else {
@@ -1701,7 +1701,7 @@ private struct RemoteTrackRow: View {
                 }
             } label: {
                 HStack(spacing: 12) {
-                    AsyncImage(url: item.pic) { image in
+                    CachedArtwork(url: item.pic) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Rectangle().fill(.quaternary)

@@ -684,7 +684,7 @@ struct DrivingModeView: View {
                     Color.clear.frame(width: 44, height: 44)
                 }
                 Spacer()
-                AsyncImage(url: model.track.artworkURL) { phase in
+                CachedArtworkPhase(url: model.track.artworkURL) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                     } else {

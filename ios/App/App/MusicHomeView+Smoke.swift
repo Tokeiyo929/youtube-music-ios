@@ -7143,7 +7143,7 @@ extension MusicHomeView {
     }
     // 163-about-zoom: 片5 尾窗——关于 sheet 面 + 封面放大 viewer 双拍。
     // 链门=161 的 restored marker (双门分离契约)。两拍零网络: 关于页是
-    // 静态 Form, 放大 viewer 与舞台同一 AsyncImage 载荷 (挂载失败也是
+    // 静态 Form, 放大 viewer 与舞台同一 CachedArtwork 载荷 (挂载失败也是
     // 同面: black+note 占位)。旗驱呈现与 112-account 同族 (probe 走
     // harness 侧同一呈现路径, 不模拟手势)。还原=两旗回填净零。
     // finishSmoke 单点终局从 161 移交到此再移交 164 (fa90ceb 契约)。

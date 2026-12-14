@@ -709,7 +709,7 @@ struct QueueRow: View {
                         .foregroundStyle(isChecked ? Color.primary : Color.secondary)
                 }
                 if showsMenuButton || isSelecting || isReordering {
-                    AsyncImage(url: item.artworkURL) { image in
+                    CachedArtwork(url: item.artworkURL) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Image(systemName: isPlaying ? "speaker.wave.2.fill" : icon)

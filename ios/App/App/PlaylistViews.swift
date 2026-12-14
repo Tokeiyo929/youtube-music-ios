@@ -362,7 +362,7 @@ private struct PlaylistCover: View {
                 let slots = (0..<4).map { covers[$0 % covers.count] }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 1), GridItem(.flexible(), spacing: 1)], spacing: 1) {
                     ForEach(slots.indices, id: \.self) { index in
-                        AsyncImage(url: slots[index]) { image in
+                        CachedArtwork(url: slots[index]) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
                             Color(uiColor: .tertiarySystemFill)
@@ -439,7 +439,7 @@ struct PlaylistDetailView: View {
                                 player.addSuggestionToPlaylist(name, row: row)
                             } label: {
                                 HStack(spacing: 12) {
-                                    AsyncImage(url: row.item.pic) { image in
+                                    CachedArtwork(url: row.item.pic) { image in
                                         image.resizable().aspectRatio(contentMode: .fill)
                                     } placeholder: {
                                         Color(uiColor: .systemGray5)

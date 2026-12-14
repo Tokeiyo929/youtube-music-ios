@@ -194,7 +194,7 @@ struct HomeFeedView: View {
                             Task { await player.playLibraryTrack(track) }
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                AsyncImage(url: track.artworkURL) { image in
+                                CachedArtwork(url: track.artworkURL) { image in
                                     image.resizable().scaledToFill()
                                 } placeholder: {
                                     Color.gray.opacity(0.3)
@@ -235,7 +235,7 @@ struct HomeFeedView: View {
                             PlaylistDetailView(name: playlist.name)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                AsyncImage(url: player.playlistCoverURL(for: playlist.name)) { image in
+                                CachedArtwork(url: player.playlistCoverURL(for: playlist.name)) { image in
                                     image.resizable().scaledToFill()
                                 } placeholder: {
                                     ZStack {
