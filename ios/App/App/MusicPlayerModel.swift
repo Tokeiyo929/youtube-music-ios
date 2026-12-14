@@ -4683,6 +4683,26 @@ final class MusicPlayerModel {
         return succeeded
     }
 
+    /// Pull leg of the play-count loop: fold the worker's cross-device
+    /// max-merged aggregate into the local tally so a reinstall or a second
+    /// device inherits counts the UI can see. Pulled values are marked as
+    /// already uploaded so the next push does not re-send them; the merge
+    /// only ever raises entries, never lowers them.
+    func mergeRemotePlayCounts() async -> Bool {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return false }
+        #endif
+        guard CloudBackupKey.isDevicePlaySyncEnabled, let token = CloudBackupKey.token() else { return false }
+        guard let remote = await musicService.fetchPlayCounts(token: token) else { return false }
+        playCounts = LocalPlayCounter.merge(remote: remote)
+        for (bvid, count) in remote {
+            uploadedPlayCounts[bvid] = max(uploadedPlayCounts[bvid] ?? 0, count)
+        }
+        note("play counts merged rows=\(remote.count)")
+        return true
+    }
+
     private var unsyncedPlayCounts: [(key: String, value: Int)] {
         playCounts.filter {
             $0.value > (uploadedPlayCounts[$0.key] ?? 0)

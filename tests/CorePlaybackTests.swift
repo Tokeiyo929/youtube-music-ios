@@ -70,6 +70,7 @@ struct CorePlaybackTests {
         cachedAudioCidsChecks()
         trackVersionChecks()
         localPlayCounterChecks()
+        playCountPullChecks()
         localLikeStoreChecks()
         likeOrderChecks()
         aliasStoreChecks()
@@ -179,6 +180,40 @@ struct CorePlaybackTests {
         LocalPlayCounter.increment(bvid: "BV11113zgENH", defaults: defaults)
         precondition(LocalPlayCounter.count(for: "BV1d6Et6WE8E", defaults: defaults) == 2, "counts are per-track")
         precondition(LocalPlayCounter.counts(defaults: defaults)["BV11113zgENH"] == 1, "other track's count stays independent")
+    }
+
+    /// Cloud pull leg: the merge is max-wins (never lowers), the decode
+    /// tolerates int8-as-string, and bad rows are dropped rather than
+    /// guessed into the tally.
+    static func playCountPullChecks() {
+        // max-wins: remote maxima survive, local maxima survive, order never matters.
+        let local = ["BV1d6Et6WE8E": 3, "BV11113zgENH": 7]
+        let remote = ["BV1d6Et6WE8E": 5, "BV11113zgENH": 2, "BV1FT30Orphan0": 4]
+        let merged = LocalPlayCounter.merged(local: local, remote: remote)
+        precondition(merged == ["BV1d6Et6WE8E": 5, "BV11113zgENH": 7, "BV1FT30Orphan0": 4],
+                     "the merge keeps the heaviest of each side")
+        precondition(LocalPlayCounter.merged(local: local, remote: [:]) == local, "an empty pull changes nothing")
+        precondition(LocalPlayCounter.merged(local: [:], remote: local) == local, "a fresh device inherits the whole tally")
+        // storage round-trip through the injected suite.
+        let suite = "coretest.playcountpull.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalPlayCounter.merge(remote: remote, defaults: defaults)
+        precondition(LocalPlayCounter.merge(remote: ["BV1d6Et6WE8E": 1], defaults: defaults) == merged,
+                     "a smaller pull never lowers the stored tally")
+
+        // decode: Int and int8-as-string both accepted; junk dropped.
+        let payload = #"{"items":[{"video_id":"BV1d6Et6WE8E","play_count":9}, "# +
+            #"{"video_id":"BV11113zgENH","play_count":"4"}, "# +
+            #"{"video_id":"BV1FT30Orphan0","play_count":0}, "# +
+            #"{"video_id":"not-a-bv","play_count":8}, "# +
+            #"{"video_id":"BV1xyz45678"}],"total":2}"#
+        let decoded = LocalPlayCounter.remoteCounts(from: Data(payload.utf8))
+        precondition(decoded == ["BV1d6Et6WE8E": 9, "BV11113zgENH": 4],
+                     "only positive BV rows survive the decode")
+        precondition(LocalPlayCounter.remoteCounts(from: Data("not json".utf8)) == nil, "garbage is unreadable, not zero")
     }
 
     /// Local like set: toggling flips the state and persists it, per-track,

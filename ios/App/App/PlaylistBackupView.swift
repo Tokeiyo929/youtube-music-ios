@@ -114,7 +114,12 @@ struct PlaylistBackupView: View {
                 }
             Button("立即同步播放次数", systemImage: "arrow.clockwise") {
                 runCloudAction("同步中…") {
-                    await player.syncDevicePlayCounts() ? "已同步本机播放次数" : "同步时出现问题，请稍后重试"
+                    // 拉回不致命: 云端取不到时仍把本机上报推上去。
+                    let pulled = await player.mergeRemotePlayCounts()
+                    guard await player.syncDevicePlayCounts() else {
+                        return "同步时出现问题，请稍后重试"
+                    }
+                    return pulled ? "已双向同步播放次数" : "已上报本机播放次数"
                 }
             }
             .disabled(!syncPlaybackOnThisDevice || cloudBusy)

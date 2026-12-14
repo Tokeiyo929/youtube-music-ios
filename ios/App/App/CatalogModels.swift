@@ -164,6 +164,49 @@ enum LocalPlayCounter {
         }
         return tally
     }
+
+    /// max-wins merge for the cloud pull leg: entries only ever grow, so a
+    /// device with fewer plays can never erase another device's history.
+    static func merged(local: [String: Int], remote: [String: Int]) -> [String: Int] {
+        var tally = local
+        for (bvid, count) in remote where count > (tally[bvid] ?? 0) {
+            tally[bvid] = count
+        }
+        return tally
+    }
+
+    /// Applies a cloud pull to the stored tally (the UI refreshes off the
+    /// returned map). Values below the local entry are absorbed unchanged.
+    @discardableResult
+    static func merge(remote: [String: Int], defaults: UserDefaults = .standard) -> [String: Int] {
+        let tally = merged(local: counts(defaults: defaults), remote: remote)
+        defaults.set(tally, forKey: storageKey)
+        return tally
+    }
+
+    /// Decodes the worker's `GET /api/music/device-plays` payload. Postgres
+    /// int8 rides JSON as a string, so the count accepts both shapes;
+    /// malformed rows are dropped rather than guessed, and non-BV keys are
+    /// rejected with the same shape the upload leg enforces. nil means the
+    /// response itself was unreadable — the caller treats that as "nothing
+    /// to merge", never as "the server says zero".
+    static func remoteCounts(from data: Data) -> [String: Int]? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let items = root["items"] as? [[String: Any]] else { return nil }
+        var tally: [String: Int] = [:]
+        for item in items {
+            guard let bvid = item["video_id"] as? String,
+                  bvid.range(of: "^BV[0-9A-Za-z]{10}$", options: .regularExpression) != nil else { continue }
+            let raw = item["play_count"]
+            var value: Int?
+            if let n = raw as? Int { value = n }
+            else if let n = raw as? NSNumber { value = n.intValue }
+            else if let text = raw as? String { value = Int(text) }
+            guard let value, value > 0 else { continue }
+            tally[bvid] = value
+        }
+        return tally
+    }
 }
 
 /// Listening stats (YouTube Music Recap spirit): pure aggregations over the
