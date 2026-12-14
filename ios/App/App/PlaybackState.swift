@@ -1910,7 +1910,11 @@ enum CarplayCatalog {
         let command: String
     }
 
-    static func nowPlayingButtons() -> [NowPlayingButton] {
-        [NowPlayingButton(icon: "heart", command: "activity:like")]
+    /// 收藏态镜像进 icon（feat 175，车机收藏钮状态镜像）：已收藏折
+    /// 实心 heart.fill，未收藏空心 heart——驾驶场景里按钮翻转就是唯
+    /// 一即时反馈，app 内喜欢面看不见。命令不随态变（切换语义），只
+    /// 换图标。
+    static func nowPlayingButtons(isLiked: Bool) -> [NowPlayingButton] {
+        [NowPlayingButton(icon: isLiked ? "heart.fill" : "heart", command: "activity:like")]
     }
 }

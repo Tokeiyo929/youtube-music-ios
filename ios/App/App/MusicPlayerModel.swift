@@ -1674,6 +1674,7 @@ final class MusicPlayerModel {
         updateNowPlaying()
         SpotlightIndexer.donate(target)
         refreshCarplayQueueSnapshot()
+        refreshCarplayLikeSnapshot()
     }
 
     var canSelectVideo: Bool {
@@ -2244,6 +2245,15 @@ final class MusicPlayerModel {
             rows: rows,
             currentRowID: queue.indices.contains(queueIndex) ? currentQueueRowID : nil
         )
+    }
+
+    /// 车机收藏钮快照单点刷新（feat 175，车机收藏钮状态镜像）：isLiked
+    /// 读当前曲的喜欢态投进 CarplayLikeStore 静态仓。写侧只挂两处漏斗
+    /// ——prepareTrack 尾段（挂曲/跳轨，随曲变化）与 toggleLike（收藏
+    /// 切换）；selectQueueIndex 不挂：它只推游标不写 track，播放面还
+    /// 停在旧曲，镜像跟着 track 走才是对的。store 侧未变不推送。
+    private func refreshCarplayLikeSnapshot() {
+        CarplayLikeStore.shared.replace(isLiked: isLiked)
     }
 
     private func persistQueue() {
@@ -4557,6 +4567,7 @@ final class MusicPlayerModel {
         // worklist, so warm it right away instead of waiting for next launch.
         if liked { kickPrecache() }
         syncFeedbackActive()
+        refreshCarplayLikeSnapshot()
     }
 
     /// 73's double-tap-cover like (音频封面双击): only-add — a tap over an

@@ -160,6 +160,7 @@ struct CorePlaybackTests {
         carplaySearchChecks()
         carplayQueueChecks()
         carplayNowPlayingChecks()
+        carplayLikeMirrorChecks()
         keyboardRouteChecks()
         splitSidebarChecks()
         spotlightRouteChecks()
@@ -6120,18 +6121,36 @@ struct CorePlaybackTests {
     /// feat 174 CarPlay now-playing buttons: nowPlayingButtons is the
     /// pure mirror fold the delegate renders into CPNowPlayingImageButtons
     /// and dispatches verbatim onto the ActivityCommandBus — so the pins
-    /// hold the exact bus string (no delegate-side reassembly), the
-    /// single-button face, and the deterministic (input-free) fold.
+    /// hold the exact bus string (no delegate-side reassembly) and the
+    /// single-button face on the hollow default.
     static func carplayNowPlayingChecks() {
-        let buttons = CarplayCatalog.nowPlayingButtons()
+        let buttons = CarplayCatalog.nowPlayingButtons(isLiked: false)
         precondition(buttons.count == 1,
                      "the fold exposes exactly one button: 收藏 — extra car buttons belong in their own feat, not smuggled into the mirror")
         precondition(buttons[0] == CarplayCatalog.NowPlayingButton(icon: "heart", command: "activity:like"),
                      "the mirror pins the SF Symbol and the full bus command verbatim — the delegate dispatches button.command with zero reassembly, riding the feat 128 activity:like line")
         precondition(buttons[0].command.hasPrefix("activity:"),
                      "the command carries the activity: prefix — ActivityCommandBus routes on the prefix, a bare \"like\" would fall through unrouted")
-        precondition(buttons == CarplayCatalog.nowPlayingButtons(),
-                     "the fold is deterministic and input-free — reconfiguring the template on every push replays the same mirror")
+        precondition(buttons == CarplayCatalog.nowPlayingButtons(isLiked: false),
+                     "the fold is deterministic — reconfiguring the template on every push replays the same mirror")
+    }
+
+    /// feat 175 CarPlay like-button state mirror: isLiked is the fold's
+    /// only input and the icon is its only visible projection — the pins
+    /// hold both states' icons, the state-invariant command (toggle
+    /// semantics: the delegate never needs to know the current state to
+    /// route), and same-input determinism.
+    static func carplayLikeMirrorChecks() {
+        let hollow = CarplayCatalog.nowPlayingButtons(isLiked: false)
+        let filled = CarplayCatalog.nowPlayingButtons(isLiked: true)
+        precondition(hollow[0].icon == "heart",
+                     "unliked folds to the hollow heart — the state mirror's whole point is that the car screen shows the real isLiked, not a static glyph")
+        precondition(filled[0].icon == "heart.fill",
+                     "liked folds to the filled heart — the filled variant is what makes the mirror observable on the car screen")
+        precondition(hollow[0].command == filled[0].command,
+                     "the command is state-invariant — like is a toggle, so the delegate dispatches the same activity:like line in both states and the model owns the flip")
+        precondition(hollow == CarplayCatalog.nowPlayingButtons(isLiked: false) && filled == CarplayCatalog.nowPlayingButtons(isLiked: true),
+                     "each input replays its own mirror deterministically — the notification-driven re-fold refreshes from the same pure source")
     }
 
     static func keyboardRouteChecks() {

@@ -1,6 +1,26 @@
 import CarPlay
 import UIKit
 
+/// 车机收藏钮快照的静态仓（feat 175，车机收藏钮状态镜像）：delegate
+/// 不持有 player，isLiked 读侧照 CarplayQueueStore 先例走静态仓；写
+/// 侧模型在 prepareTrack（挂曲漏斗，随曲变化）、toggleLike（收藏切
+/// 换漏斗）两处显式刷新，不挂 track didSet——selectQueueIndex 只推
+/// 游标不写 track，挂那里会把上一曲的收藏态投给新曲。
+final class CarplayLikeStore {
+    static let shared = CarplayLikeStore()
+    static let changedNotification = Notification.Name("CarplayLikeChanged")
+
+    private(set) var isLiked = false
+
+    /// 读写都在主线程（模型 MainActor 写，车机回调主线程读），不加锁。
+    /// 态未变时不推送，免得挂曲高频重放时刷屏。
+    func replace(isLiked: Bool) {
+        guard isLiked != self.isLiked else { return }
+        self.isLiked = isLiked
+        NotificationCenter.default.post(name: Self.changedNotification, object: nil)
+    }
+}
+
 /// 车机队列快照的静态仓（feat 173，车机队列面）：delegate 不持有
 /// player，读侧照 LocalPlaylistStore 先例走静态仓；写侧模型在
 /// replaceQueue（行集漏斗）、selectQueueIndex/prepareTrack（游标漏
@@ -76,12 +96,17 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var queueTemplate: CPListTemplate?
     /// 快照变更观察者句柄（didConnect 挂、didDisconnect 摘）。
     private var queueObserver: NSObjectProtocol?
+    /// 收藏态变更观察者句柄（feat 175，didConnect 挂、didDisconnect 摘）。
+    private var likeObserver: NSObjectProtocol?
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
         self.interfaceController = interfaceController
         didPushNowPlaying = false
         queueObserver = NotificationCenter.default.addObserver(forName: CarplayQueueStore.changedNotification, object: nil, queue: .main) { [weak self] _ in
             self?.refreshQueueTemplate()
+        }
+        likeObserver = NotificationCenter.default.addObserver(forName: CarplayLikeStore.changedNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.refreshLikeButtons()
         }
         reload(interfaceController)
     }
@@ -92,6 +117,10 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         if let queueObserver {
             NotificationCenter.default.removeObserver(queueObserver)
             self.queueObserver = nil
+        }
+        if let likeObserver {
+            NotificationCenter.default.removeObserver(likeObserver)
+            self.likeObserver = nil
         }
         queueTemplate = nil
     }
@@ -138,14 +167,27 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         // 渲染与 CPNowPlayingImageButton 包壳；点选直投 ActivityCommandBus
         // （feat 120 进程内总线，feat 128 收藏面同一条 activity:like 线，
         // 语义是切换不查当前态）。SF Symbol 渲染失败折空按钮集，不崩。
-        let buttons = CarplayCatalog.nowPlayingButtons().compactMap { button -> CPNowPlayingImageButton? in
+        let buttons = likeButtons()
+        CPNowPlayingTemplate.shared.updateNowPlayingButtons(buttons)
+        interfaceController.pushTemplate(CPNowPlayingTemplate.shared, animated: true) { _, _ in }
+    }
+
+    /// 收藏态镜像的读侧与重拍（feat 175）：初始拍读静态仓（挂曲漏斗
+    /// 已先把 isLiked 写进仓），后续模型侧 toggleLike/挂曲变更经
+    /// changedNotification 到达这里原地重拍——车机正停在正在播放页
+    /// 时图标跟着翻，不依赖下一次模板 push。CPNowPlayingTemplate 是
+    /// 系统单例，update 无害可盲调。
+    private func refreshLikeButtons() {
+        CPNowPlayingTemplate.shared.updateNowPlayingButtons(likeButtons())
+    }
+
+    private func likeButtons() -> [CPNowPlayingImageButton] {
+        CarplayCatalog.nowPlayingButtons(isLiked: CarplayLikeStore.shared.isLiked).compactMap { button -> CPNowPlayingImageButton? in
             guard let image = UIImage(systemName: button.icon) else { return nil }
             return CPNowPlayingImageButton(image: image) { _ in
                 ActivityCommandBus.shared.dispatch(button.command)
             }
         }
-        CPNowPlayingTemplate.shared.updateNowPlayingButtons(buttons)
-        interfaceController.pushTemplate(CPNowPlayingTemplate.shared, animated: true) { _, _ in }
     }
 
     private func pushSearch() {

@@ -1301,6 +1301,15 @@ extension MusicHomeView {
             // 点终局承接 (174 承接 173)。
             print("HARNESS carplayNowPlayingProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCarplayNowPlayingProbe() }
+        }, carplayLikeMirrorProbe: {
+            // 175-carplay-like (feat 175) 尾窗: 174 移交链尾后走双拍——
+            // 车机收藏钮的截图面为零 (CarPlay scene 模拟器开不出), 证据
+            // 走 note 链: nowPlayingButtons(isLiked:) 双态折叠契约+静态
+            // 仓幂等 (拍1), ActivityCommandBus 直投 isLiked 翻转且镜像
+            // 仓同帧跟随、二次投递净零回原态 (拍2); 本体免挂流无网络
+            // 腿, 无 UI 残留; done.txt 单点终局承接 (175 承接 174)。
+            print("HARNESS carplayLikeMirrorProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCarplayLikeMirrorProbe() }
         })
     }
 
@@ -7666,10 +7675,10 @@ extension MusicHomeView {
         }
         // 拍1: 折叠契约。delegate 拿到的按钮镜像就是 core 纯函数输出,
         // command 存全串 (含 activity: 前缀), delegate 零重组直投 bus。
-        let buttons = CarplayCatalog.nowPlayingButtons()
+        let buttons = CarplayCatalog.nowPlayingButtons(isLiked: false)
         let shape = buttons == [CarplayCatalog.NowPlayingButton(icon: "heart", command: "activity:like")]
         let routed = buttons.allSatisfy { ActivityCommand.route($0.command) == .like }
-        let stable = CarplayCatalog.nowPlayingButtons() == buttons
+        let stable = CarplayCatalog.nowPlayingButtons(isLiked: false) == buttons
         player.note("carplay np buttons=\(buttons.count) expected=1 shape=\(shape) routed=\(routed) stable=\(stable) expected=true true true")
         TestHarness.writeMarker(mode: "smoke", name: "174-carplay-now-playing")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -7690,9 +7699,60 @@ extension MusicHomeView {
             TestHarness.waitForAck("174-carplay-now-playing-2") { cont.resume() }
         }
         // 还原: 二投 toggle 语义自净零, isLiked 已回拍前态; 本体不落
-        // 持久态。done.txt 单点终局从 173 移交到这里。
+        // 持久态。done.txt 单点终局移交 175 (fa90ceb 契约: 移交=摘调
+        // 用); finishSmoke 全仓只留链尾一处, 175-carplay-like 持链尾。
         player.note("carplay now-playing probe done")
         TestHarness.writeMarker(mode: "smoke", name: "174-carplay-now-playing-restored")
+    }
+
+    /// 175-carplay-like (feat 175) 的 probe 本体: 车机收藏钮状态镜像
+    /// 的证据链。CarPlay scene 要真车机 (截图面为零), 证据走 note 链
+    /// 双拍——拍1: nowPlayingButtons(isLiked:) 双态折叠契约 (空心
+    /// heart/实心 heart.fill, command 双态恒 activity:like) + 静态仓
+    /// replace 幂等 (同态免推) + CarplayLikeStore 写读保真; 拍2: 全
+    /// 链直投——bus dispatch 同步打到 applyActivityCommand(.like)→
+    /// toggleLike→refreshCarplayLikeSnapshot→CarplayLikeStore.isLiked
+    /// 翻转 (delegate 侧经 changedNotification 重拍在 CI 不可见, 链路
+    /// 由模型侧仓翻转作证), 二投回翻净零; 本体免挂流无 UI 残留;
+    /// done.txt 单点终局承接 (175 承接 174)。
+    private func runCarplayLikeMirrorProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("174-carplay-now-playing-restored", retries: 3840) { cont.resume() }
+        }
+        // 拍1: 双态折叠契约 + 静态仓幂等。icon 是态的唯一变量, 命令
+        // 不随态变 (切换语义, delegate 零重组直投 bus)。
+        let empty = CarplayCatalog.nowPlayingButtons(isLiked: false)
+        let full = CarplayCatalog.nowPlayingButtons(isLiked: true)
+        let shape = empty == [CarplayCatalog.NowPlayingButton(icon: "heart", command: "activity:like")]
+            && full == [CarplayCatalog.NowPlayingButton(icon: "heart.fill", command: "activity:like")]
+        let store = CarplayLikeStore.shared
+        let preStored = store.isLiked
+        store.replace(isLiked: preStored)
+        let idempotent = store.isLiked == preStored
+        player.note("carplay like shape=\(shape) idem=\(idempotent) expected=true true")
+        TestHarness.writeMarker(mode: "smoke", name: "175-carplay-like")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("175-carplay-like") { cont.resume() }
+        }
+
+        // 拍2: 全链直投+仓同步。dispatch → toggleLike → 写侧漏斗把
+        // isLiked 投进仓, 车机按钮 icon 翻转的源就在这一跳; 二投回翻
+        // =净零 (LocalLikeStore+仓都回拍前态; -autoSmoke 硬门保证零
+        // 账号写)。
+        let preLiked = player.isLiked
+        ActivityCommandBus.shared.dispatch("activity:like")
+        let flipped = player.isLiked != preLiked && store.isLiked == player.isLiked
+        ActivityCommandBus.shared.dispatch("activity:like")
+        let restored = player.isLiked == preLiked && store.isLiked == preLiked
+        player.note("carplay like2 preLiked=\(preLiked) flipped=\(flipped) restored=\(restored) expected=true true")
+        TestHarness.writeMarker(mode: "smoke", name: "175-carplay-like-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("175-carplay-like-2") { cont.resume() }
+        }
+        // 还原: 二投 toggle 语义自净零, isLiked 与仓都回拍前态; 本体
+        // 不落持久态。done.txt 单点终局从 174 移交到这里。
+        player.note("carplay like-mirror probe done")
+        TestHarness.writeMarker(mode: "smoke", name: "175-carplay-like-restored")
         TestHarness.finishSmoke()
     }
 
