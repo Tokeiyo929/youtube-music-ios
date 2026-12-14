@@ -200,7 +200,13 @@ struct CorePlaybackTests {
             preconditionFailure("isolated defaults suite missing")
         }
         defer { defaults.removePersistentDomain(forName: suite) }
-        LocalPlayCounter.merge(remote: remote, defaults: defaults)
+        // seed the stored tally through the merge API itself: the storage
+        // side must hold the local maxima before a pull can be judged
+        // against the max-merged map (storage never saw the in-memory
+        // fixture, so an unseeded merge would end at remote-only maxima).
+        LocalPlayCounter.merge(remote: local, defaults: defaults)
+        precondition(LocalPlayCounter.merge(remote: remote, defaults: defaults) == merged,
+                     "the stored tally ends at the max-merged map")
         precondition(LocalPlayCounter.merge(remote: ["BV1d6Et6WE8E": 1], defaults: defaults) == merged,
                      "a smaller pull never lowers the stored tally")
 
