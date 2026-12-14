@@ -214,6 +214,13 @@ struct YouTubeMusicApp: App {
                     guard let carrier = note.object as? CarplaySceneDelegate.SearchPickCarrier else { return }
                     Task { await player.playSearchResult(carrier.item, album: "CarPlay 搜索") }
                 }
+                // CarPlay 车机队列行 (feat 173): object 装箱行 ID,跳行走
+                // 与 app 内队列行点选同一 playQueueRow 入口(同行=播放/
+                // 暂停,异行=直接跳)。
+                .onReceive(NotificationCenter.default.publisher(for: CarplaySceneDelegate.queuePickNotification)) { note in
+                    guard let carrier = note.object as? CarplaySceneDelegate.QueuePickCarrier else { return }
+                    Task { await player.playQueueRow(carrier.rowID) }
+                }
                 // 桌面小组件直达 (YTM's home-screen widget): widgetURL 经
                 // WidgetCommand.parse 分流, 解析成功的命令交给 model 的
                 // applyWidgetCommand 执行; nil (未知入口) 只前台化回主

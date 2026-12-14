@@ -1673,6 +1673,7 @@ final class MusicPlayerModel {
         loadArtworkIfNeeded()
         updateNowPlaying()
         SpotlightIndexer.donate(target)
+        refreshCarplayQueueSnapshot()
     }
 
     var canSelectVideo: Bool {
@@ -2220,6 +2221,29 @@ final class MusicPlayerModel {
         queueUndoSnapshot = nil
         persistQueue()
         syncNextTrackCommand()
+        refreshCarplayQueueSnapshot()
+    }
+
+    /// 车机队列快照单点刷新（feat 173，车机队列面）：行集变更
+    /// （replaceQueue）、游标推进（selectQueueIndex/prepareTrack）三
+    /// 处漏斗各调一次，不挂 didSet——replaceQueue 里 queueRows 写完
+    /// 时 queueIndex 还没重排，didSet 只会投脏游标。折叠走 core 纯
+    /// 函数零决策，投影进 CarplayQueueStore 静态仓（delegate 不持有
+    /// model，快照即车机队列页的读侧，照 LocalPlaylistStore 先例）。
+    /// 游标越界（快照错位窄窗）投 nil 标记不崩。
+    private func refreshCarplayQueueSnapshot() {
+        let rows = PlaybackState.queueRows(
+            titles: queue.map(\.title),
+            artists: queue.map(\.artist),
+            ids: queueRowIDs,
+            currentIndex: queue.indices.contains(queueIndex) ? queueIndex : nil
+        ).map { row in
+            CarplayQueueStore.Row(id: row.id, title: row.title, detail: row.detail, isCurrent: row.isCurrent)
+        }
+        CarplayQueueStore.shared.replace(
+            rows: rows,
+            currentRowID: queue.indices.contains(queueIndex) ? currentQueueRowID : nil
+        )
     }
 
     private func persistQueue() {
@@ -2244,6 +2268,7 @@ final class MusicPlayerModel {
             persistQueue()
         }
         syncNextTrackCommand()
+        refreshCarplayQueueSnapshot()
     }
 
     func clearUpNext() {

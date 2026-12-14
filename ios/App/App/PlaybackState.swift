@@ -1869,4 +1869,31 @@ enum CarplayCatalog {
             SearchRow(title: item.title, detail: item.author.isEmpty ? nil : item.author, bvid: item.bvid)
         }
     }
+
+    /// 车机队列行的折叠（feat 173）：快照行（标题/UP主/逐次出现独立
+    /// 的行 ID）→ 车机行形状，delegate 层只做 CPListItem 包壳（同
+    /// searchRows 的判据折叠位）。行 ID 逐次出现独立（同曲重复副本
+    /// 各自成行），点选经 rowID 反查跳行；当前曲标记折进 detail（
+    /// "正在播放"），其余行透传 UP 主名（空名折 nil）。行集三数组取
+    /// 短收口（模型恒同长，防御快照错位窄窗），游标越界只丢标记不
+    /// 崩——折叠是展示层，脏游标由 store 侧 bounds-guard 拦截，这里
+    /// 再兜一道。
+    struct QueueRow: Equatable {
+        let id: UUID
+        let title: String
+        let detail: String?
+        let isCurrent: Bool
+    }
+
+    static func queueRows(titles: [String], artists: [String], ids: [UUID], currentIndex: Int?) -> [QueueRow] {
+        let count = min(titles.count, min(artists.count, ids.count))
+        let current = currentIndex.flatMap { (0..<count).contains($0) ? $0 : nil }
+        return (0..<count).map { offset in
+            if offset == current {
+                return QueueRow(id: ids[offset], title: titles[offset], detail: "正在播放", isCurrent: true)
+            }
+            let artist = artists[offset]
+            return QueueRow(id: ids[offset], title: titles[offset], detail: artist.isEmpty ? nil : artist, isCurrent: false)
+        }
+    }
 }

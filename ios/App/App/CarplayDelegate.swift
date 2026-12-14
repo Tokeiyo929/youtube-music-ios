@@ -1,6 +1,39 @@
 import CarPlay
 import UIKit
 
+/// 车机队列快照的静态仓（feat 173，车机队列面）：delegate 不持有
+/// player，读侧照 LocalPlaylistStore 先例走静态仓；写侧模型在
+/// replaceQueue（行集漏斗）、selectQueueIndex/prepareTrack（游标漏
+/// 斗）三处显式刷新，不挂 didSet——行集写完时游标还没重排，didSet
+/// 只会投脏游标。变更有推送，车机正停在队列模板里时即时重拍行，
+/// 避免自动跳过失败曲后"正在播放"标记停在旧行。
+final class CarplayQueueStore {
+    /// 折叠位直通：行形状就是 core 折叠（PlaybackState.queueRows）的
+    /// 输出——当前曲 detail 折"正在播放"，其余行透传 UP 主（空折
+    /// nil）；id 是逐次出现独立的行 ID，点选反查跳行用。
+    struct Row: Equatable {
+        let id: UUID
+        let title: String
+        let detail: String?
+        let isCurrent: Bool
+    }
+
+    static let shared = CarplayQueueStore()
+    static let changedNotification = Notification.Name("CarplayQueueChanged")
+
+    private(set) var rows: [Row] = []
+    private(set) var currentRowID: UUID?
+
+    /// 读写都在主线程（模型 MainActor 写，车机回调主线程读），不加锁。
+    /// 行集与游标均未变时不推送，免得模型高频重挂曲时刷屏。
+    func replace(rows: [Row], currentRowID: UUID?) {
+        guard rows != self.rows || currentRowID != self.currentRowID else { return }
+        self.rows = rows
+        self.currentRowID = currentRowID
+        NotificationCenter.default.post(name: Self.changedNotification, object: nil)
+    }
+}
+
 /// CarPlay 车机的前端壳（feat 114，YTM 的 CarPlay 集成对齐物）：模板
 /// 是 UI，决策全在 core——列表由 CarplayCatalog 从 store 折叠，选择动
 /// 作按桥前缀字符串投回 SwiftUI 根，经 ShortcutRoute 路由到与快捷指令
@@ -11,12 +44,21 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// 车机搜索结果行的投递通道（feat 172）：object 走装箱壳，
     /// routeNotification 的 String 通道走桥前缀语义，两道分开。
     static let pickNotification = Notification.Name("CarplaySearchPick")
+    /// 车机队列行点选的投递通道（feat 173）：object 装箱 rowID，消费
+    /// 侧走 playQueueRow 的 UUID 跳行入口（与 app 内队列行点选同一路）。
+    static let queuePickNotification = Notification.Name("CarplayQueuePick")
 
     /// 搜索结果的投递壳：NotificationCenter.object 只收类实例，
     /// BiliSearchItem 是 struct，装箱过桥。
     final class SearchPickCarrier {
         let item: BiliSearchItem
         init(item: BiliSearchItem) { self.item = item }
+    }
+
+    /// 队列行点选的投递壳（feat 173）：同装箱先例。
+    final class QueuePickCarrier {
+        let rowID: UUID
+        init(rowID: UUID) { self.rowID = rowID }
     }
 
     private weak var interfaceController: CPInterfaceController?
@@ -29,16 +71,29 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var searchResults: [BiliSearchItem] = []
     /// 搜索键入是逐键回调，在途请求取消旧留新。
     private var searchTask: Task<Void, Never>?
+    /// 车机队列模板的引用（feat 173）：快照变更时原地 update 行集，
+    /// 免得用户停在队列页里看到旧行/旧标记；不持有即不更新。
+    private var queueTemplate: CPListTemplate?
+    /// 快照变更观察者句柄（didConnect 挂、didDisconnect 摘）。
+    private var queueObserver: NSObjectProtocol?
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
         self.interfaceController = interfaceController
         didPushNowPlaying = false
+        queueObserver = NotificationCenter.default.addObserver(forName: CarplayQueueStore.changedNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.refreshQueueTemplate()
+        }
         reload(interfaceController)
     }
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene, didDisconnect interfaceController: CPInterfaceController) {
         self.interfaceController = nil
         searchTask?.cancel()
+        if let queueObserver {
+            NotificationCenter.default.removeObserver(queueObserver)
+            self.queueObserver = nil
+        }
+        queueTemplate = nil
     }
 
     private func reload(_ interfaceController: CPInterfaceController) {
@@ -56,14 +111,22 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             return CPListSection(items: items, header: section.kind == .playlist ? "歌单" : nil, sectionIndexTitle: nil)
         }
         // 搜索段置顶（feat 172）：单行推 CPSearchTemplate，结果行点选
-        // 经 pickNotification 装箱投回（不走桥前缀通道）。
+        // 经 pickNotification 装箱投回（不走桥前缀通道）。队列段随
+        // 后（feat 173）：单行推车机队列模板，行集由 CarplayQueueStore
+        // 折叠、点选经 queuePickNotification 投回 playQueueRow。
         let searchItem = CPListItem(text: "搜索歌曲", detailText: "B 站全站")
         searchItem.handler = { [weak self] _, completion in
             self?.pushSearch()
             completion()
         }
         let searchSection = CPListSection(items: [searchItem], header: nil, sectionIndexTitle: nil)
-        let template = CPListTemplate(title: "音乐", sections: [searchSection] + sections)
+        let queueItem = CPListItem(text: "队列", detailText: CarplayQueueStore.shared.rows.isEmpty ? "当前队列为空" : "正在播放 \(CarplayQueueStore.shared.rows.count) 首")
+        queueItem.handler = { [weak self] _, completion in
+            self?.pushQueue()
+            completion()
+        }
+        let queueSection = CPListSection(items: [queueItem], header: nil, sectionIndexTitle: nil)
+        let template = CPListTemplate(title: "音乐", sections: [searchSection, queueSection] + sections)
         interfaceController.setRootTemplate(template, animated: false) { _, _ in }
     }
 
@@ -86,6 +149,51 @@ final class CarplaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     private func deliverPick(_ item: BiliSearchItem) {
         NotificationCenter.default.post(name: Self.pickNotification, object: SearchPickCarrier(item: item))
+    }
+
+    // MARK: - 车机队列（feat 173）
+
+    /// 车机队列模板：行集由 CarplayQueueStore 折叠（core 纯函数管标
+    /// 记），行点选经 queuePickNotification 装箱投回 playQueueRow（与
+    /// app 内队列行点选同一路）。模板引用留底，快照变更即时重拍。
+    private func pushQueue() {
+        guard let interfaceController else { return }
+        let template = CPListTemplate(title: "队列", sections: queueSections())
+        queueTemplate = template
+        interfaceController.pushTemplate(template, animated: true) { _, _ in }
+    }
+
+    /// 快照折叠位的 delegate 包壳：Row → CPListItem，detail 直接透传
+    /// 折叠结果（当前曲"正在播放"，其余行 UP 主/nil）。
+    private func queueSections() -> [CPListSection] {
+        let store = CarplayQueueStore.shared
+        if store.rows.isEmpty {
+            let empty = CPListItem(text: "队列为空", detailText: "播放任意歌曲后这里会列出整条队列")
+            return [CPListSection(items: [empty], header: nil, sectionIndexTitle: nil)]
+        }
+        let items: [CPListItem] = store.rows.map { row in
+            let item = CPListItem(text: row.title, detailText: row.detail)
+            item.handler = { [weak self] _, completion in
+                self?.deliverQueuePick(row.id)
+                self?.pushNowPlayingIfNeeded()
+                completion()
+            }
+            return item
+        }
+        return [CPListSection(items: items, header: nil, sectionIndexTitle: nil)]
+    }
+
+    /// 快照变更的即时重拍（feat 173）：车机正停在队列模板里时原地
+    /// update 行集，游标推进/自动跳过失败曲后"正在播放"标记跟着走；
+    /// 不在队列页时模板引用虽留底但重拍无感知面（update 只改持有的
+    /// 那份模板）。空快照折"队列为空"占位行，不崩也不留死列表。
+    private func refreshQueueTemplate() {
+        guard let template = queueTemplate else { return }
+        template.update(queueSections())
+    }
+
+    private func deliverQueuePick(_ rowID: UUID) {
+        NotificationCenter.default.post(name: Self.queuePickNotification, object: QueuePickCarrier(rowID: rowID))
     }
 }
 

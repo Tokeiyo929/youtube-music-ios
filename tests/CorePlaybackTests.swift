@@ -158,6 +158,7 @@ struct CorePlaybackTests {
         shortcutRouteChecks()
         carplayCatalogChecks()
         carplaySearchChecks()
+        carplayQueueChecks()
         keyboardRouteChecks()
         splitSidebarChecks()
         spotlightRouteChecks()
@@ -6071,6 +6072,48 @@ struct CorePlaybackTests {
         precondition(folded[1].detail == nil, "an empty author folds to nil so the car shows a title-only row")
         precondition(folded[0] == folded[2], "same-key duplicates fold to equal rows; the first-match back-lookup picks one and the car page treats them as equivalent")
         precondition(CarplayCatalog.searchRows(results: []).isEmpty, "an empty result set folds to no rows and the car renders its own no-results face")
+    }
+
+    /// feat 173 CarPlay 车机队列折叠: queueRows is the pure fold the
+    /// delegate wraps into CPListItems, and the row-tap back-lookup
+    /// (deliverQueuePick(row.id) → playQueueRow) only round-trips if the
+    /// fold keeps per-occurrence row ids — so the pins hold identity,
+    /// the 正在播放 marker, and the out-of-range cursor's no-crash face.
+    static func carplayQueueChecks() {
+        let id0 = UUID()
+        let id1 = UUID()
+        let id2 = UUID()
+        let rows = PlaybackState.queueRows(
+            titles: ["晴天", "无名曲", "晴天"],
+            artists: ["周杰伦", "", "周杰伦"],
+            ids: [id0, id1, id2],
+            currentIndex: 1
+        )
+        precondition(rows.count == 3, "the fold is a 1:1 map over the snapshot; duplicate tracks stay as separate rows")
+        precondition(rows[1] == PlaybackState.QueueRow(id: id1, title: "无名曲", detail: "正在播放", isCurrent: true),
+                     "the cursor row folds the 正在播放 marker into detail — the car shows the live row from the snapshot alone")
+        precondition(rows[0] == PlaybackState.QueueRow(id: id0, title: "晴天", detail: "周杰伦", isCurrent: false),
+                     "a populated non-current row passes title/artist/id through verbatim")
+        precondition(rows[2].detail == nil && rows[2].isCurrent == false,
+                     "an empty artist folds to nil so the car shows a title-only row")
+        precondition([rows[0].id, rows[1].id, rows[2].id] == [id0, id1, id2],
+                     "duplicate titles keep their own per-occurrence ids — deliverQueuePick → playQueueRow jumps to that occurrence, not the first title match")
+        precondition(PlaybackState.queueRows(titles: ["晴天", "无名曲", "晴天"], artists: ["周杰伦", "佚名", "周杰伦"], ids: [id0, id1, id2], currentIndex: 7).allSatisfy { !$0.isCurrent },
+                     "a past-the-end cursor drops the marker only — the fold is a display layer and the store-side bounds guard owns the real invariant")
+        precondition(PlaybackState.queueRows(titles: ["晴天", "无名曲", "晴天"], artists: ["周杰伦", "佚名", "周杰伦"], ids: [id0, id1, id2], currentIndex: -1).allSatisfy { !$0.isCurrent },
+                     "a negative cursor is the same out-of-range face, no crash")
+        precondition(PlaybackState.queueRows(titles: ["晴天", "无名曲", "晴天"], artists: ["周杰伦", "佚名", "周杰伦"], ids: [id0, id1, id2], currentIndex: nil).allSatisfy { !$0.isCurrent },
+                     "nil cursor (the model's out-of-bounds projection) shows no marker")
+        let truncated = PlaybackState.queueRows(
+            titles: ["晴天", "无名曲", "晴天"],
+            artists: ["周杰伦", "佚名", "周杰伦"],
+            ids: [id0, id1],
+            currentIndex: 1
+        )
+        precondition(truncated.count == 2 && truncated[1].isCurrent,
+                     "the three arrays truncate to the shortest; a cursor inside the truncated count still marks")
+        precondition(PlaybackState.queueRows(titles: [], artists: [], ids: [], currentIndex: nil).isEmpty,
+                     "an empty queue folds to no rows and the delegate renders its 队列为空 placeholder face")
     }
 
     static func keyboardRouteChecks() {

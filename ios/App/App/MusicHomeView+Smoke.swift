@@ -1282,6 +1282,16 @@ extension MusicHomeView {
             // 无 UI 残留; done.txt 单点终局承接 (172 承接 171)。
             print("HARNESS carplaySearchProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCarplaySearchProbe() }
+        }, carplayQueueProbe: {
+            // 173-carplay-queue (feat 173) 尾窗: 172 移交链尾后走双拍——
+            // 车机队列模板的截图面为零 (CarPlay scene 模拟器开不出),
+            // 证据走 note 链: harnessSeedQueue 走 replaceQueue 真漏斗,
+            // CarplayQueueStore 快照 1:1 投影+逐次出现行 ID (拍1),
+            // rowID 反查跳行解析+外来 ID 不崩+同快照幂等 (拍2); 本体
+            // 免挂流无网络腿, 无 UI 残留; done.txt 单点终局承接
+            // (173 承接 172)。
+            print("HARNESS carplayQueueProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCarplayQueueProbe() }
         })
     }
 
@@ -7575,12 +7585,62 @@ extension MusicHomeView {
             TestHarness.waitForAck("172-carplay-search-2") { cont.resume() }
         }
         // 还原净零: 本体零状态改动, 无呈现残留。双门分离: restore 末尾
-        // 写 -restored marker (族规=首拍名)——done.txt 单点终局承接
-        // (172 承接 171), 链尾最后一只 finishSmoke。
+        // 写 -restored marker (族规=首拍名)——done.txt 单点终局移交 173
+        // (fa90ceb 契约: 移交=摘调用), 173-carplay-queue 持链尾 finishSmoke。
         player.note("carplay probe done")
         TestHarness.writeMarker(mode: "smoke", name: "172-carplay-search-restored")
+    }
+
+    /// 173-carplay-queue 的 probe 本体: 车机队列模板在 CI 模拟器开不出
+    /// (CarPlay scene 要真车机), 证据走 store 投影+note 链双拍——
+    /// 拍1: harnessSeedQueue 经 replaceQueue 真漏斗刷 CarplayQueueStore,
+    /// 断言快照 1:1 投影 (5 行/逐次出现行 ID 与 queueRowIDs 同源/游标
+    /// 行 "正在播放" 折叠+isCurrent/其余行 UP 主透传非空); 拍2: rowID
+    /// 反查 queueIndex 跳行解析+外来 UUID 落 nil+同快照幂等重拍 (免推
+    /// 免崩)。本体免挂流无网络腿——展示曲禁走 play 路径 (挂载流劫持
+    /// playhead), 跳行挂载行为已由 09-rowplay/166 车道盖。
+    private func runCarplayQueueProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("172-carplay-search-restored", retries: 3840) { cont.resume() }
+        }
+        let pre = player.harnessSnapshotQueue()
+        player.harnessSeedQueue()
+        let store = CarplayQueueStore.shared
+        let idsDistinct = Set(store.rows.map(\.id)).count == 5
+        let idsMatch = store.rows.map(\.id) == player.queueRowIDs
+        let curOK = store.rows.indices.contains(2)
+            && store.rows[2].isCurrent && store.rows[2].detail == "正在播放"
+            && store.currentRowID == player.currentQueueRowID
+        let othersArtist = store.rows.filter { !$0.isCurrent }.count == 4
+            && store.rows.filter { !$0.isCurrent }.allSatisfy { !($0.detail ?? "").isEmpty }
+        player.note("carplay queue rows=\(store.rows.count) expected=5 idsDistinct=\(idsDistinct) idsMatch=\(idsMatch) curMark=\(curOK) others=\(othersArtist) expected=true true true true")
+        TestHarness.writeMarker(mode: "smoke", name: "173-carplay-queue")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("173-carplay-queue") { cont.resume() }
+        }
+
+        // 拍2: 点选反查与幂等重拍。rowID 跳行解析走 queueIndex(for:)
+        // (playQueueRow 的同一解析); 外来 UUID 落 nil = 车机投递错行
+        // 也不崩; 同快照 replace 再拍, 行集/游标未变走免推短路。
+        let jumpIdx = player.queueIndex(for: store.rows[4].id)
+        let foreignNil = player.queueIndex(for: UUID()) == nil
+        let before = store.rows
+        store.replace(rows: before, currentRowID: store.currentRowID)
+        let idempotent = store.rows == before
+        player.note("carplay queue2 jumpIdx=\(jumpIdx ?? -1) expected=4 foreignNil=\(foreignNil) idem=\(idempotent) expected=true true")
+        TestHarness.writeMarker(mode: "smoke", name: "173-carplay-queue-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("173-carplay-queue-2") { cont.resume() }
+        }
+        // 还原: harnessSeedQueue 改写了队列+游标+曲库投影, restore 走
+        // replaceQueue 真漏斗回填 (顺带把 store 重投影回种子前快照,
+        // 无陈残留); 本体不落持久态。
+        player.harnessRestoreQueue(storedRows: pre.rows, storedIndex: pre.index, storedTrack: nil)
+        player.note("carplay queue probe done")
+        TestHarness.writeMarker(mode: "smoke", name: "173-carplay-queue-restored")
         TestHarness.finishSmoke()
     }
+
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行
     // 免挂流队列 (1 在播+4 接续), 开队列 sheet 稳定后 removeQueue(at: 2)

@@ -143,6 +143,7 @@
 - 170 装机即登录(CI secret 烘焙 SESSDATA/bili_jct,空存储首读播种;smoke/autotest 车道豁免)
 - 171 蜂窝独立音质档(音质菜单蜂窝 Section;nil=跟随 Wi-Fi 档;isExpensive 门+data saver 末位定谳;local_cellular_quality_id)
 - 172 CarPlay 车机搜索(CPSearchTemplate 逐键搜索+结果行反查原件装箱投回 playSearchResult;CarplayCatalog.searchRows 折叠 1:1+空 UP 主折 nil;空词/失败折空行集走车机无结果面)
+- 173 CarPlay 车机队列面(CPListTemplate 队列模板;CarplayQueueStore 静态仓照 LocalPlaylistStore 先例+replaceQueue/selectQueueIndex/prepareTrack 三漏斗显式刷新不挂 didSet;行形状=core queueRows 折叠位直透;点选经 queuePickNotification 装箱投回 playQueueRow 同行播放异行跳;空快照折占位行+变更即时 update 重拍)
 
 (134 热搜已整体移除→见拒绝清单;146/160 无实现提交,是两轮选型耗尽定谳)
 
