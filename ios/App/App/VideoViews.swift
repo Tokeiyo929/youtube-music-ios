@@ -539,8 +539,6 @@ private struct DanmakuSettingsDrawer: View {
             }
             HStack(spacing: 8) {
                 TextField("发个弹幕见证当下", text: $danmakuDraft)
-                    .onAppear { TestHarness.danmakuSendTrigger = { color, mode in fireProbeSend(color: color, mode: mode) } }
-                    .onDisappear { TestHarness.danmakuSendTrigger = nil }
                     .font(.subheadline)
                     .foregroundStyle(.white)
                     .textInputAutocapitalization(.never)
@@ -827,16 +825,12 @@ struct VideoFullscreenView: View {
                 let comment = Danmaku(seconds: displayTime, mode: mode, color: color, text: text, dmid: id)
                 model.recordSentDanmaku(comment, selection: selection)
                 danmakuSendHint = "已发送 · \(DanmakuPost.colorName(for: color)) · \(DanmakuPost.modeName(for: mode))"
-                TestHarness.danmakuSendReport?("sent")
             case .notLoggedIn:
                 danmakuSendHint = PlaybackState.biliLoginHint
-                TestHarness.danmakuSendReport?("not-logged-in hint")
             case .rejected:
                 danmakuSendHint = "弹幕未被接受，请稍后再试"
-                TestHarness.danmakuSendReport?("rejected")
             case nil:
                 danmakuSendHint = "未能确认发送结果，草稿已保留"
-                TestHarness.danmakuSendReport?("failed")
             }
         }
     }
@@ -1023,45 +1017,6 @@ struct VideoFullscreenView: View {
             if failed && !isLocked { showsControls = true }
         }
         .onAppear {
-            // feat 46's drill: 37-danmaku-persist arms the persisted
-            // opacity/speed through the model's setters, then sets this
-            // channel before the fullscreen view presents, so onAppear
-            // lands with the drawer already up — the capture freezes the
-            // highlighted 半/慢速 chips without UI automation (the same
-            // onAppear-consumes-the-key pattern as the playlist drill).
-            // The key is cleared here so a user-driven re-presentation
-            // never opens the drawer on its own.
-            if UserDefaults.standard.bool(forKey: "danmaku_drawer_open") {
-                UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
-                withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = true }
-                model.note("drawer drill armed")
-            }
-            // feat 144's list drill: the same onAppear-consumes-the-key
-            // pattern as the drawer drill — the probe arms the channel
-            // before the fullscreen view presents, so onAppear lands with
-            // the drawer up and the comment roster expanded, and the
-            // capture freezes the list rows without UI automation. The
-            // key is cleared here so a user-driven re-presentation never
-            // opens the list on its own.
-            if UserDefaults.standard.bool(forKey: "danmaku_list_open") {
-                UserDefaults.standard.removeObject(forKey: "danmaku_list_open")
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showsDanmakuSettings = true
-                    showsList = true
-                }
-                model.note("danmaku list drill armed")
-            }
-            // 89's lock drill: the same onAppear-consumes-the-key pattern
-            // as the drawer drill — a probe arms the channel before the
-            // fullscreen view presents, so onAppear lands with the lock
-            // already on and the capture freezes the locked surface
-            // without UI automation. The key is cleared here so a
-            // user-driven re-presentation never locks on its own.
-            if UserDefaults.standard.bool(forKey: "fullscreen_lock_armed") {
-                UserDefaults.standard.removeObject(forKey: "fullscreen_lock_armed")
-                withAnimation(.easeInOut(duration: 0.2)) { isLocked = true }
-                model.note("lock drill armed")
-            }
             // 92's scrub drill: the same onAppear-consumes-the-key pattern
             // as the drawer and lock drills — a probe arms the channel
             // with a Double second-offset payload before the fullscreen

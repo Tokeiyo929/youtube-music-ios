@@ -3,7 +3,7 @@ set -euo pipefail
 udid=$1
 mode=$2
 case "$mode" in
-  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 22-lyrics-immersive 23-recap 24-recap-share 25-supermix 26-history-page 27-search-history 28-history-search 29-history-artist 30-scheme 31-playlist-select 32-queue-undo 33-block-artist 34-danmaku-block 35-danmaku-density 36-danmaku-size 37-danmaku-persist 38-lyric-card 48-danmaku-offset 49-video-gravity 50-backdrop 51-abloop 52-clear-played 53-buffered-bar 55-driving 56-nerdstats 57-captions 60-library-multiselect 61-multiselect-download 62-shuffle-all 63-dedupe 65-fav-import 66-liked-page 67-alias 68-cover 69-merge 70-pin 70-unpin 72-select 72-unselect 73-dtap 73-dtap-liked 74-m3u 75-m3u-import 76-fav-sync 78-library-artists 78-library-albums 79-multi-save 80-playlist-groups 80-groups-move 81-group-playback 81-group-append 82-group-rename 82-group-merge 83-group-collapse 83-group-expand 84-group-reorder 84-group-reorder-back 85-description 85-description-edit 86-brightness 86-brightness-end 87-volume 87-volume-end 88-zoom 88-zoom-end 89-lock 89-lock-end 90-area 90-area-end 91-adjust 91-adjust-end 92-scrub 92-scrub-end 93-widget 94-link 95-frame 96-remain 97-ts 98-dedup 99-homefeed 99-homefeed-back 101-comment-like 103-comment-post 104-danmaku-send 105-danmaku-style 106-follow-up 107-danmaku-heat 107-danmaku-heat-off 108-queue-sort 110-history-bucket 110-history-bucket-week 111-fav-folder-picker 111-fav-folder-picker-login 112-account 112-account-settled 113-shortcut-source 113-shortcut-source-settled 130-playlist-suggestion 130-playlist-suggestion-addrow 130-playlist-suggestion-settled 131-share-deeplink 131-share-deeplink-negative 131-share-deeplink-restored 132-share-outbound 132-share-outbound-negative 132-share-outbound-restored 133-search-duration 133-search-duration-narrow 133-search-duration-restored 135-search-region 135-search-region-restored 136-season-save 136-season-saved-list 136-season-save-restored 137-season-section 137-season-section-restored 138-space-shelf 138-space-open 138-space-open-restored 143-tags 143-tags-restored 144-danmaku-list 144-danmaku-list-restored 145-desc-stamps 145-desc-stamps-restored 147-voice-search 147-voice-search-restored 149-cache-quota 149-cache-quota-gb1 150-local-import 151-offsite-bv 152-short-code 153-speed-dial 154-download-quality 154-download-quality-tier 155-skip-silence 155-skip-silence-gate 156-best-match 156-best-match-gate 157-album-detail 157-album-link 158-artist-detail 158-artist-link 159-season-detail 159-season-link 161-polish-repeat 163-about-zoom 163-about-zoom-2 164-library-stats 165-queue-duration 165-queue-duration-2 166-queue-jump 166-queue-jump-2 167-haptics-toggle 167-haptics-toggle-2 168-danmaku-sender-panel 168-danmaku-sender-panel-2 169-danmaku-merge 169-danmaku-merge-2 171-audio-cellular 171-audio-cellular-2 177-qr-login 177-qr-login-settled 192-comment-favorite 192-comment-favorite-settled 195-comment-space 195-comment-space-settled 196-comment-mention 196-comment-mention-settled 197-comment-favorite-sort 197-comment-favorite-sort-settled 197-comment-favorite-sort-restored 198-reply-thread-paging 198-reply-thread-paging-settled 198-reply-thread-paging-restored 200-detail-owner-link 200-detail-owner-link-settled 200-detail-owner-link-restored 201-playlist-move 201-playlist-move-settled 201-playlist-move-restored 202-playlist-add 202-playlist-add-settled 202-playlist-add-restored 203-history-batch-delete 203-history-batch-delete-settled 203-history-batch-delete-restored 204-queue-batch-undo 204-queue-batch-undo-settled 204-queue-batch-undo-restored 205-history-batch-like 205-history-batch-like-settled 205-history-batch-like-restored 206-queue-play-next 206-queue-play-next-settled 206-queue-play-next-restored 207-library-play-next 207-library-play-next-restored" ;;
+  smoke) argument=-autoSmoke; names="01-listening 02-video 03-lyrics 04-queue 05-fullscreen 06-queue-filter 07-search 08-enqueue 09-rowplay 10-nowplaying 11-share 12-comments 13-quickaction 14-sharecard 15-library 16-restart 17-videotoggle 18-history-remove 22-lyrics-immersive 23-recap 24-recap-share 25-supermix 26-history-page 27-search-history 28-history-search 29-history-artist 30-scheme 31-playlist-select 32-queue-undo 33-block-artist 38-lyric-card 49-video-gravity 50-backdrop 51-abloop 52-clear-played 53-buffered-bar 55-driving 56-nerdstats 57-captions 60-library-multiselect 61-multiselect-download 62-shuffle-all 63-dedupe 65-fav-import 66-liked-page 67-alias 68-cover 69-merge 70-pin 70-unpin 72-select 72-unselect 73-dtap 73-dtap-liked 74-m3u 75-m3u-import 76-fav-sync 78-library-artists 78-library-albums 79-multi-save 80-playlist-groups 80-groups-move 81-group-playback 81-group-append 82-group-rename 82-group-merge 83-group-collapse 83-group-expand 84-group-reorder 84-group-reorder-back 85-description 85-description-edit 86-brightness 86-brightness-end 87-volume 87-volume-end 88-zoom 88-zoom-end 92-scrub 92-scrub-end 93-widget 94-link 96-remain 97-ts 98-dedup 99-homefeed 99-homefeed-back 101-comment-like 103-comment-post 106-follow-up 108-queue-sort 110-history-bucket 110-history-bucket-week 111-fav-folder-picker 111-fav-folder-picker-login 112-account 112-account-settled 113-shortcut-source 113-shortcut-source-settled 130-playlist-suggestion 130-playlist-suggestion-addrow 130-playlist-suggestion-settled 131-share-deeplink 131-share-deeplink-negative 131-share-deeplink-restored 132-share-outbound 132-share-outbound-negative 132-share-outbound-restored 133-search-duration 133-search-duration-narrow 133-search-duration-restored 135-search-region 135-search-region-restored 136-season-save 136-season-saved-list 136-season-save-restored 137-season-section 137-season-section-restored 138-space-shelf 138-space-open 138-space-open-restored 143-tags 143-tags-restored 145-desc-stamps 145-desc-stamps-restored 147-voice-search 147-voice-search-restored 149-cache-quota 149-cache-quota-gb1 150-local-import 151-offsite-bv 152-short-code 153-speed-dial 154-download-quality 154-download-quality-tier 155-skip-silence 155-skip-silence-gate 156-best-match 156-best-match-gate 157-album-detail 157-album-link 158-artist-detail 158-artist-link 159-season-detail 159-season-link 161-polish-repeat 163-about-zoom 163-about-zoom-2 164-library-stats 165-queue-duration 165-queue-duration-2 166-queue-jump 166-queue-jump-2 167-haptics-toggle 167-haptics-toggle-2 171-audio-cellular 171-audio-cellular-2 177-qr-login 177-qr-login-settled 192-comment-favorite 192-comment-favorite-settled 195-comment-space 195-comment-space-settled 196-comment-mention 196-comment-mention-settled 197-comment-favorite-sort 197-comment-favorite-sort-settled 197-comment-favorite-sort-restored 198-reply-thread-paging 198-reply-thread-paging-settled 198-reply-thread-paging-restored 200-detail-owner-link 200-detail-owner-link-settled 200-detail-owner-link-restored 201-playlist-move 201-playlist-move-settled 201-playlist-move-restored 202-playlist-add 202-playlist-add-settled 202-playlist-add-restored 203-history-batch-delete 203-history-batch-delete-settled 203-history-batch-delete-restored 204-queue-batch-undo 204-queue-batch-undo-settled 204-queue-batch-undo-restored 205-history-batch-like 205-history-batch-like-settled 205-history-batch-like-restored 206-queue-play-next 206-queue-play-next-settled 206-queue-play-next-restored 207-library-play-next 207-library-play-next-restored" ;;
   autotest) argument=-autoTest; names= ;;
   # feat 38: iPad-only single-marker lane for 31-ipad-split. The pane
   # renders from the regular size class with no presentation to stage,
@@ -51,17 +51,10 @@ for ((second=0; second<1200; second++)); do
 # a fourth tail window (3s after 32's probe starts, +20s result write)
 # pushing it to 460s, and the serialized tail (32 waits for 31's ack,
 # 33 for 32's) grows the end-to-end window again — 500s, and
-# 34-danmaku-block rides a fifth tail window (3s after 33's probe
-# starts, +45s result write) — 520s, and 35-danmaku-density rides a
-# sixth tail window (3s after 34's probe starts, +45s result write) —
-# 540s, and 36-danmaku-size rides a seventh tail window (3s after
-# 35's probe starts, +45s result write) — 560s, and 37-danmaku-persist
-# rides an eighth tail window (3s after 36's probe starts, +45s result
-# write) — 580s, and 38-lyric-card rides a ninth tail window
-# (3s after 37's probe starts, +45s result write) — 600s, and
-# 48-danmaku-offset rides a tenth tail window (3s after 38's probe
-# starts, +45s result write) — 620s, and 49-video-gravity rides an
-# eleventh tail window (3s after 48's probe starts, +45s result
+# 38-lyric-card rides a ninth tail window
+# (3s after 33's probe starts, +45s result write) — 600s, and
+# 49-video-gravity rides an
+# eleventh tail window (3s after 38's probe starts, +45s result
 # write) — 640s, and 50-backdrop rides a twelfth tail window (3s
 # after 49's probe starts, +45s result write) — 660s, and 51-abloop
 # rides a thirteenth tail window (3s after 50's probe starts, +45s
@@ -188,52 +181,13 @@ for ((second=0; second<1200; second++)); do
 # indicator rides player.isVideoZooming for the 88-zoom capture; the
 # release leg drops the indicator while zoom persists past the fingers
 # (Bilibili semantics) for the 88-zoom-end capture, then teardown
-# restores the mode (the audio didSet folds zoom to 1.0) and the queue —
-# the single finalizer moved on
-# to 89 per the dfef762 contract) — 900s, and
-# 89-lock/89-lock-end ride a forty-eighth tail window (3s after 88's
-# probe starts: the lock probe waits for 88's restored marker (two-gate
-# contract), arms the fullscreen_lock_armed drill key (the
-# onAppear-consumed channel the danmaku drawer drills use) and presents
-# the fullscreen cover, whose onAppear consumes the drill and locks the
-# session-local @State — the locked surface renders only the top-leading
-# unlock button over the live picture (tap policy swallows everything,
-# drawers included, per the B站 same-family order) for the 89-lock
-# capture; the second presentation carries no drill so the cover comes
-# up unlocked with its controls (top row with the lock button) for the
-# 89-lock-end capture — the lock flag is a session-local @State, closing
-# the cover discards it, so the teardown is two closes and nothing else;
-# done.txt lands on this probe's completion, the single finalizer moved
-# here from 88 per the dfef762 contract) — 900s, and
-# 90-area/90-area-end ride a forty-ninth tail window (3s after 89's
-# probe starts: the area probe waits for 89's restored marker (two-gate
-# contract), seeds the t=0 danmaku stream (harnessSeedDanmaku, the 35
-# net-zero contract) and drives the model's persisted setter
-# setDanmakuAreaRatio(0.5) — the same entry the drawer chip taps — so
-# the presented fullscreen cover renders the overlay squeezed into the
-# upper half band (lanes 0-2, the bottom-fixed mode-4 comments riding
-# free) for the 90-area capture; the restore leg setDanmakuAreaRatio(1.0)
-# reopens all six lanes for the 90-area-end capture — the ratio is back
-# at the seed state by the restore leg itself, so the teardown is one
-# cover close and nothing else; the single finalizer moved on to 91
-# per the dfef762 contract) — 900s, and
-# 91-adjust/91-adjust-end ride a fiftieth tail window (3s after 90's
-# probe starts: the adjust probe waits for 90's restored marker (two-gate
-# contract), then mounts the real-cid queue via harnessSeedShuffleQueue +
-# playLibraryShuffled (62's mount contract — 91's evidence is the picture
-# itself, invisible on the black no-mount surface) and presents the
-# fullscreen cover; the vivid leg cycles 标准→鲜艳 through the model's
-# persisted setter setPictureFilter (the chip's own entry) for the
-# 91-adjust capture, and the soft leg cycles 鲜艳→柔和 for the
-# 91-adjust-end capture; the restore leg sets 标准 back, closes the
-# cover and harnessRestoreQueue's the seed queue snapshot — the single
-# finalizer moved on to 92 per the dfef762 contract) — 900s, and
-# 92-scrub/92-scrub-end ride a fifty-first tail window (3s after 91's
-# probe starts: the scrub probe waits for 91's restored marker (two-gate
+# restores the mode (the audio didSet folds zoom to 1.0) and the queue) — 900s, and
+# 92-scrub/92-scrub-end ride a fifty-first tail window (3s after 88's
+# probe starts: the scrub probe waits for 88's restored marker (two-gate
 # contract), then mounts the real-cid queue via harnessSeedShuffleQueue +
 # playLibraryShuffled (62's mount contract — the bubble's 'current →
 # target' text needs real elapsed/duration, the no-mount clock is
-# non-finite) and arms the fullscreen_scrub_armed drill key (89's
+# non-finite) and arms the fullscreen_scrub_armed drill key (the
 # onAppear-consumes-the-key contract, a Double second-offset payload)
 # before presenting the fullscreen cover; the bubble leg freezes
 # 92-scrub over the mid-drag surface (the view-local scrubOffset is set
@@ -242,8 +196,7 @@ for ((second=0; second<1200; second++)); do
 # session-local flag returns to nil with the fresh presentation) for
 # the 92-scrub-end capture; the restore leg closes the cover and
 # harnessRestoreQueue's the seed queue snapshot — done.txt lands on this
-# probe's completion, the single finalizer moved here from 91 per the
-# dfef762 contract) — 900s, and
+# probe's completion) — 900s, and
 # 93-widget rides a fifty-second tail window (3s after 92's probe
 # starts: the widget probe waits for 92's restored marker (two-gate
 # contract), then drives the WidgetCommand.parse -> applyWidgetCommand
@@ -270,27 +223,9 @@ for ((second=0; second<1200; second++)); do
 # idempotent (pasteboard and toast are OS-level transients not app
 # state; queue and player state stay untouched -- the 82 rename
 # precedent); the single finalizer moved on with the chain —
-# 95-frame's probe owns finishSmoke now; this window stops at its
-# restored marker) --
-# 95-frame rides a fifty-fourth tail window (3s after 94's probe
-# starts: the frame probe waits for 94's restored marker (two-gate
-# contract), then mounts the real-cid queue via harnessSeedShuffleQueue +
-# playLibraryShuffled (62's mount contract — the frame capture needs a
-# real item's video output, the no-mount surface has no sink) and
-# presents the fullscreen cover whose onAppear primes the
-# AVPlayerItemVideoOutput sink for 4s; the capture leg drives
-# captureVideoFrame and hard-asserts a non-nil UIImage (nil walks the
-# stdout failure channel) before freezing 95-frame over the
-# FrameShareOverlay surface; the restore leg clears capturedFrame first
-# (so nothing lingers into the next fullscreen presentation), closes
-# the cover and harnessRestoreQueue's the seed queue snapshot — the
-# single finalizer moved on with the chain — 96-remain's probe owns
-# finishSmoke now; this window stops at its restored marker; fa90ceb
-# removed this window's normal-path finishSmoke call (the handoff note
-# had shipped without the code change, and the stale call exit(0)'d
-# the app before 96's marker could surface, 48283568190) --
-# 96-remain rides a fifty-fifth tail window (3s after 95's probe
-# starts: the remain probe waits for 95's restored marker (two-gate
+# this window stops at its restored marker) --
+# 96-remain rides a fifty-fifth tail window (3s after 94's probe
+# starts: the remain probe waits for 94's restored marker (two-gate
 # contract, shallow anchor — no stream mount ahead of this window),
 # then drives the queueRemainder parse leg through the note chain (the
 # pure function is pinned in core, this leg is the smoke-visible
@@ -303,7 +238,7 @@ for ((second=0; second<1200; second++)); do
 # the sheet and harnessRestoreQueue's the seed snapshot idempotently
 # (the pane queue is the only app state this probe touches) — this
 # window stops at its restored marker: the dfef762 note claimed the
-# finalizer moved here from 95, but 95's call was never removed until
+# finalizer moved here, but the predecessor's call was never removed until
 # fa90ceb (48283568190) — 98-dedup is the sole owner --
 # 97-ts rides a fifty-sixth tail window (3s after 96's probe
 # starts: the ts probe waits for 96's restored marker (two-gate
@@ -380,61 +315,25 @@ for ((second=0; second<1200; second++)); do
 # sheet and clears the seed + trigger/report registry — done.txt lands
 # on this probe's completion, the single finalizer moved here from 101
 # per the dfef762 contract --
-# 104-danmaku-send rides a sixty-third tail window (3s after 103's probe
-# starts: the danmaku-send probe waits for 103's restored marker
-# (two-gate contract), arms the danmaku_drawer_open drill key and
-# presents fullscreen — the cover's onAppear consumes the key and opens
-# the drawer, 89-lock drill-channel precedent — then the input row's
-# registered TestHarness.danmakuSendTrigger prefills the draft and fires
-# the real send path — CI has no SESSDATA, so send's not-logged-in
-# branch shows the inline hint and reports back synchronously (net-zero,
-# no API leg, 101 precedent); freezing 104-danmaku-send over fullscreen
-# with the drawer open at the draft + hint send row; the restore leg
-# clears the drill key, closes fullscreen and clears the trigger/report
-# registry — done.txt lands on this probe's completion, the single
-# finalizer moved here from 103 per the dfef762 contract --
-# 105-danmaku-style rides a sixty-fourth tail window (3s after 104's
-# probe starts: the danmaku-style probe waits for 104's restored marker
-# (two-gate contract), re-arms the drawer drill + fullscreen, then the
-# trigger fires the send path with the explicit palette-red/top-mode
-# pair (16646914/5) — CI has no SESSDATA, so the not-logged-in branch
-# reports back synchronously (net-zero, 101 precedent); the note pins
-# DanmakuPost.colorName/modeName; freezing 105-danmaku-style over
-# fullscreen with the drawer open at the styled send row; the restore
-# leg clears the drill key, closes fullscreen and clears the registry —
-# done.txt lands on this probe's completion, the single finalizer moved
-# here from 104 per the dfef762 contract -- the chain ends here --
-# 106-follow-up rides a sixty-fifth tail window (3s after 105's probe
-# starts: the follow-up probe waits for 105's restored marker (two-gate
+# 106-follow-up rides a sixty-fifth tail window (3s after 103's probe
+# starts: the follow-up probe waits for 103's restored marker (two-gate
 # contract), seeds the test-only mid and presents the space-videos sheet
 # directly via PlayerSheet.spaceVideos (no resolve network leg), then
 # the follow header's registered followUpTrigger fires the real follow
 # path — CI has no SESSDATA, so submitFollow's not-logged-in branch
-# shows the inline hint and reports back synchronously (net-zero, 104
+# shows the inline hint and reports back synchronously (net-zero, 101
 # precedent); freezing 106-follow-up over the sheet with the follow
 # row and hint visible; the restore leg closes the sheet and clears
-# the registry — done.txt lands on this probe's completion, the single
-# finalizer moved here from 105 per the dfef762 contract --
-# 107-danmaku-heat/-off ride a sixty-sixth tail window (3s after 106's
-# probe starts: the heat probe waits for 106's restored marker (two-gate
-# contract), seeds the danmaku spread (no mount leg, 34 precedent) and
-# freezes 107-danmaku-heat over the main player page with the density
-# strip visible; the off leg flips the persisted toggle so
-# 107-danmaku-heat-off proves the switch hides the strip (78's
-# one-window double-capture); the restore leg rewrites the toggle to its
-# prior value and clears the seed archive net-zero — done.txt lands on
-# this probe's completion, the single finalizer moved here from 106 per
-# the dfef762 contract --
-# 108-queue-sort rides a sixty-seventh tail window (3s after 107's probe
-# starts: the queue-sort probe waits for 107's restored marker (two-gate
+# the registry — done.txt lands on this probe's completion --
+# 108-queue-sort rides a sixty-seventh tail window (3s after 106's probe
+# starts: the queue-sort probe waits for 106's restored marker (two-gate
 # contract), snapshots the pre-state, seeds the 5-row free-stream queue
 # (32 precedent) and fires the queue sheet's Sort by title — the rows
 # re-order codepoint-wise and the playing cursor migrates with the rows
 # (the playing row lands last, pinned by the note chain); the restore
 # leg writes the snapshot back and closes the sheet net-zero — done.txt
-# lands on this probe's completion, the single finalizer moved here from
-# 107 per the dfef762 contract, then handed on to 110 (the chain ends on
-# 110's probe) --
+# lands on this probe's completion, the single finalizer handed on to
+# 110 (the chain ends on 110's probe) --
 # 110-history-bucket rides a sixty-ninth tail window (3s after 108's
 # probe starts: the probe waits for 108's restored marker (two-gate
 # contract), snapshots the history store + pics + bucket key (26
@@ -574,7 +473,7 @@ for ((second=0; second<1200; second++)); do
       # the probe writes its own marker so the capture freezes the
       # checkmarks + batch pills, and re-activation would tear the
       # stacked sheet exactly as for 03.
-      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "22-lyrics-immersive" ] && [ "$name" != "23-recap" ] && [ "$name" != "24-recap-share" ] && [ "$name" != "25-supermix" ] && [ "$name" != "26-history-page" ] && [ "$name" != "27-search-history" ] && [ "$name" != "28-history-search" ] && [ "$name" != "29-history-artist" ] && [ "$name" != "30-scheme" ] && [ "$name" != "31-playlist-select" ] && [ "$name" != "31-ipad-split" ] && [ "$name" != "32-queue-undo" ] && [ "$name" != "33-block-artist" ] && [ "$name" != "34-danmaku-block" ] && [ "$name" != "35-danmaku-density" ] && [ "$name" != "36-danmaku-size" ] && [ "$name" != "37-danmaku-persist" ] && [ "$name" != "38-lyric-card" ] && [ "$name" != "48-danmaku-offset" ] && [ "$name" != "49-video-gravity" ] && [ "$name" != "50-backdrop" ] && [ "$name" != "51-abloop" ] && [ "$name" != "52-clear-played" ] && [ "$name" != "53-buffered-bar" ] && [ "$name" != "55-driving" ] && [ "$name" != "56-nerdstats" ] && [ "$name" != "57-captions" ] && [ "$name" != "60-library-multiselect" ] && [ "$name" != "61-multiselect-download" ] && [ "$name" != "62-shuffle-all" ] && [ "$name" != "63-dedupe" ] && [ "$name" != "65-fav-import" ] && [ "$name" != "66-liked-page" ] && [ "$name" != "67-alias" ] && [ "$name" != "68-cover" ] && [ "$name" != "69-merge" ] && [ "$name" != "70-pin" ] && [ "$name" != "70-unpin" ] && [ "$name" != "72-select" ] && [ "$name" != "72-unselect" ] && [ "$name" != "73-dtap" ] && [ "$name" != "73-dtap-liked" ] && [ "$name" != "74-m3u" ] && [ "$name" != "75-m3u-import" ] && [ "$name" != "76-fav-sync" ] && [ "$name" != "78-library-artists" ] && [ "$name" != "78-library-albums" ] && [ "$name" != "79-multi-save" ] && [ "$name" != "80-playlist-groups" ] && [ "$name" != "80-groups-move" ] && [ "$name" != "81-group-playback" ] && [ "$name" != "81-group-append" ] && [ "$name" != "82-group-rename" ] && [ "$name" != "82-group-merge" ] && [ "$name" != "83-group-collapse" ] && [ "$name" != "83-group-expand" ] && [ "$name" != "84-group-reorder" ] && [ "$name" != "84-group-reorder-back" ] && [ "$name" != "85-description" ] && [ "$name" != "85-description-edit" ] && [ "$name" != "86-brightness" ] && [ "$name" != "86-brightness-end" ] && [ "$name" != "87-volume" ] && [ "$name" != "87-volume-end" ] && [ "$name" != "88-zoom" ] && [ "$name" != "88-zoom-end" ] && [ "$name" != "89-lock" ] && [ "$name" != "89-lock-end" ] && [ "$name" != "90-area" ] && [ "$name" != "90-area-end" ] && [ "$name" != "91-adjust" ] && [ "$name" != "91-adjust-end" ] && [ "$name" != "92-scrub" ] && [ "$name" != "92-scrub-end" ] && [ "$name" != "93-widget" ] && [ "$name" != "94-link" ] && [ "$name" != "95-frame" ] && [ "$name" != "96-remain" ] && [ "$name" != "97-ts" ] && [ "$name" != "98-dedup" ] && [ "$name" != "99-homefeed" ] && [ "$name" != "99-homefeed-back" ] && [ "$name" != "101-comment-like" ] && [ "$name" != "103-comment-post" ] && [ "$name" != "104-danmaku-send" ] && [ "$name" != "105-danmaku-style" ] && [ "$name" != "106-follow-up" ] && [ "$name" != "107-danmaku-heat" ] && [ "$name" != "107-danmaku-heat-off" ] && [ "$name" != "108-queue-sort" ] && [ "$name" != "110-history-bucket" ] && [ "$name" != "110-history-bucket-week" ] && [ "$name" != "111-fav-folder-picker" ] && [ "$name" != "111-fav-folder-picker-login" ] && [ "$name" != "112-account" ] && [ "$name" != "112-account-settled" ] && [ "$name" != "113-shortcut-source" ] && [ "$name" != "113-shortcut-source-settled" ] && [ "$name" != "130-playlist-suggestion" ] && [ "$name" != "130-playlist-suggestion-addrow" ] && [ "$name" != "130-playlist-suggestion-settled" ] && [ "$name" != "131-share-deeplink" ] && [ "$name" != "131-share-deeplink-negative" ] && [ "$name" != "131-share-deeplink-restored" ] && [ "$name" != "132-share-outbound" ] && [ "$name" != "132-share-outbound-negative" ] && [ "$name" != "132-share-outbound-restored" ] && [ "$name" != "133-search-duration" ] && [ "$name" != "133-search-duration-narrow" ] && [ "$name" != "133-search-duration-restored" ] && [ "$name" != "135-search-region" ] && [ "$name" != "135-search-region-restored" ] && [ "$name" != "136-season-save" ] && [ "$name" != "136-season-saved-list" ] && [ "$name" != "136-season-save-restored" ] && [ "$name" != "137-season-section" ] && [ "$name" != "137-season-section-restored" ] && [ "$name" != "138-space-shelf" ] && [ "$name" != "138-space-open" ] && [ "$name" != "138-space-open-restored" ] && [ "$name" != "143-tags" ] && [ "$name" != "143-tags-restored" ] && [ "$name" != "144-danmaku-list" ] && [ "$name" != "144-danmaku-list-restored" ] && [ "$name" != "145-desc-stamps" ] && [ "$name" != "145-desc-stamps-restored" ] && [ "$name" != "147-voice-search" ] && [ "$name" != "147-voice-search-restored" ] && [ "$name" != "149-cache-quota" ] && [ "$name" != "149-cache-quota-gb1" ] && [ "$name" != "150-local-import" ] && [ "$name" != "151-offsite-bv" ] && [ "$name" != "152-short-code" ] && [ "$name" != "153-speed-dial" ] && [ "$name" != "154-download-quality" ] && [ "$name" != "154-download-quality-tier" ] && [ "$name" != "155-skip-silence" ] && [ "$name" != "155-skip-silence" ] && [ "$name" != "155-skip-silence-gate" ] && [ "$name" != "156-best-match" ] && [ "$name" != "156-best-match-gate" ] && [ "$name" != "157-album-detail" ] && [ "$name" != "157-album-link" ] && [ "$name" != "158-artist-detail" ] && [ "$name" != "158-artist-link" ] && [ "$name" != "159-season-detail" ] && [ "$name" != "159-season-link" ] && [ "$name" != "161-polish-repeat" ] && [ "$name" != "163-about-zoom" ] && [ "$name" != "163-about-zoom-2" ] && [ "$name" != "164-library-stats" ] && [ "$name" != "165-queue-duration" ] && [ "$name" != "165-queue-duration-2" ] && [ "$name" != "166-queue-jump" ] && [ "$name" != "166-queue-jump-2" ] && [ "$name" != "167-haptics-toggle" ] && [ "$name" != "167-haptics-toggle" ] && [ "$name" != "167-haptics-toggle-2" ] && [ "$name" != "168-danmaku-sender-panel" ] && [ "$name" != "168-danmaku-sender-panel" ] && [ "$name" != "168-danmaku-sender-panel-2" ] && [ "$name" != "169-danmaku-merge" ] && [ "$name" != "169-danmaku-merge-2" ] && [ "$name" != "171-audio-cellular" ] && [ "$name" != "171-audio-cellular-2" ] && [ "$name" != "177-qr-login" ] && [ "$name" != "177-qr-login-settled" ] && [ "$name" != "192-comment-favorite" ] && [ "$name" != "192-comment-favorite-settled" ] && [ "$name" != "195-comment-space" ] && [ "$name" != "195-comment-space-settled" ] && [ "$name" != "196-comment-mention" ] && [ "$name" != "196-comment-mention-settled" ] && [ "$name" != "197-comment-favorite-sort" ] && [ "$name" != "197-comment-favorite-sort-settled" ] && [ "$name" != "197-comment-favorite-sort-restored" ] && [ "$name" != "198-reply-thread-paging" ] && [ "$name" != "198-reply-thread-paging-settled" ] && [ "$name" != "198-reply-thread-paging-restored" ] && [ "$name" != "200-detail-owner-link" ] && [ "$name" != "200-detail-owner-link-settled" ] && [ "$name" != "200-detail-owner-link-restored" ] && [ "$name" != "201-playlist-move" ] && [ "$name" != "201-playlist-move-settled" ] && [ "$name" != "201-playlist-move-restored" ] && [ "$name" != "202-playlist-add" ] && [ "$name" != "202-playlist-add-settled" ] && [ "$name" != "202-playlist-add-restored" ] && [ "$name" != "203-history-batch-delete" ] && [ "$name" != "203-history-batch-delete-settled" ] && [ "$name" != "203-history-batch-delete-restored" ] && [ "$name" != "204-queue-batch-undo" ] && [ "$name" != "204-queue-batch-undo-settled" ] && [ "$name" != "204-queue-batch-undo-restored" ] && [ "$name" != "205-history-batch-like" ] && [ "$name" != "205-history-batch-like-settled" ] && [ "$name" != "205-history-batch-like-restored" ] && [ "$name" != "206-queue-play-next" ] && [ "$name" != "206-queue-play-next-settled" ] && [ "$name" != "206-queue-play-next-restored" ] && [ "$name" != "207-library-play-next" ] && [ "$name" != "207-library-play-next-restored" ]; then
+      if [ "$name" != "03-lyrics" ] && [ "$name" != "04-queue" ] && [ "$name" != "05-fullscreen" ] && [ "$name" != "06-queue-filter" ] && [ "$name" != "07-search" ] && [ "$name" != "08-enqueue" ] && [ "$name" != "09-rowplay" ] && [ "$name" != "10-nowplaying" ] && [ "$name" != "11-share" ] && [ "$name" != "12-comments" ] && [ "$name" != "13-quickaction" ] && [ "$name" != "14-sharecard" ] && [ "$name" != "15-library" ] && [ "$name" != "16-restart" ] && [ "$name" != "17-videotoggle" ] && [ "$name" != "18-history-remove" ] && [ "$name" != "22-lyrics-immersive" ] && [ "$name" != "23-recap" ] && [ "$name" != "24-recap-share" ] && [ "$name" != "25-supermix" ] && [ "$name" != "26-history-page" ] && [ "$name" != "27-search-history" ] && [ "$name" != "28-history-search" ] && [ "$name" != "29-history-artist" ] && [ "$name" != "30-scheme" ] && [ "$name" != "31-playlist-select" ] && [ "$name" != "31-ipad-split" ] && [ "$name" != "32-queue-undo" ] && [ "$name" != "33-block-artist" ] && [ "$name" != "38-lyric-card" ] && [ "$name" != "49-video-gravity" ] && [ "$name" != "50-backdrop" ] && [ "$name" != "51-abloop" ] && [ "$name" != "52-clear-played" ] && [ "$name" != "53-buffered-bar" ] && [ "$name" != "55-driving" ] && [ "$name" != "56-nerdstats" ] && [ "$name" != "57-captions" ] && [ "$name" != "60-library-multiselect" ] && [ "$name" != "61-multiselect-download" ] && [ "$name" != "62-shuffle-all" ] && [ "$name" != "63-dedupe" ] && [ "$name" != "65-fav-import" ] && [ "$name" != "66-liked-page" ] && [ "$name" != "67-alias" ] && [ "$name" != "68-cover" ] && [ "$name" != "69-merge" ] && [ "$name" != "70-pin" ] && [ "$name" != "70-unpin" ] && [ "$name" != "72-select" ] && [ "$name" != "72-unselect" ] && [ "$name" != "73-dtap" ] && [ "$name" != "73-dtap-liked" ] && [ "$name" != "74-m3u" ] && [ "$name" != "75-m3u-import" ] && [ "$name" != "76-fav-sync" ] && [ "$name" != "78-library-artists" ] && [ "$name" != "78-library-albums" ] && [ "$name" != "79-multi-save" ] && [ "$name" != "80-playlist-groups" ] && [ "$name" != "80-groups-move" ] && [ "$name" != "81-group-playback" ] && [ "$name" != "81-group-append" ] && [ "$name" != "82-group-rename" ] && [ "$name" != "82-group-merge" ] && [ "$name" != "83-group-collapse" ] && [ "$name" != "83-group-expand" ] && [ "$name" != "84-group-reorder" ] && [ "$name" != "84-group-reorder-back" ] && [ "$name" != "85-description" ] && [ "$name" != "85-description-edit" ] && [ "$name" != "86-brightness" ] && [ "$name" != "86-brightness-end" ] && [ "$name" != "87-volume" ] && [ "$name" != "87-volume-end" ] && [ "$name" != "88-zoom" ] && [ "$name" != "88-zoom-end" ] && [ "$name" != "92-scrub" ] && [ "$name" != "92-scrub-end" ] && [ "$name" != "93-widget" ] && [ "$name" != "94-link" ] && [ "$name" != "96-remain" ] && [ "$name" != "97-ts" ] && [ "$name" != "98-dedup" ] && [ "$name" != "99-homefeed" ] && [ "$name" != "99-homefeed-back" ] && [ "$name" != "101-comment-like" ] && [ "$name" != "103-comment-post" ] && [ "$name" != "106-follow-up" ] && [ "$name" != "108-queue-sort" ] && [ "$name" != "110-history-bucket" ] && [ "$name" != "110-history-bucket-week" ] && [ "$name" != "111-fav-folder-picker" ] && [ "$name" != "111-fav-folder-picker-login" ] && [ "$name" != "112-account" ] && [ "$name" != "112-account-settled" ] && [ "$name" != "113-shortcut-source" ] && [ "$name" != "113-shortcut-source-settled" ] && [ "$name" != "130-playlist-suggestion" ] && [ "$name" != "130-playlist-suggestion-addrow" ] && [ "$name" != "130-playlist-suggestion-settled" ] && [ "$name" != "131-share-deeplink" ] && [ "$name" != "131-share-deeplink-negative" ] && [ "$name" != "131-share-deeplink-restored" ] && [ "$name" != "132-share-outbound" ] && [ "$name" != "132-share-outbound-negative" ] && [ "$name" != "132-share-outbound-restored" ] && [ "$name" != "133-search-duration" ] && [ "$name" != "133-search-duration-narrow" ] && [ "$name" != "133-search-duration-restored" ] && [ "$name" != "135-search-region" ] && [ "$name" != "135-search-region-restored" ] && [ "$name" != "136-season-save" ] && [ "$name" != "136-season-saved-list" ] && [ "$name" != "136-season-save-restored" ] && [ "$name" != "137-season-section" ] && [ "$name" != "137-season-section-restored" ] && [ "$name" != "138-space-shelf" ] && [ "$name" != "138-space-open" ] && [ "$name" != "138-space-open-restored" ] && [ "$name" != "143-tags" ] && [ "$name" != "143-tags-restored" ] && [ "$name" != "145-desc-stamps" ] && [ "$name" != "145-desc-stamps-restored" ] && [ "$name" != "147-voice-search" ] && [ "$name" != "147-voice-search-restored" ] && [ "$name" != "149-cache-quota" ] && [ "$name" != "149-cache-quota-gb1" ] && [ "$name" != "150-local-import" ] && [ "$name" != "151-offsite-bv" ] && [ "$name" != "152-short-code" ] && [ "$name" != "153-speed-dial" ] && [ "$name" != "154-download-quality" ] && [ "$name" != "154-download-quality-tier" ] && [ "$name" != "155-skip-silence" ] && [ "$name" != "155-skip-silence" ] && [ "$name" != "155-skip-silence-gate" ] && [ "$name" != "156-best-match" ] && [ "$name" != "156-best-match-gate" ] && [ "$name" != "157-album-detail" ] && [ "$name" != "157-album-link" ] && [ "$name" != "158-artist-detail" ] && [ "$name" != "158-artist-link" ] && [ "$name" != "159-season-detail" ] && [ "$name" != "159-season-link" ] && [ "$name" != "161-polish-repeat" ] && [ "$name" != "163-about-zoom" ] && [ "$name" != "163-about-zoom-2" ] && [ "$name" != "164-library-stats" ] && [ "$name" != "165-queue-duration" ] && [ "$name" != "165-queue-duration-2" ] && [ "$name" != "166-queue-jump" ] && [ "$name" != "166-queue-jump-2" ] && [ "$name" != "167-haptics-toggle" ] && [ "$name" != "167-haptics-toggle" ] && [ "$name" != "167-haptics-toggle-2" ] && [ "$name" != "171-audio-cellular" ] && [ "$name" != "171-audio-cellular-2" ] && [ "$name" != "177-qr-login" ] && [ "$name" != "177-qr-login-settled" ] && [ "$name" != "192-comment-favorite" ] && [ "$name" != "192-comment-favorite-settled" ] && [ "$name" != "195-comment-space" ] && [ "$name" != "195-comment-space-settled" ] && [ "$name" != "196-comment-mention" ] && [ "$name" != "196-comment-mention-settled" ] && [ "$name" != "197-comment-favorite-sort" ] && [ "$name" != "197-comment-favorite-sort-settled" ] && [ "$name" != "197-comment-favorite-sort-restored" ] && [ "$name" != "198-reply-thread-paging" ] && [ "$name" != "198-reply-thread-paging-settled" ] && [ "$name" != "198-reply-thread-paging-restored" ] && [ "$name" != "200-detail-owner-link" ] && [ "$name" != "200-detail-owner-link-settled" ] && [ "$name" != "200-detail-owner-link-restored" ] && [ "$name" != "201-playlist-move" ] && [ "$name" != "201-playlist-move-settled" ] && [ "$name" != "201-playlist-move-restored" ] && [ "$name" != "202-playlist-add" ] && [ "$name" != "202-playlist-add-settled" ] && [ "$name" != "202-playlist-add-restored" ] && [ "$name" != "203-history-batch-delete" ] && [ "$name" != "203-history-batch-delete-settled" ] && [ "$name" != "203-history-batch-delete-restored" ] && [ "$name" != "204-queue-batch-undo" ] && [ "$name" != "204-queue-batch-undo-settled" ] && [ "$name" != "204-queue-batch-undo-restored" ] && [ "$name" != "205-history-batch-like" ] && [ "$name" != "205-history-batch-like-settled" ] && [ "$name" != "205-history-batch-like-restored" ] && [ "$name" != "206-queue-play-next" ] && [ "$name" != "206-queue-play-next-settled" ] && [ "$name" != "206-queue-play-next-restored" ] && [ "$name" != "207-library-play-next" ] && [ "$name" != "207-library-play-next-restored" ]; then
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi

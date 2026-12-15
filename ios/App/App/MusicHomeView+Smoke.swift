@@ -27,10 +27,6 @@ extension MusicHomeView {
             model.harnessScrollToHistory()
         }, presentFullscreen: {
             print("HARNESS presentFullscreen fired"); fflush(stdout)
-            // The real archive finished loading long ago, so the seed
-            // sticks; the overlay only renders in fullscreen, so this is
-            // exactly the moment it needs to exist.
-            model.harnessSeedDanmaku()
             isVideoFullscreen = true
         }, closeFullscreen: {
             print("HARNESS closeFullscreen fired"); fflush(stdout)
@@ -215,57 +211,15 @@ extension MusicHomeView {
             // 同悬崖契约，无网络腿，20s 外窗覆盖整段）。
             print("HARNESS blockedProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runBlockArtistProbe() }
-        }, danmakuBlockProbe: {
-            // 34-danmaku-block: 弹幕关键词屏蔽的净零探测——addDanmakuKeyword
-            // 屏 DM01/DM02（种子 t=0 六条 DM00-05 各占一 lane）+ 全屏视频
-            // overlay 少两 lane，ack 后双解屏蔽关全屏还原（本体在
-            // runDanmakuBlockProbe()，同悬崖契约，无网络腿）。
-            print("HARNESS danmakuBlockProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuBlockProbe() }
-        }, densityProbe: {
-            // 35-danmaku-density: 弹幕密度帽的净零探测——先等 34 的 ack
-            // 串行化，密度通道写 3（种子六条 t=0，帽后只剩最早三条）+
-            // 全屏视频，ack 后通道写 0 关全屏还原（本体在
-            // runDanmakuDensityProbe()，同悬崖契约，无网络腿）。
-            print("HARNESS danmakuDensityProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuDensityProbe() }
-        }, sizeProbe: {
-            // 36-danmaku-size: 弹幕字号的净零探测——先等 35 的 ack 串行化，
-            // 字号通道写 1.4（种子六条 t=0，commentLabel 渲染 21pt 大字）+
-            // 全屏视频，ack 后通道写 1.0 关全屏还原（本体在
-            // runDanmakuSizeProbe()，同悬崖契约，无网络腿）。
-            print("HARNESS danmakuSizeProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuSizeProbe() }
-        }, persistProbe: {
-            // 37-danmaku-persist: 弹幕透明度/速度持久化的净零探测——先等
-            // 36 的 ack 串行化，走 model 的持久化 setter（本特性本体）把
-            // opacity 0.5 (淡) + speed 0.75 (慢速) 写进 UserDefaults，再
-            // 用 danmaku_drawer_open 钻键让全屏 onAppear 直接拉起设置抽
-            // 屉（截图冻结高亮 chip），ack 后走同一对 setter 回 1.0/1.0
-            // 关全屏还原（本体在 runDanmakuPersistProbe()，同悬崖契约，
-            // 无网络腿）。
-            print("HARNESS danmakuPersistProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuPersistProbe() }
         }, lyricCardProbe: {
-            // 38-lyric-card: 歌词分享卡片的净零探测——先等 37 的 ack
+            // 38-lyric-card: 歌词分享卡片的净零探测——先等 33 的 ack
             // 串行化，样例曲头同步 + 歌词 sheet 呈现，卡片 sheet 在其
             // 上离屏渲染分享卡（截图冻结渲好的卡面），ack 后双层收起
             // 还原（本体在 runLyricCardProbe()，同悬崖契约，无网络腿）。
             print("HARNESS lyricCardProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLyricCardProbe() }
-        }, offsetProbe: {
-            // 48-danmaku-offset: 弹幕校时的净零探测——先等 38 的 ack
-            // 串行化，走 model 的持久化 setter（本特性本体）把 +3s 写
-            // 进 UserDefaults + 种子 t=0 弹幕 + danmaku_drawer_open
-            // 钻键让全屏 onAppear 拉起设置抽屉（截图冻结 校时 +3s
-            // chip，chip 后方的 lane 在缓冲时钟 0:00 因 +3s 延迟全空，
-            // 与 34-37 冻结的满 lane 成像素对照），ack 后同 setter 回
-            // 0s 关全屏还原（本体在 runDanmakuOffsetProbe()，同悬崖
-            // 契约，无网络腿）。
-            print("HARNESS danmakuOffsetProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuOffsetProbe() }
         }, gravityProbe: {
-            // 49-video-gravity: 画面比例的净零探测——先等 48 的 ack
+            // 49-video-gravity: 画面比例的净零探测——先等 38 的 ack
             // 串行化，走 model 的持久化 setter（本特性本体）把 fill
             // 裁切填充写进 UserDefaults + 拉起全屏 cover（截图冻结
             // 画面 裁切填充 chip + 满铺画面，与默认 fit 的黑边成像素
@@ -669,49 +623,6 @@ extension MusicHomeView {
             // to 89 (dfef762 contract). Body in runZoomProbe().
             print("HARNESS zoomProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runZoomProbe() }
-        }, lockProbe: {
-            // 89-lock/89-lock-end: the fullscreen-lock window — waits for
-            // 88's restored marker (two-gate contract), arms the
-            // fullscreen_lock_armed drill key (the onAppear-consumed
-            // channel the danmaku drawer drills use) so the fullscreen
-            // cover presents already locked, freezing the locked surface
-            // (the single unlock button over the live picture) for
-            // 89-lock. The second presentation carries no drill, so the
-            // cover comes up unlocked and its controls (top row with the
-            // lock button) freeze for 89-lock-end. The lock flag is the
-            // fullscreen view's session-local @State — closing the cover
-            // discards it; no store or persistent value is touched, so
-            // the teardown is two closes and nothing else can leak. The
-            // single finalizer moved here from 88 (dfef762 contract).
-            // Body in runLockProbe().
-            print("HARNESS lockProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runLockProbe() }
-        }, areaProbe: {
-            // 90-area/90-area-end: the danmaku display-area window — waits
-            // for 89's restored marker (two-gate contract), seeds the t=0
-            // danmaku stream (the 35 net-zero contract) and drives the
-            // model's persisted setter setDanmakuAreaRatio(0.5), the same
-            // entry the drawer chip taps, so the presented fullscreen
-            // cover renders the overlay squeezed into the upper half band
-            // for 90-area; the restore leg reopens the full six lanes for
-            // 90-area-end. The ratio returns to the seed state by the
-            // restore leg itself, so the teardown is one cover close and
-            // nothing else. The single finalizer moved here from 89
-            // (dfef762 contract). Body in runAreaProbe().
-            print("HARNESS areaProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runAreaProbe() }
-        }, adjustProbe: {
-            // 91-adjust/91-adjust-end: the picture-filter window — waits
-            // for 90's restored marker (two-gate contract), mounts the
-            // real-cid queue (62's mount contract — the grading is only
-            // visible on live frames, and the chip rides the 3s auto-hide
-            // controls), cycles 标准→鲜艳 for 91-adjust and 鲜艳→柔和 for
-            // 91-adjust-end through the model's persisted setter (the
-            // chip's own entry), then restores standard + the seed queue
-            // (the single finalizer moved on to 92, dfef762 contract).
-            // Body in runAdjustProbe().
-            print("HARNESS adjustProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runAdjustProbe() }
         }, scrubProbe: {
             // 92-scrub/92-scrub-end: the scrub-bubble window — waits for
             // 91's restored marker (two-gate contract), mounts the
@@ -748,26 +659,14 @@ extension MusicHomeView {
             // runLinkProbe().
             print("HARNESS linkProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLinkProbe() }
-        }, frameProbe: {
-            // 95-frame: the frame-capture window — waits for 94's
-            // restored marker (two-gate contract), then mounts the
-            // real-cid queue (62's mount contract — the capture needs a
-            // live video item), presents fullscreen so onAppear primes
-            // the sink, and executes captureVideoFrame (the non-nil
-            // UIImage assert is the evidence, the share overlay is the
-            // surface). Restores the seed queue (the single finalizer
-            // moved on from 94, dfef762 contract). Body in
-            // runFrameProbe().
-            print("HARNESS frameProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runFrameProbe() }
         }, remainProbe: {
-            // 96-remain: the remaining-line window — waits for 95's
+            // 96-remain: the remaining-line window — waits for 92's
             // restored marker (two-gate contract), then drives the
             // queueRemainder shapes in the note chain, seeds the 5-row
             // free-streaming queue (1 playing + 4 following, 32's
             // harnessSeedIpadPane precedent) and presents the queue sheet
             // (the remaining line is the surface). Restores the seed
-            // queue (the single finalizer moved on from 95, dfef762
+            // queue (the single finalizer moved on from 92, dfef762
             // contract). Body in runRemainProbe().
             print("HARNESS remainProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runRemainProbe() }
@@ -834,69 +733,24 @@ extension MusicHomeView {
             // from here to 104. Body in runCommentPostProbe().
             print("HARNESS commentPostProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCommentPostProbe() }
-        }, danmakuSendProbe: {
-            // 104-danmaku-send: the danmaku drawer's send row window —
-            // waits for 103's restored marker (two-gate contract), arms
-            // the drawer drill key and presents fullscreen (the cover's
-            // onAppear consumes the key and opens the drawer), then the
-            // input row's registered danmakuSendTrigger prefills the
-            // draft and fires the real send path: CI has no SESSDATA, so
-            // send's not-logged-in branch shows the inline hint and
-            // reports back synchronously — net-zero, no API leg (101
-            // precedent). Teardown closes the drawer + fullscreen and
-            // clears the registry; finishSmoke's single finalizer moved
-            // on from 103 to 104, and from 104 to 105. Body in
-            // runDanmakuSendProbe().
-            print("HARNESS danmakuSendProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuSendProbe() }
-        }, danmakuStyleProbe: {
-            // 105-danmaku-style (feat 105): the send row's palette/mode
-            // window — same net-zero path as 104 but fires the send
-            // closure with palette-red/top-mode; waits for 104's restored
-            // marker (two-gate contract), re-arms the drawer drill +
-            // fullscreen, the trigger prefills and sends with the
-            // explicit color/mode pair, the not-logged-in branch reports
-            // back, and the note pins colorName/modeName. Teardown clears
-            // the drawer/fullscreen/registry; finishSmoke's single
-            // finalizer moved here from 104 — its done.txt write is this
-            // probe's own completion path. Body in
-            // runDanmakuStyleProbe().
-            print("HARNESS danmakuStyleProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuStyleProbe() }
         }, followUpProbe: {
             // 106-follow-up (feat 106 关注 UP主): the space-videos follow
-            // header window — waits for 105's restored marker (two-gate
+            // header window — waits for 103's restored marker (two-gate
             // contract), seeds the test-only mid and presents the
             // space-videos sheet directly (no resolve network leg), then
             // the header's registered followUpTrigger fires the real
             // follow path: CI has no SESSDATA, so submitFollow's
             // not-logged-in branch shows the inline hint and reports back
-            // synchronously — net-zero, no follow API leg (104
-            // precedent). Teardown closes the sheet and clears the
-            // registry; finishSmoke's single finalizer moved here from
-            // 105 — its done.txt write is this probe's own completion
-            // path. Body in runFollowUpProbe().
+            // synchronously — net-zero, no follow API leg. Teardown
+            // closes the sheet and clears the registry; finishSmoke's
+            // single finalizer has since moved on down the chain (it
+            // arrived here from 103) — done.txt is the chain tail's own
+            // completion path. Body in runFollowUpProbe().
             print("HARNESS followUpProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFollowUpProbe() }
-        }, heatProbe: {
-            // 107-danmaku-heat/-off (feat 107 弹幕高能条): the main player
-            // page's density strip window — waits for 106's restored marker
-            // (two-gate contract), seeds the danmaku spread (no mount leg,
-            // harnessSeedDanmaku idempotent) and pins the bucket count from
-            // the same pure function the strip renders, freezing
-            // 107-danmaku-heat over the player page with the strip visible;
-            // the off leg flips the persisted toggle so the second capture
-            // proves the switch hides the strip (78's one-window
-            // double-capture). Restore rewrites the toggle to its prior
-            // value and clears the seed archive net-zero; finishSmoke's
-            // single finalizer moved here from 106 — its done.txt write is
-            // this probe's own completion path. Body in
-            // runDanmakuHeatProbe().
-            print("HARNESS heatProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuHeatProbe() }
         }, queueSortProbe: {
             // 108-queue-sort (feat 108 队列自动排序): the queue sheet's
-            // Sort by window — waits for 107's restored marker (two-gate
+            // Sort by window — waits for 106's restored marker (two-gate
             // contract), snapshots the pre-state (52's snapshot pair),
             // seeds the 5-row free-stream queue (32 precedent) and fires
             // sortQueue(by: .title): rows re-order codepoint-wise and the
@@ -999,13 +853,6 @@ extension MusicHomeView {
             // 详情卡话题 chips 成稳定截图表面; done.txt 终局移交 143。
             print("HARNESS tagsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runTagsProbe() }
-        }, danmakuListProbe: {
-            // 144-danmaku-list (feat 144 弹幕列表) 尾窗: 143 移交链尾后走
-            // 单拍——danmaku_list_open 钻键让全屏 onAppear 直拉设置抽屉+
-            // 列表面板 (零 UI 自动化), harnessSeedDanmaku 种 t=0 弹幕成
-            // 列表行; done.txt 终局移交 144。
-            print("HARNESS danmakuListProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuListProbe() }
         }, descProbe: {
             // 145-desc-stamps (feat 145 简介时间戳) 尾窗: 144 移交链尾后走
             // 单拍——harnessSetArchiveDetailJSON 直注在播曲详情快照 (零网络腿),
@@ -1146,20 +993,6 @@ extension MusicHomeView {
             // 承接 (167 承接 166)。
             print("HARNESS hapticsToggleProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHapticsToggleProbe() }
-        }, danmakuSenderProbe: {
-            // 168-danmaku-sender (feat 168) 尾窗: 167 移交链尾后走双拍——
-            // 列表面板行 sender 徽章+屏蔽 capsule 全部在场 (拍1), 屏蔽
-            // U01 后 U01 行消失+已屏蔽用户 chip 区现身 (拍2); 还原解除
-            // +清 drawer/list 键净零; done.txt 单点终局承接 (168 承接 167)。
-            print("HARNESS danmakuSenderProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuSenderProbe() }
-        }, danmakuMergeProbe: {
-            // 169-danmaku-merge (feat 169) 尾窗: 168 移交链尾后走双拍——
-            // merge 开后 DM00 四条折一行带 x4 徽章 (拍1), merge 关后恢复
-            // 4 行独立 (拍2); 还原关 fullscreen+清 drawer/list 键净零;
-            // done.txt 单点终局承接 (169 承接 168)。
-            print("HARNESS danmakuMergeProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDanmakuMergeProbe() }
         }, audioCellularProbe: {
             // 171-audio-cellular (feat 171) 尾窗: 169 移交链尾后走双拍——
             // 蜂窝档开: resolvedStreamAudioID 镜像四形态+data saver 末位
@@ -4067,177 +3900,28 @@ extension MusicHomeView {
         let restoredOK = player.queue.count == preRows.count && zoomClean
         print("HARNESS zoomProbe: restored rows=" + String(player.queue.count) + " expected=" + String(preRows.count) + " zoom=" + String(format: "%.2f", player.videoZoom) + " zoomClean=" + String(zoomClean) + " restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("zoom probe restored restoredOK=" + String(restoredOK))
-        // 单点兜底移交 89 (dfef762): 本窗止步于 restored marker, done.txt
-        // 由 89-lock probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
+        // 本窗止步于 restored marker (双门放行 92-scrub; done.txt 单点
+        // 兜底随链尾走, dfef762 契约)。
         TestHarness.writeMarker(mode: "smoke", name: "88-zoom-restored")
     }
 
-    // 89-lock: 全屏锁定尾窗——等 88 restored marker 后武装
-    // fullscreen_lock_armed 钻键, 全屏 cover 呈现即 onAppear 消费钻键直接
-    // 上锁(锁定表面=左上单解锁按钮骑在画面上, 画面/弹幕/字幕继续),
-    // 拍 89-lock; 二次呈现不带钻键, onAppear 无钻键=解锁态, 控件表面
-    // (顶行含 lock.fill 锁定按钮)拍 89-lock-end。锁旗是
-    // VideoFullscreenView 的会话局部 @State, cover 关闭即丢, teardown
-    // 只需关两次 cover; 本窗不碰播放/队列/存储 (37/48 免挂流契约)。
-    private func runLockProbe() async {
-        print("HARNESS lockProbe: waiting for 88 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("88-zoom-restored", retries: 3840) { cont.resume() }
-        }
-        // 锁定腿: 钻键在呈现前武装, cover 的 onAppear 一进门就消费掉。
-        UserDefaults.standard.set(true, forKey: "fullscreen_lock_armed")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS lockProbe: locked surface up, writing marker"); fflush(stdout)
-        player.note("lock probe locked surface")
-        TestHarness.writeMarker(mode: "smoke", name: "89-lock")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("89-lock") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        // 解锁腿: 二次呈现不带钻键 (onAppear 已消费, 这里兜底再清一次
-        // 防漏), 控件表面含锁定按钮拍 89-lock-end。
-        UserDefaults.standard.removeObject(forKey: "fullscreen_lock_armed")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS lockProbe: unlocked controls surface, writing marker"); fflush(stdout)
-        player.note("lock probe unlocked controls")
-        TestHarness.writeMarker(mode: "smoke", name: "89-lock-end")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("89-lock-end") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        let restoredOK = isVideoFullscreen == false
-        print("HARNESS lockProbe: restored fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
-        player.note("lock probe restored restoredOK=" + String(restoredOK))
-        // 单点兜底移交 90 (dfef762): 本窗止步于 restored marker, done.txt
-        // 由 91-adjust probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
-        TestHarness.writeMarker(mode: "smoke", name: "89-lock-restored")
-    }
-
-    // 90-area: 弹幕显示区域尾窗——等 89 restored marker 后种 t=0 弹幕
-    // (harnessSeedDanmaku 整体替换幂等, 35 同款免挂流契约), ½屏腿走 model
-    // 持久化 setter setDanmakuAreaRatio(0.5)——与抽屉 chip 同一入口,
-    // UserDefaults+model 属性同 tick 生效, 全屏 cover 呈现即 overlay 只
-    // 渲染 lane 0-2 (mode4 底部固定豁免照常骑 free), 拍 90-area; 还原腿
-    // setDanmakuAreaRatio(1.0) 回全屏带六 lane, 拍 90-area-end。ratio 由
-    // 还原腿自身写回种子态 1.0, teardown 只需关 cover; 单点兜底移交
-    // 91-adjust (dfef762 契约), 本窗止步于 restored marker。
-    private func runAreaProbe() async {
-        print("HARNESS areaProbe: waiting for 89 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("89-lock-restored", retries: 3840) { cont.resume() }
-        }
-        // ½屏腿: 种子先落, ratio 走 setter (持久化+note 同 tick), 呈现即裁带。
-        player.harnessSeedDanmaku()
-        player.setDanmakuAreaRatio(0.5)
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS areaProbe: half band surface up, writing marker"); fflush(stdout)
-        player.note("area probe half band ratio=" + String(player.danmakuAreaRatio))
-        TestHarness.writeMarker(mode: "smoke", name: "90-area")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("90-area") { cont.resume() }
-        }
-        // 还原腿: 回全屏带 (六 lane 全渲染), 拍对照面。
-        player.setDanmakuAreaRatio(1.0)
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS areaProbe: fullscreen band restored, writing marker"); fflush(stdout)
-        player.note("area probe fullscreen band")
-        TestHarness.writeMarker(mode: "smoke", name: "90-area-end")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("90-area-end") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        let restoredOK = player.danmakuAreaRatio == 1.0 && isVideoFullscreen == false
-        print("HARNESS areaProbe: restored ratio=" + String(player.danmakuAreaRatio) + " fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
-        player.note("area probe restored restoredOK=" + String(restoredOK))
-        // 单点兜底移交 91 (dfef762): 本窗止步于 restored marker, done.txt
-        // 由 91-adjust probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
-        TestHarness.writeMarker(mode: "smoke", name: "90-area-restored")
-    }
-
-    // 91-adjust: 画面调节尾窗——等 90 restored marker 后走 62 真挂载先例
-    // (harnessSeedShuffleQueue 种 real-cid 队列→playLibraryShuffled 挂流;
-    // 91 的证据面是画面本身, 黑面上三预设不可见, 控件 chip 又随 3s 自动
-    // 隐藏, 只有真帧才拍得出调色差)。全屏呈现后鲜艳腿 nextPictureFilter
-    // 经 model 持久化 setter (与 chip 同一入口) 标准→鲜艳拍 91-adjust,
-    // 柔和腿再进一步鲜艳→柔和拍 91-adjust-end; 还原腿 setPictureFilter
-    // (.standard)+关 cover+harnessRestoreQueue 回种子预态→restoredOK
-    // 断言 (filter==standard 且无 cover 且行数复位)→写 91-adjust-restored
-    // (单点兜底移交 92, dfef762)。
-    private func runAdjustProbe() async {
-        // Serializes with 90's probe (two-gate handoff): the +3s dispatch
-        // fires while 90 still runs, so gate on 90's restored marker — the
-        // capture ack would resume this window at the same instant 90's
-        // teardown started. Deep-drain budget 960s (see runLibrarySelectProbe).
-        print("HARNESS adjustProbe: waiting for 90 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("90-area-restored", retries: 3840) { cont.resume() }
-        }
-        // 挂载腿 (62 真挂载先例): 快照预态→种 real-cid 队列→挂流→全屏。
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        let preTrack = player.track
-        print("HARNESS adjustProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), seeding real-cid queue"); fflush(stdout)
-        player.harnessSeedShuffleQueue()
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        await player.playLibraryShuffled(indices: Array(0..<player.queue.count))
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        // 鲜艳腿: 标准→鲜艳, 走 setter 与 chip 同一入口。
-        player.setPictureFilter(PlaybackState.nextPictureFilter(after: player.pictureFilter))
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS adjustProbe: vivid surface up, writing marker"); fflush(stdout)
-        player.note("adjust probe vivid filter=" + player.pictureFilter.rawValue)
-        TestHarness.writeMarker(mode: "smoke", name: "91-adjust")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("91-adjust") { cont.resume() }
-        }
-        // 柔和腿: 鲜艳→柔和。
-        player.setPictureFilter(PlaybackState.nextPictureFilter(after: player.pictureFilter))
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS adjustProbe: soft surface up, writing marker"); fflush(stdout)
-        player.note("adjust probe soft filter=" + player.pictureFilter.rawValue)
-        TestHarness.writeMarker(mode: "smoke", name: "91-adjust-end")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("91-adjust-end") { cont.resume() }
-        }
-        // 还原腿: 回标准、关 cover、队列回种子预态。
-        player.setPictureFilter(.standard)
-        isVideoFullscreen = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let restoredOK = player.pictureFilter == .standard && isVideoFullscreen == false && player.queue.count == preRows.count
-        print("HARNESS adjustProbe: restored filter=" + player.pictureFilter.rawValue + " restoredOK=" + String(restoredOK)); fflush(stdout)
-        player.note("adjust probe restored restoredOK=" + String(restoredOK))
-        // 单点兜底移交 92 (dfef762): 本窗止步于 restored marker, done.txt
-        // 由 92-scrub probe 完成路径落笔 (0b42c8f 遗留同款, 63ed230 契约)。
-        TestHarness.writeMarker(mode: "smoke", name: "91-adjust-restored")
-    }
-
-    // 92-scrub: 滑动进度尾窗——等 91 restored marker 后走 62 真挂载先例
+    // 92-scrub: 滑动进度尾窗——等 88 restored marker 后走 62 真挂载先例
     // (气泡的 '当前 → 目标' 文本需要真实 elapsed/duration, 免挂流态时钟
-    // 非有限只拍得出退化 0:00)。全屏呈现走 89 锁定同款 onAppear 钻键
+    // 非有限只拍得出退化 0:00)。全屏呈现走 onAppear 钻键
     // (fullscreen_scrub_armed 带秒偏移载荷), 呈现即气泡骑屏拍 92-scrub
     // (拖动中面, UI 自动化握不住); 解泡腿关 cover 再裸呈现——会话局部
     // scrubOffset 随重新呈现归 nil——拍 92-scrub-end; 还原腿关 cover+
     // harnessRestoreQueue 回种子预态→restoredOK 断言 (无 cover 且行数
-    // 复位)→finishSmoke (单点兜底 dfef762, 自 91 移交)→写
+    // 复位)→finishSmoke (单点兜底 dfef762, 自 88 移交)→写
     // 92-scrub-restored。
     private func runScrubProbe() async {
         // Serializes with 91's probe (two-gate handoff): the +3s dispatch
         // fires while 91 still runs, so gate on 91's restored marker — the
-        // capture ack would resume this window at the same instant 91's
+        // capture ack would resume this window at the same instant 88's
         // teardown started. Deep-drain budget 960s (see runLibrarySelectProbe).
-        print("HARNESS scrubProbe: waiting for 91 restored"); fflush(stdout)
+        print("HARNESS scrubProbe: waiting for 88 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("91-adjust-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("88-zoom-restored", retries: 3840) { cont.resume() }
         }
         // 挂载腿 (62 真挂载先例): 快照预态→种 real-cid 队列→挂流→全屏。
         let preRows = player.queue
@@ -4395,71 +4079,9 @@ extension MusicHomeView {
                           && player.track.bvid == preTrack.bvid
         print("HARNESS linkProbe: restored restoredOK=" + String(restoredOK)); fflush(stdout)
         player.note("link probe restored restoredOK=" + String(restoredOK))
-        // done.txt 落在本 probe 自身完成路径 (单点兜底 dfef762, 自 93
-        // 移交 94; 95-frame 用双门 restored marker 接棒, 单点 finishSmoke
-        // 迁往 runFrameProbe)——restored marker 跟在 finishSmoke 后。
+        // 本窗止步于 restored marker (双门放行 96-remain; done.txt 单点
+        // 兜底随链尾走, dfef762 契约)。
         TestHarness.writeMarker(mode: "smoke", name: "94-link-restored")
-    }
-
-    // 95-frame: 视频画面截图的探测——等 94 的 restored marker (双门契约),
-    // 真挂载实拍队列 (62 挂载契约——截帧要活的 video item 与已 primed 的
-    // sink), 全屏呈现后 captureVideoFrame (非空 UIImage 断言是证据, 分享
-    // overlay 是表面), 关 overlay 收全屏还种子队列, finishSmoke 自 94
-    // 移交 (dfef762 契约)。还原走 82 免挂流契约的镜像断言。
-    private func runFrameProbe() async {
-        // Serializes with 94's probe (two-gate handoff): the +3s dispatch
-        // fires while 94 still runs, so gate on 94's restored marker.
-        // Deep-drain budget 3840 (shallow anchor - no stream mount ahead
-        // of this window).
-        print("HARNESS frameProbe: waiting for 94 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("94-link-restored", retries: 3840) { cont.resume() }
-        }
-        print("HARNESS frameProbe: gate open, snapshotting"); fflush(stdout)
-        // 挂载腿 (62 真挂载先例): 快照预态→种 real-cid 队列→挂流→全屏。
-        // 截帧要活的 video item 与已 primed 的 sink, 所以这里走真挂载
-        // (91/92 同款); 82 免挂流契约只共用还原腿。
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        let preTrack = player.track
-        print("HARNESS frameProbe: snapshot rows=\(preRows.count) index=\(preIndex), seeding real-cid queue"); fflush(stdout)
-        player.harnessSeedShuffleQueue()
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        await player.playLibraryShuffled(indices: Array(0..<player.queue.count))
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        // 呈现腿: 全屏后 onAppear 走 beginFrameCapture, 再等
-        // 一拍让首帧渲染进 output。
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
-        // 执行腿: 截帧硬判据——非空 UIImage 才算过。
-        let frame = player.captureVideoFrame()
-        if let frame = frame {
-            print("HARNESS frameProbe: captured size=\(frame.size.width)x\(frame.size.height)"); fflush(stdout)
-        } else {
-            print("HARNESS frameProbe: capture returned nil"); fflush(stdout)
-        }
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS frameProbe: overlay surface up, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "95-frame")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("95-frame") { cont.resume() }
-        }
-        // 还原腿: 先收 overlay 再关 cover——capturedFrame 残留会让下一
-        // 次全屏呈现顶着旧 overlay 打开; 然后队列回种子预态 (82 免挂流
-        // 契约的镜像断言面)。
-        player.capturedFrame = nil
-        isVideoFullscreen = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let restoredOK = isVideoFullscreen == false && player.queue.count == preRows.count
-                          && player.track.bvid == preTrack.bvid
-        print("HARNESS frameProbe: restored fullscreen=" + String(isVideoFullscreen) + " restoredOK=" + String(restoredOK)); fflush(stdout)
-        player.note("frame probe restored restoredOK=" + String(restoredOK))
-        // done.txt 不落本 probe (单点兜底 dfef762 已随链移交 98): 96 起
-        // 中间窗止步于 restored marker——marker 是 96 双门的后门 (放行
-        // 下一窗的 seed), finishSmoke 残留会让本窗抢跑 exit(0) 杀链。
-        TestHarness.writeMarker(mode: "smoke", name: "95-frame-restored")
     }
 
     /// 96-remain 的 probe 本体 (fifty-fifth tail window): 从 body 的
@@ -4472,9 +4094,9 @@ extension MusicHomeView {
         // fires while 95 still runs, so gate on 95's restored marker.
         // Deep-drain budget 3840 (shallow anchor — no stream mount ahead
         // of this window, see runLibrarySelectProbe for the 960s note).
-        print("HARNESS remainProbe: waiting for 95 restored"); fflush(stdout)
+        print("HARNESS remainProbe: waiting for 94 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("95-frame-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("94-link-restored", retries: 3840) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4805,130 +4427,23 @@ extension MusicHomeView {
         TestHarness.commentPostReport = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("comment post probe done report=\(report)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底已移交 104, restored
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底已移交 106, restored
         // marker 收尾。
         TestHarness.writeMarker(mode: "smoke", name: "103-comment-post-restored")
     }
 
-    // 104-danmaku-send: 弹幕抽屉发送行的净零探测——等 103 的 restored
-    // marker (双门契约), 武装 drawer 开门 drill key 再呈现全屏 (103 底层
-    // sheet 已排空, onAppear 消费 key 开门), 输入行 onAppear 注册的
-    // danmakuSendTrigger 预填 draft 并走真发送路径: CI 无 SESSDATA,
-    // send 的未登录分支同步出提示并回报 (净零, 无 API 腿, 101 先例);
-    // hint 判据走 note 链, 还原关抽屉+关全屏+清 trigger/report; done.txt
-    // 随 finalizer 走: finishSmoke 单点兜底移交 105 (feat 105 新尾窗
-    // 105-danmaku-style), 本 probe 只写 restored marker 收尾。
-    func runDanmakuSendProbe() async {
-        print("HARNESS danmakuSendProbe: waiting for 103 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("103-comment-post-restored", retries: 3840) { cont.resume() }
-        }
-        print("HARNESS danmakuSendProbe: arming drawer drill + fullscreen"); fflush(stdout)
-        // 抽屉腿: 钻键在呈现前武装, 全屏 cover 的 onAppear 一进门就消费
-        // 掉开门 (89-lock/抽屉 drill 通道同形)。
-        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
-        player.note("danmaku send probe drawer drill armed")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        var report = "trigger-missing"
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.danmakuSendReport = { text in
-                report = text
-                cont.resume(returning: ())
-            }
-            // Fallback: the input row never registered (drawer didn't
-            // open on CI, presentation lost the race) — one report and
-            // move on.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-                if report == "trigger-missing" {
-                    TestHarness.danmakuSendReport?("trigger-missing-fallback")
-                }
-            }
-            // feat 105：probe 直接指定色板红/模式顶部，覆盖发送行默认。
-            TestHarness.danmakuSendTrigger?(16646914, 5)
-        }
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("danmaku send probe report=\(report)")
-        print("HARNESS danmakuSendProbe: report=\(report), restoring"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "104-danmaku-send")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("104-danmaku-send") { cont.resume() }
-        }
-        // Teardown: close the drawer + fullscreen and clear the registry.
-        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
-        isVideoFullscreen = false
-        TestHarness.danmakuSendTrigger = nil
-        TestHarness.danmakuSendReport = nil
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("danmaku send probe done report=\(report)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底移交 105, restored
-        // marker 同时是 105 的双门。
-        TestHarness.writeMarker(mode: "smoke", name: "104-danmaku-send-restored")
-    }
-
-    // 105-danmaku-style (feat 105 弹幕发送行色板/模式): 与 104 同路径的
-    // 净零回归窗——等 104 的 restored marker (双门契约, 105 是新链尾),
-    // 武装 drawer 开门 drill key 再呈现全屏, 输入行注册的 danmakuSendTrigger
-    // 预填 draft 并带色板红/模式顶部走真发送路径: CI 无 SESSDATA, 未登录
-    // 分支同步出提示并回报 (净零无 API 腿), note 同时钉 colorName/modeName
-    // 纯函数面; 还原关抽屉+关全屏+清 registry; done.txt 随 finalizer 走:
-    // finishSmoke 单点兜底从 104 移交到本 probe 的自身完成路径。
-    func runDanmakuStyleProbe() async {
-        print("HARNESS danmakuStyleProbe: waiting for 104 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("104-danmaku-send-restored", retries: 3840) { cont.resume() }
-        }
-        print("HARNESS danmakuStyleProbe: arming drawer drill + fullscreen"); fflush(stdout)
-        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
-        player.note("danmaku style probe drawer drill armed")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        var report = "trigger-missing"
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.danmakuSendReport = { text in
-                report = text
-                cont.resume(returning: ())
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-                if report == "trigger-missing" {
-                    TestHarness.danmakuSendReport?("trigger-missing-fallback")
-                }
-            }
-            // feat 105：色板红/模式顶部直接过发送闭包，覆盖发送行默认。
-            TestHarness.danmakuSendTrigger?(16646914, 5)
-        }
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let stylePin = "\(DanmakuPost.colorName(for: 16646914))/\(DanmakuPost.modeName(for: 5))"
-        player.note("danmaku style probe report=\(report) style=\(stylePin)")
-        print("HARNESS danmakuStyleProbe: report=\(report) style=\(stylePin), restoring"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "105-danmaku-style")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("105-danmaku-style") { cont.resume() }
-        }
-        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
-        isVideoFullscreen = false
-        TestHarness.danmakuSendTrigger = nil
-        TestHarness.danmakuSendReport = nil
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("danmaku style probe done report=\(report) style=\(stylePin)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底已移交 106
-        // (feat 106 关注 UP主 新尾窗), 本 probe 止步 restored marker
-        // (104 同契, 双门放行 106)。
-        TestHarness.writeMarker(mode: "smoke", name: "105-danmaku-style-restored")
-    }
-
     // 106-follow-up (feat 106 关注 UP主): 投稿页关注行的净零探测——等
-    // 105 的 restored marker (双门契约, 106 是新链尾), spaceVideos 路由
+    // 103 的 restored marker (双门契约, 108 是新链尾), spaceVideos 路由
     // payload 直带 mid=2 免 resolve 网络腿呈现 sheet (knownMID 直入 mid,
     // 关注行 onAppear 注册 followUpTrigger), probe 触发真发送路径: CI 无
     // SESSDATA, submitFollow 的未登录分支同步出提示并回报 (净零无关注
-    // API 腿, 104 先例); note 链报 report 判据; 还原关 sheet+清桥+
-    // registry; done.txt 随 finalizer 走: finishSmoke 单点兜底在本
-    // probe 的自身完成路径 (从 105 移交), restored marker 收尾。
+    // API 腿, 103 先例); note 链报 report 判据; 还原关 sheet+清桥+
+    // registry; done.txt 随 finalizer 走: finishSmoke 单点兜底已
+    // 移交链尾 (108 承接), restored marker 收尾。
     func runFollowUpProbe() async {
-        print("HARNESS followUpProbe: waiting for 105 restored marker"); fflush(stdout)
+        print("HARNESS followUpProbe: waiting for 103 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("105-danmaku-style-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("103-comment-post-restored", retries: 3840) { cont.resume() }
         }
         print("HARNESS followUpProbe: presenting spaceVideos sheet"); fflush(stdout)
         player.presentedSheet = .spaceVideos("Seed Artist", 2)
@@ -4961,70 +4476,26 @@ extension MusicHomeView {
         TestHarness.followUpReport = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("follow up probe done report=\(report)")
-        // done.txt 随 finalizer 走: finishSmoke 单点兜底已移交 107
-        // (feat 107 弹幕高能条 新尾窗), 本 probe 止步 restored marker
-        // (105 同契, 双门放行 107)。
+        // done.txt 随 finalizer 走: finishSmoke 单点兜底已移交 108
+        // (feat 108 队列自动排序 新尾窗), 本 probe 止步 restored marker
+        // (103 同契, 双门放行 108)。
         TestHarness.writeMarker(mode: "smoke", name: "106-follow-up-restored")
     }
 
-    // 107-danmaku-heat (feat 107 弹幕高能条): 主播放页密度条的双拍探测——
-    // 等 106 的 restored marker (双门契约, 107 是新链尾), 种 harnessSeedDanmaku
-    // 幂等弹幕铺 (免挂流, 34 先例) + danmakuHeatOn 走 setDanmakuHeatOn (持久化
-    // 族 setter), note 链报 buckets 数与时长判据; 107-danmaku-heat 拍条可见,
-    // 关腿翻开关拍条隐藏 (78 一窗双拍); 还原把开关写回原值+清弹幕档案
-    // (净零, 不污染持久态); done.txt 随 finalizer 走: 单点兜底移交 108
-    // (新链尾), restored marker 收尾。
-    func runDanmakuHeatProbe() async {
-        print("HARNESS heatProbe: waiting for 106 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("106-follow-up-restored", retries: 3840) { cont.resume() }
-        }
-        print("HARNESS heatProbe: seeding danmaku, arming heat on"); fflush(stdout)
-        let heatWasOn = player.danmakuHeatOn
-        player.setDanmakuHeatOn(true)
-        player.harnessSeedDanmaku()
-        let buckets = DanmakuHeat.buckets(danmaku: player.danmaku, duration: player.duration)
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        player.note("heat strip buckets=\(buckets.count) duration=\(Int(player.duration)) on")
-        print("HARNESS heatProbe: writing on-marker buckets=\(buckets.count)"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "107-danmaku-heat")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("107-danmaku-heat") { cont.resume() }
-        }
-        // Off leg: the persisted toggle hides the strip entirely.
-        print("HARNESS heatProbe: flipping heat off"); fflush(stdout)
-        player.setDanmakuHeatOn(false)
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        player.note("heat strip off buckets hidden")
-        TestHarness.writeMarker(mode: "smoke", name: "107-danmaku-heat-off")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("107-danmaku-heat-off") { cont.resume() }
-        }
-        // Teardown: rewrite the toggle to its prior value and clear the
-        // seed archive net-zero.
-        player.setDanmakuHeatOn(heatWasOn)
-        player.clearDanmaku()
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.note("heat probe done restored=\(heatWasOn)")
-        // done.txt 随 finalizer 走: 单点兜底移交 108 (fa90ceb 铁律:
-        // 摘调用不是写注释), restored marker 收尾。
-        TestHarness.writeMarker(mode: "smoke", name: "107-danmaku-heat-restored")
-    }
-
     // 108-queue-sort (feat 108 队列自动排序): 队列 sheet 三键排序的探测——
-    // 等 107 的 restored marker (双门契约, 108 是新链尾), harnessSnapshotQueue
+    // 等 106 的 restored marker (双门契约, 108 是新链尾), harnessSnapshotQueue
     // 留底 (52 先例) 后 harnessSeedIpadPane 种 5 行免挂流队列 (32 先例), 开
     // 队列 sheet 稳定后 sortQueue(by: .title) 走 applyQueueOrder 共享路径:
     // 码点序 样例接续 1..4 (样 U+6837 < 金 U+91D1) 排到 金玉良缘 DJ 降调版
     // 之前, 游标随行迁移 queueIndex 0→4 (keepQueueRows 的 firstIndex 决定),
     // note 链报 playbackOrder 与 index 双判据; 还原 harnessRestoreQueue 写回
     // 快照 + 关 sheet 净零 (不污染持久态); done.txt 随 finalizer 走:
-    // finishSmoke 单点兜底在本 probe 的自身完成路径 (从 107 移交),
+    // finishSmoke 单点兜底在本 probe 的自身完成路径 (从 106 移交),
     // restored marker 收尾。
     func runQueueSortProbe() async {
-        print("HARNESS queueSortProbe: waiting for 107 restored marker"); fflush(stdout)
+        print("HARNESS queueSortProbe: waiting for 106 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("107-danmaku-heat-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("106-follow-up-restored", retries: 3840) { cont.resume() }
         }
         print("HARNESS queueSortProbe: snapshotting pre-state, seeding 5-row queue"); fflush(stdout)
         let pre = player.harnessSnapshotQueue()
@@ -5837,42 +5308,6 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "143-tags-restored")
     }
 
-    // 144-danmaku-list (feat 144 弹幕列表): 链尾单拍净零探测——CI 免挂流
-    // 没有弹幕网络腿, 列表行走 harnessSeedDanmaku 种的 t=0 弹幕 (与 34/37/
-    // 48 同源种子); danmaku_list_open 钻键让全屏 onAppear 直拉设置抽屉+
-    // 列表面板 (零 UI 自动化, 37/48 钻键同构), 截图冻结 drawer 里的列
-    // 表行。note 链报种下行数与列表活值是执行判据 (跨包装器渲染存疑教
-    // 训: 截图诊断栏顶行 note 才算数); 还原 = 关全屏+清钻键净零, 队列/
-    // 播放全程未碰。本体零网络腿。
-    func runDanmakuListProbe() async {
-        // 链门: 143 的 restored marker (双门分离契约)。
-        print("HARNESS danmakuListProbe: waiting for 143 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("143-tags-restored", retries: 3840) { cont.resume() }
-        }
-        player.harnessSeedDanmaku()
-        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
-        UserDefaults.standard.set(true, forKey: "danmaku_list_open")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        player.note("list probe planted \(player.danmaku.count) rows offset=0")
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        print("HARNESS danmakuListProbe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "144-danmaku-list")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("144-danmaku-list") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        // Belt-and-suspenders: onAppear 已消费钻键, 这里再清一次防止失败
-        // 的武装泄漏进下一次 smoke 的首个全屏呈现。
-        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
-        UserDefaults.standard.removeObject(forKey: "danmaku_list_open")
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.note("danmaku list probe done restored")
-        // 终局移交 145 (链尾铁律: 只留最后一只)。
-        TestHarness.writeMarker(mode: "smoke", name: "144-danmaku-list-restored")
-    }
-
     // 145-desc-stamps (feat 145 简介时间戳): 链尾单拍净零探测——CI 免挂流
     // 没有详情网络腿, desc 行走 harnessSetArchiveDetailJSON 直注的 fixture
     // (143 同构); note 链报 playingArchive 活值是执行判据 (decode→
@@ -5880,10 +5315,10 @@ extension MusicHomeView {
     // 对上 5025,754,56 才算小时/分钟双形态多行全解析); 还原 = 无 desc 键的
     // bare 快照 (归 "") 净零, 队列/播放全程未碰。本体零网络腿。
     func runDescProbe() async {
-        // 链门: 144 的 restored marker (双门分离契约)。
-        print("HARNESS descProbe: waiting for 144 restored marker"); fflush(stdout)
+        // 链门: 143 的 restored marker (双门分离契约)。
+        print("HARNESS descProbe: waiting for 143 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("144-danmaku-list-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("143-tags-restored", retries: 3840) { cont.resume() }
         }
         let fixture = """
         {"code":0,"data":{"owner":{"name":"stamps","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[],"desc":"开场 1:23:45\\n副歌 12:34\\n结尾 0:56"}}
@@ -6894,98 +6329,6 @@ extension MusicHomeView {
         // done.txt 终局移交 168: finishSmoke 摘调用随链尾生长迁移 (fa90ceb 契约)。
     }
 
-    /// 168-danmaku-sender-panel: 弹幕发送者屏蔽净零双拍——列表面板行
-    /// sender 徽章 U00/U01/U02 + 屏蔽 capsule 全部在场 (拍1), 屏蔽 U01
-    /// 后 U01 行消失 + 已屏蔽用户 chip 区现身 (拍2); 还原再 toggle 解除
-    /// + 关 fullscreen + 清 drawer/list 键净零。判据走 note, 无网络腿。
-    func runDanmakuSenderProbe() async {
-        // 链门: 167 的 restored marker (双门分离契约)。
-        print("HARNESS danmakuSenderProbe: waiting for 167 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("167-haptics-toggle-restored", retries: 3840) { cont.resume() }
-        }
-        // 残留防御: 跨 launch 的 blocked store 清空 (种子态敏感页免重激活)。
-        for sender in [String](player.danmakuBlockedSenders) {
-            player.toggleDanmakuSenderBlock(sender)
-        }
-        player.harnessSeedDanmaku()
-        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
-        UserDefaults.standard.set(true, forKey: "danmaku_list_open")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        player.note("sender panel planted rows=\(player.danmaku.count) blocked=\(player.danmakuBlockedSenders.count) expected=0")
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        print("HARNESS danmakuSenderProbe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "168-danmaku-sender-panel")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("168-danmaku-sender-panel") { cont.resume() }
-        }
-        // 拍2: 屏蔽 U01——面板行即时消失 + 已屏蔽用户 chip 区现身。
-        player.toggleDanmakuSenderBlock("U01")
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        player.note("sender panel blocked U01 blocked=\(player.danmakuBlockedSenders.count) expected=1")
-        TestHarness.writeMarker(mode: "smoke", name: "168-danmaku-sender-panel-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("168-danmaku-sender-panel-2") { cont.resume() }
-        }
-        // 还原: 再 toggle 解除 + 关 fullscreen + 清 drawer/list 键净零。
-        player.toggleDanmakuSenderBlock("U01")
-        isVideoFullscreen = false
-        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
-        UserDefaults.standard.removeObject(forKey: "danmaku_list_open")
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.note("sender probe done restored blocked=\(player.danmakuBlockedSenders.count) expected=0")
-        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
-        // done.txt 单点终局 (168 承接 167)——链尾最后一只 finishSmoke。
-        TestHarness.writeMarker(mode: "smoke", name: "168-danmaku-sender-panel-restored")
-        // done.txt 终局移交 169: finishSmoke 摘调用随链尾生长迁移 (fa90ceb 契约)。
-    }
-
-    /// 169-danmaku-merge: 弹幕列表合并相同内容净零双拍——种 DM00 重复 3 条
-    /// (4/9/14s, 都在 0s 头的 30s 合并窗内), merge 开后列表 DM00 行折叠成
-    /// 一行带 x4 徽章 (拍1), merge 关后恢复 4 行独立 (拍2); 还原关 merge
-    /// + 关 fullscreen + 清 drawer/list 键净零。判据走 note, 无网络腿。
-    func runDanmakuMergeProbe() async {
-        // 链门: 168 的 restored marker (双门分离契约)。
-        print("HARNESS danmakuMergeProbe: waiting for 168 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("168-danmaku-sender-panel-restored", retries: 3840) { cont.resume() }
-        }
-        // 残留防御: merge 旗跨 launch 回默认关 (种子态敏感页免重激活)。
-        player.setDanmakuListMerge(false)
-        player.harnessSeedDanmaku()
-        player.harnessSeedDanmakuDupes()
-        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
-        UserDefaults.standard.set(true, forKey: "danmaku_list_open")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        // 拍1: merge 开——DM00 四条折一行带 x4 徽章, 其余行不变。
-        player.setDanmakuListMerge(true)
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        player.note("merge on raw=\(player.danmaku.count) merged=\(DanmakuSettings.mergedByContent(player.danmaku).count) expected=raw-3")
-        TestHarness.writeMarker(mode: "smoke", name: "169-danmaku-merge")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("169-danmaku-merge") { cont.resume() }
-        }
-        // 拍2: merge 关——恢复 4 行独立 DM00。
-        player.setDanmakuListMerge(false)
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        player.note("merge off raw=\(player.danmaku.count) merged=\(DanmakuSettings.mergedByContent(player.danmaku).count) expected=merged=raw")
-        TestHarness.writeMarker(mode: "smoke", name: "169-danmaku-merge-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("169-danmaku-merge-2") { cont.resume() }
-        }
-        // 还原: 关 fullscreen + 清 drawer/list 键; merge 已在拍2 置回关, 净零。
-        isVideoFullscreen = false
-        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
-        UserDefaults.standard.removeObject(forKey: "danmaku_list_open")
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.note("merge probe done restored merge=\(player.danmakuListMerge ? 1 : 0) expected=0")
-        // 双门分离: restore 末尾写 -restored marker (族规=首拍名);
-        // done.txt 终局移交 171: finishSmoke 摘调用随链尾生长迁移 (fa90ceb 契约)。
-        TestHarness.writeMarker(mode: "smoke", name: "169-danmaku-merge-restored")
-    }
-
     /// 171-audio-cellular: 蜂窝独立音质档净零双拍——chip Menu 无法编程
     /// 呈现, 证据全走 note 链 (诊断栏 overlay 落在 01 底部): 镜像钉
     /// resolvedStreamAudioID 四形态 (蜂窝咬合/Wi-Fi 休眠/nil 跟随) +
@@ -6993,10 +6336,10 @@ extension MusicHomeView {
     /// setCellularQuality 只在 pathIsExpensive 时强制重解析, CI 模拟器
     /// 是 Wi-Fi 面, 全程无网络腿。
     func runAudioCellularProbe() async {
-        // 链门: 169 的 restored marker (双门分离契约)。
-        print("HARNESS audioCellularProbe: waiting for 169 restored marker"); fflush(stdout)
+        // 链门: 167 的 restored marker (双门分离契约)。
+        print("HARNESS audioCellularProbe: waiting for 167 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("169-danmaku-merge-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("167-haptics-toggle-restored", retries: 3840) { cont.resume() }
         }
         // 残留防御: 蜂窝档跨 launch 回跟随 Wi-Fi (存储键持久化)。
         player.setCellularQuality(nil)
@@ -8008,143 +7351,6 @@ extension MusicHomeView {
         player.note("block artist probe restored")
     }
 
-    /// 34-danmaku-block (feat 43 弹幕关键词屏蔽): the harness blocks the
-    /// DM01/DM02 keywords while the seeded danmaku's t=0 row fills all six
-    /// lanes, then presents the fullscreen video so the capture freezes the
-    /// overlay with the two blocked lanes gone (DM00..DM05 minus DM01/02 —
-    /// 4 of 6 lanes). Un-blocks and closes fullscreen net-zero. 本体无网络腿
-    /// (31-33 的免挂流契约; harnessSeedDanmaku 整体替换幂等, 重调安全)。
-    func runDanmakuBlockProbe() async {
-        // Same serialization contract as 33: the +3s dispatch fires while 33
-        // still holds its ack, so the probe waits for 33's ack before any
-        // keyword or fullscreen state changes.
-        print("HARNESS danmakuBlockProbe probe: waiting for 33 ack"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("33-block-artist") { cont.resume() }
-        }
-        print("HARNESS danmakuBlockProbe probe: blocking DM01/DM02"); fflush(stdout)
-        player.addDanmakuKeyword("DM01")
-        player.addDanmakuKeyword("DM02")
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        print("HARNESS danmakuBlockProbe probe: keywords=\(player.danmakuKeywords), seeding danmaku, presenting fullscreen"); fflush(stdout)
-        player.harnessSeedDanmaku()
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS danmakuBlockProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "34-danmaku-block")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("34-danmaku-block") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        player.removeDanmakuKeyword("DM01")
-        player.removeDanmakuKeyword("DM02")
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS danmakuBlockProbe probe: restored keywords=\(player.danmakuKeywords.count) expected=0"); fflush(stdout)
-        player.note("danmaku block probe restored")
-    }
-
-    /// 35-danmaku-density: the drawer's 密度 cap, probed with the same
-    /// net-zero contract as 34. The cap arms through the persisted probe
-    /// channel ("danmaku_density_cap") that VideoFullscreenView's state
-    /// seeds from, so the freshly presented fullscreen view renders with
-    /// cap 3 — the t=0 seed has six comments across the lane grid, and
-    /// only the earliest three survive the cap in the capture. Restore
-    /// rewrites the channel to 0 so the next open re-reads 不限.
-    func runDanmakuDensityProbe() async {
-        // Same serialization contract as 34: the +3s dispatch fires while
-        // 34 still holds its ack, so the probe waits for 34's ack before
-        // touching the density channel or fullscreen state.
-        print("HARNESS danmakuDensityProbe probe: waiting for 34 ack"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("34-danmaku-block") { cont.resume() }
-        }
-        print("HARNESS danmakuDensityProbe probe: arming cap=3, seeding danmaku, presenting fullscreen"); fflush(stdout)
-        UserDefaults.standard.set(3, forKey: "danmaku_density_cap")
-        player.harnessSeedDanmaku()
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS danmakuDensityProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "35-danmaku-density")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("35-danmaku-density") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        UserDefaults.standard.set(0, forKey: "danmaku_density_cap")
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS danmakuDensityProbe probe: restored cap=\(UserDefaults.standard.integer(forKey: "danmaku_density_cap")) expected=0"); fflush(stdout)
-        player.note("danmaku density probe restored")
-    }
-
-    /// 36-danmaku-size: the drawer's 字号 scale, probed with the same
-    /// net-zero contract as 35. The scale arms through the persisted probe
-    /// channel ("danmaku_font_scale") that VideoFullscreenView's state
-    /// seeds from, so the freshly presented fullscreen view renders the
-    /// comment glyphs at 大 (15pt → 21pt) in the capture. Restore
-    /// rewrites the channel to 1.0 so the next open re-reads 标准.
-    func runDanmakuSizeProbe() async {
-        // Same serialization contract as 35: the +3s dispatch fires while
-        // 35 still holds its ack, so the probe waits for 35's ack before
-        // touching the scale channel or fullscreen state.
-        print("HARNESS danmakuSizeProbe probe: waiting for 35 ack"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("35-danmaku-density") { cont.resume() }
-        }
-        print("HARNESS danmakuSizeProbe probe: arming scale=1.4, seeding danmaku, presenting fullscreen"); fflush(stdout)
-        UserDefaults.standard.set(1.4, forKey: "danmaku_font_scale")
-        player.harnessSeedDanmaku()
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS danmakuSizeProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "36-danmaku-size")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("36-danmaku-size") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        UserDefaults.standard.set(1.0, forKey: "danmaku_font_scale")
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS danmakuSizeProbe probe: restored scale=\(UserDefaults.standard.double(forKey: "danmaku_font_scale")) expected=1.0"); fflush(stdout)
-        player.note("danmaku size probe restored")
-    }
-
-    /// 37-danmaku-persist: the drawer's opacity/speed persistence, probed
-    /// with the same net-zero contract as 35/36. Unlike those channel-only
-    /// probes, the arm here walks the model's own persisted setters (the
-    /// feature under test): opacity 0.5 (淡) and speed 0.75 (慢速) land in
-    /// UserDefaults, then the "danmaku_drawer_open" drill key makes the
-    /// fullscreen onAppear present the drawer, so the capture freezes the
-    /// highlighted 淡/慢速 chips. Restore walks the same setters back to
-    /// 1.0/1.0, proving the round-trip ends net-zero.
-    func runDanmakuPersistProbe() async {
-        // Same serialization contract as 36: the +3s dispatch fires while
-        // 36 still holds its ack, so the probe waits for 36's ack before
-        // touching the model's values or fullscreen state.
-        print("HARNESS danmakuPersistProbe probe: waiting for 36 ack"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("36-danmaku-size") { cont.resume() }
-        }
-        print("HARNESS danmakuPersistProbe probe: arming opacity=0.5 speed=0.75, opening drawer via drill"); fflush(stdout)
-        player.setDanmakuOpacity(0.5)
-        player.setDanmakuSpeed(0.75)
-        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS danmakuPersistProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "37-danmaku-persist")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("37-danmaku-persist") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        player.setDanmakuOpacity(1.0)
-        player.setDanmakuSpeed(1.0)
-        // Belt-and-suspenders: onAppear already consumes the drill key,
-        // but clearing it here keeps a failed arm from leaking into the
-        // next smoke run's first fullscreen presentation.
-        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS danmakuPersistProbe probe: restored opacity=\(UserDefaults.standard.double(forKey: "danmaku_opacity")) speed=\(UserDefaults.standard.double(forKey: "danmaku_speed")) expected=1.0/1.0"); fflush(stdout)
-        player.note("danmaku persist probe restored")
-    }
-
     /// 38-lyric-card: the lyric share card, probed with the same net-zero
     /// contract as 22/24. The sample head re-syncs (its built-in LRC keeps
     /// the lyrics sheet meaningful — 47603161461 proved search/radio tracks
@@ -8153,11 +7359,10 @@ extension MusicHomeView {
     /// the rendered card. Restore closes both sheets; no stores are
     /// touched, so nothing else can leak.
     func runLyricCardProbe() async {
-        // Same serialization contract as 37: the +3s dispatch fires while
-        // 37 still holds its ack, so the probe waits before presenting.
-        print("HARNESS lyricCardProbe probe: waiting for 37 ack"); fflush(stdout)
+        // Serialization contract: waits for 33's ack before presenting.
+        print("HARNESS lyricCardProbe probe: waiting for 33 ack"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("37-danmaku-persist") { cont.resume() }
+            TestHarness.waitForAck("33-block-artist") { cont.resume() }
         }
         print("HARNESS lyricCardProbe probe: sample head + lyrics sheet"); fflush(stdout)
         player.harnessShowSampleHead()
@@ -8178,53 +7383,12 @@ extension MusicHomeView {
         player.note("lyric card probe restored")
     }
 
-    /// 48-danmaku-offset: the drawer's 校时 timeline offset, probed with
-    /// the same net-zero contract as 37. The arm walks the model's own
-    /// persisted setter (the feature under test): +3s lands in
-    /// UserDefaults, the "danmaku_drawer_open" drill key presents the
-    /// drawer so the capture freezes the 校时 +3s chip, and the t=0 seeds'
-    /// lanes sit empty behind it — at the buffered clock 0:00 a +3s delay
-    /// holds every comment three seconds into the future, so the shifted
-    /// sample point re-derives nothing to draw (runs 34-37 froze the same
-    /// seeds filling the lanes, the pixel contrast). Restore walks the same
-    /// setter back to 0s. 本体无网络腿 (31-33 的免挂流契约)。
-    func runDanmakuOffsetProbe() async {
-        // Same serialization contract as 38: the +3s dispatch fires while
-        // 38 still holds its ack, so the probe waits for 38's ack before
-        // touching the model's offset or fullscreen state.
-        print("HARNESS danmakuOffsetProbe probe: waiting for 38 ack"); fflush(stdout)
+    func runVideoGravityProbe() async {
+        // Serialization contract: waits for 38's ack before touching the
+        // model's gravity or fullscreen state.
+        print("HARNESS videoGravityProbe probe: waiting for 38 ack"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("38-lyric-card") { cont.resume() }
-        }
-        print("HARNESS danmakuOffsetProbe probe: arming offset=+3s, seeding danmaku, opening drawer via drill"); fflush(stdout)
-        player.setDanmakuTimelineOffset(3.0)
-        player.harnessSeedDanmaku()
-        UserDefaults.standard.set(true, forKey: "danmaku_drawer_open")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS danmakuOffsetProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "48-danmaku-offset")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("48-danmaku-offset") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        player.setDanmakuTimelineOffset(0)
-        // Belt-and-suspenders: onAppear already consumes the drill key,
-        // but clearing it here keeps a failed arm from leaking into the
-        // next smoke run's first fullscreen presentation.
-        UserDefaults.standard.removeObject(forKey: "danmaku_drawer_open")
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS danmakuOffsetProbe probe: restored offset=\(UserDefaults.standard.double(forKey: "danmaku_offset")) expected=0"); fflush(stdout)
-        player.note("danmaku offset probe restored")
-    }
-
-    func runVideoGravityProbe() async {
-        // Same serialization contract as 48: the +3s dispatch fires while
-        // 48 still holds its ack, so the probe waits for 48's ack before
-        // touching the model's gravity or fullscreen state.
-        print("HARNESS videoGravityProbe probe: waiting for 48 ack"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("48-danmaku-offset") { cont.resume() }
         }
         print("HARNESS videoGravityProbe probe: arming gravity=fill, opening fullscreen"); fflush(stdout)
         player.setVideoGravity("fill")

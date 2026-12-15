@@ -1418,62 +1418,6 @@ final class MusicPlayerModel {
         drain(4)
     }
 
-    /// Test-only seed for the smoke tour's fullscreen capture: the adopted
-    /// sample cid's real archive is empty (probe showed 0 comments), so the
-    /// 05-fullscreen shot would prove nothing about the overlay. Seeds a
-    /// synthetic comment every 3 seconds — whichever moment the capture
-    /// lands on, one or two are mid-flight on screen — with one top-fixed
-    /// entry in six so the shot also proves mode rendering. Text is ASCII:
-    /// SwiftUI chips drop CJK glyphs when squeezed. No-ops outside
-    /// -autoSmoke, so real launches keep their real archive.
-    func harnessSeedDanmaku() {
-        guard ProcessInfo.processInfo.arguments.contains("-autoSmoke") else { return }
-        let modes = [1, 1, 1, 1, 1, 5]
-        let colors = [16777215, 16711680, 65280, 65535]
-        var seeded: [Danmaku] = []
-        // Six comments at second 0 — one per lane (consecutive list indices
-        // round-robin the lane grid) — so the capture proves every lane and
-        // both modes even when CI buffering kept the clock near zero the
-        // whole tour (run 47144469724's video sat at 0:00 until the very
-        // end, leaving one comment on screen).
-        for index in 0..<6 {
-            seeded.append(Danmaku(seconds: 0,
-                                  mode: modes[index % modes.count],
-                                  color: colors[index % colors.count],
-                                  text: String(format: "DM%02d", index),
-                                  sender: String(format: "U%02d", index % 3)))
-        }
-        var second = 3.0
-        while second < playbackState.duration {
-            let index = 6 + Int(second / 3)
-            seeded.append(Danmaku(seconds: second,
-                                  mode: modes[index % modes.count],
-                                  color: colors[index % colors.count],
-                                  text: String(format: "DM%02d", index),
-                                  sender: String(format: "U%02d", index % 3)))
-            second += 3
-        }
-        danmaku = seeded
-        hasLoadedDanmaku = true
-        note("danmaku seeded n=\(seeded.count)")
-    }
-
-    /// feat 169 弹幕列表合并相同内容: test-only — appends three repeats of
-    /// the harness seed's DM00 comment at seconds 4/9/14, all inside the
-    /// 30-second merge window of the seconds-0 head, so the merged list
-    /// shows the DM00 row once with an x4 badge where the raw list shows
-    /// four rows. Must run after harnessSeedDanmaku.
-    func harnessSeedDanmakuDupes() {
-        guard ProcessInfo.processInfo.arguments.contains("-autoSmoke") else { return }
-        var seeded = danmaku
-        for (index, second) in [4.0, 9.0, 14.0].enumerated() {
-            seeded.append(Danmaku(seconds: second, mode: 1, color: 0xFFFFFF, text: "DM00", sender: "U0\(index % 3)"))
-        }
-        seeded.sort { $0.seconds < $1.seconds }
-        danmaku = seeded
-        note("danmaku dupes seeded n=\(seeded.count)")
-    }
-
     /// Test-only seed for the smoke tour's 57-captions capture: the sample
     /// archive's real CC list is empty (probe would show no cue), so the
     /// shot would prove nothing about the overlay. Seeds ASCII lines every
