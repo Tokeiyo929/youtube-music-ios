@@ -1127,6 +1127,12 @@ extension MusicHomeView {
             // 210 restored marker (双门分离铁律, 不吃 210 的 ack)。
             print("HARNESS libraryIndexProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLibraryIndexProbe() }
+        }, favTargetProbe: {
+            // 212-fav-target rides 211's restored marker; probe seeds
+            // two loaded folders + pins pending bvid, double-shot Out
+            // echo + fire real-callback path, restore to zero.
+            print("HARNESS favTargetProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFavTargetProbe() }
         })
     }
 
@@ -7579,7 +7585,58 @@ extension MusicHomeView {
             && player.harnessLibraryIndexJumpedTo.isEmpty
         player.note("library index probe done restored trioCleared=" + String(trioCleared) + " expected trioCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "211-library-index-restored")
-        // 链尾 finishSmoke 由本窗收笔 (210 承接单点兜底铁律)。
+    }
+
+    // 212-fav-target: fav-target picker probe on a zero-network lane.
+    // harnessSeedFavTargetFolders sets two loaded folders (ASCII names)
+    // and pins pending bvid; presentation echoes the row list via Out
+    // (shot 1). Shot 2 fire "1" rides the sheet onChange real-callback
+    // path (favToBilibili is CI-exempt under -autoSmoke), fired receipt
+    // "fid|title|bvid" plus fire/pending double-clear. Restore via
+    // harnessClearFavTarget. Tail handoff from 211 (single finisher).
+    func runFavTargetProbe() async {
+        print("HARNESS favTargetProbe: waiting for 211 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("211-library-index-restored", retries: 3840) { cont.resume() }
+        }
+        // Residue defense: drop any leftover presentation before seeding.
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        player.harnessClearFavTarget()
+        player.harnessSeedFavTargetFolders()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.isFavTargetPickerPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        // Shot 1: onAppear echo of row list + pinned pending bvid.
+        let rowsOut = player.harnessFavTargetOut
+        let pending = player.pendingFavTargetBvid ?? ""
+        player.note("fav target rows=" + rowsOut + " pending=" + pending + " expected rows=Fav One(3),Fav Two(7) pending=BV1xx411c7mD")
+        TestHarness.writeMarker(mode: "smoke", name: "212-fav-target")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("212-fav-target") { cont.resume() }
+        }
+        // Shot 2: fire "1" -> folder index 1 (Fav Two) real callback.
+        player.harnessFavTargetFire = "1"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let fired = player.harnessFavTargetFired
+        let fireCleared = player.harnessFavTargetFire.isEmpty
+        let pendingCleared = player.pendingFavTargetBvid == nil
+        player.note("fav target fire 1 landed=" + fired + " fireCleared=" + String(fireCleared) + " pendingCleared=" + String(pendingCleared) + " expected landed=222|Fav Two|BV1xx411c7mD fireCleared=true pendingCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "212-fav-target-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("212-fav-target-2") { cont.resume() }
+        }
+        // Restore to zero: close sheet then harnessClearFavTarget.
+        player.isFavTargetPickerPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessClearFavTarget()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessFavTargetOut.isEmpty && player.harnessFavTargetFired.isEmpty && player.pendingFavTargetBvid == nil
+        player.note("fav target probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "212-fav-target-restored")
+        // Single finisher rule: chain tail moves here from 211.
         TestHarness.finishSmoke()
     }
 

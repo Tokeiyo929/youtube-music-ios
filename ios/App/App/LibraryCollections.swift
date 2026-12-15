@@ -567,6 +567,135 @@ struct FavFolderPickerSheet: View {
     }
 }
 
+/// feat 212 选夹收进 picker: same four-state list as FavFolderPickerSheet
+/// but self-contained — a pick runs the real write path straight through
+/// (favToBilibili(folderID:folderTitle:)) instead of handing a fid back.
+/// The presentation site calls loadFavFolders(); the sheet itself stays
+/// passive so the smoke harness can seed .loaded without being clobbered
+/// by an onAppear re-pull. The 212 fire key rides the loaded rows: an
+/// onChange consumes the index and walks the same pick callback, echoing
+/// 「fid|title|bvid」 through harnessFavTargetFired.
+struct BiliFavTargetSheet: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        NavigationStack {
+            favTargetList
+                .navigationTitle("收进指定收藏夹")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("取消") { player.isFavTargetPickerPresented = false }
+                    }
+                }
+                .onAppear {
+                    // 212 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
+                    if player.favFolderPickerState == .loaded, player.harnessFavTargetOut.isEmpty {
+                        let folders = player.favFolders
+                        player.harnessFavTargetOut = folders
+                            .map { "\($0.title)(\($0.mediaCount))" }
+                            .joined(separator: ",")
+                    }
+                }
+                .onChange(of: player.harnessFavTargetFire) { fire in
+                    // 211 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
+                    guard !fire.isEmpty, let index = Int(fire) else { return }
+                    let folders = player.favFolders
+                    guard folders.indices.contains(index) else { return }
+                    let folder = folders[index]
+                    let bvid = player.pendingFavTargetBvid ?? player.track.bvid
+                    player.favToBilibili(bvid: bvid, folderID: folder.id, folderTitle: folder.title)
+                    player.pendingFavTargetBvid = nil
+                    player.harnessFavTargetFired = "\(folder.id)|\(folder.title)|\(bvid)"
+                    player.harnessFavTargetFire = ""
+                }
+        }
+    }
+
+    // List+switch 深上下文: switch 只分发,每个 case 一条成员引用
+    // (48566762504 悬崖同族)。
+    @ViewBuilder
+    private var favTargetList: some View {
+        List {
+            switch player.favFolderPickerState {
+            case .idle, .loading:
+                favTargetLoadingRow
+            case .needLogin:
+                favTargetNeedLoginView
+            case .failed:
+                favTargetFailedView
+            case .loaded:
+                favTargetLoadedRows
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var favTargetLoadingRow: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text("正在加载收藏夹…")
+                .foregroundStyle(Color.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var favTargetNeedLoginView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("未登录 B 站")
+                .font(.headline)
+            Text("在「B 站字幕登录」里填入 SESSDATA 后重试。")
+                .font(.footnote)
+                .foregroundStyle(Color.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var favTargetFailedView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("加载失败")
+                .font(.headline)
+            Button("重试") { player.loadFavFolders() }
+        }
+    }
+
+    @ViewBuilder
+    private var favTargetLoadedRows: some View {
+        // ForEach keypath 悬崖: 局部 let 提取具体数组类型(543 同族)。
+        let folders = player.favFolders
+        if folders.isEmpty {
+            Text("没有自建收藏夹")
+                .foregroundStyle(Color.secondary)
+        }
+        ForEach(folders, id: \.id) { folder in
+            favTargetRow(folder)
+        }
+    }
+
+    private func favTargetRow(_ folder: BiliFavFolderSummary) -> some View {
+        Button {
+            let bvid = player.pendingFavTargetBvid ?? player.track.bvid
+            player.favToBilibili(bvid: bvid, folderID: folder.id, folderTitle: folder.title)
+                    player.pendingFavTargetBvid = nil
+            player.isFavTargetPickerPresented = false
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folder.title)
+                    Text("\(folder.mediaCount) 个视频")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                }
+                Spacer()
+                Image(systemName: "star")
+                    .font(.footnote)
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+            }
+        }
+        .foregroundStyle(Color.primary)
+    }
+}
+
 /// One ranked row of the 热门 50 chart: the place number in front of the
 /// generic queue row. Standalone view, same type-check-cliff rule as
 /// PlaylistRow.

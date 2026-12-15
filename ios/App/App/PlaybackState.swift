@@ -1979,4 +1979,16 @@ enum SongMatchPlan {
         return SongMatchHistoryEntry(title: outcome.title, artist: outcome.artist,
                                      verdict: nil, timestamp: timestamp)
     }
+
+    /// feat 212 选夹收进的三支 toast 文案：成功带夹名=「已收进收藏夹
+    /// 「X」」、成功无夹名(默认收藏夹腿)=「已收进 B 站收藏夹」；失败
+    /// 沿 178 两面(未登录/拒单)。夹名 trim 承重，空白夹名自动归默认面
+    /// ——空字符串夹名不该出现在人话里。
+    static func favFolderToast(ok: Bool, needLogin: Bool, folderTitle: String?) -> String {
+        if ok {
+            let name = (folderTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? "已收进 B 站收藏夹" : "已收进收藏夹「\(name)」"
+        }
+        return needLogin ? "未登录 B 站，无法收藏" : "B 站收藏被拒（风控或网络）"
+    }
 }

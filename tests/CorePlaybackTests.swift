@@ -24,6 +24,7 @@ struct CorePlaybackTests {
         queueDeduplicationChecks()
         biliFavChecks()
         favFolderPickerChecks()
+        favFolderToastChecks()
         commentLikeChecks()
         commentPostChecks()
         relationChecks()
@@ -942,6 +943,29 @@ struct CorePlaybackTests {
     /// feat 101 评论点赞：CommentLike 纯函数面 + reply/main /
     /// reply/reply 条目的 action(已赞标记) 解码。乐观翻转与 B 站 like
     /// 参数约定（1=点赞 2=取消）在 core 层钉死，View 层只消费纯函数。
+
+    /// feat 212 选夹收进 toast 纯函数：六面逐规则枚举（成功带夹名 /
+    /// 成功无夹名 / 空白夹名 trim 归默认 / 未登录 / 拒单 / ok 优先级）。
+    static func favFolderToastChecks() {
+        precondition(SongMatchPlan.favFolderToast(ok: true, needLogin: false, folderTitle: "夜跑收藏")
+                     == "已收进收藏夹「夜跑收藏」",
+                     "a named folder lands in the named success face")
+        precondition(SongMatchPlan.favFolderToast(ok: true, needLogin: false, folderTitle: nil)
+                     == "已收进 B 站收藏夹",
+                     "a nil title rides the default-fav-folder face")
+        precondition(SongMatchPlan.favFolderToast(ok: true, needLogin: false, folderTitle: "   ")
+                     == "已收进 B 站收藏夹",
+                     "a whitespace-only title trims into the default face")
+        precondition(SongMatchPlan.favFolderToast(ok: false, needLogin: true, folderTitle: "夜跑收藏")
+                     == "未登录 B 站，无法收藏",
+                     "the login wall face wins over any title on failure")
+        precondition(SongMatchPlan.favFolderToast(ok: false, needLogin: false, folderTitle: nil)
+                     == "B 站收藏被拒（风控或网络）",
+                     "the rejection face covers risk-control and network refusals")
+        precondition(SongMatchPlan.favFolderToast(ok: true, needLogin: true, folderTitle: "夜跑收藏")
+                     == "已收进收藏夹「夜跑收藏」",
+                     "the ok gate takes precedence when both flags hold")
+    }
     static func commentLikeChecks() {
         precondition(CommentLike.flip(isLiked: false) == true, "unliked flips to liked")
         precondition(CommentLike.flip(isLiked: true) == false, "liked flips to unliked")

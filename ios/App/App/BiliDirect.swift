@@ -2363,14 +2363,21 @@ final class BiliDirectClient {
     /// 拒绝不抛错返回 outcome（-101 未登录 / 其他 code 风控或服务端
     /// 拒绝 / 无 code 是 gaia 挑战）。调用侧 fire-and-forget：拒单不
     /// 回退本地收藏状态。
-    func favVideo(bvid: String, add: Bool) async throws -> BiliFavOutcome {
+    /// 212 选夹收进：folderFid 显式传入时跳过默认收藏夹解析，直接作为
+    /// 目标夹（选夹 picker 的行 fid 原样过桥）。
+    func favVideo(bvid: String, add: Bool, folderFid: String? = nil) async throws -> BiliFavOutcome {
         guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
             return .notLoggedIn
         }
         guard let aid = BiliIDConverter.aid(from: bvid) else {
             throw BiliDirectError.badBvid
         }
-        guard let fid = await defaultFavFolderFid() else {
+        let fid: String
+        if let folderFid {
+            fid = folderFid
+        } else if let resolved = await defaultFavFolderFid() {
+            fid = resolved
+        } else {
             print("VIDEO-FAV fid resolve fail"); fflush(stdout)
             return .rejected
         }

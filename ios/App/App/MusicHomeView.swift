@@ -1116,6 +1116,13 @@ struct MusicHomeView: View {
                     playlistTrack = player.track
                     isPlaylistPromptPresented = true
                 }
+                if !player.track.isLocal {
+                    Button("收进指定收藏夹…") {
+                        player.loadFavFolders()
+                        player.pendingFavTargetBvid = player.track.bvid
+                        player.isFavTargetPickerPresented = true
+                    }
+                }
             } label: {
                 HStack(spacing: 6) { Image(systemName: "plus"); Text("保存") }
                     .padding(.horizontal, 14)
@@ -1150,6 +1157,9 @@ struct MusicHomeView: View {
             }
         } message: {
             Text("将当前曲目加入新歌单")
+        .sheet(isPresented: $player.isFavTargetPickerPresented) {
+            BiliFavTargetSheet()
+        }
         }
     }
 

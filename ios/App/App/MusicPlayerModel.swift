@@ -4468,31 +4468,42 @@ final class MusicPlayerModel {
         pushVideoFav(bvid: bvid, add: true)
     }
 
+    /// feat 212 选夹收进：显式夹 fid + 夹名过桥，toast 带夹名面。
+    func favToBilibili(bvid: String, folderID: String, folderTitle: String) {
+        pushVideoFav(bvid: bvid, add: true, folderFid: folderID, folderTitle: folderTitle)
+    }
+
     /// star chip 亮态 (feat 179)：只反映本 app 亲手收进的那批 bvid，
     /// B 站收藏夹本身没有读回端点可拉（has/fav 404 实证）。
     var isFavToBilibili: Bool { bilibiliFavBvids.contains(track.bvid) }
+
+    /// feat 212 选夹收进目标：选夹 sheet 呈现前钉住要收进的 bvid
+    /// （sheet 回调只带夹 fid，bvid 从这里取）。
+    var pendingFavTargetBvid: String?
+    var isFavTargetPickerPresented = false
 
     /// 收藏写操作的 fire-and-forget 腿。outcome 进 note 链之外还有
     /// 人话 toast 回执——按下 star 零反馈比重复收藏更迷惑（feat 162
     /// 空计划回执同一教训）；toast 是结果面，但 ok 分支同时写镜像让
     /// 亮态面跟上（toast 与镜像不冲突：前者给反馈后者给状态）。
     /// 三 case 全列不加 default：新 outcome 落地时编译器逼着补。
-    private func pushVideoFav(bvid: String, add: Bool) {
+    /// 212 选夹腿：folderFid 显式传时写指定夹，toast 文案归
+    /// SongMatchPlan.favFolderToast 纯函数（带夹名/默认两面）。
+    private func pushVideoFav(bvid: String, add: Bool,
+                              folderFid: String? = nil, folderTitle: String? = nil) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
         #endif
         Task {
-            let outcome = (try? await BiliDirectClient.shared.favVideo(bvid: bvid, add: add)) ?? .rejected
-            note("bilibili fav \(outcome)")
-            let toast: String
-            switch outcome {
-            case .ok:
-                toast = "已收进 B 站收藏夹"
+            let outcome = (try? await BiliDirectClient.shared.favVideo(bvid: bvid, add: add, folderFid: folderFid)) ?? .rejected
+            note("bilibili fav \(outcome) fid=\(folderFid ?? "default")")
+            let toast = SongMatchPlan.favFolderToast(ok: outcome == .ok,
+                                                     needLogin: outcome == .notLoggedIn,
+                                                     folderTitle: folderTitle)
+            if outcome == .ok {
                 LocalBiliFavStore.insert(bvid)
                 bilibiliFavBvids = LocalBiliFavStore.favoured()
-            case .notLoggedIn: toast = "未登录 B 站，无法收藏"
-            case .rejected: toast = "B 站收藏被拒（风控或网络）"
             }
             showAppendToast(toast)
         }
@@ -4513,6 +4524,37 @@ final class MusicPlayerModel {
         LocalBiliFavStore.clearAll()
         bilibiliFavBvids = []
         print("HARNESS bili fav cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 212 选夹收进 harness 键
+    /// harnessFavTargetFire: 烟窗写入的夹序号("0"/"1")，选夹 sheet 的
+    /// onChange 消费走真回调路径 (favToBilibili(folderID:)) 并回报
+    /// fired=「fid|title|bvid」；Out: 行清单回写「title(fN 个)」逗号连
+    /// 接。fire 写入后同刻清空防重复（211 火种同门）。
+    var harnessFavTargetFire = ""
+    var harnessFavTargetOut = ""
+    var harnessFavTargetFired = ""
+
+    /// 212 烟窗种子：绕开网络腿直接置 loaded 两夹（ASCII 夹名防 Edit
+    /// 截断），钉住 pending bvid（合成值，CI 写腿豁免不会真发）。
+    func harnessSeedFavTargetFolders() {
+        favFolders = [BiliFavFolderSummary(id: "111", title: "Fav One", mediaCount: 3),
+                      BiliFavFolderSummary(id: "222", title: "Fav Two", mediaCount: 7)]
+        favFolderPickerState = .loaded
+        pendingFavTargetBvid = "BV1xx411c7mD"
+        print("HARNESS fav target seeded: 2 folders"); fflush(stdout)
+    }
+
+    /// 212 跨 launch 残留防御：三键清零 + 种子态归 idle。
+    func harnessClearFavTarget() {
+        favFolders = []
+        favFolderPickerState = .idle
+        pendingFavTargetBvid = nil
+        isFavTargetPickerPresented = false
+        harnessFavTargetFire = ""
+        harnessFavTargetOut = ""
+        harnessFavTargetFired = ""
+        print("HARNESS fav target cleared"); fflush(stdout)
     }
 
     func seekToLyric(seconds: Double) {
