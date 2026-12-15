@@ -344,20 +344,16 @@ final class MusicPlayerModel {
     private(set) var playCounts: [String: Int] = [:]
     var elapsedSeconds: Double { progress * duration }
 
-    /// feat 184 逐字歌词扫光: continuous playback clock read straight off
-    /// AVPlayer — the 0.5s sync tick granularity is too coarse for a
-    /// per-character sweep. Reading the player doesn't fire @Observable,
-    /// so the redraw cadence belongs to the view (the immersive active
-    /// line's TimelineView). Same lyric coordinate system as
-    /// updateLyricIndex: subtract lyricOffset before comparing against
-    /// raw line timestamps. No ready item (NaN) falls back to the tick
-    /// clock; both paths clamp to 0.
-    var liveLyricSeconds: Double {
-        let live = activePlayer.currentTime().seconds - lyricOffset
-        if live.isFinite { return max(0, live) }
-        let fallback = elapsedSeconds - lyricOffset
-        return fallback.isFinite ? max(0, fallback) : 0
+    /// During a seek or source change AVPlayer can still report the old
+    /// clock. Use the same requested position as the progress bar until ready.
+    var livePlaybackSeconds: Double {
+        guard seekRequest == nil, activePlayer.currentItem?.status == .readyToPlay else { return elapsedSeconds }
+        let seconds = activePlayer.currentTime().seconds
+        return seconds.isFinite ? max(0, seconds) : elapsedSeconds
     }
+
+    var liveLyricSeconds: Double { max(0, livePlaybackSeconds - lyricOffset) }
+
     /// feat 53 进度条缓冲段: the active item's loaded ranges compressed
     /// into (start, end) second pairs and fed through the core ratio.
     /// AVPlayer isn't @Observable, so the bar refreshes on the 0.5s sync
