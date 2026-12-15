@@ -1981,7 +1981,9 @@ final class VoiceSearchEngine {
 
 /// feat 183 ShazamKit 包装：类型面封死在这里，core 只见 SongMatchPlan
 /// 三元。SHManagedSession 是 iOS 17+ 的托管识别会话（免 entitlement
-/// 免 delegate 样板），result() await 到 match/noMatch 才返回；15s
+/// 免 delegate 样板），真实签名是 result() async throws -> SHMatch
+/// （不存在 SHManagedSession.Result 枚举——CI 编译实证）；没匹配的
+/// 表达两头兼容：或抛错落判词，或空 mediaItems 归「没听出」。15s
 /// 竞争兜底——超时先到按「没听出」收口，后台腿随取消/会话销毁自然
 /// 结束。CI 模拟器无 Shazam 服务，真腿盲区由种子契约覆盖。
 struct SongRecognizer {
@@ -1990,8 +1992,10 @@ struct SongRecognizer {
         return await withTaskGroup(of: SongMatchPlan.Outcome.self) { group in
             group.addTask {
                 do {
-                    let result = try await session.result()
-                    return SongRecognizer.map(result)
+                    let match = try await session.result()
+                    let item = match.mediaItems.first
+                    return SongMatchPlan.Outcome(title: item?.title, artist: item?.artist,
+                                                 errorMessage: nil)
                 } catch {
                     return SongMatchPlan.Outcome(title: nil, artist: nil,
                                                  errorMessage: error.localizedDescription)
@@ -2004,22 +2008,6 @@ struct SongRecognizer {
             let first = await group.next() ?? SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil)
             group.cancelAll()
             return first
-        }
-    }
-
-    /// SHManagedSession.Result 三 case 平面化。mediaItems 取第一个；
-    /// notApplicable 不解构关联值（case 有无关联值两头兼容）。
-    private static func map(_ result: SHManagedSession.Result) -> SongMatchPlan.Outcome {
-        switch result {
-        case .match(let match):
-            let item = match.mediaItems.first
-            return SongMatchPlan.Outcome(title: item?.title, artist: item?.artist, errorMessage: nil)
-        case .noMatch:
-            return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil)
-        case .notApplicable:
-            return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: "此环境无法识别")
-        @unknown default:
-            return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: "未知识别结果")
         }
     }
 }
