@@ -77,6 +77,17 @@ struct HistoryPage: View {
                             .font(.subheadline.weight(.medium))
                             .monospacedDigit()
                         Spacer()
+                        // 205: batch like rides the same only-add plan as
+                        // the queue multiselect (72) — rows stay put and
+                        // selection leaves, mirroring the delete path.
+                        Button {
+                            player.likeHistoryBvids(checked)
+                            exitSelection()
+                        } label: {
+                            Label("点赞", systemImage: "hand.thumbsup")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(checked.isEmpty)
                         Button {
                             player.removePlayHistoryBatch(checked)
                             exitSelection()
@@ -146,6 +157,14 @@ struct HistoryPage: View {
                 if fire, isSelecting {
                     player.removePlayHistoryBatch(entries.filter { selection.contains($0) })
                     player.harnessHistoryBatchFire = false
+                }
+            }
+            // 205 fire: rides the drill pair's preselection and runs the
+            // batch like through the same likeHistoryBvids as the bar.
+            .onChange(of: player.harnessHistoryLikeFire) { _, fire in
+                if fire, isSelecting {
+                    player.likeHistoryBvids(entries.filter { selection.contains($0) })
+                    player.harnessHistoryLikeFire = false
                 }
             }
             #endif

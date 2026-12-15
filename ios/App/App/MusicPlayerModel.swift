@@ -751,6 +751,11 @@ final class MusicPlayerModel {
     /// reach the page's local selection state.
     var harnessHistoryBatchDrill = false
     var harnessHistoryBatchFire = false
+    /// 205-history-batch-like's test-only fire: HistoryPage's onChange
+    /// consumes it to run the batch like (the same likeHistoryBvids path
+    /// as the bar's 点赞 button) — the probe can't reach the page-local
+    /// selection state, and the drill flag above already preselects.
+    var harnessHistoryLikeFire = false
     /// 60-library-multiselect's test-only drill: LibraryView's onAppear
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).
@@ -1123,6 +1128,10 @@ final class MusicPlayerModel {
         LocalLikeStore.clearAll()
         likedBvids = LocalLikeStore.liked()
         print("HARNESS likes cleared: count=\(likedBvids.count)"); fflush(stdout)
+    }
+
+    func harnessReloadLikes() {
+        likedBvids = LocalLikeStore.liked()
     }
 
     // Older aliases have only a video ID. Match them to the same library
@@ -4408,6 +4417,26 @@ final class MusicPlayerModel {
     func likeQueueBvids(indices: Set<Int>) {
         let plan = PlaybackState.batchLikePlan(bvids: queue.map(\.bvid),
                                                selected: indices, liked: likedBvids)
+        applyBatchLikePlan(plan)
+    }
+
+    /// feat 205's history-side batch entry: the history multiselect checks
+    /// bvid strings (not queue indices), so the plan is checked \ liked and
+    /// the shared tail below does the rest — the 72/185 only-add contract
+    /// and its B站 push leg apply verbatim.
+    func likeHistoryBvids(_ bvids: [String]) {
+        let plan = PlaybackState.batchLikePlan(bvids: bvids,
+                                               selected: Set(bvids.indices), liked: likedBvids)
+        applyBatchLikePlan(plan)
+    }
+
+    /// The shared tail of the two batch-like entries (queue 72, history
+    /// 205): empty plan still answers, one store refresh, one toast, one
+    /// precache kick and one serial B站 push for the whole plan instead
+    /// of one per row. Title resolution follows the single-row toggle's
+    /// idiom (library first, queue fallback) so history-only rows still
+    /// carry a readable store title when the row lives in the library.
+    private func applyBatchLikePlan(_ plan: [String]) {
         guard !plan.isEmpty else {
             // feat 162 片4: 空计划(全部已藏)也回执——多选收藏按下零
             // 反馈比重复收藏更迷惑。
@@ -4416,7 +4445,8 @@ final class MusicPlayerModel {
             return
         }
         for bvid in plan {
-            LocalLikeStore.toggle(bvid, title: queue.first { $0.bvid == bvid }?.title)
+            let title = libraryTrack(bvid: bvid)?.title ?? queue.first { $0.bvid == bvid }?.title
+            LocalLikeStore.toggle(bvid, title: title)
         }
         likedBvids = LocalLikeStore.liked()
         let likeToast = PlaybackState.batchLikeToast(count: plan.count)

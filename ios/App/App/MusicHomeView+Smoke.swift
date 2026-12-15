@@ -1252,6 +1252,14 @@ extension MusicHomeView {
             // (双门分离铁律, 不吃 203 的 ack)。
             print("HARNESS queueBatchUndoProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueBatchUndoProbe() }
+        }, historyBatchLikeProbe: {
+            // 205-history-batch-like (feat 205) 尾窗: 204 移交链尾后 203 的
+            // 批量同构——钻取进多选 (预选最近 2 行) 预赞 row0 让批量走
+            // only-add 计划 (已赞被剔出), fire 消费与底栏点赞按钮同一
+            // likeHistoryBvids (只加 row1, 未选 row2 不沾); 拍1 多选面,
+            // 拍2 净增回执; 还原净零 (likes/titles/history 三表快照回写)。
+            print("HARNESS historyBatchLikeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistoryBatchLikeProbe() }
         })
     }
 
@@ -7694,7 +7702,96 @@ extension MusicHomeView {
         print("HARNESS queueBatchUndoProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index)"); fflush(stdout)
         player.note("queue batch undo probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "204-queue-batch-undo-restored")
-        // 链尾 finishSmoke 由本窗收笔 (204 承接 203 单点兜底铁律)。
+        // 链尾 finishSmoke 已移交 205-history-batch-like (摘调用不是写
+        // 注释铁律, fa90ceb 教训: 注释写了移交但代码没摘=抢跑杀链)。
+    }
+
+    /// 205-history-batch-like (feat 205) 尾窗: 204 承接链尾。历史批量点赞
+    /// 净零双拍——快照 likes/titles/history 三表, 种 3 行合成历史 (预赞
+    /// row0), drill 钻取进多选 (history onAppear 消费预选最近 2 行 =
+    /// row0+row1), 拍1 多选面自驱 marker; ack 后 fire 消费走与底栏点赞
+    /// 按钮同一 likeHistoryBvids——only-add 计划剔除已赞 row0, 只加
+    /// row1 (before+1), 未选 row2 不沾; 拍2 settled marker; 还原净零
+    /// (两层呈现+三旗清零+三表回写+模型重读)。
+    func runHistoryBatchLikeProbe() async {
+        print("HARNESS historyBatchLikeProbe probe: waiting for 204 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("204-queue-batch-undo-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 两层呈现与三旗先归零再开拍。
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        player.harnessHistoryBatchDrill = false
+        player.harnessHistoryBatchFire = false
+        player.harnessHistoryLikeFire = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let defaults = UserDefaults.standard
+        let oldLiked = defaults.object(forKey: LocalLikeStore.storageKey)
+        let oldLikeTitles = defaults.object(forKey: LocalLikeStore.titlesKey)
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldHistoryTitles = defaults.object(forKey: LocalPlayHistory.titlesKey)
+        let oldRecent = player.recentBvids
+        let oldTable = player.lastPlayedTable
+        // 合成键种子 [今天, -1h, -2天] 三行 (203 同形状); 预赞 row0 让
+        // 批量走 only-add 计划 (已赞侧被剔出)。
+        let seedBvids = ["BV1FT30HLikes0", "BV1FT30HLikes1", "BV1FT30HLikes2"]
+        let now = Date()
+        let offsets: [TimeInterval] = [0, -3600, -2 * 86400]
+        var entries: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
+            LocalPlayHistory.saveTitle("likes\(index)", for: bvid)
+        }
+        player.harnessSeedHistoryPage(entries: entries)
+        player.toggleLike(bvid: seedBvids[0])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let before = player.likedBvids.count
+        player.note("like probe seeded before=\(before)")
+        print("HARNESS historyBatchLikeProbe: seeded 3 entries preliked=\(seedBvids[0]) before=\(before), marker 1"); fflush(stdout)
+        // drill 先种 (history onAppear 消费进多选: 预选最近 2 行)。
+        player.harnessHistoryBatchDrill = true
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "205-history-batch-like")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("205-history-batch-like") { cont.resume() }
+        }
+        // 拍2: fire 消费与底栏点赞按钮同一 likeHistoryBvids——only-add
+        // 计划剔除已赞 row0, 只加 row1; 未选 row2 不沾。
+        player.harnessHistoryLikeFire = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let after = player.likedBvids.count
+        let addedOnly = player.likedBvids.contains(seedBvids[1])
+            && LocalLikeStore.isLiked(seedBvids[0])
+            && !player.likedBvids.contains(seedBvids[2])
+            && after == before + 1
+        player.note("like probe added before=\(before) after=\(after) expected=\(before + 1) added=\(addedOnly)")
+        print("HARNESS historyBatchLikeProbe: added before=\(before) after=\(after) ok=\(addedOnly), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "205-history-batch-like-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("205-history-batch-like-settled") { cont.resume() }
+        }
+        // 还原净零: 关两层 → 三旗清零 → likes/titles/history 三表回写 →
+        // 模型重读。
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        player.harnessHistoryBatchDrill = false
+        player.harnessHistoryBatchFire = false
+        player.harnessHistoryLikeFire = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        if let oldLiked { defaults.set(oldLiked, forKey: LocalLikeStore.storageKey) } else { defaults.removeObject(forKey: LocalLikeStore.storageKey) }
+        if let oldLikeTitles { defaults.set(oldLikeTitles, forKey: LocalLikeStore.titlesKey) } else { defaults.removeObject(forKey: LocalLikeStore.titlesKey) }
+        if let oldHistoryTitles { defaults.set(oldHistoryTitles, forKey: LocalPlayHistory.titlesKey) } else { defaults.removeObject(forKey: LocalPlayHistory.titlesKey) }
+        player.harnessReloadLikes()
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        print("HARNESS historyBatchLikeProbe: restored liked exists=\(defaults.object(forKey: LocalLikeStore.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) recent=\(player.recentBvids.count) expected=\(oldRecent.count) liked=\(player.likedBvids.count)"); fflush(stdout)
+        player.note("like probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "205-history-batch-like-restored")
+        // 链尾 finishSmoke 由本窗收笔 (205 承接 204 单点兜底铁律)。
         TestHarness.finishSmoke()
     }
 
