@@ -178,6 +178,8 @@
 - 206 队列多选批量播放下一首——queuePlayNextPlan 纯函数(id 归一升序去重+定位 lastPlan==queueIndex 门,插入段 [current+1, current+1+n) 与 63 去重实现同族)+playNextQueueIndices 支持撤销(queueUndo 快照rows/ids/index/shuffledOrder 全量,与 204 移出撤销同管线)+QueueView 批量菜单"下一首播放"项;烟测尾窗 206-queue-play-next 双拍:免挂流种 5 行队列,预选 {3,4} fire 后插 2 行 index=0,undo 还原;门走 205 restored marker 双门分离;205 摘 finishSmoke 移交(206 承接 205)
 - 207 曲库多选批量下一首——LibraryView 多选菜单「下一首播放」项复用 appendToQueue(_, next:)(206 同管线,选行插到 playing 行之后,MusicPlayerModel:2870);烟测尾窗 207-library-play-next:harnessSeedQueue 种 5 行免挂流队列(playing=2)+harnessLibrarySelectDrill 侧门直入曲库多选勾前两行(title 序投影),fire 后 count 5→7 index=2,还原摘除 2 行净零;门走 206 restored marker 双门分离(不吃 206 ack);206 摘 finishSmoke 移交(207 承接 206)
 
+- 208 联合投稿贡献者——BiliDirect 解 archive/detail.view 响应 data.staff[](BiliStaffRow:mid/title/label/区别 type 1=UP主 2=剪辑 3=引导),creditsRows 纯函数非 UP 主行折叠「剪辑:名1 名2」;详情卡贡献者 section(UP 主行走既有 openOwnerSpace,非 UP 主行带 mid 走 openOwnerSpace(mid:) 直达空间);烟测尾窗 208-staff-credits:200-detail-owner-link 模板(harnessSetArchiveDetailJSON 注 fixture 双 staff 行+detailOwnerTrigger 同构 staffCreditsTrigger),拍1 卡面行+拍2 fire 推空间 sheet;207 承接 finishSmoke 链尾(208 承接 207)
+
 - 早期补记(无 feat 编号) 队列另存为歌单(saveQueueAsPlaylist 住 MusicPlayerModel:空名/空队列双门,LocalPlaylistStore.create 后按 queuePlaybackOrder 落盘——乱序队列照播放序写入,返回 addTracksToPlaylist 去重后的实加计数;UI=QueueView 另存为歌单入口;commit fb8195c)
 - 早期补记(无 feat 编号) 睡眠定时淡出(PlaybackState.sleepFadeSpan=30s+fadeVolume(secondsRemaining:fadeSpan:) 线性 ramp 纯函数与 crossfade 同源,睡眠定时器 tick 剩余<=30s 起 players 音量按剩余时间线性压到静音;UI=队列曲目菜单末行「睡眠定时器」moon.zzz;钉测 CorePlaybackTests 跨度外恒 1/半程半响度/ramp 线性三面;commit c0891ef)
 

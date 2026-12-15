@@ -51,6 +51,7 @@ struct CorePlaybackTests {
         pinnedCommentChecks()
         commentSpaceMidChecks()
         descTimestampsChecks()
+        creditsChecks()
         commentSegmentsChecks()
         emoteChecks()
         mentionChecks()
@@ -1550,6 +1551,59 @@ struct CorePlaybackTests {
         precondition(ThreadPagePlan.hasMore(loaded: 25, total: 40), "a half-page thread still has more to load")
         precondition(!ThreadPagePlan.hasMore(loaded: 40, total: 40), "a fully loaded thread hides the pill")
         precondition(!ThreadPagePlan.hasMore(loaded: 20, total: 0), "a missing total (0) never offers the pill")
+    }
+
+    /// feat 208 联合投稿贡献者 (BiliVideoDetail.staff + creditsRows):
+    /// view 接口 staff[] 的宽容行解码与显示行投影——mid 数字/字符串
+    /// 双兼容,坏行（零 mid/空白名）剔除,重复 mid 取首个;显示侧联合
+    /// 视频走 staff（无 title 行兜底「联合投稿」）,单主视频回退 owner
+    /// 一行「UP主」,无 owner mid 的降级腿净零不显示。
+    static func creditsChecks() {
+        let staffJSON = """
+        {"code":0,"data":{"title":"t","owner":{"name":"A","mid":7},"stat":{"view":1,"like":2,"reply":3},
+        "staff":[{"mid":7,"name":"A","title":"UP主","face":"f1"},
+        {"mid":"99","name":"B"},
+        {"mid":99,"name":"B","title":"和声"},
+        {"mid":0,"name":"ghost"},
+        {"mid":88,"name":"  "},
+        {"mid":"77","name":"C","title":"主唱","face":"f3"}]}}
+        """
+        let staffDetail = BiliVideoDetail.decode(Data(staffJSON.utf8))
+        precondition(staffDetail != nil, "a staff-bearing body still decodes the card")
+        precondition(staffDetail?.staff.map(\.mid) == [7, 99, 77],
+                     "staff keeps numeric/string mids in order; zero-mid, blank-name and duplicate-mid rows drop")
+        let staffRows = BiliVideoDetail.creditsRows(detail: staffDetail!)
+        precondition(staffRows.map(\.name) == ["A", "B", "C"],
+                     "creditsRows projects the gated staff rows in order")
+        precondition(staffRows[0].role == "UP主" && staffRows[1].role == "联合投稿"
+                     && staffRows[2].role == "主唱",
+                     "a titled row passes through; a title-less row falls back to 联合投稿")
+        precondition(staffRows[0].face == "f1" && staffRows[1].face == "" && staffRows[2].face == "f3",
+                     "missing face decodes empty; present faces pass through")
+
+        // 单主视频没有 staff 键：回退 owner 一行；无 owner mid 的
+        // archive/stat 降级腿净零（渲染侧零行不显示）。
+        let synth = BiliVideoDetail(title: "t", pic: nil, ownerName: "UP",
+                                    view: 0, like: 0, reply: 0, ownerMid: 42)
+        let synthRows = BiliVideoDetail.creditsRows(detail: synth)
+        precondition(synthRows.count == 1 && synthRows[0].mid == 42
+                     && synthRows[0].name == "UP" && synthRows[0].role == "UP主"
+                     && synthRows[0].face == "",
+                     "a single-owner video falls back to the owner row titled UP主")
+        let degraded = BiliVideoDetail(title: "t", pic: nil, ownerName: "UP",
+                                       view: 0, like: 0, reply: 0, ownerMid: nil)
+        precondition(BiliVideoDetail.creditsRows(detail: degraded).isEmpty,
+                     "a degraded leg without owner mid shows no credits")
+
+        // staff 形状整体漂移（对象/字符串）只丢贡献者，卡片照常解出。
+        let drifted = BiliVideoDetail.decode(
+            Data(#"{"code":0,"data":{"title":"t","owner":{"name":"A","mid":7},"staff":{"mid":1}}}"#.utf8))
+        precondition(drifted != nil && drifted?.staff.isEmpty == true,
+                     "a drifted staff shape drops silently without killing the card")
+        let junkRows = BiliVideoDetail.decode(
+            Data(#"{"code":0,"data":{"title":"t","owner":{"name":"A","mid":7},"staff":[1,"x",null]}}"#.utf8))
+        precondition(junkRows != nil && junkRows?.staff.isEmpty == true,
+                     "non-object staff rows drop; the card survives")
     }
 
     /// feat 145 简介时间戳 (BiliVideoDetail.descSegments): the parse the

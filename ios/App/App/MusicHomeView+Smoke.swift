@@ -1098,6 +1098,13 @@ extension MusicHomeView {
             // 铁律, 不吃 206 的 ack)。
             print("HARNESS libraryPlayNextProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLibraryPlayNextProbe() }
+        }, staffCreditsProbe: {
+            // 208-staff-credits (feat 208) 尾窗: 207 移交链尾后 200 同构的
+            // 净零双拍——直注 staff-bearing view 详情 (行2 mid 字符串+无
+            // title 双证), 贡献者区块触发器走真按钮路径推空间页 sheet;
+            // 门走 207 restored marker (双门分离铁律, 不吃 207 的 ack)。
+            print("HARNESS staffCreditsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runStaffCreditsProbe() }
         })
     }
 
@@ -7253,7 +7260,69 @@ extension MusicHomeView {
         print("HARNESS libraryPlayNextProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
         player.note("library play next probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "207-library-play-next-restored")
-        // 链尾 finishSmoke 由本窗收笔 (206 承接单点兜底铁律)。
+        // 链尾 finishSmoke 已移交 208-staff-credits (摘调用不是写注释)。
+    }
+
+    // 208-staff-credits (feat 208 联合投稿贡献者): 207 移交链尾后的双拍
+    // 净零探测——200-detail-owner-link 同构。等 207 restored marker (双门
+    // 契约, 208 是新链尾), 直注 staff-bearing view 详情 (行1 credits
+    // mid=7 title=UP主; 行2 mid 字符串 "99" 无 title——同一 fixture 同时
+    // 证 flexibleUInt64 字符串双兼容与角色缺省回退「联合投稿」), 详情卡
+    // 贡献者区块 onAppear 武装首行触发器, probe 触发真 Button action:
+    // presentedSheet = .spaceVideos(credits, 7)。拍1 走 model 侧
+    // creditsRows 重算 (61 同源重算契约), 拍2 走空间页 sheet 推入证据。
+    // 还原=收 sheet+触发器出站同口清零+重注 200 的 145 族 bare 详情。
+    // 无网络腿。
+    func runStaffCreditsProbe() async {
+        print("HARNESS staffCreditsProbe: waiting for 207 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("207-library-play-next-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 注入 staff-bearing 详情: 行2 mid 走字符串形状 (int8 序列化同款),
+        // 行2 无 title 键走角色回退; 行1 UP主 title 直通。
+        let fixture = """
+        {"code":0,"data":{"owner":{"name":"credits","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[],"desc":"","staff":[{"mid":7,"name":"credits","title":"UP主"},{"mid":"99","name":"Alto"}]}}
+        """
+        player.harnessSetArchiveDetailJSON(fixture)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let rows = player.playingArchive?.detail.map { BiliVideoDetail.creditsRows(detail: $0) } ?? []
+        player.note("staff credits planted rows=" + String(rows.count) + " names=" + rows.map(\.name).joined(separator: ",") + " expected=2 credits,Alto")
+        player.note("staff credits roles=" + rows.map(\.role).joined(separator: ",") + " expected=UP主,联合投稿")
+        // 拍1: 触发器武装即拍 (区块在常驻视频详情卡上, 播放页是基础表面)。
+        let armed = TestHarness.staffCreditsTrigger != nil
+        player.note("staff credits trigger armed=" + String(armed) + " expected=true")
+        TestHarness.writeMarker(mode: "smoke", name: "208-staff-credits")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("208-staff-credits") { cont.resume() }
+        }
+        // 拍2: 触发首行真 action, presentedSheet 换成空间页 sheet=推入证据
+        // (note 链是跨机判据), mid=7 直入无解析腿。
+        TestHarness.staffCreditsTrigger?()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let pushed = player.presentedSheet?.id ?? "nil"
+        player.note("staff credits pushed id=" + pushed + " expected=spaceVideos-credits-7")
+        TestHarness.writeMarker(mode: "smoke", name: "208-staff-credits-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("208-staff-credits-settled") { cont.resume() }
+        }
+        // 还原净零: 收 sheet + 触发器出站同口清零 + 重注 200 的 145 族 bare
+        // 详情 (staff 键消失, 贡献者区块回落 owner 单行面即基线)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let bare = """
+        {"code":0,"data":{"owner":{"name":"stamps","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[],"desc":""}}
+        """
+        player.harnessSetArchiveDetailJSON(bare)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        TestHarness.staffCreditsTrigger = nil
+        player.note("staff credits probe done restored sheet=nil trigger=nil")
+        TestHarness.writeMarker(mode: "smoke", name: "208-staff-credits-restored")
+        // 链尾 finishSmoke 由本窗收笔 (207 承接单点兜底铁律)。
         TestHarness.finishSmoke()
     }
 

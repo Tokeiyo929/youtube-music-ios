@@ -402,6 +402,33 @@ struct BiliVideoTag: Equatable, Decodable {
     }
 }
 
+/// view 响应 data.staff[] 的一行：联合投稿贡献者（feat 208）。单主
+/// 视频没有 staff 键；行内字段宽容，mid 数字/字符串双兼容（Postgres
+/// 同款 int8 序列化形状），name 缺失或 mid 无效的行由构造点门卫剔除。
+struct BiliVideoStaffRow: Equatable, Decodable {
+    let mid: UInt64
+    let name: String
+    /// 贡献者角色（API 的 title 字段：UP主/主唱/和声……）。
+    let role: String
+    let face: String
+
+    enum CodingKeys: String, CodingKey { case mid, name, title, face }
+
+    init(from decoder: Decoder) throws {
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self) else {
+            mid = 0
+            name = ""
+            role = ""
+            face = ""
+            return
+        }
+        mid = BiliVideoDetail.flexibleUInt64(c, .mid) ?? 0
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        role = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        face = (try? c.decodeIfPresent(String.self, forKey: .face)) ?? ""
+    }
+}
+
 struct BiliVideoDetail: Equatable {
     let title: String
     let pic: URL?
@@ -424,6 +451,23 @@ struct BiliVideoDetail: Equatable {
     /// 视频简介（view 响应的 data.desc，feat 145 时间戳跳转）。
     /// 降级腿没有 desc，默认空串让构造点零改动。
     var desc: String = ""
+    /// 联合投稿贡献者（view 响应的 data.staff，feat 208）。降级腿与
+    /// 单主视频都没有 staff，默认空数组让构造点零改动。
+    var staff: [BiliVideoStaffRow] = []
+
+    /// 贡献者显示行（feat 208）：联合投稿用 staff 全列，单主视频回退
+    /// owner 一行（角色「UP主」）；无 owner mid 的降级腿净零不显示。
+    /// staff 行角色缺省时兜底「联合投稿」。
+    static func creditsRows(detail: BiliVideoDetail)
+        -> [(mid: UInt64, name: String, role: String, face: String)] {
+        if !detail.staff.isEmpty {
+            return detail.staff.map {
+                ($0.mid, $0.name, $0.role.isEmpty ? "联合投稿" : $0.role, $0.face)
+            }
+        }
+        guard let mid = detail.ownerMid, mid > 0 else { return [] }
+        return [(mid, detail.ownerName, "UP主", "")]
+    }
 
     /// B 站播放页的计数格式：万/亿缩放，不足一万原样。与
     /// stripEmTags 同级纯函数，core 测试钉住边界。
@@ -548,10 +592,11 @@ struct BiliVideoDetail: Equatable {
                 var season: BiliSeason?
                 var pages: [BiliPage]
                 var tags: [BiliVideoTag]?
+                var staff: [BiliVideoStaffRow]?
                 let desc: String?
 
                 enum CodingKeys: String, CodingKey {
-                    case title, pic, owner, stat, pages, tags, desc
+                    case title, pic, owner, stat, pages, tags, staff, desc
                     case season = "ugc_season"
                 }
 
@@ -576,6 +621,10 @@ struct BiliVideoDetail: Equatable {
                     // 行门卫（id≠0 + 名非空白）在这里过。
                     let rawTags = (try? c.decodeIfPresent([BiliVideoTag].self, forKey: .tags)) ?? []
                     tags = rawTags.filter { $0.tagId != 0 && !$0.tagName.trimmingCharacters(in: .whitespaces).isEmpty }
+                    // 联合投稿同分P解耦：staff 形状漂移只丢贡献者行，
+                    // 不陪葬详情卡。行门卫（mid≠0 + name 非空 + mid 去重）
+                    // 在构造点过，行内坏值全零恰被滤掉。
+                    staff = try? c.decodeIfPresent([BiliVideoStaffRow].self, forKey: .staff)
                     // 简介纯文本：形状漂移（对象/数组）只丢简介行，不陪葬详情卡。
                     desc = (try? c.decodeIfPresent(String.self, forKey: .desc)) ?? nil
                 }
@@ -585,6 +634,16 @@ struct BiliVideoDetail: Equatable {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
               let detail = payload.data,
               let name = detail.owner?.name, !name.isEmpty else { return nil }
+        // 联合投稿行门卫：mid 无效/name 空白的行剔除，重复 mid 取首个
+        // （同人偶发多行同 mid，显示侧重复无意义）。单主视频天然空。
+        var seenMids = Set<UInt64>()
+        var staffRows: [BiliVideoStaffRow] = []
+        for row in (detail.staff ?? []) {
+            guard row.mid != 0,
+                  !row.name.trimmingCharacters(in: .whitespaces).isEmpty,
+                  seenMids.insert(row.mid).inserted else { continue }
+            staffRows.append(row)
+        }
         return BiliVideoDetail(
             title: detail.title ?? "",
             pic: detail.pic.flatMap(BiliSearch.httpsPic),
@@ -596,6 +655,7 @@ struct BiliVideoDetail: Equatable {
             pages: detail.pages,
             ownerMid: detail.owner?.mid.flatMap { UInt64(max(0, $0)) },
             tags: detail.tags ?? [],
+            staff: staffRows,
             desc: detail.desc ?? ""
         )
     }

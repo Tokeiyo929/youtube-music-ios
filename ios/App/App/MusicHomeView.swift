@@ -710,6 +710,12 @@ struct MusicHomeView: View {
         }
     }
 
+    // feat 208 贡献者行直开:mid 已在行里,免查详情;行门卫侧已保证
+    // 名字非空、mid 非零。
+    private func openOwnerSpace(mid: UInt64, name: String) {
+        player.presentedSheet = .spaceVideos(name, mid)
+    }
+
     private var trackDetails: some View {
         VStack(spacing: 8) {
             videoDetailCard
@@ -953,6 +959,47 @@ struct MusicHomeView: View {
                                 descLineView(String(line))
                             }
                         }
+                    }
+                    // feat 208 联合投稿贡献者：对齐 YouTube Music 播放页的
+                    // credits 区。联合视频列 staff（每行标角色），单主视频
+                    // 回退 owner 一行「UP主」；行可点直开对应 UP 主的空间
+                    // 页 sheet，无 owner mid 的降级腿净零不显示。
+                    let credits = BiliVideoDetail.creditsRows(detail: detail)
+                    if !credits.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("贡献者")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(PlayerStyle.muted)
+                            ForEach(credits, id: \.mid) { row in
+                                Button {
+                                    openOwnerSpace(mid: row.mid, name: row.name)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text(row.name)
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                            .underline()
+                                        Text(row.role)
+                                            .font(.caption2)
+                                            .foregroundStyle(PlayerStyle.muted)
+                                    }
+                                    .lineLimit(1)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("打开 UP 主 \(row.name) 的空间")
+                            }
+                        }
+                        .onAppear {
+                            // feat 208 harness 武装：贡献者区在详情卡上常驻，
+                            // 触发器挂区块自身，闭包直进首行同一真源
+                            // openOwnerSpace(mid:name:)（200 同构）。
+                            if let first = credits.first {
+                                TestHarness.staffCreditsTrigger = {
+                                    openOwnerSpace(mid: first.mid, name: first.name)
+                                }
+                            }
+                        }
+                        .onDisappear { TestHarness.staffCreditsTrigger = nil }
                     }
                 }
             }
