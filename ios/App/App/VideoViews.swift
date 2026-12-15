@@ -704,7 +704,7 @@ struct DrivingModeView: View {
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 24)
-                ScrubSlider(model: model, showsTimeLabels: true, touchHeight: 44)
+                ScrubSlider(model: model, touchHeight: 44)
                 HStack(spacing: 18) {
                     Button(action: { model.seekRelative(-10) }) {
                         Image(systemName: "gobackward.10")
@@ -785,24 +785,38 @@ struct VideoFullscreenView: View {
         let stored = UserDefaults.standard.double(forKey: "danmaku_font_scale")
         return DanmakuSettings.fontScales.contains(stored) ? stored : 1.0
     }()
-    /// 92's scrub bubble: non-nil while a horizontal drag is live — the
-    /// drag's current offset in seconds. The bubble rides center-screen
-    /// even with the chrome hidden (the drag never re-shows the controls),
-    /// the seek only lands on release, and a locked surface swallows the
-    /// drag like it swallows every tap.
-    @State private var scrubOffset: Double?
-    @State private var scrubOrigin: Double?
-    @State private var scrubSelection: UUID?
+    private struct SurfaceScrub {
+        let selection: UUID
+        let origin: Double
+        let duration: Double
+        let width: Double
+        var offset: Double
+
+        var target: Double {
+            PlaybackState.scrubTarget(elapsed: origin, offset: offset, duration: duration)
+        }
+
+        func offset(at translation: CGFloat) -> Double {
+            PlaybackState.dragSeconds(anchorX: 0, currentX: translation, width: width, duration: duration)
+        }
+    }
+
+    @State private var surfaceScrub: SurfaceScrub?
+    @State private var ignoresDrag = false
     @State private var isTimelineScrubbing = false
     @GestureState private var isSurfaceDragging = false
+    @State private var lastControlTap = UUID()
 
-    private var shouldHideControls: Bool {
-        showsControls && model.isPlaying && !isLocked && !showsDanmakuSettings
-            && !isTimelineScrubbing && scrubOffset == nil && model.capturedFrame == nil
+    private var hideControlsRequest: UUID? {
+        guard showsControls, model.isPlaying, !model.isBuffering, !isLocked,
+              !showsDanmakuSettings, !isTimelineScrubbing, surfaceScrub == nil,
+              model.capturedFrame == nil else { return nil }
+        return lastControlTap
     }
 
     private var allowsSurfaceScrubbing: Bool {
-        model.mode == .video && model.duration > 0 && !isLocked && !showsDanmakuSettings && model.capturedFrame == nil
+        model.mode == .video && model.duration > 0 && !isLocked && !isTimelineScrubbing
+            && !showsDanmakuSettings && model.capturedFrame == nil
     }
 
     /// feat 104 发弹幕：走 BiliDirectClient 与评论同一 mutations 门禁；
@@ -881,9 +895,7 @@ struct VideoFullscreenView: View {
                 // the finger is down — current time → landing time in the
                 // shared clock format. Hit-testing off so the drag keeps
                 // flowing underneath it.
-                Text(PlaybackState.scrubBubble(elapsed: scrubOrigin ?? model.elapsedSeconds,
-                                               offset: offset,
-                                               duration: model.duration))
+                Text(PlaybackState.scrubBubble(elapsed: scrub.origin, offset: scrub.offset, duration: scrub.duration))
                     .font(.title3.monospacedDigit().weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 18).padding(.vertical, 10)
@@ -918,6 +930,7 @@ struct VideoFullscreenView: View {
                 .transition(.opacity)
             } else if showsControls {
                 controls
+                    .simultaneousGesture(TapGesture().onEnded { lastControlTap = UUID() })
                     .transition(.opacity)
             }
             if showsDanmakuSettings {
@@ -1000,28 +1013,27 @@ struct VideoFullscreenView: View {
                     .transition(.opacity)
             }
         }
-        .task(id: shouldHideControls) {
-            guard shouldHideControls else { return }
-            do {
-                try await Task.sleep(for: .seconds(3))
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, shouldHideControls else { return }
+        .task(id: hideControlsRequest) {
+            guard let request = hideControlsRequest else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled, request == hideControlsRequest else { return }
             withAnimation(.easeInOut(duration: 0.2)) { showsControls = false }
         }
         .onChange(of: isSurfaceDragging) { _, dragging in
             if !dragging { clearSurfaceScrub() }
         }
-        .onChange(of: model.trackSelection) { _, _ in scrubOffset = nil }
+        .onChange(of: model.trackSelection) { _, _ in
+            cancelSurfaceScrub()
+            lastControlTap = UUID()
+        }
         .onChange(of: allowsSurfaceScrubbing) { _, allowed in
-            if !allowed {
-                scrubOffset = nil
-                scrubOrigin = nil
-            }
+            if !allowed { cancelSurfaceScrub() }
+        }
+        .onChange(of: model.isPlaying) { _, playing in
+            if !playing && !isLocked { showsControls = true }
         }
         .onChange(of: model.isResolveFailed) { _, failed in
-            if failed { showsControls = true }
+            if failed && !isLocked { showsControls = true }
         }
         .onAppear {
             // feat 46's drill: 37-danmaku-persist arms the persisted
@@ -1072,7 +1084,8 @@ struct VideoFullscreenView: View {
             // so a user-driven re-presentation never bubbles on its own.
             if let armed = UserDefaults.standard.object(forKey: "fullscreen_scrub_armed") as? Double {
                 UserDefaults.standard.removeObject(forKey: "fullscreen_scrub_armed")
-                withAnimation(.easeInOut(duration: 0.2)) { scrubOffset = armed }
+                surfaceScrub = SurfaceScrub(selection: model.trackSelection, origin: model.elapsedSeconds,
+                                            duration: model.duration, width: 1, offset: armed)
                 model.note("scrub drill armed")
             }
             // feat 95 截图: prime the pixel sink at presentation so the
@@ -1102,22 +1115,26 @@ struct VideoFullscreenView: View {
                     DragGesture(minimumDistance: 20)
                         .updating($isSurfaceDragging) { _, dragging, _ in dragging = true }
                         .onChanged { value in
-                            if scrubSelection == nil { scrubSelection = model.trackSelection }
-                            guard allowsSurfaceScrubbing, scrubSelection == model.trackSelection else { return }
-                            if scrubOrigin == nil {
-                                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                                scrubOrigin = model.elapsedSeconds
+                            guard allowsSurfaceScrubbing, !ignoresDrag else { return }
+                            if surfaceScrub == nil {
+                                guard abs(value.translation.width) > abs(value.translation.height) else {
+                                    ignoresDrag = true
+                                    return
+                                }
+                                surfaceScrub = SurfaceScrub(selection: model.trackSelection,
+                                                            origin: model.livePlaybackSeconds,
+                                                            duration: model.duration,
+                                                            width: max(proxy.size.width, 1), offset: 0)
                             }
-                            scrubOffset = PlaybackState.dragSeconds(anchorX: 0, currentX: value.translation.width,
-                                                                    width: max(proxy.size.width, 1), duration: model.duration)
+                            guard let scrub = surfaceScrub, scrub.selection == model.trackSelection else { return }
+                            surfaceScrub?.offset = scrub.offset(at: value.translation.width)
                         }
                         .onEnded { value in
                             defer { clearSurfaceScrub() }
-                            guard allowsSurfaceScrubbing, let origin = scrubOrigin,
-                                  scrubSelection == model.trackSelection else { return }
-                            let offset = PlaybackState.dragSeconds(anchorX: 0, currentX: value.translation.width,
-                                                                   width: max(proxy.size.width, 1), duration: model.duration)
-                            model.seek(to: PlaybackState.scrubTarget(elapsed: origin, offset: offset, duration: model.duration))
+                            guard allowsSurfaceScrubbing, !ignoresDrag, var scrub = surfaceScrub,
+                                  scrub.selection == model.trackSelection else { return }
+                            scrub.offset = scrub.offset(at: value.translation.width)
+                            model.seek(to: scrub.target)
                         }
                 )
         }
@@ -1125,10 +1142,14 @@ struct VideoFullscreenView: View {
         .accessibilityHidden(true)
     }
 
+    private func cancelSurfaceScrub() {
+        surfaceScrub = nil
+        ignoresDrag = isSurfaceDragging
+    }
+
     private func clearSurfaceScrub() {
-        scrubOffset = nil
-        scrubOrigin = nil
-        scrubSelection = nil
+        surfaceScrub = nil
+        ignoresDrag = false
     }
 
     private var controls: some View {
@@ -1270,22 +1291,14 @@ struct VideoFullscreenView: View {
                     .accessibilityLabel("A-B 循环")
                     Spacer()
                 }
-                ScrubSlider(model: model, onScrubbingChanged: { isTimelineScrubbing = $0 })
-                HStack(spacing: 12) {
-                    Text(elapsed).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
-                    Spacer()
-                    PlaybackToggleButton(model: model, size: 44, iconSize: 18, tint: .white)
-                    Spacer()
-                    Text(total).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
-                }
+                ScrubSlider(model: model, touchHeight: 44, showsPlaybackButton: true,
+                            surfacePreview: surfaceScrub?.target, onScrubbingChanged: { isTimelineScrubbing = $0 })
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
     }
 
-    private var elapsed: String { PlaybackState.clockText(model.elapsedSeconds) }
-    private var total: String { PlaybackState.clockText(model.duration) }
 }
 
 /// feat 95 截图分享: the fullscreen surface's share overlay — the captured

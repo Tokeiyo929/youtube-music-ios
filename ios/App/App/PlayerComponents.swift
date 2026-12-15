@@ -195,23 +195,35 @@ struct ScrubSlider: View {
     }
 
     let model: MusicPlayerModel
-    var showsTimeLabels = false
     var touchHeight: CGFloat = 32
+    var showsPlaybackButton = false
+    var surfacePreview: Double?
     var onScrubbingChanged: ((Bool) -> Void)?
     @GestureState private var preview: Double? = nil
+
+    private var fraction: Double {
+        if let preview { return preview }
+        if let surfacePreview, model.duration > 0 { return min(max(surfacePreview / model.duration, 0), 1) }
+        return model.progress
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             slider
-            if showsTimeLabels {
-                HStack {
-                    Text(PlaybackState.clockText((preview ?? model.progress) * model.duration))
-                    Spacer()
-                    Text(PlaybackState.clockText(model.duration))
+            HStack {
+                Text(PlaybackState.clockText(fraction * model.duration))
+                    .accessibilityHidden(true)
+                Spacer()
+                Text(PlaybackState.clockText(model.duration))
+                    .accessibilityHidden(true)
+            }
+            .font(showsPlaybackButton ? .caption.monospacedDigit() : .caption2.monospacedDigit())
+            .foregroundStyle(PlayerStyle.muted)
+            .frame(minHeight: showsPlaybackButton ? 44 : nil)
+            .overlay {
+                if showsPlaybackButton {
+                    PlaybackToggleButton(model: model, size: 44, iconSize: 18, tint: .white)
                 }
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(PlayerStyle.muted)
-                .accessibilityHidden(true)
             }
         }
         .onChange(of: preview != nil) { _, scrubbing in onScrubbingChanged?(scrubbing) }
@@ -221,7 +233,6 @@ struct ScrubSlider: View {
     private var slider: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let fraction = preview ?? model.progress
             let buffered = min(max(model.bufferedProgress, 0), 1)
             let context = ScrubContext(selection: model.trackSelection, mode: model.mode)
             ZStack(alignment: .leading) {
@@ -248,18 +259,6 @@ struct ScrubSlider: View {
             )
             .id(context)
             .disabled(model.duration == 0)
-            .overlay(alignment: .bottom) {
-                if let preview, !showsTimeLabels {
-                    Text(PlaybackState.clockText(preview * model.duration))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.9))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(.black.opacity(0.55), in: Capsule())
-                        .offset(y: 16)
-                        .allowsHitTesting(false)
-                }
-            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("播放进度")
             .accessibilityValue(PlaybackState.clockText(fraction * model.duration))

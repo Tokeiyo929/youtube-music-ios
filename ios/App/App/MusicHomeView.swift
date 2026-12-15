@@ -1092,7 +1092,7 @@ struct MusicHomeView: View {
 
     private var playbackControls: some View {
         VStack(spacing: 2) {
-            ScrubSlider(model: player, showsTimeLabels: true)
+            ScrubSlider(model: player)
                 .padding(.horizontal, PlayerStyle.sidePadding)
             // feat 107 弹幕高能条: B站 progress bar's density miniature,
             // gated on the persisted toggle — the bucket computation only
