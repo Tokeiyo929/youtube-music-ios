@@ -1793,3 +1793,64 @@ enum ShortcutRoute: Equatable {
         return .plain(text: query)
     }
 }
+
+/// feat 177 (扫码登录): passport 二维码登录的三个纯解码面，Foundation
+/// 纯，L1 零网络可钉。generate/poll 都只消费 data 节点（code 顶层是
+/// 平台成功位，非 0 时 data 可能缺失，generate 的有效载荷总在 data）。
+/// code 数字/字符串双兼容照家族规则（B 站各端点漂移同款）。
+struct BiliQRCodePayload: Equatable {
+    var qrURL: String
+    var key: String
+
+    /// /x/passport-login/web/qrcode/generate 的 data 节点：url 是二维码
+    /// 内容（含 https://passport.bilibili.com 前缀），qrcode_key 是轮询
+    /// 凭据。url 空、key 空任一即坏形态返回 nil，不编造。
+    static func decode(_ data: Data) -> BiliQRCodePayload? {
+        guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dataNode = payload["data"] as? [String: Any],
+              let url = dataNode["url"] as? String, !url.isEmpty,
+              let key = dataNode["qrcode_key"] as? String, !key.isEmpty else { return nil }
+        return BiliQRCodePayload(qrURL: url, key: key)
+    }
+}
+
+/// poll 轮询响应的最小域：code 语义按现行 web qrcode login 端点——
+/// 86101 未扫码、86090 已扫码未确认、86038 已失效、0 登录成功。
+/// message 是服务端短句，UI 直接展示不脑补。
+struct BiliQRLoginState: Equatable {
+    var code: Int
+    var message: String
+
+    static func decode(_ data: Data) -> BiliQRLoginState? {
+        guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dataNode = payload["data"] as? [String: Any] else { return nil }
+        let raw = dataNode["code"]
+        var code: Int?
+        if let i = raw as? Int { code = i }
+        if let s = raw as? String, let i = Int(s) { code = i }
+        guard let c = code else { return nil }
+        let message = (dataNode["message"] as? String) ?? (dataNode["msg"] as? String) ?? ""
+        return BiliQRLoginState(code: c, message: message)
+    }
+
+    /// 状态机：confirmed 落凭据停轮询，expired 换码重生成，waiting/
+    /// scanned 继续轮询，其余全 unknown（带服务端 message 出 note 证据）。
+    var phase: BiliQRLoginPhase {
+        switch code {
+        case 0: return .confirmed
+        case 86038: return .expired
+        case 86090: return .scanned
+        case 86101: return .waiting
+        default: return .unknown(message)
+        }
+    }
+}
+
+/// 等价于 poll 的 code 但不含数值——UI 分支只看这里，钉测枚举每支。
+enum BiliQRLoginPhase: Equatable {
+    case waiting
+    case scanned
+    case confirmed
+    case expired
+    case unknown(String)
+}

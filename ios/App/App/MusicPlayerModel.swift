@@ -123,6 +123,11 @@ final class MusicPlayerModel {
     /// probe raises the same flag the tap gesture sets.
     var isCoverZoomPresented = false
 
+    /// feat 177 (扫码登录): AccountView 内部把 QR 页推上导航栈的旗 —
+    /// 人点「扫码登录」入口和 smoke probe 走同一条 navigationDestination
+    /// 呈现路径 (sheet-in-sheet 推进, 非独立 sheet, 不进 presentedSheet)。
+    var isQRLoginPresented = false
+
     var shouldLoadSubtitles: Bool {
         (mode == .video && isSubtitlesOn) || (track.lyrics.isEmpty && presentedSheet?.id == PlayerSheet.lyrics.id)
     }

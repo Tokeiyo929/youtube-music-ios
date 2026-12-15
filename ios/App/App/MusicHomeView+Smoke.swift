@@ -1274,6 +1274,12 @@ extension MusicHomeView {
             // 还原清档净零; done.txt 单点终局承接 (171 承接 169)。
             print("HARNESS audioCellularProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAudioCellularProbe() }
+        }, qrLoginProbe: {
+            // 177-qr-login (feat 177) 尾窗: 171 移交链尾后走双拍——账号页
+            // sheet 内推 QR 页真跑 generate 腿 (拍1), 收页回账号页 (拍2);
+            // 凭据零触碰; done.txt 单点终局承接 (177 承接 171)。
+            print("HARNESS qrLoginProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQRLoginProbe() }
         })
     }
 
@@ -7522,9 +7528,54 @@ extension MusicHomeView {
         }
         // 还原净零: 根页无呈现残留, 蜂窝档已在拍2 清除。双门分离:
         // restore 末尾写 -restored marker (族规=首拍名)——done.txt
-        // 单点终局承接 (171 承接 169), 链尾最后一只 finishSmoke。
+        // 单点终局承接 (177 承接 171)。
         player.note("cellular probe done restored live=\(player.preferredCellularQuality ?? -1) expected=-1")
         TestHarness.writeMarker(mode: "smoke", name: "171-audio-cellular-restored")
+    }
+
+    /// 177-qr-login: 扫码登录净零双拍——账号页 sheet 内 navigationDestination
+    /// 推进 (非独立 sheet), 拍1 真跑 generate 腿 (免签名端点, CoreImage 现渲
+    /// 200pt 位图, 视图自报 note), 拍2 收页回账号页; 无扫描就没有 confirmed,
+    /// 轮询随视图消失取消, 凭据零触碰。done.txt 单点终局承接 (177 承接 171),
+    /// 链尾最后一只 finishSmoke。
+    func runQRLoginProbe() async {
+        // 链门: 171 的 restored marker (双门分离契约)。
+        print("HARNESS qrLoginProbe: waiting for 171 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("171-audio-cellular-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 账号页与 QR 推进旗跨 launch 均不持久, 呈现态先归零再开拍。
+        if player.isQRLoginPresented {
+            player.isQRLoginPresented = false
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 拍1: 开账号页 sheet, 等挂载稳了再推 QR 页——视图 .task 自跑
+        // generate→poll 循环, 二维码现渲后视图自报 note。
+        player.isAccountPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.isQRLoginPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("qr login presented live=\(player.isQRLoginPresented) expected=true")
+        TestHarness.writeMarker(mode: "smoke", name: "177-qr-login")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("177-qr-login") { cont.resume() }
+        }
+        // 拍2: 收 QR 页回账号页——.task 随视图消失取消轮询腿零残留,
+        // onChange 自动重读身份 (navInfo 免签名读腿)。
+        player.isQRLoginPresented = false
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("qr login settled live=\(player.isQRLoginPresented) expected=false")
+        TestHarness.writeMarker(mode: "smoke", name: "177-qr-login-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("177-qr-login-settled") { cont.resume() }
+        }
+        // 还原净零: 收账号页 sheet, 凭据零触碰。双门分离: restore 末尾写
+        // -restored marker (族规=首拍名)——done.txt 单点终局承接 (177 承接 171),
+        // 链尾最后一只 finishSmoke。
+        player.isAccountPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("qr login probe done restored live=\(player.isQRLoginPresented) expected=false")
+        TestHarness.writeMarker(mode: "smoke", name: "177-qr-login-restored")
         TestHarness.finishSmoke()
     }
 

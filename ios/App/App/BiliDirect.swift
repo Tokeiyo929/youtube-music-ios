@@ -2081,6 +2081,53 @@ final class BiliDirectClient {
         throw BiliDirectError.badNavResponse
     }
 
+    // MARK: - feat 177 扫码登录
+
+    /// /x/passport-login/web/qrcode/generate：免签名免登录端点，返回二
+    /// 维码内容 + 轮询凭据。解码走 BiliQRCodePayload（core 纯函数，钉测
+    /// 覆盖漂移形状），坏形态按家族惯例留 600 字节 stdout 证据再抛。
+    func qrGenerate() async throws -> BiliQRCodePayload {
+        let url = URL(string: "https://passport.bilibili.com/x/passport-login/web/qrcode/generate")!
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://passport.bilibili.com/login")
+        )
+        guard let payload = BiliQRCodePayload.decode(data) else {
+            print("QR generate decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badQRResponse
+        }
+        return payload
+    }
+
+    /// 轮询 poll：waiting/scanned/expired 直接回状态由 UI 继续转；confirmed
+    /// 时登录 cookie（SESSDATA/bili_jct/DedeUserID 等）以 Set-Cookie 回到
+    /// 响应，session=.shared 自动入 HTTPCookieStorage.shared——按响应 URL
+    /// 取回三枚域 .bilibili.com 的 cookie 落凭据。直接读 allHeaderFields
+    /// 的 Set-Cookie 会踩 iOS 多头合并成逗号串的坑（SESSDATA 值本身含
+    /// 逗号，切不回去），所以只走 cookie 库；取不到显式 qrCookiesMissing，
+    /// 不静默装成功。
+    func qrPoll(key: String) async throws -> BiliQRLoginState {
+        var comps = URLComponents(string: "https://passport.bilibili.com/x/passport-login/web/qrcode/poll")!
+        comps.queryItems = [URLQueryItem(name: "qrcode_key", value: key)]
+        let url = comps.url!
+        let (data, _) = try await session.data(
+            for: request(url: url, referer: "https://passport.bilibili.com/login")
+        )
+        guard let state = BiliQRLoginState.decode(data) else {
+            print("QR poll decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badQRResponse
+        }
+        guard state.phase == .confirmed else { return state }
+        let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
+        let named = Dictionary(uniqueKeysWithValues: cookies.map { ($0.name, $0.value ?? "") })
+        guard let sessdata = named["SESSDATA"], !sessdata.isEmpty,
+              let jct = named["bili_jct"], !jct.isEmpty else {
+            throw BiliDirectError.qrCookiesMissing
+        }
+        BiliSessdataKey.save(sessdata)
+        BiliJctKey.save(jct)
+        return state
+    }
+
     /// 评论列表：x/v2/reply/main 的 cursor 翻页。老分页接口 x/v2/reply
     /// 现在只回热评 3 条且 pn/ps 翻页全空（2026-12-05 探针），main 是
     /// 现行端点且免 wbi 签名。oid 只认 aid，而端上全链路只携带 bvid，
@@ -2322,6 +2369,10 @@ enum BiliDirectError: Error {
     case badFavResponse
     case needLogin
     case badBvid
+    case badQRResponse
+    /// poll 回 code=0 但共享 cookie 库里找不到 SESSDATA/bili_jct——
+    /// 登录成功却拿不到凭据的形状，UI 出可读错误而不是静默装成功。
+    case qrCookiesMissing
 }
 
 // MARK: - BV↔AV 纯数学转换

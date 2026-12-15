@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
 
 /// 封面的进程级内存图层：AsyncImage 没有任何内存缓存，每次重新出现都要
 /// 走一遍异步加载跳变（URLCache 命中也一样），列表滚动时封面先灰后亮。
@@ -610,12 +612,24 @@ struct AccountView: View {
                 NavigationLink("B 站字幕登录") {
                     SubtitleLoginView()
                 }
+                // feat 177: 人点入口和 smoke probe 走同一条旗驱动推进。
+                Button {
+                    player.isQRLoginPresented = true
+                } label: {
+                    Label("扫码登录", systemImage: "qrcode")
+                }
             } footer: {
                 Text("SESSDATA 在浏览器登录 B 站后的 Cookie 里。未登录也能浏览，登录后解锁 CC 字幕与评论点赞。")
             }
             }
             .navigationTitle("账号")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: Binding(
+                get: { player.isQRLoginPresented },
+                set: { player.isQRLoginPresented = $0 }
+            )) {
+                BiliQRLoginView()
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") {
@@ -626,6 +640,10 @@ struct AccountView: View {
             }
         }
         .task { if account == nil { await refresh() } }
+        // 扫码登录确认后返回自动重读身份——不依赖用户记得点「刷新身份」。
+        .onChange(of: player.isQRLoginPresented) { _, isPresented in
+            if !isPresented { Task { await refresh() } }
+        }
     }
 
     private func refresh() async {
@@ -635,6 +653,109 @@ struct AccountView: View {
         } catch {
             loadFailed = true
         }
+    }
+}
+
+/// feat 177 (扫码登录): passport 二维码登录面。generate 出真二维码
+/// (CoreImage 现渲), 轮询腿每 2s 打 poll 端点: waiting/scanned 留在页
+/// 面, expired 自动换码重生成, confirmed 停轮询并把登录成功落状态行
+/// (凭据已在 qrPoll 落库, 返回账号页 onChange 自动重读身份)。全程
+/// 免签名端点, 轮询是读操作, 无扫描就只是等待+失效重生成。
+struct BiliQRLoginView: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @State private var qrImage: UIImage?
+    @State private var status = "正在获取二维码…"
+    @State private var confirmed = false
+
+    var body: some View {
+        Form {
+            Section {
+                HStack {
+                    Spacer()
+                    if let qrImage {
+                        Image(uiImage: qrImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 200, height: 200)
+                            .accessibilityLabel("登录二维码")
+                    } else {
+                        ProgressView()
+                            .frame(width: 200, height: 200)
+                    }
+                    Spacer()
+                }
+            } header: {
+                Text("哔哩哔哩")
+            } footer: {
+                Text("用手机 B 站客户端扫码即可登录，凭据只保存在本机。二维码约 3 分钟失效，失效后会自动刷新。")
+            }
+            Section {
+                LabeledContent("状态", value: status)
+                if confirmed {
+                    Button("返回账号页") { player.isQRLoginPresented = false }
+                }
+            }
+        }
+        .navigationTitle("扫码登录")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await runLoginLoop() }
+    }
+
+    /// generate→poll 循环。视图消失 (.task 取消) 即停; confirmed 后
+    /// 停轮询留在成功面, 由用户返回。
+    private func runLoginLoop() async {
+        let client = BiliDirectClient.shared
+        while !Task.isCancelled && !confirmed {
+            let payload: BiliQRCodePayload
+            do {
+                payload = try await client.qrGenerate()
+            } catch {
+                status = "二维码获取失败，5 秒后重试…"
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                continue
+            }
+            qrImage = Self.makeQR(payload.qrURL)
+            player.note("qr login generated img=\(qrImage != nil) urlch=\(payload.qrURL.count)")
+            status = "等待扫描…"
+            let key = payload.key
+            while !Task.isCancelled && !confirmed {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if Task.isCancelled || confirmed { break }
+                do {
+                    let state = try await client.qrPoll(key: key)
+                    switch state.phase {
+                    case .confirmed:
+                        confirmed = true
+                        status = "登录成功，返回账号页即可看到新身份。"
+                    case .expired:
+                        status = "二维码已失效，重新生成…"
+                    case .scanned:
+                        status = state.message.isEmpty ? "已扫描，请在手机上确认" : state.message
+                    case .waiting:
+                        status = "等待扫描…"
+                    case .unknown(let m):
+                        status = m.isEmpty ? "未知状态" : m
+                    }
+                    // expired 跳出内层去重生成, 其余状态继续转。
+                    if state.phase == .expired { break }
+                } catch {
+                    status = "轮询失败，继续尝试…"
+                }
+            }
+        }
+    }
+
+    /// CoreImage 现渲二维码: 按 200pt 目标整比放大出位图, 避免
+    /// UIImage(ciImage:) 点尺寸漂移; 生成失败回 nil 走 ProgressView 面。
+    static func makeQR(_ text: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let base = filter.outputImage, !base.extent.isEmpty else { return nil }
+        let scale = 200.0 / base.extent.width
+        let scaled = base.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let cg = CIContext().createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 

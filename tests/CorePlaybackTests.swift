@@ -120,6 +120,7 @@ struct CorePlaybackTests {
         playlistBackupChecks()
         cloudBackupChecks()
         biliNavDecodeChecks()
+        biliQRLoginChecks()
         searchScopeChecks()
         versionFilterChecks()
         queueStoreChecks()
@@ -3523,6 +3524,59 @@ struct CorePlaybackTests {
         precondition(strAccount?.mid == 6610942, "a string-shaped mid decodes through the tolerant branch too")
 
         precondition(BiliNavAccount.decode(Data("<html>gaia challenge</html>".utf8)) == nil, "challenge HTML decodes nil")
+    }
+
+    /// Bilibili QR login decode + phase machine (feat 177): generate
+    /// hands back its url/key pair and refuses hollow shapes, poll is
+    /// numeric/string dual-compat with msg fallback, and every phase
+    /// branch is enumerated so the UI switch can't silently rot.
+    static func biliQRLoginChecks() {
+        let generated = Data("""
+        {"code":0,"message":"0","data":{"url":"https://passport.bilibili.com/h2-app-web/qrcode/-login?qr_code=abc123","qrcode_key":"abc123"}}
+        """.utf8)
+        let payload = BiliQRCodePayload.decode(generated)
+        precondition(payload != nil, "the generate wire decodes its data node")
+        precondition(payload?.qrURL == "https://passport.bilibili.com/h2-app-web/qrcode/-login?qr_code=abc123", "the qr url passes through verbatim")
+        precondition(payload?.key == "abc123", "the qrcode_key passes through verbatim")
+
+        let hollowURL = Data("""
+        {"code":0,"message":"0","data":{"url":"","qrcode_key":"abc123"}}
+        """.utf8)
+        precondition(BiliQRCodePayload.decode(hollowURL) == nil, "an empty url refuses to decode")
+        precondition(BiliQRCodePayload.decode(Data("<html>challenge</html>".utf8)) == nil, "challenge HTML decodes nil")
+
+        let waiting = Data("""
+        {"code":0,"message":"0","data":{"code":86101,"message":"未扫码"}}
+        """.utf8)
+        let waitState = BiliQRLoginState.decode(waiting)
+        precondition(waitState?.code == 86101, "the numeric poll code passes through")
+        precondition(waitState?.phase == .waiting, "86101 maps to waiting")
+
+        let scanned = Data("""
+        {"code":0,"message":"0","data":{"code":"86090","message":"已扫码 未确认"}}
+        """.utf8)
+        let scanState = BiliQRLoginState.decode(scanned)
+        precondition(scanState?.code == 86090, "a string-shaped poll code decodes through the tolerant branch")
+        precondition(scanState?.phase == .scanned, "86090 maps to scanned")
+
+        let expired = Data("""
+        {"code":0,"message":"0","data":{"code":86038,"message":"二维码已失效"}}
+        """.utf8)
+        precondition(BiliQRLoginState.decode(expired)?.phase == .expired, "86038 maps to expired")
+
+        let confirmed = Data("""
+        {"code":0,"message":"0","data":{"code":0,"message":"","url":"https://link.bilibili.com/p/landing/page?par=..."}}
+        """.utf8)
+        let doneState = BiliQRLoginState.decode(confirmed)
+        precondition(doneState?.phase == .confirmed, "code 0 maps to confirmed")
+        precondition(doneState?.message == "", "a blank message decodes empty rather than failing")
+
+        let msgFallback = Data("""
+        {"code":0,"message":"0","data":{"code":99999}}
+        """.utf8)
+        let oddState = BiliQRLoginState.decode(msgFallback)
+        precondition(oddState?.phase == .unknown(""), "an unenumerated code maps to unknown with empty text")
+        precondition(BiliQRLoginState.decode(Data("<html>challenge</html>".utf8)) == nil, "challenge HTML decodes nil")
     }
 
     /// Search filter chips (PlaybackState.searchPasses + labels): a blank
