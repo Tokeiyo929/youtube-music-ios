@@ -813,37 +813,6 @@ struct BiliQRLoginView: View {
     }
 }
 
-/// feat 107 弹幕高能条: the density miniature under the player page's
-/// scrubber — one bar per time bucket, height normalized against the
-/// busiest bucket. Rendered straight off `DanmakuHeat.buckets` so the
-/// shape read lives in the core-pinned function and this view only draws.
-/// An empty bucket array (no archive, no finite duration, or the toggle
-/// off upstream) collapses to nothing rather than a flat line.
-struct DanmakuHeatStrip: View {
-    @Environment(MusicPlayerModel.self) private var player
-
-    var body: some View {
-        if player.danmakuHeatOn, !player.danmaku.isEmpty, player.duration > 0 {
-            bars(DanmakuHeat.buckets(danmaku: player.danmaku, duration: player.duration))
-        }
-    }
-
-    @ViewBuilder
-    private func bars(_ buckets: [Double]) -> some View {
-        if !buckets.isEmpty {
-            HStack(alignment: .bottom, spacing: 1.5) {
-                ForEach(buckets.indices, id: \.self) { index in
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(Color.white.opacity(0.55))
-                        .frame(height: max(2, 18 * buckets[index]))
-                }
-            }
-            .frame(height: 18, alignment: .bottom)
-            .accessibilityLabel("弹幕高能条")
-        }
-    }
-}
-
 /// 片5 (关于页): PlayerSheet.about 的内容面——版本行 + 数据来源说明。
 /// 自包 NavigationStack + 完成 按钮（sheet-bare-presentation 教训），
 /// 呈现契约与账号页同族：播放设置"关于"入口置旗，smoke probe 走

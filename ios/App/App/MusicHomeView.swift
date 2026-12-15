@@ -1110,8 +1110,6 @@ struct MusicHomeView: View {
         VStack(spacing: 2) {
             ScrubSlider(model: player)
                 .padding(.horizontal, PlayerStyle.sidePadding)
-            DanmakuHeatStrip()
-                .padding(.horizontal, PlayerStyle.sidePadding)
             HStack(spacing: 0) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                     .accessibilityValue(player.isShuffle ? "开启" : "关闭")

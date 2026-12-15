@@ -108,540 +108,6 @@ private struct SubtitleOverlayView: View {
     }
 }
 
-private struct DanmakuOverlayView: View {
-    let model: MusicPlayerModel
-    let danmaku: [Danmaku]
-    /// The settings drawer's live values, passed down so the overlay stays
-    /// a pure renderer: the drawer owns the state, this view only obeys.
-    var opacity: Double = 1.0
-    var window: Double = DanmakuLayout.window
-    var allowScrolling = true
-    var allowTop = true
-    var allowBottom = true
-    /// The drawer's 屏蔽词 list, passed down like the other settings so the
-    /// overlay stays a pure renderer: entries whose text contains any of
-    /// these keywords never reach the lane grid.
-    var blockedKeywords: [String] = []
-    /// feat 168 发送者屏蔽, passed down like the keywords so a blocked
-    /// user's comments never reach the lane grid either — the block is
-    /// room-wide, not a list-only trick.
-    var blockedSenders: Set<String> = []
-    /// The drawer's 密度 cap, passed down like the other settings: after
-    /// the mode and keyword filters, only the earliest-arriving entries up
-    /// to this count render. 0 = 不限.
-    var densityCap: Int = 0
-    /// The drawer's 字号 scale, passed down like the other settings: the
-    /// comment glyph renders at fontScaledSize(base 15pt, scale).
-    var fontScale: Double = 1.0
-    /// feat 48 弹幕校时: the whole comment timeline shifts by this offset
-    /// at the sample point (positive delays), passed down like the other
-    /// settings so the overlay stays a pure renderer.
-    var timelineOffset: Double = 0.0
-    /// feat 90 显示区域: the drawer's area ratio, passed down like the
-    /// other settings — lanes the ratio no longer admits never render.
-    var areaRatio: Double = 1.0
-    /// The lane grid: 15pt text plus breathing room. The view itself sits
-    /// inside the safe area, so lane 0 clears the notch and the bottom
-    /// fixed lane clears the home indicator without extra math; edgeInset
-    /// only adds breathing room inside that frame.
-    private let laneHeight: CGFloat = 26
-    private let edgeInset: CGFloat = 12
-
-    var body: some View {
-        let lanes = DanmakuSettings.areaLanes(ratio: areaRatio, total: DanmakuLayout.laneCount)
-        VideoOverlayClock(model: model, fps: 30) { now in
-            let seconds = DanmakuSettings.shiftedClock(now, offset: timelineOffset)
-            let visible = DanmakuLayout.entries(on: danmaku, at: seconds, window: window, limit: densityCap) { comment, lane in
-                (comment.mode == 4 || lane < lanes)
-                    && DanmakuSettings.allows(mode: comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom)
-                    && DanmakuSettings.survivesSender(comment.sender, blocked: blockedSenders)
-                    && DanmakuSettings.survivesKeywords(comment.text, blocked: blockedKeywords)
-            }
-            GeometryReader { proxy in
-                ZStack {
-                    ForEach(visible, id: \.id) { entry in
-                        commentLabel(for: entry.comment)
-                            .position(position(for: entry, size: proxy.size))
-                    }
-                }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
-    private func commentLabel(for comment: Danmaku) -> some View {
-        let channels = DanmakuLayout.colorChannels(for: comment.color)
-        return Text(comment.text)
-            .font(.system(size: DanmakuSettings.fontScaledSize(base: 15, scale: fontScale), weight: .medium))
-            .foregroundStyle(Color(red: channels.red, green: channels.green, blue: channels.blue))
-            .opacity(DanmakuSettings.renderedOpacity(base: 1.0, setting: opacity))
-            .lineLimit(1)
-            .shadow(color: .black.opacity(0.6), radius: 1.5)
-    }
-
-    /// Center coordinates for one entry: scroll modes (1-3) drift right to
-    /// left across exactly the window's span; bottom/top-fixed comments sit
-    /// static in their lane's row, mirrored from the matching edge.
-    private func position(for entry: DanmakuEntry, size: CGSize) -> CGPoint {
-        let laneY = edgeInset + laneHeight * (CGFloat(entry.lane) + 0.5)
-        switch entry.comment.mode {
-        case 4:
-            return CGPoint(x: size.width / 2, y: size.height - laneY)
-        case 5:
-            return CGPoint(x: size.width / 2, y: laneY)
-        default:
-            let progress = DanmakuLayout.progress(elapsed: entry.elapsed, window: window)
-            return CGPoint(x: size.width * (1 - CGFloat(progress)), y: laneY)
-        }
-    }
-}
-
-private struct DanmakuSettingsDrawer: View {
-    let onClose: () -> Void
-    @Binding var showsDanmaku: Bool
-    @Binding var opacity: Double
-    @Binding var speed: Double
-    @Binding var allowScrolling: Bool
-    @Binding var allowTop: Bool
-    @Binding var allowBottom: Bool
-    /// The 密度 cap, same session-local family as opacity/speed: tapping
-    /// the chip steps 不限 → ¼屏 → ½屏 → ¾屏 and back.
-    @Binding var densityCap: Int
-    /// The 字号 scale, same session-local family as density: tapping the
-    /// chip cycles 标准 → 大 → 小 → 标准, and the overlay renders at the
-    /// scaled size.
-    @Binding var fontScale: Double
-    /// feat 48 校时 offset: persisted on the model like opacity/speed —
-    /// a corrected sync survives relaunch, so the chip writes through the
-    /// model's setter instead of a session-local channel.
-    @Binding var offset: Double
-    /// feat 90 显示区域: persisted on the model like 校时 — the chip
-    /// writes through the model's setter instead of a session-local
-    /// channel, so the band survives relaunch.
-    @Binding var areaRatio: Double
-    /// feat 107 高能条: persisted on the model like 显示区域 — the chip
-    /// flips the player page's density strip through the model's setter,
-    /// so the choice survives relaunch.
-    @Binding var heatOn: Bool
-    /// The 屏蔽词 list lives on the model (persisted), so the drawer reads a
-    /// snapshot and hands add/remove back through closures — same shape as
-    /// the queue sheet's model handoffs.
-    let keywords: [String]
-    let onAddKeyword: (String) -> Void
-    let onRemoveKeyword: (String) -> Void
-    /// feat 104 发弹幕: the draft/hint live in the fullscreen view's
-    /// session-local state; the drawer only renders the row and hands
-    /// the send back through the closure — the keyword block's shape.
-    @Binding var danmakuDraft: String
-    let danmakuSendHint: String?
-    let isSendingDanmaku: Bool
-    let onSendDanmaku: (Int, Int) -> Void
-    /// feat 144 弹幕列表: the playing track's comments, passed down like
-    /// the keywords snapshot so the panel renders what the room said; the
-    /// expanded flag lives in the fullscreen view's session-local state
-    /// (the drill arms it) and the seek hands back through the closure —
-    /// the drawer owns no playback state.
-    let danmaku: [Danmaku]
-    @Binding var showsList: Bool
-    let onSeek: (Double) -> Void
-    /// feat 168 发送者屏蔽: the blocked senders snapshot plus the toggle
-    /// closure — the list row's 屏蔽 button flips one user, and the
-    /// keyword-style chip row unblocks (the list filters blocked senders
-    /// out, so the chips are the only way back).
-    let blockedSenders: Set<String>
-    let onToggleSender: (String) -> Void
-    /// feat 169 列表合并相同内容: persisted on the model like 高能条 —
-    /// the chip writes through the model's setter, so the choice survives
-    /// relaunch and the list re-derives on the next render.
-    @Binding var mergeOn: Bool
-    @State private var keywordDraft = ""
-    // feat 105 发送行的色板/模式选择：会话态不持久化（B 站网页同构），
-    // 关抽屉即复位；发送闭包把两个值一起带走。
-    @State private var danmakuColor = 16777215
-    @State private var danmakuMode = 1
-
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                if showsList {
-                    Button {
-                        showsList = false
-                    } label: {
-                        Image(systemName: "chevron.left").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("返回弹幕设置")
-                }
-                Text(showsList ? "弹幕列表" : "弹幕设置").font(.headline)
-                Spacer()
-                modeChip(showsDanmaku ? "弹幕开" : "弹幕关", isOn: showsDanmaku) {
-                    showsDanmaku.toggle()
-                }
-                .accessibilityLabel(showsDanmaku ? "关闭弹幕" : "打开弹幕")
-                Button(action: onClose) {
-                    Image(systemName: "xmark").frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("关闭弹幕面板")
-            }
-            .foregroundStyle(.white)
-            if showsList {
-                chipRow(title: "合并相同内容", label: mergeOn ? "开" : "关") { mergeOn.toggle() }
-                danmakuListSection
-            } else {
-                ScrollView {
-                    settings
-                }
-                .scrollDismissesKeyboard(.interactively)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color.black.opacity(0.9), in: RoundedRectangle(cornerRadius: 18))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
-    }
-
-    private var settings: some View {
-        VStack(spacing: 12) {
-            sendSection
-            Button {
-                showsList = true
-            } label: {
-                HStack {
-                    Text("弹幕列表")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .font(.subheadline)
-            .foregroundStyle(.white)
-            chipRow(title: "不透明度", label: DanmakuSettings.opacityLabel(for: opacity)) {
-                opacity = DanmakuSettings.nextOpacity(after: opacity)
-            }
-            chipRow(title: "滚动速度", label: DanmakuSettings.speedLabel(for: speed)) {
-                speed = DanmakuSettings.nextSpeed(after: speed)
-            }
-            chipRow(title: "弹幕密度", label: DanmakuSettings.densityLabel(for: densityCap)) {
-                densityCap = DanmakuSettings.nextDensityCap(after: densityCap)
-            }
-            chipRow(title: "弹幕字号", label: DanmakuSettings.fontScaleLabel(for: fontScale)) {
-                fontScale = DanmakuSettings.nextFontScale(after: fontScale)
-            }
-            chipRow(title: "弹幕校时", label: DanmakuSettings.offsetLabel(for: offset)) {
-                offset = DanmakuSettings.nextOffset(after: offset)
-            }
-            chipRow(title: "显示区域", label: DanmakuSettings.areaLabel(for: areaRatio)) {
-                areaRatio = DanmakuSettings.nextAreaRatio(after: areaRatio)
-            }
-            chipRow(title: "高能条", label: heatOn ? "开" : "关") {
-                heatOn.toggle()
-            }
-            HStack(spacing: 10) {
-                modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
-                modeChip("顶部", isOn: allowTop) { allowTop.toggle() }
-                modeChip("底部", isOn: allowBottom) { allowBottom.toggle() }
-                Spacer()
-            }
-            keywordSection
-        }
-    }
-
-    private var danmakuListSection: some View {
-        let rows = DanmakuSettings.listRows(danmaku, blocked: keywords, senders: blockedSenders,
-                                            offset: offset, merge: mergeOn)
-        return Group {
-            if rows.isEmpty {
-                Text(danmaku.isEmpty ? "这条视频还没有弹幕" : "没有符合当前筛选条件的弹幕")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 10)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(rows.indices, id: \.self) { index in
-                            let row = rows[index]
-                            HStack(spacing: 10) {
-                                Button {
-                                    onSeek(row.seconds)
-                                    onClose()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Text(PlaybackState.clockText(row.seconds))
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(.white.opacity(0.6))
-                                        let channels = DanmakuLayout.colorChannels(for: row.color)
-                                        Text(row.text)
-                                            .font(.caption)
-                                            .foregroundStyle(Color(red: channels.red, green: channels.green, blue: channels.blue))
-                                            .lineLimit(1)
-                                        Spacer(minLength: 0)
-                                    }
-                                }
-                                // feat 169: the merged run's size badge —
-                                // only runs above one carry it, so the
-                                // unmerged list renders byte-identical.
-                                if row.dupCount > 1 {
-                                    Text("x\(row.dupCount)")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.white.opacity(0.7))
-                                }
-                                // feat 168: the dm attribute line's sender,
-                                // dimmed like the clock; the 屏蔽 capsule
-                                // flips one user out of the list (the seek
-                                // tap stays on the row's own Button).
-                                if !row.sender.isEmpty {
-                                    Text(row.sender)
-                                        .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.5))
-                                        .lineLimit(1)
-                                    Button {
-                                        onToggleSender(row.sender)
-                                    } label: {
-                                        Text("屏蔽")
-                                            .font(.caption2)
-                                            .foregroundStyle(.white.opacity(0.8))
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Color.white.opacity(0.15), in: Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.vertical, 5)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxHeight: .infinity)
-    }
-
-    /// B站's 屏蔽词 block: an input row committing on return or the plus
-    /// button, then the newest-first chips with per-chip ✕. Chips carry
-    /// lineLimit(1) without minimumScaleFactor — that combo evaporates CJK
-    /// glyphs (run 4714…), and a keyword shorter than its capsule never
-    /// needs scaling.
-    private var keywordSection: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text("屏蔽词")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
-                Spacer()
-                if !keywords.isEmpty {
-                    Text("\(keywords.count)/\(LocalDanmakuKeywordStore.limit)")
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.5))
-                }
-            }
-            HStack(spacing: 8) {
-                TextField("添加屏蔽词", text: $keywordDraft)
-                    .font(.subheadline)
-                    .foregroundStyle(.white)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .onSubmit(commitKeyword)
-                Button(action: commitKeyword) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.white)
-                }
-                .accessibilityLabel("添加屏蔽词")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-            if !keywords.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], alignment: .leading, spacing: 8) {
-                    ForEach(keywords, id: \.self) { word in
-                        HStack(spacing: 4) {
-                            Text(word)
-                                .font(.caption)
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Button {
-                                onRemoveKeyword(word)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
-                            }
-                            .accessibilityLabel("移除屏蔽词 \(word)")
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.15), in: Capsule())
-                    }
-                }
-            }
-            // feat 168 已屏蔽用户: same chip shape as the keywords — the
-            // list hides blocked senders' rows, so these capsules are the
-            // only way back. Set iteration is unordered; sorted() keeps
-            // the grid stable across renders.
-            if !blockedSenders.isEmpty {
-                HStack {
-                    Text("已屏蔽用户")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
-                    Spacer()
-                    Text("\(blockedSenders.count)")
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.5))
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], alignment: .leading, spacing: 8) {
-                    ForEach(blockedSenders.sorted(), id: \.self) { sender in
-                        HStack(spacing: 4) {
-                            Text(sender)
-                                .font(.caption)
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Button {
-                                onToggleSender(sender)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
-                            }
-                            .accessibilityLabel("解除屏蔽 \(sender)")
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.15), in: Capsule())
-                    }
-                }
-            }
-        }
-    }
-
-    private func commitKeyword() {
-        let word = keywordDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !word.isEmpty else { return }
-        onAddKeyword(word)
-        keywordDraft = ""
-    }
-
-    /// feat 104 发弹幕 block: B站's send row hosts the draft TextField
-    /// plus a send button; the hint line reports the deterministic
-    /// outcome (未登录 / 拒绝 / 已发送). CommentsView's send contract
-    /// mirrored — the draft only clears on .ok, and the smoke lane's
-    /// trigger registers on the field's appear exactly like the comment
-    /// input bar.
-    private var sendSection: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text("发弹幕")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
-                Spacer()
-            }
-            HStack(spacing: 8) {
-                TextField("发个弹幕见证当下", text: $danmakuDraft)
-                    .font(.subheadline)
-                    .foregroundStyle(.white)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.send)
-                    .onSubmit { onSendDanmaku(danmakuColor, danmakuMode) }
-                    .disabled(isSendingDanmaku)
-                Button { onSendDanmaku(danmakuColor, danmakuMode) } label: {
-                    Text(isSendingDanmaku ? "发送中" : "发送")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isSendingDanmaku ? .white.opacity(0.4) : .white)
-                }
-                .disabled(isSendingDanmaku || !DanmakuPost.isSendable(danmakuDraft))
-                .accessibilityLabel("发送弹幕")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-            // feat 105 色板与模式行：八色圆点（选中加白描边环）+ 三模式
-            // capsule，全在发送框下一行；通道折色复用 DanmakuSettings 的
-            // 同一渲染真源，发的颜色和 overlay 里看到的完全一致。
-            HStack(spacing: 10) {
-                ForEach(DanmakuPost.colorPalette, id: \.color) { entry in
-                    Button {
-                        danmakuColor = entry.color
-                    } label: {
-                        let channels = DanmakuLayout.colorChannels(for: entry.color)
-                        Circle()
-                            .fill(Color(red: channels.red, green: channels.green, blue: channels.blue))
-                            .frame(width: 20, height: 20)
-                            .overlay(Circle().stroke(
-                                danmakuColor == entry.color ? Color.white : Color.clear, lineWidth: 2))
-                    }
-                    .accessibilityLabel("弹幕颜色\(entry.name)")
-                }
-                Spacer()
-                ForEach(DanmakuPost.modeOptions, id: \.value) { option in
-                    Button {
-                        danmakuMode = option.value
-                    } label: {
-                        Text(option.name)
-                            .font(.caption2.weight(danmakuMode == option.value ? .bold : .regular))
-                            .foregroundStyle(danmakuMode == option.value ? .black : .white.opacity(0.7))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(
-                                danmakuMode == option.value ? Color.white : Color.white.opacity(0.15),
-                                in: Capsule())
-                    }
-                    .accessibilityLabel("弹幕模式\(option.name)")
-                }
-            }
-            if let hint = danmakuSendHint {
-                Text(hint)
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    /// smoke 车道的发送触发器：probe 预填草稿走真发送路径（CI 无
-    /// SESSDATA，未登录分支给确定文案并单次回报；真机无人挂载）。
-    /// feat 105 后 probe 同时指定色/模式，覆盖 styleRow 的默认白/滚动。
-    private func fireProbeSend(color: Int, mode: Int) {
-        danmakuDraft = "smoke probe draft"
-        danmakuColor = color
-        danmakuMode = mode
-        onSendDanmaku(color, mode)
-    }
-
-    private func chipRow(title: String, label: String, step: @escaping () -> Void) -> some View {
-        Button(action: step) {
-            HStack {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
-                Spacer()
-                Text(label)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(Color.white, in: Capsule())
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func modeChip(_ title: String, isOn: Bool, toggle: @escaping () -> Void) -> some View {
-        Button(action: toggle) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(isOn ? .black : .white.opacity(0.7))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(isOn ? Color.white : Color.white.opacity(0.15), in: Capsule())
-        }
-    }
-}
-
 /// Fullscreen video (YTM's expanded player): the playing AVPlayer
 /// re-presented edge-to-edge over black, letterboxed; a tap toggles the
 /// compact control overlay, which auto-hides like the system player's.
@@ -653,46 +119,6 @@ struct VideoFullscreenView: View {
     let model: MusicPlayerModel
     let onClose: () -> Void
     @State private var showsControls = true
-    /// Bilibili's danmaku toggle: session-local, defaulting on, so a user
-    /// who wants a clean picture can silence the overlay without touching
-    /// the archive fetch.
-    @State private var showsDanmaku = true
-    /// The settings drawer's live values: opacity/speed live on the model
-    /// (feat 46 — persisted, probe-reachable), the mode switches stay
-    /// session-local, and the overlay reads everything through the mount
-    /// below.
-    @State private var allowScrolling = true
-    @State private var allowTop = true
-    @State private var allowBottom = true
-    @State private var showsDanmakuSettings = false
-    /// feat 144 弹幕列表: session-local like the drawer itself — a
-    /// re-presentation starts collapsed, and the 144 drill arms it ahead
-    /// of the first onAppear.
-    @State private var showsList = false
-    /// 89's fullscreen lock (Bilibili's 锁定): session-local, so a
-    /// re-presentation starts unlocked. While locked the controls overlay
-    /// is replaced by the unlock button alone — the picture, the danmaku
-    /// and the captions keep playing, but no tap can re-show or dismiss
-    /// any overlay (the tap policy swallows everything), and the
-    /// auto-hide countdown stops mattering because the controls are not
-    /// rendered at all.
-    @State private var isLocked = false
-    @State private var danmakuDraft = ""
-    @State private var danmakuSendHint: String?
-    @State private var sendingSelection: UUID?
-    /// The 密度 cap seeds from the persisted probe channel so a probe can
-    /// arm it before this view is first presented (the drawer's own taps
-    /// stay session-local, same family as opacity/speed). Re-presenting
-    /// recreates this state, so the next open re-reads the key.
-    @State private var danmakuDensityCap = UserDefaults.standard.integer(forKey: "danmaku_density_cap")
-    /// The 字号 scale seeds from the persisted probe channel like the
-    /// density cap: a probe can arm it before the first presentation, and a
-    /// missing or foreign value falls back to 标准 so the label and the
-    /// rendered glyph never disagree.
-    @State private var danmakuFontScale = {
-        let stored = UserDefaults.standard.double(forKey: "danmaku_font_scale")
-        return DanmakuSettings.fontScales.contains(stored) ? stored : 1.0
-    }()
     private struct SurfaceScrub {
         let selection: UUID
         let origin: Double
@@ -716,45 +142,13 @@ struct VideoFullscreenView: View {
     @State private var lastControlTap = UUID()
 
     private var hideControlsRequest: UUID? {
-        guard showsControls, model.isPlaying, !model.isBuffering, !isLocked,
-              !showsDanmakuSettings, !isTimelineScrubbing, surfaceScrub == nil,
-              model.capturedFrame == nil else { return nil }
+        guard showsControls, model.isPlaying, !model.isBuffering,
+              !isTimelineScrubbing, surfaceScrub == nil else { return nil }
         return lastControlTap
     }
 
     private var allowsSurfaceScrubbing: Bool {
-        model.mode == .video && model.duration > 0 && !isLocked && !isTimelineScrubbing
-            && !showsDanmakuSettings && model.capturedFrame == nil
-    }
-
-    private func sendDanmaku(color: Int, mode: Int) {
-        let text = danmakuDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, sendingSelection == nil else { return }
-        let selection = model.trackSelection
-        let media = model.track.mediaID
-        let seconds = model.livePlaybackSeconds
-        let displayTime = DanmakuSettings.shiftedClock(seconds, offset: model.danmakuTimelineOffset)
-        sendingSelection = selection
-        danmakuSendHint = nil
-        Task { @MainActor in
-            let outcome = try? await BiliDirectClient.shared.postDanmaku(
-                bvid: media.bvid, cid: media.cid, seconds: seconds, text: text, color: color, mode: mode)
-            guard selection == model.trackSelection, selection == sendingSelection else { return }
-            sendingSelection = nil
-            switch outcome {
-            case .sent(let id):
-                danmakuDraft = ""
-                let comment = Danmaku(seconds: displayTime, mode: mode, color: color, text: text, dmid: id)
-                model.recordSentDanmaku(comment, selection: selection)
-                danmakuSendHint = "已发送 · \(DanmakuPost.colorName(for: color)) · \(DanmakuPost.modeName(for: mode))"
-            case .notLoggedIn:
-                danmakuSendHint = PlaybackState.biliLoginHint
-            case .rejected:
-                danmakuSendHint = "弹幕未被接受，请稍后再试"
-            case nil:
-                danmakuSendHint = "未能确认发送结果，草稿已保留"
-            }
-        }
+        model.mode == .video && model.duration > 0 && !isTimelineScrubbing
     }
 
     var body: some View {
@@ -762,34 +156,7 @@ struct VideoFullscreenView: View {
             Color.black.ignoresSafeArea()
             RemoteVideoView(player: model.videoPlayer, gravity: model.videoGravity)
                 .ignoresSafeArea()
-                // feat 91 画面调节: the three knobs grade the picture
-                // surface only — the overlay text rides above untouched,
-                // B站's adjustment never tints the comments. The additive
-                // brightness offset plus contrast/saturation multipliers
-                // come straight from the preset's params.
-                .brightness(model.pictureFilter.params.brightness)
-                .contrast(model.pictureFilter.params.contrast)
-                .saturation(model.pictureFilter.params.saturation)
             videoGestureSurface
-            // The comments ride above the picture, below the controls, and
-            // only when this track's archive actually has some. Safe-area
-            // respecting on purpose: run 47144469724's 05 capture showed
-            // lane 0 colliding with the status bar when the overlay went
-            // edge-to-edge, so the lanes now start below the notch.
-            if !model.danmaku.isEmpty, showsDanmaku {
-                DanmakuOverlayView(model: model, danmaku: model.danmaku,
-                                   opacity: model.danmakuOpacity,
-                                   window: DanmakuSettings.travelWindow(speedScale: model.danmakuSpeed),
-                                   allowScrolling: allowScrolling,
-                                   allowTop: allowTop,
-                                   allowBottom: allowBottom,
-                                   blockedKeywords: model.danmakuKeywords,
-                                   blockedSenders: model.danmakuBlockedSenders,
-                                   densityCap: danmakuDensityCap,
-                                   fontScale: danmakuFontScale,
-                                   timelineOffset: model.danmakuTimelineOffset,
-                                   areaRatio: model.danmakuAreaRatio)
-            }
             if model.isSubtitlesOn {
                 SubtitleOverlayView(model: model)
             }
@@ -801,114 +168,9 @@ struct VideoFullscreenView: View {
                     .background(Capsule().fill(Color.black.opacity(0.55)))
                     .allowsHitTesting(false)
             }
-            if isLocked {
-                // The lock's own button is the only thing on screen: B站's
-                // locked surface keeps a single unlock affordance at the
-                // top-left while the video, danmaku and captions continue
-                // underneath. A hidden lock would be a dead screen, so
-                // this button never auto-hides.
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isLocked = false
-                        showsControls = true
-                    }
-                    model.note("unlocked")
-                } label: {
-                    Image(systemName: "lock.open.fill")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(Color.black.opacity(0.4)))
-                }
-                .accessibilityLabel("解锁屏幕")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(16)
-                .transition(.opacity)
-            } else if showsControls && !showsDanmakuSettings {
+            if showsControls {
                 controls
                     .simultaneousGesture(TapGesture().onEnded { lastControlTap = UUID() })
-                    .transition(.opacity)
-            }
-            if showsDanmakuSettings {
-                DanmakuSettingsDrawer(onClose: closeDanmakuSettings,
-                                      showsDanmaku: $showsDanmaku,
-                                      // feat 46: opacity/speed round-trip
-                                      // through the model's persisted setters,
-                                      // so every chip tap lands in
-                                      // UserDefaults and survives relaunch.
-                                      opacity: Binding(get: { model.danmakuOpacity },
-                                                       set: { model.setDanmakuOpacity($0) }),
-                                      speed: Binding(get: { model.danmakuSpeed },
-                                                     set: { model.setDanmakuSpeed($0) }),
-                                      allowScrolling: $allowScrolling,
-                                      allowTop: $allowTop,
-                                      allowBottom: $allowBottom,
-                                      densityCap: $danmakuDensityCap,
-                                      fontScale: $danmakuFontScale,
-                                      // feat 48: 校时 rides the same
-                                      // persisted setters as opacity/speed,
-                                      // so the drawer's chip tap lands in
-                                      // UserDefaults and shifts the overlay
-                                      // on the next sample frame.
-                                      offset: Binding(get: { model.danmakuTimelineOffset },
-                                                      set: { model.setDanmakuTimelineOffset($0) }),
-                                      // feat 90: 显示区域 rides the same
-                                      // persisted-setter family as 校时, so
-                                      // the chip tap lands in UserDefaults
-                                      // and the lane cap re-derives on the
-                                      // next sample frame.
-                                      areaRatio: Binding(get: { model.danmakuAreaRatio },
-                                                         set: { model.setDanmakuAreaRatio($0) }),
-                                      // feat 107: 高能条 rides the same
-                                      // persisted-setter family as 显示区域,
-                                      // so the chip flip lands in
-                                      // UserDefaults and the player page's
-                                      // strip re-derives on the next render.
-                                      heatOn: Binding(get: { model.danmakuHeatOn },
-                                                      set: { model.setDanmakuHeatOn($0) }),
-                                      keywords: model.danmakuKeywords,
-                                      onAddKeyword: { model.addDanmakuKeyword($0) },
-                                      onRemoveKeyword: { model.removeDanmakuKeyword($0) },
-                                      // feat 104: the send row rides the
-                                      // fullscreen view's session-local
-                                      // draft/hint; the send itself goes
-                                      // through BiliDirectClient like 103's
-                                      // comments.
-                                      danmakuDraft: $danmakuDraft,
-                                      danmakuSendHint: danmakuSendHint,
-                                      isSendingDanmaku: sendingSelection != nil,
-                                      onSendDanmaku: { color, mode in sendDanmaku(color: color, mode: mode) },
-                                      // feat 144: the list panel renders the
-                                      // model's parsed comments and seeks
-                                      // through the model like the A-B loop;
-                                      // the expanded flag rides the
-                                      // fullscreen view's session-local
-                                      // state so the drill can arm it.
-                                      danmaku: model.danmaku,
-                                      showsList: $showsList,
-                                      onSeek: { model.seek(to: $0) },
-                                      // feat 168: the sender axis rides the
-                                      // model's persisted mirror like the
-                                      // keywords above.
-                                      blockedSenders: model.danmakuBlockedSenders,
-                                      onToggleSender: { model.toggleDanmakuSenderBlock($0) },
-                                      // feat 169: the merge toggle rides the
-                                      // same persisted-setter family as 高能条.
-                                      mergeOn: Binding(get: { model.danmakuListMerge },
-                                                       set: { model.setDanmakuListMerge($0) }) )
-                    .frame(maxWidth: 580)
-                    .padding(.top, 44)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if let frame = model.capturedFrame {
-                // feat 95 截图分享: the overlay rides above everything
-                // (it replaces the surface for the moment it is open) and
-                // closes through the model, so the probe and the button
-                // share one channel.
-                FrameShareOverlay(frame: frame,
-                                  onClose: {
-                                      withAnimation(.easeInOut(duration: 0.2)) { model.capturedFrame = nil }
-                                  })
                     .transition(.opacity)
             }
         }
@@ -922,10 +184,6 @@ struct VideoFullscreenView: View {
             if !dragging { clearSurfaceScrub() }
         }
         .onChange(of: model.trackSelection) { _, _ in
-            sendingSelection = nil
-            danmakuDraft = ""
-            danmakuSendHint = nil
-            if showsDanmakuSettings { closeDanmakuSettings() }
             cancelSurfaceScrub()
             lastControlTap = UUID()
         }
@@ -933,10 +191,10 @@ struct VideoFullscreenView: View {
             if !allowed { cancelSurfaceScrub() }
         }
         .onChange(of: model.isPlaying) { _, playing in
-            if !playing && !isLocked { showsControls = true }
+            if !playing { showsControls = true }
         }
         .onChange(of: model.isResolveFailed) { _, failed in
-            if failed && !isLocked { showsControls = true }
+            if failed { showsControls = true }
         }
         .onAppear {
             // 92's scrub drill: the same onAppear-consumes-the-key pattern
@@ -952,18 +210,8 @@ struct VideoFullscreenView: View {
                                             duration: model.duration, width: 1, offset: armed)
                 model.note("scrub drill armed")
             }
-            model.beginFrameCapture()
         }
-        .onDisappear { model.endFrameCapture() }
         .overlay { PlayerToast().environment(model) }
-    }
-
-    private func closeDanmakuSettings() {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            showsDanmakuSettings = false
-            showsList = false
-            showsControls = true
-        }
     }
 
     private var videoGestureSurface: some View {
@@ -971,14 +219,7 @@ struct VideoFullscreenView: View {
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    switch PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: showsDanmakuSettings, isLocked: isLocked) {
-                    case .dismissDrawer:
-                        closeDanmakuSettings()
-                    case .toggleControls:
-                        withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
-                    case .ignored:
-                        break
-                    }
+                    withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
                 }
                 .gesture(
                     DragGesture(minimumDistance: 20)
@@ -1031,57 +272,11 @@ struct VideoFullscreenView: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("退出全屏")
-                Button {
-                    // Locking freezes the surface: the controls hide and
-                    // the auto-hide countdown stops mattering because the
-                    // locked overlay renders only the unlock button. An
-                    // open drawer stays put — the locked tap policy
-                    // swallows everything, so B站's locked surface can
-                    // only be left via this button.
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isLocked = true
-                        showsControls = false
-                    }
-                    model.note("locked")
-                } label: {
-                    Image(systemName: "lock.fill")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("锁定屏幕")
                 Text(model.displayName(for: model.track))
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Spacer()
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { showsDanmaku.toggle() }
-                } label: {
-                    Image(systemName: showsDanmaku ? "bubble.left.fill" : "bubble.left")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel(showsDanmaku ? "关闭弹幕" : "打开弹幕")
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = true }
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("弹幕设置")
-                Button {
-                    model.captureVideoFrame()
-                } label: {
-                    Image(systemName: "camera.viewfinder")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("截图")
             }
             .padding(.horizontal, 16)
             Spacer()
@@ -1103,23 +298,6 @@ struct VideoFullscreenView: View {
                             .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
                     }
                     .accessibilityLabel("画面比例")
-                    // feat 91 画面调节: the cycle chip — 标准 → 鲜艳 →
-                    // 柔和 wraps. The tap writes through the model's
-                    // persisted setter so the grade survives relaunch, and
-                    // the picture layer re-grades on the next render pass;
-                    // the danmaku and captions above never re-grade with
-                    // it.
-                    Button {
-                        model.setPictureFilter(PlaybackState.nextPictureFilter(after: model.pictureFilter))
-                    } label: {
-                        Text(model.pictureFilter.rawValue)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
-                    }
-                    .accessibilityLabel("画面调节")
                     Button(action: model.cycleABLoop) {
                         Text(PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd))
                             .font(.caption.weight(.semibold))
@@ -1148,62 +326,4 @@ struct VideoFullscreenView: View {
         }
     }
 
-}
-
-/// feat 95 截图分享: the fullscreen surface's share overlay — the captured
-/// frame on a near-black backdrop with 分享 and 保存到相册. One-shot OS
-/// surfaces (ShareLink / UIImageWriteToSavedPhotosAlbum) plus the close
-/// button; the frame lives session-local on the model, so the overlay is
-/// never resurrected by a relaunch. A standalone struct keeps the
-/// type-check cliff away from VideoFullscreenView's body
-/// (queue-list-typecheck-cliff-extract-struct 同款).
-private struct FrameShareOverlay: View {
-    let frame: UIImage
-    let onClose: () -> Void
-
-    var body: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Text("画面截图")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(Color.white.opacity(0.2)))
-                }
-                .accessibilityLabel("关闭截图")
-            }
-            Image(uiImage: frame)
-                .resizable()
-                .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .frame(maxHeight: 320)
-            HStack(spacing: 12) {
-                ShareLink(item: Image(uiImage: frame),
-                          preview: SharePreview("视频画面", image: Image(uiImage: frame))) {
-                    Label("分享", systemImage: "square.and.arrow.up")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 20).padding(.vertical, 10)
-                        .background(Capsule().fill(Color.white))
-                }
-                Button {
-                    UIImageWriteToSavedPhotosAlbum(frame, nil, nil, nil)
-                } label: {
-                    Label("保存到相册", systemImage: "square.and.arrow.down")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 20).padding(.vertical, 10)
-                        .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
-                }
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(0.92).ignoresSafeArea())
-    }
 }

@@ -10,8 +10,6 @@ struct CorePlaybackTests {
         try await proxyChecks()
         lyricParserChecks()
         lockScreenLyricTextChecks()
-        danmakuParserChecks()
-        danmakuSettingsChecks()
         repeatDecisionChecks()
         manualSkipDecisionChecks()
         failureTextChecks()
@@ -27,7 +25,6 @@ struct CorePlaybackTests {
         favFolderPickerChecks()
         commentLikeChecks()
         commentPostChecks()
-        danmakuPostChecks()
         relationChecks()
         dataSaverChecks()
         queueReorderChecks()
@@ -47,22 +44,12 @@ struct CorePlaybackTests {
         localBlockedArtistStoreChecks()
         followedIndicesChecks()
         localFollowedArtistStoreChecks()
-        danmakuKeywordChecks()
-        danmakuKeywordStoreChecks()
         favoriteCommentStoreChecks()
         favoriteSortChecks()
         threadPagePlanChecks()
         reportReasonChecks()
         pinnedCommentChecks()
         commentSpaceMidChecks()
-        danmakuDensityChecks()
-        danmakuFontScaleChecks()
-        danmakuPersistChecks()
-        danmakuOffsetChecks()
-        danmakuHeatChecks()
-        danmakuListChecks()
-        danmakuSenderChecks()
-        danmakuMergeChecks()
         descTimestampsChecks()
         commentSegmentsChecks()
         emoteChecks()
@@ -128,9 +115,6 @@ struct CorePlaybackTests {
         brightnessDragChecks()
         volumeDragChecks()
         videoZoomChecks()
-        fullscreenLockChecks()
-        danmakuAreaChecks()
-        pictureFilterChecks()
         seekScrubChecks()
         playlistBackupChecks()
         cloudBackupChecks()
@@ -161,7 +145,6 @@ struct CorePlaybackTests {
         silenceStoreChecks()
         widgetCommandChecks()
         trackLinkChecks()
-        frameCaptureChecks()
         queueRemainderChecks()
         trackTimestampChecks()
         voiceQueryCleanupChecks()
@@ -1096,26 +1079,6 @@ struct CorePlaybackTests {
         precondition(CommentPost.isSendable("") == false, "empty is not sendable")
     }
 
-    static func danmakuPostChecks() {
-        precondition(DanmakuPost.payload(bvid: "BV17x411w7KC", cid: 42, seconds: 12.375, text: "hi", csrf: "jct", timestamp: 8) == "type=1&oid=42&bvid=BV17x411w7KC&progress=12375&msg=hi&mode=1&fontsize=25&color=16777215&rnd=8&csrf=jct", "part and playback position in milliseconds")
-        precondition(DanmakuPost.payload(bvid: "BV1", cid: 7, seconds: 0, text: "前方高能", csrf: "j", timestamp: 1) == "type=1&oid=7&bvid=BV1&progress=0&msg=%E5%89%8D%E6%96%B9%E9%AB%98%E8%83%BD&mode=1&fontsize=25&color=16777215&rnd=1&csrf=j", "danmaku body encodes CJK msg")
-        precondition(DanmakuPost.payload(bvid: "BV1", cid: 7, seconds: -1, text: "x", csrf: "j", color: 0xFE0302, mode: 5, timestamp: 9) == "type=1&oid=7&bvid=BV1&progress=0&msg=x&mode=5&fontsize=25&color=16646914&rnd=9&csrf=j", "danmaku body carries picked color/mode")
-        precondition(DanmakuPost.isSendable(" hi ") == true, "trimmed non-empty is sendable")
-        precondition(DanmakuPost.isSendable("   ") == false, "whitespace-only is not sendable")
-        // feat 105 色板/模式纯函数：八色板三个代表位 + 中文名查询，未知
-        // 值的兜底名（"自定义"/"滚动"）也要钉。
-        precondition(DanmakuPost.colorPalette.count == 8, "palette has eight colors")
-        precondition(DanmakuPost.colorPalette[0].color == 16777215 && DanmakuPost.colorPalette[0].name == "白", "palette head is packed white")
-        precondition(DanmakuPost.colorPalette[1].color == 16646914 && DanmakuPost.colorPalette[1].name == "红", "palette red is packed FE0302")
-        precondition(DanmakuPost.colorPalette[7].color == 15023016 && DanmakuPost.colorPalette[7].name == "粉", "palette tail is packed pink")
-        precondition(DanmakuPost.colorName(for: 16777215) == "白", "colorName hits palette")
-        precondition(DanmakuPost.colorName(for: 12345678) == "自定义", "colorName falls back for unknown")
-        precondition(DanmakuPost.modeOptions.map(\.value) == [1, 5, 4], "mode options are scroll/top/bottom")
-        precondition(DanmakuPost.modeName(for: 5) == "顶部", "modeName hits top")
-        precondition(DanmakuPost.modeName(for: 4) == "底部", "modeName hits bottom")
-        precondition(DanmakuPost.modeName(for: 99) == "滚动", "modeName falls back for unknown")
-    }
-
     /// feat 106 关注 UP主：RelationModify 纯函数面（fid/act/re_src 字段
     /// 顺序、act 枚举与兜底名）+ BiliRelation 的关注面派生（attribute
     /// 2/3 算已关注、0 未关注）与宽容解码（缺 data 归 nil）。
@@ -1522,8 +1485,7 @@ struct CorePlaybackTests {
     /// persists in the injected defaults suite, a second toggle removes
     /// (never duplicates) — flip semantics keyed by rpid alone, so a
     /// re-toggle of the same rpid with a drifted snapshot unfavorites
-    /// instead of resurrecting, and the danmaku block-sender store's key
-    /// stays untouched.
+    /// instead of resurrecting.
     static func favoriteCommentStoreChecks() {
         let suite = "coretest.favcom.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
@@ -1544,7 +1506,6 @@ struct CorePlaybackTests {
         let refreshed = FavoriteComment(rpid: "smoke-rpid-1", bvid: "BV1FT30Orphan0", uname: "路人甲", message: "前排", like: 7, action: 1, timeText: "3分钟前", avatarURL: nil)
         precondition(!LocalFavoriteCommentStore.toggle(refreshed, defaults: defaults), "a second toggle on a drifted snapshot still unfavorites")
         precondition(LocalFavoriteCommentStore.records(defaults: defaults).isEmpty, "the flip matches by rpid regardless of snapshot drift")
-        precondition(!LocalDanmakuBlockedSenderStore.isBlocked("路人甲", defaults: defaults), "the danmaku block store stays untouched")
     }
 
     /// feat 197 favorite-tab sorting: collected is the identity
@@ -1589,152 +1550,6 @@ struct CorePlaybackTests {
         precondition(ThreadPagePlan.hasMore(loaded: 25, total: 40), "a half-page thread still has more to load")
         precondition(!ThreadPagePlan.hasMore(loaded: 40, total: 40), "a fully loaded thread hides the pill")
         precondition(!ThreadPagePlan.hasMore(loaded: 20, total: 0), "a missing total (0) never offers the pill")
-    }
-
-    /// Danmaku keyword block (DanmakuSettings.survivesKeywords): the
-    /// substring any-of semantics the drawer's 屏蔽词 list runs on — a
-    /// comment survives only when no saved keyword appears inside its
-    /// text, and blank keywords can never silently nuke every comment.
-    static func danmakuKeywordChecks() {
-        precondition(
-            DanmakuSettings.survivesKeywords("前排", blocked: []),
-            "no keywords means every comment survives"
-        )
-        precondition(
-            !DanmakuSettings.survivesKeywords("前方高能", blocked: ["高能"]),
-            "a single keyword hit filters the comment"
-        )
-        precondition(
-            DanmakuSettings.survivesKeywords("前排围观", blocked: ["高能"]),
-            "a comment without any keyword survives"
-        )
-        precondition(
-            !DanmakuSettings.survivesKeywords("这集剧透太多了", blocked: ["233", "剧透", "awsl"]),
-            "one hit among several keywords is enough to filter"
-        )
-        precondition(
-            DanmakuSettings.survivesKeywords("233333", blocked: ["剧透", "awsl"]),
-            "zero hits among several keywords survives"
-        )
-        precondition(
-            !DanmakuSettings.survivesKeywords("DM01 高能预警", blocked: ["DM01"]),
-            "ASCII keywords match by substring too"
-        )
-        precondition(
-            DanmakuSettings.survivesKeywords("前排", blocked: [""]),
-            "a blank keyword never filters anything"
-        )
-        precondition(
-            DanmakuSettings.survivesKeywords("前排", blocked: ["", "  "]),
-            "an all-blank keyword list never filters anything"
-        )
-        precondition(
-            DanmakuSettings.survivesKeywords("", blocked: ["高能"]),
-            "an empty comment contains no keyword and survives"
-        )
-    }
-
-    /// feat 107 弹幕高能条 (DanmakuHeat.buckets): the density
-    /// normalization the player page's strip renders — equal time buckets,
-    /// peak-scaled heights, out-of-range comments dropped, and the
-    /// empty/zero-duration guards that hide the strip instead of drawing
-    /// a flat line.
-    static func danmakuListChecks() {
-        let kept: [Danmaku] = [
-            Danmaku(seconds: 2, mode: 1, color: 0x00A1D6, text: "first"),
-            Danmaku(seconds: 5, mode: 4, color: 0xFFFFFF, text: "second"),
-        ]
-        precondition(DanmakuSettings.listRows(kept, blocked: [], offset: 0) == [
-            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6),
-            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF),
-        ], "the pipeline passes healthy rows through verbatim in parser order")
-        precondition(DanmakuSettings.listRows(kept, blocked: [], offset: 3) == [
-            DanmakuSettings.DanmakuListRow(seconds: 5, text: "first", color: 0x00A1D6),
-            DanmakuSettings.DanmakuListRow(seconds: 8, text: "second", color: 0xFFFFFF),
-        ], "the listed clock rides the same +offset shift as the overlay")
-        precondition(DanmakuSettings.listRows(kept, blocked: [], offset: -3) == [
-            DanmakuSettings.DanmakuListRow(seconds: 2, text: "second", color: 0xFFFFFF),
-        ], "a negative shift drops the row whose onset lands before zero and keeps the rest")
-        precondition(DanmakuSettings.listRows(kept, blocked: [], offset: 1.7) == [
-            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6),
-            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF),
-        ], "a foreign offset sanitizes to 0s in the list too, the same gate the overlay rides")
-        precondition(DanmakuSettings.listRows(kept, blocked: ["second"], offset: 0) == [
-            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6),
-        ], "the keyword blocklist drops matching rows without dropping their neighbours")
-        precondition(DanmakuSettings.listRows(kept, blocked: [" "], offset: 0) == [
-            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6),
-            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF),
-        ], "a blank keyword is a no-op, not a match-all")
-        precondition(DanmakuSettings.listRows([], blocked: [], offset: 0) == [], "an empty source yields an empty list")
-    }
-
-    /// feat 168 发送者屏蔽: the sender axis — the parser carries the dm
-    /// attribute line's seventh field, the survivesSender gate drops exact
-    /// names while an empty sender always survives (the blank-keyword
-    /// no-op's mirror), the list panel filters rows by the blocked set,
-    /// and the store's toggle round-trips per-sender in an isolated suite.
-    static func danmakuSenderChecks() {
-        precondition(
-            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,1710000000,0,U00,101,0", text: "hi")?.sender == "U00",
-            "the parser carries the attribute line's seventh field as the sender"
-        )
-        precondition(
-            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,1710000000,0,,101,0", text: "hi")?.sender == "",
-            "an empty seventh field parses to an empty sender"
-        )
-        precondition(
-            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,1710000000,0", text: "hi") == nil,
-            "a truncated attribute line missing the sender drops out"
-        )
-        precondition(
-            DanmakuSettings.survivesSender("U00", blocked: []),
-            "no blocked senders means every comment survives"
-        )
-        precondition(
-            !DanmakuSettings.survivesSender("U00", blocked: ["U00"]),
-            "an exact sender name is filtered"
-        )
-        precondition(
-            DanmakuSettings.survivesSender("U01", blocked: ["U00"]),
-            "a different sender survives"
-        )
-        precondition(
-            DanmakuSettings.survivesSender("", blocked: ["", "U00"]),
-            "an empty sender always survives — a mangled store cannot nuke every comment"
-        )
-        precondition(
-            DanmakuSettings.survivesSender("高能", blocked: ["DM01"]),
-            "a CJK sender rides the same exact-name gate"
-        )
-        let kept: [Danmaku] = [
-            Danmaku(seconds: 2, mode: 1, color: 0x00A1D6, text: "first", sender: "U00"),
-            Danmaku(seconds: 5, mode: 4, color: 0xFFFFFF, text: "second", sender: "U01"),
-        ]
-        precondition(DanmakuSettings.listRows(kept, blocked: [], senders: ["U00"], offset: 0) == [
-            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF, sender: "U01"),
-        ], "the blocked-sender set drops exactly that user's rows")
-        precondition(
-            DanmakuSettings.listRows(kept, blocked: [], senders: ["U00", "U01"], offset: 0) == [],
-            "blocking both senders empties the list without touching the source"
-        )
-        precondition(DanmakuSettings.listRows(kept, blocked: [], senders: [], offset: 0) == [
-            DanmakuSettings.DanmakuListRow(seconds: 2, text: "first", color: 0x00A1D6, sender: "U00"),
-            DanmakuSettings.DanmakuListRow(seconds: 5, text: "second", color: 0xFFFFFF, sender: "U01"),
-        ], "an empty blocked-sender set keeps both rows with their senders")
-        let suite = "coretest.senders.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(!LocalDanmakuBlockedSenderStore.isBlocked("U00", defaults: defaults), "a fresh sender starts unblocked")
-        precondition(LocalDanmakuBlockedSenderStore.toggle("U00", defaults: defaults), "the first toggle blocks")
-        precondition(LocalDanmakuBlockedSenderStore.isBlocked("U00", defaults: defaults), "the block persists in the store")
-        precondition(!LocalDanmakuBlockedSenderStore.toggle("U00", defaults: defaults), "a second toggle unblocks")
-        precondition(!LocalDanmakuBlockedSenderStore.isBlocked("U00", defaults: defaults))
-        LocalDanmakuBlockedSenderStore.toggle("U01", defaults: defaults)
-        precondition(LocalDanmakuBlockedSenderStore.isBlocked("U01", defaults: defaults), "blocks are per-sender")
-        precondition(LocalDanmakuBlockedSenderStore.blockedSenders(defaults: defaults) == Set(["U01"]), "the snapshot reads back the persisted set")
     }
 
     /// feat 145 简介时间戳 (BiliVideoDetail.descSegments): the parse the
@@ -1992,115 +1807,6 @@ struct CorePlaybackTests {
             "missing credentials dominate a stray isLogin shape")
     }
 
-    static func danmakuMergeChecks() {
-        func entry(_ seconds: Double, _ text: String, sender: String = "U00") -> Danmaku {
-            Danmaku(seconds: seconds, mode: 1, color: 16777215, text: text, sender: sender)
-        }
-        // 同文本窗内折叠: 3 行 run 折成 1 行, dupCount 承载行长, 行头身份
-        // (seconds/sender) 保留——seek 落在房间第一次说它的时刻。
-        let run = DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(4, "DM00"), entry(9, "DM00")])
-        precondition(run.count == 1 && run[0].dupCount == 3,
-            "three same-text comments inside the window collapse into one row of three")
-        precondition(run[0].seconds == 0 && run[0].sender == "U00",
-            "the merged row keeps the run head's identity")
-        // 不同文本间隔夹着重复: 各自独立, 不跨文本折叠。
-        let mixed = DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(4, "DM01"), entry(8, "DM00")])
-        precondition(mixed.count == 3 && mixed.allSatisfy { $0.dupCount == 1 },
-            "different texts between the repeats keep every comment")
-        // 超 window 不折叠: 40-0 > 30。
-        let spaced = DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(40, "DM00")])
-        precondition(spaced.count == 2 && spaced[1].dupCount == 1,
-            "a repeat past the window opens a new row")
-        // 刻意钉门 (≤ 语义): 间隔恰等于 window 折叠, 30.1 不折叠。
-        precondition(DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(30, "DM00")]).count == 1,
-            "a repeat exactly at the window edge still collapses")
-        precondition(DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(30.1, "DM00")]).count == 2,
-            "a repeat just past the window edge opens a new row")
-        // 慢滴: 窗口按 run 头比较而非上一条——0/10/20 为一 run, 31-0>30
-        // 另起 run, 32 归入 31 的 run。
-        let drip = DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(10, "DM00"), entry(20, "DM00"), entry(31, "DM00"), entry(32, "DM00")])
-        precondition(drip.count == 2 && drip[0].dupCount == 3 && drip[1].dupCount == 2,
-            "the window counts from the run head, so a slow drip splits rows")
-        // 单条与空表: 单条 dupCount=1, 空表折叠为空。
-        let single = DanmakuSettings.mergedByContent([entry(5, "DM07")])
-        precondition(single.count == 1 && single[0].dupCount == 1, "a lone comment stays one row of one")
-        precondition(DanmakuSettings.mergedByContent([]).isEmpty, "an empty list merges to nothing")
-        // 列表通路: 合并源过 listRows, dupCount 进行体。
-        let rows = DanmakuSettings.listRows(DanmakuSettings.mergedByContent([entry(0, "DM00"), entry(2, "DM00"), entry(3, "DM01")]),
-                                            blocked: [], senders: [], offset: 0)
-        precondition(rows.count == 2 && rows[0].dupCount == 2 && rows[1].dupCount == 1,
-            "listRows carries the merged run size into the rows")
-        // 合并只看内容不看发送者: 不同 sender 同文本照样折叠。
-        precondition(DanmakuSettings.mergedByContent([entry(0, "DM00", sender: "U00"), entry(2, "DM00", sender: "U01")]).count == 1,
-            "merging is by text only, whatever the sender")
-    }
-
-    static func danmakuHeatChecks() {
-        func close(_ actual: [Double], _ expected: [Double]) -> Bool {
-            guard actual.count == expected.count else { return false }
-            return zip(actual, expected).allSatisfy { abs($0 - $1) < 1e-9 }
-        }
-        // Guards: an empty archive, a non-positive duration (the
-        // free-floating clock state), and a zero bucket count all hide
-        // the strip.
-        precondition(
-            DanmakuHeat.buckets(danmaku: [], duration: 100).isEmpty,
-            "an empty archive hides the strip"
-        )
-        precondition(
-            DanmakuHeat.buckets(danmaku: [Danmaku(seconds: 5, mode: 1, color: 0, text: "a")],
-                                duration: 0).isEmpty,
-            "a zero duration hides the strip"
-        )
-        precondition(
-            DanmakuHeat.buckets(danmaku: [Danmaku(seconds: 5, mode: 1, color: 0, text: "a")],
-                                duration: 100, bucketCount: 0).isEmpty,
-            "a zero bucket count hides the strip"
-        )
-        // Single comment: its bucket is the peak (1.0), everything else 0.
-        let single = DanmakuHeat.buckets(
-            danmaku: [Danmaku(seconds: 55, mode: 1, color: 0, text: "a")],
-            duration: 100, bucketCount: 10)
-        precondition(close(single, [0, 0, 0, 0, 0, 1, 0, 0, 0, 0]),
-                     "one comment fills exactly its own bucket at 55s/100s/10")
-        // Two comments in separate buckets, equal counts: both read as
-        // the peak — normalization is against the busiest bucket, not the
-        // total count.
-        let even = DanmakuHeat.buckets(
-            danmaku: [Danmaku(seconds: 5, mode: 1, color: 0, text: "a"),
-                      Danmaku(seconds: 15, mode: 1, color: 0, text: "b")],
-            duration: 100, bucketCount: 10)
-        precondition(close(even, [1, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
-                     "two equal-count buckets both normalize to the peak")
-        // A cluster of three against a lone comment: the lone bucket
-        // scales to one third.
-        let cluster = DanmakuHeat.buckets(
-            danmaku: [Danmaku(seconds: 1, mode: 1, color: 0, text: "a"),
-                      Danmaku(seconds: 2, mode: 1, color: 0, text: "b"),
-                      Danmaku(seconds: 8, mode: 1, color: 0, text: "c"),
-                      Danmaku(seconds: 25, mode: 1, color: 0, text: "d")],
-            duration: 100, bucketCount: 10)
-        precondition(close(cluster, [1, 0, 1.0 / 3.0, 0, 0, 0, 0, 0, 0, 0]),
-                     "the busiest bucket is 1.0 and others scale against it")
-        // Out-of-range comments drop: at the duration itself, negative,
-        // and non-finite seconds never land in any bucket.
-        let dropped = DanmakuHeat.buckets(
-            danmaku: [Danmaku(seconds: 100, mode: 1, color: 0, text: "tail"),
-                      Danmaku(seconds: -1, mode: 1, color: 0, text: "neg"),
-                      Danmaku(seconds: .infinity, mode: 1, color: 0, text: "inf"),
-                      Danmaku(seconds: 45, mode: 1, color: 0, text: "in")],
-            duration: 100, bucketCount: 10)
-        precondition(close(dropped, [0, 0, 0, 0, 1, 0, 0, 0, 0, 0]),
-                     "seconds at, below, or beyond the duration drop out")
-        // No comment inside the duration leaves nothing to normalize —
-        // the strip hides rather than rendering all-zero bars.
-        precondition(
-            DanmakuHeat.buckets(danmaku: [Danmaku(seconds: 150, mode: 1, color: 0, text: "out")],
-                                duration: 100).isEmpty,
-            "a duration with no landing comment hides the strip"
-        )
-    }
-
     /// feat 108 队列自动排序: 三键稳定排列纯函数, 期望逐规则枚举钉死。
     /// 等值键以播放位置并列决胜, 复算原图顺序; 播放顺序空间传任意
     /// shuffle 顺序也按同一键稳定重排; 空 order 给空排列。
@@ -2134,183 +1840,6 @@ struct CorePlaybackTests {
                      "an empty playback order sorts to empty")
     }
 
-
-    /// Danmaku keyword store (LocalDanmakuKeywordStore): newest-first
-    /// ordering, trim/dedupe/blank-entry guardrails, persistence in the
-    /// injected defaults suite, removal, the 50-word cap, and the other
-    /// stores' keys stay untouched.
-    static func danmakuKeywordStoreChecks() {
-        let suite = "coretest.danmakukw.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).isEmpty, "a fresh store starts empty")
-        precondition(LocalDanmakuKeywordStore.add("haha", defaults: defaults), "the first add succeeds")
-        precondition(LocalDanmakuKeywordStore.add("  gk  ", defaults: defaults), "a padded add succeeds")
-        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults) == ["gk", "haha"], "adds trim and insert newest-first")
-        precondition(!LocalDanmakuKeywordStore.add("haha", defaults: defaults), "a repeat add is refused")
-        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).count == 2, "a repeat add changes nothing")
-        precondition(!LocalDanmakuKeywordStore.add("", defaults: defaults), "a blank add is refused")
-        precondition(!LocalDanmakuKeywordStore.add("   ", defaults: defaults), "a whitespace add is refused")
-        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).count == 2, "refused adds change nothing")
-        LocalDanmakuKeywordStore.remove("haha", defaults: defaults)
-        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults) == ["gk"], "removal takes exactly the one word")
-        LocalDanmakuKeywordStore.remove("缺失词", defaults: defaults)
-        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults) == ["gk"], "removing a missing word is a no-op")
-        for index in 0..<50 { LocalDanmakuKeywordStore.add("词\(index)", defaults: defaults) }
-        precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).count == 50, "the list caps at 50 words")
-        precondition(!LocalDanmakuKeywordStore.keywords(defaults: defaults).contains("gk"), "the cap drops the oldest word")
-        precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults), "the artist store stays untouched")
-        precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like store stays untouched")
-    }
-
-    /// Danmaku density cap (DanmakuSettings.densityCapped): the earliest
-    /// comments keep the screen when the room floods, unlimited and
-    /// oversized and negative caps are inert, and the stepped cycle and
-    /// labels pin the drawer's four chips.
-    static func danmakuDensityChecks() {
-        func entry(_ index: Int, _ text: String) -> DanmakuEntry {
-            DanmakuEntry(
-                id: index,
-                comment: Danmaku(seconds: Double(index), mode: 1, color: 0xFFFFFF, text: text),
-                lane: index % 6,
-                elapsed: 0
-            )
-        }
-        let flood = (0..<8).map { entry($0, "DM0\($0)") }
-        let ids = { (entries: [DanmakuEntry]) in entries.map { $0.id } }
-
-        precondition(DanmakuSettings.densityCaps == [0, 6, 12, 18], "the drawer's four density steps are fixed")
-
-        precondition(ids(DanmakuSettings.densityCapped(flood, cap: 0)) == ids(flood), "cap 0 is unlimited and keeps every entry")
-        precondition(ids(DanmakuSettings.densityCapped(flood, cap: 8)) == ids(flood), "a cap at the count changes nothing")
-        precondition(ids(DanmakuSettings.densityCapped(flood, cap: 99)) == ids(flood), "an oversized cap changes nothing")
-        precondition(ids(DanmakuSettings.densityCapped(flood, cap: -3)) == ids(flood), "a negative cap is inert")
-
-        let capped = DanmakuSettings.densityCapped(flood, cap: 3)
-        precondition(capped.count == 3, "a smaller cap truncates to exactly the cap")
-        precondition(ids(capped) == [0, 1, 2], "the kept prefix is the earliest-arriving entries")
-        precondition(capped[2].comment.text == "DM02", "kept entries carry their own comment")
-        precondition(ids(DanmakuSettings.densityCapped(flood, cap: 7)) == [0, 1, 2, 3, 4, 5, 6], "cap count-1 drops exactly the last entry")
-        precondition(DanmakuSettings.densityCapped([], cap: 3).isEmpty, "an empty stream stays empty under any cap")
-
-        precondition(DanmakuSettings.nextDensityCap(after: 0) == 6, "the cycle steps 不限 → ¼屏")
-        precondition(DanmakuSettings.nextDensityCap(after: 6) == 12, "the cycle steps ¼屏 → ½屏")
-        precondition(DanmakuSettings.nextDensityCap(after: 12) == 18, "the cycle steps ½屏 → ¾屏")
-        precondition(DanmakuSettings.nextDensityCap(after: 18) == 0, "the cycle wraps back to 不限")
-        precondition(DanmakuSettings.nextDensityCap(after: 99) == 0, "a foreign value re-enters the cycle at 不限")
-
-        precondition(DanmakuSettings.densityLabel(for: 0) == "不限", "cap 0 labels as 不限")
-        precondition(DanmakuSettings.densityLabel(for: 6) == "¼屏", "cap 6 labels as ¼屏")
-        precondition(DanmakuSettings.densityLabel(for: 12) == "½屏", "cap 12 labels as ½屏")
-        precondition(DanmakuSettings.densityLabel(for: 18) == "¾屏", "cap 18 labels as ¾屏")
-        precondition(DanmakuSettings.densityLabel(for: 24) == "¾屏", "any cap beyond 18 still labels ¾屏")
-
-        // Composition order: the keyword filter runs first, so blocked
-        // comments never spend the density budget.
-        let blockedOut = flood.filter { DanmakuSettings.survivesKeywords($0.comment.text, blocked: ["DM01"]) }
-        let composed = DanmakuSettings.densityCapped(blockedOut, cap: 3)
-        precondition(blockedOut.count == 7, "the keyword filter runs before the cap")
-        precondition(composed.map { $0.comment.text } == ["DM00", "DM02", "DM03"], "blocked words never spend the density budget")
-    }
-
-    /// Danmaku font scale (DanmakuSettings.fontScaledSize): the drawer's
-    /// three-step size multiplier, its cycle, labels, and the inert guard
-    /// that renders a mangled persisted scale at the base size.
-    static func danmakuFontScaleChecks() {
-        precondition(DanmakuSettings.fontScales == [1.0, 1.4, 0.8], "the drawer's three size steps are fixed 标准→大→小")
-
-        precondition(DanmakuSettings.nextFontScale(after: 1.0) == 1.4, "the cycle steps 标准 → 大")
-        precondition(DanmakuSettings.nextFontScale(after: 1.4) == 0.8, "the cycle steps 大 → 小")
-        precondition(DanmakuSettings.nextFontScale(after: 0.8) == 1.0, "the cycle wraps back to 标准")
-        precondition(DanmakuSettings.nextFontScale(after: 2.5) == 1.0, "a foreign value re-enters the cycle at 标准")
-
-        precondition(DanmakuSettings.fontScaleLabel(for: 1.0) == "标准", "scale 1.0 labels as 标准")
-        precondition(DanmakuSettings.fontScaleLabel(for: 1.4) == "大", "scale 1.4 labels as 大")
-        precondition(DanmakuSettings.fontScaleLabel(for: 0.8) == "小", "scale 0.8 labels as 小")
-
-        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 1.0) == 15, "标准 renders at the base size")
-        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 1.4) == 21, "大 multiplies the base to 21pt")
-        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 0.8) == 12, "小 multiplies the base to 12pt")
-        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: 0) == 15, "a zero scale is inert and renders at base")
-        precondition(DanmakuSettings.fontScaledSize(base: 15, scale: -2) == 15, "a negative scale is inert and renders at base")
-    }
-
-    /// Danmaku persisted settings (DanmakuSettings.sanitizedOpacity /
-    /// sanitizedSpeed): a stored value inside the stepped cycle survives
-    /// verbatim, and anything else — foreign values, NaN, infinities —
-    /// falls back to the B站 default so the drawer's cycle walk never
-    /// wedges on an unrecognized current step.
-    static func danmakuPersistChecks() {
-        precondition(DanmakuSettings.sanitizedOpacity(1.0) == 1.0, "the default opacity survives verbatim")
-        precondition(DanmakuSettings.sanitizedOpacity(0.8) == 0.8, "step 半 survives verbatim")
-        precondition(DanmakuSettings.sanitizedOpacity(0.5) == 0.5, "step 淡 survives verbatim")
-        precondition(DanmakuSettings.sanitizedOpacity(0.42) == 1.0, "a foreign opacity falls back to the default")
-        precondition(DanmakuSettings.sanitizedOpacity(-1) == 1.0, "a negative opacity falls back to the default")
-        precondition(DanmakuSettings.sanitizedOpacity(Double.nan) == 1.0, "NaN fails the tolerance walk and falls back")
-        precondition(DanmakuSettings.sanitizedOpacity(Double.infinity) == 1.0, "an infinity falls back to the default")
-
-        precondition(DanmakuSettings.sanitizedSpeed(0.75) == 0.75, "step 慢速 survives verbatim")
-        precondition(DanmakuSettings.sanitizedSpeed(1.0) == 1.0, "the default speed survives verbatim")
-        precondition(DanmakuSettings.sanitizedSpeed(1.5) == 1.5, "step 快速 survives verbatim")
-        precondition(DanmakuSettings.sanitizedSpeed(2.0) == 1.0, "a foreign speed falls back to the default")
-        precondition(DanmakuSettings.sanitizedSpeed(Double.nan) == 1.0, "NaN fails the tolerance walk and falls back")
-
-        // The sanitizer and the cycle walk agree on what "current" means:
-        // every cycle output re-sanitizes to itself, so a tap's persisted
-        // write always re-seeds to the same step on the next launch.
-        for step in DanmakuSettings.opacities {
-            precondition(DanmakuSettings.sanitizedOpacity(step) == step, "opacity step \(step) round-trips")
-        }
-        for step in DanmakuSettings.speeds {
-            precondition(DanmakuSettings.sanitizedSpeed(step) == step, "speed step \(step) round-trips")
-        }
-    }
-
-    /// feat 48 弹幕校时 (DanmakuSettings offsets): the stepped cycle walks
-    /// 0s → +3s → -3s and back, the label renders signed seconds, the
-    /// sanitizer admits only the walk's own steps (foreign/negative/NaN
-    /// fall to 0s so a mangled persisted value can neither wedge the cycle
-    /// nor hold a non-finite Double), and the overlay's clock shift moves a
-    /// comment's onset by +offset — positive delays, negative advances.
-    static func danmakuOffsetChecks() {
-        precondition(DanmakuSettings.nextOffset(after: 0) == 3, "the cycle steps from 0s to +3s")
-        precondition(DanmakuSettings.nextOffset(after: 3) == -3, "the cycle steps from +3s to -3s")
-        precondition(DanmakuSettings.nextOffset(after: -3) == 0, "the cycle wraps -3s back to 0s")
-        precondition(DanmakuSettings.nextOffset(after: 1.7) == 0, "a foreign current restarts the cycle at 0s")
-        precondition(DanmakuSettings.nextOffset(after: .nan) == 0, "NaN is foreign to the cycle and restarts it")
-
-        precondition(DanmakuSettings.offsetLabel(for: 0) == "校时 0s", "the zero step labels unsigned")
-        precondition(DanmakuSettings.offsetLabel(for: 3) == "校时 +3s", "a positive step labels signed")
-        precondition(DanmakuSettings.offsetLabel(for: -3) == "校时 -3s", "a negative step labels signed")
-
-        precondition(DanmakuSettings.sanitizedOffset(0) == 0, "the zero step survives verbatim")
-        precondition(DanmakuSettings.sanitizedOffset(3) == 3, "step +3s survives verbatim")
-        precondition(DanmakuSettings.sanitizedOffset(-3) == -3, "step -3s survives verbatim")
-        precondition(DanmakuSettings.sanitizedOffset(1.7) == 0, "a foreign offset falls back to 0s")
-        precondition(DanmakuSettings.sanitizedOffset(-9.5) == 0, "an off-table negative falls back to 0s")
-        precondition(DanmakuSettings.sanitizedOffset(Double.nan) == 0, "NaN fails the tolerance walk and falls back")
-        precondition(DanmakuSettings.sanitizedOffset(Double.infinity) == 0, "an infinity falls back to 0s")
-
-        // The sanitizer and the cycle walk agree on what "current" means:
-        // every cycle output re-sanitizes to itself, so a chip tap's
-        // persisted write always re-seeds to the same step on the next
-        // launch.
-        for step in DanmakuSettings.offsets {
-            precondition(DanmakuSettings.sanitizedOffset(step) == step, "offset step \(step) round-trips")
-        }
-
-        // The clock shift's sign contract: a comment at video-time t
-        // renders at t + offset, so the overlay samples offset seconds
-        // earlier. Positive delays (a t=0 comment first appears at clock
-        // 3), negative advances (a t=0 comment already 3s into its window
-        // at clock 0).
-        precondition(DanmakuSettings.shiftedClock(0, offset: 0) == 0, "an unshifted clock passes through")
-        precondition(DanmakuSettings.shiftedClock(3, offset: 3) == 0, "a +3s delay samples a t=0 comment at clock 3")
-        precondition(DanmakuSettings.shiftedClock(0, offset: -3) == 3, "a -3s advance samples 3s ahead at clock 0")
-        precondition(DanmakuSettings.shiftedClock(10.5, offset: 3) == 7.5, "the shift is linear in seconds")
-    }
 
     /// feat 49 画面比例 (PlaybackState video gravity): the two-step cycle
     /// alternates fit and fill, the label names each mode in Chinese, the
@@ -3855,48 +3384,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.videoZoomClamped(anchor: 2, magnification: 0) == 1, "a zeroed magnification collapses to the natural size")
     }
 
-    /// 90's danmaku display area: the three-step cycle walks 全屏 →
-    /// ½屏 → ¼屏 and back, the lane count floors to one row at ¼屏, a
-    /// mangled persisted value reopens fullscreen, and the cap hides
-    /// overflow lanes while the bottom-fixed comments ride free.
-    static func danmakuAreaChecks() {
-        precondition(DanmakuSettings.areaRatios.count == 3, "the area cycle has exactly three steps")
-        precondition(DanmakuSettings.nextAreaRatio(after: 1.0) == 0.5, "fullscreen steps down to half")
-        precondition(DanmakuSettings.nextAreaRatio(after: 0.5) == 0.25, "half steps down to a quarter")
-        precondition(DanmakuSettings.nextAreaRatio(after: 0.25) == 1.0, "a quarter wraps back to fullscreen")
-        precondition(DanmakuSettings.nextAreaRatio(after: 0.7) == 1.0, "a foreign current opens at fullscreen")
-        precondition(DanmakuSettings.areaLabel(for: 1.0) == "全屏" && DanmakuSettings.areaLabel(for: 0.5) == "½屏" && DanmakuSettings.areaLabel(for: 0.25) == "¼屏", "each ratio labels its band")
-        precondition(DanmakuSettings.areaLanes(ratio: 1.0, total: 6) == 6, "fullscreen keeps every lane")
-        precondition(DanmakuSettings.areaLanes(ratio: 0.5, total: 6) == 3, "half admits three lanes")
-        precondition(DanmakuSettings.areaLanes(ratio: 0.25, total: 6) == 1, "a quarter floors to one lane")
-        precondition(DanmakuSettings.areaLanes(ratio: 0, total: 6) == 6, "a degenerate ratio never blanks the grid")
-        precondition(DanmakuSettings.sanitizedAreaRatio(0.5) == 0.5, "a stored step round-trips")
-        precondition(DanmakuSettings.sanitizedAreaRatio(0.7) == 1.0, "a foreign stored value falls back to fullscreen")
-        let scroll = DanmakuEntry(id: 0, comment: Danmaku(seconds: 1, mode: 1, color: 0xFFFFFF, text: "s"), lane: 4, elapsed: 0)
-        let bottom = DanmakuEntry(id: 1, comment: Danmaku(seconds: 2, mode: 4, color: 0xFFFFFF, text: "b"), lane: 4, elapsed: 0)
-        let capped = DanmakuSettings.areaCapped([scroll, bottom], ratio: 0.5)
-        precondition(capped.map(\.id) == [1], "the cap hides the overflow lane but the bottom-fixed comment rides free")
-        precondition(DanmakuSettings.areaCapped([scroll], ratio: 1.0).map(\.id) == [0], "fullscreen caps nothing")
-    }
-
-    /// 91's picture filter: the three presets wrap in a fixed cycle, a
-    /// missing or foreign persisted name reopens at 标准, and each preset's
-    /// knobs land exactly where the fullscreen picture layer feeds them.
-    static func pictureFilterChecks() {
-        precondition(PlaybackState.PictureFilter.allCases.count == 3, "the filter cycle has exactly three presets")
-        precondition(PlaybackState.nextPictureFilter(after: .standard) == .vivid, "standard steps up to vivid")
-        precondition(PlaybackState.nextPictureFilter(after: .vivid) == .soft, "vivid steps up to soft")
-        precondition(PlaybackState.nextPictureFilter(after: .soft) == .standard, "soft wraps back to standard")
-        for filter in PlaybackState.PictureFilter.allCases {
-            precondition(PlaybackState.sanitizedPictureFilter(filter.rawValue) == filter, "each raw value round-trips")
-        }
-        precondition(PlaybackState.sanitizedPictureFilter("") == .standard, "a missing name falls back to standard")
-        precondition(PlaybackState.sanitizedPictureFilter("冷色") == .standard, "a foreign name falls back to standard")
-        precondition(PlaybackState.PictureFilter.standard.params == (0.0, 1.0, 1.0), "standard grades nothing")
-        precondition(PlaybackState.PictureFilter.vivid.params == (0.0, 1.1, 1.5), "vivid boosts contrast and saturation")
-        precondition(PlaybackState.PictureFilter.soft.params == (0.05, 0.92, 0.85), "soft lifts brightness and softens the rest")
-    }
-
     /// 92's fullscreen scrub: the drag maps screen distance to seconds
     /// (one full width = the whole video, anchored at the touch-down x),
     /// the landing time clamps to [0, duration] both ways, and the bubble
@@ -3912,19 +3399,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.scrubTarget(elapsed: 60, offset: 30, duration: 0) == 0, "a zero duration always lands at zero")
         precondition(PlaybackState.scrubBubble(elapsed: 12, offset: 13, duration: 300) == "0:12 → 0:25", "the bubble reads the shared clock format")
         precondition(PlaybackState.scrubBubble(elapsed: 3600, offset: 60, duration: 3660) == "1:00:00 → 1:01:00", "an hour-long bubble rolls into h:mm:ss")
-    }
-
-    /// 89's fullscreen lock: the tap policy swallows everything while
-    /// locked (even an open drawer's dismissal), keeps the drawer-first
-    /// order unlocked, and the auto-hide countdown only runs unlocked —
-    /// a hidden lock is a dead screen.
-    static func fullscreenLockChecks() {
-        precondition(PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: true, isLocked: true) == .ignored, "the lock swallows an open drawer's dismissal too")
-        precondition(PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: false, isLocked: true) == .ignored, "a locked screen never toggles the controls")
-        precondition(PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: true, isLocked: false) == .dismissDrawer, "an unlocked tap dismisses the drawer first")
-        precondition(PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: false, isLocked: false) == .toggleControls, "an unlocked tap toggles the controls")
-        precondition(!PlaybackState.fullscreenLockAutoHide(isLocked: true), "the lock button never auto-hides")
-        precondition(PlaybackState.fullscreenLockAutoHide(isLocked: false), "the controls keep their countdown unlocked")
     }
 
     /// Playlist backup (PlaylistBackup): the export→wipe→import round
@@ -4833,93 +4307,6 @@ struct CorePlaybackTests {
 
         let raw = [LyricLine(time: "00:09.00", text: "  chorus ")]
         precondition(LyricLine.lockScreenText(in: raw, at: 0) == "chorus", "untrimmed lines trim at the surface")
-    }
-
-    /// Danmaku parsing (DanmakuParser): the dm XML's attribute line splits
-    /// into time/mode/color, entities unescape, malformed entries and the
-    /// render-hostile modes drop out one at a time, and the visible-window
-    /// query returns exactly the comments playback has reached.
-    static func danmakuParserChecks() {
-        let xml = "<i><chatserver>chat.bilibili.com</chatserver>"
-            + "<d p=\"12.5,1,25,16777215,0,0,0,0\">前方高能</d>"
-            + "<d p=\"15,4,25,16711680,0,0,0,0\">&lt;红字&gt;</d>"
-            + "<d p=\"17,7,25,65280,0,0,0,0\">advanced</d>"
-            + "<d p=\"oops,1,25,255,0,0,0,0\">broken time</d>"
-            + "<d p=\"20,1,25,255,0,0,0,0\"></d>"
-            + "<d p=\"22,1,25,255\">missing field</d>"
-            + "</i>"
-        let parsed = DanmakuParser.parse(Data(xml.utf8))
-        precondition(parsed.count == 2, "malformed time, empty text and truncated attrs drop out; advanced mode drops too")
-        precondition(parsed[0].seconds == 12.5 && parsed[0].mode == 1 && parsed[0].color == 16777215 && parsed[0].text == "前方高能")
-        precondition(parsed[1].text == "<红字>", "entities unescape to the raw text")
-
-        precondition(DanmakuParser.unescaped("a&amp;b &#39;c&quot;d") == "a&b 'c\"d", "amp decodes last so entity forms survive")
-
-        let scrolled = DanmakuParser.danmaku(attrs: "3.2,1,25,255,0,0,0,0", text: "hi")
-        precondition(scrolled == Danmaku(seconds: 3.2, mode: 1, color: 255, text: "hi", sender: "0"), "the parser passes the seventh attr field through as the sender")
-        precondition(DanmakuParser.danmaku(attrs: "3.2,7,25,255,0,0,0,0", text: "hi") == nil, "mode 7 (advanced) is not renderable")
-        precondition(DanmakuParser.danmaku(attrs: "3.2,1,25,255,0,0,0,0", text: "  ") == nil, "a blank text is not a comment")
-
-        let shuffled = """
-        <i><d p="60.5,1,25,255,0,0,0">future</d><d p="58,1,25,255,0,0,0">arrived</d><d p="54,1,25,255,0,0,0">expired</d><d p="60,1,25,255,0,0,0">entering</d><d p="nan,1,25,255,0,0,0">invalid</d></i>
-        """
-        let onScreen = DanmakuParser.parse(Data(shuffled.utf8))
-        let laid = DanmakuLayout.entries(on: onScreen, at: 60, window: 6)
-        precondition(laid.map { $0.comment.text } == ["arrived", "entering"])
-        precondition(laid.map(\.id) == [1, 2], "each comment keeps its index in timestamp order")
-        precondition(laid.allSatisfy { $0.lane == $0.id % DanmakuLayout.laneCount })
-        precondition(DanmakuLayout.entries(on: onScreen, at: 10).isEmpty)
-        precondition(DanmakuLayout.entries(on: onScreen, at: .nan).isEmpty)
-        precondition(DanmakuLayout.entries(on: onScreen, at: 600).isEmpty)
-        precondition(DanmakuLayout.progress(elapsed: 3, window: 6) == 0.5)
-        precondition(DanmakuLayout.progress(elapsed: -1, window: 6) == 0, "progress clamps at both ends")
-        precondition(DanmakuLayout.progress(elapsed: 9, window: 6) == 1)
-        precondition(DanmakuLayout.colorChannels(for: 0xFF0080) == (red: 1.0, green: 0.0, blue: 128.0 / 255.0))
-
-        // The view reads DanmakuLayout.window directly (it was added after a
-        // be6c74e compile failure proved the reference needed a real
-        // constant), so the pin keeps the literal in the signature defaults
-        // and the constant the overlay renders with from drifting apart.
-        precondition(DanmakuLayout.window == 6, "the overlay window stays at 6 seconds")
-        let defaulted = DanmakuLayout.entries(on: onScreen, at: 60)
-        precondition(defaulted.count == laid.count, "the default window matches the pinned constant")
-    }
-
-    /// The settings drawer's contract, pinned where the site's own drawer
-    /// semantics live: stepped cycles that wrap, the speed multiplier
-    /// deriving the travel window, mode switches collapsed onto the modes
-    /// the parser admits, and the opacity floor.
-    static func danmakuSettingsChecks() {
-        // Cycles wrap at the top step and step forward in order.
-        precondition(DanmakuSettings.nextOpacity(after: 1.0) == 0.8)
-        precondition(DanmakuSettings.nextOpacity(after: 0.8) == 0.5)
-        precondition(DanmakuSettings.nextOpacity(after: 0.5) == 1.0, "the top step wraps back")
-        precondition(DanmakuSettings.nextSpeed(after: 0.75) == 1.0)
-        precondition(DanmakuSettings.nextSpeed(after: 1.5) == 0.75, "speed wraps too")
-
-        // The labels announce the cycle position (chips double as readouts).
-        precondition(DanmakuSettings.opacityLabel(for: 1.0) == "实")
-        precondition(DanmakuSettings.opacityLabel(for: 0.8) == "半")
-        precondition(DanmakuSettings.opacityLabel(for: 0.5) == "淡")
-        precondition(DanmakuSettings.speedLabel(for: 0.75) == "慢速")
-        precondition(DanmakuSettings.speedLabel(for: 1.0) == "标准")
-        precondition(DanmakuSettings.speedLabel(for: 1.5) == "快速")
-
-        // Speed derives the travel window from the pinned base constant.
-        precondition(DanmakuSettings.travelWindow(speedScale: 1.0) == 6)
-        precondition(DanmakuSettings.travelWindow(speedScale: 1.5) == 4, "faster speed shortens the stay")
-        precondition(DanmakuSettings.travelWindow(speedScale: 0.75) == 8)
-
-        // Mode switches mirror 滚动/顶部/底部 onto the parser's modes.
-        precondition(DanmakuSettings.allows(mode: 1, scrolling: true, top: true, bottom: true))
-        precondition(DanmakuSettings.allows(mode: 4, scrolling: false, top: true, bottom: true))
-        precondition(!DanmakuSettings.allows(mode: 4, scrolling: true, top: true, bottom: false), "bottom switch gates mode 4")
-        precondition(!DanmakuSettings.allows(mode: 5, scrolling: true, top: false, bottom: true), "top switch gates mode 5")
-        precondition(!DanmakuSettings.allows(mode: 2, scrolling: false, top: true, bottom: true), "scrolling switch gates modes 1-3")
-
-        // The opacity floor keeps every color legible over bright frames.
-        precondition(DanmakuSettings.renderedOpacity(base: 1.0, setting: 0.5) == 0.5)
-        precondition(DanmakuSettings.renderedOpacity(base: 0.15, setting: 0.5) == 0.1, "fades never go below the floor")
     }
 
     /// The lyric share card (YTM's long-press-a-line share): the quoted
@@ -6231,41 +5618,6 @@ struct CorePlaybackTests {
                      "share URL is the bare watch page")
         precondition(TrackLink.url(for: "bv1abc").absoluteString == "https://www.bilibili.com/video/bv1abc",
                      "share URL passes the bvid through unchanged")
-    }
-
-    /// feat 95: 视频画面截图分享文件名的格式钉测。时钟读数是唯一自由度:
-    /// 正常值取整秒 floor (不四舍五入, 0.9 不进位), 非有限/负值钳 0
-    /// (暂停时播放头可读非有限, 那一帧也要有名字), bvid 原样透传。
-    static func frameCaptureChecks() {
-        precondition(FrameCapture.fileName(bvid: "BV1FT30Orphan0", seconds: 123.7)
-                         == "BV1FT30Orphan0-123-frame.png",
-                     "basic name floors the seconds")
-        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: 123.0)
-                         == "BV1x-123-frame.png",
-                     "exact integral seconds keep their value")
-        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: 123.9)
-                         == "BV1x-123-frame.png",
-                     "123.9 floors to 123, never rounds up")
-        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: 0.9)
-                         == "BV1x-0-frame.png",
-                     "sub-second floor lands at 0, not 1")
-        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: 0)
-                         == "BV1x-0-frame.png",
-                     "zero seconds keeps the 0 bucket")
-        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: -5.5)
-                         == "BV1x-0-frame.png",
-                     "negative clock clamps to 0")
-        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: .nan)
-                         == "BV1x-0-frame.png",
-                     "NaN clock clamps to 0")
-        precondition(FrameCapture.fileName(bvid: "BV1x", seconds: .infinity)
-                         == "BV1x-0-frame.png",
-                     "infinite clock clamps to 0")
-        precondition(FrameCapture.fileName(bvid: "bv1xyz", seconds: 42)
-                         == "bv1xyz-42-frame.png",
-                     "bvid passes through verbatim, casing preserved")
-        precondition(FrameCapture.fileExtension == "png",
-                     "the share extension is png")
     }
 
     // feat 96: the remaining-view queue summary — count and wall clock of

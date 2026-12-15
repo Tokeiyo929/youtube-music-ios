@@ -74,21 +74,6 @@ import AVFoundation
         return nil
     }
 
-    /// Keep XML parsing off the UI thread. nil means a later visit can retry.
-    nonisolated func loadDanmaku(cid: UInt64) async -> [Danmaku]? {
-        var components = URLComponents(string: "https://api.bilibili.com/x/v1/dm/list.so")
-        components?.queryItems = [URLQueryItem(name: "oid", value: String(cid))]
-        guard let url = components?.url else { return nil }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 8
-        request.setValue("youtube-music-ios/1.0", forHTTPHeaderField: "User-Agent")
-        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled,
-              data.range(of: Data("</i>".utf8)) != nil else { return nil }
-        return DanmakuParser.parse(data)
-    }
-
     func loadSubtitles(bvid: String, cid: UInt64) async throws -> [SubtitleCue] {
         let cues = try await BiliDirectClient.shared.subtitles(bvid: bvid, cid: cid)
         return PlaybackState.sanitizedSubtitles(cues)

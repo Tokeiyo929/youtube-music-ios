@@ -739,66 +739,6 @@ enum LocalFollowedArtistStore {
     }
 }
 
-/// 弹幕关键词屏蔽（Bilibili 弹幕设置抽屉的屏蔽词列表）：UserDefaults 里的
-/// 有序词表，模型上镜像一份让 SwiftUI 可观察。顺序有意义——抽屉按最新
-/// 在前展示 chip，与站上一致；列表设上限防失控增长。
-enum LocalDanmakuKeywordStore {
-    static let storageKey = "local_danmaku_keywords"
-    static let limit = 50
-
-    static func keywords(defaults: UserDefaults = .standard) -> [String] {
-        defaults.stringArray(forKey: storageKey) ?? []
-    }
-
-    /// 头插一个 trim 过、去重的词。空白词忽略（既不匹配任何弹幕，也会
-    /// 渲染成死 chip）；重复添加幂等而不是出第二个 chip。
-    @discardableResult
-    static func add(_ word: String, defaults: UserDefaults = .standard) -> Bool {
-        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        var words = keywords(defaults: defaults)
-        guard !words.contains(trimmed) else { return false }
-        words.insert(trimmed, at: 0)
-        if words.count > limit { words = Array(words.prefix(limit)) }
-        defaults.set(words, forKey: storageKey)
-        return true
-    }
-
-    static func remove(_ word: String, defaults: UserDefaults = .standard) {
-        var words = keywords(defaults: defaults)
-        words.removeAll { $0 == word }
-        defaults.set(words, forKey: storageKey)
-    }
-}
-
-/// feat 168 弹幕发送者屏蔽（Bilibili 弹幕列表长按 → 屏蔽发送者）：a
-/// sender-ID set — no order semantics, unlike the keyword list's newest-
-/// first chips, so it mirrors LocalBlockedArtistStore's shape instead.
-/// Kept here so the Foundation-only core test layer can exercise it with
-/// an isolated defaults suite, exactly like the sibling preference sets.
-enum LocalDanmakuBlockedSenderStore {
-    static let storageKey = "local_danmaku_blocked_senders"
-
-    static func isBlocked(_ sender: String, defaults: UserDefaults = .standard) -> Bool {
-        blockedSenders(defaults: defaults).contains(sender)
-    }
-
-    /// Flips the block and reports the new state. Entries written outside
-    /// this type must not sink the rest, so the read is defensive too —
-    /// same shape as the block-artist store.
-    @discardableResult
-    static func toggle(_ sender: String, defaults: UserDefaults = .standard) -> Bool {
-        var set = blockedSenders(defaults: defaults)
-        if set.contains(sender) { set.remove(sender) } else { set.insert(sender) }
-        defaults.set(Array(set), forKey: storageKey)
-        return set.contains(sender)
-    }
-
-    static func blockedSenders(defaults: UserDefaults = .standard) -> Set<String> {
-        Set(defaults.stringArray(forKey: storageKey) ?? [])
-    }
-}
-
 /// feat 192 收藏的评论：跨视频的评论书签。rpid 即 B 站全局唯一评论主
 /// 键（直接存 BiliComment.id 的字符串原样，免 Int 解析的 +/- 号坑），
 /// 行渲染需要的快照字段随收藏动作一并落盘——收藏是快照不是活引用，
@@ -816,7 +756,7 @@ struct FavoriteComment: Codable, Equatable {
 
 /// 本地收藏评论存储（YTM 的 已收藏评论 页签在评论 sheet 内）：单键数组
 /// 存 Codable 记录，toggle 按 rpid 去重——已存在即移除，否则插到最前
-/// （阅读序=最近收藏在前）。与弹幕屏蔽发送者 store 同构：入口防御，
+/// （阅读序=最近收藏在前）。与邻近偏好 store 同构：入口防御，
 /// 坏 JSON 整表读空不崩。
 enum LocalFavoriteCommentStore {
     static let storageKey = "local_favorite_comments"
@@ -3209,23 +3149,6 @@ enum AppDeepLink {
             components.queryItems = [URLQueryItem(name: "bvid", value: bvid)]
             return components.url!
         }
-}
-
-/// feat 95 视频画面截图: the share filename for one captured frame. The
-/// name is the capture's only user-visible surface, so the formatter lives
-/// in the Foundation-only core test layer next to TrackLink. A negative or
-/// non-finite clock reading clamps to 0 — a paused player can carry a
-/// non-finite head, and that frame still deserves a name. Seconds floor
-/// (not round), so 123.9 and 123.0 share one name and 0.9 never rounds up
-/// to 1; the bvid passes through verbatim like TrackLink.url.
-enum FrameCapture {
-    static let fileExtension = "png"
-
-    static func fileName(bvid: String, seconds: Double) -> String {
-        let safeSeconds = seconds.isFinite && seconds > 0
-            ? Int(seconds.rounded(.down)) : 0
-        return "\(bvid)-\(safeSeconds)-frame.\(fileExtension)"
-    }
 }
 
 /// feat 115 键盘快捷键: the resolution of one hardware-key press. The

@@ -629,8 +629,8 @@ struct PlaybackState {
     /// the playing row — YTM's "45 min left" header beside the total.
     /// Rounds to whole minutes exactly like queueSummary, with one honest
     /// difference: a remainder under the half-minute line says so instead
-    /// of rounding to zero. Non-finite or negative clocks clamp to 0 (the
-    /// FrameCapture lesson), never a crash at Int(NaN).
+    /// of rounding to zero. Non-finite or negative clocks clamp to 0,
+    /// never a crash at Int(NaN).
     /// Pure so the core test layer can pin the rounding and the clamps.
     static func queueRemainder(count: Int, totalSeconds: Double) -> String {
         guard count > 0 else { return "" }
@@ -960,62 +960,6 @@ struct PlaybackState {
     /// core swiftc lane, and the view converts CGFloat at the call site.
     static func videoZoomClamped(anchor: Double, magnification: Double) -> Double {
         min(max(anchor * magnification, 1), 3)
-    }
-
-    /// 89's fullscreen lock (Bilibili's 锁定): what a background tap on
-    /// the fullscreen surface does. The lock swallows everything — even
-    /// an open drawer's dismissal — so a locked screen never changes any
-    /// overlay state; an unlocked screen keeps the drawer-first then
-    /// controls-toggle order.
-    enum FullscreenTapPolicy { case dismissDrawer, toggleControls, ignored }
-
-    static func fullscreenTapPolicy(showsDanmakuSettings: Bool, isLocked: Bool) -> FullscreenTapPolicy {
-        if isLocked { return .ignored }
-        return showsDanmakuSettings ? .dismissDrawer : .toggleControls
-    }
-
-    /// 89's fullscreen lock: whether the controls overlay keeps its
-    /// auto-hide countdown. The lock's own button must stay visible
-    /// forever — a hidden lock is a dead screen — so locking suspends
-    /// the countdown and unlocking restarts it.
-    static func fullscreenLockAutoHide(isLocked: Bool) -> Bool {
-        !isLocked
-    }
-
-    /// 91's picture filter (Bilibili's 画面调节): three presets cycling
-    /// the fullscreen picture's look while the danmaku and captions ride
-    /// untouched above it — B站's adjustment only ever re-grades the
-    /// video surface, never the overlay text. The cycle steps 标准 →
-    /// 鲜艳 → 柔和 and wraps; a foreign stored name reopens at 标准,
-    /// same contract as the danmaku area's known-step walk.
-    enum PictureFilter: String, CaseIterable {
-        case standard = "标准"
-        case vivid = "鲜艳"
-        case soft = "柔和"
-
-        /// The Core Image-style knobs the fullscreen cover feeds its
-        /// picture layer: an additive brightness offset plus contrast
-        /// and saturation multipliers. 柔和 lifts brightness slightly so
-        /// its softened grade stays readable on dark footage.
-        var params: (brightness: Double, contrast: Double, saturation: Double) {
-            switch self {
-            case .standard: return (0.0, 1.0, 1.0)
-            case .vivid: return (0.0, 1.1, 1.5)
-            case .soft: return (0.05, 0.92, 0.85)
-            }
-        }
-    }
-
-    static func nextPictureFilter(after current: PictureFilter) -> PictureFilter {
-        let steps = PictureFilter.allCases
-        guard let index = steps.firstIndex(of: current) else { return .standard }
-        return steps[(index + 1) % steps.count]
-    }
-
-    /// A missing or foreign persisted name falls back to 标准 so the
-    /// chip's label and the picture's grade never disagree.
-    static func sanitizedPictureFilter(_ raw: String) -> PictureFilter {
-        PictureFilter(rawValue: raw) ?? .standard
     }
 
     /// B站同族手势收尾: 全屏横向拖动调节进度。拖动中画面中央弹时间气泡

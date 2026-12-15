@@ -163,9 +163,6 @@ final class MusicPlayerModel {
     private(set) var appendToast: String?
     @ObservationIgnored private var toastDismissal: Task<Void, Never>?
 
-    /// The fullscreen overlay's comments for the current video.
-    private(set) var danmaku: [Danmaku] = []
-    @ObservationIgnored private var hasLoadedDanmaku = false
 
     enum SubtitleLoadState {
         case idle, loading, loaded, requiresLogin, failed
@@ -462,8 +459,6 @@ final class MusicPlayerModel {
         playlistCovers = LocalPlaylistCoverStore.all()
         blockedArtists = LocalBlockedArtistStore.blockedArtists()
         followedArtists = LocalFollowedArtistStore.followedArtists()
-        danmakuKeywords = LocalDanmakuKeywordStore.keywords()
-        danmakuBlockedSenders = LocalDanmakuBlockedSenderStore.blockedSenders()
         favoriteComments = LocalFavoriteCommentStore.records()
         recentBvids = LocalPlayHistory.recentBvids()
         lastPlayedTable = LocalPlayHistory.all()
@@ -1488,7 +1483,6 @@ final class MusicPlayerModel {
             seekRequest = nil
         }
         player.currentItem?.cancelPendingSeeks()
-        if slot == .video { frameCapture?.bind(item) }
         player.replaceCurrentItem(with: item)
         guard let item else {
             mountedStreams[slot] = nil
@@ -1618,27 +1612,6 @@ final class MusicPlayerModel {
         }
     }
 
-    func clearDanmaku() {
-        danmaku = []
-        hasLoadedDanmaku = false
-    }
-
-    func loadDanmakuIfNeeded() async {
-        let selection = trackSelection
-        guard track.cid != 0, !hasLoadedDanmaku,
-              var archive = await musicService.loadDanmaku(cid: track.cid),
-              !Task.isCancelled, trackSelection == selection, !hasLoadedDanmaku else { return }
-        // A successful send can arrive while the initial archive is loading.
-        for comment in danmaku { Danmaku.insert(comment, into: &archive) }
-        danmaku = archive
-        hasLoadedDanmaku = true
-    }
-
-    func recordSentDanmaku(_ comment: Danmaku, selection: UUID) {
-        guard selection == trackSelection else { return }
-        Danmaku.insert(comment, into: &danmaku)
-    }
-
     func loadSubtitlesIfNeeded() async {
         let media = track.mediaID
         guard media.bvid != "0", media.cid != 0, subtitleTimeline.isEmpty, subtitleLoadState != .loaded else { return }
@@ -1698,7 +1671,6 @@ final class MusicPlayerModel {
         replaceItem(nil, for: .audio)
         replaceItem(nil, for: .video)
         if track.mediaID != target.mediaID {
-            clearDanmaku()
             subtitleRequest?.task.cancel()
             subtitleRequest = nil
             subtitleTimeline = SubtitleTimeline([])
@@ -2004,39 +1976,6 @@ final class MusicPlayerModel {
         UIPasteboard.general.string = link.absoluteString
         note("track link copied: \(link)")
         showAppendToast("链接已复制")
-    }
-
-    // MARK: feat 95 视频画面截图
-
-    /// The captured frame feeding the fullscreen share overlay.
-    /// Session-local on the model — never persisted, so a relaunch never
-    /// resurrects a stale screenshot — and owned here so the overlay's
-    /// close button and the harness probe mutate through the same channel
-    /// (probe bodies reach only model surface, never view-local state).
-    var capturedFrame: UIImage?
-
-    @ObservationIgnored private var frameCapture: VideoFrameCapture?
-
-    func beginFrameCapture() {
-        if frameCapture == nil { frameCapture = VideoFrameCapture() }
-        frameCapture?.bind(videoPlayer.currentItem)
-    }
-
-    func endFrameCapture() {
-        frameCapture?.bind(nil)
-        frameCapture = nil
-        capturedFrame = nil
-    }
-
-    @discardableResult
-    func captureVideoFrame() -> UIImage? {
-        guard mode == .video, seekRequest == nil, let image = frameCapture?.image() else {
-            showAppendToast("当前画面还未就绪，请稍后再试")
-            return nil
-        }
-        capturedFrame = image
-        note("frame captured " + FrameCapture.fileName(bvid: track.bvid, seconds: livePlaybackSeconds))
-        return image
     }
 
     var queuePlaybackOrder: [Int] { shuffledOrder ?? Array(queue.indices) }
@@ -3942,35 +3881,6 @@ final class MusicPlayerModel {
         return followed
     }
 
-    /// B站's danmaku keyword block (the settings drawer's 屏蔽词): adds one
-    /// trimmed, deduplicated word at the front of the persisted list and
-    /// mirrors it for SwiftUI. The overlay's filter reads the mirror
-    /// directly, so the very next comment already obeys.
-    @discardableResult
-    func addDanmakuKeyword(_ word: String) -> Bool {
-        let added = LocalDanmakuKeywordStore.add(word)
-        danmakuKeywords = LocalDanmakuKeywordStore.keywords()
-        note("danmaku keyword add \(added) \(word)")
-        return added
-    }
-
-    func removeDanmakuKeyword(_ word: String) {
-        LocalDanmakuKeywordStore.remove(word)
-        danmakuKeywords = LocalDanmakuKeywordStore.keywords()
-        note("danmaku keyword remove \(word)")
-    }
-
-    /// feat 168 发送者屏蔽: flips one sender in the persisted set and
-    /// mirrors it — the overlay's next sample and the panel's next render
-    /// both obey, same contract as the keyword add/remove above.
-    @discardableResult
-    func toggleDanmakuSenderBlock(_ sender: String) -> Bool {
-        let blocked = LocalDanmakuBlockedSenderStore.toggle(sender)
-        danmakuBlockedSenders = LocalDanmakuBlockedSenderStore.blockedSenders()
-        note("danmaku sender block \(blocked) \(sender)")
-        return blocked
-    }
-
     /// feat 192 收藏评论: snapshots one comment into the persisted
     /// favorites list (or removes it on a second toggle) and mirrors the
     /// store — the sheet's bookmark row and the favorites tab both read
@@ -4006,50 +3916,6 @@ final class MusicPlayerModel {
         }
     }
 
-    /// feat 46 弹幕设置持久化: the drawer's 透明度/滚动速度 chips write
-    /// through here — the same setters a harness probe drives — so every
-    /// tap lands in UserDefaults and the next launch opens at the same
-    /// step. Sanitized on the way in, so a value outside the stepped cycle
-    /// can never wedge the walk or leak into the persisted key.
-    func setDanmakuOpacity(_ value: Double) {
-        let sanitized = DanmakuSettings.sanitizedOpacity(value)
-        guard sanitized != danmakuOpacity else { return }
-        danmakuOpacity = sanitized
-        UserDefaults.standard.set(sanitized, forKey: "danmaku_opacity")
-        note("danmaku opacity \(DanmakuSettings.opacityLabel(for: sanitized))")
-    }
-
-    func setDanmakuSpeed(_ value: Double) {
-        let sanitized = DanmakuSettings.sanitizedSpeed(value)
-        guard sanitized != danmakuSpeed else { return }
-        danmakuSpeed = sanitized
-        UserDefaults.standard.set(sanitized, forKey: "danmaku_speed")
-        note("danmaku speed \(DanmakuSettings.speedLabel(for: sanitized))")
-    }
-
-    /// feat 90 弹幕显示区域: the drawer's area chip writes through here —
-    /// the same setter a harness probe drives — so every tap lands in
-    /// UserDefaults and the overlay's lane cap re-derives on the next
-    /// sample frame.
-    func setDanmakuAreaRatio(_ value: Double) {
-        let sanitized = DanmakuSettings.sanitizedAreaRatio(value)
-        guard sanitized != danmakuAreaRatio else { return }
-        danmakuAreaRatio = sanitized
-        UserDefaults.standard.set(sanitized, forKey: "danmaku_area_ratio")
-        note("danmaku area \(DanmakuSettings.areaLabel(for: sanitized))")
-    }
-
-    /// feat 91 画面调节: the fullscreen cover's picture chip writes through
-    /// here — the same setter a harness probe drives — so every tap lands
-    /// in UserDefaults and the picture layer re-grades on the next render
-    /// pass. The overlay text never re-grades with it.
-    func setPictureFilter(_ filter: PlaybackState.PictureFilter) {
-        guard filter != pictureFilter else { return }
-        pictureFilter = filter
-        UserDefaults.standard.set(filter.rawValue, forKey: "picture_filter")
-        note("picture filter \(filter.rawValue)")
-    }
-
     /// feat 57 CC 字幕开关: the settings drawer's chip writes through here,
     /// persisted so the next launch keeps the choice. YTM shows captions by
     /// default, so the initial value is on.
@@ -4073,38 +3939,6 @@ final class MusicPlayerModel {
     func setFavSyncAuto(_ value: Bool) {
         guard value != favSyncAutoOn else { return }
         favSyncAutoOn = value
-    }
-
-    /// feat 48 弹幕校时: the drawer's 校时 chip writes through here — the
-    /// same setter a harness probe drives — so the offset lands in
-    /// UserDefaults and the overlay's clock shift re-derives on the next
-    /// sample frame.
-    func setDanmakuTimelineOffset(_ value: Double) {
-        let sanitized = DanmakuSettings.sanitizedOffset(value)
-        guard sanitized != danmakuTimelineOffset else { return }
-        danmakuTimelineOffset = sanitized
-        UserDefaults.standard.set(sanitized, forKey: "danmaku_offset")
-        note("danmaku offset \(DanmakuSettings.offsetLabel(for: sanitized))")
-    }
-
-    /// feat 107 弹幕高能条: the player page's strip toggle writes through
-    /// here — the same setter a harness probe drives — so the flag lands
-    /// in UserDefaults and the strip re-derives on the next render.
-    func setDanmakuHeatOn(_ on: Bool) {
-        guard on != danmakuHeatOn else { return }
-        danmakuHeatOn = on
-        UserDefaults.standard.set(on, forKey: "danmaku_heat")
-        note("danmaku heat \(on ? "开" : "关")")
-    }
-
-    /// feat 169 弹幕列表合并相同内容: the list panel's collapse toggle,
-    /// the same setter a harness probe drives — the flag lands in
-    /// UserDefaults and the list re-derives on the next render.
-    func setDanmakuListMerge(_ on: Bool) {
-        guard on != danmakuListMerge else { return }
-        danmakuListMerge = on
-        UserDefaults.standard.set(on, forKey: "danmaku_list_merge")
-        note("danmaku list merge \(on ? "开" : "关")")
     }
 
     /// feat 49 画面比例: the fullscreen controls' gravity chip writes
@@ -4280,66 +4114,24 @@ final class MusicPlayerModel {
     /// observes changes; the artist-page chip and the library filter both
     /// read this set.
     private(set) var followedArtists: Set<String> = []
-    /// B站's danmaku 屏蔽词: mirrors LocalDanmakuKeywordStore so SwiftUI
-    /// observes changes; the overlay filters any comment whose text
-    /// contains one of these keywords.
-    private(set) var danmakuKeywords: [String] = []
-    /// feat 168 弹幕发送者屏蔽: mirrors LocalDanmakuBlockedSenderStore so
-    /// SwiftUI observes the toggle — the overlay and the list panel both
-    /// read this snapshot, exactly like the keyword mirror above.
-    private(set) var danmakuBlockedSenders: Set<String> = []
     /// feat 192 收藏评论: mirrors LocalFavoriteCommentStore so SwiftUI
     /// observes the bookmark toggle — the comments sheet's favorites tab
     /// reads this snapshot, same contract as the mirrors above.
     private(set) var favoriteComments: [FavoriteComment] = []
-    /// feat 46 弹幕设置持久化: the drawer's opacity/speed ride the model
-    /// (like the keyword block) so SwiftUI observes the drawer's taps and a
-    /// harness probe can drive the same write path. Seeds sanitize whatever
-    /// UserDefaults holds, so a mangled stored value opens at the B站
-    /// default instead of wedging the cycle walk.
-    private(set) var danmakuOpacity = DanmakuSettings.sanitizedOpacity(
-        UserDefaults.standard.double(forKey: "danmaku_opacity"))
-    private(set) var danmakuSpeed = DanmakuSettings.sanitizedSpeed(
-        UserDefaults.standard.double(forKey: "danmaku_speed"))
-    /// feat 90 弹幕显示区域: the drawer's area ratio persists like
-    /// opacity/speed, so a relaunch keeps the squeezed band instead of
-    /// re-opening fullscreen.
-    private(set) var danmakuAreaRatio = DanmakuSettings.sanitizedAreaRatio(
-        UserDefaults.standard.double(forKey: "danmaku_area_ratio"))
-    /// feat 91 画面调节: the fullscreen picture's filter persists like the
-    /// danmaku knobs, so a relaunch keeps the graded picture instead of
-    /// reopening on 标准. A missing or foreign name sanitizes to 标准.
-    private(set) var pictureFilter = PlaybackState.sanitizedPictureFilter(
-        UserDefaults.standard.string(forKey: "picture_filter") ?? "")
-    /// feat 48 弹幕校时: the drawer's timeline offset persists like
-    /// opacity/speed, so a relaunch keeps the corrected sync instead of
-    /// re-drifting every session.
-    private(set) var danmakuTimelineOffset = DanmakuSettings.sanitizedOffset(
-        UserDefaults.standard.double(forKey: "danmaku_offset"))
-    /// feat 107 弹幕高能条: the player page's density strip toggle,
-    /// persisted like the danmaku knobs. Defaults on — the strip only
-    /// renders when the archive is non-empty, so the flag costs nothing on
-    /// tracks without danmaku.
-    private(set) var danmakuHeatOn = (UserDefaults.standard.object(forKey: "danmaku_heat") as? Bool) ?? true
-    /// feat 169 弹幕列表合并相同内容: the list panel's duplicate-collapse
-    /// toggle, persisted like the danmaku knobs. Defaults off — the list
-    /// opens showing every comment, so the flag costs nothing until the
-    /// drawer opts into merging.
-    private(set) var danmakuListMerge = (UserDefaults.standard.object(forKey: "danmaku_list_merge") as? Bool) ?? false
     /// feat 49 画面比例: the fullscreen controls' gravity chip ("适应全屏" /
-    /// "裁切填充"). Seeds sanitize whatever UserDefaults holds like the
-    /// danmaku knobs, so a mangled stored value opens at the fit default.
+    /// "裁切填充"). Seeds sanitize whatever UserDefaults holds, so a
+    /// mangled stored value opens at the fit default.
     private(set) var videoGravity = PlaybackState.sanitizedVideoGravity(
         UserDefaults.standard.string(forKey: "video_gravity") ?? "")
     /// feat 50 封面主色渐变: the player column's and fullscreen cover's
     /// gradient tint, sampled from the cover art. Seeds sanitize whatever
-    /// UserDefaults holds like the danmaku knobs, so a mangled stored value
-    /// opens at the neutral default.
+    /// UserDefaults holds, so a mangled stored value opens at the neutral
+    /// default.
     private(set) var dominantBackdrop = PlaybackState.sanitizedBackdrop(
         UserDefaults.standard.string(forKey: "dominant_backdrop") ?? "")
     /// feat 51 A-B 段落循环: the loop window in playhead ratios. Session
-    /// state on purpose — not persisted like the danmaku/gravity knobs,
-    /// because a loop window only makes sense against one track's clock,
+    /// state on purpose — not persisted like the gravity knob, because a
+    /// loop window only makes sense against one track's clock,
     /// and a fresh track instance opens unarmed. Either point may hold
     /// alone (the armed-A waiting state); the setter sanitizes the pair.
     private(set) var abLoopStart: Double?

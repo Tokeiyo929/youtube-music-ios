@@ -116,8 +116,7 @@ enum TestHarness {
                                 // as 01/02/03 — no re-activation involved.
                                 waitForAck("04-queue") {
                                     // Fifth capture: the fullscreen cover,
-                                    // the only surface the danmaku overlay
-                                    // renders on. The queue dismissal and
+                                    // the fullscreen video's own surface. The queue dismissal and
                                     // cover settle inside the closure, so
                                     // 05 captures immediately at the marker
                                     // — the same contract as 03/04.

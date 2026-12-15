@@ -162,10 +162,6 @@ struct YouTubeMusicApp: App {
                     // 曲库 without waiting for a per-play hit.
                     player.refreshSpotlightCatalog()
                 }
-                .task(id: player.mode == .video ? player.trackSelection : nil) {
-                    guard player.mode == .video else { return }
-                    await player.loadDanmakuIfNeeded()
-                }
                 .task(id: player.shouldLoadSubtitles ? player.trackSelection : nil) {
                     guard player.shouldLoadSubtitles else { return }
                     await player.loadSubtitlesIfNeeded()

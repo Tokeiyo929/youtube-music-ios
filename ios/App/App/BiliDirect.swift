@@ -2344,37 +2344,9 @@ final class BiliDirectClient {
         return .rejected
     }
 
-    /// The video ID identifies the upload, oid selects the current part.
-    func postDanmaku(bvid: String, cid: UInt64, seconds: Double, text: String,
-                     color: Int, mode: Int) async throws -> DanmakuPost.Outcome {
-        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
-            return .notLoggedIn
-        }
-        guard cid != 0, BiliIDConverter.aid(from: bvid) != nil else { throw BiliDirectError.badBvid }
-        let url = URL(string: "https://api.bilibili.com/x/v2/dm/post")!
-        var r = request(url: url, referer: "https://www.bilibili.com/video/\(bvid)/",
-                        cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
-        r.httpMethod = "POST"
-        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        r.httpBody = DanmakuPost.payload(bvid: bvid, cid: cid, seconds: seconds, text: text,
-                                         csrf: jct, color: color, mode: mode).data(using: .utf8)
-        let (data, _) = try await session.data(for: r)
-        struct Envelope: Decodable {
-            struct Receipt: Decodable { let dmid: UInt64? }
-            let code: Int
-            let data: Receipt?
-        }
-        let result = try JSONDecoder().decode(Envelope.self, from: data)
-        switch result.code {
-        case 0: return .sent(result.data?.dmid)
-        case -101: return .notLoggedIn
-        default: return .rejected
-        }
-    }
-
-    /// feat 106 关注/取关 UP 主：POST x/relation/modify。与评论/弹幕同族
+    /// feat 106 关注/取关 UP 主：POST x/relation/modify。与评论同族
     /// mutations 门禁（SESSDATA + bili_jct），按 mid 寻址（调用侧从
-    /// owner 信息携带）。拒绝不抛错返回 outcome，与 postDanmaku 同契约。
+    /// owner 信息携带）。拒绝不抛错返回 outcome，与评论发送同契约。
     func followUser(mid: UInt64, follow: Bool) async throws -> BiliLikeOutcome {
         guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
             return .notLoggedIn
@@ -2918,51 +2890,9 @@ enum CommentPost {
     }
 }
 
-enum DanmakuPost {
-    enum Outcome {
-        case sent(UInt64?)
-        case notLoggedIn, rejected
-    }
-
-    static func payload(bvid: String, cid: UInt64, seconds: Double, text: String, csrf: String,
-                        color: Int = 16777215, mode: Int = 1,
-                        timestamp: Int64 = Int64(Date().timeIntervalSince1970 * 1_000_000)) -> String {
-        let progress = seconds.isFinite ? Int64(min(max(0, seconds * 1_000), Double(Int32.max))) : 0
-        return "type=1&oid=\(cid)&bvid=\(WbiSign.jsEncode(bvid))&progress=\(progress)&msg=\(WbiSign.jsEncode(text))"
-            + "&mode=\(mode)&fontsize=25&color=\(color)&rnd=\(timestamp)&csrf=\(WbiSign.jsEncode(csrf))"
-    }
-
-    /// feat 105 发送行色板（B 站网页发送框的官方八色，packed RGB）：
-    /// 白/红/橙/黄/绿/天蓝/蓝/粉。hex 一次性折成 Int，Int(hex, radix:)
-    /// 对字面常量无输入风险；渲染复用 DanmakuLayout.colorChannels。
-    static let colorPalette: [(color: Int, name: String)] = [
-        (0xFFFFFF, "白"), (0xFE0302, "红"), (0xFFB027, "橙"), (0xFFF900, "黄"),
-        (0x00CD13, "绿"), (0x00A0D0, "天蓝"), (0x0B62FF, "蓝"), (0xE53BA8, "粉"),
-    ]
-
-    /// feat 105 发送模式（B 站网页发送框的三个）：与 XML 解析的 mode
-    /// 语义同源，1-3 滚动、4 底部固定、5 顶部固定。
-    static let modeOptions: [(value: Int, name: String)] = [(1, "滚动"), (5, "顶部"), (4, "底部")]
-
-    /// 色板中文名：找不到（异常值）落"自定义"。
-    static func colorName(for packed: Int) -> String {
-        colorPalette.first(where: { $0.color == packed })?.name ?? "自定义"
-    }
-
-    /// 模式中文名：未知值落"滚动"（发侧默认）。
-    static func modeName(for mode: Int) -> String {
-        modeOptions.first(where: { $0.value == mode })?.name ?? "滚动"
-    }
-
-    /// 发送按钮可点判据：空/纯空白禁发，与 CommentPost 同契约。
-    static func isSendable(_ text: String) -> Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-}
-
 /// feat 106 关注/取关 UP 主 body。fid=UP 主 mid，act=1 关注、2 取消
 /// 关注（B 站 relation/modify 的现行枚举），re_src=11 是 web 端来源
-/// 约定。响应 {code:0}；未登录 -101，与评论/弹幕发送同一回报模式。
+/// 约定。响应 {code:0}；未登录 -101，与评论发送同一回报模式。
 enum RelationModify {
     static func payload(fid: UInt64, act: Int, csrf: String) -> String {
         "fid=\(fid)&act=\(act)&re_src=11&csrf=\(csrf)"

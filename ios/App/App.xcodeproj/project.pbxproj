@@ -36,7 +36,6 @@
 		AA00008000000000000000AAB /* StreamCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00008000000000000000AAA /* StreamCache.swift */; };
 		CCD5ABF218044C52BCCA00A2 /* AudioCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00A1 /* AudioCache.swift */; };
 		CCD5ABF218044C52BCCA00B2 /* ArtworkGestures.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00B1 /* ArtworkGestures.swift */; };
-		CCD5ABF218044C52BCCA00C2 /* VideoFrameCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00C1 /* VideoFrameCapture.swift */; };
 		CCD5ABF218044C52BCCA00D2 /* PlaybackClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00D1 /* PlaybackClock.swift */; };
 		CCD5ABF218044C52BCCA00E2 /* PlaybackActivityPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00E1 /* PlaybackActivityPublisher.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
@@ -107,7 +106,6 @@
 		AA00008000000000000000AAA /* StreamCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamCache.swift; sourceTree = "<group>"; };
 		CCD5ABF218044C52BCCA00A1 /* AudioCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCache.swift; sourceTree = "<group>"; };
 		CCD5ABF218044C52BCCA00B1 /* ArtworkGestures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkGestures.swift; sourceTree = "<group>"; };
-		CCD5ABF218044C52BCCA00C1 /* VideoFrameCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFrameCapture.swift; sourceTree = "<group>"; };
 		CCD5ABF218044C52BCCA00D1 /* PlaybackClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackClock.swift; sourceTree = "<group>"; };
 		CCD5ABF218044C52BCCA00E1 /* PlaybackActivityPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackActivityPublisher.swift; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* YouTubeMusic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = YouTubeMusic.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -195,7 +193,6 @@
 				AA00008000000000000000AAA /* StreamCache.swift */,
 				CCD5ABF218044C52BCCA00A1 /* AudioCache.swift */,
 				CCD5ABF218044C52BCCA00B1 /* ArtworkGestures.swift */,
-				CCD5ABF218044C52BCCA00C1 /* VideoFrameCapture.swift */,
 				CCD5ABF218044C52BCCA00D1 /* PlaybackClock.swift */,
 				CCD5ABF218044C52BCCA00E1 /* PlaybackActivityPublisher.swift */,
 				AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */,
@@ -340,7 +337,6 @@
 				AA00008000000000000000AAB /* StreamCache.swift in Sources */,
 				CCD5ABF218044C52BCCA00A2 /* AudioCache.swift in Sources */,
 				CCD5ABF218044C52BCCA00B2 /* ArtworkGestures.swift in Sources */,
-				CCD5ABF218044C52BCCA00C2 /* VideoFrameCapture.swift in Sources */,
 				CCD5ABF218044C52BCCA00D2 /* PlaybackClock.swift in Sources */,
 				CCD5ABF218044C52BCCA00E2 /* PlaybackActivityPublisher.swift in Sources */,
 				AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */,
