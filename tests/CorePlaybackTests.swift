@@ -109,6 +109,8 @@ struct CorePlaybackTests {
         playlistMergeChecks()
         playlistPinChecks()
         batchLikeChecks()
+        likedMergeChecks()
+        likedPageChecks()
         doubleTapCoverChecks()
         brightnessDragChecks()
         volumeDragChecks()
@@ -3261,10 +3263,11 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistStore.playlists(defaults: defaults).map { $0.name } == ["夜跑", "目标B", "通勤"], "a stale pin name never invents a row")
     }
 
-    /// Queue multi-select's 收藏 pill (PlaybackState.batchLikePlan): the
+    /// Queue multi-select's 点赞 pill (PlaybackState.batchLikePlan): the
     /// only-add plan names just the checked tracks that are not liked yet,
     /// in queue order, deduped; liked rows and out-of-range indices drop
-    /// instead of flipping or crashing.
+    /// instead of flipping or crashing. feat 185: the toast copy speaks
+    /// 点赞 (收藏 is 178's fav folder).
     static func batchLikeChecks() {
         let bvids = ["A", "B", "A", "C", "D"]
         let emptySelection = PlaybackState.batchLikePlan(bvids: bvids, selected: [], liked: [])
@@ -3283,8 +3286,38 @@ struct CorePlaybackTests {
         precondition(stale == ["B"], "an out-of-range index drops silently instead of crashing")
 
         let emptyToast = PlaybackState.batchLikeToast(count: 0)
-        precondition(emptyToast == "已收藏 0 首", "the batch-like toast names the size even at zero")
-        precondition(PlaybackState.batchLikeToast(count: 3) == "已收藏 3 首", "the batch-like toast counts the fresh likes")
+        precondition(emptyToast == "已点赞 0 首", "the batch-like toast names the size even at zero")
+        precondition(PlaybackState.batchLikeToast(count: 3) == "已点赞 3 首", "the batch-like toast counts the fresh likes")
+    }
+
+    /// feat 185: B站点赞列表合入本地序 (LocalLikeStore.merging): the
+    /// remote rows are the authoritative like timeline, local-only rows
+    /// (not pushed yet) front them, both sides dedupe and empty entries
+    /// drop instead of occupying a row.
+    static func likedMergeChecks() {
+        let localOnly = LocalLikeStore.merging(remote: [], into: ["A", "B"])
+        precondition(localOnly == ["A", "B"], "no remote rows leaves the local order alone")
+
+        let remoteLeads = LocalLikeStore.merging(remote: ["R1", "R2"], into: ["A"])
+        precondition(remoteLeads == ["A", "R1", "R2"], "local-only rows front, remote rows keep the API order behind them")
+
+        let overlap = LocalLikeStore.merging(remote: ["R1", "A", "R2"], into: ["A", "B", "R1"])
+        precondition(overlap == ["B", "R1", "A", "R2"], "rows known to both sides appear once at the remote position")
+
+        let dirty = LocalLikeStore.merging(remote: ["R1", "", "R1"], into: ["", "A", "A"])
+        precondition(dirty == ["A", "R1"], "empty and duplicate entries drop on both sides")
+    }
+
+    /// feat 185: 点赞页逐页早停 (PlaybackState.likedPageDone): an empty
+    /// page is the only hard stop; a missing count defers to the empty-
+    /// page rule instead of treating zero as the whole volume; reaching
+    /// (or overshooting) the declared count stops.
+    static func likedPageChecks() {
+        precondition(PlaybackState.likedPageDone(accumulated: 20, total: 45, pageRows: 20) == false, "mid-stream keeps paging")
+        precondition(PlaybackState.likedPageDone(accumulated: 40, total: 40, pageRows: 20) == true, "reaching the declared count stops")
+        precondition(PlaybackState.likedPageDone(accumulated: 45, total: 40, pageRows: 5) == true, "overshooting the count also stops")
+        precondition(PlaybackState.likedPageDone(accumulated: 20, total: 0, pageRows: 20) == false, "a missing count defers to the empty-page rule")
+        precondition(PlaybackState.likedPageDone(accumulated: 0, total: 0, pageRows: 0) == true, "an empty page stops regardless")
     }
 
     /// Double-tap artwork (PlaybackState.doubleTapCoverAction): the mode

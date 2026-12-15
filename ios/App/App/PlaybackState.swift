@@ -191,7 +191,7 @@ struct PlaybackState {
         case .needLogin: return "需要登录 B 站后才能使用此功能"
         case .badNavResponse, .badSearchResponse, .badPageListResponse, .badSubtitleResponse,
              .badViewResponse, .badStatResponse, .badCommentsResponse, .badSpaceResponse,
-             .badRelatedResponse, .badRankingResponse, .badFavResponse,
+             .badRelatedResponse, .badRankingResponse, .badFavResponse, .badLikedResponse,
              .badBvid, .badQRResponse:
             return "风控可能拦下了这次请求，稍后再试"
         case .qrCookiesMissing: return "登录已确认但凭据保存失败，请重试扫码或改用手动粘贴"
@@ -280,11 +280,21 @@ struct PlaybackState {
         "已移出 \(count) 首"
     }
 
-    /// 72's batch-like wording (the queue multiselect 收藏 pill): the
-    /// single-row menu's 收藏 toast is a bare flip, so a batch names the
-    /// size. Pure so the core test layer pins it.
+    /// 72's batch-like wording (the queue multiselect 点赞 pill): the
+    /// single-row menu's 点赞 toast is a bare flip, so a batch names the
+    /// size. Pure so the core test layer pins it. feat 185: the like
+    /// domain speaks B站点赞 plainly — 收藏 copy is 178's fav folder.
     static func batchLikeToast(count: Int) -> String {
-        "已收藏 \(count) 首"
+        "已点赞 \(count) 首"
+    }
+
+    /// feat 185: B站点赞列表逐页早停的纯判定。空页立停是唯一硬规则;
+    /// total(信封 count)≤0 视作未知——只认空页,不按 0 行装整卷拉完;
+    /// 攒够(或超过)声明的 total 立停。返回 true=翻页结束。
+    static func likedPageDone(accumulated: Int, total: Int, pageRows: Int) -> Bool {
+        if pageRows == 0 { return true }
+        if total > 0 && accumulated >= total { return true }
+        return false
     }
 
     /// 61's batch download plan (the multiselect sheet's third pill): the

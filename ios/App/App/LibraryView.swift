@@ -142,7 +142,7 @@ struct LibraryView: View {
                         Text(candidate.label).tag(candidate)
                     }
                 }
-                Toggle("仅收藏", isOn: $likedOnly)
+                Toggle("仅点赞", isOn: $likedOnly)
                 Toggle("我的关注", isOn: $followedOnly)
             } label: {
                 Label(sort.label, systemImage: likedOnly || followedOnly

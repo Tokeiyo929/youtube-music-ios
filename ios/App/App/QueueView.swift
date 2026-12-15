@@ -395,7 +395,7 @@ struct QueueView: View {
                     player.likeQueueBvids(indices: selectedIndices(checked))
                     exitSelection()
                 } label: {
-                    Label("收藏", systemImage: "hand.thumbsup")
+                    Label("点赞", systemImage: "hand.thumbsup")
                 }
                 Button {
                     player.downloadSelected(indices: selectedIndices(checked))
@@ -851,7 +851,7 @@ struct QueueRow: View {
         Button {
             player.toggleLike(bvid: item.bvid)
         } label: {
-            Label(player.likedBvids.contains(item.bvid) ? "取消收藏" : "收藏",
+            Label(player.likedBvids.contains(item.bvid) ? "取消点赞" : "点赞",
                   systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
         }
         // feat 178/179 收进 B 站收藏夹: the row's bvid goes to the account's

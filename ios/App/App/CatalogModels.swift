@@ -332,6 +332,53 @@ enum LocalLikeStore {
         Set(ordered(defaults: defaults))
     }
 
+    /// feat 185: B站点赞列表合入本地序的纯合并。远端行是权威时间线
+    /// (API 按点赞时间倒序),本地独有行(还没推上 B 站的)垫在最前;
+    /// 两侧都去重,空串条目照 ordered 的防御语义剔除,不参与占位。
+    /// 纯函数返回新表,不落盘。
+    static func merging(remote: [String], into entries: [String]) -> [String] {
+        var seen = Set<String>()
+        let remoteClean = remote.filter { bvid in !bvid.isEmpty && seen.insert(bvid).inserted }
+        var merged: [String] = []
+        for bvid in entries where !bvid.isEmpty && !seen.contains(bvid) {
+            merged.append(bvid)
+            seen.insert(bvid)
+        }
+        merged.append(contentsOf: remoteClean)
+        return merged
+    }
+
+    /// feat 185: 远端行标题快照升级——同名键覆盖空缺快照,空标题不
+    /// 落笔(裸 bvid 行照旧走 title(for:) 的兜底阶梯)。纯函数返回新表。
+    static func upgradedTitles(_ rows: [(bvid: String, title: String)], into titles: [String: String]) -> [String: String] {
+        var titles = titles
+        for row in rows where !row.bvid.isEmpty && !row.title.isEmpty {
+            titles[row.bvid] = row.title
+        }
+        return titles
+    }
+
+    /// feat 185: 远端合并落盘——只在有差异时落笔(省一次 defaults
+    /// 通知风暴)。返回是否有变化。
+    @discardableResult
+    static func mergeRemote(_ remote: [String], defaults: UserDefaults = .standard) -> Bool {
+        let entries = ordered(defaults: defaults)
+        let merged = merging(remote: remote, into: entries)
+        guard merged != entries else { return false }
+        defaults.set(merged, forKey: storageKey)
+        return true
+    }
+
+    /// feat 185: 远端标题快照升级落盘,同样只在有差异时写。
+    @discardableResult
+    static func upgradeTitles(_ rows: [(bvid: String, title: String)], defaults: UserDefaults = .standard) -> Bool {
+        let titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
+        let upgraded = upgradedTitles(rows, into: titles)
+        guard upgraded != titles else { return false }
+        defaults.set(upgraded, forKey: titlesKey)
+        return true
+    }
+
     /// 页面行阶梯：孤儿行回退点赞时捕获的标题，再退到裸 bvid。
     static func title(for bvid: String, defaults: UserDefaults = .standard) -> String {
         let titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]

@@ -1184,6 +1184,48 @@ struct BiliFavFolderSummary: Identifiable, Equatable {
     }
 }
 
+/// feat 185 B站点赞列表:x/v2/liked/videos 行的宽容解码。行锚 bvid+
+/// title(读侧只需合并序与标题快照,author 顺带),duration/owner 等
+/// 宽容可缺;老形状 data 直挂数组也接(同 BiliFav 的双形状传统)。
+/// 单页解码失败归 nil 由调用方打日志降级,本地态不动。
+enum BiliLiked {
+    struct Row {
+        let bvid: String
+        let title: String
+        let author: String
+    }
+
+    private struct Media: Decodable {
+        let bvid: String?
+        let title: String?
+        let owner: Owner?
+        struct Owner: Decodable { let name: String? }
+    }
+
+    /// 单页解码:data.list 行数组(现行形状);老形状 data 直挂数组
+    /// 也接。缺 list 且缺数组=形状不认,归 nil。count 缺失归 0
+    /// (调用方按"未知总数只认空页"继续翻)。
+    static func decodePage(_ data: Data) -> (rows: [Row], total: Int)? {
+        func rows(_ medias: [Media]?) -> [Row] {
+            (medias ?? []).compactMap { m -> Row? in
+                guard let bvid = m.bvid, !bvid.isEmpty,
+                      let title = m.title, !title.isEmpty else { return nil }
+                return Row(bvid: bvid, title: title, author: m.owner?.name ?? "")
+            }
+        }
+        struct Body: Decodable { let list: [Media]?; let count: Int? }
+        struct PayloadObj: Decodable { let data: Body? }
+        struct PayloadArr: Decodable { let data: [Media]? }
+        if let payload = try? JSONDecoder().decode(PayloadObj.self, from: data), let body = payload.data {
+            return (rows: rows(body.list), total: body.count ?? 0)
+        }
+        if let payload = try? JSONDecoder().decode(PayloadArr.self, from: data) {
+            return (rows: rows(payload.data), total: 0)
+        }
+        return nil
+    }
+}
+
 /// x/v3/fav/resource/list 行解码 + fid 链接解析。media 行 bvid 走 bv
 /// 字段兜底(两字段名共存);非音频行(type≠2)/缺 bv/空标题/零时长
 /// 行剔除——播放链必需键,与 search/ranking 行同契约。cid 不在行内,
@@ -1556,6 +1598,58 @@ final class BiliDirectClient {
             throw BiliDirectError.badSpaceResponse
         }
         return items
+    }
+
+    /// feat 185: nav 取账号 mid(点赞列表 vmid 参数与收藏夹列表同源)。
+    /// SESSDATA 缺失先短路 needLogin(未登录零网络腿);code≠0 归
+    /// needLogin——过期凭据与未登录同语义:本地继续,云端不动。
+    /// mid 宽容解码(int8 串形同兼容,与收藏夹 nav 块同形)。
+    func accountMid() async throws -> Int {
+        guard let sessdata = BiliSessdataKey.value() else {
+            throw BiliDirectError.needLogin
+        }
+        let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
+        let navURL = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
+        let (navData, _) = try await session.data(for: request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie))
+        struct NavPayload: Decodable {
+            struct NavData: Decodable {
+                let mid: Int?
+                enum CodingKeys: String, CodingKey { case mid }
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    mid = BiliVideoDetail.flexibleInt(c, .mid)
+                }
+            }
+            let code: Int
+            let data: NavData?
+        }
+        guard let nav = try? JSONDecoder().decode(NavPayload.self, from: navData),
+              nav.code == 0, let mid = nav.data?.mid else {
+            print("LIKED nav mid fail: \(String(data: navData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.needLogin
+        }
+        return mid
+    }
+
+    /// feat 185 B站点赞列表读侧:x/v2/liked/videos?vmid={mid}&pn=&ps=20。
+    /// 自赞列表必带 SESSDATA(匿名不带 vmid 只能看别人的),免 wbi 老端点。
+    /// 双形状解码同 BiliLiked.decodePage;HTTP 非 200 或形状不认归
+    /// badLikedResponse(风控族文案),raw 载荷只进 stdout。
+    func likedVideos(mid: Int, page: Int) async throws -> (rows: [BiliLiked.Row], total: Int) {
+        guard let sessdata = BiliSessdataKey.value() else {
+            throw BiliDirectError.needLogin
+        }
+        guard let url = URL(string: "https://api.bilibili.com/x/v2/liked/videos?vmid=\(mid)&pn=\(page)&ps=20") else {
+            throw BiliDirectError.badLikedResponse
+        }
+        let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
+        let (data, response) = try await session.data(for: request(url: url, referer: "https://space.bilibili.com/", cookie: cookie))
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let pageResult = BiliLiked.decodePage(data) else {
+            print("LIKED videos decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badLikedResponse
+        }
+        return pageResult
     }
 
     /// 收藏夹内容页：x/v3/fav/resource/list。wbi 族同 space 投稿列表
@@ -2405,6 +2499,8 @@ enum BiliDirectError: Error {
     case badRelatedResponse
     case badRankingResponse
     case badFavResponse
+    /// feat 185 点赞列表读侧的形状/HTTP 不认——bad* 族归风控文案。
+    case badLikedResponse
     case needLogin
     case badBvid
     case badQRResponse
