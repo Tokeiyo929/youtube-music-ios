@@ -422,6 +422,87 @@ private struct MoveToPlaylistSheet: View {
     }
 }
 
+// feat 202 歌单多选添加到另一歌单：MoveToPlaylistSheet 的添加同构面——
+// 只 addTracksToPlaylist（同 bvid+cid 复合 key 由 store 去重跳过），
+// 不 remove 源歌单（添加不移动）；回执走 appendToast（库多选「加入歌
+// 单」同款文案，源详情页没有就地可见的镜像），勾选退出交给 onAdded。
+private struct CopyToPlaylistSheet: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    let source: String
+    let mediaIDs: Set<DemoTrack.MediaID>
+    var onAdded: () -> Void = {}
+    @State private var target: String?
+
+    private var candidates: [String] {
+        player.playlists.map(\.name).filter { $0 != source }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("把 \(mediaIDs.count) 首添加到") {
+                    ForEach(candidates, id: \.self) { name in
+                        Button {
+                            target = name
+                        } label: {
+                            HStack {
+                                Text(name)
+                                    .foregroundStyle(Color.primary)
+                                Spacer()
+                                if target == name {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("添加歌曲")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("添加") { performAdd() }
+                        .disabled(target == nil)
+                }
+            }
+            .onAppear {
+                // 202 的烟测 drill: 目标名经 model 旗注入 (probe 够不到
+                // sheet 本地 @State), 读到即预选并消费, 防跨窗残留。
+                if !player.harnessPlaylistCopyTarget.isEmpty {
+                    target = player.harnessPlaylistCopyTarget
+                    player.harnessPlaylistCopyTarget = ""
+                    player.note("copy sheet planted target")
+                }
+            }
+            .onChange(of: player.harnessPlaylistCopyFire) { _, fired in
+                // 202 的烟测 fire: 与添加按钮同一 performAdd path, 消费
+                // 后复位 (复位触发的 false 分支被 if 跳过)。
+                if fired {
+                    player.harnessPlaylistCopyFire = false
+                    performAdd()
+                }
+            }
+        }
+    }
+
+    private func performAdd() {
+        guard let target else { return }
+        let chosen = player.playlistTracks(name: source)
+            .filter { mediaIDs.contains($0.mediaID) }
+        let added = player.addTracksToPlaylist(target, tracks: chosen)
+        if added > 0 {
+            player.showAppendToast("已加入 \(added) 首到「\(target)」")
+        }
+        onAdded()
+        dismiss()
+    }
+}
+
 private struct PlaylistCover: View {
     let covers: [URL]
     /// Rows wear the compact 34pt tile; the detail header scales the same
@@ -464,6 +545,7 @@ struct PlaylistDetailView: View {
     @State private var isSelecting = false
     @State private var selection: Set<DemoTrack.MediaID> = []
     @State private var isMoving = false
+    @State private var isAdding = false
     @State private var isEditingDescription = false
     @State private var descriptionDraft = ""
 
@@ -571,6 +653,12 @@ struct PlaylistDetailView: View {
         .sheet(isPresented: $isMoving) {
             MoveToPlaylistSheet(source: name, mediaIDs: checked, onMoved: { exitSelection() })
         }
+        // feat 202 歌单多选添加：同一批次复制进另一歌单（源歌单行不动，
+        // 目标去重跳过同曲），回执走 appendToast，sheet 返回即退出勾选
+        // （库多选「加入歌单」同款收尾）。
+        .sheet(isPresented: $isAdding) {
+            CopyToPlaylistSheet(source: name, mediaIDs: checked, onAdded: { exitSelection() })
+        }
         .onChange(of: visibleIDs) { _, ids in
             if isSelecting { selection.formIntersection(ids) }
         }
@@ -592,6 +680,18 @@ struct PlaylistDetailView: View {
                 Task {
                     try? await Task.sleep(for: .milliseconds(900))
                     isMoving = true
+                }
+            }
+            if player.harnessPlaylistCopyDrill {
+                // 202 的烟测 drill: 与 move drill 同构进多选 (前 2 行勾
+                // 选), 再延迟升起添加 sheet。
+                player.harnessPlaylistCopyDrill = false
+                selection = Set(visible.prefix(2).map(\.mediaID))
+                isSelecting = true
+                player.note("copy drill armed")
+                Task {
+                    try? await Task.sleep(for: .milliseconds(900))
+                    isAdding = true
                 }
             }
             if player.harnessPlaylistDescriptionDrill {

@@ -735,6 +735,15 @@ final class MusicPlayerModel {
     var harnessPlaylistMoveDrill = false
     var harnessPlaylistMoveTarget = ""
     var harnessPlaylistMoveFire = false
+    /// 202-playlist-add's test-only drill trio: identical shape to the move
+    /// trio — the re-presented detail arms 多选 and raises the copy sheet;
+    /// CopyToPlaylistSheet reads the target to preselect it and consumes
+    /// the fire to perform the real add (same performAdd path as the
+    /// toolbar button). Separate dumb flags because the probe can't reach
+    /// the sheet's local state and the move/copy sheets must not share one.
+    var harnessPlaylistCopyDrill = false
+    var harnessPlaylistCopyTarget = ""
+    var harnessPlaylistCopyFire = false
     /// 60-library-multiselect's test-only drill: LibraryView's onAppear
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).

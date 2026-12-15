@@ -1225,6 +1225,15 @@ extension MusicHomeView {
             // (201 承接 200)。
             print("HARNESS playlistMoveProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistMoveProbe() }
+        }, playlistAddProbe: {
+            // 202-playlist-add (feat 202) 尾窗: 201 移交链尾后种 A=[b0,b1,
+            // b2] B=[] 两演练歌单, 详情 sheet 多选前 2 行走 copy drill 升
+            // CopyToPlaylistSheet (target 预选 B), fire 消费与添加按钮同一
+            // performAdd (只加不删); 拍1 批次 pills+sheet 表面, 拍2 A=3/
+            // B=2 回执 (对照 move 终态 A=1/B=3, 复制不删源是本次差异判
+            // 据); 还原净零+链尾 finishSmoke (202 承接 201)。
+            print("HARNESS playlistAddProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistAddProbe() }
         })
     }
 
@@ -7440,6 +7449,96 @@ extension MusicHomeView {
         print("HARNESS playlistMoveProbe: restored rows=\(player.queue.count) expected=\(preRows.count) A gone=\(player.playlists.contains(where: { $0.name == sourceName }) == false) B gone=\(player.playlists.contains(where: { $0.name == targetName }) == false)"); fflush(stdout)
         player.note("move probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "201-playlist-move-restored")
+        // 链尾移交 202: finishSmoke 由 runPlaylistAddProbe 落笔 (单点兜
+        // 底铁律, 摘调用不是写注释)。
+    }
+
+    /// 202-playlist-add (feat 202) 尾窗: 201 承接链尾。同构 move probe,
+    /// 但 seed B 为空歌单且 fire 走 performAdd (只加不删)——终态 A=3/
+    /// B=2 对照 move 的 A=1/B=3, 复制语义由计数判据独证。park 路径照
+    /// 201 契约自终结 (restored marker 照写, done.txt 仍由本函数收尾)。
+    func runPlaylistAddProbe() async {
+        print("HARNESS playlistAddProbe: waiting for 201 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("201-playlist-move-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 详情呈现与三旗先归零再开拍 (sheet 栈跨窗残留教训)。
+        player.isPlaylistDetailHarnessPresented = false
+        player.harnessPlaylistCopyDrill = false
+        player.harnessPlaylistCopyTarget = ""
+        player.harnessPlaylistCopyFire = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        let sourceName = "probe add A"
+        let targetName = "probe add B"
+        LocalPlaylistStore.delete(sourceName)
+        LocalPlaylistStore.delete(targetName)
+        player.harnessRefreshPlaylists()
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 3 else {
+            // 前 2 行复制进空 B 需 3 曲; 短种按 201 契约 park 链。
+            player.note("add probe seed short=\(seedBvids.count)")
+            print("HARNESS playlistAddProbe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "202-playlist-add-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // A=[b0,b1,b2] B=[]: 前 2 行 (b0,b1) 复制进 B, 终态 A=3 B=2——
+        // 与 performAdd 的只加不删契约逐曲对齐。
+        LocalPlaylistStore.create(sourceName)
+        LocalPlaylistStore.append(bvids: seedBvids, name: sourceName)
+        LocalPlaylistStore.create(targetName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // target 先种 (sheet onAppear 读到即预选 B 并消费), drill 后种
+        // (详情 onAppear 消费进多选, 900ms 后升 sheet)。
+        player.harnessPlaylistCopyTarget = targetName
+        player.harnessPlaylistCopyDrill = true
+        player.harnessPlaylistDetailName = sourceName
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let beforeA = player.playlistTracks(name: sourceName).count
+        let beforeB = player.playlistTracks(name: targetName).count
+        player.note("add probe seeded A=\(beforeA) B=\(beforeB) expected=3/0 sheet up")
+        print("HARNESS playlistAddProbe: seeded A=\(beforeA) B=\(beforeB), marker 1"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "202-playlist-add")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("202-playlist-add") { cont.resume() }
+        }
+        // 拍2: fire 消费走与添加按钮同一 performAdd——只加目标歌单不删
+        // 源, sheet dismiss 后 A 详情保持 3 行且 B=2 即回执 (appendToast
+        // 有镜像写操作两级原则, 以状态计数为反馈不依赖 toast)。
+        player.harnessPlaylistCopyFire = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let afterA = player.playlistTracks(name: sourceName).count
+        let afterB = player.playlistTracks(name: targetName).count
+        let addedOK = afterA == 3 && afterB == 2
+        player.note("add probe performed A=\(afterA) B=\(afterB) expected=3/2 added=\(addedOK)")
+        print("HARNESS playlistAddProbe: performed A=\(afterA) B=\(afterB) ok=\(addedOK), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "202-playlist-add-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("202-playlist-add-settled") { cont.resume() }
+        }
+        // 还原净零: 收详情 sheet + 三旗清零 + 删两歌单, 队列交回快照
+        // (98 同款 restore 契约)。
+        player.isPlaylistDetailHarnessPresented = false
+        player.harnessPlaylistCopyDrill = false
+        player.harnessPlaylistCopyTarget = ""
+        player.harnessPlaylistCopyFire = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(sourceName)
+        LocalPlaylistStore.delete(targetName)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS playlistAddProbe: restored rows=\(player.queue.count) expected=\(preRows.count) A gone=\(player.playlists.contains(where: { $0.name == sourceName }) == false) B gone=\(player.playlists.contains(where: { $0.name == targetName }) == false)"); fflush(stdout)
+        player.note("add probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "202-playlist-add-restored")
         TestHarness.finishSmoke()
     }
 

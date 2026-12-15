@@ -2668,15 +2668,14 @@ enum ForgottenFavoritesPlan {
     /// 遗忘窗:约一个月,对齐 YTM 自动歌单的默认节奏。
     static let thresholdDays: Int = 30
 
-    static func forgottenBvids(liked: [String],
+    static func forgottenBvids(liked: Set<String>,
                                lastPlayed: [String: Double],
                                now: Double,
                                thresholdDays: Int = ForgottenFavoritesPlan.thresholdDays) -> [String] {
-        let likedSet = Set(liked)
         let threshold = Double(thresholdDays) * 86_400
         return lastPlayed
             .filter { entry in
-                guard likedSet.contains(entry.key) else { return false }
+                guard liked.contains(entry.key) else { return false }
                 return now - entry.value >= threshold
             }
             .sorted { $0.value < $1.value }
