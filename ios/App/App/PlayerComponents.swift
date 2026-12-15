@@ -356,7 +356,7 @@ struct MiniPlayerBar: View {
                     .clipShape(RoundedRectangle(cornerRadius: 4))
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(player.displayName(for: player.track.bvid, fallback: player.track.title))
+                        Text(player.displayName(for: player.track))
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                         Text(player.track.artist)

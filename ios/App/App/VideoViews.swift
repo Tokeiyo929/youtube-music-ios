@@ -694,7 +694,7 @@ struct DrivingModeView: View {
                 .frame(width: 260, height: 260)
                 .clipShape(RoundedRectangle(cornerRadius: 24))
                 VStack(spacing: 6) {
-                    Text(model.track.title)
+                    Text(model.displayName(for: model.track))
                         .font(.title2.bold())
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -1160,7 +1160,7 @@ struct VideoFullscreenView: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("锁定屏幕")
-                Text(model.track.title)
+                Text(model.displayName(for: model.track))
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)

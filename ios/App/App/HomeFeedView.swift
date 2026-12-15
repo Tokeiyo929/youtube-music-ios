@@ -169,7 +169,7 @@ struct HomeFeedView: View {
                                 }
                                 .frame(width: 132, height: 132)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
-                                Text(track.title)
+                                Text(player.displayName(for: track))
                                     .font(.footnote.weight(.medium))
                                     .foregroundStyle(Color.primary)
                                     .lineLimit(2)

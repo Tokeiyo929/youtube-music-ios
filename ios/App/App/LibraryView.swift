@@ -240,7 +240,7 @@ private struct LibraryRowButton: View {
                         .foregroundStyle(isChecked ? Color.primary : Color.secondary)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(player.displayName(for: track.bvid, fallback: track.title))
+                    Text(player.displayName(for: track))
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Text("\(track.artist) · \(PlaybackState.clockText(track.duration)) · \(player.playCount(for: track.bvid)) 次")

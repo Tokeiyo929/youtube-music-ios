@@ -93,7 +93,7 @@ struct CacheView: View {
 
     private func cacheRow(_ summary: StreamCache.TrackSummary, track: DemoTrack?, loudness: Double?) -> some View {
         let id = summary.id
-        let title = player.displayName(for: id.bvid, fallback: track?.title ?? id.bvid)
+        let title = track.map { player.displayName(for: $0) } ?? id.bvid
         let artist = track?.artist ?? ""
         return HStack {
             VStack(alignment: .leading, spacing: 3) {

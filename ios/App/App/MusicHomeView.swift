@@ -507,7 +507,7 @@ struct MusicHomeView: View {
                 player.presentedSheet = .album(player.track.album)
             } label: {
                 HStack(spacing: 6) {
-                    Text(player.displayName(for: player.track.bvid, fallback: player.track.title))
+                    Text(player.displayName(for: player.track))
                         .font(.title2.bold())
                         .lineLimit(2)
                     if !player.track.album.isEmpty {
@@ -796,7 +796,7 @@ struct MusicHomeView: View {
                        player.queue.indices.contains(next) {
                         let item = player.queue[next]
                         Text("·")
-                        Text(player.displayName(for: item.bvid, fallback: item.title))
+                        Text(player.displayName(for: item))
                             .lineLimit(1)
                     }
                     if player.isSleepTimerArmed {

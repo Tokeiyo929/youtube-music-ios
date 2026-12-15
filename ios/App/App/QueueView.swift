@@ -27,7 +27,7 @@ struct QueueView: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return player.queuePlaybackOrder.filter { index in
             let item = player.queue[index]
-            let title = player.displayName(for: item.bvid, fallback: item.title)
+            let title = player.displayName(for: item)
             return PlaybackState.searchPasses(scope: searchScope, title: title, artist: item.artist, query: term)
                 && PlaybackState.versionPasses(version: item.version, filter: versionFilter)
         }
@@ -534,7 +534,7 @@ struct PlayerQueuePane: View {
                     .font(.footnote)
                     .foregroundStyle(PlayerStyle.muted)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(player.displayName(for: track.bvid, fallback: track.title))
+                    Text(player.displayName(for: track))
                         .font(.body)
                         .lineLimit(1)
                         .foregroundStyle(Color.white)
@@ -668,7 +668,7 @@ struct QueueRow: View {
             Button("保存") {
                 // The store's 净零 semantics swallow blank drafts and
                 // no-change saves, so the alias never plants an empty row.
-                player.setTrackAlias(rowRenameDraft, for: item.bvid, original: item.title)
+                player.setTrackAlias(rowRenameDraft, for: item)
                 rowRenameDraft = ""
             }
             Button("取消", role: .cancel) { rowRenameDraft = "" }
@@ -724,7 +724,7 @@ struct QueueRow: View {
                     // title line; fixed font and no scale-to-fit — squeezed
                     // CJK glyphs vanish (minimumScaleFactor lesson).
                     HStack(spacing: 6) {
-                        Text(player.displayName(for: item.bvid, fallback: item.title))
+                        Text(player.displayName(for: item))
                             .font(isPlaying ? .body.bold() : .body)
                             .foregroundStyle(Color.primary)
                             .lineLimit(2)
@@ -907,16 +907,16 @@ struct QueueRow: View {
         // overrides with the alias everywhere; the original title
         // seeds the draft so a no-change save stays 净零.
         Button {
-            rowRenameDraft = player.displayName(for: item.bvid, fallback: item.title)
+            rowRenameDraft = player.displayName(for: item)
             isRowRenamePresented = true
         } label: {
             Label("重命名", systemImage: "pencil")
         }
         // 恢复原名 only shows when an alias exists: dropping the store
         // row is 净零, so the entry mirrors the override's own presence.
-        if player.trackAliases[item.bvid] != nil {
+        if player.alias(for: item) != nil {
             Button {
-                player.removeTrackAlias(for: item.bvid)
+                player.setTrackAlias("", for: item)
             } label: {
                 Label("恢复原名", systemImage: "arrow.uturn.backward")
             }

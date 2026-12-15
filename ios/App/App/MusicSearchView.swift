@@ -1094,10 +1094,11 @@ private struct RemotePlaylistRows: View {
     private func rows(_ indices: Range<Int>, current: Int?, queued: Set<DemoTrack.MediaID>, rowIDs: [UUID]?) -> some View {
         ForEach(indices, id: \.self) { index in
             let entry = entries[index]
+            let name = player.alias(for: tracks[index]) ?? entry.item.title
             let title = entry.page.map { page in
                 let label = "P\(page)"
-                return showsPageNumbers && entry.item.title != label ? "\(label)  \(entry.item.title)" : entry.item.title
-            }
+                return showsPageNumbers && name != label ? "\(label)  \(name)" : name
+            } ?? name
             RemoteTrackRow(item: entry.item, cid: entry.cid, album: album, page: entry.page,
                            displayTitle: title,
                            showsPlayCount: false,

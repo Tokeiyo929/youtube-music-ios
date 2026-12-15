@@ -1671,11 +1671,13 @@ extension PlaybackState {
     /// 作并列决胜, 重复行保持原相对顺序。字符串键走码点比较 (feat 68
     /// 先例: 中文按码点而非拼音; 拉丁与 CJK 的先后与 locale 序一致),
     /// 时长键数值比较。空 order 给空排列, 单行恒 [0]。
-    static func queueSortOrder(rows: [DemoTrack], order: [Int], by key: QueueSortKey) -> [Int] {
+    static func queueSortOrder(rows: [DemoTrack], order: [Int], by key: QueueSortKey,
+                               title: (DemoTrack) -> String = { $0.title }) -> [Int] {
         let keyed = order.enumerated().map { (position: $0, index: $1) }
         switch key {
         case .title:
-            return keyed.sorted { (rows[$0.index].title, $0.position) < (rows[$1.index].title, $1.position) }.map { $0.index }
+            let titles = rows.map(title)
+            return keyed.sorted { (titles[$0.index], $0.position) < (titles[$1.index], $1.position) }.map { $0.index }
         case .artist:
             return keyed.sorted { (rows[$0.index].artist, $0.position) < (rows[$1.index].artist, $1.position) }.map { $0.index }
         case .duration:

@@ -393,7 +393,7 @@ struct PlaylistDetailView: View {
         let tracks = sortedTracks(storedTracks)
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = needle.isEmpty ? tracks : tracks.filter {
-            PlaybackState.searchPasses(scope: .all, title: $0.title, artist: $0.artist, query: needle)
+            PlaybackState.searchPasses(scope: .all, title: player.displayName(for: $0), artist: $0.artist, query: needle)
         }
         let visibleIDs = isSelecting ? Set(visible.map(\.mediaID)) : []
         let checked = selection.intersection(visibleIDs)
@@ -511,7 +511,7 @@ struct PlaylistDetailView: View {
     private func sortedTracks(_ tracks: [DemoTrack]) -> [DemoTrack] {
         guard sortKey != .custom else { return tracks }
         let rows = tracks.enumerated().map { index, item in
-            (index: index, title: item.title, artist: item.artist, duration: item.duration)
+            (index: index, title: player.displayName(for: item), artist: item.artist, duration: item.duration)
         }
         return PlaybackState.playlistSorted(rows, key: sortKey).map { tracks[$0] }
     }
@@ -654,7 +654,7 @@ struct PlaylistDetailView: View {
                     .foregroundStyle(isCurrent || isChecked ? Color.primary : Color.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(player.displayName(for: item.bvid, fallback: item.title))
+                        Text(player.displayName(for: item))
                             .font(isCurrent ? .body.bold() : .body)
                             .lineLimit(1)
                         if let badge = TrackVersion(raw: item.version) {

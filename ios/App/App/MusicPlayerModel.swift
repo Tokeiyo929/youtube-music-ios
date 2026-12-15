@@ -1101,23 +1101,43 @@ final class MusicPlayerModel {
         print("HARNESS likes cleared: count=\(likedBvids.count)"); fflush(stdout)
     }
 
-    /// 本地歌曲别名 (feat 67) 单一出口:别名优先,缺席回退原名。渲染点
-    /// 不再各自查 store,改名后镜像刷新让所有挂着的行重求值。
+    // Older aliases have only a video ID. Match them to the same library
+    // entry as a legacy playlist reference, never to every part of a video.
+    private func aliasKey(for item: DemoTrack) -> String {
+        if trackAliases[item.bvid] != nil, libraryTrack(bvid: item.bvid)?.mediaID == item.mediaID {
+            return item.bvid
+        }
+        return PlaylistTrackReference(bvid: item.bvid, cid: item.cid).key
+    }
+
+    func alias(for item: DemoTrack) -> String? {
+        guard !trackAliases.isEmpty else { return nil }
+        return trackAliases[aliasKey(for: item)]
+    }
+
+    func displayName(for item: DemoTrack) -> String {
+        alias(for: item) ?? item.title
+    }
+
     func displayName(for bvid: String, fallback: String) -> String {
-        trackAliases[bvid] ?? fallback
+        guard !trackAliases.isEmpty else { return fallback }
+        if let item = libraryTrack(bvid: bvid) { return alias(for: item) ?? fallback }
+        return trackAliases[bvid] ?? fallback
     }
 
-    /// 行菜单「重命名」:落盘 + 刷镜像。别名与原名相同或 trim 后空串 →
-    /// 净零移除(store 语义),UI 读回原名。
-    func setTrackAlias(_ alias: String, for bvid: String, original: String) {
-        LocalAliasStore.setAlias(alias, for: bvid, original: original)
-        trackAliases = LocalAliasStore.all()
+    func setTrackAlias(_ name: String, for item: DemoTrack) {
+        setTrackAlias(name, for: aliasKey(for: item), original: item.title)
     }
 
-    /// 行菜单「恢复原名」:摘除别名 + 刷镜像。
-    func removeTrackAlias(for bvid: String) {
-        LocalAliasStore.removeAlias(for: bvid)
-        trackAliases = LocalAliasStore.all()
+    func setTrackAlias(_ name: String, for key: String, original: String) {
+        let updated = LocalAliasStore.setAlias(name, for: key, original: original)
+        guard trackAliases[key] != updated else { return }
+        trackAliases[key] = updated
+        if key == track.bvid || key == aliasKey(for: track) { updateNowPlaying() }
+    }
+
+    func removeTrackAlias(for key: String) {
+        setTrackAlias("", for: key, original: "")
     }
 
     /// Test-only: clears aliases before seeding — cross-launch residue must
@@ -2054,7 +2074,8 @@ final class MusicPlayerModel {
     /// 时按菜单按钮的禁用语义空转。
     func sortQueue(by key: QueueSortKey) {
         guard queue.count > 1 else { return }
-        applyQueueOrder(PlaybackState.queueSortOrder(rows: queue, order: queuePlaybackOrder, by: key))
+        applyQueueOrder(PlaybackState.queueSortOrder(rows: queue, order: queuePlaybackOrder, by: key,
+                                                    title: { self.displayName(for: $0) }))
     }
 
 
@@ -2173,7 +2194,7 @@ final class MusicPlayerModel {
                                sort: PlaybackState.LibrarySort = .title) -> [Int] {
         PlaybackState.libraryVisibleIndices(
             rows: libraryTracks.enumerated().map { index, track in
-                (index: index, title: track.title, artist: track.artist, duration: track.duration)
+                (index: index, title: displayName(for: track), artist: track.artist, duration: track.duration)
             },
             bvids: libraryTracks.map(\.bvid),
             counts: sort == .plays ? playCounts : [:],
@@ -5359,7 +5380,7 @@ extension MusicPlayerModel {
     private func updateNowPlaying() {
         let rate = activePlayer.timeControlStatus == .playing && isPlaying && seekRequest == nil ? Double(activePlaybackRate) : 0
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyTitle: displayName(for: track),
             MPMediaItemPropertyArtist: track.artist,
             MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
@@ -5370,7 +5391,7 @@ extension MusicPlayerModel {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         // feat 181 快照落盘：快捷指令查询意图的读数源。updateNowPlaying
         // 的全事件覆盖（播/停/seek/切歌/模式翻转）让快照永远跟走播放态。
-        LocalNowPlayingInfo.save(title: track.title, artist: track.artist, isPlaying: isPlaying)
+        LocalNowPlayingInfo.save(title: displayName(for: track), artist: track.artist, isPlaying: isPlaying)
         syncLiveActivity(rate: rate)
         syncFeedbackActive()
         // Screen stays awake while video is sounding (every player app's
@@ -5397,7 +5418,7 @@ extension MusicPlayerModel {
             return
         }
         let state = PlaybackActivityAttributes.ContentState(
-            title: track.title,
+            title: displayName(for: track),
             artist: track.artist,
             artworkURL: track.artworkURL,
             isVideo: mode == .video,
@@ -5434,7 +5455,7 @@ extension MusicPlayerModel {
               let lyric = lockScreenLyricText(),
               let existing = Activity<PlaybackActivityAttributes>.activities.first else { return }
         let state = PlaybackActivityAttributes.ContentState(
-            title: track.title,
+            title: displayName(for: track),
             artist: track.artist,
             artworkURL: track.artworkURL,
             isVideo: mode == .video,
