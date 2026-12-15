@@ -216,10 +216,10 @@ private struct CollectionTrackRow: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    if isWaiting || (isActive && player.isBuffering) {
+                    if isWaiting {
                         ProgressView()
-                    } else if isActive && player.isPlaying {
-                        PlayingBarsIndicator()
+                    } else if isActive {
+                        CurrentTrackIndicator()
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

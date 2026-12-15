@@ -1595,10 +1595,10 @@ private struct RemoteTrackRow: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    if isWaiting || (isCurrent && player.isBuffering) {
+                    if isWaiting {
                         ProgressView()
-                    } else if isCurrent && player.isPlaying {
-                        PlayingBarsIndicator()
+                    } else if isCurrent {
+                        CurrentTrackIndicator()
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)

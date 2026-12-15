@@ -636,22 +636,27 @@ struct PlaylistDetailView: View {
     private func trackRow(_ item: DemoTrack, tracks: [DemoTrack], checked: Set<DemoTrack.MediaID>) -> some View {
         let isCurrent = item.mediaID == player.track.mediaID && !player.queue.isEmpty
         let isChecked = checked.contains(item.mediaID)
-        let icon = isSelecting
-            ? (isChecked ? "checkmark.circle.fill" : "circle")
-            : (isCurrent ? "speaker.wave.2.fill" : "music.note")
         return Button {
             if isSelecting {
                 if selection.remove(item.mediaID) == nil { selection.insert(item.mediaID) }
-            } else if isCurrent {
+                return
+            }
+            searchFocused = false
+            if isCurrent {
                 player.togglePlayback()
             } else if let start = tracks.firstIndex(where: { $0.mediaID == item.mediaID }) {
-                searchFocused = false
-                Task { await player.playTracks(tracks, startingAt: start, shuffle: false) }
+                Task { await player.playTracks(tracks, startingAt: start) }
             }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .foregroundStyle(isCurrent || isChecked ? Color.primary : Color.secondary)
+                if isSelecting {
+                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(isChecked ? Color.primary : Color.secondary)
+                } else if isCurrent {
+                    CurrentTrackIndicator()
+                } else {
+                    Image(systemName: "music.note").foregroundStyle(.secondary).frame(width: 20)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(player.displayName(for: item))
@@ -679,7 +684,7 @@ struct PlaylistDetailView: View {
         }
         .buttonStyle(.plain)
         .disabled(isReordering)
-        .accessibilityAddTraits(isChecked ? [.isSelected] : [])
+        .accessibilityAddTraits((isSelecting ? isChecked : isCurrent) ? [.isSelected] : [])
         .contextMenu {
             if !isSelecting && !isReordering {
                 Button {

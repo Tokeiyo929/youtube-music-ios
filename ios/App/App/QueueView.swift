@@ -618,15 +618,15 @@ struct QueueRow: View {
     }
 
     private func rowContent(_ item: DemoTrack) -> some View {
-        let isPlaying = highlightsPlaying && isCurrentRow(item)
+        let isCurrent = highlightsPlaying && isCurrentRow(item)
         return HStack(spacing: 4) {
-            playButton(item, isPlaying: isPlaying)
+            playButton(item, isCurrent: isCurrent)
                 .contextMenu {
-                    if !showsMenuButton, !isSelecting, !isReordering { rowActions(item, isCurrent: isPlaying) }
+                    if !showsMenuButton, !isSelecting, !isReordering { rowActions(item, isCurrent: isCurrent) }
                 }
             if showsMenuButton {
                 Menu {
-                    rowActions(item, isCurrent: isPlaying)
+                    rowActions(item, isCurrent: isCurrent)
                 } label: {
                     Image(systemName: "ellipsis")
                         .frame(width: 44, height: 44)
@@ -683,7 +683,7 @@ struct QueueRow: View {
         }
     }
 
-    private func playButton(_ item: DemoTrack, isPlaying: Bool) -> some View {
+    private func playButton(_ item: DemoTrack, isCurrent: Bool) -> some View {
         Button {
             // The batch mode owns the tap: a checked row toggles instead
             // of playing (the library multiselect's tap semantics).
@@ -707,7 +707,7 @@ struct QueueRow: View {
                     CachedArtwork(url: item.artworkURL) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        Image(systemName: isPlaying ? "speaker.wave.2.fill" : icon)
+                        Image(systemName: icon)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(.quaternary)
@@ -715,9 +715,18 @@ struct QueueRow: View {
                     .frame(width: 42, height: 42)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .accessibilityHidden(true)
+                    .overlay {
+                        if isCurrent && !isSelecting && !isReordering {
+                            CurrentTrackIndicator()
+                                .foregroundStyle(.white)
+                                .padding(4)
+                                .background(.black.opacity(0.65), in: Circle())
+                        }
+                    }
+                } else if isCurrent {
+                    CurrentTrackIndicator()
                 } else {
-                    Image(systemName: isPlaying ? "speaker.wave.2.fill" : icon)
-                        .foregroundStyle(isPlaying ? Color.primary : Color.secondary)
+                    Image(systemName: icon).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     // Version badge (YTM's release-form pill) rides the
@@ -725,7 +734,7 @@ struct QueueRow: View {
                     // CJK glyphs vanish (minimumScaleFactor lesson).
                     HStack(spacing: 6) {
                         Text(player.displayName(for: item))
-                            .font(isPlaying ? .body.bold() : .body)
+                            .font(isCurrent ? .body.bold() : .body)
                             .foregroundStyle(Color.primary)
                             .lineLimit(2)
                         if let badge = TrackVersion(raw: item.version) {
@@ -775,7 +784,7 @@ struct QueueRow: View {
         }
         .buttonStyle(.plain)
         .disabled(isReordering)
-        .accessibilityAddTraits(isPlaying || isChecked ? .isSelected : [])
+        .accessibilityAddTraits(isCurrent || isChecked ? .isSelected : [])
     }
 
     @ViewBuilder

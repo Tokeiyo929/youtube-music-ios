@@ -152,24 +152,38 @@ enum PlayerStyle {
     }
 }
 
-/// YTM's now-playing mark on a search row: three white bars bouncing on a
-/// timeline (the app's accent in this theme is white). TimelineView keeps
-/// the motion frame-independent; a frozen screenshot still shows the bars,
-/// so CI evidence survives.
-struct PlayingBarsIndicator: View {
+/// Only the selected row observes transport state. A pending lookup for
+/// another row is owned by that row and does not change this indicator.
+struct CurrentTrackIndicator: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        TimelineView(.animation) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2) {
-                ForEach(0..<3, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(Color.primary)
-                        .frame(width: 3, height: 6 + 6 * abs(sin(t * 3 + Double(i) * 0.9)))
+        Group {
+            if player.isResolveFailed {
+                Image(systemName: "arrow.clockwise").accessibilityLabel("播放失败，点按重试")
+            } else if player.isBuffering {
+                ProgressView().controlSize(.small).accessibilityLabel("缓冲中")
+            } else if !player.isPlaying {
+                Image(systemName: "play.fill").accessibilityLabel("已暂停")
+            } else if reduceMotion {
+                Image(systemName: "speaker.wave.2.fill").accessibilityLabel("正在播放")
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 24)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    HStack(alignment: .bottom, spacing: 2) {
+                        ForEach(0..<3, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 1)
+                                .frame(width: 3, height: 6 + 6 * abs(sin(t * 3 + Double(i) * 0.9)))
+                        }
+                    }
+                    .frame(height: 14, alignment: .bottom)
                 }
+                .accessibilityLabel("正在播放")
             }
-            .frame(height: 14, alignment: .bottom)
         }
-        .accessibilityLabel("正在播放")
+        .font(.footnote)
+        .frame(width: 20, height: 20)
     }
 }
 

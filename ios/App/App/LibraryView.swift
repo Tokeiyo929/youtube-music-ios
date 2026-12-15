@@ -249,15 +249,13 @@ private struct LibraryRowButton: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if !isSelecting && isCurrent && player.isPlaying {
-                    PlayingBarsIndicator()
-                }
+                if !isSelecting && isCurrent { CurrentTrackIndicator() }
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelecting && isChecked ? [.isSelected] : [])
+        .accessibilityAddTraits((isSelecting ? isChecked : isCurrent) ? [.isSelected] : [])
         .contextMenu {
             if !isSelecting {
                 Button(action: onEnterSelection) {
