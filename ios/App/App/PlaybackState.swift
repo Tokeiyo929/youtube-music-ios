@@ -107,6 +107,7 @@ struct PlaybackState {
     init(duration: Double, lyricTimes: [Double]) {
         self.duration = duration.isFinite ? max(duration, 0) : 0
         self.lyricTimes = lyricTimes.sorted()
+        updateLyricIndex()
     }
 
     @discardableResult
@@ -160,7 +161,8 @@ struct PlaybackState {
                 upper = middle
             }
         }
-        lyricIndex = max(0, lower - 1)
+        // No line is active during the intro, including after a rewind.
+        lyricIndex = lower - 1
     }
 
     /// Pure end-of-track decision: which queue index to play when the active

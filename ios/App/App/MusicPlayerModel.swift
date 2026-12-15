@@ -98,7 +98,13 @@ final class MusicPlayerModel {
     private(set) var duration = DemoTrack.bilibiliSample.duration
     private(set) var currentLyricIndex = 0
     private var lyricOffset: Double = 0
-    var presentedSheet: PlayerSheet?
+    var presentedSheet: PlayerSheet? {
+        didSet {
+            if !lockScreenLyricsOn, (oldValue?.id == PlayerSheet.lyrics.id) != (presentedSheet?.id == PlayerSheet.lyrics.id) {
+                observePlaybackClock()
+            }
+        }
+    }
 
     private func setSheet(_ sheet: PlayerSheet, isPresented: Bool) {
         if isPresented { presentedSheet = sheet }
@@ -1648,7 +1654,9 @@ final class MusicPlayerModel {
                     subtitleTimeline = SubtitleTimeline(cues)
                     if track.lyrics.isEmpty {
                         subtitleLyrics = LyricLine.lines(fromSubtitleCues: cues)
+                        capturePlaybackPosition()
                         playbackState.setLyricTimes(subtitleLyrics.map(\.seconds))
+                        observePlaybackClock()
                         if lockScreenLyricsOn { syncLiveActivity() }
                     }
                 }
@@ -1885,7 +1893,9 @@ final class MusicPlayerModel {
     private func observePlaybackClock() {
         guard isPlaying, !needsStream else { return }
         let boundary = abLoopStart == nil ? nil : abLoopEnd.map { $0 * duration }
-        playbackClock.observe(activePlayer, loopEnd: boundary) { [weak self] in
+        let followsLyrics = lockScreenLyricsOn || presentedSheet?.id == PlayerSheet.lyrics.id
+        playbackClock.observe(activePlayer, loopEnd: boundary, lyrics: followsLyrics ? lyricsFace : [],
+                              offset: lyricOffset) { [weak self] in
             self?.syncFromPlayer()
         }
     }
@@ -4839,7 +4849,7 @@ final class MusicPlayerModel {
         let request = UUID()
         seekRequest = request
         item.cancelPendingSeeks()
-        player.seek(to: CMTime(seconds: elapsedSeconds, preferredTimescale: 600),
+        player.seek(to: CMTime(seconds: elapsedSeconds, preferredTimescale: 60_000),
                     toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player, weak item] finished in
             Task { @MainActor in
                 guard let self, let player, let item, self.seekRequest == request,
@@ -4887,7 +4897,9 @@ final class MusicPlayerModel {
     /// recomputes the active line immediately and the choice persists for
     /// this track, dropping the entry when it lands back on zero.
     func adjustLyricOffset(_ seconds: Double) {
+        capturePlaybackPosition()
         playbackState.setLyricOffset(playbackState.lyricOffset + seconds)
+        observePlaybackClock()
         if lockScreenLyricsOn { syncLiveActivity() }
         LocalLyricOffsetStore.save(offset: playbackState.lyricOffset, bvid: track.bvid)
         note("lyric offset \(String(format: "%+.1f", playbackState.lyricOffset))s")
@@ -5075,6 +5087,7 @@ final class MusicPlayerModel {
         didSet {
             guard lockScreenLyricsOn != oldValue else { return }
             LocalLockScreenLyricsStore.save(on: lockScreenLyricsOn)
+            observePlaybackClock()
             syncLiveActivity()
             note("lock screen lyrics → \(lockScreenLyricsOn ? "on" : "off")")
         }

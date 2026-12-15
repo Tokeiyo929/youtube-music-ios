@@ -359,7 +359,7 @@ private struct LyricsTimeline: View {
     }
 
     private func scrollToCurrent(_ proxy: ScrollViewProxy, animated: Bool = true) {
-        let index = player.currentLyricIndex
+        let index = max(0, player.currentLyricIndex)
         guard lines.indices.contains(index) else { return }
         withAnimation(animated && !reduceMotion ? .easeInOut(duration: 0.25) : nil) {
             proxy.scrollTo(index, anchor: .center)
