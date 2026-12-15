@@ -5759,7 +5759,7 @@ struct CorePlaybackTests {
         let favTable = ["a": favNow - 35 * day, "b": favNow - 40 * day, "c": favNow - 5 * day,
                         "d": favNow - 30 * day, "e": favNow - 32 * day, "skip": favNow - 99 * day]
         precondition(
-            ForgottenFavoritesPlan.forgottenBvids(liked: favLiked, lastPlayed: favTable, now: favNow) == ["b", "e", "a", "d"],
+            ForgottenFavoritesPlan.forgottenBvids(liked: favLiked, lastPlayed: favTable, now: favNow) == ["b", "a", "e", "d"],
             "stale-first ordering ignores the caller's order and stray rows")
 
         // Comments decode: reply/main's page shape — replies may be null on
