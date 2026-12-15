@@ -1208,6 +1208,13 @@ extension MusicHomeView {
             // (195 承接 192)。
             print("HARNESS commentSpaceProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCommentSpaceProbe() }
+        }, commentMentionProbe: {
+            // 196-comment-mention (feat 196) 尾窗: 195 移交链尾后开评论
+            // sheet 常规页签, @提及段触发推入 UP 主空间页 (种子行首个命中
+            // 段 SmokeSeeder/mid=3, knownMID 直入免 resolve 网络腿) 拍空间
+            // 页; 收 sheet 还原+链尾 finishSmoke (196 承接 195)。
+            print("HARNESS commentMentionProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCommentMentionProbe() }
         })
     }
 
@@ -7252,7 +7259,7 @@ extension MusicHomeView {
     /// TestHarness.commentSpaceTrigger 头像块点击推入 SpaceVideosView
     /// (knownMID 直入免 resolve 网络腿) 拍空间页头部 (拍1), 收 sheet 还
     /// 原 (settled)。无本地状态落笔, 单拍+还原即净零。done.txt 单点终
-    /// 局承接 (195 承接 192), 链尾最后一只 finishSmoke。
+    /// 局由新链尾承接 (196 承接 195), finishSmoke 已移交。
     func runCommentSpaceProbe() async {
         // 链门: 192 的 restored marker (双门分离契约)。
         print("HARNESS commentSpaceProbe: waiting for 192 restored marker"); fflush(stdout)
@@ -7281,6 +7288,43 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("comment space probe done restored live=\(player.presentedSheet == nil) expected=true")
         TestHarness.writeMarker(mode: "smoke", name: "195-comment-space-settled")
+        // done.txt 单点终局承接 (196 承接 195), finishSmoke 移交新链尾。
+    }
+
+    /// 196-comment-mention: @提及段直达 UP 主空间页净零单拍——195 移交
+    /// 链尾后开评论 sheet 常规页签 (免挂流种子行首个命中段 SmokeSeeder),
+    /// 行渲染后经 TestHarness.commentMentionTrigger 提及段点击推入
+    /// SpaceVideosView (knownMID 直入免 resolve 网络腿) 拍空间页头部
+    /// (拍1), 收 sheet 还原 (settled)。无本地状态落笔, 单拍+还原即净零。
+    /// done.txt 单点终局承接 (196 承接 195), 链尾最后一只 finishSmoke。
+    func runCommentMentionProbe() async {
+        // 链门: 195 的 settled marker (双门分离契约)。
+        print("HARNESS commentMentionProbe: waiting for 195 settled marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("195-comment-space-settled", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 拍1: 常规页签开评论 sheet (种子行 onAppear 挂提及触发器)。
+        player.presentedSheet = .comments("BV1FT30Orphan0")
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("comment mention trigger live=\(TestHarness.commentMentionTrigger != nil) expected=true")
+        TestHarness.commentMentionTrigger?()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        // 推入后首行离屏 onDisappear 清触发器=推入判据 (note 链)。
+        player.note("comment mention pushed trigger-gone=\(TestHarness.commentMentionTrigger == nil) expected=true")
+        TestHarness.writeMarker(mode: "smoke", name: "196-comment-mention")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("196-comment-mention") { cont.resume() }
+        }
+        // settled: 收 sheet 还原——无状态落笔, 表面归零即净零。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("comment mention probe done restored live=\(player.presentedSheet == nil) expected=true")
+        TestHarness.writeMarker(mode: "smoke", name: "196-comment-mention-settled")
         TestHarness.finishSmoke()
     }
 

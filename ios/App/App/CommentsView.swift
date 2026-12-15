@@ -48,6 +48,9 @@ struct CommentsView: View {
     // feat 195 头像直达空间页：行上报被点的评论，knownMID 用 member.mid
     // （缺失走名字解析兜底）。NavigationStack 是 sheet 自带宿主。
     @State private var spaceAuthor: BiliComment?
+    // feat 196: 正文 @提及 点击推入被 @ 者空间页（与 195 头像块同族，
+    // 独立 item 类型各挂一个 navigationDestination）。
+    @State private var spaceMention: BiliMention?
 
     /// 回复目标：root=根评论 rpid，parent=直接回复的 rpid（行内回复
     /// 两值同根）。name 只用于占位文案。
@@ -89,6 +92,10 @@ struct CommentsView: View {
                 // feat 195 头像块点击推入 UP 主空间页（同 157 艺人页家族）。
                 .navigationDestination(item: $spaceAuthor) { author in
                     SpaceVideosView(artistName: author.uname, knownMID: author.mid)
+                }
+                // feat 196 正文 @提及 点击同门：mid 缺失走名字解析兜底。
+                .navigationDestination(item: $spaceMention) { mention in
+                    SpaceVideosView(artistName: mention.uname, knownMID: mention.mid)
                 }
                 // feat 103 发表/回复输入栏常驻底部；空态也有落点（没有
                 // 评论的场景恰恰最想发第一条）。收藏页签没有发表面, 输入
@@ -301,7 +308,7 @@ struct CommentsView: View {
                         .foregroundStyle(Color.secondary)
                         CommentRow(bvid: bvid, comment: pin, onReply: { target in
                             setReplyTarget(from: target)
-                        }, onSeekStamp: seekStamp, onOpenSpace: { spaceAuthor = $0 })
+                        }, onSeekStamp: seekStamp, onOpenSpace: { spaceAuthor = $0 }, onOpenMention: { spaceMention = $0 })
                         Divider().opacity(0.4)
                     }
                     .padding(.horizontal, PlayerStyle.sidePadding)
@@ -322,7 +329,7 @@ struct CommentsView: View {
                 ForEach(comments) { comment in
                     CommentRow(bvid: bvid, comment: comment, onReply: { target in
                         setReplyTarget(from: target)
-                    }, onSeekStamp: seekStamp, onOpenSpace: { spaceAuthor = $0 })
+                    }, onSeekStamp: seekStamp, onOpenSpace: { spaceAuthor = $0 }, onOpenMention: { spaceMention = $0 })
                         .padding(.horizontal, PlayerStyle.sidePadding)
                         .contextMenu {
                             Button {
@@ -516,7 +523,9 @@ struct CommentsView: View {
             // 实测),评论窗截图目检表情图内嵌渲染;加载失败回退 token
             // 字面,两种形态都不破窗。
             BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行 01:23 [doge]", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前", emotes: ["[doge]": "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png"], pictures: [BiliComment.ImageAttachment(url: "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png", width: 320, height: 240)], mid: 3),
-            BiliComment(id: "smoke-rpid-2", uname: "SmokeSeeder2", avatarURL: nil, message: "烟测种子评论 · 已赞行", like: 34, action: 1, nestedCount: 0, nested: [], timeText: "1小时前", mid: 4),
+            // feat 196:已赞行带 @提及——@SmokeSeeder 命中名单染蓝可点,
+            // 尾巴 @不存在的人 未登记照字面纯文本,一窗双脸防误染契约。
+            BiliComment(id: "smoke-rpid-2", uname: "SmokeSeeder2", avatarURL: nil, message: "烟测种子评论 · 已赞行 @SmokeSeeder @不存在的人", like: 34, action: 1, nestedCount: 0, nested: [], timeText: "1小时前", mid: 4, mentions: [BiliMention(uname: "SmokeSeeder", mid: 3)]),
         ]
     }
 
@@ -588,6 +597,8 @@ struct CommentRow: View {
     // feat 195 头像块点击：整块（头像+名字+时间）可点，行上抛被点的
     // 评论，父级推入 UP 主空间页。
     private let onOpenSpace: ((BiliComment) -> Void)?
+    // feat 196 正文 @提及 点击：行上抛被 @ 者档案，父级同门推空间页。
+    private let onOpenMention: ((BiliMention) -> Void)?
     @State private var isExpanded = false
     @State private var thread: [BiliComment]?
     @State private var threadFailed = false
@@ -601,12 +612,13 @@ struct CommentRow: View {
     // feat 191 点开大图：本行选中的附件，sheet(item:) 呈现。
     @State private var previewPic: BiliComment.ImageAttachment?
 
-    init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil, onSeekStamp: ((Int) -> Void)? = nil, onOpenSpace: ((BiliComment) -> Void)? = nil) {
+    init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil, onSeekStamp: ((Int) -> Void)? = nil, onOpenSpace: ((BiliComment) -> Void)? = nil, onOpenMention: ((BiliMention) -> Void)? = nil) {
         self.bvid = bvid
         self.comment = comment
         self.onReply = onReply
         self.onSeekStamp = onSeekStamp
         self.onOpenSpace = onOpenSpace
+        self.onOpenMention = onOpenMention
         _liked = State(initialValue: comment.action == 1)
         _likeCount = State(initialValue: comment.like)
     }
@@ -671,7 +683,7 @@ struct CommentRow: View {
                 }
                 .buttonStyle(.plain)
             }
-            messageBody(comment.message, emotes: comment.emotes, pictures: comment.pictures, font: .subheadline)
+            messageBody(comment.message, emotes: comment.emotes, pictures: comment.pictures, mentions: comment.mentions ?? [], font: .subheadline)
             if let hintText = hintText {
                 Text(hintText)
                     .font(.caption2)
@@ -701,10 +713,17 @@ struct CommentRow: View {
             TestHarness.commentLikeTrigger = { toggleLike() }
             // feat 195 同构：头像块点击触发器，probe 现场推空间页。
             TestHarness.commentSpaceTrigger = { onOpenSpace?(comment) }
+            // feat 196 同构：@提及段点击触发器（种子行首个命中段）。
+            TestHarness.commentMentionTrigger = {
+                if let hit = comment.mentions?.first {
+                    onOpenMention?(hit)
+                }
+            }
         }
         .onDisappear {
             TestHarness.commentLikeTrigger = nil
             TestHarness.commentSpaceTrigger = nil
+            TestHarness.commentMentionTrigger = nil
         }
     }
 
@@ -767,7 +786,7 @@ struct CommentRow: View {
                     .font(.caption2)
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 }
-                messageBody(reply.message, emotes: reply.emotes, pictures: reply.pictures, font: .caption)
+                messageBody(reply.message, emotes: reply.emotes, pictures: reply.pictures, mentions: reply.mentions ?? [], font: .caption)
             }
         }
         .padding(.leading, 32)
@@ -780,7 +799,7 @@ struct CommentRow: View {
     /// 网络表情图（加载失败回退 token 字面），无 emotes 表恒走纯文本。
     /// feat 191 再叠附件：pictures 缺省 nil 纯文字行零破,有图在正文
     /// 尾部挂缩略行。
-    @ViewBuilder private func messageBody(_ message: String, emotes: [String: String] = [:], pictures: [BiliComment.ImageAttachment]? = nil, font: Font) -> some View {
+    @ViewBuilder private func messageBody(_ message: String, emotes: [String: String] = [:], pictures: [BiliComment.ImageAttachment]? = nil, mentions: [BiliMention] = [], font: Font) -> some View {
         ForEach(
             Array(BiliVideoDetail.commentSegments(message).enumerated()),
             id: \.offset
@@ -800,7 +819,7 @@ struct CommentRow: View {
                             Array(BiliComment.emoteSplit(segment.text, emotes: emotes).enumerated()),
                             id: \.offset
                         ) { _, span in
-                            emoteSpanView(span, font: font)
+                            emoteSpanView(span, font: font, mentions: mentions)
                         }
                     }
                 }
@@ -868,8 +887,10 @@ struct CommentRow: View {
     }
 
     /// 单个 emote 片段：有 URL 拉表情图（20pt 内嵌文本行），失败/无
-    /// URL 回退 token 字面文本。
-    @ViewBuilder private func emoteSpanView(_ span: BiliComment.EmoteSpan, font: Font) -> some View {
+    /// URL 回退 token 字面文本。纯文本尾巴再过一层 mentionSplit——
+    /// 命中 members 名单的 @段 染色可点（feat 196，与时间戳同族
+    /// cyan），未命中的 @照字面纯文本。
+    @ViewBuilder private func emoteSpanView(_ span: BiliComment.EmoteSpan, font: Font, mentions: [BiliMention] = []) -> some View {
         if let url = span.emoteURL, let remote = URL(string: url) {
             AsyncImage(url: remote) { phase in
                 if let image = phase.image {
@@ -881,9 +902,24 @@ struct CommentRow: View {
                 }
             }
         } else {
-            Text(span.text)
-                .font(font)
-                .foregroundStyle(Color.primary)
+            ForEach(
+                Array(BiliComment.mentionSplit(span.text, mentions: mentions).enumerated()),
+                id: \.offset
+            ) { _, row in
+                if let uname = row.uname {
+                    Button {
+                        onOpenMention?(BiliMention(uname: uname, mid: row.mid))
+                    } label: {
+                        Text(row.text)
+                            .font(font.weight(.medium))
+                            .foregroundStyle(Color.cyan)
+                    }
+                } else {
+                    Text(row.text)
+                        .font(font)
+                        .foregroundStyle(Color.primary)
+                }
+            }
         }
     }
 

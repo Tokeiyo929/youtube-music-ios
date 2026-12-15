@@ -2708,6 +2708,31 @@ enum BiliShortCodeProbe {
 
 /// x/v2/reply/main 的一条评论。rpid/oid 这些 int8 大数不参与定位（列表
 /// 用 rpid_str 字符串做 id），只解码展示需要的列。
+/// feat 196: content.members 里的被 @ 者档案。B 站现行形状是嵌套
+/// member 对象（members[i].member.uname/mid），漂移退化平铺键直接
+/// 挂在条目上。两形都收，uname 缺失置空由解码侧过滤，mid 漂移恒
+/// nil（丢跳转的精确落点不丢高亮面）。
+struct BiliMention: Equatable {
+    let uname: String
+    var mid: UInt64? = nil
+
+    enum CodingKeys: String, CodingKey { case member, uname, mid }
+    init(uname: String, mid: UInt64? = nil) {
+        self.uname = uname
+        self.mid = mid
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let m = try? c.nestedContainer(keyedBy: CodingKeys.self, forKey: .member) {
+            uname = (try? m.decode(String.self, forKey: .uname)) ?? ""
+            mid = BiliVideoDetail.flexibleUInt64(m, .mid)
+        } else {
+            uname = (try? c.decode(String.self, forKey: .uname)) ?? ""
+            mid = BiliVideoDetail.flexibleUInt64(c, .mid)
+        }
+    }
+}
+
 struct BiliComment: Identifiable, Equatable {
     let id: String
     let uname: String
@@ -2751,6 +2776,10 @@ struct BiliComment: Identifiable, Equatable {
     /// feat 195: 评论者 UID（member.mid），头像块点击直达 UP 主空间页。
     /// 直接构造（烟测种子/收藏回放）不传时恒 nil，空间页走名字解析兜底。
     var mid: UInt64? = nil
+
+    /// feat 196: 本条正文里 @ 的名单（content.members）。nil/空=无提
+    /// 及，正文里的 @ 全按纯文本渲染；直接构造（烟测种子）不传恒 nil。
+    var mentions: [BiliMention]? = nil
 
     /// ctime 是 Unix 秒，展示成 B 站风格的相对时间。now 可注入以便
     /// core 测试离线断言。
@@ -2802,6 +2831,62 @@ struct BiliComment: Identifiable, Equatable {
         }
         if !buffer.isEmpty {
             rows.append(EmoteSpan(text: buffer, emoteURL: nil))
+        }
+        return rows
+    }
+
+    /// feat 196: @提及拆段。uname 非 nil 即命中名单的提及段（整段染
+    /// 色可点），nil 是纯文本段。只有命中 members 名单的 @run 才算
+    /// 提及——邮箱式 @、未登记的 @ 都照字面留在文本里，防止误染。
+    struct MentionSpan: Equatable {
+        let text: String
+        let uname: String?
+        let mid: UInt64?
+    }
+
+    /// 把一行文本按 @提及 再拆——与 emoteSplit 同族：扫描到 "@" 后
+    /// 收集名字 run（到空白/下一个 @/结尾为止），整 run 与 members
+    /// 名单精确比对，命中才切出提及段。空文本零段；空名单恒单段。
+    static func mentionSplit(_ text: String, mentions: [BiliMention]) -> [MentionSpan] {
+        guard !text.isEmpty else { return [] }
+        guard let first = text.firstIndex(of: "@") else {
+            return [MentionSpan(text: text, uname: nil, mid: nil)]
+        }
+        var rows: [MentionSpan] = []
+        var buffer = String(text[..<first])
+        var cursor = first
+        while cursor < text.endIndex {
+            if text[cursor] != "@" {
+                if let next = text[cursor...].firstIndex(of: "@") {
+                    buffer += String(text[cursor..<next])
+                    cursor = next
+                } else {
+                    buffer += String(text[cursor...])
+                    break
+                }
+                continue
+            }
+            let afterAt = text.index(after: cursor)
+            var nameEnd = afterAt
+            while nameEnd < text.endIndex {
+                let ch = text[nameEnd]
+                if ch.isWhitespace || ch == "@" { break }
+                nameEnd = text.index(after: nameEnd)
+            }
+            let name = String(text[afterAt..<nameEnd])
+            if let hit = mentions.first(where: { $0.uname == name }) {
+                if !buffer.isEmpty {
+                    rows.append(MentionSpan(text: buffer, uname: nil, mid: nil))
+                    buffer = ""
+                }
+                rows.append(MentionSpan(text: "@\(name)", uname: hit.uname, mid: hit.mid))
+            } else {
+                buffer += String(text[cursor..<nameEnd])
+            }
+            cursor = nameEnd
+        }
+        if !buffer.isEmpty {
+            rows.append(MentionSpan(text: buffer, uname: nil, mid: nil))
         }
         return rows
     }
@@ -3050,13 +3135,18 @@ struct BiliCommentPage: Equatable {
                     // feat 191: 带图评论附件。decode 级 try? 漂移(null/非
                     // 数组/坏条目)只弃图不弃整行,空 url 条目过滤。
                     let pictures: [BiliComment.ImageAttachment]?
-                    enum CodingKeys: String, CodingKey { case message, emote, pictures }
+                    // feat 196: @提及名单。形状漂移（null/数组/坏条目）
+                    // 只弃名单不弃整行，空 uname 条目过滤。
+                    let members: [BiliMention]?
+                    enum CodingKeys: String, CodingKey { case message, emote, pictures, members }
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
                         message = try c.decode(String.self, forKey: .message)
                         pictures = (try? c.decodeIfPresent([Pic].self, forKey: .pictures))?
                             .map { BiliComment.ImageAttachment(url: $0.img_src ?? "", width: $0.img_width, height: $0.img_height) }
                             .filter { !$0.url.isEmpty }
+                        members = (try? c.decodeIfPresent([BiliMention].self, forKey: .members))?
+                            .filter { !$0.uname.isEmpty }
                         emotes = (try? c.decodeIfPresent([String: Emote].self, forKey: .emote))?
                             .compactMapValues { $0.url }
                             .filter { !$0.value.isEmpty }
@@ -3126,7 +3216,8 @@ struct BiliCommentPage: Equatable {
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now),
                 emotes: reply.content.emotes ?? [:],
                 pictures: reply.content.pictures,
-                mid: reply.member.mid
+                mid: reply.member.mid,
+                mentions: reply.content.members ?? []
             )
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
@@ -3181,13 +3272,17 @@ struct BiliThreadPage: Equatable {
                     // feat 191: 带图评论附件。decode 级 try? 漂移(null/非
                     // 数组/坏条目)只弃图不弃整行,空 url 条目过滤。
                     let pictures: [BiliComment.ImageAttachment]?
-                    enum CodingKeys: String, CodingKey { case message, emote, pictures }
+                    // feat 196: @提及名单（楼中楼同带）。漂移只弃名单。
+                    let members: [BiliMention]?
+                    enum CodingKeys: String, CodingKey { case message, emote, pictures, members }
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
                         message = try c.decode(String.self, forKey: .message)
                         pictures = (try? c.decodeIfPresent([Pic].self, forKey: .pictures))?
                             .map { BiliComment.ImageAttachment(url: $0.img_src ?? "", width: $0.img_width, height: $0.img_height) }
                             .filter { !$0.url.isEmpty }
+                        members = (try? c.decodeIfPresent([BiliMention].self, forKey: .members))?
+                            .filter { !$0.uname.isEmpty }
                         emotes = (try? c.decodeIfPresent([String: Emote].self, forKey: .emote))?
                             .compactMapValues { $0.url }
                             .filter { !$0.value.isEmpty }
@@ -3224,7 +3319,8 @@ struct BiliThreadPage: Equatable {
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now),
                 emotes: reply.content.emotes ?? [:],
                 pictures: reply.content.pictures,
-                mid: reply.member.mid
+                mid: reply.member.mid,
+                mentions: reply.content.members ?? []
             )
         }
         return BiliThreadPage(comments: comments, count: body.page.count)

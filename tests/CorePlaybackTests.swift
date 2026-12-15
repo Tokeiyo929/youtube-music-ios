@@ -63,6 +63,7 @@ struct CorePlaybackTests {
         descTimestampsChecks()
         commentSegmentsChecks()
         emoteChecks()
+        mentionChecks()
         pictureChecks()
         credentialVerdictChecks()
         queueSortChecks()
@@ -1865,6 +1866,54 @@ struct CorePlaybackTests {
             preconditionFailure("the thread emote fixture decodes")
         }
         precondition(thread.comments[0].emotes == ["[doge]": "http://x/doge.png"], "the full thread carries the same emote map")
+    }
+
+    /// feat 196 评论 @提及 (BiliComment.mentionSplit + content.members
+    /// 解码): 只命中名单的 @run 染段,未命中照字面;解码宽容面漂移只弃
+    /// 名单,主楼与楼中楼同构。
+    static func mentionChecks() {
+        let roster = [BiliMention(uname: "老番茄", mid: 3), BiliMention(uname: "Algebra", mid: nil)]
+        func span(_ t: String, _ u: String?, _ m: UInt64? = nil) -> BiliComment.MentionSpan {
+            BiliComment.MentionSpan(text: t, uname: u, mid: m)
+        }
+        // 无 @ 纯文本单段;空文本零段;空名单恒单段(邮箱式 @ 不误染)。
+        precondition(BiliComment.mentionSplit("没有提及", mentions: roster) == [span("没有提及", nil)],
+            "an at-free line is one text span")
+        precondition(BiliComment.mentionSplit("", mentions: roster).isEmpty, "an empty line yields nothing")
+        precondition(BiliComment.mentionSplit("a@b.com", mentions: roster) == [span("a@b.com", nil)],
+            "an unlisted at-run stays literal")
+        // 命中段:整 run 染段带 uname/mid,纯文本尾巴保留。
+        precondition(BiliComment.mentionSplit("谢谢 @老番茄", mentions: roster)
+            == [span("谢谢 ", nil), span("@老番茄", "老番茄", 3)],
+            "a hit mention is its own span carrying the roster mid")
+        precondition(BiliComment.mentionSplit("看看@老番茄@Algebra", mentions: roster)
+            == [span("看看", nil), span("@老番茄", "老番茄", 3), span("@Algebra", "Algebra", nil)],
+            "back-to-back mentions split without whitespace")
+        precondition(BiliComment.mentionSplit("@老番茄@Algebra @路人甲", mentions: roster)
+            == [span("@老番茄", "老番茄", 3), span("@Algebra", "Algebra", nil), span(" @路人甲", nil)],
+            "mixed hits and misses interleave text spans")
+        precondition(BiliComment.mentionSplit("@algebra", mentions: roster) == [span("@algebra", nil)],
+            "matching is case-exact")
+
+        // 解码面: content.members 嵌套 member 形状注入主楼,平铺漂移
+        // 形状同样收(mid 走 flexibleUInt64 字符串兼容);缺 members 的
+        // 行名单恒 nil;坏形状只弃名单不弃整行。
+        let mtJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"221\",\"like\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"u\",\"avatar\":\"\"},\"content\":{\"message\":\"@Algebra 看看\",\"members\":[{\"member\":{\"uname\":\"老番茄\",\"mid\":3}},{\"uname\":\"Algebra\"}]}},{\"rpid_str\":\"222\",\"like\":0,\"ctime\":1760000001,\"member\":{\"uname\":\"v\",\"avatar\":\"\"},\"content\":{\"message\":\"无名单\"}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":2}}}"
+        guard let mtPage = BiliCommentPage.decode(Data(mtJSON.utf8), now: 1760000060) else {
+            preconditionFailure("the mention fixture decodes")
+        }
+        precondition(mtPage.comments[0].mentions == [BiliMention(uname: "老番茄", mid: 3), BiliMention(uname: "Algebra")],
+            "nested member shape decodes, flat entries join the roster")
+        precondition(mtPage.comments[1].mentions == nil, "a comment without members keeps a nil roster")
+
+        // 楼中楼同构:thread 解码的 content.members 同样注入,字符串
+        // mid 漂移收成数字。
+        let threadMtJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"205\",\"like\":3,\"ctime\":1760000000,\"member\":{\"uname\":\"x\",\"avatar\":\"\"},\"content\":{\"message\":\"@Algebra\",\"members\":[{\"uname\":\"Algebra\",\"mid\":\"7\"}]}}],\"page\":{\"count\":1}}}"
+        guard let threadMt = BiliThreadPage.decode(Data(threadMtJSON.utf8), now: 1760000060) else {
+            preconditionFailure("the thread mention fixture decodes")
+        }
+        precondition(threadMt.comments[0].mentions == [BiliMention(uname: "Algebra", mid: 7)],
+            "the thread path carries the roster with a string mid")
     }
 
     static func pictureChecks() {
