@@ -49,6 +49,7 @@ struct CorePlaybackTests {
         danmakuKeywordChecks()
         danmakuKeywordStoreChecks()
         favoriteCommentStoreChecks()
+        reportReasonChecks()
         danmakuDensityChecks()
         danmakuFontScaleChecks()
         danmakuPersistChecks()
@@ -991,6 +992,30 @@ struct CorePlaybackTests {
             preconditionFailure("the thread like-state fixture decodes")
         }
         precondition(thread.comments[0].action == 1, "the full thread decodes the liked initial state")
+    }
+
+    /// feat 193 评论举报：CommentReportReason 码表纯数据面。B 站
+    /// x/v2/reply/report 的 reason 枚举码（1 垃圾广告…8 其他）在 core
+    /// 层钉死——码值与 UI 文案一一对应，CaseIterable 齐全。
+    static func reportReasonChecks() {
+        precondition(CommentReportReason.allCases.count == 8, "the report reason table covers all eight codes")
+        // 码值逐项钉：case 定义序与 B 站 reason 码一一对应。
+        precondition(CommentReportReason.spam.apiValue == 1, "spam sends reason=1")
+        precondition(CommentReportReason.attack.apiValue == 2, "attack sends reason=2")
+        precondition(CommentReportReason.porn.apiValue == 3, "porn sends reason=3")
+        precondition(CommentReportReason.political.apiValue == 4, "political sends reason=4")
+        precondition(CommentReportReason.violence.apiValue == 5, "violence sends reason=5")
+        precondition(CommentReportReason.prohibited.apiValue == 6, "prohibited sends reason=6")
+        precondition(CommentReportReason.spoiler.apiValue == 7, "spoiler sends reason=7")
+        precondition(CommentReportReason.other.apiValue == 8, "other sends reason=8")
+        // allCases 序即码值升序：confirmDialog 直排与表单值同构。
+        for (index, reason) in CommentReportReason.allCases.enumerated() {
+            precondition(reason.apiValue == index + 1, "allCases order tracks the code table")
+        }
+        // 文案齐全且互异：菜单项去重靠唯一 label。
+        let labels = CommentReportReason.allCases.map(\.label)
+        precondition(labels.allSatisfy { !$0.isEmpty }, "every reason carries a label")
+        precondition(Set(labels).count == 8, "reason labels are distinct")
     }
 
     /// feat 103 评论发表：CommentPost 纯函数面。body 字段顺序、message

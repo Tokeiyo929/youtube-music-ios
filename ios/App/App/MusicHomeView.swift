@@ -183,6 +183,10 @@ struct MusicHomeView: View {
             // feat 192 收藏评论:行级长按走 model 的快照 toggle,书签态
             // 与收藏页签同读一份 mirror。
             player.toggleFavoriteComment(comment, bvid: bvid)
+        }, onReport: { comment, reason in
+            // feat 193 举报评论:挑理由上抛 model 转接 BiliDirect,三态
+            // 人话文案回 sheet 级回执行。
+            await player.reportComment(comment, bvid: bvid, reason: reason)
         })
         }
     }

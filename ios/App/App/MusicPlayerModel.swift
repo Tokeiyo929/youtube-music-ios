@@ -4065,6 +4065,24 @@ final class MusicPlayerModel {
         return favored
     }
 
+    /// feat 193 举报评论: fire-and-forget 转接 BiliDirect.reportComment，
+    /// 三态归一人话文案回给 CommentsView 的 sheet 级回执行。举报没有
+    /// 本地状态镜像，拒单无回退面；note 链保持诊断一致性。
+    func reportComment(_ comment: BiliComment, bvid: String, reason: CommentReportReason) async -> String {
+        let outcome: BiliLikeOutcome
+        do {
+            outcome = try await BiliDirectClient.shared.reportComment(bvid: bvid, rpid: comment.id, reason: reason)
+        } catch {
+            outcome = .rejected
+        }
+        note("comment report \(comment.id) reason=\(reason.apiValue) outcome=\(outcome == .ok ? "ok" : outcome == .notLoggedIn ? "notLoggedIn" : "rejected")")
+        switch outcome {
+        case .ok: return "已提交举报 · 感谢反馈"
+        case .notLoggedIn: return "登录后才可举报 · 缓存设置粘贴 SESSDATA 与 bili_jct"
+        case .rejected: return "举报失败 · 稍后再试"
+        }
+    }
+
     /// feat 46 弹幕设置持久化: the drawer's 透明度/滚动速度 chips write
     /// through here — the same setters a harness probe drives — so every
     /// tap lands in UserDefaults and the next launch opens at the same

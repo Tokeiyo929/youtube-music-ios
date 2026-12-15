@@ -16,6 +16,9 @@ struct CommentsView: View {
     var initialFavoritesMode: Bool = false
     var favorites: [FavoriteComment] = []
     var onToggleFavorite: ((BiliComment) -> Void)? = nil
+    // feat 193 举报评论: 挑理由上抛(呈现侧对 BiliDirect.reportComment),
+    // 返回三态人话文案落 sheet 级回执。全部带默认值, 其他呈现语境零改动。
+    var onReport: ((BiliComment, CommentReportReason) async -> String)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var comments: [BiliComment] = []
     @State private var nextCursor: Int?
@@ -34,6 +37,10 @@ struct CommentsView: View {
     @State private var replyTarget: ReplyTarget?
     @State private var isPosting = false
     @State private var postHint: String?
+
+    // feat 193 举报: confirmDialog 的目标行与提交后的人话回执。
+    @State private var reportTarget: BiliComment?
+    @State private var reportNotice: String?
 
     /// 回复目标：root=根评论 rpid，parent=直接回复的 rpid（行内回复
     /// 两值同根）。name 只用于占位文案。
@@ -77,6 +84,15 @@ struct CommentsView: View {
                 if !showFavorites {
                     inputBar
                 }
+                // feat 193 举报回执：sheet 级一行，三态文案（已提交/
+                // 未登录/未成功），6 秒后自动清。
+                if let notice = reportNotice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 6)
+                }
             }
             .navigationTitle("评论")
             .navigationBarTitleDisplayMode(.inline)
@@ -87,6 +103,19 @@ struct CommentsView: View {
             }
         }
         .appColorScheme()
+        // feat 193 举报理由 confirmDialog：presenting 形式拿住目标行，
+        // 理由项直排 CommentReportReason.allCases。
+        .confirmationDialog("举报这条评论？", isPresented: Binding(
+            get: { reportTarget != nil },
+            set: { if !$0 { reportTarget = nil } }
+        ), titleVisibility: .visible, presenting: reportTarget) { target in
+            ForEach(CommentReportReason.allCases, id: \.label) { reason in
+                Button(reason.label) {
+                    Task { await submitReport(target, reason: reason) }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        }
         .task {
             showFavorites = initialFavoritesMode
             await load(.first)
@@ -230,6 +259,19 @@ struct CommentsView: View {
         Task { await send() }
     }
 
+    /// feat 193 举报提交：闭包上抛拿三态文案落 sheet 级回执，6 秒自动
+    /// 清。fire-and-forget——举报没有本地状态镜像可回退。
+    private func submitReport(_ target: BiliComment, reason: CommentReportReason) async {
+        guard let onReport else { return }
+        reportTarget = nil
+        let notice = await onReport(target, reason)
+        reportNotice = notice
+        Task {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if reportNotice == notice { reportNotice = nil }
+        }
+    }
+
     private var listState: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
@@ -245,6 +287,12 @@ struct CommentsView: View {
                             } label: {
                                 Label(isFavorited(comment.id) ? "取消收藏" : "收藏评论",
                                       systemImage: isFavorited(comment.id) ? "bookmark.fill" : "bookmark")
+                            }
+                            // feat 193 举报：挑理由 confirmDialog 的入口。
+                            Button {
+                                reportTarget = comment
+                            } label: {
+                                Label("举报", systemImage: "exclamationmark.bubble")
                             }
                         }
                     if comment.id != comments.last?.id { Divider().opacity(0.4) }
@@ -356,6 +404,12 @@ struct CommentsView: View {
                                     onToggleFavorite?(reconstructed(record))
                                 } label: {
                                     Label("取消收藏", systemImage: "bookmark.slash")
+                                }
+                                // feat 193 举报：收藏页签同构入口。
+                                Button {
+                                    reportTarget = reconstructed(record)
+                                } label: {
+                                    Label("举报", systemImage: "exclamationmark.bubble")
                                 }
                             }
                     }

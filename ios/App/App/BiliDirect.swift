@@ -2298,6 +2298,37 @@ final class BiliDirectClient {
         return .rejected
     }
 
+    /// feat 193 评论举报：POST x/v2/reply/report。与 likeComment 同一
+    /// mutations 门禁（SESSDATA + bili_jct csrf），表单多 platform=web 与
+    /// reason 理由码。拒绝不抛错返回 outcome，同 likeComment 形状（-101
+    /// 未登录 / 其他 code 风控或服务端拒绝 / 无 code 是 gaia 挑战）。
+    /// 调用侧 fire-and-forget：举报无本地状态镜像，结果只走人话回执。
+    func reportComment(bvid: String, rpid: String, reason: CommentReportReason) async throws -> BiliLikeOutcome {
+        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
+            return .notLoggedIn
+        }
+        guard let aid = BiliIDConverter.aid(from: bvid) else {
+            throw BiliDirectError.badBvid
+        }
+        let url = URL(string: "https://api.bilibili.com/x/v2/reply/report")!
+        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.httpBody = "oid=\(aid)&type=1&rpid=\(rpid)&platform=web&reason=\(CommentReportReason.apiValue(reason))&csrf=\(jct)".data(using: .utf8)
+        let (data, _) = try await session.data(for: r)
+        // 形状 {code: 0, message: "...", ttl: 1}；拒绝体同样形但 code!=0，
+        // gaia 挑战(v_voucher)则完全没有 code。
+        struct Envelope: Decodable { let code: Int? }
+        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+            print("COMMENT-REPORT challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return .rejected
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        print("COMMENT-REPORT reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return .rejected
+    }
+
     /// 喜欢歌曲↔B站点赞接线：POST x/web-interface/archive/like。与评论
     /// 点赞同一 mutations 门禁（SESSDATA + bili_jct csrf），但 bvid 直接
     /// 进表单不用换 aid。拒绝不抛错返回 outcome，同 likeComment 形状
@@ -2788,6 +2819,47 @@ enum CommentLike {
     static func countText(isLiked: Bool, initialLiked: Bool, count: Int) -> String {
         guard isLiked != initialLiked else { return String(count) }
         return String(isLiked ? count + 1 : max(0, count - 1))
+    }
+}
+
+/// feat 193 评论举报理由码表：B 站 x/v2/reply/report 的 reason 参数
+/// 约定枚举码，UI confirmDialog 逐项直排。纯数据面收进 core 钉测。
+enum CommentReportReason: CaseIterable {
+    case spam          // 1 垃圾广告
+    case attack        // 2 人身攻击
+    case porn          // 3 色情低俗
+    case political     // 4 政治敏感
+    case violence      // 5 暴恐血腥
+    case prohibited    // 6 违禁
+    case spoiler       // 7 剧透
+    case other         // 8 其他
+
+    /// 表单 reason 参数值：case 定义序与 B 站码表一一对应。
+    var apiValue: Int {
+        switch self {
+        case .spam: 1
+        case .attack: 2
+        case .porn: 3
+        case .political: 4
+        case .violence: 5
+        case .prohibited: 6
+        case .spoiler: 7
+        case .other: 8
+        }
+    }
+
+    /// confirmDialog 菜单项文案。
+    var label: String {
+        switch self {
+        case .spam: "垃圾广告"
+        case .attack: "人身攻击"
+        case .porn: "色情低俗"
+        case .political: "政治敏感"
+        case .violence: "暴恐血腥"
+        case .prohibited: "违禁"
+        case .spoiler: "剧透"
+        case .other: "其他"
+        }
     }
 }
 
