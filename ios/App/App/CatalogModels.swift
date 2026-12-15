@@ -2393,15 +2393,34 @@ enum LocalPlayHistory {
         defaults.set(paused, forKey: pausedKey)
     }
 
-    static func record(bvid: String, at date: Date = Date(), title: String? = nil, pic: String? = nil, defaults: UserDefaults = .standard) {
-        // The pause is enforced here so every caller obeys it, not just
-        // the one the player remembers to guard.
-        guard !isPaused(defaults: defaults) else { return }
+    // One history row per video. Preserve the exact last-played part alongside
+    // its title and artwork. The playback tally remains keyed by video ID.
+    private static let partsKey = "local_play_history_parts"
+
+    static func partSnapshots(defaults: UserDefaults = .standard) -> [String: UInt64] {
+        (defaults.dictionary(forKey: partsKey) ?? [:]).compactMapValues { raw in
+            guard let cid = raw as? UInt64, cid > 0 else { return nil }
+            return cid
+        }
+    }
+
+    @discardableResult
+    static func record(bvid: String, cid: UInt64? = nil, at date: Date = Date(),
+                       title: String? = nil, pic: String? = nil, defaults: UserDefaults = .standard) -> Bool {
+        guard !isPaused(defaults: defaults) else { return false }
         var tally = all(defaults: defaults)
         tally[bvid] = date.timeIntervalSince1970
         defaults.set(tally, forKey: storageKey)
+        if let cid, cid > 0 {
+            var parts = defaults.dictionary(forKey: partsKey) ?? [:]
+            if (parts[bvid] as? UInt64) != cid {
+                parts[bvid] = cid
+                defaults.set(parts, forKey: partsKey)
+            }
+        }
         if let title { saveTitle(title, for: bvid, defaults: defaults) }
         if let pic { savePic(pic, for: bvid, defaults: defaults) }
+        return true
     }
 
     /// Title snapshots (标题落存储 pattern): the bvid's
@@ -2424,6 +2443,7 @@ enum LocalPlayHistory {
 
     static func saveTitle(_ title: String, for bvid: String, defaults: UserDefaults = .standard) {
         var table = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
+        guard table[bvid] != title else { return }
         table[bvid] = title
         defaults.set(table, forKey: titlesKey)
     }
@@ -2442,6 +2462,7 @@ enum LocalPlayHistory {
 
     static func savePic(_ pic: String, for bvid: String, defaults: UserDefaults = .standard) {
         var table = defaults.object(forKey: picsKey) as? [String: String] ?? [:]
+        guard table[bvid] != pic else { return }
         table[bvid] = pic
         defaults.set(table, forKey: picsKey)
     }
@@ -2458,6 +2479,7 @@ enum LocalPlayHistory {
         defaults.removeObject(forKey: storageKey)
         defaults.removeObject(forKey: titlesKey)
         defaults.removeObject(forKey: picsKey)
+        defaults.removeObject(forKey: partsKey)
     }
 
     /// Single-entry history removal (YouTube Music's per-row 删除 from the
@@ -2483,18 +2505,9 @@ enum LocalPlayHistory {
         let updated = removing(bvid, from: entries)
         guard updated.count != entries.count else { return }
         defaults.set(updated, forKey: storageKey)
-        // Each snapshot strip is independent: an entry can carry one
-        // table without the other, so a missing title must not swallow
-        // the cover strip (and vice versa).
-        var titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
-        if titles[bvid] != nil {
-            titles[bvid] = nil
-            defaults.set(titles, forKey: titlesKey)
-        }
-        var pics = defaults.object(forKey: picsKey) as? [String: String] ?? [:]
-        if pics[bvid] != nil {
-            pics[bvid] = nil
-            defaults.set(pics, forKey: picsKey)
+        for key in [titlesKey, picsKey, partsKey] {
+            guard var table = defaults.dictionary(forKey: key), table.removeValue(forKey: bvid) != nil else { continue }
+            defaults.set(table, forKey: key)
         }
     }
 

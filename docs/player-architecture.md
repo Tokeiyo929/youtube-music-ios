@@ -20,6 +20,10 @@
 
 B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队列。点播从选中的分 P 开始，播放全部按 P 序，随机、加入队列和缓存复用歌单控件。另存歌单、重排、合并、备份和 m3u 导入导出保留分 P 身份。旧版视频 ID 仍可按曲库中的对应曲目播放。[InnerTune LocalPlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/LocalPlaylistScreen.kt)
 
+合集和分 P 使用同一套列表。每集保留自己的视频 ID、cid 和已知页序。分节只记录在整张列表中的位置，同一 BV 下的不同集不会互相覆盖。历史和首页最近播放按视频保留最后播放的 cid，旧记录没有 cid 时沿用曲库中首个匹配项。暂停记录后，历史中的分 P 也保持不变。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
+
+当前曲目按缓冲、播放、暂停和失败显示不同状态。曲库、歌单和队列使用本地显示名搜索和排序，单独重命名某个分 P 不会改动其他分 P。[InnerTune PlayingIndicator.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/PlayingIndicator.kt)
+
 搜索结果、最佳匹配、榜单和粘贴链接共用分 P 列表。当前单曲在缓冲时也可点按暂停。点多 P 视频先打开歌单，链接指定了有效的 P 序时从该 P 起播。下一首播放和加入队列使用整个列表，按 P 序一次插入。分 P 页内的单行操作只作用于选中的 cid。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
 
 分享和复制使用曲目的播放链接，带进度的链接保留已知 P 序和当前秒数。[InnerTune SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt#L283)

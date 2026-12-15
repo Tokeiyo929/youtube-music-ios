@@ -105,13 +105,14 @@ extension MusicHomeView {
                     print("HARNESS removeHistory probe: empty history, skip"); fflush(stdout)
                     return
                 }
+                let newestCID = model.recentParts[newest.key]
                 let newestTitle = LocalPlayHistory.title(for: newest.key)
                 let newestPic = LocalPlayHistory.pic(for: newest.key)
                 print("HARNESS removeHistory probe: before[bvid=\(newest.key) ts=\(newest.value) count=\(all.count)]"); fflush(stdout)
                 model.removePlayHistory(bvid: newest.key)
                 let mid = LocalPlayHistory.all()
                 print("HARNESS removeHistory probe: afterRemove[count=\(mid.count) hasBvid=\(mid.keys.contains(newest.key))]"); fflush(stdout)
-                model.restorePlayHistory(bvid: newest.key, at: Date(timeIntervalSince1970: newest.value), title: newestTitle, pic: newestPic)
+                model.restorePlayHistory(bvid: newest.key, cid: newestCID, at: Date(timeIntervalSince1970: newest.value), title: newestTitle, pic: newestPic)
                 print("HARNESS removeHistory probe: restored[count=\(LocalPlayHistory.all().count)]"); fflush(stdout)
             }
         }, lyricsImmersiveProbe: {

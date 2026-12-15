@@ -2292,7 +2292,8 @@ final class MusicPlayerModel {
     /// and likes stay untouched — this only clears the "when" record.
     func clearPlayHistory() {
         LocalPlayHistory.clearAll()
-        recentBvids = LocalPlayHistory.recentBvids()
+        recentBvids.removeAll()
+        recentParts.removeAll()
         note("history cleared")
     }
 
@@ -2302,7 +2303,8 @@ final class MusicPlayerModel {
     /// recentBvids so the queue sheet re-derives its history groups.
     func removePlayHistory(bvid: String) {
         LocalPlayHistory.remove(bvid: bvid)
-        recentBvids = LocalPlayHistory.recentBvids()
+        recentBvids.removeAll { $0 == bvid }
+        recentParts[bvid] = nil
         note("history removed \(bvid)")
     }
 
@@ -2311,8 +2313,9 @@ final class MusicPlayerModel {
     /// recentBvids so the next smoke round sees the seeded history. The
     /// title and cover snapshots ride along — remove strips both, so
     /// restore must reinstate them for the net-zero contract to hold.
-    func restorePlayHistory(bvid: String, at date: Date, title: String? = nil, pic: String? = nil) {
-        LocalPlayHistory.record(bvid: bvid, at: date, title: title, pic: pic)
+    func restorePlayHistory(bvid: String, cid: UInt64? = nil, at date: Date, title: String? = nil, pic: String? = nil) {
+        guard LocalPlayHistory.record(bvid: bvid, cid: cid, at: date, title: title, pic: pic) else { return }
+        recentParts[bvid] = cid
         recentBvids = LocalPlayHistory.recentBvids()
         note("history restored \(bvid)")
     }
@@ -2350,11 +2353,7 @@ final class MusicPlayerModel {
         LocalPlayHistory.all()
     }
 
-    /// Listening-stats readouts (YouTube Music Recap spirit) for the
-    /// overflow menu. playCounts already merges the remote catalog baseline
-    /// with the local tally, so the numbers stay meaningful on a fresh
-    /// install; the activity window reads the history store at call time so
-    /// the menu reflects the latest plays without another observed field.
+    /// Listening stats use this device's video counts, independent of history edits.
     var listenStatsTotal: Int { ListenStats.totalPlays(playCounts) }
     var listenStatsTop: [(bvid: String, count: Int)] { ListenStats.topTracks(playCounts, limit: 3) }
     func listenStatsActiveDays(window: Int) -> Int {
@@ -3654,6 +3653,12 @@ final class MusicPlayerModel {
     /// store stays the source of truth across launches. The inline default
     /// keeps init's early self-calls legal before the load line.
     private(set) var recentBvids: [String] = []
+    private(set) var recentParts = LocalPlayHistory.partSnapshots()
+
+    func historyTrack(bvid: String) -> DemoTrack? {
+        libraryTrack(bvid: bvid, cid: recentParts[bvid])
+    }
+
 
     // MARK: Catalog refresh (Up Next pull to refresh)
 
@@ -3766,14 +3771,14 @@ final class MusicPlayerModel {
         if libraryBeforeFixture == nil { LocalLibraryStore.save(tracks) }
     }
 
-    func libraryIndex(bvid: String) -> Int? { libraryFirstIndex[bvid] }
+    func libraryIndex(bvid: String, cid: UInt64? = nil) -> Int? {
+        guard let cid else { return libraryFirstIndex[bvid] }
+        return libraryOffsets[DemoTrack.MediaID(bvid: bvid, cid: cid)]
+    }
 
     func libraryTrack(bvid: String, cid: UInt64? = nil) -> DemoTrack? {
         let tracks = libraryTracks
-        if let cid {
-            return libraryOffsets[DemoTrack.MediaID(bvid: bvid, cid: cid)].map { tracks[$0] }
-        }
-        return libraryIndex(bvid: bvid).map { tracks[$0] }
+        return libraryIndex(bvid: bvid, cid: cid).map { tracks[$0] }
     }
 
     func libraryIndices(for bvids: [String]) -> [Int] {
@@ -4535,8 +4540,13 @@ final class MusicPlayerModel {
         countedSelection = trackSelection
         let bvid = track.bvid
         playCounts[bvid] = LocalPlayCounter.increment(bvid: bvid)
-        LocalPlayHistory.record(bvid: bvid, title: track.title, pic: track.artworkURL.absoluteString)
-        recentBvids = LocalPlayHistory.recentBvids()
+        if LocalPlayHistory.record(bvid: bvid, cid: track.cid, title: track.title, pic: track.artworkURL.absoluteString) {
+            if track.cid > 0 { recentParts[bvid] = track.cid }
+            if recentBvids.first != bvid {
+                recentBvids.removeAll { $0 == bvid }
+                recentBvids.insert(bvid, at: 0)
+            }
+        }
         schedulePlayCountSync()
     }
 

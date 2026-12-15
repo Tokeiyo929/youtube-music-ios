@@ -16,8 +16,8 @@ struct HistoryPage: View {
         let covers = LocalPlayHistory.picSnapshots()
         let groups = term.isEmpty ? LocalPlayHistory.groups(from: player.historyTally(), granularity: bucket) : []
         let matches = LocalPlayHistory.filtering(bvids: entries, query: term) { bvid in
-            let track = player.libraryTrack(bvid: bvid)
-            let title = player.displayName(for: bvid, fallback: track?.title ?? titles[bvid] ?? bvid)
+            let track = player.historyTrack(bvid: bvid)
+            let title = track.map { player.displayName(for: $0) } ?? titles[bvid] ?? bvid
             return (title: title, artist: track?.artist ?? "")
         }
 
@@ -88,16 +88,18 @@ struct HistoryPage: View {
 
     @ViewBuilder
     private func historyRow(_ bvid: String, title: String?, cover: String?) -> some View {
-        if let index = player.libraryIndex(bvid: bvid) {
+        let cid = player.recentParts[bvid]
+        if let index = player.libraryIndex(bvid: bvid, cid: cid) {
             QueueRow(index: index, icon: "clock.arrow.circlepath", highlightsPlaying: true,
                      isLibraryTrack: true, interaction: .collection,
                      removeFromHistory: { player.removePlayHistory(bvid: bvid) })
         } else {
             let item = BiliSearchItem(bvid: bvid, title: title ?? bvid, author: "",
                                       durationSeconds: 0, pic: cover.flatMap(BiliSearch.httpsPic), play: 0)
-            CollectionTrackRow(item: item, isCurrent: player.track.bvid == bvid,
+            let current = player.track.bvid == bvid && (cid == nil || cid == player.track.cid)
+            CollectionTrackRow(item: item, isCurrent: current,
                                removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
-                await player.playSearchResult(item, album: "播放历史")
+                await player.playSearchResult(item, knownCID: cid, album: "播放历史")
             }, remove: {
                 player.removePlayHistory(bvid: bvid)
             })
@@ -149,7 +151,7 @@ struct SavedTracksPage: View {
 
     private func savedRow(_ bvid: String, tracks: [DemoTrack]) -> some View {
         let track = player.libraryTrack(bvid: bvid)
-        let title = track?.title ?? LocalLikeStore.title(for: bvid)
+        let title = track.map { player.displayName(for: $0) } ?? LocalLikeStore.title(for: bvid)
         let item = BiliSearchItem(bvid: bvid, title: title, author: track?.artist ?? "",
                                   durationSeconds: 0, pic: track?.artworkURL, play: 0)
         let current = track.map { player.track.mediaID == $0.mediaID } ?? (player.track.bvid == bvid)
@@ -177,7 +179,7 @@ private struct CollectionTrackRow: View {
     let remove: () -> Void
 
     var body: some View {
-        let title = player.displayName(for: item.bvid, fallback: item.title)
+        let title = item.title
         let isActive = isCurrent && !player.queue.isEmpty
         let isWaiting = pending && !isActive
         HStack(spacing: 6) {

@@ -148,7 +148,7 @@ struct HomeFeedView: View {
     // MARK: - 最近播放 shelf
 
     private var recentTracks: [DemoTrack] {
-        Array(player.recentBvids.lazy.compactMap { player.libraryTrack(bvid: $0) }.prefix(12))
+        Array(player.recentBvids.lazy.compactMap { player.historyTrack(bvid: $0) }.prefix(12))
     }
 
     private func recentShelf(_ tracks: [DemoTrack]) -> some View {
