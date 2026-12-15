@@ -307,33 +307,16 @@ struct CorePlaybackTests {
         precondition(LocalPlayCounter.counts(defaults: defaults)["BV11113zgENH"] == 1, "other track's count stays independent")
     }
 
-    /// Cloud pull leg: the merge is max-wins (never lowers), the decode
-    /// tolerates int8-as-string, and bad rows are dropped rather than
-    /// guessed into the tally.
     static func playCountPullChecks() {
-        // max-wins: remote maxima survive, local maxima survive, order never matters.
-        let local = ["BV1d6Et6WE8E": 3, "BV11113zgENH": 7]
-        let remote = ["BV1d6Et6WE8E": 5, "BV11113zgENH": 2, "BV1FT30Orphan0": 4]
-        let merged = LocalPlayCounter.merged(local: local, remote: remote)
-        precondition(merged == ["BV1d6Et6WE8E": 5, "BV11113zgENH": 7, "BV1FT30Orphan0": 4],
-                     "the merge keeps the heaviest of each side")
-        precondition(LocalPlayCounter.merged(local: local, remote: [:]) == local, "an empty pull changes nothing")
-        precondition(LocalPlayCounter.merged(local: [:], remote: local) == local, "a fresh device inherits the whole tally")
-        // storage round-trip through the injected suite.
-        let suite = "coretest.playcountpull.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        // seed the stored tally through the merge API itself: the storage
-        // side must hold the local maxima before a pull can be judged
-        // against the max-merged map (storage never saw the in-memory
-        // fixture, so an unseeded merge would end at remote-only maxima).
-        LocalPlayCounter.merge(remote: local, defaults: defaults)
-        precondition(LocalPlayCounter.merge(remote: remote, defaults: defaults) == merged,
-                     "the stored tally ends at the max-merged map")
-        precondition(LocalPlayCounter.merge(remote: ["BV1d6Et6WE8E": 1], defaults: defaults) == merged,
-                     "a smaller pull never lowers the stored tally")
+        let local = ["BV1d6Et6WE8E": 3, "BV11113zgENH": 7, "local:file": 2]
+        let remote = ["BV1d6Et6WE8E": 5, "BV11113zgENH": 7, "BV1FT30Orph0": 4]
+        let pending = LocalPlayCounter.pendingUploads(local: local, acknowledged: remote)
+        precondition(pending.count == 1 && pending[0].key == "BV1d6Et6WE8E" && pending[0].value == 3,
+                     "only the differing device count is sent, even if the server value is higher")
+        precondition(LocalPlayCounter.pendingUploads(local: [:], acknowledged: remote).isEmpty,
+                     "a new device never imports another device's plays")
+        precondition(LocalPlayCounter.pendingUploads(local: local, acknowledged: [:]).count == 2,
+                     "local file identifiers are not video IDs")
 
         // decode: Int and int8-as-string both accepted; junk dropped.
         let payload = #"{"items":[{"video_id":"BV1d6Et6WE8E","play_count":9}, "# +

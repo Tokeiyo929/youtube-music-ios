@@ -22,25 +22,13 @@ import AVFoundation
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
-    /// Fetches the worker's cross-device max-merged play tally (the pull
-    /// leg the upload POST never had). nil on any transport/status/decode
-    /// problem — the caller treats that as "nothing to merge", never as
-    /// "the server says zero".
-    func fetchPlayCounts(token: String, note: @escaping (String) -> Void = { _ in }) async -> [String: Int]? {
+    func fetchPlayCounts(token: String) async -> [String: Int]? {
         var request = URLRequest(url: playsEndpoint)
         request.timeoutInterval = 8
         request.setValue(token, forHTTPHeaderField: "x-backup-token")
-        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-            note("play counts pull transport failed")
-            return nil
-        }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-        guard status == 200, let counts = LocalPlayCounter.remoteCounts(from: data) else {
-            note("play counts pull http=\(status) bytes=\(data.count)")
-            return nil
-        }
-        note("play counts pulled rows=\(counts.count)")
-        return counts
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return LocalPlayCounter.remoteCounts(from: data)
     }
 
     /// Prefer one muxed file in Video mode and the audio rendition in Song mode.

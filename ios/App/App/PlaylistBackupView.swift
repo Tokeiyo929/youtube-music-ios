@@ -93,26 +93,16 @@ struct PlaylistBackupView: View {
                     player.schedulePlayCountSync()
                 }
             Button("立即同步播放次数", systemImage: "arrow.clockwise") {
-                runCloudAction("同步中…") {
-                    // 拉回不致命: 云端取不到时仍把本机上报推上去。
-                    let pulled = await player.mergeRemotePlayCounts()
-                    guard await player.syncDevicePlayCounts() else {
-                        return "同步时出现问题，请稍后重试"
-                    }
-                    return pulled ? "已双向同步播放次数" : "已上报本机播放次数"
+                guard !cloudBusy, saveCloudToken() else { return }
+                cloudBusy = true
+                cloudStatus = "同步中…"
+                Task {
+                    defer { cloudBusy = false }
+                    let synced = await player.syncDevicePlayCounts(refresh: true)
+                    cloudStatus = synced ? "已同步本机播放次数" : "同步时出现问题，请稍后重试"
                 }
             }
             .disabled(!syncPlaybackOnThisDevice || cloudBusy)
-        }
-    }
-
-    private func runCloudAction(_ status: String, operation: @escaping @MainActor () async -> String) {
-        guard !cloudBusy, saveCloudToken() else { return }
-        cloudBusy = true
-        cloudStatus = status
-        Task {
-            defer { cloudBusy = false }
-            cloudStatus = await operation()
         }
     }
 

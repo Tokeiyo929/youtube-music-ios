@@ -4541,7 +4541,7 @@ final class MusicPlayerModel {
     }
 
     @ObservationIgnored private var delayedPlayCountSync: Task<Void, Never>?
-    @ObservationIgnored private var playCountUpload: Task<Bool, Never>?
+    @ObservationIgnored private var playCountUpload: (id: UUID, task: Task<Bool, Never>)?
     @ObservationIgnored private var uploadedPlayCounts: [String: Int] = [:]
     @ObservationIgnored private var playCountToken: String?
 
@@ -4553,7 +4553,7 @@ final class MusicPlayerModel {
         guard CloudBackupKey.isDevicePlaySyncEnabled, CloudBackupKey.token() != nil,
               delayedPlayCountSync == nil else { return }
         delayedPlayCountSync = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard let self else { return }
             let succeeded = await self.syncDevicePlayCounts()
             self.delayedPlayCountSync = nil
@@ -4564,54 +4564,55 @@ final class MusicPlayerModel {
     }
 
     @discardableResult
-    func syncDevicePlayCounts() async -> Bool {
-        guard CloudBackupKey.isDevicePlaySyncEnabled, let token = CloudBackupKey.token() else { return false }
-        if let upload = playCountUpload { return await upload.value }
-        if playCountToken != token {
-            playCountToken = token
-            uploadedPlayCounts = [:]
-        }
-        let upload = Task { await uploadPlayCounts(token: token) }
-        playCountUpload = upload
-        let succeeded = await upload.value
-        playCountUpload = nil
-        return succeeded
-    }
-
-    /// Pull leg of the play-count loop: fold the worker's cross-device
-    /// max-merged aggregate into the local tally so a reinstall or a second
-    /// device inherits counts the UI can see. Pulled values are marked as
-    /// already uploaded so the next push does not re-send them; the merge
-    /// only ever raises entries, never lowers them.
-    func mergeRemotePlayCounts() async -> Bool {
+    func syncDevicePlayCounts(refresh: Bool = false) async -> Bool {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return false }
         #endif
         guard CloudBackupKey.isDevicePlaySyncEnabled, let token = CloudBackupKey.token() else { return false }
-        guard let remote = await musicService.fetchPlayCounts(token: token) else { return false }
-        playCounts = LocalPlayCounter.merge(remote: remote)
-        for (bvid, count) in remote {
-            uploadedPlayCounts[bvid] = max(uploadedPlayCounts[bvid] ?? 0, count)
+        if playCountToken != token {
+            playCountUpload?.task.cancel()
+            playCountUpload = nil
+            playCountToken = token
+            uploadedPlayCounts.removeAll()
         }
-        note("play counts merged rows=\(remote.count)")
-        return true
+        if let upload = playCountUpload {
+            let succeeded = await upload.task.value
+            guard refresh else { return succeeded }
+            guard !Task.isCancelled, CloudBackupKey.token() == token,
+                  CloudBackupKey.isDevicePlaySyncEnabled else { return false }
+            if let newer = playCountUpload { return await newer.task.value }
+        }
+
+        let id = UUID()
+        let task = Task {
+            defer { if playCountUpload?.id == id { playCountUpload = nil } }
+            if refresh, let remote = await musicService.fetchPlayCounts(token: token) {
+                guard canUploadCounts(token: token) else { return false }
+                // A server value is a receipt only for the exact matching device count.
+                uploadedPlayCounts = playCounts.filter { remote[$0.key] == $0.value }
+            }
+            return await uploadPlayCounts(token: token)
+        }
+        playCountUpload = (id, task)
+        return await task.value
     }
 
     private var unsyncedPlayCounts: [(key: String, value: Int)] {
-        playCounts.filter {
-            $0.value > (uploadedPlayCounts[$0.key] ?? 0)
-                && $0.key.range(of: "^BV[0-9A-Za-z]{10}$", options: .regularExpression) != nil
-        }.sorted { $0.key < $1.key }
+        LocalPlayCounter.pendingUploads(local: playCounts, acknowledged: uploadedPlayCounts)
+    }
+
+    private func canUploadCounts(token: String) -> Bool {
+        !Task.isCancelled && CloudBackupKey.isDevicePlaySyncEnabled && CloudBackupKey.token() == token
     }
 
     private func uploadPlayCounts(token: String) async -> Bool {
+        guard canUploadCounts(token: token) else { return false }
         let pending = unsyncedPlayCounts
         for start in stride(from: 0, to: pending.count, by: 200) {
-            guard !Task.isCancelled, CloudBackupKey.isDevicePlaySyncEnabled,
-                  CloudBackupKey.token() == token else { return false }
             let batch = Array(pending[start..<min(start + 200, pending.count)])
-            guard await musicService.syncPlayCounts(batch, token: token) else { return false }
+            guard await musicService.syncPlayCounts(batch, token: token),
+                  canUploadCounts(token: token) else { return false }
             for (id, count) in batch { uploadedPlayCounts[id] = count }
         }
         return true
