@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // MARK: - WBI 签名（wbi/search/type 门禁）
