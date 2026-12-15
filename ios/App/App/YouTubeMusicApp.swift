@@ -215,20 +215,6 @@ struct YouTubeMusicApp: App {
                         player.applyWidgetCommand(command)
                     }
                 }
-                // The append actions' one shared confirmation (YTM's
-                // add-to-queue snackbar): the root owns the single
-                // presentation site so every page's append lands here.
-                .overlay(alignment: .bottom) {
-                    if let toast = player.appendToast {
-                        Text(toast)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(.black.opacity(0.78), in: Capsule())
-                            .padding(.bottom, 90)
-                    }
-                }
         }
     }
 }

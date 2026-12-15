@@ -113,10 +113,8 @@ private struct PlaylistRow: View {
             // toast; an empty list folds to zero and the toast still
             // lands.
             Button {
-                Task {
-                    let removed = player.deduplicatePlaylist(name)
-                    await player.showAppendToast("去重完成：移除 \(removed) 首重复")
-                }
+                let removed = player.deduplicatePlaylist(name)
+                player.showAppendToast("去重完成：移除 \(removed) 首重复")
             } label: {
                 Label("移除重复歌曲", systemImage: "square.on.square.intersection.dashed")
             }
@@ -128,7 +126,7 @@ private struct PlaylistRow: View {
                 Button {
                     Task {
                         if let summary = await player.syncFavSubscriptions() {
-                            await player.showAppendToast(summary)
+                            player.showAppendToast(summary)
                         }
                     }
                 } label: {
@@ -615,7 +613,7 @@ struct PlaylistDetailView: View {
                 Button {
                     let selected = selection.intersection(visibleIDs)
                     let chosen = tracks.filter { selected.contains($0.mediaID) }
-                    Task { await player.appendToQueue(chosen) }
+                    player.appendToQueue(chosen)
                     exitSelection()
                 } label: {
                     Label("加入队列", systemImage: "text.badge.plus")
@@ -737,7 +735,7 @@ struct PlaylistPlaybackActions: View {
             .disabled(tracks.isEmpty)
             Menu {
                 Button {
-                    Task { await player.appendToQueue(tracks) }
+                    player.appendToQueue(tracks)
                 } label: {
                     Label("加入队列", systemImage: "text.badge.plus")
                 }

@@ -174,7 +174,7 @@ struct LibraryView: View {
             Menu {
                 Button {
                     let tracks = selectedTracks(in: visibleIDs)
-                    Task { await player.appendToQueue(tracks) }
+                    player.appendToQueue(tracks)
                     exitSelection()
                 } label: {
                     Label("加入队列", systemImage: "text.badge.plus")
@@ -189,7 +189,7 @@ struct LibraryView: View {
                         Button(playlist.name) {
                             let added = player.addTracksToPlaylist(playlist.name, tracks: selectedTracks(in: visibleIDs))
                             if added > 0 {
-                                Task { await player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」") }
+                                player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」")
                             }
                             exitSelection()
                         }

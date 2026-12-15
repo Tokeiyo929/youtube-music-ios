@@ -71,7 +71,7 @@ struct QueueView: View {
                     let name = saveQueueName.trimmingCharacters(in: .whitespacesAndNewlines)
                     let added = player.saveQueueAsPlaylist(named: name)
                     if added > 0 {
-                        Task { await player.showAppendToast("已保存 \(added) 首到「\(name)」") }
+                        player.showAppendToast("已保存 \(added) 首到「\(name)」")
                     }
                     saveQueueName = ""
                 }
@@ -287,7 +287,7 @@ struct QueueView: View {
                     .disabled(player.queue.isEmpty)
                 Button("移除重复曲目", systemImage: "rectangle.on.rectangle.slash") {
                     if let message = player.deduplicateQueue() {
-                        Task { await player.showAppendToast(message) }
+                        player.showAppendToast(message)
                     }
                 }
                 .disabled(player.queue.count < 2)
@@ -407,7 +407,7 @@ struct QueueView: View {
                         Button(playlist.name) {
                             let added = player.addIndicesToPlaylist(playlist.name, indices: selectedIndices(checked))
                             if added > 0 {
-                                Task { await player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」") }
+                                player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」")
                             }
                             exitSelection()
                         }
@@ -456,14 +456,6 @@ struct QueueView: View {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 player.dismissQueueUndo(token: undo.token)
             }
-        } else if let message = player.appendToast {
-            Text(message)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.black.opacity(0.8), in: Capsule())
-                .padding(.bottom, 12)
         }
     }
 }
@@ -844,7 +836,7 @@ struct QueueRow: View {
         // track waits once more at the tail, playback untouched;
         // duplicates play once each. The row's cid rides along.
         Button {
-            Task { await player.appendToQueue([item]) }
+            player.appendToQueue([item])
         } label: {
             Label("加入队列", systemImage: "text.badge.plus")
         }

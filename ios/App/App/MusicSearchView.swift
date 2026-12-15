@@ -204,7 +204,7 @@ struct MusicSearchView: View {
             } catch {
                 guard !Task.isCancelled, searchGeneration == generation else { return }
                 failure = true
-                Task { await player.showAppendToast("打不开这条链接") }
+                player.showAppendToast("打不开这条链接")
             }
         }
     }
@@ -258,7 +258,7 @@ struct MusicSearchView: View {
                     player.presentedSheet = .pages(sheet)
                 }
             case .next, .append:
-                await player.appendToQueue(sheet.tracks(using: player), next: action == .next)
+                player.appendToQueue(sheet.tracks(using: player), next: action == .next)
             }
             return
         }
@@ -267,7 +267,7 @@ struct MusicSearchView: View {
         guard let cid = pages.first?.cid ?? fallbackCID ?? player.libraryTrack(bvid: item.bvid)?.cid
                 ?? player.queue.first(where: { $0.bvid == item.bvid })?.cid,
               cid != 0 else {
-            await player.showAppendToast("无法加载这首歌")
+            player.showAppendToast("无法加载这首歌")
             return
         }
         switch action {

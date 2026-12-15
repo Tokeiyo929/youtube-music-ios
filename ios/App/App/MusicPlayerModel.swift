@@ -161,10 +161,8 @@ final class MusicPlayerModel {
     }
     #endif
 
-    /// The append actions' transient confirmation (YTM's add-to-queue
-    /// snackbar): the root view renders it, and the player retires it
-    /// itself so no page owns a dismissal timer.
-    var appendToast: String?
+    private(set) var appendToast: String?
+    @ObservationIgnored private var toastDismissal: Task<Void, Never>?
 
     /// The fullscreen overlay's comments for the current video.
     var danmaku: [Danmaku] = []
@@ -179,12 +177,16 @@ final class MusicPlayerModel {
     @ObservationIgnored private var subtitleRequest: (id: UUID, task: Task<Void, Never>)?
     private(set) var isSubtitlesOn = UserDefaults.standard.object(forKey: "subtitle_cc_on") as? Bool ?? true
 
-    /// Shows the confirmation and retires it two seconds later. The
-    /// identity check keeps a slow clear from eating a newer toast.
-    func showAppendToast(_ text: String) async {
+    /// Repeating the same action restarts its display time without blocking the row.
+    func showAppendToast(_ text: String) {
+        toastDismissal?.cancel()
         appendToast = text
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        if appendToast == text { appendToast = nil }
+        toastDismissal = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.appendToast = nil
+            self?.toastDismissal = nil
+        }
     }
 
     /// Press-and-hold 2x (YouTube Music's hold gesture): a temporary rate
@@ -2050,7 +2052,7 @@ final class MusicPlayerModel {
         let link = TrackLink.timeStamped(url, at: seconds)
         UIPasteboard.general.string = link.absoluteString
         note("track link copied: \(link)")
-        Task { await showAppendToast("链接已复制") }
+        showAppendToast("链接已复制")
     }
 
     // MARK: feat 95 视频画面截图
@@ -2899,14 +2901,14 @@ final class MusicPlayerModel {
         replaceQueue(with: updatedRows, at: selectInserted ? index : queueIndex, shuffled: updatedOrder, ids: ids)
     }
 
-    func appendToQueue(_ rows: [DemoTrack], next: Bool = false) async {
+    func appendToQueue(_ rows: [DemoTrack], next: Bool = false) {
         guard !rows.isEmpty else { return }
         let playNext = next && !queue.isEmpty
         insertQueueRows(rows, next: playNext)
         if playNext {
-            await showAppendToast("接下来播放 \(rows.count) 首")
+            showAppendToast("接下来播放 \(rows.count) 首")
         } else if let toast = PlaybackState.appendedToast(count: rows.count) {
-            await showAppendToast(toast)
+            showAppendToast(toast)
         }
     }
 
@@ -2977,7 +2979,7 @@ final class MusicPlayerModel {
         let link = AppDeepLink.album(name)
         UIPasteboard.general.string = link.absoluteString
         note("album link copied: \(link)")
-        Task { await showAppendToast("链接已复制") }
+        showAppendToast("链接已复制")
     }
 
     /// The artist page's plain-text export (feat 158): the artist's own
@@ -2995,7 +2997,7 @@ final class MusicPlayerModel {
         let link = AppDeepLink.artist(name)
         UIPasteboard.general.string = link.absoluteString
         note("artist link copied: \(link)")
-        Task { await showAppendToast("链接已复制") }
+        showAppendToast("链接已复制")
     }
 
     /// The season's plain-text export (feat 159): the season's own rows
@@ -3014,7 +3016,7 @@ final class MusicPlayerModel {
         let link = AppDeepLink.season(bvid)
         UIPasteboard.general.string = link.absoluteString
         note("season link copied: \(link)")
-        Task { await showAppendToast("链接已复制") }
+        showAppendToast("链接已复制")
     }
 
     /// One .m3u temp file per non-empty playlist (CacheView's 歌单备份
@@ -3100,7 +3102,7 @@ final class MusicPlayerModel {
             note("group \(group) empty in catalog")
             return
         }
-        await appendToQueue(rows)
+        appendToQueue(rows)
     }
 
     // MARK: 收藏夹导入 (feat 65)
@@ -3349,7 +3351,7 @@ final class MusicPlayerModel {
             note("artist \(name) empty in catalog")
             return
         }
-        await appendToQueue(rows)
+        appendToQueue(rows)
     }
 
     /// The album page's rows: catalog indices whose album matches the
@@ -3384,7 +3386,7 @@ final class MusicPlayerModel {
             note("album \(name) empty in catalog")
             return
         }
-        await appendToQueue(rows)
+        appendToQueue(rows)
     }
 
     /// The search page's enqueue: a hit carries only bvid, so pagelist
@@ -3523,7 +3525,7 @@ final class MusicPlayerModel {
         guard searchResultIndex(item, cid: cid) == nil else { return }
         let target = searchTrack(item, cid: cid, album: album, page: page)
         rememberTracks([target])
-        await appendToQueue([target])
+        appendToQueue([target])
     }
 
     /// The catalog rows' 下一首播放 (YTM's Play next from a result row): a
@@ -3552,14 +3554,14 @@ final class MusicPlayerModel {
                 let track = Self.searchTrack(item, cid: cid, album: album)
                 rememberTracks([track])
                 if queue.isEmpty {
-                    await appendToQueue([track])
+                    appendToQueue([track])
                     return
                 }
                 title = track.title
                 insertQueueRows([track], next: true)
             }
         }
-        await showAppendToast(PlaybackState.nextUpToast(title: title))
+        showAppendToast(PlaybackState.nextUpToast(title: title))
     }
 
     /// The search page's row tap (YouTube Music plays on row tap; the +
@@ -3578,7 +3580,7 @@ final class MusicPlayerModel {
         guard !Task.isCancelled, playbackLookup == request else { return }
         guard let cid else {
             note("no cid for \(item.bvid)")
-            await showAppendToast("无法加载这首歌")
+            showAppendToast("无法加载这首歌")
             return
         }
         if let existing = searchResultIndex(item, cid: cid) {
@@ -3827,7 +3829,7 @@ final class MusicPlayerModel {
             // feat 162 片4: 全部导入失败也要 UI 回执，不能只有 stdout。
             if failedFiles > 0 {
                 note("导入失败 \(failedFiles) 个文件")
-                Task { await showAppendToast("导入失败，请检查文件后重试") }
+                showAppendToast("导入失败，请检查文件后重试")
             }
             return []
         }
@@ -3835,9 +3837,9 @@ final class MusicPlayerModel {
         rememberTracks(imported.map(LocalImportPlan.track(from:)))
         note("已导入 \(imported.count) 首本地音乐")
         if failedFiles > 0 {
-            Task { await showAppendToast("已导入 \(imported.count) 首，\(failedFiles) 个文件失败") }
+            showAppendToast("已导入 \(imported.count) 首，\(failedFiles) 个文件失败")
         } else {
-            Task { await showAppendToast("已导入 \(imported.count) 首本地音乐") }
+            showAppendToast("已导入 \(imported.count) 首本地音乐")
         }
         return imported
     }
@@ -4445,7 +4447,7 @@ final class MusicPlayerModel {
             // feat 162 片4: 空计划(全部已藏)也回执——多选收藏按下零
             // 反馈比重复收藏更迷惑。
             note("所选曲目都已点赞")
-            Task { await showAppendToast("所选曲目都已点赞") }
+            showAppendToast("所选曲目都已点赞")
             return
         }
         for bvid in plan {
@@ -4454,7 +4456,7 @@ final class MusicPlayerModel {
         likedBvids = LocalLikeStore.liked()
         let likeToast = PlaybackState.batchLikeToast(count: plan.count)
         note(likeToast)
-        Task { await showAppendToast(likeToast) }
+        showAppendToast(likeToast)
         kickPrecache()
         syncFeedbackActive()
         pushVideoLikes(plan: plan)
@@ -4576,7 +4578,7 @@ final class MusicPlayerModel {
             case .notLoggedIn: toast = "未登录 B 站，无法收藏"
             case .rejected: toast = "B 站收藏被拒（风控或网络）"
             }
-            await showAppendToast(toast)
+            showAppendToast(toast)
         }
     }
 
@@ -5282,7 +5284,7 @@ final class MusicPlayerModel {
             } else {
                 message = rows.count == 1 ? "已下载「\(rows[0].title)」" : "已下载 \(finished) 首"
             }
-            await showAppendToast(message)
+            showAppendToast(message)
         }
     }
 

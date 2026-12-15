@@ -318,6 +318,25 @@ struct PlaybackToggleButton: View {
     }
 }
 
+struct PlayerToast: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        if let message = player.appendToast {
+            Text(message)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(.black.opacity(0.8), in: Capsule())
+                .padding(.horizontal, PlayerStyle.sidePadding)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 struct MiniPlayerBar: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.colorScheme) private var colorScheme

@@ -108,8 +108,17 @@ struct MusicHomeView: View {
         // feat 115 键盘快捷键: 硬件键盘的隐藏代理挂根层——按键在窗口
         // 任何位置生效,与页面无关,零像素零可达性干扰。
         .overlay { KeyboardProxy(player: player) }
+        .overlay(alignment: .bottom) {
+            if player.presentedSheet == nil { PlayerToast().padding(.bottom, 90) }
+        }
         .sheet(item: $player.presentedSheet) { sheet in
-            sheetContent(sheet).environment(player)
+            sheetContent(sheet)
+                .overlay(alignment: .bottom) {
+                    if sheet.id != PlayerSheet.queue.id || player.queueUndoOffer == nil {
+                        PlayerToast().padding(.bottom, 12)
+                    }
+                }
+                .environment(player)
         }
         .fullScreenCover(item: $playerCover, onDismiss: { isInlineVideoDetached = false }) { cover in
             switch cover {
