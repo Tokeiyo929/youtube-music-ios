@@ -22,6 +22,7 @@ struct CorePlaybackTests {
         libraryVisibleIndicesChecks()
         libraryIndexChecks()
         followedArtistsChecks()
+        blockedArtistChecks()
         queueDeduplicationChecks()
         biliFavChecks()
         favFolderPickerChecks()
@@ -814,6 +815,27 @@ struct CorePlaybackTests {
         // the same shape as the 喜欢的歌曲 library row.
         precondition(PlaybackState.followedArtistsTitle(count: 0) == "我的关注", "an empty page keeps the bare title")
         precondition(PlaybackState.followedArtistsTitle(count: 2) == "我的关注 · 2", "the title carries the count badge")
+    }
+
+    static func blockedArtistChecks() {
+        // An empty blocklist lists nothing, whatever the library holds.
+        precondition(PlaybackState.blockedArtistRows(blocked: [], libraryArtists: ["a"]) == [], "an empty blocklist lists nothing")
+
+        // A blocked artist with no library tracks still lists — unblock is
+        // the page's own action, not a data loss.
+        precondition(PlaybackState.blockedArtistRows(blocked: ["Aster"], libraryArtists: []) == [PlaybackState.FollowedArtistRow(name: "Aster", trackCount: 0)], "a blocked artist without library rows lists with count 0")
+
+        // Mixed keys: the same merge as the 关注 page — code-point order
+        // puts Latin before CJK, counts read from library rows only.
+        let mixed = PlaybackState.blockedArtistRows(blocked: ["晴天", "Aster", "Bravo"], libraryArtists: ["晴天", "Aster", "Aster"])
+        precondition(mixed.map(\.name) == ["Aster", "Bravo", "晴天"], "rows sort by code point, Latin before CJK")
+        precondition(mixed[0].trackCount == 2, "the count comes from duplicate library rows")
+        precondition(mixed[1].trackCount == 0, "a blocked artist absent from the library reads 0")
+
+        // The entry label: bare when empty, count badge once populated —
+        // the same shape as the 关注 entry.
+        precondition(PlaybackState.blockedArtistsTitle(count: 0) == "屏蔽的歌手", "an empty page keeps the bare title")
+        precondition(PlaybackState.blockedArtistsTitle(count: 2) == "屏蔽的歌手 · 2", "the title carries the count badge")
     }
 
     /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key

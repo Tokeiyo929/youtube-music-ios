@@ -13,6 +13,9 @@ enum PlayerSheet: Identifiable {
     case history, liked, favoritesImport, artists, albums, stats
     /// feat 214 我的关注列表页：54 的本地关注集合第一次有了列举面。
     case followings
+    /// feat 215 屏蔽歌手管理页：屏蔽集唯一出口在队列行菜单，这里给
+    /// 反悔面（解除屏蔽只能在此页发生）。
+    case blockedArtists
     #if DEBUG
     case fixturePlaylist
     #endif
@@ -46,6 +49,7 @@ enum PlayerSheet: Identifiable {
         case .albums: "albums"
         case .stats: "stats"
         case .followings: "followings"
+        case .blockedArtists: "blockedArtists"
         #if DEBUG
         case .fixturePlaylist: "fixturePlaylist"
         #endif
@@ -4634,6 +4638,35 @@ final class MusicPlayerModel {
         harnessFollowingsOut = ""
         harnessFollowingsFired = ""
         print("HARNESS followed artists cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 215 屏蔽歌手管理页 harness 键
+    /// harnessBlockedFire: 烟窗写入的艺人名，页面 onChange 消费走真
+    /// 回调路径 (toggleBlockedArtist——队列行菜单屏蔽同门) 并回报
+    /// Fired=名字；Out: 页面 onAppear 行清单回写「name:count」竖线连接，
+    /// fire 后重写反映解除屏蔽后的行面。fire 写入后同刻清空防重复。
+    var harnessBlockedFire = ""
+    var harnessBlockedOut = ""
+    var harnessBlockedFired = ""
+
+    /// 215 烟窗种子：逗号名单直落 LocalBlockedArtistStore 并刷新模型
+    /// 集合，不碰曲库——列表面按屏蔽集为真源。
+    func harnessSeedBlockedArtists(_ csv: String) {
+        for name in csv.split(separator: ",").map(String.init) where !name.isEmpty {
+            if !LocalBlockedArtistStore.isBlocked(name) { LocalBlockedArtistStore.toggle(name) }
+        }
+        blockedArtists = LocalBlockedArtistStore.blockedArtists()
+        print("HARNESS blocked artists seeded: \(blockedArtists.count)"); fflush(stdout)
+    }
+
+    /// 215 跨 launch 残留防御：store 落盘清空 + 模型集合归空 + 三键清零。
+    func harnessClearBlockedArtists() {
+        UserDefaults.standard.set([], forKey: LocalBlockedArtistStore.storageKey)
+        blockedArtists = []
+        harnessBlockedFire = ""
+        harnessBlockedOut = ""
+        harnessBlockedFired = ""
+        print("HARNESS blocked artists cleared"); fflush(stdout)
     }
 
     func seekToLyric(seconds: Double) {

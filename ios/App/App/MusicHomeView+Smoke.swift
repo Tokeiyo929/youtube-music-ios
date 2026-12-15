@@ -1149,6 +1149,14 @@ extension MusicHomeView {
             // 分离铁律, 不吃 213 的 ack)。
             print("HARNESS followingsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFollowingsProbe() }
+        }, blockedArtistsProbe: {
+            // 215-blocked (feat 215 屏蔽歌手管理页) 尾窗: 214 移交链尾后的
+            // 免挂流列表窗——fire 消费走 toggleBlockedArtist 真路径 (队列
+            // 行菜单同门); 拍1 种两艺人证 Out 行清单落地, 拍2 fire 解除
+            // 屏蔽证行面收紧。门走 214 restored marker (双门分离铁律,
+            // 不吃 214 的 ack)。
+            print("HARNESS blockedArtistsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runBlockedArtistsProbe() }
         })
     }
 
@@ -7756,7 +7764,61 @@ extension MusicHomeView {
         let allCleared = player.harnessFollowingsOut.isEmpty && player.harnessFollowingsFired.isEmpty && player.followedArtists.isEmpty
         player.note("followings probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "214-followings-restored")
-        // Single finisher rule: chain tail moves here from 213.
+        // Single finisher rule: chain tail moves to 215-blocked.
+    }
+
+    // 215-blocked: 屏蔽歌手管理页尾窗——屏蔽集第一次有了列举+反悔面。
+    // 拍1 种两艺人 (ASCII 名防 Edit 截断) 开页面证 Out 行清单 (码点序
+    // Aster|Bravo, 各带缓存计数 0——屏蔽为真源不碰曲库); 拍2 fire
+    // "Bravo" 走 toggleBlockedArtist 真路径 (队列行菜单同门) 证行面收
+    // 紧成单行。免挂流零网络腿, 判据全走 Out/Fired/note 链; 门走
+    // 214 restored marker (双门分离铁律, 不吃 214 的 ack)。
+    func runBlockedArtistsProbe() async {
+        print("HARNESS blockedArtistsProbe: waiting for 214 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("214-followings-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 屏蔽 store 落盘先清空再开拍 (持久态种子教训)。
+        player.harnessClearBlockedArtists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 种两艺人后开页面, onAppear 写 Out。
+        player.harnessSeedBlockedArtists("Aster,Bravo")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = .blockedArtists
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outA = player.harnessBlockedOut
+        player.note("blocked page out=" + outA + " expected out=Aster:0|Bravo:0")
+        TestHarness.writeMarker(mode: "smoke", name: "215-blocked")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("215-blocked") { cont.resume() }
+        }
+        // 拍2: fire 解除屏蔽 Bravo——消费走 toggleBlockedArtist 真路径,
+        // Fired 回显后 Out 重写反映收紧后的行面。
+        player.harnessBlockedFire = "Bravo"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessBlockedOut
+        let firedB = player.harnessBlockedFired
+        let fireClearedB = player.harnessBlockedFire.isEmpty
+        player.note("blocked unfired out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " expected out=Aster:0 fired=Bravo fireCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "215-blocked-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("215-blocked-2") { cont.resume() }
+        }
+        // 还原: 关 sheet + store 落盘清空 + 三键清零 (链尾 contract: 收笔
+        // 时呈现栈排空)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessClearBlockedArtists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessBlockedOut.isEmpty && player.harnessBlockedFired.isEmpty && player.blockedArtists.isEmpty
+        player.note("blocked probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "215-blocked-restored")
+        // Single finisher rule: chain tail moved here from 214.
         TestHarness.finishSmoke()
     }
 

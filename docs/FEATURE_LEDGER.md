@@ -187,6 +187,8 @@
 
 - 214 我的关注列表页——PlaybackState.followedArtistRows 纯函数(followed 码点序 × libraryArtists 聚合曲数,关注但无曲照列 count 0)+followedArtistsTitle 计数徽章标题(0 藏徽章),钉测 followedArtistsChecks 五面(空集/无曲 0/重复行聚合/拉丁-CJK 混排/徽章);PlayerSheet .followings + LibraryView 菜单入口 Label(person.badge.checkmark)+FollowedArtistsPage 列表页(行=关注名+曲数,swipe 取消关注走 toggleFollowedArtist 真路径=艺人页 chip 同门,行点击进 ArtistDetailView,空态 ContentUnavailableView,标题走 followedArtistsTitle);烟测尾窗 214-followings 免挂流:种 A-C 加超集行,拍1 Out 码点序回显+fire "B" 取消关注走真回调(关注集合与 Out 同步缩),拍2 restore 走 LocalFollowedArtistStore.toggle 真路径(非 UserDefaults 裸写),还原三键清零+关注集合清空;213 从 finishSmoke 链尾移交 214
 
+- 215 屏蔽歌手管理页——PlaybackState.blockedArtistRows 复用 FollowedArtistRow 形状(屏蔽集为真源×libraryArtists 计数聚合,码点序,未缓存 count 0)+blockedArtistsTitle 空集藏徽章,钉测 blockedArtistChecks 四面;PlayerSheet .blockedArtists+LibraryView 菜单入口 Label(person.badge.minus)+BlockedArtistsPage(行=艺人名+曲数,swipe 取消屏蔽走 toggleBlockedArtist 真路径=队列行菜单屏蔽同门,空态 ContentUnavailableView);烟测尾窗 215-blocked 承接 214 restored marker:种 Aster/Bravo 拍1 Out 码点序回显,拍2 fire "Bravo" 真路径 Fired 回显+Out 收缩,还原三键清零+store 清空;214 从 finishSmoke 链尾移交 215
+
 - 早期补记(无 feat 编号) 队列另存为歌单(saveQueueAsPlaylist 住 MusicPlayerModel:空名/空队列双门,LocalPlaylistStore.create 后按 queuePlaybackOrder 落盘——乱序队列照播放序写入,返回 addTracksToPlaylist 去重后的实加计数;UI=QueueView 另存为歌单入口;commit fb8195c)
 - 早期补记(无 feat 编号) 睡眠定时淡出(PlaybackState.sleepFadeSpan=30s+fadeVolume(secondsRemaining:fadeSpan:) 线性 ramp 纯函数与 crossfade 同源,睡眠定时器 tick 剩余<=30s 起 players 音量按剩余时间线性压到静音;UI=队列曲目菜单末行「睡眠定时器」moon.zzz;钉测 CorePlaybackTests 跨度外恒 1/半程半响度/ramp 线性三面;commit c0891ef)
 

@@ -181,6 +181,14 @@ struct LibraryView: View {
                 Label(PlaybackState.followedArtistsTitle(count: player.followedArtists.count),
                       systemImage: "person.badge.checkmark")
             }
+            // feat 215 屏蔽歌手管理页: 屏蔽集的列举+反悔面,标题同源
+            // (空裸题/有数带计数)。此前解除屏蔽只能等队列再出现该歌手。
+            Button {
+                player.presentedSheet = .blockedArtists
+            } label: {
+                Label(PlaybackState.blockedArtistsTitle(count: player.blockedArtists.count),
+                      systemImage: "person.badge.minus")
+            }
         }
         .foregroundStyle(Color.primary)
     }
@@ -836,6 +844,72 @@ struct FollowedArtistsPage: View {
                 player.harnessFollowingsFired = fire
                 player.harnessFollowingsOut = rowsOut
                 player.harnessFollowingsFire = ""
+            }
+            .appColorScheme()
+        }
+    }
+}
+
+/// feat 215 屏蔽歌手管理页：屏蔽集的列举+反悔面。此前屏蔽唯一出口
+/// 在队列行菜单，一旦屏蔽、想反悔只能等该歌手的曲目再进队列——本页
+/// 把解除屏蔽变成随时可及的动作（行侧滑走 toggleBlockedArtist 真路径，
+/// 与队列菜单同门）。
+struct BlockedArtistsPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    private var rows: [PlaybackState.FollowedArtistRow] {
+        PlaybackState.blockedArtistRows(blocked: player.blockedArtists,
+                                        libraryArtists: player.libraryTracks.map(\.artist))
+    }
+
+    private var rowsOut: String {
+        rows.map { "\($0.name):\($0.trackCount)" }.joined(separator: "|")
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(rows, id: \.name) { row in
+                    HStack {
+                        Image(systemName: "person.badge.minus")
+                            .foregroundStyle(.secondary)
+                        Text(row.name)
+                        Spacer()
+                        if row.trackCount > 0 {
+                            Text("\(row.trackCount)")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            player.toggleBlockedArtist(row.name)
+                        } label: {
+                            Label("取消屏蔽", systemImage: "person.badge.checkmark")
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if rows.isEmpty {
+                    ContentUnavailableView("没有屏蔽的歌手", systemImage: "person.badge.minus",
+                                           description: Text("在队列行菜单屏蔽的歌手会出现在这里"))
+                }
+            }
+            .navigationTitle("屏蔽的歌手")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                // 215 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
+                if player.harnessBlockedOut.isEmpty {
+                    player.harnessBlockedOut = rowsOut
+                }
+            }
+            .onChange(of: player.harnessBlockedFire) { fire in
+                // 211/212 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
+                guard !fire.isEmpty else { return }
+                player.toggleBlockedArtist(fire)
+                player.harnessBlockedFired = fire
+                player.harnessBlockedOut = rowsOut
+                player.harnessBlockedFire = ""
             }
             .appColorScheme()
         }

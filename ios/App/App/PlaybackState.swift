@@ -1132,6 +1132,25 @@ struct PlaybackState {
         count == 0 ? "我的关注" : "我的关注 · \(count)"
     }
 
+    /// feat 215 屏蔽歌手管理页: the blocklist was previously reachable only
+    /// through the queue row's menu toggle — a blocked artist with no queued
+    /// track had no way back, so the page exists to list and unblock. The
+    /// blocked set is the source of truth; rows reuse the 关注 page's merge
+    /// so each row shows how many library tracks the block touches.
+    /// Code-point sort (same comparator family) keeps the deterministic
+    /// order the smoke assertions rely on. Pure so the core test layer pins
+    /// the listing.
+    static func blockedArtistRows(blocked: Set<String>, libraryArtists: [String]) -> [FollowedArtistRow] {
+        followedArtistRows(followed: blocked, libraryArtists: libraryArtists)
+    }
+
+    /// The management entry's label mirrors 我的关注: the bare title when
+    /// empty, the count badge once anything is blocked. Pure so the entry
+    /// and the page header agree.
+    static func blockedArtistsTitle(count: Int) -> String {
+        count == 0 ? "屏蔽的歌手" : "屏蔽的歌手 · \(count)"
+    }
+
     /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows
     /// whose title or artist contains the query, case-insensitively, keeping
     /// the sort's order. Whitespace around the query is trimmed and an empty
