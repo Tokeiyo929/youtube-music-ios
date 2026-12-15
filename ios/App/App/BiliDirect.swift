@@ -2315,7 +2315,7 @@ final class BiliDirectClient {
         var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        r.httpBody = "oid=\(aid)&type=1&rpid=\(rpid)&platform=web&reason=\(CommentReportReason.apiValue(reason))&csrf=\(jct)".data(using: .utf8)
+        r.httpBody = "oid=\(aid)&type=1&rpid=\(rpid)&platform=web&reason=\(reason.apiValue)&csrf=\(jct)".data(using: .utf8)
         let (data, _) = try await session.data(for: r)
         // 形状 {code: 0, message: "...", ttl: 1}；拒绝体同样形但 code!=0，
         // gaia 挑战(v_voucher)则完全没有 code。
@@ -2727,7 +2727,7 @@ struct BiliComment: Identifiable, Equatable {
     /// feat 190: emote token(含方括号)→PNG URL。网络行由解码器从
     /// content.emote 注入;直接构造(烟测种子)不传时恒空,消息里的
     /// 方括号 token 照字面当纯文本渲染。
-    let emotes: [String: String] = [:]
+    var emotes: [String: String] = [:]
 
     /// feat 191: 带图评论的图片附件（content.pictures）。nil/空=纯文
     /// 字行;直接构造(烟测种子)不传时恒 nil,正文照旧只渲染文本。
@@ -2746,11 +2746,11 @@ struct BiliComment: Identifiable, Equatable {
             return CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())
         }
     }
-    let pictures: [ImageAttachment]? = nil
+    var pictures: [ImageAttachment]? = nil
 
     /// feat 195: 评论者 UID（member.mid），头像块点击直达 UP 主空间页。
     /// 直接构造（烟测种子/收藏回放）不传时恒 nil，空间页走名字解析兜底。
-    let mid: UInt64? = nil
+    var mid: UInt64? = nil
 
     /// ctime 是 Unix 秒，展示成 B 站风格的相对时间。now 可注入以便
     /// core 测试离线断言。
@@ -3027,6 +3027,10 @@ struct BiliCommentPage: Equatable {
                     // feat 195: UID 双形宽容（B 站数字型，字符串漂移兼收）。
                     // 缺失/漂移恒 nil，只丢跳转面不弃整行。
                     let mid: UInt64?
+                    // init(from:) 写在主体=Codable 成员零合成，CodingKeys
+                    // 不再自动生成；不显式声明会外溢到 Reply.CodingKeys。
+                    // 同族 Content/Keys 全显式，此处照抄。
+                    enum CodingKeys: String, CodingKey { case uname, avatar, mid }
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
                         uname = try c.decode(String.self, forKey: .uname)
@@ -3045,7 +3049,7 @@ struct BiliCommentPage: Equatable {
                     let emotes: [String: String]?
                     // feat 191: 带图评论附件。decode 级 try? 漂移(null/非
                     // 数组/坏条目)只弃图不弃整行,空 url 条目过滤。
-                    let pictures: [ImageAttachment]?
+                    let pictures: [BiliComment.ImageAttachment]?
                     enum CodingKeys: String, CodingKey { case message, emote, pictures }
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -3154,6 +3158,10 @@ struct BiliThreadPage: Equatable {
                     // feat 195: UID 双形宽容（B 站数字型，字符串漂移兼收）。
                     // 缺失/漂移恒 nil，只丢跳转面不弃整行。
                     let mid: UInt64?
+                    // init(from:) 写在主体=Codable 成员零合成，CodingKeys
+                    // 不再自动生成；不显式声明会外溢到 Reply.CodingKeys。
+                    // 同族 Content/Keys 全显式，此处照抄。
+                    enum CodingKeys: String, CodingKey { case uname, avatar, mid }
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
                         uname = try c.decode(String.self, forKey: .uname)
@@ -3172,7 +3180,7 @@ struct BiliThreadPage: Equatable {
                     let emotes: [String: String]?
                     // feat 191: 带图评论附件。decode 级 try? 漂移(null/非
                     // 数组/坏条目)只弃图不弃整行,空 url 条目过滤。
-                    let pictures: [ImageAttachment]?
+                    let pictures: [BiliComment.ImageAttachment]?
                     enum CodingKeys: String, CodingKey { case message, emote, pictures }
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
