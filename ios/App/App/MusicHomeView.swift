@@ -1067,12 +1067,14 @@ struct MusicHomeView: View {
 
     private var actionRow: some View {
         // This computed subview owns its own @Bindable for $player (run
-        // 49630047051, "cannot find '$player' in scope").
+        // 49630047051, "cannot find '$player' in scope"). The local
+        // declaration needs an explicit return for opaque-type inference
+        // (volumeRow/playbackPreferences family pattern).
         @Bindable var player = player
         // Horizontally scrollable, YouTube Music's action chips row: the
         // row grew past five chips (the share chip went icon-only for
         // exactly this overflow), so scrolling replaces compression.
-        ScrollView(.horizontal, showsIndicators: false) {
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 // Like chip, YouTube Music's thumb: toggles and persists
                 // locally.
