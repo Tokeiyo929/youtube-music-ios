@@ -2,6 +2,10 @@ import SwiftUI
 
 struct QueueView: View {
     private enum Mode: Equatable { case browse, search, reorder, select }
+    private enum Anchor: Hashable { case current }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var currentRowVisible = true
 
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -35,20 +39,22 @@ struct QueueView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
         NavigationStack {
             VStack(spacing: 0) {
                 switch mode {
-                case .browse:
-                    if !player.queue.isEmpty { nowPlaying }
-                case .search:
-                    searchBar
-                case .select:
-                    selectionControls
-                case .reorder:
-                    EmptyView()
+                case .search: searchBar
+                case .select: selectionControls
+                case .browse, .reorder: EmptyView()
                 }
-                queueList
+                ScrollViewReader { proxy in
+                    queueList
+                        .overlay(alignment: .bottomTrailing) { queueJumpPill(proxy) }
+                        .onChange(of: player.currentQueueRowID) { _, id in
+                            selection.remove(id)
+                            if mode == .reorder { mode = .browse }
+                            scrollToCurrent(proxy)
+                        }
+                }
             }
             .navigationTitle(mode == .select ? "已选 \(selection.count) 首" : "播放队列")
             .navigationBarTitleDisplayMode(.inline)
@@ -87,37 +93,32 @@ struct QueueView: View {
         }
         .appColorScheme()
         .presentationDragIndicator(.visible)
-        .overlay(alignment: .bottom) { removalUndoPill }
-        .overlay(alignment: .bottomTrailing) { queueJumpPill(proxy) }
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { recenterCurrentRow(proxy) }
-        }
-        .onChange(of: player.currentQueueRowID) { _, _ in recenterCurrentRow(proxy) }
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { removalUndoPill }
     }
 
-    // feat 166 队列定位: browse 模式打开/切曲自动居中当前曲; 右下浮钮一键跳回。
-    private func recenterCurrentRow(_ proxy: ScrollViewProxy) {
+    private func scrollToCurrent(_ proxy: ScrollViewProxy) {
         guard mode == .browse, !player.queue.isEmpty else { return }
-        withAnimation { proxy.scrollTo(player.currentQueueRowID, anchor: .center) }
+        withAnimation(reduceMotion ? nil : .default) {
+            proxy.scrollTo(Anchor.current, anchor: .top)
+        }
     }
 
     @ViewBuilder
     private func queueJumpPill(_ proxy: ScrollViewProxy) -> some View {
-        if mode == .browse, player.queue.count > 1 {
+        if mode == .browse, !currentRowVisible, player.queue.count > 1,
+           player.queueUndoOffer == nil, player.appendToast == nil {
             Button {
-                recenterCurrentRow(proxy)
+                scrollToCurrent(proxy)
             } label: {
-                Label("回到当前", systemImage: "arrow.down.to.line")
+                Label("回到当前", systemImage: "arrow.up.to.line")
                     .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(.thinMaterial, in: Capsule())
+                    .contentShape(Capsule())
             }
-            .labelStyle(.titleAndIcon)
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(.thinMaterial, in: Capsule())
-            .padding(.trailing, 14)
-            .padding(.bottom, 44)
+            .buttonStyle(.plain)
+            .padding(14)
         }
     }
 
@@ -138,6 +139,15 @@ struct QueueView: View {
             case .select:
                 queueRows(selectableIndices)
             case .browse, .reorder:
+                if mode == .browse, !player.queue.isEmpty {
+                    nowPlaying
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .id(Anchor.current)
+                        .onAppear { currentRowVisible = true }
+                        .onDisappear { currentRowVisible = false }
+                }
                 Section {
                     if upcoming.isEmpty {
                         Text(queueEndLabel(current: player.queueIndex, next: next))
@@ -178,12 +188,9 @@ struct QueueView: View {
             }
         }
         .listStyle(.plain)
+        .contentMargins(.bottom, mode == .browse && player.queue.count > 1 ? 64 : 0, for: .scrollContent)
         .environment(\.editMode, .constant(mode == .reorder ? EditMode.active : EditMode.inactive))
         .scrollDismissesKeyboard(.interactively)
-        .onChange(of: player.currentQueueRowID) { _, id in
-            selection.remove(id)
-            if mode == .reorder { mode = .browse }
-        }
         .onChange(of: player.queueRowIDs) { _, ids in
             if !selection.isEmpty { selection.formIntersection(ids) }
         }
@@ -452,10 +459,6 @@ struct QueueView: View {
             .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
             .padding(.horizontal, PlayerStyle.sidePadding)
             .padding(.bottom, 12)
-            .task(id: undo.token) {
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                player.dismissQueueUndo(token: undo.token)
-            }
         }
     }
 }

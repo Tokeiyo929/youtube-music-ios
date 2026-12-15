@@ -4087,7 +4087,6 @@ final class MusicPlayerModel {
     }
 
     struct QueueUndo {
-        let token: UUID
         let message: String
         fileprivate let rows: [DemoTrack]
         fileprivate let ids: [UUID]
@@ -4096,7 +4095,20 @@ final class MusicPlayerModel {
         fileprivate let selection: UUID
     }
 
-    private var queueUndoSnapshot: QueueUndo?
+    // Closing and reopening the sheet must not restart the undo window.
+    @ObservationIgnored private var undoDismissal: Task<Void, Never>?
+    private var queueUndoSnapshot: QueueUndo? {
+        didSet {
+            undoDismissal?.cancel()
+            undoDismissal = nil
+            guard queueUndoSnapshot != nil else { return }
+            undoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.queueUndoSnapshot = nil
+            }
+        }
+    }
 
     var queueUndoOffer: QueueUndo? {
         guard let undo = queueUndoSnapshot, undo.selection == trackSelection else { return nil }
@@ -4105,7 +4117,7 @@ final class MusicPlayerModel {
 
     private func trimQueue(keeping indices: [Int], message: String, undoable: Bool = false) {
         guard indices.contains(queueIndex), indices.count < queue.count else { return }
-        let snapshot = undoable ? QueueUndo(token: UUID(), message: message, rows: queue, ids: queueRowIDs, index: queueIndex,
+        let snapshot = undoable ? QueueUndo(message: message, rows: queue, ids: queueRowIDs, index: queueIndex,
                                             shuffledOrder: shuffledOrder, selection: trackSelection) : nil
         keepQueueRows(indices)
         queueUndoSnapshot = snapshot
@@ -4127,10 +4139,6 @@ final class MusicPlayerModel {
         replaceQueue(with: undo.rows, at: undo.index, shuffled: undo.shuffledOrder, ids: undo.ids)
         note("queue change undone")
         return true
-    }
-
-    func dismissQueueUndo(token: UUID) {
-        if queueUndoSnapshot?.token == token { queueUndoSnapshot = nil }
     }
 
     // MARK: Like toggle (YouTube Music's thumb) + share
