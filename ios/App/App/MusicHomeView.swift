@@ -920,13 +920,6 @@ struct MusicHomeView: View {
         }
     }
 
-    private var trackShareURL: URL {
-        let track = player.track
-        guard let pages = player.playingArchive?.pages, pages.count > 1,
-              let page = pages.first(where: { $0.cid == track.cid && $0.page > 0 }) else { return track.bilibiliURL }
-        return TrackLink.url(for: track.bvid, page: page.page)
-    }
-
     @State private var isPlaylistPromptPresented = false
     @State private var newPlaylistName = ""
     @State private var playlistTrack: DemoTrack?
@@ -1040,30 +1033,7 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel("保存到歌单")
             if !player.track.isLocal {
-                Menu {
-                    let url = trackShareURL
-                    ShareLink(item: url) {
-                        Label("分享", systemImage: "arrowshape.turn.up.right.fill")
-                    }
-                    ShareLink(item: TrackLink.timeStamped(url, at: player.elapsedSeconds)) {
-                        Label("从当前进度分享", systemImage: "clock")
-                    }
-                    // feat 132 outbound deep link: recipients with the app
-                    // installed open the track in-app directly.
-                    ShareLink(item: AppDeepLink.track(player.track.bvid)) {
-                        Label("App 内链接", systemImage: "app")
-                    }
-                } label: {
-                    // Icon only, YouTube Music's share chip: the share count is
-                    // not public there, and the row's five chips overflowed the
-                    // screen edge with the padded count (CI 02 captures showed
-                    // the chip's right edge clipped since it landed).
-                    Image(systemName: "arrowshape.turn.up.right.fill")
-                        .padding(.horizontal, 14)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(PlayerStyle.surface, in: Capsule())
-                }
-                .accessibilityLabel("分享")
+                TrackShareMenu()
             }
             }
             .padding(.horizontal, PlayerStyle.sidePadding)
@@ -1094,15 +1064,8 @@ struct MusicHomeView: View {
         VStack(spacing: 2) {
             ScrubSlider(model: player)
                 .padding(.horizontal, PlayerStyle.sidePadding)
-            // feat 107 弹幕高能条: B站 progress bar's density miniature,
-            // gated on the persisted toggle — the bucket computation only
-            // runs when the archive is non-empty and the duration is
-            // finite, so tracks without danmaku never pay for it.
-            if player.danmakuHeatOn {
-                DanmakuHeatStrip(buckets: DanmakuHeat.buckets(danmaku: player.danmaku,
-                                                              duration: player.duration))
-                    .padding(.horizontal, PlayerStyle.sidePadding)
-            }
+            DanmakuHeatStrip()
+                .padding(.horizontal, PlayerStyle.sidePadding)
             HStack(spacing: 0) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                     .accessibilityValue(player.isShuffle ? "开启" : "关闭")
@@ -1134,6 +1097,48 @@ struct MusicHomeView: View {
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// Only the timestamped item needs to follow playback progress.
+private struct TrackShareMenu: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        Menu {
+            let url = trackShareURL
+            ShareLink(item: url) {
+                Label("分享", systemImage: "arrowshape.turn.up.right.fill")
+            }
+            TimedTrackShareLink(url: url)
+            ShareLink(item: AppDeepLink.track(player.track.bvid)) {
+                Label("App 内链接", systemImage: "app")
+            }
+        } label: {
+            Image(systemName: "arrowshape.turn.up.right.fill")
+                .padding(.horizontal, 14)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(PlayerStyle.surface, in: Capsule())
+        }
+        .accessibilityLabel("分享")
+    }
+
+    private var trackShareURL: URL {
+        let track = player.track
+        guard let pages = player.playingArchive?.pages, pages.count > 1,
+              let page = pages.first(where: { $0.cid == track.cid && $0.page > 0 }) else { return track.bilibiliURL }
+        return TrackLink.url(for: track.bvid, page: page.page)
+    }
+}
+
+private struct TimedTrackShareLink: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let url: URL
+
+    var body: some View {
+        ShareLink(item: TrackLink.timeStamped(url, at: player.elapsedSeconds)) {
+            Label("从当前进度分享", systemImage: "clock")
+        }
     }
 }
 

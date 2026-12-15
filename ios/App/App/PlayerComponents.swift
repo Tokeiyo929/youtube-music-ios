@@ -828,12 +828,17 @@ struct BiliQRLoginView: View {
 /// An empty bucket array (no archive, no finite duration, or the toggle
 /// off upstream) collapses to nothing rather than a flat line.
 struct DanmakuHeatStrip: View {
-    let buckets: [Double]
+    @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
-        if buckets.isEmpty {
-            Color.clear.frame(height: 0)
-        } else {
+        if player.danmakuHeatOn, !player.danmaku.isEmpty, player.duration > 0 {
+            bars(DanmakuHeat.buckets(danmaku: player.danmaku, duration: player.duration))
+        }
+    }
+
+    @ViewBuilder
+    private func bars(_ buckets: [Double]) -> some View {
+        if !buckets.isEmpty {
             HStack(alignment: .bottom, spacing: 1.5) {
                 ForEach(buckets.indices, id: \.self) { index in
                     RoundedRectangle(cornerRadius: 1)
