@@ -942,7 +942,7 @@ struct QueueRow: View {
             if isCurrent {
                 Button {
                     if isCurrentRow(item) {
-                        player.copyTrackLink(item.bilibiliURL, at: player.elapsedSeconds)
+                        player.copyTrackLink(item.bilibiliURL, at: player.livePlaybackSeconds)
                     }
                 } label: {
                     Label("复制进度链接", systemImage: "link.circle.fill")

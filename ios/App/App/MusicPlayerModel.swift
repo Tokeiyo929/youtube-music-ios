@@ -353,6 +353,13 @@ final class MusicPlayerModel {
         return seconds.isFinite ? max(0, seconds) : elapsedSeconds
     }
 
+    /// Keep a pending seek or a deferred resume position authoritative.
+    private func capturePlaybackPosition() {
+        guard seekRequest == nil, requestedStartTime == nil, duration > 0,
+              activePlayer.currentItem?.status == .readyToPlay else { return }
+        playbackState.sync(seconds: activePlayer.currentTime().seconds)
+    }
+
     var liveLyricSeconds: Double { max(0, livePlaybackSeconds - lyricOffset) }
 
     /// feat 53 进度条缓冲段: the active item's loaded ranges compressed
@@ -1788,9 +1795,7 @@ final class MusicPlayerModel {
 
         // A quality change can take seconds. Snapshot the live position at
         // handoff, unless a pending seek already holds a more recent target.
-        if seekRequest == nil, activePlayer.currentItem?.status == .readyToPlay {
-            playbackState.sync(seconds: activePlayer.currentTime().seconds)
-        }
+        capturePlaybackPosition()
         // Asset preparation does not guarantee AVPlayerItem will become ready.
         // Retain the last playable source only until the new item is ready.
         if let current = activePlayer.currentItem, current.status == .readyToPlay {
@@ -1846,11 +1851,16 @@ final class MusicPlayerModel {
         }
     }
 
-    private func pausePlayback() {
+    private func pausePlayback(atEnd: Bool = false) {
         isHoldSpeedActive = false
-        playbackState.pause()
         audioPlayer.pause()
         videoPlayer.pause()
+        if atEnd {
+            playbackState.seek(progress: 1)
+        } else {
+            capturePlaybackPosition()
+        }
+        playbackState.pause()
         stopSyncTimer()
         isBuffering = false
         trackFade = .steady
@@ -1903,7 +1913,7 @@ final class MusicPlayerModel {
 
     func skipBackward() async {
         let position = playbackOrderPosition
-        if elapsedSeconds > 3 || (position == 0 && (repeatMode == .off || queue.count < 2)) {
+        if livePlaybackSeconds > 3 || (position == 0 && (repeatMode == .off || queue.count < 2)) {
             restartTrack()
             return
         }
@@ -4624,8 +4634,7 @@ final class MusicPlayerModel {
     /// Other modes follow the pure repeatAdvance decision, nil meaning stop.
     private func handleTrackEnd() {
         let fadeIn = trackFade == .falling
-        playbackState.seek(progress: 1)
-        pausePlayback()
+        pausePlayback(atEnd: true)
         if isStopAfterTrackArmed {
             isStopAfterTrackArmed = false
             note("stopped after track")
@@ -4766,10 +4775,8 @@ final class MusicPlayerModel {
 
     private func switchMode(to target: PlaybackMode) {
         let outgoing = activePlayer
-        if seekRequest == nil, let item = outgoing.currentItem, item.status == .readyToPlay {
-            playbackState.sync(seconds: outgoing.currentTime().seconds)
-        }
         outgoing.pause()
+        capturePlaybackPosition()
         outgoing.currentItem?.cancelPendingSeeks()
         seekRequest = nil
         isHoldSpeedActive = false
@@ -4843,8 +4850,9 @@ final class MusicPlayerModel {
     /// Clamped at both ends; paused playback just moves the playhead.
     func seekRelative(_ seconds: Double) {
         guard duration > 0, seconds.isFinite else { return }
-        let next = PlaybackState.scrubTarget(elapsed: elapsedSeconds, offset: seconds, duration: duration)
-        guard abs(next - elapsedSeconds) > 0.001 else { return }
+        let origin = livePlaybackSeconds
+        let next = PlaybackState.scrubTarget(elapsed: origin, offset: seconds, duration: duration)
+        guard abs(next - origin) > 0.001 else { return }
         seek(to: next)
         note("seek \(seconds > 0 ? "+" : "")\(Int(seconds))s")
     }
