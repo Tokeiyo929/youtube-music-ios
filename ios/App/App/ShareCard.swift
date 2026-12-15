@@ -1,4 +1,70 @@
 import SwiftUI
+import Photos
+
+/// feat 189: 把渲好的卡片图落进相册 (仅添加权限 NSPhotoLibraryAddUsageDescription)。
+/// 用 PHPhotoLibrary.performChanges 而非 UIImageWriteToSavedPhotosAlbum——后者
+/// 的失败回调要走 delegate, 收不到人话错误; 这里完成回呼直接带错误描述。
+enum ShareCardSaver {
+    /// 主线程回呼: nil=已保存, 非空=失败原因。
+    static func save(_ image: UIImage, completion: @escaping (String?) -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { _ in
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }, completionHandler: { ok, error in
+                DispatchQueue.main.async {
+                    completion(ok ? nil : (error?.localizedDescription ?? "保存失败"))
+                }
+            })
+        }
+    }
+}
+
+/// 三张分享卡共用的「保存到相册」按钮: 四态标签 (待存/保存中/已保存/失败),
+/// 失败后可原位重试; 保存成功是用户相册里看得见的物证, 不再额外弹 toast。
+struct SaveToPhotosButton: View {
+    let image: UIImage
+    @State private var status: Status = .idle
+
+    enum Status: Equatable {
+        case idle
+        case saving
+        case saved
+        case failed(String)
+
+        var labelText: String {
+            switch self {
+            case .idle: "保存到相册"
+            case .saving: "保存中…"
+            case .saved: "已保存到相册"
+            case .failed: "保存失败，再试一次"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .saved: "checkmark"
+            default: "square.and.arrow.down"
+            }
+        }
+    }
+
+    var body: some View {
+        Button {
+            guard status != .saving else { return }
+            status = .saving
+            ShareCardSaver.save(image) { failureText in
+                status = failureText == nil ? .saved : .failed(failureText!)
+            }
+        } label: {
+            Label(status.labelText, systemImage: status.icon)
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(Capsule().fill(.white.opacity(0.10)))
+        }
+        .disabled(status == .saving)
+    }
+}
 
 /// 歌曲分享卡片 (Apple Music/YTM 的封面图卡分享): SwiftUI 视图本体交给
 /// ImageRenderer 离屏渲成 UIImage, 再由系统分享面板发出去。刻意做成纯
@@ -199,6 +265,8 @@ struct RecapShareCardSheet: View {
                         .background(Capsule().fill(.white.opacity(0.14)))
                 }
                 .padding(.horizontal, 40)
+                SaveToPhotosButton(image: rendered)
+                    .padding(.horizontal, 40)
             } else {
                 // 渲染失败 (理论不达) 也给得出可判读的空态。
                 ProgressView()
@@ -258,6 +326,8 @@ struct ShareCardSheet: View {
                         .background(Capsule().fill(.white.opacity(0.14)))
                 }
                 .padding(.horizontal, 40)
+                SaveToPhotosButton(image: rendered)
+                    .padding(.horizontal, 40)
             } else {
                 // 渲染失败 (理论不达) 也给得出可判读的空态。
                 ProgressView()
@@ -397,6 +467,8 @@ struct LyricShareCardSheet: View {
                         .background(Capsule().fill(.white.opacity(0.14)))
                 }
                 .padding(.horizontal, 40)
+                SaveToPhotosButton(image: rendered)
+                    .padding(.horizontal, 40)
             } else {
                 // 渲染失败 (理论不达) 也给得出可判读的空态。
                 ProgressView()

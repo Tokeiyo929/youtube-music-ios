@@ -155,6 +155,7 @@
 - 187 评论区时间戳跳转(BiliVideoDetail.commentSegments 纯函数住 BiliDirect 文件名错位:按行 split omittingEmptySubsequences 复用 descSegments 同一匹配语义 m:ss/h:mm:ss+前置数字/冒链防重+00:00 丢弃,空行零段;UI=CommentsView.messageBody @ViewBuilder 替代裸 Text,逐行 HStack 段渲染,戳段 Button 染青 onSeekStamp?(seconds) 正文段 primary 不变,主楼 .subheadline/回复 .caption 同一函数;sheets 先 dismiss 再回调,评论区收起后才 seek;呈现侧唯一调用点 MusicHomeView presentation case .comments 注入 onSeekStamp→player.seek;种子 smokeSeedComments 行1 带 01:23 行2 纯文本对照,既有评论窗截图自然覆盖零新 probe 零签名风险;钉测 commentSegmentsChecks 多行混排逐行独立/空行零段/空文本空/戳不跨行串扰失配行整行正文)
 
 - 188 凭证过期提醒(BiliCredentialVerdict 纯函数住 CatalogModels:hasCredentials×isLogin 二维判定,凭据缺失压倒一切——过期与未登录在 nav 形状同形(isLogin 均 false),唯一区分信号=本地是否还存 SESSDATA;AccountView 三态接线:ok 照旧/expired=登录已过期横幅+扫码重新登录钮复用 177 isQRLoginPresented 旗/anonymous=原粘贴引导文案不变;hasCredential 在 refresh() 同拍捕获,扫码确认后 onChange 重读自动翻面;钉测 credentialVerdictChecks 四支含双 true/双 false/单侧翻转;零新 smoke probe,112-account 既有窗自然覆盖,CI 烘焙凭据有效照旧渲染、失效则横幅自然现身)
+- 189 分享卡保存到相册(SaveToPhotosButton 三张分享卡共用子视图住 ShareCard.swift——歌曲/回顾/歌词卡各在 ShareLink 下补一行;ShareCardSaver 用 PHPhotoLibrary.performChanges 而非 UIImageWriteToSavedPhotosAlbum:后者的失败回调走 delegate 收不到人话错误,performChanges 完成回呼直带错误描述;NSPhotoLibraryAddUsageDescription 仅添加权限 key 进 Info.plist;按钮四态标签 idle/saving/saved/failed 失败可原位重试,保存成功=相册里看得见的物证不弹 toast;零钉测——类型住 App target 不在 core swiftc 清单,且纯 PHPhoto 副作用无 failureText 消费面;零新 smoke probe,分享 sheet 既有窗自然覆盖按钮渲染)
 
 (134 热搜已整体移除→见拒绝清单;146/160 无实现提交,是两轮选型耗尽定谳)
 
