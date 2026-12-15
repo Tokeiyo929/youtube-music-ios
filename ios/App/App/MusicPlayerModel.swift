@@ -5857,6 +5857,9 @@ extension MusicPlayerModel {
         ]
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        // feat 181 快照落盘：快捷指令查询意图的读数源。updateNowPlaying
+        // 的全事件覆盖（播/停/seek/切歌/模式翻转）让快照永远跟走播放态。
+        LocalNowPlayingInfo.save(title: track.title, artist: track.artist, isPlaying: isPlaying)
         syncLiveActivity(rate: rate)
         syncFeedbackActive()
         // Screen stays awake while video is sounding (every player app's

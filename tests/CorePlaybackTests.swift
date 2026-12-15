@@ -166,7 +166,41 @@ struct CorePlaybackTests {
         activityCommandChecks()
         playlistSuggestionAdmissionsChecks()
         uniquePlaylistNameChecks()
+        playbackInfoSnapshotChecks()
         print("CORE PLAYBACK PASS")
+    }
+
+    /// feat 181 快照查询面：三支文案按门语义钉（空白标题→没有；
+    /// 新鲜正播→正在播放；暂停→已暂停且不吃陈旧窗；陈旧正播→
+    /// 可能还在），阈值取值避开恰等边界（严格阈值语义）；store
+    /// 往返经隔离 suite 覆盖覆盖写与 nil 读。
+    static func playbackInfoSnapshotChecks() {
+        let suite = "coretest.playbackinfo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalNowPlayingInfo.infoText(now: 1000, defaults: defaults) == "没有正在播放的曲目",
+                     "missing snapshot collapses to the no-playback sentence")
+        LocalNowPlayingInfo.save(title: "晴天", artist: "周杰伦", isPlaying: true, at: 1000, defaults: defaults)
+        precondition(LocalNowPlayingInfo.infoText(now: 1500, defaults: defaults) == "正在播放《晴天》· 周杰伦",
+                     "fresh playing snapshot states playback directly")
+        precondition(LocalNowPlayingInfo.infoText(now: 1899, defaults: defaults) == "正在播放《晴天》· 周杰伦",
+                     "age 899 sits inside the freshness window and stays fresh")
+        LocalNowPlayingInfo.save(title: "稻香", artist: "周杰伦", isPlaying: true, at: 1000, defaults: defaults)
+        precondition(LocalNowPlayingInfo.infoText(now: 2000, defaults: defaults) == "可能还在播放《稻香》· 周杰伦",
+                     "age past the window hedges instead of claiming playback")
+        LocalNowPlayingInfo.save(title: "晴天", artist: "周杰伦", isPlaying: false, at: 1000, defaults: defaults)
+        precondition(LocalNowPlayingInfo.infoText(now: 99000, defaults: defaults) == "已暂停《晴天》· 周杰伦",
+                     "paused snapshots never age into hedged wording")
+        LocalNowPlayingInfo.save(title: "   ", artist: "周杰伦", isPlaying: true, at: 1000, defaults: defaults)
+        precondition(LocalNowPlayingInfo.infoText(now: 1100, defaults: defaults) == "没有正在播放的曲目",
+                     "blank title collapses to no-playback through the save path")
+        let snapshot = LocalNowPlayingInfo.snapshot(defaults: defaults)
+        precondition(snapshot?.title == "   ", "roundtrip preserves the raw stored title")
+        precondition(snapshot?.isPlaying == true)
+        precondition(snapshot?.at == 1000)
+        precondition(snapshot?.artist == "周杰伦")
     }
 
     /// Local play tally: increments are per-track, isolated to the injected

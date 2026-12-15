@@ -104,6 +104,15 @@ struct MusicShortcuts: AppShortcutsProvider {
             shortTitle: "收藏这首歌",
             systemImageName: "heart.fill"
         )
+        AppShortcut(
+            intent: PlaybackInfoIntent(),
+            phrases: [
+                "用 \(.applicationName) 查当前歌",
+                "当前在放什么 在 \(.applicationName)",
+            ],
+            shortTitle: "查当前歌",
+            systemImageName: "music.note"
+        )
     }
 }
 
@@ -186,5 +195,20 @@ struct PlaySourceIntent: AppIntent {
             UserDefaults.standard.set("source:\(source.rawValue)", forKey: "shortcutPendingQuery")
         }
         return .result()
+    }
+}
+
+/// feat 181 查询当前播放（Shortcuts 读侧）：不开前台——查询不该把
+/// App 拉到前台，读 LocalNowPlayingInfo 快照 + 纯函数三支文案。返回值
+/// 挂在 Shortcuts 链上可接后续动作，Siri 念 dialog；App 被杀时读侧
+/// 进程仍能读 UserDefaults，陈旧窗负责把措辞降级。
+struct PlaybackInfoIntent: AppIntent {
+    static var title: LocalizedStringResource = "查询当前播放"
+    static var description = IntentDescription("返回正在播放的歌名与 UP 主")
+    static var openAppWhenRun = false
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let text = LocalNowPlayingInfo.infoText()
+        return .result(value: text, dialog: IntentDialog(stringLiteral: text))
     }
 }

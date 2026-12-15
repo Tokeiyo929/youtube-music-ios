@@ -1855,3 +1855,62 @@ enum BiliQRLoginPhase: Equatable {
     case expired
     case unknown(String)
 }
+
+// MARK: - feat 181 快捷指令查询当前播放
+
+/// feat 181 查询当前播放的快照面。写侧：模型每次 updateNowPlaying
+/// （播/停/切歌/模式翻转）把当前曲目落一份 UserDefaults 快照；读侧：
+/// PlaybackInfoIntent 不开前台直接读同一 standard 域（桥形状与
+/// shortcutPendingQuery 同构，方向反转——那边写这边读）。纯函数把
+/// 「快照陈旧却声称在播」的边界收敛成人话：App 可能已被杀，陈旧
+/// 快照不许咬定正在播放。
+struct PlaybackInfoSnapshot: Codable, Equatable {
+    var title: String
+    var artist: String
+    var isPlaying: Bool
+    /// 快照落盘时刻（epoch 秒）。陈旧判定只对这颗时间戳做减法。
+    var at: TimeInterval
+
+    /// 陈旧窗：年龄达到它仍声称在播的快照降级为「可能还在」。
+    /// 严格阈值语义，钉测取值避开恰等边界（钉测事故一次就够）。
+    static let freshnessWindow: TimeInterval = 900
+
+    /// 三支人话：title 空白（无快照/没放过）→ 没有正在播放；暂停态
+    /// 不吃陈旧窗（暂停语义不随 App 存亡漂移）；正播按年龄分
+    /// 「正在播放」/「可能还在播放」。
+    func text(now: TimeInterval = Date().timeIntervalSince1970) -> String {
+        let t = title.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return "没有正在播放的曲目" }
+        let body = "《\(t)》· \(artist)"
+        if isPlaying {
+            if now - at >= Self.freshnessWindow { return "可能还在播放\(body)" }
+            return "正在播放\(body)"
+        }
+        return "已暂停\(body)"
+    }
+}
+
+/// 快照的 UserDefaults I/O：JSON 编解码 + 键名集中。defaults 参数照
+/// LocalSearchHistory 家族形状，钉测走隔离 suite。
+enum LocalNowPlayingInfo {
+    static let storageKey = "shortcut_now_playing_snapshot"
+
+    static func save(title: String, artist: String, isPlaying: Bool, at: TimeInterval = Date().timeIntervalSince1970, defaults: UserDefaults = .standard) {
+        let snapshot = PlaybackInfoSnapshot(title: title, artist: artist, isPlaying: isPlaying, at: at)
+        if let data = try? JSONEncoder().encode(snapshot) {
+            defaults.set(data, forKey: storageKey)
+        }
+    }
+
+    static func snapshot(defaults: UserDefaults = .standard) -> PlaybackInfoSnapshot? {
+        guard let data = defaults.data(forKey: storageKey) else { return nil }
+        return try? JSONDecoder().decode(PlaybackInfoSnapshot.self, from: data)
+    }
+
+    /// 读侧唯一入口：nil 快照经由 text() 的空白标题支收敛成同一句，
+    /// 文案单一真源，不在 intent 侧分叉。
+    static func infoText(now: TimeInterval = Date().timeIntervalSince1970, defaults: UserDefaults = .standard) -> String {
+        let empty = PlaybackInfoSnapshot(title: "", artist: "", isPlaying: false, at: 0)
+        return snapshot(defaults: defaults)?.text(now: now) ?? empty.text(now: now)
+    }
+}

@@ -145,6 +145,7 @@
 - 178 收进 B站收藏夹(x/v3/fav/resource/deal add=1 写默认收藏夹;rid=aid 走 BiliIDConverter 纯数学;播放页 star chip+队列行菜单项;fire-and-forget 拒单不回退,pushVideoLike 单向同哲学;补片三态 toast 回执——无本地镜像面必须人话回执,已收进/未登录/风控拒绝;autoSmoke/autoTest 豁免真账号写腿,chip 渲染由播放页既有窗自然覆盖)
 - 179 收藏亮态回显(LocalBiliFavStore 本地镜像:ok 落地插 bvid,star chip 黄亮+队列菜单「已收进」随态;只镜像本 app 亲手收进的集合——B站无收藏状态读回端点,x/web-interface/archive/has/fav 404 页、has/like 兄弟 -101 实证,故不追踪收藏夹本身)
 - 180 锁屏歌词(Lock Screen 卡片显示当前歌词行,Apple Music 式:ContentState.lyricLine 宽容 decodeIfPresent 兼容旧卡;LyricLine.lockScreenText 纯函数——越界/空白行 nil,trim 承重在 CC 字幕裸文本路径,parse 自带 trim;推送节奏=换行才推,传输推(play/pause/seek/切歌)顺带携带;默认开,LocalLockScreenLyricsStore 缺读=on 同 LocalVideoPlaybackStore;关=停推送,下次传输推重写卡片,零 Activity 撤销churn)
+- 181 快捷指令查询当前播放(PlaybackInfoIntent 读侧不开前台,Intent ReturnsValue\<String\> 可接后续动作+Siri 念 dialog;LocalNowPlayingInfo 快照由 updateNowPlaying 全事件落盘,900s 陈旧窗严格阈值,只对声称在播降级「可能还在」,暂停态不吃窗;纯函数三支文案+store 往返钉测走隔离 suite,短语并入 MusicShortcuts 单 provider)
 
 (134 热搜已整体移除→见拒绝清单;146/160 无实现提交,是两轮选型耗尽定谳)
 
