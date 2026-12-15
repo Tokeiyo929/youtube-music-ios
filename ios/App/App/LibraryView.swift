@@ -189,6 +189,14 @@ struct LibraryView: View {
                 Label(PlaybackState.blockedArtistsTitle(count: player.blockedArtists.count),
                       systemImage: "person.badge.minus")
             }
+            // feat 216 单曲别名管理页: 别名 store 的列举面,标题同源
+            // (空裸题/有数带计数)。此前改名只能等队列再出现该曲目。
+            Button {
+                player.presentedSheet = .aliases
+            } label: {
+                Label(PlaybackState.aliasesTitle(count: player.trackAliases.count),
+                      systemImage: "character.textbox")
+            }
         }
         .foregroundStyle(Color.primary)
     }
@@ -910,6 +918,100 @@ struct BlockedArtistsPage: View {
                 player.harnessBlockedFired = fire
                 player.harnessBlockedOut = rowsOut
                 player.harnessBlockedFire = ""
+            }
+            .appColorScheme()
+        }
+    }
+}
+
+/// feat 216 单曲别名管理页：别名 store 的列举面。此前别名唯一出口
+/// 在队列行菜单（改名 prompt / 恢复原名），一旦改名、别名对应的曲目
+/// 没进队列就看不到也改不回——本页把列举、改名（行点击）与恢复原
+/// 名（行侧滑）变成随时可及的动作，全部走 setTrackAlias 真路径。
+struct AliasesPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @State private var renameTarget: PlaybackState.AliasRow?
+    @State private var renameDraft = ""
+
+    private var rows: [PlaybackState.AliasRow] {
+        let titles = Dictionary(player.libraryTracks.map { ($0.bvid, $0.title) }, uniquingKeysWith: { first, _ in first })
+        return PlaybackState.aliasRows(aliases: player.trackAliases, libraryTitles: titles)
+    }
+
+    private var rowsOut: String {
+        rows.map(\.alias).joined(separator: "|")
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(rows, id: \.bvid) { row in
+                    HStack {
+                        Image(systemName: "character.textbox")
+                            .foregroundStyle(.secondary)
+                        Button {
+                            renameTarget = row
+                            renameDraft = row.alias
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(row.alias)
+                                if !row.originalTitle.isEmpty {
+                                    Text(row.originalTitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            player.removeTrackAlias(for: row.bvid)
+                        } label: {
+                            Label("恢复原名", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                }
+            }
+            .alert("重命名", isPresented: Binding(
+                get: { renameTarget != nil },
+                set: { if !$0 { renameTarget = nil } })) {
+                TextField("别名", text: $renameDraft)
+                Button("保存") {
+                    if let target = renameTarget {
+                        // 真路径: trim 后为空或等于原名 → 净零移除(store 语义)。
+                        player.setTrackAlias(renameDraft, for: target.bvid, original: target.originalTitle)
+                    }
+                    renameTarget = nil
+                }
+                Button("取消", role: .cancel) { renameTarget = nil }
+            }
+            .overlay {
+                if rows.isEmpty {
+                    ContentUnavailableView("没有别名", systemImage: "character.textbox",
+                                           description: Text("在队列行菜单改名的单曲会出现在这里"))
+                }
+            }
+            .navigationTitle("单曲别名")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                // 216 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
+                if player.harnessAliasOut.isEmpty {
+                    player.harnessAliasOut = rowsOut
+                }
+            }
+            .onChange(of: player.harnessAliasFire) { fire in
+                // 211/212 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
+                guard !fire.isEmpty else { return }
+                let parts = fire.split(separator: "|", maxSplits: 1).map(String.init)
+                if let target = rows.first(where: { $0.bvid == parts[0] }) {
+                    let newName = parts.count > 1 ? parts[1] : target.alias
+                    player.setTrackAlias(newName, for: target.bvid, original: target.originalTitle)
+                }
+                player.harnessAliasFired = fire
+                player.harnessAliasOut = rowsOut
+                player.harnessAliasFire = ""
             }
             .appColorScheme()
         }

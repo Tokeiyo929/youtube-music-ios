@@ -1151,6 +1151,36 @@ struct PlaybackState {
         count == 0 ? "屏蔽的歌手" : "屏蔽的歌手 · \(count)"
     }
 
+    /// feat 216 单曲别名管理页 (YTM's library "Local tracks" family): the
+    /// alias store has always been editable only through the queue row's
+    /// menu — once set, an alias with no queued track had no listing and
+    /// no way back, so the page exists to list and restore. The alias
+    /// store is the source of truth; library titles supply the original
+    /// name each row covers, empty when the track is not cached (the
+    /// alias still lists — restoring is the page's own action, not data
+    /// loss). Code-point sort by alias keeps the deterministic order the
+    /// smoke assertions rely on (ties on identical aliases fall back to
+    /// the bvid so the order stays total). Pure so the core test layer
+    /// pins the listing.
+    struct AliasRow: Equatable {
+        let bvid: String
+        let alias: String
+        let originalTitle: String
+    }
+
+    static func aliasRows(aliases: [String: String], libraryTitles: [String: String]) -> [AliasRow] {
+        aliases.sorted { ($0.value, $0.key) < ($1.value, $1.key) }.map { bvid, alias in
+            AliasRow(bvid: bvid, alias: alias, originalTitle: libraryTitles[bvid] ?? "")
+        }
+    }
+
+    /// The management entry's label mirrors 我的关注: the bare title when
+    /// empty, the count badge once anything is aliased. Pure so the entry
+    /// and the page header agree.
+    static func aliasesTitle(count: Int) -> String {
+        count == 0 ? "单曲别名" : "单曲别名 · \(count)"
+    }
+
     /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows
     /// whose title or artist contains the query, case-insensitively, keeping
     /// the sort's order. Whitespace around the query is trimmed and an empty

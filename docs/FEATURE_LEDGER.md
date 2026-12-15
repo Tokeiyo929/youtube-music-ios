@@ -189,6 +189,8 @@
 
 - 215 屏蔽歌手管理页——PlaybackState.blockedArtistRows 复用 FollowedArtistRow 形状(屏蔽集为真源×libraryArtists 计数聚合,码点序,未缓存 count 0)+blockedArtistsTitle 空集藏徽章,钉测 blockedArtistChecks 四面;PlayerSheet .blockedArtists+LibraryView 菜单入口 Label(person.badge.minus)+BlockedArtistsPage(行=艺人名+曲数,swipe 取消屏蔽走 toggleBlockedArtist 真路径=队列行菜单屏蔽同门,空态 ContentUnavailableView);烟测尾窗 215-blocked 承接 214 restored marker:种 Aster/Bravo 拍1 Out 码点序回显,拍2 fire "Bravo" 真路径 Fired 回显+Out 收缩,还原三键清零+store 清空;214 从 finishSmoke 链尾移交 215
 
+- 216 单曲别名管理页——PlaybackState.AliasRow(bvid+alias+originalTitle)+aliasRows(别名 store 为真源×曲库标题补原名列,码点序,别名行无曲库条目照列 originalTitle 空)+aliasesTitle 空集藏徽章,钉测 aliasRowChecks 五面(空 store 零行/无曲库条目原名列空/混合键码点序 Aster|Bravo|晴天/同名并列按 bvid 决序/标题双态);PlayerSheet .aliases+LibraryView 菜单入口 Label(character.textbox)+AliasesPage(行点击改名 alert 走 setTrackAlias 真路径=队列行菜单改名 prompt 同门,trim 空或等于原名净零移除,swipe 恢复原名走 removeTrackAlias,空态 ContentUnavailableView);烟测尾窗 216-aliases 承接 215 restored marker:store 先清再种 "b1=Aster,b2=Bravo" 拍1 Out 码点序回显,拍2 fire "b2|Sunny" 真路径改名 Fired 回显+Out 收缩,还原三键清零+store 清空;215 从 finishSmoke 链尾移交 216
+
 - 早期补记(无 feat 编号) 队列另存为歌单(saveQueueAsPlaylist 住 MusicPlayerModel:空名/空队列双门,LocalPlaylistStore.create 后按 queuePlaybackOrder 落盘——乱序队列照播放序写入,返回 addTracksToPlaylist 去重后的实加计数;UI=QueueView 另存为歌单入口;commit fb8195c)
 - 早期补记(无 feat 编号) 睡眠定时淡出(PlaybackState.sleepFadeSpan=30s+fadeVolume(secondsRemaining:fadeSpan:) 线性 ramp 纯函数与 crossfade 同源,睡眠定时器 tick 剩余<=30s 起 players 音量按剩余时间线性压到静音;UI=队列曲目菜单末行「睡眠定时器」moon.zzz;钉测 CorePlaybackTests 跨度外恒 1/半程半响度/ramp 线性三面;commit c0891ef)
 

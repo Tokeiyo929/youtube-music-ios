@@ -1157,6 +1157,14 @@ extension MusicHomeView {
             // 不吃 214 的 ack)。
             print("HARNESS blockedArtistsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runBlockedArtistsProbe() }
+        }, aliasesProbe: {
+            // 216-aliases (feat 216 单曲别名管理页) 尾窗: 215 移交链尾后的
+            // 免挂流列表窗——fire 消费走 setTrackAlias 真路径 (队列行菜单
+            // 改名 prompt 同门); 拍1 种两别名证 Out 行清单落地, 拍2 fire
+            // 改名证行面更新。门走 215 restored marker (双门分离铁律,
+            // 不吃 215 的 ack)。
+            print("HARNESS aliasesProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAliasesProbe() }
         })
     }
 
@@ -7818,7 +7826,63 @@ extension MusicHomeView {
         let allCleared = player.harnessBlockedOut.isEmpty && player.harnessBlockedFired.isEmpty && player.blockedArtists.isEmpty
         player.note("blocked probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "215-blocked-restored")
-        // Single finisher rule: chain tail moved here from 214.
+        // Single finisher rule: chain tail handed to 216-aliases (call
+        // removed here, not just commented out).
+    }
+
+    /// 216-aliases (feat 216 单曲别名管理页) 的 probe 本体：215 移交链尾
+    /// 后的免挂流列表窗。门走 215 restored marker (双门分离铁律, 不吃
+    /// 215 的 ack)——呈现态先归零 + 别名 store 落盘先清再种防跨 launch
+    /// 残留。拍1 种「bvid=别名」两对 (ASCII 防 Edit CJK 截断) 开页面证
+    /// Out 行清单 (码点序 Aster|Bravo)；拍2 fire「b2|Sunny」证 fire 消费
+    /// 走 setTrackAlias 真路径 (队列行菜单改名 prompt 同门) + Out 重写。
+    /// 还原关 sheet + store 清空 + 三键清零, allCleared 进 note 链。
+    func runAliasesProbe() async {
+        print("HARNESS aliasesProbe: waiting for 215 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("215-blocked-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 别名 store 落盘先清空再开拍 (持久态种子教训)。
+        player.harnessClearAliasRows()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 种两对别名后开页面, onAppear 写 Out。
+        player.harnessSeedAliases("b1=Aster,b2=Bravo")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = .aliases
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outA = player.harnessAliasOut
+        player.note("alias page out=" + outA + " expected out=Aster|Bravo")
+        TestHarness.writeMarker(mode: "smoke", name: "216-aliases")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("216-aliases") { cont.resume() }
+        }
+        // 拍2: fire 改名 b2→Sunny——消费走 setTrackAlias 真路径, Fired
+        // 回显后 Out 重写反映改名后的行面。
+        player.harnessAliasFire = "b2|Sunny"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessAliasOut
+        let firedB = player.harnessAliasFired
+        let fireClearedB = player.harnessAliasFire.isEmpty
+        player.note("alias renamed out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " expected out=Aster|Sunny fired=b2|Sunny fireCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "216-aliases-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("216-aliases-2") { cont.resume() }
+        }
+        // 还原: 关 sheet + store 落盘清空 + 三键清零 (链尾 contract: 收笔
+        // 时呈现栈排空)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessClearAliasRows()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessAliasOut.isEmpty && player.harnessAliasFired.isEmpty && player.trackAliases.isEmpty
+        player.note("alias probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "216-aliases-restored")
+        // Single finisher rule: chain tail moved here from 215.
         TestHarness.finishSmoke()
     }
 

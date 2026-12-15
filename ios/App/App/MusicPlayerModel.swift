@@ -16,6 +16,9 @@ enum PlayerSheet: Identifiable {
     /// feat 215 屏蔽歌手管理页：屏蔽集唯一出口在队列行菜单，这里给
     /// 反悔面（解除屏蔽只能在此页发生）。
     case blockedArtists
+    /// feat 216 单曲别名管理页：别名 store 唯一出口在队列行菜单，这里
+    /// 给列举面（改名/恢复原名在此页发生）。
+    case aliases
     #if DEBUG
     case fixturePlaylist
     #endif
@@ -50,6 +53,7 @@ enum PlayerSheet: Identifiable {
         case .stats: "stats"
         case .followings: "followings"
         case .blockedArtists: "blockedArtists"
+        case .aliases: "aliases"
         #if DEBUG
         case .fixturePlaylist: "fixturePlaylist"
         #endif
@@ -4667,6 +4671,39 @@ final class MusicPlayerModel {
         harnessBlockedOut = ""
         harnessBlockedFired = ""
         print("HARNESS blocked artists cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 216 单曲别名管理页 harness 键
+    /// harnessAliasFire: 烟窗写入的「bvid|新别名」，页面 onChange 消费走
+    /// 真回调路径 (setTrackAlias——队列行菜单改名 prompt 同门) 并回报
+    /// Fired=fire 串；Out: 页面 onAppear 行清单回写「alias」竖线连接，
+    /// fire 后重写反映改名后的行面。fire 写入后同刻清空防重复
+    /// (211 火种同门)。
+    var harnessAliasFire = ""
+    var harnessAliasOut = ""
+    var harnessAliasFired = ""
+
+    /// 216 烟窗种子：「bvid=别名」对直落 LocalAliasStore 并刷新模型镜像
+    /// (ASCII 名防 Edit 截断)，不碰曲库——列表面按别名 store 为真源。
+    func harnessSeedAliases(_ csv: String) {
+        for pair in csv.split(separator: ",").map(String.init) where !pair.isEmpty {
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
+            LocalAliasStore.setAlias(parts[1], for: parts[0])
+        }
+        trackAliases = LocalAliasStore.all()
+        print("HARNESS aliases seeded: \(trackAliases.count)"); fflush(stdout)
+    }
+
+    /// 216 跨 launch 残留防御：store 落盘清空 + 模型镜像归空 + 三键清零
+    /// (67 时代的 harnessClearAliases 不清三键，烟窗用本门)。
+    func harnessClearAliasRows() {
+        LocalAliasStore.clearAll()
+        trackAliases = LocalAliasStore.all()
+        harnessAliasFire = ""
+        harnessAliasOut = ""
+        harnessAliasFired = ""
+        print("HARNESS alias rows cleared"); fflush(stdout)
     }
 
     func seekToLyric(seconds: Double) {

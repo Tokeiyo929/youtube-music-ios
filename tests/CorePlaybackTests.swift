@@ -23,6 +23,7 @@ struct CorePlaybackTests {
         libraryIndexChecks()
         followedArtistsChecks()
         blockedArtistChecks()
+        aliasRowChecks()
         queueDeduplicationChecks()
         biliFavChecks()
         favFolderPickerChecks()
@@ -836,6 +837,33 @@ struct CorePlaybackTests {
         // the same shape as the 关注 entry.
         precondition(PlaybackState.blockedArtistsTitle(count: 0) == "屏蔽的歌手", "an empty page keeps the bare title")
         precondition(PlaybackState.blockedArtistsTitle(count: 2) == "屏蔽的歌手 · 2", "the title carries the count badge")
+    }
+
+    static func aliasRowChecks() {
+        // An empty alias store lists nothing, whatever the library holds.
+        precondition(PlaybackState.aliasRows(aliases: [:], libraryTitles: ["b1": "t"]) == [], "an empty alias store lists nothing")
+
+        // An alias whose track is not cached still lists — restoring is
+        // the page's own action, not a data loss.
+        precondition(PlaybackState.aliasRows(aliases: ["b1": "Aster"], libraryTitles: [:]) == [PlaybackState.AliasRow(bvid: "b1", alias: "Aster", originalTitle: "")], "an alias without a library row lists with an empty original")
+
+        // Mixed keys: code-point order by alias puts Latin before CJK;
+        // library titles ride along, absent ones read empty.
+        let mixed = PlaybackState.aliasRows(aliases: ["b3": "晴天", "b1": "Aster", "b2": "Bravo"],
+                                            libraryTitles: ["b1": "sol", "b3": "sun"])
+        precondition(mixed.map(\.alias) == ["Aster", "Bravo", "晴天"], "rows sort by alias code point, Latin before CJK")
+        precondition(mixed[0].originalTitle == "sol", "a cached track supplies its original title")
+        precondition(mixed[1].originalTitle == "", "an uncached track reads an empty original")
+        precondition(mixed[0].bvid == "b1" && mixed[2].bvid == "b3", "each row keeps its owning bvid")
+
+        // Identical aliases stay deterministic: the bvid breaks the tie.
+        let tied = PlaybackState.aliasRows(aliases: ["b9": "Echo", "b4": "Echo"], libraryTitles: [:])
+        precondition(tied.map(\.bvid) == ["b4", "b9"], "an alias tie falls back to the bvid")
+
+        // The entry label: bare when empty, count badge once populated —
+        // the same shape as the 关注 entry.
+        precondition(PlaybackState.aliasesTitle(count: 0) == "单曲别名", "an empty page keeps the bare title")
+        precondition(PlaybackState.aliasesTitle(count: 2) == "单曲别名 · 2", "the title carries the count badge")
     }
 
     /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key
