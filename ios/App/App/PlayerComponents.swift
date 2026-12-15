@@ -574,13 +574,20 @@ struct AccountView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var account: BiliNavAccount?
     @State private var loadFailed = false
+    @State private var hasCredential = false
 
     var body: some View {
         NavigationStack {
             Form {
             Section {
                 if let account {
-                    if account.isLogin {
+                    // feat 188: 过期与未登录在 nav 形状上同形,靠本地凭据
+                    // 存在性区分(纯函数钉在 core)。hasCredential 在
+                    // refresh() 时捕获,扫码确认后 onChange 重读自动翻面。
+                    let verdict = BiliCredentialVerdict.verdict(
+                        hasCredentials: hasCredential,
+                        isLogin: account.isLogin)
+                    if verdict == .ok {
                         HStack(spacing: 12) {
                             AsyncImage(url: account.faceURL) { image in
                                 image.resizable().scaledToFill()
@@ -592,6 +599,19 @@ struct AccountView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(account.uname).font(.headline)
                                 LabeledContent("UID", value: account.mid.map(String.init) ?? "—")
+                            }
+                        }
+                    } else if verdict == .expired {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("登录已过期", systemImage: "exclamationmark.circle")
+                                .font(.headline)
+                            Text("凭据可能已失效，登录后解锁的功能（CC 字幕/收藏/点赞）暂时不可用。")
+                                .font(.footnote)
+                                .foregroundStyle(Color.secondary)
+                            Button {
+                                player.isQRLoginPresented = true
+                            } label: {
+                                Label("扫码重新登录", systemImage: "qrcode")
                             }
                         }
                     } else {
@@ -658,6 +678,9 @@ struct AccountView: View {
     }
 
     private func refresh() async {
+        // 凭据存在性与 nav 同拍捕获:扫码确认后 onChange 重读这里,
+        // expired 行会自动翻回登录行,不依赖用户再点「刷新身份」。
+        hasCredential = BiliSessdataKey.value() != nil
         do {
             account = try await BiliDirectClient.shared.navInfo()
             loadFailed = false

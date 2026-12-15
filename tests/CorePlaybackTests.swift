@@ -58,6 +58,7 @@ struct CorePlaybackTests {
         danmakuMergeChecks()
         descTimestampsChecks()
         commentSegmentsChecks()
+        credentialVerdictChecks()
         queueSortChecks()
         videoGravityChecks()
         backdropChecks()
@@ -1643,6 +1644,21 @@ struct CorePlaybackTests {
         }
         precondition(stampSeconds("1:23 上行\n第 1:60 分钟") == [[83], []],
             "stamps stay per-line and a malformed line stays plain")
+    }
+
+    static func credentialVerdictChecks() {
+        // 有凭据且 nav 确认登录 = ok, 一切照旧。
+        precondition(BiliCredentialVerdict.verdict(hasCredentials: true, isLogin: true) == .ok,
+            "stored credentials confirmed by nav stay ok")
+        // 有凭据但 nav 说未登录 = 过期 —— 该分支存在的理由, 与从未登录同形状。
+        precondition(BiliCredentialVerdict.verdict(hasCredentials: true, isLogin: false) == .expired,
+            "stored credentials rejected by nav are expired, not anonymous")
+        // 无凭据 = 从未登录, nav 形状不参与。
+        precondition(BiliCredentialVerdict.verdict(hasCredentials: false, isLogin: false) == .anonymous,
+            "no stored credentials are anonymous regardless of nav")
+        // 凭据缺失压倒一切: 即便形状异常 isLogin=true 也不判 ok。
+        precondition(BiliCredentialVerdict.verdict(hasCredentials: false, isLogin: true) == .anonymous,
+            "missing credentials dominate a stray isLogin shape")
     }
 
     static func danmakuMergeChecks() {

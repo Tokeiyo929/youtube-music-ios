@@ -1600,6 +1600,23 @@ struct BiliNavAccount: Equatable {
     }
 }
 
+/// feat 188 (凭证过期提醒): 登录状态判定纯函数 —— 本地凭据存在性 × nav
+/// isLogin 的二维组合。过期与从未登录在 nav 形状上不可分(isLogin 均
+/// false,过期凭据打同一端点回同一形状),唯一区分信号是本地是否还存着
+/// SESSDATA:存着而 nav 说没登录 = 过期(扫码重登引导);没存 = 从未
+/// 登录(粘贴引导)。凭据缺失压倒一切——即便形状异常也不判过期。
+/// Foundation 纯,core 钉测零网络可钉。
+enum BiliCredentialVerdict: Equatable {
+    case ok        // 有凭据且 nav 确认登录
+    case expired   // 有凭据但 nav 说未登录 → 凭据失效
+    case anonymous // 无凭据 → 从未登录
+
+    static func verdict(hasCredentials: Bool, isLogin: Bool) -> BiliCredentialVerdict {
+        guard hasCredentials else { return .anonymous }
+        return isLogin ? .ok : .expired
+    }
+}
+
 /// Persisted video quality preference: the qn id of the tier the user picked
 /// in the quality menu, so it survives relaunches (YouTube Music remembers
 /// your quality). An absent entry reads as nil — "no preference", the
