@@ -779,6 +779,15 @@ final class MusicPlayerModel {
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).
     var harnessLibrarySelectDrill = false
+    /// 211-library-index's test-only trio: the probe seeds a letter-spanning
+    /// library, then fires a jump letter through the sheet (the rail itself
+    /// can't be reached from the probe); LibraryView reports the letters it
+    /// rendered and the row title the jump landed on back here so the note
+    /// can pin both without screenshot OCR. Same reachability limit as the
+    /// drill above — the bar lives on the sheet.
+    var harnessLibraryIndexLettersOut = ""
+    var harnessLibraryIndexFire = ""
+    var harnessLibraryIndexJumpedTo = ""
     /// 72-queue-multiselect's test-only drill: QueueView's onAppear consumes
     /// the drill into 多选 with the first two queue rows checked (same
     /// reachability limit as the library drill — the selection lives on the
@@ -997,6 +1006,52 @@ final class MusicPlayerModel {
         replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
         print("HARNESS fav import queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only library seed for 211-library-index: the smoke library is
+    /// the queue (five "rowN" titles, all one letter bucket), so the index
+    /// bar would have nothing to show. This seeds a letter-spanning library
+    /// (A…H, four rows each, ASCII titles) through the fixture snapshot —
+    /// the same capture/restore contract seedFixtureLibrary rides, but with
+    /// dedicated rows instead of the queue. cid 0 keeps every row on the
+    /// zero-network mount gate.
+    func harnessSeedLibraryLetters() {
+        let base = DemoTrack.bilibiliSample
+        var rows: [DemoTrack] = []
+        for letter in ["A", "B", "C", "D", "E", "F", "G", "H"] {
+            for j in 0..<4 {
+                rows.append(DemoTrack(
+                    title: "\(letter.lowercased())\(j)",
+                    artist: base.artist,
+                    album: base.album,
+                    artworkURL: base.artworkURL,
+                    lyrics: base.lyrics,
+                    bilibiliURL: base.bilibiliURL,
+                    bvid: "BV1FT30HLetter\(letter)\(j)",
+                    cid: 0,
+                    duration: base.duration,
+                    version: base.version,
+                    lyricsTranslation: base.lyricsTranslation
+                ))
+            }
+        }
+        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
+        setLibrary(rows, persist: false)
+        print("HARNESS library letters seed: rows=\(rows.count)"); fflush(stdout)
+    }
+
+    /// Test-only restore for 211-library-index: puts the pre-seed library
+    /// back through the fixture snapshot and clears the trio's report
+    /// fields. The queue is untouched — this window never plays anything.
+    func harnessRestoreLibraryLetters() {
+        if let libraryBeforeFixture {
+            setLibrary(libraryBeforeFixture, persist: false)
+            self.libraryBeforeFixture = nil
+        }
+        harnessLibraryIndexLettersOut = ""
+        harnessLibraryIndexFire = ""
+        harnessLibraryIndexJumpedTo = ""
+        print("HARNESS library letters restored"); fflush(stdout)
     }
 
     /// Test-only reload for 65-fav-import: the probe deletes its playlist

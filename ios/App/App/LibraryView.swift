@@ -15,9 +15,17 @@ struct LibraryView: View {
         let visible = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
                                                    followedOnly: followedOnly, sort: sort)
         let tracks = visible.map { player.libraryTracks[$0] }
+        let displayTitles = tracks.map { player.displayName(for: $0) }
+        // feat 211 曲库字母索引条: only in the title sort with no filters
+        // and enough rows to scroll — recency/plays sorts order by other
+        // keys, and a filtered or tiny list has nowhere to jump to.
+        let letters = (sort == .title && query.isEmpty && !isSelecting && displayTitles.count > 1)
+            ? PlaybackState.libraryIndexLetters(for: displayTitles)
+            : []
         let visibleIDs = isSelecting ? Set(tracks.map(\.mediaID)) : []
         let checked = selection.intersection(visibleIDs)
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 if !isSelecting && query.isEmpty {
                     collectionLinks
@@ -89,9 +97,44 @@ struct LibraryView: View {
                     selection = Set(tracks.prefix(2).map(\.mediaID))
                     isSelecting = true
                 }
+                player.harnessLibraryIndexLettersOut = letters.joined()
                 Task { _ = await player.syncFavSubscriptions() }
             }
+            // feat 211: the trailing letter rail. Letters are ASCII-only
+            // (bucket function guarantees it), colors absolute — the
+            // sheet-chrome lesson keeps the rail readable in dark mode.
+            .overlay(alignment: .trailing) {
+                if !letters.isEmpty {
+                    LibraryIndexBar(letters: letters) { letter in
+                        jumpWith(proxy: proxy, letter: letter, titles: displayTitles, tracks: tracks)
+                    }
+                }
+            }
+            // Smoke 211-library-index: the probe can't tap the rail, so it
+            // fires a jump letter through the model (201 move-fire 同构);
+            // the view consumes it through the same jump path a real tap
+            // takes and reports the landed title back.
+            .onChange(of: player.harnessLibraryIndexFire) { _, letter in
+                guard !letter.isEmpty else { return }
+                player.harnessLibraryIndexFire = ""
+                jumpWith(proxy: proxy, letter: letter, titles: displayTitles, tracks: tracks)
+            }
+            .onChange(of: letters) { _, current in
+                player.harnessLibraryIndexLettersOut = current.joined()
+            }
+            }
         }
+    }
+
+    /// feat 211: scrolls the list to `letter`'s first row and reports the
+    /// landed title back to the smoke harness (the probe can't observe the
+    /// scroll offset, so the landed row title is the jump's evidence).
+    private func jumpWith(proxy: ScrollViewProxy, letter: String,
+                          titles: [String], tracks: [DemoTrack]) {
+        guard let anchor = PlaybackState.libraryIndexAnchor(for: letter, titles: titles),
+              tracks.indices.contains(anchor) else { return }
+        player.harnessLibraryIndexJumpedTo = titles[anchor]
+        withAnimation { proxy.scrollTo(tracks[anchor].mediaID, anchor: .top) }
     }
 
     private var collectionLinks: some View {
@@ -757,5 +800,58 @@ struct LibraryAlbumsPage: View {
             }
             .appColorScheme()
         }
+    }
+}
+
+/// feat 211 曲库字母索引条: a trailing A–Z jump rail over the library list
+/// (YTM's section-index bar). A tap or drag highlights the letter under the
+/// finger and jumps the list to that letter's first row as it scrubs. Every
+/// letter is ASCII (the bucket function guarantees it) and colors are
+/// absolute system colors — the sheet-chrome lesson keeps the rail's look
+/// independent of any tint environment.
+struct LibraryIndexBar: View {
+    let letters: [String]
+    let onJump: (String) -> Void
+
+    @State private var active: String?
+
+    private var barHeight: Double { Double(letters.count) * 16 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(letters, id: \.self) { letter in
+                Text(letter)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(active == letter
+                        ? Color(uiColor: .label)
+                        : Color(uiColor: .secondaryLabel))
+                    .frame(width: 22, height: 16)
+                    .background(
+                        Capsule()
+                            .fill(active == letter ? Color(uiColor: .secondarySystemFill) : .clear)
+                    )
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .gesture(drag)
+        .padding(.trailing, 2)
+    }
+
+    /// Live scrub: each new letter under the finger jumps immediately
+    /// (minimumDistance 0 makes a plain tap work through the same path).
+    /// Row frames are fixed-height, so the bar's rendered height is exactly
+    /// count * 16 and the pure y-mapping stays honest.
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                let letter = PlaybackState.libraryIndexLetter(
+                    atY: value.location.y, height: barHeight, letters: letters)
+                if letter != active {
+                    active = letter
+                    if let letter { onJump(letter) }
+                }
+            }
+            .onEnded { _ in active = nil }
     }
 }

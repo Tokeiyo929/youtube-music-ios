@@ -1120,6 +1120,13 @@ extension MusicHomeView {
             // restored marker (双门分离铁律, 不吃 209 的 ack)。
             print("HARNESS subtitleDualProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSubtitleDualProbe() }
+        }, libraryIndexProbe: {
+            // 211-library-index (feat 211 曲库字母索引条) 尾窗: 210 移交
+            // 链尾后 78 同构的曲库导航窗——索引条 tap 走 UI 侧真按钮路径
+            // 触发 scrollTo 直达; 种子走 harness 名册行 (免挂流), 门走
+            // 210 restored marker (双门分离铁律, 不吃 210 的 ack)。
+            print("HARNESS libraryIndexProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLibraryIndexProbe() }
         })
     }
 
@@ -7518,7 +7525,61 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("subtitle dual probe done restored dual=" + String(player.subtitleDualAvailable) + " expected dual=false")
         TestHarness.writeMarker(mode: "smoke", name: "210-subtitle-dual-restored")
-        // 链尾 finishSmoke 由本窗收笔 (209 承接单点兜底铁律)。
+        // 链尾 finishSmoke 移交 211 (单点兜底铁律: 只留链尾一处)。
+    }
+
+    // 211-library-index: 曲库字母索引条的净零探测——harnessSeedLibraryLetters
+    // 种 A…H 八桶各四行的 ASCII 曲库 (fixture 快照护栏, 队列不动), 曲库
+    // sheet 呈现后索引条渲染 A–H (首现序=字母序), 探针不能摸到 rail 本
+    // 体, 跳转走 harnessLibraryIndexFire 同门 (201 move-fire 同构): 视图
+    // onChange 消费火种走真跳转路径并回报落地行标题 (字母锚=首行语义)。
+    // 本体无网络腿 (cid 0 免挂流), 队列零触碰, 还原走 fixture 快照回写。
+    func runLibraryIndexProbe() async {
+        print("HARNESS libraryIndexProbe: waiting for 210 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("210-subtitle-dual-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        player.harnessSeedLibraryLetters()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        // 拍1: 索引条渲染 A–H + 火种跳 D 落地首行 d0 (火种被视图消费归零)。
+        let lettersOut = player.harnessLibraryIndexLettersOut
+        player.harnessLibraryIndexFire = "D"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let jumpedD = player.harnessLibraryIndexJumpedTo
+        let fireCleared = player.harnessLibraryIndexFire.isEmpty
+        player.note("library index letters=" + lettersOut + " jump D landed=" + jumpedD + " fireCleared=" + String(fireCleared) + " expected letters=ABCDEFGH landed=d0 fireCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "211-library-index")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("211-library-index") { cont.resume() }
+        }
+        // 拍2: 尾桶 H 同门跳转 (锚=末桶首行 h0, 证明映射两端都活)。
+        player.harnessLibraryIndexFire = "H"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let jumpedH = player.harnessLibraryIndexJumpedTo
+        player.note("library index jump H landed=" + jumpedH + " expected landed=h0")
+        TestHarness.writeMarker(mode: "smoke", name: "211-library-index-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("211-library-index-2") { cont.resume() }
+        }
+        // 还原净零: 收 sheet → fixture 快照回写曲库 + 三字段清空 (火种
+        // 消费门在 sheet 开着时已走, 收起后视图不再回写)。队列零触碰。
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreLibraryLetters()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let trioCleared = player.harnessLibraryIndexLettersOut.isEmpty
+            && player.harnessLibraryIndexFire.isEmpty
+            && player.harnessLibraryIndexJumpedTo.isEmpty
+        player.note("library index probe done restored trioCleared=" + String(trioCleared) + " expected trioCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "211-library-index-restored")
+        // 链尾 finishSmoke 由本窗收笔 (210 承接单点兜底铁律)。
         TestHarness.finishSmoke()
     }
 

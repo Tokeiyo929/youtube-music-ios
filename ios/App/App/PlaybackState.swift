@@ -1056,6 +1056,57 @@ struct PlaybackState {
                     followedArtists: followedOnly ? followedArtists : nil)
     }
 
+    // MARK: - feat 211 曲库字母索引条
+
+    /// The index-bar letter a library title belongs to: the first
+    /// non-whitespace character, uppercased when it is an ASCII letter;
+    /// everything else (CJK, digits, symbols) folds to "#". The isASCII
+    /// guard is load-bearing — some non-ASCII letters uppercase into ASCII
+    /// ("ß" → "SS") and must stay in "#". Pure so the core test layer pins
+    /// the classification.
+    static func libraryLetterBucket(for title: String) -> String {
+        guard let first = title.first(where: { !$0.isWhitespace }),
+              first.isASCII,
+              let upper = first.uppercased().first,
+              ("A"..."Z").contains(upper) else { return "#" }
+        return String(upper)
+    }
+
+    /// The letters the index bar shows for these titles: deduplicated,
+    /// first-appearance order. The library sorts by code points in .title
+    /// sort, so first-appearance order is also alphabetical there (CJK
+    /// titles sort after ASCII, putting "#" last naturally). Pure so the
+    /// core test layer pins the ordering.
+    static func libraryIndexLetters(for titles: [String]) -> [String] {
+        var seen = Set<String>()
+        var letters: [String] = []
+        for title in titles {
+            let bucket = libraryLetterBucket(for: title)
+            if seen.insert(bucket).inserted { letters.append(bucket) }
+        }
+        return letters
+    }
+
+    /// The visible-row index a jump to `letter` lands on: the first row
+    /// whose bucket matches, nil when the letter has no rows (the bar only
+    /// renders letters that exist, but a stale tap can still ask). Pure so
+    /// the core test layer pins the first-row semantics.
+    static func libraryIndexAnchor(for letter: String, titles: [String]) -> Int? {
+        titles.firstIndex { libraryLetterBucket(for: $0) == letter }
+    }
+
+    /// The letter under a drag point on the bar: the y position maps
+    /// proportionally onto the letter list and clamps to the ends, nil for
+    /// an empty or zero-height bar. Segment boundaries (y exactly at
+    /// height * k/count) select the *following* letter — the top edge of a
+    /// segment belongs to it. Pure so the core test layer pins the mapping.
+    static func libraryIndexLetter(atY y: Double, height: Double, letters: [String]) -> String? {
+        guard !letters.isEmpty, height > 0 else { return nil }
+        let clamped = min(max(y, 0), height)
+        let index = Int((clamped / height) * Double(letters.count))
+        return letters[min(max(index, 0), letters.count - 1)]
+    }
+
     /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows
     /// whose title or artist contains the query, case-insensitively, keeping
     /// the sort's order. Whitespace around the query is trimmed and an empty

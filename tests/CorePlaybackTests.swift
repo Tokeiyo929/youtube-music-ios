@@ -20,6 +20,7 @@ struct CorePlaybackTests {
         playlistSearchChecks()
         libraryRowsChecks()
         libraryVisibleIndicesChecks()
+        libraryIndexChecks()
         queueDeduplicationChecks()
         biliFavChecks()
         favFolderPickerChecks()
@@ -709,6 +710,57 @@ struct CorePlaybackTests {
         let rolled = PlaybackState.libraryShuffleOrder(indices: [2, 0, 1], seed: 99)
         precondition(rolled.sorted() == [0, 1, 2], "every roll is a permutation of the pool")
         precondition(PlaybackState.libraryShuffleOrder(indices: [], seed: 1) == [], "an empty pool rolls empty")
+    }
+
+    /// 211's 曲库字母索引条 (PlaybackState.libraryLetterBucket and friends):
+    /// bucket classification (ASCII letters fold to their uppercase self,
+    /// everything else — CJK, digits, symbols, the ß-trap — lands in "#"),
+    /// first-appearance letter order, the jump anchor's first-row rule, and
+    /// the drag y-mapping's clamped segments.
+    static func libraryIndexChecks() {
+        // Bucket classification: ASCII letters (both cases), and the
+        // non-letter families all fold to "#". Leading whitespace is
+        // skipped, so an indented "a" still buckets A; the empty and
+        // all-whitespace titles collapse to "#" too.
+        precondition(PlaybackState.libraryLetterBucket(for: "alpha") == "A", "lowercase ASCII buckets uppercase")
+        precondition(PlaybackState.libraryLetterBucket(for: "Bravo") == "B", "uppercase ASCII passes through")
+        precondition(PlaybackState.libraryLetterBucket(for: "晴天") == "#", "CJK folds to #")
+        precondition(PlaybackState.libraryLetterBucket(for: "3rd") == "#", "digits fold to #")
+        precondition(PlaybackState.libraryLetterBucket(for: "…ellipses") == "#", "symbols fold to #")
+        precondition(PlaybackState.libraryLetterBucket(for: "ß-sample") == "#", "non-ASCII letters stay in # even though ß uppercases into SS")
+        precondition(PlaybackState.libraryLetterBucket(for: "   indented") == "I", "leading whitespace is skipped")
+        precondition(PlaybackState.libraryLetterBucket(for: "") == "#", "the empty title folds to #")
+        precondition(PlaybackState.libraryLetterBucket(for: " \t\n ") == "#", "all-whitespace titles fold to #")
+
+        // First-appearance order: the bar shows letters in the order the
+        // rows carry them, deduplicated — sorted data yields alphabetical,
+        // unsorted data yields first-seen order.
+        precondition(PlaybackState.libraryIndexLetters(for: ["a1", "b1", "a2", "c1", "b2"]) == ["A", "B", "C"], "first appearance dedupes in row order")
+        precondition(PlaybackState.libraryIndexLetters(for: ["中", "alpha", "3rd"]) == ["#", "A"], "the # bucket takes the order its rows arrive in")
+        precondition(PlaybackState.libraryIndexLetters(for: []) == [], "no titles render no letters")
+
+        // Jump anchors: the first row whose bucket matches wins; a letter
+        // with no rows has no anchor (the bar never renders such a letter,
+        // but a stale tap must not crash).
+        let titles = ["alpha", "bravo", "中歌", "delta", "echo"]
+        precondition(PlaybackState.libraryIndexAnchor(for: "B", titles: titles) == 1, "the anchor is the letter's first row")
+        precondition(PlaybackState.libraryIndexAnchor(for: "#", titles: titles) == 2, "# anchors its own rows")
+        precondition(PlaybackState.libraryIndexAnchor(for: "Z", titles: titles) == nil, "a letterless jump has no anchor")
+        precondition(PlaybackState.libraryIndexAnchor(for: "E", titles: []) == nil, "an empty list anchors nothing")
+
+        // The y-mapping: fixed 16pt letter rows, proportional segments with
+        // clamped ends. y=0 is the first letter; the exact top edge of a
+        // segment selects that following letter; the bar's bottom clamps to
+        // the last letter; out-of-range y clamps rather than crashing.
+        let letters = ["A", "B", "C", "D"]
+        precondition(PlaybackState.libraryIndexLetter(atY: 0, height: 64, letters: letters) == "A", "the bar's top is the first letter")
+        precondition(PlaybackState.libraryIndexLetter(atY: 15, height: 64, letters: letters) == "A", "the first segment reaches y=15")
+        precondition(PlaybackState.libraryIndexLetter(atY: 16, height: 64, letters: letters) == "B", "a segment's top edge selects it")
+        precondition(PlaybackState.libraryIndexLetter(atY: 64, height: 64, letters: letters) == "D", "the bar's bottom clamps to the last letter")
+        precondition(PlaybackState.libraryIndexLetter(atY: -10, height: 64, letters: letters) == "A", "negative y clamps to the top")
+        precondition(PlaybackState.libraryIndexLetter(atY: 500, height: 64, letters: letters) == "D", "overshooting y clamps to the bottom")
+        precondition(PlaybackState.libraryIndexLetter(atY: 10, height: 0, letters: letters) == nil, "a zero-height bar maps nothing")
+        precondition(PlaybackState.libraryIndexLetter(atY: 10, height: 64, letters: []) == nil, "an empty bar maps nothing")
     }
 
     /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key
