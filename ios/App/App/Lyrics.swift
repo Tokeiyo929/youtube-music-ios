@@ -58,6 +58,18 @@ struct LyricLine: Identifiable {
             return LyricLine(time: time, text: cue.text)
         }.sorted { $0.seconds < $1.seconds }
     }
+
+    /// feat 180 锁屏歌词: the text to show on the Lock Screen card for the
+    /// line at `index`. Out-of-range and whitespace-only lines (interlude
+    /// "♪" placeholders included) yield nil so the card shows nothing
+    /// instead of an empty or padded row — the caller decides whether a
+    /// nil means "skip the push" (toggle off / no activity) or "hide the
+    /// row" (UI reads the same nil from ContentState.lyricLine).
+    static func lockScreenText(in lines: [LyricLine], at index: Int) -> String? {
+        guard lines.indices.contains(index) else { return nil }
+        let text = lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
 }
 
 /// Codable for queue persistence: only the timestamp and text round-trip —

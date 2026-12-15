@@ -87,7 +87,13 @@ final class MusicPlayerModel {
             if progress != playbackState.progress { progress = playbackState.progress }
             if isPlaying != playbackState.isPlaying { isPlaying = playbackState.isPlaying }
             if duration != playbackState.duration { duration = playbackState.duration }
-            if currentLyricIndex != playbackState.lyricIndex { currentLyricIndex = playbackState.lyricIndex }
+            if currentLyricIndex != playbackState.lyricIndex {
+                currentLyricIndex = playbackState.lyricIndex
+                // feat 180: the line just changed — this branch is the
+                // only extra ActivityKit cadence (opt-in), so a blank
+                // interlude line or toggle-off costs nothing.
+                pushLockScreenLyric()
+            }
             if lyricOffset != playbackState.lyricOffset { lyricOffset = playbackState.lyricOffset }
         }
     }
@@ -484,6 +490,7 @@ final class MusicPlayerModel {
         isPrecacheWifiOnly = LocalPrecacheStore.wifiOnly()
         isDataSaverOn = LocalDataSaverStore.isOn()
         isVideoPlaybackOn = LocalVideoPlaybackStore.isOn()
+        lockScreenLyricsOn = LocalLockScreenLyricsStore.isOn()
         crossfadeSeconds = LocalCrossfadeStore.seconds()
         startNetworkMonitor()
         let savedLibrary = LocalLibraryStore.load()
@@ -4268,6 +4275,14 @@ final class MusicPlayerModel {
         note("subtitles \(value ? "on" : "off")")
     }
 
+    /// feat 180 锁屏歌词开关: the drawer's chip writes through here so
+    /// probes and UI share one path; the `lockScreenLyricsOn` didSet owns
+    /// persistence and the note, exactly like the other settings flags.
+    func setLockScreenLyrics(_ value: Bool) {
+        guard value != lockScreenLyricsOn else { return }
+        lockScreenLyricsOn = value
+    }
+
     /// feat 48 弹幕校时: the drawer's 校时 chip writes through here — the
     /// same setter a harness probe drives — so the offset lands in
     /// UserDefaults and the overlay's clock shift re-derives on the next
@@ -5263,6 +5278,17 @@ final class MusicPlayerModel {
             note("video playback → \(isVideoPlaybackOn ? "on" : "off")")
         }
     }
+    /// feat 180 锁屏歌词: pushes the current lyric line into the Live
+    /// Activity on every line change (Apple Music's Lock Screen card).
+    /// Turning it off only stops the pushes — the next transport push
+    /// rewrites the card without a lyric row, so no activity churn.
+    var lockScreenLyricsOn = true {
+        didSet {
+            guard lockScreenLyricsOn != oldValue else { return }
+            LocalLockScreenLyricsStore.save(on: lockScreenLyricsOn)
+            note("lock screen lyrics → \(lockScreenLyricsOn ? "on" : "off")")
+        }
+    }
     /// 曲间过渡 (YTM's crossfade): the span the automatic track handoff
     /// ramps across — the outgoing track fades to silence over its last
     /// span seconds, the next one opens silent and ramps up. Manual picks,
@@ -5864,7 +5890,8 @@ extension MusicPlayerModel {
             rateStart: Date(),
             elapsed: playbackState.progress * duration,
             rate: rate,
-            duration: duration
+            duration: duration,
+            lyricLine: lockScreenLyricText()
         )
         if let existing = Activity<PlaybackActivityAttributes>.activities.first {
             Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
@@ -5878,6 +5905,41 @@ extension MusicPlayerModel {
                 print("[liveActivity] request error: \(error)")
             }
         }
+    }
+
+    /// feat 180 锁屏歌词: the transport pushes already carry the lyric
+    /// line; this is the one additional cadence — fired from the playback
+    /// tick only when the current line changed, and only when a card is
+    /// already up (a transport push always precedes playback, so starting
+    /// an activity from here would mean a card nobody asked for). A blank
+    /// or out-of-range line short-circuits: no push, no churn, and
+    /// toggling off makes this a no-op until the next transport push.
+    private func pushLockScreenLyric() {
+        guard lockScreenLyricsOn,
+              ActivityAuthorizationInfo().areActivitiesEnabled,
+              let lyric = lockScreenLyricText(),
+              let existing = Activity<PlaybackActivityAttributes>.activities.first else { return }
+        let state = PlaybackActivityAttributes.ContentState(
+            title: track.title,
+            artist: track.artist,
+            artworkURL: track.artworkURL,
+            isVideo: mode == .video,
+            rateStart: Date(),
+            elapsed: playbackState.progress * duration,
+            rate: activePlayer.timeControlStatus == .playing && isPlaying && seekRequest == nil ? Double(activePlaybackRate) : 0,
+            duration: duration,
+            lyricLine: lyric
+        )
+        Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
+        print("[liveActivity] lyric line #\(playbackState.lyricIndex) pushed")
+    }
+
+    /// The Lock Screen lyric row's text: nil when the toggle is off or the
+    /// line is blank/out-of-range (LyricLine.lockScreenText owns the
+    /// contract — the pin tests cover it).
+    private func lockScreenLyricText() -> String? {
+        guard lockScreenLyricsOn else { return nil }
+        return LyricLine.lockScreenText(in: track.lyrics, at: playbackState.lyricIndex)
     }
 
     private func installLockScreenControls() {

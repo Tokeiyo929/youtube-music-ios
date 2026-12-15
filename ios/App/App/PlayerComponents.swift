@@ -477,6 +477,11 @@ struct PlayerPreferencesView: View {
                 get: { player.isSubtitlesOn },
                 set: { player.setSubtitlesOn($0) }
             ))
+            // feat 180: 锁屏卡片显示当前歌词行(仅在换行时推送更新)。
+            Toggle("锁屏歌词", isOn: Binding(
+                get: { player.lockScreenLyricsOn },
+                set: { player.setLockScreenLyrics($0) }
+            ))
             // feat 112: 账号页入口——置旗走独立 sheet(同 smoke probe 的
             // 呈现路径),不用 NavigationLink 嵌套栈。
             Button("账号") { player.isAccountPresented = true }

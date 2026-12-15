@@ -123,6 +123,18 @@ private struct LockScreenPlaybackView: View {
                 }
                 Spacer(minLength: 0)
             }
+            // feat 180 锁屏歌词: the app pushes the current line on every
+            // lyric change; absent/blank renders as no row, never a gap.
+            // Plain lineLimit(1) truncation only — minimumScaleFactor drops
+            // CJK glyphs entirely at these widths.
+            if let lyric = state.lyricLine, !lyric.isEmpty {
+                Text(lyric)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .italic()
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             ActivityProgress(state: state)
             ActivityControls(state: state)
         }

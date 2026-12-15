@@ -1875,6 +1875,23 @@ enum LocalVideoPlaybackStore {
     }
 }
 
+/// The 锁屏歌词 toggle (feat 180): pushes the current lyric line into the
+/// Live Activity on every line change so the Lock Screen card reads like
+/// Apple Music's. Same absent-reads-as-on contract as
+/// LocalVideoPlaybackStore — the feature is on until the user turns it
+/// off, and turning it off stops the pushes without touching the card.
+enum LocalLockScreenLyricsStore {
+    static let storageKey = "local_lock_screen_lyrics_on"
+
+    static func isOn(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: storageKey) == nil ? true : defaults.bool(forKey: storageKey)
+    }
+
+    static func save(on: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: storageKey)
+    }
+}
+
 /// Per-track lyrics offset (the calibration nudges desynced LRC files
 /// need): bvid→seconds, so a calibrated timeline survives relaunches.
 /// Zero removes the entry — an uncalibrated track stores nothing.

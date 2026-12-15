@@ -9,6 +9,7 @@ struct CorePlaybackTests {
         streamResolverChecks()
         try await proxyChecks()
         lyricParserChecks()
+        lockScreenLyricTextChecks()
         danmakuParserChecks()
         danmakuSettingsChecks()
         repeatDecisionChecks()
@@ -4347,6 +4348,27 @@ struct CorePlaybackTests {
         precondition(LyricLine.parse("[00:08.3][00:09.125]x"[...]).map(\.seconds) == [8.3, 9.125])
         precondition(LyricLine.parse("[00:nan]x"[...]).isEmpty)
         precondition(LyricLine.parse("[00::12]x"[...]).isEmpty)
+    }
+
+    /// feat 180 锁屏歌词: the Lock Screen row's text contract — in-range
+    /// lines surface trimmed text; out-of-range indices and blank lines
+    /// yield nil so the card renders no row instead of an empty or padded
+    /// one. LRC parse already trims its own text, so the trim contract is
+    /// pinned through the raw init — that's the load-bearing path (CC
+    /// subtitle cues reach here untrimmed via lines(fromSubtitleCues:)).
+    static func lockScreenLyricTextChecks() {
+        // parse() takes one LRC line; multi-line input is split upstream.
+        let lines = "[00:01.00]intro\n[00:05.00]   \n".split(separator: "\n").flatMap { LyricLine.parse($0) }
+        precondition(lines.count == 2, "parse keeps a whitespace-only cue as an empty-text line")
+
+        precondition(LyricLine.lockScreenText(in: lines, at: 0) == "intro")
+        precondition(LyricLine.lockScreenText(in: lines, at: 1) == nil, "blank interlude line hides the row")
+        precondition(LyricLine.lockScreenText(in: lines, at: 2) == nil, "out-of-range hides the row")
+        precondition(LyricLine.lockScreenText(in: lines, at: -1) == nil, "negative index hides the row")
+        precondition(LyricLine.lockScreenText(in: [], at: 0) == nil, "no lyrics means no row")
+
+        let raw = [LyricLine(time: "00:09.00", text: "  chorus ")]
+        precondition(LyricLine.lockScreenText(in: raw, at: 0) == "chorus", "untrimmed lines trim at the surface")
     }
 
     /// Danmaku parsing (DanmakuParser): the dm XML's attribute line splits
