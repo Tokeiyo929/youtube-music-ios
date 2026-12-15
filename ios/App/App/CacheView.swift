@@ -6,15 +6,17 @@ struct CacheView: View {
 
     var body: some View {
         let summaries = player.cachedTracks
-        let metadata = Dictionary(player.libraryTracks.map { ($0.mediaID, $0) }, uniquingKeysWith: { first, _ in first })
         let loudness = LocalLoudnessStore.lufs()
         NavigationStack {
             List {
-                if !summaries.isEmpty {
+                if summaries.isEmpty {
+                    ContentUnavailableView("还没有缓存", systemImage: "arrow.down.circle")
+                        .listRowSeparator(.hidden)
+                } else {
                     Section {
                         ForEach(summaries) { summary in
                             let id = summary.id
-                            let track = metadata[DemoTrack.MediaID(bvid: id.bvid, cid: id.cid)]
+                            let track = player.libraryTrack(bvid: id.bvid, cid: id.cid)
                             let measured = loudness[LocalLoudnessStore.key(bvid: id.bvid, cid: id.cid)]
                             cacheRow(summary, track: track, loudness: measured)
                         }
@@ -64,11 +66,6 @@ struct CacheView: View {
                 }
             }
             .listStyle(.plain)
-            .overlay {
-                if summaries.isEmpty {
-                    ContentUnavailableView("还没有缓存", systemImage: "arrow.down.circle")
-                }
-            }
             .navigationTitle("离线缓存")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
