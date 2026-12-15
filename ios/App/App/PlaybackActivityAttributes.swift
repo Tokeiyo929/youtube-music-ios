@@ -11,12 +11,9 @@ struct PlaybackActivityAttributes: ActivityAttributes {
         let artist: String
         let artworkURL: URL?
         let isVideo: Bool
-        /// Sampled playback clock: the Lock Screen's timer-driven progress
-        /// bar advances from (rateStart - elapsed) at `rate`, so the app
-        /// only pushes an update on play/pause/seek/track change — never
-        /// on the 0.5 s UI tick. feat 180 adds one extra cadence on top of
-        /// that contract: an opt-in push when the current lyric line
-        /// changes (~every few seconds, never the tick itself).
+        /// The clock stops while buffering, but the action is still Pause.
+        let isPlaying: Bool
+        let canSkipForward: Bool
         let rateStart: Date
         let elapsed: TimeInterval
         let rate: Double
@@ -35,22 +32,20 @@ struct PlaybackActivityAttributes: ActivityAttributes {
             isVideo = try c.decode(Bool.self, forKey: .isVideo)
             rateStart = try c.decode(Date.self, forKey: .rateStart)
             elapsed = try c.decode(TimeInterval.self, forKey: .elapsed)
-            rate = try c.decode(Double.self, forKey: .rate)
+            let decodedRate = try c.decode(Double.self, forKey: .rate)
+            rate = decodedRate
+            isPlaying = try c.decodeIfPresent(Bool.self, forKey: .isPlaying) ?? (decodedRate > 0)
+            canSkipForward = try c.decodeIfPresent(Bool.self, forKey: .canSkipForward) ?? true
             duration = try c.decode(TimeInterval.self, forKey: .duration)
             lyricLine = try c.decodeIfPresent(String.self, forKey: .lyricLine)
         }
     }
-
-    /// init(from:) in the main body suppresses the synthesized memberwise
-    /// init, so the constructor lives in the extension below with
-    /// `lyricLine` defaulted to keep the non-lyric call sites
-    /// (play/pause/track pushes) unchanged.
 }
 
 extension PlaybackActivityAttributes.ContentState {
     init(title: String, artist: String, artworkURL: URL?, isVideo: Bool,
          rateStart: Date, elapsed: TimeInterval, rate: Double, duration: TimeInterval,
-         lyricLine: String? = nil) {
+         isPlaying: Bool, canSkipForward: Bool, lyricLine: String?) {
         self.title = title
         self.artist = artist
         self.artworkURL = artworkURL
@@ -58,6 +53,8 @@ extension PlaybackActivityAttributes.ContentState {
         self.rateStart = rateStart
         self.elapsed = elapsed
         self.rate = rate
+        self.isPlaying = isPlaying
+        self.canSkipForward = canSkipForward
         self.duration = duration
         self.lyricLine = lyricLine
     }

@@ -42,7 +42,7 @@ struct PlaybackLiveActivity: Widget {
             } compactTrailing: {
                 // 只做状态指示不做按钮: compact 槽太小, 播控按钮在锁屏卡
                 // 与灵动岛展开区 (feat 120)。
-                Image(systemName: context.state.rate > 0 ? "pause.fill" : "play.fill")
+                Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.white)
             } minimal: {
@@ -83,9 +83,10 @@ private struct ActivityProgress: View {
 
     var body: some View {
         Group {
-            if state.rate > 0 {
-                let start = state.rateStart.addingTimeInterval(-state.elapsed)
-                ProgressView(timerInterval: start...start.addingTimeInterval(max(state.duration, 1)), countsDown: false)
+            if state.rate > 0, state.duration > 0 {
+                let start = state.rateStart.addingTimeInterval(-state.elapsed / state.rate)
+                let end = start.addingTimeInterval(state.duration / state.rate)
+                ProgressView(timerInterval: start...end, countsDown: false)
             } else {
                 ProgressView(value: fraction)
             }
@@ -150,15 +151,23 @@ private struct ActivityControls: View {
     let state: PlaybackActivityAttributes.ContentState
 
     var body: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 8) {
             Button(intent: PlaybackControlIntent(command: "playPause")) {
-                Image(systemName: state.rate > 0 ? "pause.fill" : "play.fill")
+                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel(state.isPlaying ? "暂停" : "播放")
             Button(intent: PlaybackControlIntent(command: "next")) {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("下一首")
+            .disabled(!state.canSkipForward)
+            .opacity(state.canSkipForward ? 1 : 0.4)
         }
         .foregroundStyle(.white)
         .buttonStyle(.plain)

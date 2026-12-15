@@ -1,6 +1,5 @@
 import SwiftUI
 import AVFoundation
-import ActivityKit
 import MediaPlayer
 import UIKit
 import Observation
@@ -90,10 +89,6 @@ final class MusicPlayerModel {
             if duration != playbackState.duration { duration = playbackState.duration }
             if currentLyricIndex != playbackState.lyricIndex {
                 currentLyricIndex = playbackState.lyricIndex
-                // feat 180: the line just changed — this branch is the
-                // only extra ActivityKit cadence (opt-in), so a blank
-                // interlude line or toggle-off costs nothing.
-                pushLockScreenLyric()
             }
             if lyricOffset != playbackState.lyricOffset { lyricOffset = playbackState.lyricOffset }
         }
@@ -1654,6 +1649,7 @@ final class MusicPlayerModel {
                     if track.lyrics.isEmpty {
                         subtitleLyrics = LyricLine.lines(fromSubtitleCues: cues)
                         playbackState.setLyricTimes(subtitleLyrics.map(\.seconds))
+                        if lockScreenLyricsOn { syncLiveActivity() }
                     }
                 }
                 subtitleLoadState = .loaded
@@ -4892,6 +4888,7 @@ final class MusicPlayerModel {
     /// this track, dropping the entry when it lands back on zero.
     func adjustLyricOffset(_ seconds: Double) {
         playbackState.setLyricOffset(playbackState.lyricOffset + seconds)
+        if lockScreenLyricsOn { syncLiveActivity() }
         LocalLyricOffsetStore.save(offset: playbackState.lyricOffset, bvid: track.bvid)
         note("lyric offset \(String(format: "%+.1f", playbackState.lyricOffset))s")
     }
@@ -5074,14 +5071,11 @@ final class MusicPlayerModel {
             note("video playback → \(isVideoPlaybackOn ? "on" : "off")")
         }
     }
-    /// feat 180 锁屏歌词: pushes the current lyric line into the Live
-    /// Activity on every line change (Apple Music's Lock Screen card).
-    /// Turning it off only stops the pushes — the next transport push
-    /// rewrites the card without a lyric row, so no activity churn.
     var lockScreenLyricsOn = true {
         didSet {
             guard lockScreenLyricsOn != oldValue else { return }
             LocalLockScreenLyricsStore.save(on: lockScreenLyricsOn)
+            syncLiveActivity()
             note("lock screen lyrics → \(lockScreenLyricsOn ? "on" : "off")")
         }
     }
@@ -5271,6 +5265,7 @@ final class MusicPlayerModel {
     var isSleepTimerArmed: Bool { sleepDeadline != nil || isStopAfterTrackArmed }
 
     private let playbackClock = PlaybackClock()
+    private let activityPublisher = PlaybackActivityPublisher()
     private enum TrackFade { case steady, rising, falling }
     @ObservationIgnored private var trackFade = TrackFade.steady
     // Lock-screen integration state; behavior lives in the extension below.
@@ -5288,9 +5283,11 @@ final class MusicPlayerModel {
         recordAudiblePlay()
         let seconds = activePlayer.currentTime().seconds
         guard seconds.isFinite else { return }
+        let previousLine = currentLyricIndex
         playbackState.sync(seconds: seconds)
         if rewindLoopIfNeeded(at: progress) { return }
         if skipSilenceGateTick(at: seconds) { return }
+        if lockScreenLyricsOn, previousLine != currentLyricIndex { syncLiveActivity(elapsed: seconds) }
         if abLoopEnd == nil { applyCrossfadeRamp(elapsed: seconds) }
     }
 
@@ -5395,14 +5392,19 @@ final class MusicPlayerModel {
 
 extension MusicPlayerModel {
     // Now Playing advances elapsed time from the last published position and rate.
+    private var nowPlayingRate: Double {
+        activePlayer.timeControlStatus == .playing && isPlaying && seekRequest == nil ? Double(activePlaybackRate) : 0
+    }
+
     private func updateNowPlaying() {
-        let rate = activePlayer.timeControlStatus == .playing && isPlaying && seekRequest == nil ? Double(activePlaybackRate) : 0
+        let elapsed = isPlaying ? livePlaybackSeconds : elapsedSeconds
+        let rate = nowPlayingRate
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: displayName(for: track),
             MPMediaItemPropertyArtist: track.artist,
             MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: playbackState.progress * duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
             MPNowPlayingInfoPropertyPlaybackRate: rate,
         ]
         if let artwork = cachedArtwork { info[MPMediaItemPropertyArtwork] = artwork }
@@ -5410,7 +5412,7 @@ extension MusicPlayerModel {
         // feat 181 快照落盘：快捷指令查询意图的读数源。updateNowPlaying
         // 的全事件覆盖（播/停/seek/切歌/模式翻转）让快照永远跟走播放态。
         LocalNowPlayingInfo.save(title: displayName(for: track), artist: track.artist, isPlaying: isPlaying)
-        syncLiveActivity(rate: rate)
+        syncLiveActivity(allowStart: true, elapsed: elapsed)
         syncFeedbackActive()
         // Screen stays awake while video is sounding (every player app's
         // contract): a playing video with a locked screen is a black window.
@@ -5424,75 +5426,17 @@ extension MusicPlayerModel {
         AppDelegate.isLandscapeAllowed = mode == .video
     }
 
-    /// Mirrors the playing track into the Lock Screen / Dynamic Island via
-    /// ActivityKit. One activity for the session: a track change updates the
-    /// existing card instead of churning a new one (the system rate-limits
-    /// starts), and ending is left to the user or the system's 8-hour cap —
-    /// pausing keeps the card visible as a control surface, matching how the
-    /// lock screen itself treats paused audio.
-    private func syncLiveActivity(rate: Double) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            print("[liveActivity] areActivitiesEnabled=false — skip")
-            return
+    private func syncLiveActivity(allowStart: Bool = false, elapsed: Double? = nil) {
+        activityPublisher.publish(allowStart: allowStart) {
+            PlaybackActivityAttributes.ContentState(
+                title: displayName(for: track), artist: track.artist, artworkURL: track.artworkURL,
+                isVideo: mode == .video, rateStart: Date(),
+                elapsed: elapsed ?? (isPlaying ? livePlaybackSeconds : elapsedSeconds),
+                rate: nowPlayingRate, duration: duration, isPlaying: isPlaying,
+                canSkipForward: canSkipForward,
+                lyricLine: lockScreenLyricsOn ? LyricLine.lockScreenText(in: lyricsFace, at: currentLyricIndex) : nil
+            )
         }
-        let state = PlaybackActivityAttributes.ContentState(
-            title: displayName(for: track),
-            artist: track.artist,
-            artworkURL: track.artworkURL,
-            isVideo: mode == .video,
-            rateStart: Date(),
-            elapsed: playbackState.progress * duration,
-            rate: rate,
-            duration: duration,
-            lyricLine: lockScreenLyricText()
-        )
-        if let existing = Activity<PlaybackActivityAttributes>.activities.first {
-            Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
-        } else {
-            do {
-                let activity = try Activity<PlaybackActivityAttributes>.request(
-                    attributes: PlaybackActivityAttributes(), content: ActivityContent(state: state, staleDate: nil)
-                )
-                print("[liveActivity] started id=\(activity.id.prefix(8)) title=\(track.title) rate=\(state.rate)")
-            } catch {
-                print("[liveActivity] request error: \(error)")
-            }
-        }
-    }
-
-    /// feat 180 锁屏歌词: the transport pushes already carry the lyric
-    /// line; this is the one additional cadence — fired from the playback
-    /// tick only when the current line changed, and only when a card is
-    /// already up (a transport push always precedes playback, so starting
-    /// an activity from here would mean a card nobody asked for). A blank
-    /// or out-of-range line short-circuits: no push, no churn, and
-    /// toggling off makes this a no-op until the next transport push.
-    private func pushLockScreenLyric() {
-        guard lockScreenLyricsOn,
-              ActivityAuthorizationInfo().areActivitiesEnabled,
-              let lyric = lockScreenLyricText(),
-              let existing = Activity<PlaybackActivityAttributes>.activities.first else { return }
-        let state = PlaybackActivityAttributes.ContentState(
-            title: displayName(for: track),
-            artist: track.artist,
-            artworkURL: track.artworkURL,
-            isVideo: mode == .video,
-            rateStart: Date(),
-            elapsed: playbackState.progress * duration,
-            rate: activePlayer.timeControlStatus == .playing && isPlaying && seekRequest == nil ? Double(activePlaybackRate) : 0,
-            duration: duration,
-            lyricLine: lyric
-        )
-        Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
-        print("[liveActivity] lyric line #\(playbackState.lyricIndex) pushed")
-    }
-
-    /// The Lock Screen lyric row's text: nil when the toggle is off or the
-    /// line is blank/out-of-range (LyricLine.lockScreenText owns the
-    /// contract — the pin tests cover it).
-    private func lockScreenLyricText() -> String? {
-        guard lockScreenLyricsOn else { return nil }
-        return LyricLine.lockScreenText(in: track.lyrics, at: playbackState.lyricIndex)
     }
 
     private func installLockScreenControls() {
@@ -5546,7 +5490,11 @@ extension MusicPlayerModel {
     }
 
     private func syncNextTrackCommand() {
-        MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = canSkipForward
+        let command = MPRemoteCommandCenter.shared().nextTrackCommand
+        let enabled = canSkipForward
+        guard command.isEnabled != enabled else { return }
+        command.isEnabled = enabled
+        syncLiveActivity()
     }
 
     /// Mirrors the thumbs into the remote commands' active flags so the
