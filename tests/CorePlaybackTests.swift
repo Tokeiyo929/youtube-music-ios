@@ -856,6 +856,15 @@ struct CorePlaybackTests {
         precondition(VideoLike.payload(bvid: "BV1d6Et6WE8E", isLiked: true, csrf: "tok") == "bvid=BV1d6Et6WE8E&like=1&csrf=tok", "form field order is the contract")
         precondition(VideoLike.payload(bvid: "BV1d6Et6WE8E", isLiked: false, csrf: "tok") == "bvid=BV1d6Et6WE8E&like=2&csrf=tok", "cancel rides the same form shape")
 
+        // feat 178 收藏：x/v3/fav/resource/deal 的 add 参数与 like 族同
+        // 约定（1=加入默认收藏夹 2=移除）；rid=aid 走纯数学换码，字段
+        // 顺序即契约（BV1d6Et6WE8E → 116708824058879 探针锚）。
+        precondition(VideoFav.apiValue(add: true) == 1, "the fav action sends add=1")
+        precondition(VideoFav.apiValue(add: false) == 2, "the unfav action sends add=2")
+        precondition(VideoFav.payload(rid: 116_708_824_058_879, add: true, csrf: "tok") == "rid=116708824058879&type=2&add=1&csrf=tok", "fav form field order is the contract")
+        precondition(VideoFav.payload(rid: 116_708_824_058_879, add: false, csrf: "tok") == "rid=116708824058879&type=2&add=2&csrf=tok", "unfav rides the same form shape")
+        precondition(BiliIDConverter.aid(from: "BV1d6Et6WE8E") == 116_708_824_058_879, "the fav rid anchor round-trips through the converter")
+
         // 计数展示与初始态同向 = 显示原值（服务端计数已含自己的赞，
         // 不重复加）；点赞瞬间 +1、取消瞬间 -1 且钳到 0。
         precondition(CommentLike.countText(isLiked: false, initialLiked: false, count: 42) == "42")

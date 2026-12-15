@@ -4597,6 +4597,28 @@ final class MusicPlayerModel {
         syncFeedbackActive()
     }
 
+    /// feat 178 收进 B 站收藏夹：x/v3/fav/resource/deal add=1 把这首歌
+    /// 写进 B 站账号的默认收藏夹。fire-and-forget：B 站收藏是独立域，
+    /// 本地 likedBvids 不镜像它、拒单也不回退——没有回拉就没有状态可
+    /// 错（pushVideoLike 的"单向不回拉"同一哲学）。autoSmoke/autoTest
+    /// 豁免同点赞：探针里这颗按钮会变真账号写操作（feat 170）。
+    func favToBilibili(bvid: String) {
+        pushVideoFav(bvid: bvid, add: true)
+    }
+
+    /// 收藏写操作的 fire-and-forget 腿。outcome 只进 note 链——成功/
+    /// 未登录/风控拒绝都改变不了本地面。
+    private func pushVideoFav(bvid: String, add: Bool) {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
+        #endif
+        Task {
+            let outcome = (try? await BiliDirectClient.shared.favVideo(bvid: bvid, add: add)) ?? .rejected
+            note("bilibili fav \(outcome)")
+        }
+    }
+
     var isDisliked: Bool { dislikedBvids.contains(track.bvid) }
 
     /// Thumbs-down (YouTube Music's 不感兴趣): records the dislike,

@@ -862,6 +862,14 @@ struct QueueRow: View {
             Label(player.likedBvids.contains(item.bvid) ? "取消收藏" : "收藏",
                   systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
         }
+        // feat 178 收进 B 站收藏夹: the row's bvid goes to the account's
+        // default Bilibili favorites folder. Same fire-and-forget write
+        // as the player chip — no local state toggles.
+        Button {
+            player.favToBilibili(bvid: item.bvid)
+        } label: {
+            Label("收进 B 站收藏夹", systemImage: "star.fill")
+        }
         // 踩 (YTM's thumbs-down in the track menu): the daily mix
         // drops this row's track; disliking the playing one skips it.
         Button {

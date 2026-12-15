@@ -2223,6 +2223,35 @@ final class BiliDirectClient {
         return .rejected
     }
 
+    /// feat 178 收进 B 站默认收藏夹：POST x/v3/fav/resource/deal。rid
+    /// 只认 aid，先走 BiliIDConverter 纯数学换码。与 likeVideo 同一
+    /// mutations 门禁（SESSDATA + bili_jct csrf），拒绝不抛错返回
+    /// outcome（-101 未登录 / 其他 code 风控或服务端拒绝 / 无 code 是
+    /// gaia 挑战）。调用侧 fire-and-forget：拒单不回退本地收藏状态。
+    func favVideo(bvid: String, add: Bool) async throws -> BiliFavOutcome {
+        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
+            return .notLoggedIn
+        }
+        guard let aid = BiliIDConverter.aid(from: bvid) else {
+            throw BiliDirectError.badBvid
+        }
+        let url = URL(string: "https://api.bilibili.com/x/v3/fav/resource/deal")!
+        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.httpBody = VideoFav.payload(rid: aid, add: add, csrf: jct).data(using: .utf8)
+        let (data, _) = try await session.data(for: r)
+        struct Envelope: Decodable { let code: Int? }
+        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+            print("VIDEO-FAV challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return .rejected
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        print("VIDEO-FAV reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return .rejected
+    }
+
     /// feat 103 发表主楼评论：POST x/v2/reply/add。免 wbi 但必带 SESSDATA
     /// + bili_jct（csrf），与 likeComment 同一 mutations 门禁。拒绝不抛错
     /// 返回 outcome（-101 未登录 / 其他 code 风控或服务端拒绝），发送
@@ -2350,6 +2379,15 @@ final class BiliDirectClient {
 
 /// feat 101 点赞结果的确定形态，View 层乐观回退按 outcome 分支。
 enum BiliLikeOutcome: Equatable {
+    case ok
+    case notLoggedIn
+    case rejected
+}
+
+/// feat 178 收藏写操作三态：与 BiliLikeOutcome 同构（成功/未登录/
+/// 风控或服务端拒绝）。独立 enum 不复用——点赞与收藏语义不同面，
+/// 消费侧 switch 各自穷尽不串味。
+enum BiliFavOutcome: Equatable {
     case ok
     case notLoggedIn
     case rejected
@@ -2593,6 +2631,19 @@ enum VideoLike {
     /// 表单字段顺序即契约：bvid/like/csrf（& 和 = 会截断字段）。
     static func payload(bvid: String, isLiked: Bool, csrf: String) -> String {
         "bvid=\(bvid)&like=\(apiValue(isLiked: isLiked))&csrf=\(csrf)"
+    }
+}
+
+/// feat 178 收藏的纯函数面：POST x/v3/fav/resource/deal 表单。rid=aid
+/// （type=2 视频资源），add 1=加入默认收藏夹 2=移除——与 like 族同
+/// 约定 1 正向 2 反向（feat 101 语义教训同源）。字段顺序即契约。
+enum VideoFav {
+    /// api add 参数值：刚点收藏 → 1，取消收藏 → 2。
+    static func apiValue(add: Bool) -> Int { add ? 1 : 2 }
+
+    /// 表单字段顺序即契约：rid/type/add/csrf。
+    static func payload(rid: UInt64, add: Bool, csrf: String) -> String {
+        "rid=\(rid)&type=2&add=\(apiValue(add: add))&csrf=\(csrf)"
     }
 }
 
