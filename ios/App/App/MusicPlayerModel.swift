@@ -1050,6 +1050,34 @@ final class MusicPlayerModel {
         print("HARNESS liked queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// Test-only seed for 201-playlist-move: four rows with DISTINCT
+    /// bvids — the playlist move is bvid-keyed, so shared-bvid rows would
+    /// dedupe and break the A=3/B=1 seed shape (the liked queue's three
+    /// rows fall one short of the probe's four-track guard). Same
+    /// no-stream contract as that seed; titles stay ASCII (compressed
+    /// chip glyph rule).
+    func harnessSeedMoveQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<4).map { i -> DemoTrack in
+            DemoTrack(
+                title: "move\(i)",
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVmove\(i)",
+                cid: base.cid,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS move queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
     /// Test-only seed for 78-library browse: 4 rows in 2 artists x 2
     /// albums so both LibraryArtistsPage and LibraryAlbumsPage show two
     /// grouped rows. No play() is ever called in the probe, so the cids

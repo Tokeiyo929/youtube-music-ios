@@ -7427,13 +7427,13 @@ extension MusicHomeView {
         LocalPlaylistStore.delete(sourceName)
         LocalPlaylistStore.delete(targetName)
         player.harnessRefreshPlaylists()
-        player.harnessSeedLikedQueue()
+        player.harnessSeedMoveQueue()
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let seedBvids = player.queue.map(\.bvid)
         guard seedBvids.count >= 4 else {
             // 前 2 行搬走 + 目标歌单 1 首独占 bvid 需 4 曲; 短种按 98 契
-            // 约 park 链 (restored marker 照写, done.txt 由 finishSmoke
-            // 落笔——201 已是链尾, park 路径自终结)。
+            // 约 park 链 (restored marker 照写, park 路径降级自终结;
+            // 链尾已移交 207, 本守卫换种后恒满足仅作防御)。
             player.note("move probe seed short=\(seedBvids.count)")
             print("HARNESS playlistMoveProbe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
