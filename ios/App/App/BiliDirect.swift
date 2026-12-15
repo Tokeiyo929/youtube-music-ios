@@ -2813,6 +2813,19 @@ struct BiliComment: Identifiable, Equatable {
         var buffer = String(text[..<first])
         var cursor = first
         while cursor < text.endIndex {
+            if text[cursor] != "[" {
+                // 命中 token 后 cursor 落在正文: 先把到下一个 "[" 为止的
+                // 正文 run 收进 buffer, 否则下面的 "]" 扫描会越过正文
+                // 抓到后面括号的闭符, 把正文染进 token 候选。
+                if let next = text[cursor...].firstIndex(of: "[") {
+                    buffer += String(text[cursor..<next])
+                    cursor = next
+                } else {
+                    buffer += String(text[cursor...])
+                    break
+                }
+                continue
+            }
             guard let close = text[cursor...].firstIndex(of: "]") else {
                 buffer += String(text[cursor...])
                 break
