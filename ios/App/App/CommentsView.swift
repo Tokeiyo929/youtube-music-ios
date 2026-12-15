@@ -6,6 +6,10 @@ import SwiftUI
 /// 失败不得把 sheet 变成白屏。
 struct CommentsView: View {
     let bvid: String
+    // feat 187 时间戳点击跳转:评论正文里的 m:ss 可点——sheet 先收起,
+    // 再由呈现侧(唯一调用点 MusicHomeView)对 player.seek。真机有值,
+    // 其他呈现语境 nil 安全。
+    var onSeekStamp: ((Int) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var comments: [BiliComment] = []
     @State private var nextCursor: Int?
@@ -156,6 +160,14 @@ struct CommentsView: View {
         replyTarget = ReplyTarget(root: rpid, parent: rpid, name: comment.uname)
     }
 
+    /// feat 187 时间戳点击：sheet 先收起再跳——seek 语义全在呈现侧，
+    /// 评论 sheet 只负责让位（B站原生行为：评论区点时间戳回播放页
+    /// 跳转，跳完人正看着播放器）。
+    private func seekStamp(_ seconds: Int) {
+        dismiss()
+        onSeekStamp?(seconds)
+    }
+
     /// feat 103 发送：主楼或楼中楼按 replyTarget 分流。成败均给确定
     /// 形态的输入栏文案（未登录/风控拒绝不吞错），成功后重拉首页把
     /// 新评论从服务端带回来——发送回执只有 code，没有可乐观回填的
@@ -208,7 +220,7 @@ struct CommentsView: View {
                 ForEach(comments) { comment in
                     CommentRow(bvid: bvid, comment: comment, onReply: { target in
                         setReplyTarget(from: target)
-                    })
+                    }, onSeekStamp: seekStamp)
                         .padding(.horizontal, PlayerStyle.sidePadding)
                     if comment.id != comments.last?.id { Divider().opacity(0.4) }
                 }
@@ -312,7 +324,9 @@ struct CommentsView: View {
     /// hint），一行 action=1 已赞初始态（实心 + 计数不重复加）。
     private static func smokeSeedComments() -> [BiliComment] {
         [
-            BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前"),
+            // feat 187:未赞行带时间戳——既有评论窗截图自然带出染色可点
+            // 的 01:23(解析钉测在 core 车道,渲染面靠这张图目检)。
+            BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行 01:23", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前"),
             BiliComment(id: "smoke-rpid-2", uname: "SmokeSeeder2", avatarURL: nil, message: "烟测种子评论 · 已赞行", like: 34, action: 1, nestedCount: 0, nested: [], timeText: "1小时前"),
         ]
     }
@@ -368,6 +382,9 @@ struct CommentRow: View {
     let comment: BiliComment
     // feat 103 回复入口：行只上报被点的那条，目标折算收在父级输入栏。
     private let onReply: ((BiliComment) -> Void)?
+    // feat 187 时间戳点击:正文 m:ss 染色可点,行上报秒数,sheet 收起
+    // 与 seek 由父级 seekStamp 串好。
+    private let onSeekStamp: ((Int) -> Void)?
     @State private var isExpanded = false
     @State private var thread: [BiliComment]?
     @State private var threadFailed = false
@@ -379,10 +396,11 @@ struct CommentRow: View {
     @State private var hintText: String?
     @State private var isLikingInFlight = false
 
-    init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil) {
+    init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil, onSeekStamp: ((Int) -> Void)? = nil) {
         self.bvid = bvid
         self.comment = comment
         self.onReply = onReply
+        self.onSeekStamp = onSeekStamp
         _liked = State(initialValue: comment.action == 1)
         _likeCount = State(initialValue: comment.like)
     }
@@ -439,9 +457,7 @@ struct CommentRow: View {
                 }
                 .buttonStyle(.plain)
             }
-            Text(comment.message)
-                .font(.subheadline)
-                .foregroundStyle(Color.primary)
+            messageBody(comment.message, font: .subheadline)
             if let hintText = hintText {
                 Text(hintText)
                     .font(.caption2)
@@ -530,12 +546,38 @@ struct CommentRow: View {
                     .font(.caption2)
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 }
-                Text(reply.message)
-                    .font(.caption)
-                    .foregroundStyle(Color.primary)
+                messageBody(reply.message, font: .caption)
             }
         }
         .padding(.leading, 32)
+    }
+
+    /// feat 187 评论正文渲染：多行按行拆段（commentSegments），时间戳
+    /// 片段染色可点——语义与简介行（feat 145 descLineView）同族，只是
+    /// 字体按主楼/楼中楼传入，点击走 onSeekStamp 由 sheet 收起后跳转。
+    @ViewBuilder private func messageBody(_ message: String, font: Font) -> some View {
+        ForEach(
+            Array(BiliVideoDetail.commentSegments(message).enumerated()),
+            id: \.offset
+        ) { _, segments in
+            HStack(spacing: 0) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                    if segment.isStamp {
+                        Button {
+                            onSeekStamp?(segment.seconds)
+                        } label: {
+                            Text(segment.text)
+                                .font(font.weight(.medium))
+                                .foregroundStyle(Color.cyan)
+                        }
+                    } else {
+                        Text(segment.text)
+                            .font(font)
+                            .foregroundStyle(Color.primary)
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var threadFooter: some View {

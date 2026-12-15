@@ -510,6 +510,14 @@ struct BiliVideoDetail: Equatable {
         return rows
     }
 
+    /// 评论文本拆行成段（feat 187）：评论正文可含换行，按行复用
+    /// descSegments——同一匹配语义（m:ss / h:mm:ss、前置数字或冒号
+    /// 防重、00:00 丢弃）。空行零段，渲染侧 ForEach 零占位。
+    static func commentSegments(_ text: String) -> [[DescSegment]] {
+        text.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { descSegments(String($0)) }
+    }
+
     static func decode(_ data: Data) -> BiliVideoDetail? {
         struct Payload: Decodable {
             struct PayloadData: Decodable {

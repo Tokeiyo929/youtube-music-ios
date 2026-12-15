@@ -57,6 +57,7 @@ struct CorePlaybackTests {
         danmakuSenderChecks()
         danmakuMergeChecks()
         descTimestampsChecks()
+        commentSegmentsChecks()
         queueSortChecks()
         videoGravityChecks()
         backdropChecks()
@@ -1618,6 +1619,30 @@ struct CorePlaybackTests {
         ], "a plain line stays one text segment")
         precondition(BiliVideoDetail.descSegments("").isEmpty, "an empty line yields nothing")
         precondition(BiliVideoDetail.descTimestamps("").isEmpty, "an empty desc yields no stamps")
+    }
+
+    /// feat 187 评论区时间戳 (BiliVideoDetail.commentSegments): 评论文本按
+    /// 行拆段复用 descSegments——逐行独立解析、空行零段、单行无戳整行正文。
+    static func commentSegmentsChecks() {
+        // 多行混排: 各行独立进 descSegments, 段序逐行保持。
+        precondition(BiliVideoDetail.commentSegments("开头\n0:30 副歌\n结尾") == [
+            [BiliVideoDetail.DescSegment(text: "开头", isStamp: false, seconds: 0)],
+            [BiliVideoDetail.DescSegment(text: "0:30", isStamp: true, seconds: 30),
+             BiliVideoDetail.DescSegment(text: " 副歌", isStamp: false, seconds: 0)],
+            [BiliVideoDetail.DescSegment(text: "结尾", isStamp: false, seconds: 0)],
+        ], "each line parses independently into text/stamp rows")
+        // 空行零段: omittingEmptySubsequences 丢掉, 不产空行占位。
+        precondition(BiliVideoDetail.commentSegments("A\n\nB") == [
+            [BiliVideoDetail.DescSegment(text: "A", isStamp: false, seconds: 0)],
+            [BiliVideoDetail.DescSegment(text: "B", isStamp: false, seconds: 0)],
+        ], "empty lines are dropped, no zero-segment placeholder rows")
+        precondition(BiliVideoDetail.commentSegments("").isEmpty, "an empty comment yields nothing")
+        // 逐行隔离: 戳不跨行串扰, 失配行(1:60 超界分钟)整行正文。
+        func stampSeconds(_ text: String) -> [[Int]] {
+            BiliVideoDetail.commentSegments(text).map { $0.filter(\.isStamp).map(\.seconds) }
+        }
+        precondition(stampSeconds("1:23 上行\n第 1:60 分钟") == [[83], []],
+            "stamps stay per-line and a malformed line stays plain")
     }
 
     static func danmakuMergeChecks() {

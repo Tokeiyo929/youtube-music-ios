@@ -176,7 +176,10 @@ struct MusicHomeView: View {
         #endif
         case let .season(season): playerDetailSheet { SeasonDetailView(season: season) }
         case let .pages(data): playerDetailSheet { PagesDetailView(sheet: data) }
-        case let .comments(bvid): CommentsView(bvid: bvid)
+        case let .comments(bvid): CommentsView(bvid: bvid, onSeekStamp: { seconds in
+            // feat 187 评论区时间戳跳转:点戳收 sheet 后跳到该秒。
+            player.seek(to: Double(seconds))
+        })
         }
     }
 
