@@ -59,6 +59,7 @@ struct CorePlaybackTests {
         descTimestampsChecks()
         commentSegmentsChecks()
         emoteChecks()
+        pictureChecks()
         credentialVerdictChecks()
         queueSortChecks()
         videoGravityChecks()
@@ -1711,6 +1712,50 @@ struct CorePlaybackTests {
             preconditionFailure("the thread emote fixture decodes")
         }
         precondition(thread.comments[0].emotes == ["[doge]": "http://x/doge.png"], "the full thread carries the same emote map")
+    }
+
+    static func pictureChecks() {
+        // fit 纯函数: 宽横/竖长/正方按比例折算到 maxSide 内;宽高缺失
+        // 或非正回退方形(与缺失信息同权,不猜形状)。
+        func pic(_ w: Int?, _ h: Int?) -> BiliComment.ImageAttachment {
+            BiliComment.ImageAttachment(url: "http://x/p.png", width: w, height: h)
+        }
+        precondition(BiliComment.ImageAttachment.fit(pic(320, 240), maxSide: 120) == CGSize(width: 120, height: 90),
+            "a 4:3 image fits into 120x90")
+        precondition(BiliComment.ImageAttachment.fit(pic(200, 400), maxSide: 120) == CGSize(width: 60, height: 120),
+            "a tall image fits into 60x120")
+        precondition(BiliComment.ImageAttachment.fit(pic(100, 100), maxSide: 120) == CGSize(width: 120, height: 120),
+            "a small square scales up to the cap")
+        precondition(BiliComment.ImageAttachment.fit(pic(nil, nil), maxSide: 120) == CGSize(width: 120, height: 120),
+            "missing dims fall back to a square")
+        precondition(BiliComment.ImageAttachment.fit(pic(0, 0), maxSide: 120) == CGSize(width: 120, height: 120),
+            "non-positive dims fall back to a square too")
+
+        // 解码面: content.pictures 主楼注入附件,空 url 条目过滤。
+        let picJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"211\",\"like\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"u\",\"avatar\":\"\"},\"content\":{\"message\":\"看图\",\"pictures\":[{\"img_src\":\"http://x/a.png\",\"img_width\":320,\"img_height\":240},{\"img_src\":\"\"}]}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let picPage = BiliCommentPage.decode(Data(picJSON.utf8), now: 1760000060) else {
+            preconditionFailure("the pictures fixture decodes")
+        }
+        precondition(picPage.comments[0].pictures == [BiliComment.ImageAttachment(url: "http://x/a.png", width: 320, height: 240)],
+            "content.pictures decodes into attachments with the empty url filtered")
+        // 宽容: pictures 为 null/缺键/形状漂移(字符串数组)只弃图不弃整行。
+        let nullJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"212\",\"like\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"pictures\":null}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let nullPage = BiliCommentPage.decode(Data(nullJSON.utf8), now: 1760000060) else {
+            preconditionFailure("a pictures:null row still decodes")
+        }
+        precondition(nullPage.comments[0].pictures == nil, "a null pictures decodes as no attachments")
+        let weirdJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"213\",\"like\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"pictures\":[\"bad\"]}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let weirdPage = BiliCommentPage.decode(Data(weirdJSON.utf8), now: 1760000060) else {
+            preconditionFailure("a pictures shape drift still decodes the row")
+        }
+        precondition(weirdPage.comments[0].pictures == nil, "a drifted pictures shape decodes as no attachments")
+        // 楼中楼全量同构: reply/reply 行也注入 pictures(宽高缺省 nil)。
+        let threadJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"215\",\"like\":2,\"ctime\":1760000000,\"member\":{\"uname\":\"x\",\"avatar\":\"\"},\"content\":{\"message\":\"图\",\"pictures\":[{\"img_src\":\"http://x/t.png\"}]}}],\"page\":{\"count\":1}}}"
+        guard let thread = BiliThreadPage.decode(Data(threadJSON.utf8), now: 1760000060) else {
+            preconditionFailure("the thread pictures fixture decodes")
+        }
+        precondition(thread.comments[0].pictures == [BiliComment.ImageAttachment(url: "http://x/t.png", width: nil, height: nil)],
+            "the full thread carries attachments with dims optional")
     }
 
     static func credentialVerdictChecks() {

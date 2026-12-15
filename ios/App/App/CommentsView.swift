@@ -329,7 +329,7 @@ struct CommentsView: View {
             // feat 190:尾巴挂 [doge]——真实小黄脸 URL(x/emote/package
             // 实测),评论窗截图目检表情图内嵌渲染;加载失败回退 token
             // 字面,两种形态都不破窗。
-            BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行 01:23 [doge]", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前", emotes: ["[doge]": "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png"]),
+            BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行 01:23 [doge]", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前", emotes: ["[doge]": "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png"], pictures: [BiliComment.ImageAttachment(url: "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png", width: 320, height: 240)]),
             BiliComment(id: "smoke-rpid-2", uname: "SmokeSeeder2", avatarURL: nil, message: "烟测种子评论 · 已赞行", like: 34, action: 1, nestedCount: 0, nested: [], timeText: "1小时前"),
         ]
     }
@@ -398,6 +398,8 @@ struct CommentRow: View {
     @State private var likeCount = 0
     @State private var hintText: String?
     @State private var isLikingInFlight = false
+    // feat 191 点开大图：本行选中的附件，sheet(item:) 呈现。
+    @State private var previewPic: BiliComment.ImageAttachment?
 
     init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil, onSeekStamp: ((Int) -> Void)? = nil) {
         self.bvid = bvid
@@ -460,7 +462,7 @@ struct CommentRow: View {
                 }
                 .buttonStyle(.plain)
             }
-            messageBody(comment.message, emotes: comment.emotes, font: .subheadline)
+            messageBody(comment.message, emotes: comment.emotes, pictures: comment.pictures, font: .subheadline)
             if let hintText = hintText {
                 Text(hintText)
                     .font(.caption2)
@@ -549,7 +551,7 @@ struct CommentRow: View {
                     .font(.caption2)
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 }
-                messageBody(reply.message, emotes: reply.emotes, font: .caption)
+                messageBody(reply.message, emotes: reply.emotes, pictures: reply.pictures, font: .caption)
             }
         }
         .padding(.leading, 32)
@@ -560,7 +562,9 @@ struct CommentRow: View {
     /// 字体按主楼/楼中楼传入，点击走 onSeekStamp 由 sheet 收起后跳转。
     /// feat 190 再叠一层表情：非时间戳段进 emoteSplit，token 段渲染成
     /// 网络表情图（加载失败回退 token 字面），无 emotes 表恒走纯文本。
-    @ViewBuilder private func messageBody(_ message: String, emotes: [String: String] = [:], font: Font) -> some View {
+    /// feat 191 再叠附件：pictures 缺省 nil 纯文字行零破,有图在正文
+    /// 尾部挂缩略行。
+    @ViewBuilder private func messageBody(_ message: String, emotes: [String: String] = [:], pictures: [BiliComment.ImageAttachment]? = nil, font: Font) -> some View {
         ForEach(
             Array(BiliVideoDetail.commentSegments(message).enumerated()),
             id: \.offset
@@ -586,6 +590,65 @@ struct CommentRow: View {
                 }
             }
         }
+        if let pics = pictures, !pics.isEmpty {
+            pictureRow(pics)
+        }
+    }
+
+    /// feat 191 带图评论缩略行：横排附件缩略图（fit 折算原始宽高比,
+    /// 宽高缺失回退方形）,点开 sheet 大图,点任意处关闭。
+    private func pictureRow(_ pics: [BiliComment.ImageAttachment]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(pics) { pic in
+                    if let remote = URL(string: pic.url) {
+                        thumbPic(pic, url: remote)
+                    }
+                }
+            }
+        }
+        .padding(.top, 4)
+        .sheet(item: $previewPic) { pic in
+            picPreview(pic)
+        }
+    }
+
+    private func thumbPic(_ pic: BiliComment.ImageAttachment, url: URL) -> some View {
+        let sz = BiliComment.ImageAttachment.fit(pic, maxSide: 120)
+        return AsyncImage(url: url) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                Color(uiColor: .tertiarySystemFill)
+            }
+        }
+        .frame(width: sz.width, height: sz.height)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .onTapGesture { previewPic = pic }
+    }
+
+    private func picPreview(_ pic: BiliComment.ImageAttachment) -> some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 12) {
+                if let remote = URL(string: pic.url) {
+                    AsyncImage(url: remote) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFit()
+                        } else if case .failure = phase {
+                            Text("图片加载失败").foregroundStyle(Color.white)
+                        } else {
+                            ProgressView().tint(Color.white)
+                        }
+                    }
+                }
+                Text("点按任意处关闭")
+                    .font(.caption)
+                    .foregroundStyle(Color.white.opacity(0.7))
+            }
+            .padding()
+        }
+        .onTapGesture { previewPic = nil }
     }
 
     /// 单个 emote 片段：有 URL 拉表情图（20pt 内嵌文本行），失败/无

@@ -2697,6 +2697,25 @@ struct BiliComment: Identifiable, Equatable {
     /// 方括号 token 照字面当纯文本渲染。
     let emotes: [String: String] = [:]
 
+    /// feat 191: 带图评论的图片附件（content.pictures）。nil/空=纯文
+    /// 字行;直接构造(烟测种子)不传时恒 nil,正文照旧只渲染文本。
+    struct ImageAttachment: Equatable, Identifiable {
+        let url: String
+        let width: Int?
+        let height: Int?
+        var id: String { url }
+        /// 按原始宽高比折算到 maxSide 内的展示尺寸;宽高缺失或非正
+        /// 时回退正方形。纯函数供钉测。
+        static func fit(_ image: ImageAttachment, maxSide: CGFloat) -> CGSize {
+            let w = CGFloat(image.width ?? 0)
+            let h = CGFloat(image.height ?? 0)
+            guard w > 0, h > 0 else { return CGSize(width: maxSide, height: maxSide) }
+            let scale = maxSide / max(w, h)
+            return CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())
+        }
+    }
+    let pictures: [ImageAttachment]? = nil
+
     /// ctime 是 Unix 秒，展示成 B 站风格的相对时间。now 可注入以便
     /// core 测试离线断言。
     static func relativeTime(from unixSeconds: Int, now: Int = Int(Date().timeIntervalSince1970)) -> String {
@@ -2916,16 +2935,24 @@ struct BiliCommentPage: Equatable {
             struct Reply: Decodable {
                 struct Member: Decodable { let uname: String; let avatar: String }
                 struct Emote: Decodable { let url: String? }
+                // feat 191: 带图评论条目(img_src 主键,宽高缺失宽容为 nil)。
+                struct Pic: Decodable { let img_src: String?; let img_width: Int?; let img_height: Int? }
                 struct Content: Decodable {
                     let message: String
                     // feat 190: 表情字典,键即含括号的 token 文本(url 为
                     // PNG)。形状漂移(null/数组/坏条目)只弃表情不弃整行:
                     // dict 级 try?,条目级 url 可选,空串过滤。
                     let emotes: [String: String]?
-                    enum CodingKeys: String, CodingKey { case message, emote }
+                    // feat 191: 带图评论附件。decode 级 try? 漂移(null/非
+                    // 数组/坏条目)只弃图不弃整行,空 url 条目过滤。
+                    let pictures: [ImageAttachment]?
+                    enum CodingKeys: String, CodingKey { case message, emote, pictures }
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
                         message = try c.decode(String.self, forKey: .message)
+                        pictures = (try? c.decodeIfPresent([Pic].self, forKey: .pictures))?
+                            .map { BiliComment.ImageAttachment(url: $0.img_src ?? "", width: $0.img_width, height: $0.img_height) }
+                            .filter { !$0.url.isEmpty }
                         emotes = (try? c.decodeIfPresent([String: Emote].self, forKey: .emote))?
                             .compactMapValues { $0.url }
                             .filter { !$0.value.isEmpty }
@@ -2968,7 +2995,8 @@ struct BiliCommentPage: Equatable {
                 nestedCount: reply.rcount ?? 0,
                 nested: (reply.replies ?? []).map(comment(from:)),
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now),
-                emotes: reply.content.emotes ?? [:]
+                emotes: reply.content.emotes ?? [:],
+                pictures: reply.content.pictures
             )
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
@@ -2994,16 +3022,24 @@ struct BiliThreadPage: Equatable {
             struct Reply: Decodable {
                 struct Member: Decodable { let uname: String; let avatar: String }
                 struct Emote: Decodable { let url: String? }
+                // feat 191: 带图评论条目(img_src 主键,宽高缺失宽容为 nil)。
+                struct Pic: Decodable { let img_src: String?; let img_width: Int?; let img_height: Int? }
                 struct Content: Decodable {
                     let message: String
                     // feat 190: 表情字典,键即含括号的 token 文本(url 为
                     // PNG)。形状漂移(null/数组/坏条目)只弃表情不弃整行:
                     // dict 级 try?,条目级 url 可选,空串过滤。
                     let emotes: [String: String]?
-                    enum CodingKeys: String, CodingKey { case message, emote }
+                    // feat 191: 带图评论附件。decode 级 try? 漂移(null/非
+                    // 数组/坏条目)只弃图不弃整行,空 url 条目过滤。
+                    let pictures: [ImageAttachment]?
+                    enum CodingKeys: String, CodingKey { case message, emote, pictures }
                     init(from decoder: Decoder) throws {
                         let c = try decoder.container(keyedBy: CodingKeys.self)
                         message = try c.decode(String.self, forKey: .message)
+                        pictures = (try? c.decodeIfPresent([Pic].self, forKey: .pictures))?
+                            .map { BiliComment.ImageAttachment(url: $0.img_src ?? "", width: $0.img_width, height: $0.img_height) }
+                            .filter { !$0.url.isEmpty }
                         emotes = (try? c.decodeIfPresent([String: Emote].self, forKey: .emote))?
                             .compactMapValues { $0.url }
                             .filter { !$0.value.isEmpty }
@@ -3038,7 +3074,8 @@ struct BiliThreadPage: Equatable {
                 nestedCount: 0,
                 nested: [],
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now),
-                emotes: reply.content.emotes ?? [:]
+                emotes: reply.content.emotes ?? [:],
+                pictures: reply.content.pictures
             )
         }
         return BiliThreadPage(comments: comments, count: body.page.count)
