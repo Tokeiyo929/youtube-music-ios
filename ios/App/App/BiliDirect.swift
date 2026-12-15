@@ -2338,34 +2338,32 @@ final class BiliDirectClient {
         return .rejected
     }
 
-    /// feat 104 发送弹幕：POST x/v2/dm/send。与评论同族 mutations 门禁
-    /// （SESSDATA + bili_jct），但 oid 是 cid 不是 aid——dm 接口按视频
-    /// 分 P 寻址，cid 由调用侧从挂载流携带。拒绝不抛错返回 outcome
-    /// （-101 未登录 / 其他 code 风控或服务端拒绝）。
-    func postDanmaku(bvid: String, cid: UInt64, text: String,
-                     color: Int = 16777215, mode: Int = 1) async throws -> BiliLikeOutcome {
+    /// The video ID identifies the upload, oid selects the current part.
+    func postDanmaku(bvid: String, cid: UInt64, seconds: Double, text: String,
+                     color: Int, mode: Int) async throws -> DanmakuPost.Outcome {
         guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
             return .notLoggedIn
         }
-        guard let aid = BiliIDConverter.aid(from: bvid) else {
-            throw BiliDirectError.badBvid
-        }
-        let url = URL(string: "https://api.bilibili.com/x/v2/dm/send")!
-        var r = request(url: url, referer: "https://www.bilibili.com/video/\(bvid)/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        guard cid != 0, BiliIDConverter.aid(from: bvid) != nil else { throw BiliDirectError.badBvid }
+        let url = URL(string: "https://api.bilibili.com/x/v2/dm/post")!
+        var r = request(url: url, referer: "https://www.bilibili.com/video/\(bvid)/",
+                        cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        r.httpBody = DanmakuPost.payload(aid: aid, cid: cid, text: text, csrf: jct, color: color, mode: mode).data(using: .utf8)
+        r.httpBody = DanmakuPost.payload(bvid: bvid, cid: cid, seconds: seconds, text: text,
+                                         csrf: jct, color: color, mode: mode).data(using: .utf8)
         let (data, _) = try await session.data(for: r)
-        // 形状与评论同族 {code: 0, ...}；gaia 挑战体没有 code。
-        struct Envelope: Decodable { let code: Int? }
-        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
-            print("DANMAKU-POST challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            return .rejected
+        struct Envelope: Decodable {
+            struct Receipt: Decodable { let dmid: UInt64? }
+            let code: Int
+            let data: Receipt?
         }
-        if code == 0 { return .ok }
-        if code == -101 { return .notLoggedIn }
-        print("DANMAKU-POST reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        return .rejected
+        let result = try JSONDecoder().decode(Envelope.self, from: data)
+        switch result.code {
+        case 0: return .sent(result.data?.dmid)
+        case -101: return .notLoggedIn
+        default: return .rejected
+        }
     }
 
     /// feat 106 关注/取关 UP 主：POST x/relation/modify。与评论/弹幕同族
@@ -2914,16 +2912,18 @@ enum CommentPost {
     }
 }
 
-/// feat 104 发送弹幕 body。oid=cid（dm 接口按分 P 寻址），另带 aid；
-/// fontsize=25 标准；msg 走 jsEncode 承载 CJK。feat 105 发送行升级后
-/// mode/color 由色板与模式行选定（默认仍滚动白），与 DanmakuLayout 的
-/// mode 1-3 滚动/4 底部/5 顶部渲染契约对齐——回显弹幕用发出去的同一
-/// mode/color，彩色立即在 overlay 可见。
 enum DanmakuPost {
-    static func payload(aid: UInt64, cid: UInt64, text: String, csrf: String,
-                        color: Int = 16777215, mode: Int = 1) -> String {
-        let encoded = WbiSign.jsEncode(text)
-        return "aid=\(aid)&cid=\(cid)&msg=\(encoded)&mode=\(mode)&fontsize=25&color=\(color)&csrf=\(csrf)"
+    enum Outcome {
+        case sent(UInt64?)
+        case notLoggedIn, rejected
+    }
+
+    static func payload(bvid: String, cid: UInt64, seconds: Double, text: String, csrf: String,
+                        color: Int = 16777215, mode: Int = 1,
+                        timestamp: Int64 = Int64(Date().timeIntervalSince1970 * 1_000_000)) -> String {
+        let progress = seconds.isFinite ? Int64(min(max(0, seconds * 1_000), Double(Int32.max))) : 0
+        return "type=1&oid=\(cid)&bvid=\(WbiSign.jsEncode(bvid))&progress=\(progress)&msg=\(WbiSign.jsEncode(text))"
+            + "&mode=\(mode)&fontsize=25&color=\(color)&rnd=\(timestamp)&csrf=\(WbiSign.jsEncode(csrf))"
     }
 
     /// feat 105 发送行色板（B 站网页发送框的官方八色，packed RGB）：

@@ -4936,7 +4936,7 @@ extension MusicHomeView {
         // Teardown: rewrite the toggle to its prior value and clear the
         // seed archive net-zero.
         player.setDanmakuHeatOn(heatWasOn)
-        player.danmaku = []
+        player.clearDanmaku()
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("heat probe done restored=\(heatWasOn)")
         // done.txt 随 finalizer 走: 单点兜底移交 108 (fa90ceb 铁律:

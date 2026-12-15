@@ -1122,14 +1122,10 @@ struct CorePlaybackTests {
         precondition(CommentPost.isSendable("") == false, "empty is not sendable")
     }
 
-    /// feat 104 发送弹幕：DanmakuPost 纯函数面。oid=cid（dm 接口按分 P
-    /// 寻址）、mode=1/fontsize=25/color=16777215 与 DanmakuLayout 的滚动
-    /// 渲染契约对齐，msg 走 jsEncode 承载 CJK。feat 105 色板/模式由发送行
-    /// 选定，payload 参数化且默认值保持 104 语义。
     static func danmakuPostChecks() {
-        precondition(DanmakuPost.payload(aid: 170001, cid: 42, text: "hi", csrf: "jct") == "aid=170001&cid=42&msg=hi&mode=1&fontsize=25&color=16777215&csrf=jct", "danmaku body field order")
-        precondition(DanmakuPost.payload(aid: 1, cid: 7, text: "前方高能", csrf: "j") == "aid=1&cid=7&msg=%E5%89%8D%E6%96%B9%E9%AB%98%E8%83%BD&mode=1&fontsize=25&color=16777215&csrf=j", "danmaku body encodes CJK msg")
-        precondition(DanmakuPost.payload(aid: 1, cid: 7, text: "x", csrf: "j", color: 0xFE0302, mode: 5) == "aid=1&cid=7&msg=x&mode=5&fontsize=25&color=16646914&csrf=j", "danmaku body carries picked color/mode")
+        precondition(DanmakuPost.payload(bvid: "BV17x411w7KC", cid: 42, seconds: 12.375, text: "hi", csrf: "jct", timestamp: 8) == "type=1&oid=42&bvid=BV17x411w7KC&progress=12375&msg=hi&mode=1&fontsize=25&color=16777215&rnd=8&csrf=jct", "part and playback position in milliseconds")
+        precondition(DanmakuPost.payload(bvid: "BV1", cid: 7, seconds: 0, text: "前方高能", csrf: "j", timestamp: 1) == "type=1&oid=7&bvid=BV1&progress=0&msg=%E5%89%8D%E6%96%B9%E9%AB%98%E8%83%BD&mode=1&fontsize=25&color=16777215&rnd=1&csrf=j", "danmaku body encodes CJK msg")
+        precondition(DanmakuPost.payload(bvid: "BV1", cid: 7, seconds: -1, text: "x", csrf: "j", color: 0xFE0302, mode: 5, timestamp: 9) == "type=1&oid=7&bvid=BV1&progress=0&msg=x&mode=5&fontsize=25&color=16646914&rnd=9&csrf=j", "danmaku body carries picked color/mode")
         precondition(DanmakuPost.isSendable(" hi ") == true, "trimmed non-empty is sendable")
         precondition(DanmakuPost.isSendable("   ") == false, "whitespace-only is not sendable")
         // feat 105 色板/模式纯函数：八色板三个代表位 + 中文名查询，未知
@@ -1681,22 +1677,22 @@ struct CorePlaybackTests {
     }
 
     /// feat 168 发送者屏蔽: the sender axis — the parser carries the dm
-    /// attribute line's sixth field, the survivesSender gate drops exact
+    /// attribute line's seventh field, the survivesSender gate drops exact
     /// names while an empty sender always survives (the blank-keyword
     /// no-op's mirror), the list panel filters rows by the blocked set,
     /// and the store's toggle round-trips per-sender in an isolated suite.
     static func danmakuSenderChecks() {
         precondition(
-            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,0,U00,101,0", text: "hi")?.sender == "U00",
-            "the parser carries the attribute line's sixth field as the sender"
+            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,1710000000,0,U00,101,0", text: "hi")?.sender == "U00",
+            "the parser carries the attribute line's seventh field as the sender"
         )
         precondition(
-            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,0,,101,0", text: "hi")?.sender == "",
-            "an empty sixth field parses to an empty sender"
+            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,1710000000,0,,101,0", text: "hi")?.sender == "",
+            "an empty seventh field parses to an empty sender"
         )
         precondition(
-            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,0,U00", text: "hi") == nil,
-            "a truncated attribute line missing the dmid drops out"
+            DanmakuParser.danmaku(attrs: "0.5,1,25,16777215,1710000000,0", text: "hi") == nil,
+            "a truncated attribute line missing the sender drops out"
         )
         precondition(
             DanmakuSettings.survivesSender("U00", blocked: []),
@@ -4872,7 +4868,7 @@ struct CorePlaybackTests {
         precondition(DanmakuParser.unescaped("a&amp;b &#39;c&quot;d") == "a&b 'c\"d", "amp decodes last so entity forms survive")
 
         let scrolled = DanmakuParser.danmaku(attrs: "3.2,1,25,255,0,0,0,0", text: "hi")
-        precondition(scrolled == Danmaku(seconds: 3.2, mode: 1, color: 255, text: "hi", sender: "0"), "the parser passes the sixth attr field through as the sender")
+        precondition(scrolled == Danmaku(seconds: 3.2, mode: 1, color: 255, text: "hi", sender: "0"), "the parser passes the seventh attr field through as the sender")
         precondition(DanmakuParser.danmaku(attrs: "3.2,7,25,255,0,0,0,0", text: "hi") == nil, "mode 7 (advanced) is not renderable")
         precondition(DanmakuParser.danmaku(attrs: "3.2,1,25,255,0,0,0,0", text: "  ") == nil, "a blank text is not a comment")
 

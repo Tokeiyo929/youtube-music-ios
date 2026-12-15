@@ -233,7 +233,7 @@ private struct DanmakuSettingsDrawer: View {
     /// session-local state; the drawer only renders the row and hands
     /// the send back through the closure — the keyword block's shape.
     @Binding var danmakuDraft: String
-    @Binding var danmakuSendHint: String?
+    let danmakuSendHint: String?
     let isSendingDanmaku: Bool
     let onSendDanmaku: (Int, Int) -> Void
     /// feat 144 弹幕列表: the playing track's comments, passed down like
@@ -757,13 +757,9 @@ struct VideoFullscreenView: View {
     /// auto-hide countdown stops mattering because the controls are not
     /// rendered at all.
     @State private var isLocked = false
-    /// feat 104 发弹幕: draft/hint are session-local like the drawer's
-    /// chips; the send rides BiliDirectClient.shared like feat 103's
-    /// comments, and a .ok echoes locally at the shifted playhead so the
-    /// sent danmaku is visible immediately (校时 offset shared).
     @State private var danmakuDraft = ""
     @State private var danmakuSendHint: String?
-    @State private var isSendingDanmaku = false
+    @State private var sendingSelection: UUID?
     /// The 密度 cap seeds from the persisted probe channel so a probe can
     /// arm it before this view is first presented (the drawer's own taps
     /// stay session-local, same family as opacity/speed). Re-presenting
@@ -811,36 +807,36 @@ struct VideoFullscreenView: View {
             && !showsDanmakuSettings && model.capturedFrame == nil
     }
 
-    /// feat 104 发弹幕：走 BiliDirectClient 与评论同一 mutations 门禁；
-    /// .ok 时把发出的弹幕回显进 model.danmaku——overlay 渲染在
-    /// DanmakuSettings.shiftedClock 上，回显秒数同轴偏移，校时状态下
-    /// 刚发的弹幕才立刻可见。outcome 驱动抽屉提示行并回报 smoke。
     private func sendDanmaku(color: Int, mode: Int) {
         let text = danmakuDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard DanmakuPost.isSendable(text), !isSendingDanmaku else { return }
-        isSendingDanmaku = true
+        guard !text.isEmpty, sendingSelection == nil else { return }
+        let selection = model.trackSelection
+        let media = model.track.mediaID
+        let seconds = model.livePlaybackSeconds
+        let displayTime = DanmakuSettings.shiftedClock(seconds, offset: model.danmakuTimelineOffset)
+        sendingSelection = selection
         danmakuSendHint = nil
-        let bvid = model.track.bvid
-        let cid = model.track.cid
-        let seconds = DanmakuSettings.shiftedClock(
-            model.elapsedSeconds, offset: model.danmakuTimelineOffset)
         Task { @MainActor in
-            let outcome = (try? await BiliDirectClient.shared.postDanmaku(
-                bvid: bvid, cid: cid, text: text, color: color, mode: mode)) ?? .rejected
-            isSendingDanmaku = false
+            let outcome = try? await BiliDirectClient.shared.postDanmaku(
+                bvid: media.bvid, cid: media.cid, seconds: seconds, text: text, color: color, mode: mode)
+            guard selection == model.trackSelection, selection == sendingSelection else { return }
+            sendingSelection = nil
             switch outcome {
-            case .ok:
+            case .sent(let id):
                 danmakuDraft = ""
-                model.danmaku.append(Danmaku(seconds: seconds, mode: mode, color: color, text: text))
-                model.danmaku.sort { $0.seconds < $1.seconds }
+                let comment = Danmaku(seconds: displayTime, mode: mode, color: color, text: text, dmid: id)
+                model.recordSentDanmaku(comment, selection: selection)
                 danmakuSendHint = "已发送 · \(DanmakuPost.colorName(for: color)) · \(DanmakuPost.modeName(for: mode))"
                 TestHarness.danmakuSendReport?("sent")
             case .notLoggedIn:
-                danmakuSendHint = "未登录：在缓存设置粘贴 SESSDATA 与 bili_jct 后可发弹幕"
+                danmakuSendHint = "请先在「播放设置」的「B 站字幕登录」中登录后再发送"
                 TestHarness.danmakuSendReport?("not-logged-in hint")
             case .rejected:
-                danmakuSendHint = "发送被拒绝（风控或服务端），稍后再试"
+                danmakuSendHint = "弹幕未被接受，请稍后再试"
                 TestHarness.danmakuSendReport?("rejected")
+            case nil:
+                danmakuSendHint = "未能确认发送结果，草稿已保留"
+                TestHarness.danmakuSendReport?("failed")
             }
         }
     }
@@ -963,8 +959,8 @@ struct VideoFullscreenView: View {
                                       // through BiliDirectClient like 103's
                                       // comments.
                                       danmakuDraft: $danmakuDraft,
-                                      danmakuSendHint: $danmakuSendHint,
-                                      isSendingDanmaku: isSendingDanmaku,
+                                      danmakuSendHint: danmakuSendHint,
+                                      isSendingDanmaku: sendingSelection != nil,
                                       onSendDanmaku: { color, mode in sendDanmaku(color: color, mode: mode) },
                                       // feat 144: the list panel renders the
                                       // model's parsed comments and seeks
@@ -1010,6 +1006,10 @@ struct VideoFullscreenView: View {
             if !dragging { clearSurfaceScrub() }
         }
         .onChange(of: model.trackSelection) { _, _ in
+            sendingSelection = nil
+            danmakuDraft = ""
+            danmakuSendHint = nil
+            if showsDanmakuSettings { closeDanmakuSettings() }
             cancelSurfaceScrub()
             lastControlTap = UUID()
         }

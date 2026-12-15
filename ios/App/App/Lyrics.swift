@@ -260,15 +260,25 @@ struct Danmaku: Equatable {
     let color: Int
     let text: String
     var sender: String = ""
-    /// feat 169 弹幕列表合并相同内容: the merged run's size — one means
-    /// the comment stands alone. A var with a default so the memberwise
-    /// initializer keeps compiling every pre-169 construction site (same
-    /// design as Danmaku.sender).
     var dupCount: Int = 1
+    var dmid: UInt64?
+
+    /// Insert after existing comments at this instant, preserving lane order.
+    static func insert(_ comment: Danmaku, into archive: inout [Danmaku]) {
+        if let id = comment.dmid, archive.contains(where: { $0.dmid == id }) { return }
+        var low = 0
+        var high = archive.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if archive[mid].seconds <= comment.seconds { low = mid + 1 }
+            else { high = mid }
+        }
+        archive.insert(comment, at: low)
+    }
 }
 
 /// Parses Bilibili's dm/list.so XML (Foundation-only, core-testable): one
-/// `<d p="time,mode,fontSize,color,pool,sender,dmid">text</d>` per comment.
+/// `<d p="time,mode,fontSize,color,ctime,pool,sender,dmid">text</d>` per comment.
 /// A string scan instead of XMLParser keeps the failure mode total-and-
 /// simple — malformed attributes and empty texts drop out one entry at a
 /// time rather than aborting the whole file.
@@ -292,7 +302,7 @@ enum DanmakuParser {
 
     /// One entry's attribute line + text; nil for truncated attribute
     /// lines (the documented format carries at least
-    /// time,mode,fontSize,color,pool,sender,dmid), unparsable fields,
+    /// time,mode,fontSize,color,ctime,pool,sender,dmid), unparsable fields,
     /// blank texts, and the code/BTS modes (6-9) the player cannot render.
     static func danmaku(attrs: String, text: String) -> Danmaku? {
         let fields = attrs.split(separator: ",", omittingEmptySubsequences: false)
@@ -303,11 +313,9 @@ enum DanmakuParser {
               let color = Int(fields[3]),
               (1...5).contains(mode),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        // The documented attribute line carries the sender in field six
-        // (time,mode,fontSize,color,pool,sender,dmid) — the guard above
-        // requires all seven, so the index is always in bounds.
+        let id = fields.count > 7 ? UInt64(fields[7]) : nil
         return Danmaku(seconds: seconds, mode: mode, color: color, text: text,
-                       sender: String(fields[5]))
+                       sender: String(fields[6]), dmid: id == 0 ? nil : id)
     }
 
     /// The five entities the dm XML actually carries; &amp; last so the

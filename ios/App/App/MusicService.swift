@@ -74,34 +74,19 @@ import AVFoundation
         return nil
     }
 
-    /// Bilibili's danmaku archive for one cid. The list.so body arrives
-    /// deflate-compressed with a declared Content-Encoding, so URLSession
-    /// inflates it transparently and the parser only ever sees plain XML.
-    /// Same failure doctrine as load: any transport/parse problem returns
-    /// [] (an archive with zero comments is a legitimate result too) while
-    /// `note` keeps the distinction on screen for diagnosis. A comment
-    /// archive is static per video, so caching the last archive avoids
-    /// re-fetching on every replay.
-    private var danmakuCache: (cid: UInt64, comments: [Danmaku])?
-    func loadDanmaku(cid: UInt64, note: @escaping (String) -> Void = { _ in }) async -> [Danmaku] {
-        if let cached = danmakuCache, cached.cid == cid { return cached.comments }
+    /// Keep XML parsing off the UI thread. nil means a later visit can retry.
+    nonisolated func loadDanmaku(cid: UInt64) async -> [Danmaku]? {
         var components = URLComponents(string: "https://api.bilibili.com/x/v1/dm/list.so")
         components?.queryItems = [URLQueryItem(name: "oid", value: String(cid))]
-        guard let url = components?.url else { return [] }
+        guard let url = components?.url else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
         request.setValue("youtube-music-ios/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-            note("danmaku transport failed")
-            return []
-        }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { return [] }
-        let parsed = DanmakuParser.parse(data)
-        danmakuCache = (cid, parsed)
-        note("danmaku http=\(status) count=\(parsed.count)")
-        return parsed
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled,
+              data.range(of: Data("</i>".utf8)) != nil else { return nil }
+        return DanmakuParser.parse(data)
     }
 
     func loadSubtitles(bvid: String, cid: UInt64) async throws -> [SubtitleCue] {

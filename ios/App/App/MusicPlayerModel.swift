@@ -166,7 +166,8 @@ final class MusicPlayerModel {
     @ObservationIgnored private var toastDismissal: Task<Void, Never>?
 
     /// The fullscreen overlay's comments for the current video.
-    var danmaku: [Danmaku] = []
+    private(set) var danmaku: [Danmaku] = []
+    @ObservationIgnored private var hasLoadedDanmaku = false
 
     enum SubtitleLoadState {
         case idle, loading, loaded, failed
@@ -1385,6 +1386,7 @@ final class MusicPlayerModel {
             second += 3
         }
         danmaku = seeded
+        hasLoadedDanmaku = true
         note("danmaku seeded n=\(seeded.count)")
     }
 
@@ -1602,12 +1604,25 @@ final class MusicPlayerModel {
         }
     }
 
+    func clearDanmaku() {
+        danmaku = []
+        hasLoadedDanmaku = false
+    }
+
     func loadDanmakuIfNeeded() async {
-        let cid = track.cid
-        guard cid != 0, danmaku.isEmpty else { return }
-        let comments = await musicService.loadDanmaku(cid: cid, note: note)
-        guard !Task.isCancelled, track.cid == cid, danmaku.isEmpty else { return }
-        danmaku = comments
+        let selection = trackSelection
+        guard track.cid != 0, !hasLoadedDanmaku,
+              var archive = await musicService.loadDanmaku(cid: track.cid),
+              !Task.isCancelled, trackSelection == selection, !hasLoadedDanmaku else { return }
+        // A successful send can arrive while the initial archive is loading.
+        for comment in danmaku { Danmaku.insert(comment, into: &archive) }
+        danmaku = archive
+        hasLoadedDanmaku = true
+    }
+
+    func recordSentDanmaku(_ comment: Danmaku, selection: UUID) {
+        guard selection == trackSelection else { return }
+        Danmaku.insert(comment, into: &danmaku)
     }
 
     func loadSubtitlesIfNeeded() async {
@@ -1662,8 +1677,8 @@ final class MusicPlayerModel {
         videoPlayer.pause()
         replaceItem(nil, for: .audio)
         replaceItem(nil, for: .video)
-        if track.cid != target.cid { danmaku = [] }
         if track.mediaID != target.mediaID {
+            clearDanmaku()
             subtitleRequest?.task.cancel()
             subtitleRequest = nil
             subtitleTimeline = SubtitleTimeline([])
