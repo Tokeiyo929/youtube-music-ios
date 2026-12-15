@@ -876,7 +876,7 @@ struct QueueRow: View {
         // empty album name (some catalog rows carry none) hides the
         // album entry.
         Button {
-            Task { await player.cacheTrack(item) }
+            player.downloadTracks([item])
         } label: {
             Label("立即缓存", systemImage: "arrow.down.circle")
         }

@@ -79,7 +79,7 @@ struct CacheView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
-                    .disabled(player.cacheBytesUsed == 0)
+                    .disabled(!player.canClearCache)
                     .accessibilityLabel("缓存操作")
                 }
                 ToolbarItem(placement: .confirmationAction) {

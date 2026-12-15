@@ -1507,7 +1507,7 @@ final class MusicPlayerModel {
         let cached = StreamCache.fileURL(for: track.bvid, cid: track.cid, kind: "audio")
         guard (item.asset as? AVURLAsset)?.url == cached else { return false }
         replaceItem(nil, on: audioPlayer, label: "audio")
-        removeCachedFile(cached.lastPathComponent)
+        audioCache.removeFile(cached.lastPathComponent)
         refreshCacheStats()
         note("cached audio could not open")
         if activePlayer === audioPlayer, isPlaying {
@@ -1661,13 +1661,18 @@ final class MusicPlayerModel {
         streamLoad = nil
     }
 
+    private var streamAudioQuality: Int? {
+        let requested = PlaybackState.resolvedStreamAudioID(requested: preferredAudioQuality,
+                                                            cellular: preferredCellularQuality,
+                                                            isExpensive: pathIsExpensive)
+        return PlaybackState.dataSaverAudioID(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive,
+                                              requested: requested, lowID: BilibiliStreamResolver.dataSaverLowAudioID)
+    }
+
     @discardableResult
     private func requestStreams(force: Bool = false) -> Task<Void, Never>? {
         suppressVideoIfNeeded()
-        let audioQuality = PlaybackState.dataSaverAudioID(
-            dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: PlaybackState.resolvedStreamAudioID(requested: preferredAudioQuality, cellular: preferredCellularQuality, isExpensive: pathIsExpensive),
-            lowID: BilibiliStreamResolver.dataSaverLowAudioID
-        )
+        let audioQuality = streamAudioQuality
         let intent = StreamIntent(selection: trackSelection, mode: mode,
                                   videoQuality: mode == .video ? preferredVideoQuality : nil, audioQuality: audioQuality)
         if let streamLoad, streamLoad.intent == intent { return streamLoad.task }
@@ -3940,33 +3945,12 @@ final class MusicPlayerModel {
         return message
     }
 
-    /// 61's batch download (the 曲库 multi-select 下载 pill): the same
-    /// mirror contract as the removal pill — the pure plan gates the batch,
-    /// here without the playing-row constraint since a download only reads
-    /// the queue. Rows download one at a time through the single
-    /// downloadAudio funnel (already-cached rows short-circuit, free-flow
-    /// seeded rows with cid 0 return false without any network), so the
-    /// loop stays a trickle like the Smart Downloads pass. The toast names
-    /// the requested size; per-row failures stay silent exactly like the
-    /// background warmup.
     func downloadSelected(indices: Set<Int>) {
         guard let plan = PlaybackState.batchDownloadPlan(
             total: queue.count, selection: indices) else { return }
         // Snapshot the rows synchronously: the loop outlives the tap and a
         // concurrent queue edit (移出 pill) could shift indices out of range.
         downloadTracks(plan.map { queue[$0] })
-    }
-
-    func downloadTracks(_ rows: [DemoTrack]) {
-        guard !rows.isEmpty else { return }
-        Task { [weak self] in
-            var finished = 0
-            for row in rows {
-                guard let self else { return }
-                if await self.downloadAudio(for: row) { finished += 1 }
-            }
-            await self?.showAppendToast("已下载 \(finished)/\(rows.count) 首")
-        }
     }
 
     /// YouTube Music's blocked artist (the queue row's long-press menu):
@@ -5103,8 +5087,7 @@ final class MusicPlayerModel {
     /// 下载音质固定档 (feat 154): nil 表示跟随流媒体音质。模型存储属性
     /// 镜像 LocalDownloadQualityStore——Picker Binding 的 get 读属性才
     /// 会触发重渲染, 直读 store 不重渲染 (149 cacheQuotaChoice 同款教
-    /// 训); didSet 是 store 的唯一写入方, downloadAudio 消费点继续直读
-    /// store, 两面天然同步。
+    /// 训); didSet 统一持久化新选择。
     private(set) var downloadQualityTier: Int? = LocalDownloadQualityStore.quality() {
         didSet {
             guard downloadQualityTier != oldValue else { return }
@@ -5125,41 +5108,22 @@ final class MusicPlayerModel {
 
     // MARK: Offline cache stats (Smart Downloads management)
 
-    /// Bytes on disk in Caches/streams; the overflow menu displays it and
-    /// refreshed stats lag one play — the warm finishes asynchronously.
-    private(set) var cacheBytesUsed = 0
-    private(set) var cachedTracks: [StreamCache.TrackSummary] = []
+    private let audioCache = AudioCache()
+    private var precacheTask: Task<Void, Never>?
 
-    func refreshCacheStats() {
-        let entries = StreamCache.directoryEntries()
-        cacheBytesUsed = StreamCache.totalBytes(entries)
-        cachedTracks = StreamCache.groupedSummaries(entries)
-        cachedAudioCids = StreamCache.cachedAudioCids(from: entries)
-    }
+    var cacheBytesUsed: Int { audioCache.bytes }
+    var cachedTracks: [StreamCache.TrackSummary] { audioCache.tracks }
+    var pendingDownloadCount: Int { audioCache.pendingCount }
+    var canClearCache: Bool { cacheBytesUsed > 0 || pendingDownloadCount > 0 || precacheTask != nil }
 
-    private var cachedAudioCids: [String: Set<UInt64>] = [:]
-
-    func isAudioCached(_ track: DemoTrack) -> Bool {
-        cachedAudioCids[track.bvid]?.contains(track.cid) == true
-    }
-
-    func removeCachedTrack(_ id: StreamCache.TrackID) {
-        guard let summary = cachedTracks.first(where: { $0.id == id }) else { return }
-        for entry in summary.entries { removeCachedFile(entry.name) }
-        refreshCacheStats()
-    }
-
-    private func removeCachedFile(_ name: String) {
-        guard StreamCache.remove(name), let entry = StreamCache.parsed(name), entry.kind == "audio" else { return }
-        LocalLoudnessStore.remove(bvid: entry.bvid, cid: entry.cid)
-        LocalSilenceStore.remove(bvid: entry.bvid, cid: entry.cid)
-    }
+    func refreshCacheStats() { audioCache.refresh() }
+    func isAudioCached(_ track: DemoTrack) -> Bool { audioCache.contains(track) }
+    func removeCachedTrack(_ id: StreamCache.TrackID) { audioCache.remove(id) }
 
     func clearStreamCache() {
-        StreamCache.clearAll()
-        LocalLoudnessStore.removeAll()
-        LocalSilenceStore.removeAll()
-        refreshCacheStats()
+        precacheTask?.cancel()
+        precacheTask = nil
+        audioCache.clear()
         note("cache cleared")
     }
 
@@ -5172,8 +5136,7 @@ final class MusicPlayerModel {
         didSet {
             guard cacheQuotaChoice != oldValue else { return }
             LocalCacheQuotaStore.save(cacheQuotaChoice)
-            StreamCache.enforceQuota()
-            refreshCacheStats()
+            audioCache.refresh(enforceQuota: true)
         }
     }
 
@@ -5185,7 +5148,6 @@ final class MusicPlayerModel {
 
     // MARK: Smart pre-cache (Smart Downloads: liked first, then recent)
 
-    private var isPrecaching = false
     /// Wi-Fi-only policy (YouTube Music's download setting): when on, the
     /// background pass parks itself on metered links; manual caching is
     /// never blocked.
@@ -5281,138 +5243,58 @@ final class MusicPlayerModel {
     /// fire twenty playurl resolves back to back at the CDN.
     static let precacheLimit = 20
 
-    /// Warms the audio cache for liked tracks first, then recent history
-    /// (Smart Downloads). Skips already-cached tracks and gaps resolves so
-    /// the CDN sees a trickle, not a burst; a failed resolve just skips that
-    /// track and the next pass tries again. Notes stay quiet — the on-screen
-    /// overlay keeps only the last lines and must not be flooded by a task
-    /// the user never asked for.
-    func precacheAudio() async {
-        guard !isPrecaching else { return }
-        guard StreamCache.precacheAllowed(
-            isExpensive: pathIsExpensive,
-            isConstrained: pathIsConstrained,
-            isAvailable: pathIsAvailable,
-            wifiOnly: isPrecacheWifiOnly
-        ) else {
-            note("precache parked: network policy")
-            return
-        }
-        isPrecaching = true
-        defer { isPrecaching = false }
-        let order = StreamCache.precacheOrder(
-            liked: likedBvids.sorted(),
-            recent: recentBvids,
-            limit: Self.precacheLimit
-        )
-        for bvid in order {
-            guard !Task.isCancelled else { return }
-            if isPlaying, bvid == track.bvid { continue }
-            guard let target = libraryTrack(bvid: bvid) else { continue }
-            _ = await downloadAudio(for: target)
-            try? await Task.sleep(for: .seconds(2))
+    private func kickPrecache() {
+        guard precacheTask == nil else { return }
+        precacheTask = Task {
+            defer { if !Task.isCancelled { precacheTask = nil } }
+            let order = StreamCache.precacheOrder(liked: likedBvids.sorted(), recent: recentBvids,
+                                                  limit: Self.precacheLimit)
+            for bvid in order {
+                guard !Task.isCancelled, StreamCache.precacheAllowed(
+                    isExpensive: pathIsExpensive, isConstrained: pathIsConstrained,
+                    isAvailable: pathIsAvailable, wifiOnly: isPrecacheWifiOnly
+                ) else { return }
+                if isPlaying, bvid == track.bvid { continue }
+                guard let target = libraryTrack(bvid: bvid), !isAudioCached(target) else { continue }
+                _ = await downloadAudio(for: target)
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
     }
 
-    private var pendingAudioDownloads: [URL: Task<Bool, Never>] = [:]
+    /// Capture the generation at tap time, before the first task is scheduled.
+    func downloadTracks(_ rows: [DemoTrack], completion: @escaping () -> Void = {}) {
+        guard !rows.isEmpty else { completion(); return }
+        let generation = audioCache.generation
+        Task {
+            defer { completion() }
+            var finished = 0
+            for row in rows {
+                guard !Task.isCancelled, generation == audioCache.generation else { return }
+                if await downloadAudio(for: row) { finished += 1 }
+            }
+            guard !Task.isCancelled, generation == audioCache.generation else { return }
+            let message: String
+            if finished == 0 {
+                message = "下载时出现问题，请稍后重试"
+            } else if finished < rows.count {
+                message = "\(finished) 首已下载，\(rows.count - finished) 首失败"
+            } else {
+                message = rows.count == 1 ? "已下载「\(rows[0].title)」" : "已下载 \(finished) 首"
+            }
+            await showAppendToast(message)
+        }
+    }
 
-    /// 61's probe evidence: the funnel's in-flight count (the dictionary
-    /// itself stays private to the lock-guarded state). The cid=0 rows
-    /// short-circuit before touching it, so a seeded-queue batch must
-    /// report 0 throughout — the net-zero network proof.
-    var pendingDownloadCount: Int { pendingAudioDownloads.count }
-
-    @discardableResult
     private func downloadAudio(for target: DemoTrack) async -> Bool {
-        let destination = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
-        if StreamCache.has(destination) { return true }
-        guard target.cid != 0 else { return false }
-        if let pending = pendingAudioDownloads[destination] { return await pending.value }
-        let download = Task {
-            // feat 154: an explicit download tier wins; nil (or an invalid
-            // store value) follows the streaming side folded exactly like
-            // requestStreams (data saver included, since a download is a
-            // byte transfer too), and both nil ride the resolver's default.
-            let streamTier = PlaybackState.dataSaverAudioID(
-                dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive, requested: PlaybackState.resolvedStreamAudioID(requested: preferredAudioQuality, cellular: preferredCellularQuality, isExpensive: pathIsExpensive),
-                lowID: BilibiliStreamResolver.dataSaverLowAudioID)
-            let audioID = DownloadQualityPlan.audioID(
-                downloadTier: LocalDownloadQualityStore.quality(),
-                streamTier: streamTier)
-            guard let audio = await musicService.resolveStream(bvid: target.bvid, cid: target.cid, preferredAudioID: audioID, audioOnly: true)?.audioURL else { return false }
-            return await StreamCache.download(from: audio, headers: StreamProxyServer.injectedHeaders, to: destination)
+        let quality = DownloadQualityPlan.audioID(downloadTier: downloadQualityTier,
+                                                 streamTier: streamAudioQuality)
+        return await audioCache.download(target, service: musicService, quality: quality) { [weak self] in
+            guard let self, self.track.mediaID == target.mediaID else { return }
+            self.loudnessAmp = LocalLoudnessStore.linearAmp(
+                bvid: target.bvid, cid: target.cid, enabled: self.isLoudnessNormalizationOn)
+            self.syncPlayerVolume(factor: 1)
         }
-        pendingAudioDownloads[destination] = download
-        let ok = await download.value
-        pendingAudioDownloads[destination] = nil
-        if ok {
-            refreshCacheStats()
-            queueLoudnessAnalysis(for: target, file: destination)
-            queueSilenceAnalysis(for: target, file: destination)
-        }
-        return ok
-    }
-
-    /// feat 155 静音测量 hook: 缓存落地后一次性后台分析 (已测曲目跳过,
-    /// 含"无静音"的空测量)。解码失败静默——未测恒等降级。
-    private func queueSilenceAnalysis(for target: DemoTrack, file: URL) {
-        guard !LocalSilenceStore.isMeasured(bvid: target.bvid, cid: target.cid) else { return }
-        let bvid = target.bvid
-        let cid = target.cid
-        let title = target.title
-        Task.detached(priority: .utility) {
-            // measureAndStore 内部含成功落盘; 失败即无副作用。
-            await SilenceMeter.measureAndStore(bvid: bvid, cid: cid, fileURL: file)
-            let count = LocalSilenceStore.windows(bvid: bvid, cid: cid).count
-            if count > 0 {
-                await MainActor.run {
-                    self.note("静音区间 \(count) 段「\(title)」")
-                }
-            }
-        }
-    }
-
-    /// feat 59 响度测量 hook: 缓存落地后一次性后台分析 (数据源唯一 =
-    /// .audio 缓存文件, 已测曲目跳过)。解码失败静默——未测恒等降级。
-    private func queueLoudnessAnalysis(for target: DemoTrack, file: URL) {
-        guard LocalLoudnessStore.lufs(bvid: target.bvid, cid: target.cid) == nil else { return }
-        let bvid = target.bvid
-        let cid = target.cid
-        let title = target.title
-        Task.detached(priority: .utility) {
-            guard let lufs = await LoudnessMeter.integratedLUFS(of: file) else { return }
-            LocalLoudnessStore.save(bvid: bvid, cid: cid, lufs)
-            await MainActor.run {
-                self.note("响度 \(String(format: "%.1f", lufs)) LUFS「\(title)」")
-                // 正在播这首(缓存先于挂载的预热曲): 立即应用新增益。
-                if self.track.bvid == bvid && self.track.cid == cid {
-                    self.loudnessAmp = LocalLoudnessStore.linearAmp(
-                        bvid: bvid, cid: cid, enabled: self.isLoudnessNormalizationOn)
-                    self.syncPlayerVolume(factor: 1)
-                }
-            }
-        }
-    }
-
-    /// feat 162: 单曲缓存也走 snackbar 回执（YTM download 的"已下载/下载
-    /// 时出现问题"）——此前成败只有 note 日志，行菜单点"立即缓存"失败零
-    /// 反馈。批量路径传 announce:false 静默逐首，由调用方聚合一条回执。
-    @discardableResult
-    func cacheTrack(_ target: DemoTrack, announce: Bool = true) async -> Bool {
-        if await downloadAudio(for: target) {
-            note("已缓存「\(target.title)」")
-            if announce { await showAppendToast("已下载「\(target.title)」") }
-            return true
-        }
-        note("缓存失败 \(target.title)")
-        if announce { await showAppendToast("下载时出现问题，请稍后重试") }
-        return false
-    }
-
-    /// Fires one precache pass off the main flow: catalog load and a fresh
-    /// like both kick it, the guard inside makes reruns inert.
-    func kickPrecache() {
-        Task { await precacheAudio() }
     }
 
     // MARK: 歌单备份导入 (本地文件; 云端备份已下线)
@@ -5672,111 +5554,6 @@ final class MusicPlayerModel {
             bvid: track.bvid, cid: track.cid, enabled: isLoudnessNormalizationOn)
         syncPlayerVolume(factor: 1)
         note("响度目标 → \(Int(value)) LUFS")
-    }
-}
-
-// MARK: - feat 59 响度测量解码壳
-//
-// 把 .audio 缓存文件解码成样本流喂进 LoudnessMath: AVAudioFile 原生 float
-// 格式读, 每声道一路 K 加权滤波, 逐帧跨通道平方和进块累积器。后台 utility
-// 执行, 不碰播放路径; 文件读不到/解码中断/全静音(无块过绝对门)一律 nil,
-// 调用方按"未测"恒等降级。
-enum LoudnessMeter {
-    static func integratedLUFS(of fileURL: URL) async -> Double? {
-        await Task.detached(priority: .utility) {
-            analyze(fileURL)
-        }.value
-    }
-
-    private static func analyze(_ fileURL: URL) -> Double? {
-        guard let file = try? AVAudioFile(forReading: fileURL) else { return nil }
-        let format = file.processingFormat
-        let channels = Int(format.channelCount)
-        guard channels >= 1, format.sampleRate > 0, file.length > 0 else { return nil }
-        var filters = (0..<channels).map { _ in LoudnessKFilter(sampleRate: format.sampleRate) }
-        var accumulator = LoudnessBlockAccumulator(sampleRate: format.sampleRate)
-        // 约 10 秒一块的读取粒度: 内存可控 (立体声 ~4MB), IO 次数不至于碎。
-        let chunkFrames = min(file.length, AVAudioFramePosition(480_000))
-        var position: AVAudioFramePosition = 0
-        while position < file.length {
-            let frames = AVAudioFrameCount(min(chunkFrames, file.length - position))
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
-                  (try? file.read(into: buffer, frameCount: frames)) != nil,
-                  buffer.frameLength > 0 else { return nil }
-            let n = Int(buffer.frameLength)
-            for i in 0..<n {
-                var framePower = 0.0
-                for c in 0..<channels {
-                    let v = filters[c].apply(Double(buffer.floatChannelData![c][i]))
-                    framePower += v * v
-                }
-                accumulator.feed(framePower: framePower)
-            }
-            position += AVAudioFramePosition(buffer.frameLength)
-        }
-        return LoudnessMath.integratedLUFS(blockMeanSquares: accumulator.blockMeanSquares)
-    }
-}
-
-// MARK: - feat 155 静音区间测量解码壳
-//
-// 同一 .audio 缓存文件的第二种读法: 逐 0.5s 窗口累计跨通道均方 (不加 K
-// 加权——阈值按原始线性幅度定标), 喂进 SilenceDetection.windows 合并成
-// 静音区间。成功结果落 LocalSilenceStore (空数组=合法"无静音"测量),
-// 失败不落盘按"未测"降级——与 LoudnessMeter 同族: 不碰播放路径, 后台
-// utility 执行。尾部不满窗丢弃: 把不足窗按整窗记会报出超过曲长的
-// 窗尾, seek 钳到曲长后位置恒 < 窗尾, 构成尾端 seek 回环。
-enum SilenceMeter {
-    /// 窗口粒度 0.5s: 与 minimumSeconds 2.0s 的最小可检区间成 4 窗。
-    static let windowSeconds: Double = 0.5
-
-    static func measureAndStore(bvid: String, cid: UInt64, fileURL: URL) async {
-        let windowSeconds = windowSeconds
-        let windows = await Task.detached(priority: .utility) {
-            analyze(fileURL, windowSeconds: windowSeconds)
-        }.value
-        if let windows = windows {
-            LocalSilenceStore.save(bvid: bvid, cid: cid, windows)
-        }
-    }
-
-    private static func analyze(_ fileURL: URL, windowSeconds: Double) -> [SilenceDetection.Window]? {
-        guard let file = try? AVAudioFile(forReading: fileURL) else { return nil }
-        let format = file.processingFormat
-        let channels = Int(format.channelCount)
-        guard channels >= 1, format.sampleRate > 0, file.length > 0 else { return nil }
-        guard let framesPerWindow = AVAudioFramePosition(exactly: windowSeconds * format.sampleRate),
-              framesPerWindow > 0 else { return nil }
-        let targetPerWindow = Int(framesPerWindow)
-        // 约 10 秒一块的读取粒度, 与 LoudnessMeter 相同的 IO 折中。
-        let chunkFrames = min(file.length, AVAudioFramePosition(480_000))
-        var meanSquares: [Double] = []
-        var blockSum = 0.0
-        var blockFrames = 0
-        var position: AVAudioFramePosition = 0
-        while position < file.length {
-            let frames = AVAudioFrameCount(min(chunkFrames, file.length - position))
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
-                  (try? file.read(into: buffer, frameCount: frames)) != nil,
-                  buffer.frameLength > 0 else { return nil }
-            let n = Int(buffer.frameLength)
-            for i in 0..<n {
-                var framePower = 0.0
-                for c in 0..<channels {
-                    let v = Double(buffer.floatChannelData![c][i])
-                    framePower += v * v
-                }
-                blockSum += framePower
-                blockFrames += 1
-                if blockFrames >= targetPerWindow {
-                    meanSquares.append(blockSum / Double(blockFrames))
-                    blockSum = 0
-                    blockFrames = 0
-                }
-            }
-            position += AVAudioFramePosition(buffer.frameLength)
-        }
-        return SilenceDetection.windows(meanSquares: meanSquares, windowSeconds: windowSeconds)
     }
 }
 

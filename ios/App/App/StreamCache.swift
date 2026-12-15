@@ -33,16 +33,16 @@ enum StreamCache {
         FileManager.default.fileExists(atPath: url.path)
     }
 
-    /// Snapshots the cache directory for stats displays; modified dates are
-    /// not needed here and stale ones keep the compactMap cheap.
-    static func directoryEntries() -> [Entry] {
+    static func directoryEntries(includeDates: Bool = false) -> [Entry] {
+        let keys: [URLResourceKey] = includeDates ? [.fileSizeKey, .contentModificationDateKey] : [.fileSizeKey]
+        let keySet = Set(keys)
         let files = (try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.fileSizeKey]
+            at: directory, includingPropertiesForKeys: keys
         )) ?? []
         return files.compactMap { url in
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+            let values = try? url.resourceValues(forKeys: keySet)
             guard let size = values?.fileSize, size > 0 else { return nil }
-            return Entry(name: url.lastPathComponent, size: size, modified: .distantPast)
+            return Entry(name: url.lastPathComponent, size: size, modified: values?.contentModificationDate ?? .distantPast)
         }
     }
 
@@ -62,26 +62,19 @@ enum StreamCache {
         for url in files { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// Publish the file after a complete download so playback never opens a partial file.
-    @discardableResult
-    static func download(from remote: URL, headers: [String: String], to destination: URL) async -> Bool {
+    /// The transfer leaves a temporary file. Only the cache owner may publish it.
+    static func download(from remote: URL, headers: [String: String]) async -> URL? {
         var request = URLRequest(url: remote)
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        guard let (file, response) = try? await URLSession.shared.download(for: request) else { return false }
-        let manager = FileManager.default
-        defer { try? manager.removeItem(at: file) }
+        guard let (file, response) = try? await URLSession.shared.download(for: request) else { return nil }
         let mime = response.mimeType?.lowercased() ?? ""
         guard !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200,
               !mime.hasPrefix("text/"), !mime.hasSuffix("/json"), !mime.hasSuffix("+json"),
-              let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else { return false }
-        do {
-            try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try manager.moveItem(at: file, to: destination)
-        } catch {
-            return has(destination)
+              let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
+            try? FileManager.default.removeItem(at: file)
+            return nil
         }
-        evict()
-        return has(destination)
+        return file
     }
 
     /// Smart Downloads worklist: liked tracks lead, recent history fills in,
@@ -192,24 +185,5 @@ enum StreamCache {
             total -= entry.size
         }
         return doomed
-    }
-
-    /// Re-run the eviction pass now; the quota picker calls this after a
-    /// cap drop so the directory immediately fits the new choice instead
-    /// of waiting for the next warm.
-    static func enforceQuota() { evict() }
-
-    private static func evict() {
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
-        )) ?? []
-        let entries: [Entry] = files.compactMap { url in
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            guard let size = values?.fileSize, size > 0 else { return nil }
-            return Entry(name: url.lastPathComponent, size: size, modified: values?.contentModificationDate ?? .distantPast)
-        }
-        for name in evictionPlan(entries, capBytes: capacityBytes) {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
-        }
     }
 }

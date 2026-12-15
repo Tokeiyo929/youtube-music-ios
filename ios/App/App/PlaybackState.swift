@@ -1537,7 +1537,7 @@ enum LoudnessMath {
 // MARK: - feat 155 跳过静音
 
 /// 静音区间检测的纯数学件: 窗口均方数组 → 合并后的静音区间, 以及播放
-/// 位置的跳转裁决。与 LoudnessMath 同族——解码壳 (SilenceMeter) 喂窗口
+/// 位置的跳转裁决。与 LoudnessMath 同族——解码壳 (AudioMeasurement) 喂窗口
 /// 均方, 本体不依赖 AVFoundation, 核心车道直接钉测。
 enum SilenceDetection {
     /// 一段静音区间 (秒), [start, end) 左闭右开, 恒 start < end。
