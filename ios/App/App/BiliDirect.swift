@@ -2712,7 +2712,7 @@ enum BiliShortCodeProbe {
 /// member 对象（members[i].member.uname/mid），漂移退化平铺键直接
 /// 挂在条目上。两形都收，uname 缺失置空由解码侧过滤，mid 漂移恒
 /// nil（丢跳转的精确落点不丢高亮面）。
-struct BiliMention: Equatable, Decodable {
+    struct BiliMention: Equatable, Hashable, Decodable {
     let uname: String
     var mid: UInt64? = nil
 
@@ -2733,7 +2733,11 @@ struct BiliMention: Equatable, Decodable {
     }
 }
 
-struct BiliComment: Identifiable, Equatable {
+/// feat 197-fix: Hashable 合成——CommentsView 两处 navigationDestination
+/// (item:)（spaceAuthor=BiliComment、spaceMention=BiliMention）要求 Item:
+/// Hashable;红链时代 core 车道先行挂,app 编译车道从未跑到,潜伏错跨
+/// commit 存活（lane-failure-order 判例）。全成员 Hashable,合成零自定义。
+struct BiliComment: Identifiable, Equatable, Hashable {
     let id: String
     let uname: String
     let avatarURL: URL?
@@ -2756,7 +2760,7 @@ struct BiliComment: Identifiable, Equatable {
 
     /// feat 191: 带图评论的图片附件（content.pictures）。nil/空=纯文
     /// 字行;直接构造(烟测种子)不传时恒 nil,正文照旧只渲染文本。
-    struct ImageAttachment: Equatable, Identifiable {
+    struct ImageAttachment: Equatable, Hashable, Identifiable {
         let url: String
         let width: Int?
         let height: Int?
