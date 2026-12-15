@@ -507,7 +507,7 @@ enum DanmakuSettings {
     /// of repeats stays one row rather than growing an unbounded tail. The
     /// overlay keeps rendering every comment — this only shapes the list
     /// panel, where repeated spam reads as one line plus an "xN" badge.
-    static func mergedByContent(_ danmaku: [Danmaku], window: Double = 30) -> [Danmaku] {
+    static func mergedByContent(_ danmaku: some Sequence<Danmaku>, window: Double = 30) -> [Danmaku] {
         var out: [Danmaku] = []
         for comment in danmaku {
             if let last = out.last,
@@ -521,25 +521,21 @@ enum DanmakuSettings {
         return out
     }
 
-    /// The list panel's rows: the same keyword filter the overlay applies
-    /// (the list never advertises a comment the 屏蔽词 list bans), each
-    /// survivor's onset shifted by the 校时 offset, and the parser's time
-    /// order preserved — a filter over a sorted list stays sorted. Mode
-    /// toggles and density/area caps deliberately don't apply: they shape
-    /// the lane grid, not what the room said.
+    /// Filter before grouping so a blocked sender cannot hide another
+    /// person's comment or inflate its count. Only the list applies grouping.
     static func listRows(_ danmaku: [Danmaku], blocked: [String],
-                         senders: Set<String> = [], offset: Double) -> [DanmakuListRow] {
-        // The list trusts only the walk's own offset steps — a foreign
-        // value sanitizes to 0s here, the same gate the overlay rides —
-        // and a negative shift whose onset lands before zero is dropped:
-        // the clock column never shows a negative time. The default
-        // senders param keeps every pre-168 call site compiling.
-        let sanitized = sanitizedOffset(offset)
-        return danmaku
-            .filter { survivesKeywords($0.text, blocked: blocked) }
-            .filter { survivesSender($0.sender, blocked: senders) }
-            .map { DanmakuListRow(seconds: $0.seconds + sanitized, text: $0.text, color: $0.color, sender: $0.sender, dupCount: $0.dupCount) }
-            .filter { $0.seconds >= 0 }
+                         senders: Set<String> = [], offset: Double, merge: Bool = false) -> [DanmakuListRow] {
+        let shift = sanitizedOffset(offset)
+        let visible = danmaku.lazy.filter {
+            $0.seconds + shift >= 0 && survivesSender($0.sender, blocked: senders)
+                && survivesKeywords($0.text, blocked: blocked)
+        }
+        func row(_ item: Danmaku) -> DanmakuListRow {
+            DanmakuListRow(seconds: item.seconds + shift, text: item.text, color: item.color,
+                           sender: item.sender, dupCount: item.dupCount)
+        }
+        if merge { return mergedByContent(visible).map(row) }
+        return visible.map(row)
     }
 
     /// One comment's opacity: the drawer's setting fades every comment,

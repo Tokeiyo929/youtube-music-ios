@@ -196,13 +196,8 @@ private struct DanmakuOverlayView: View {
     }
 }
 
-/// Bilibili's danmaku settings drawer, re-hosted as a bottom card over the
-/// fullscreen picture: the master toggle plus the stepped opacity/speed
-/// cycles and the three display-mode switches. A standalone struct keeps
-/// the fullscreen view's type-check load flat. Chip rows cycle through
-/// DanmakuSettings' steps — tapping 透明度/速度 steps to the next value and
-/// the chip's label announces where in the cycle it sits.
 private struct DanmakuSettingsDrawer: View {
+    let onClose: () -> Void
     @Binding var showsDanmaku: Bool
     @Binding var opacity: Double
     @Binding var speed: Double
@@ -266,24 +261,61 @@ private struct DanmakuSettingsDrawer: View {
     @State private var danmakuMode = 1
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 8) {
             HStack {
-                Text("弹幕设置")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
+                if showsList {
+                    Button {
+                        showsList = false
+                    } label: {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("返回弹幕设置")
+                }
+                Text(showsList ? "弹幕列表" : "弹幕设置").font(.headline)
                 Spacer()
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { showsDanmaku = false }
-                } label: {
-                    Text(showsDanmaku ? "弹幕开" : "弹幕关")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(showsDanmaku ? .black : .white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(showsDanmaku ? Color.white : Color.white.opacity(0.2), in: Capsule())
+                modeChip(showsDanmaku ? "弹幕开" : "弹幕关", isOn: showsDanmaku) {
+                    showsDanmaku.toggle()
                 }
                 .accessibilityLabel(showsDanmaku ? "关闭弹幕" : "打开弹幕")
+                Button(action: onClose) {
+                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("关闭弹幕面板")
             }
+            .foregroundStyle(.white)
+            if showsList {
+                chipRow(title: "合并相同内容", label: mergeOn ? "开" : "关") { mergeOn.toggle() }
+                danmakuListSection
+            } else {
+                ScrollView {
+                    settings
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.9), in: RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+    }
+
+    private var settings: some View {
+        VStack(spacing: 12) {
+            sendSection
+            Button {
+                showsList = true
+            } label: {
+                HStack {
+                    Text("弹幕列表")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .font(.subheadline)
+            .foregroundStyle(.white)
             chipRow(title: "不透明度", label: DanmakuSettings.opacityLabel(for: opacity)) {
                 opacity = DanmakuSettings.nextOpacity(after: opacity)
             }
@@ -305,61 +337,35 @@ private struct DanmakuSettingsDrawer: View {
             chipRow(title: "高能条", label: heatOn ? "开" : "关") {
                 heatOn.toggle()
             }
-            chipRow(title: "弹幕列表", label: showsList ? "开" : "关") {
-                withAnimation(.easeInOut(duration: 0.15)) { showsList.toggle() }
-            }
-            // feat 169 列表合并相同内容: the collapse toggle only shapes
-            // the list panel below — the overlay keeps rendering every
-            // comment either way.
-            chipRow(title: "合并相同内容", label: mergeOn ? "开" : "关") {
-                mergeOn.toggle()
-            }
-            if showsList {
-                danmakuListSection
-            }
             HStack(spacing: 10) {
                 modeChip("滚动", isOn: allowScrolling) { allowScrolling.toggle() }
                 modeChip("顶部", isOn: allowTop) { allowTop.toggle() }
                 modeChip("底部", isOn: allowBottom) { allowBottom.toggle() }
                 Spacer()
             }
-            sendSection
             keywordSection
         }
-        .padding(20)
-        .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
     }
 
-    /// feat 144 弹幕列表: the playing track's comments as a scrollable
-    /// roster — B站's fullscreen 弹幕列表, hosted inside the drawer. Rows
-    /// carry the comment's on-screen moment (the shared clockText renders
-    /// it m:ss) and its dm color; tapping one seeks the player to that
-    /// moment and collapses the list. DanmakuSettings.listRows applies the
-    /// same keyword filter as the overlay and the 校时 shift; the height
-    /// cap keeps the drawer a bottom card even in a busy room.
     private var danmakuListSection: some View {
-        // feat 169: the merge shapes the source before the shared filter —
-        // merged runs ride the same keyword/sender gates and 校时 shift as
-        // every comment, and the run's head keeps the seek instant.
-        let source = mergeOn ? DanmakuSettings.mergedByContent(danmaku) : danmaku
-        let rows = DanmakuSettings.listRows(source, blocked: keywords, senders: blockedSenders, offset: offset)
+        let rows = DanmakuSettings.listRows(danmaku, blocked: keywords, senders: blockedSenders,
+                                            offset: offset, merge: mergeOn)
         return Group {
             if rows.isEmpty {
-                Text("这条视频还没有弹幕")
+                Text(danmaku.isEmpty ? "这条视频还没有弹幕" : "没有符合当前筛选条件的弹幕")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.6))
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 10)
             } else {
                 ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows.indices, id: \.self) { index in
+                            let row = rows[index]
                             HStack(spacing: 10) {
                                 Button {
-                                    withAnimation(.easeInOut(duration: 0.15)) { showsList = false }
                                     onSeek(row.seconds)
+                                    onClose()
                                 } label: {
                                     HStack(spacing: 10) {
                                         Text(PlaybackState.clockText(row.seconds))
@@ -407,9 +413,9 @@ private struct DanmakuSettingsDrawer: View {
                         }
                     }
                 }
-                .frame(maxHeight: 240)
             }
         }
+        .frame(maxHeight: .infinity)
     }
 
     /// B站's 屏蔽词 block: an input row committing on return or the plus
@@ -606,15 +612,13 @@ private struct DanmakuSettingsDrawer: View {
         onSendDanmaku(color, mode)
     }
 
-    /// One stepped row: the title, then the chip carrying the current
-    /// step's label (stepping cycles, so the chip doubles as the readout).
     private func chipRow(title: String, label: String, step: @escaping () -> Void) -> some View {
-        HStack {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
-            Spacer()
-            Button(action: step) {
+        Button(action: step) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer()
                 Text(label)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.black)
@@ -622,7 +626,10 @@ private struct DanmakuSettingsDrawer: View {
                     .padding(.vertical, 6)
                     .background(Color.white, in: Capsule())
             }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     private func modeChip(_ title: String, isOn: Bool, toggle: @escaping () -> Void) -> some View {
@@ -905,13 +912,14 @@ struct VideoFullscreenView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(16)
                 .transition(.opacity)
-            } else if showsControls {
+            } else if showsControls && !showsDanmakuSettings {
                 controls
                     .simultaneousGesture(TapGesture().onEnded { lastControlTap = UUID() })
                     .transition(.opacity)
             }
             if showsDanmakuSettings {
-                DanmakuSettingsDrawer(showsDanmaku: $showsDanmaku,
+                DanmakuSettingsDrawer(onClose: closeDanmakuSettings,
+                                      showsDanmaku: $showsDanmaku,
                                       // feat 46: opacity/speed round-trip
                                       // through the model's persisted setters,
                                       // so every chip tap lands in
@@ -976,6 +984,8 @@ struct VideoFullscreenView: View {
                                       // same persisted-setter family as 高能条.
                                       mergeOn: Binding(get: { model.danmakuListMerge },
                                                        set: { model.setDanmakuListMerge($0) }) )
+                    .frame(maxWidth: 580)
+                    .padding(.top, 44)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let frame = model.capturedFrame {
@@ -1071,6 +1081,14 @@ struct VideoFullscreenView: View {
         .overlay { PlayerToast().environment(model) }
     }
 
+    private func closeDanmakuSettings() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            showsDanmakuSettings = false
+            showsList = false
+            showsControls = true
+        }
+    }
+
     private var videoGestureSurface: some View {
         GeometryReader { proxy in
             Color.clear
@@ -1078,7 +1096,7 @@ struct VideoFullscreenView: View {
                 .onTapGesture {
                     switch PlaybackState.fullscreenTapPolicy(showsDanmakuSettings: showsDanmakuSettings, isLocked: isLocked) {
                     case .dismissDrawer:
-                        withAnimation(.easeInOut(duration: 0.2)) { showsDanmakuSettings = false }
+                        closeDanmakuSettings()
                     case .toggleControls:
                         withAnimation(.easeInOut(duration: 0.2)) { showsControls.toggle() }
                     case .ignored:
