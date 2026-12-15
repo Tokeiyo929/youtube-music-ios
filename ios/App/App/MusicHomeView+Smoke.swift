@@ -1113,6 +1113,13 @@ extension MusicHomeView {
             // 不吃 208 的 ack)。
             print("HARNESS subtitleLangProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSubtitleLangProbe() }
+        }, subtitleDualProbe: {
+            // 210-subtitle-dual (feat 210 CC 字幕双语对照) 尾窗: 209 移交
+            // 链尾后 209 同构的 note 链证据窗——对照轨吸附秒键+查表命中+
+            // 开关存储腿, 合成 lyrics:[] 轨让双语门三腿齐; 门走 209
+            // restored marker (双门分离铁律, 不吃 209 的 ack)。
+            print("HARNESS subtitleDualProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSubtitleDualProbe() }
         })
     }
 
@@ -7416,7 +7423,102 @@ extension MusicHomeView {
         let finalStored = LocalSubtitleLanguageStore.lan() ?? "nil"
         player.note("subtitle lang probe done restored live=" + finalLive + " stored=" + finalStored + " expected live= stored=nil")
         TestHarness.writeMarker(mode: "smoke", name: "209-subtitle-lang-restored")
-        // 链尾 finishSmoke 由本窗收笔 (208 承接单点兜底铁律)。
+        // 链尾 finishSmoke 已移交 210-subtitle-dual (摘调用不是写注释)。
+    }
+
+    // 210-subtitle-dual (feat 210 CC 字幕双语对照): 209 移交链尾后的双拍
+    // 净零探测——209 同构的 note 链证据窗 (免挂流契约)。等 209 restored
+    // marker (双门分离铁律, 不吃 209 的 ack); 快照队列→换种 bvid=0/cid=0
+    // 且 lyrics:[] 的合成轨 (双语门第一腿要求 worker 歌词为空, 209 的
+    // 合成轨带 base.lyrics 会被门拒)。种主轨字幕行+两行语言清单 (门三腿
+    // 齐), 拍1 模态级钉门 live (dual=true 即三腿合取证据); 拍2 直注已
+    // 吸附对照行 (LyricLine time=主轨 time, 秒键自洽), 开歌词 sheet 拍
+    // 对照面 + 钉查表命中 (subtitleTranslationBySeconds 主轨秒键直读) 与
+    // 开关存储腿 (preference 与 UI toggle 同颗存储)。还原=对照行/主轨行/
+    // 语言行清空 + 收 sheet + 队列快照回写。无网络腿。
+    func runSubtitleDualProbe() async {
+        print("HARNESS subtitleDualProbe: waiting for 209 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("209-subtitle-lang-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 快照→换轨: harnessSnapshotQueue 付 opaque 快照, harnessRestoreQueue
+        // 同门种合成单行 (bvid=0/cid=0/lyrics 空), 曲名 ASCII。
+        let (preRows, preIndex, preTrack) = player.harnessSnapshotQueue()
+        let base = DemoTrack.bilibiliSample
+        let synthetic = DemoTrack(
+            title: "dual",
+            artist: base.artist,
+            album: base.album,
+            artworkURL: base.artworkURL,
+            lyrics: [LyricLine](),
+            bilibiliURL: base.bilibiliURL,
+            bvid: "0",
+            cid: 0,
+            duration: base.duration,
+            version: base.version,
+            lyricsTranslation: base.lyricsTranslation
+        )
+        player.harnessRestoreQueue(storedRows: [synthetic], storedIndex: 0, storedTrack: synthetic)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 种主轨字幕行+两行语言清单 → 双语门三腿齐 (模态级钉门)。
+        player.harnessSeedSubtitleLyrics([
+            LyricLine(time: "00:10.00", text: "p one"),
+            LyricLine(time: "00:20.00", text: "p two"),
+            LyricLine(time: "00:30.00", text: "p three"),
+        ])
+        player.harnessSeedSubtitleLans([
+            BiliDirectClient.BiliSubtitleLanguage(lan: "zh-Hans", lanDoc: "Simplified Chinese"),
+            BiliDirectClient.BiliSubtitleLanguage(lan: "en", lanDoc: "English"),
+        ])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("subtitle dual baseline dual=" + String(player.subtitleDualAvailable) + " lans=" + String(player.subtitleLans.count) + " expected dual=true lans=2")
+        TestHarness.writeMarker(mode: "smoke", name: "210-subtitle-dual")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("210-subtitle-dual") { cont.resume() }
+        }
+        // 拍2: 直注已吸附对照行 (time=主轨 time) → 开歌词 sheet 拍对照面
+        // (开关默认开, sheet @State 初始化即真) + 钉查表命中与开关存储腿
+        // (翻转在 sheet 开着时做, 视图 @State 不随模型翻转, 截图面不受扰)。
+        player.harnessSeedSubtitleTranslationLines([
+            LyricLine(time: "00:10.00", text: "t one"),
+            LyricLine(time: "00:20.00", text: "t two"),
+            LyricLine(time: "00:30.00", text: "t three"),
+        ])
+        LyricsTranslationPreference.set(true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = .lyrics
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let table = player.subtitleTranslationBySeconds
+        let hit1 = table[10.0] ?? "nil"
+        let hit2 = table[20.0] ?? "nil"
+        let toggleBefore = LyricsTranslationPreference.isOn()
+        LyricsTranslationPreference.set(false)
+        let toggleOff = LyricsTranslationPreference.isOn()
+        LyricsTranslationPreference.set(true)
+        let toggleBack = LyricsTranslationPreference.isOn()
+        player.note("subtitle dual table 10=" + hit1 + " 20=" + hit2 + " toggle " + String(toggleBefore) + "->" + String(toggleOff) + "->" + String(toggleBack) + " expected table 10=t one 20=t two toggle true->false->true")
+        TestHarness.writeMarker(mode: "smoke", name: "210-subtitle-dual-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("210-subtitle-dual-2") { cont.resume() }
+        }
+        // 还原净零: 收 sheet → 三种子清空 (count>1 门与双语门同步收回) →
+        // 队列快照回写 (播表+在播曲原样)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessSeedSubtitleTranslationLines([])
+        player.harnessSeedSubtitleLyrics([])
+        player.harnessSeedSubtitleLans([])
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("subtitle dual probe done restored dual=" + String(player.subtitleDualAvailable) + " expected dual=false")
+        TestHarness.writeMarker(mode: "smoke", name: "210-subtitle-dual-restored")
+        // 链尾 finishSmoke 由本窗收笔 (209 承接单点兜底铁律)。
         TestHarness.finishSmoke()
     }
 

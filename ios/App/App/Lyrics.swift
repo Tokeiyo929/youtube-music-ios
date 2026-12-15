@@ -59,6 +59,26 @@ struct LyricLine: Identifiable {
         }.sorted { $0.seconds < $1.seconds }
     }
 
+    /// feat 210 (CC 双语对照): binds each translation line to the primary
+    /// line it overlays — the closest primary line within the strict 0.5s
+    /// window (|delta| < 0.5, so exactly-at-threshold pairs stay unbound
+    /// and drop). Two cue tracks rarely share identical start times
+    /// (millisecond drift between separately-authored streams), while the
+    /// lyrics view looks translations up by the primary line's exact
+    /// seconds, so unbinding by rewriting seconds onto the primary line's
+    /// value is what makes the dictionary lookup hit. Unmatched
+    /// translation lines (interludes, timing disagreements) are dropped —
+    /// the render layer treats a missing key as "no translation for this
+    /// line". Pure function, core-test fixture walks the same entry.
+    static func alignTranslationLines(primary: [LyricLine], translation: [LyricLine]) -> [LyricLine] {
+        guard !primary.isEmpty else { return [] }
+        return translation.compactMap { trans -> LyricLine? in
+            guard let nearest = primary.min(by: { abs($0.seconds - trans.seconds) < abs($1.seconds - trans.seconds) }),
+                  abs(nearest.seconds - trans.seconds) < 0.5 else { return nil }
+            return LyricLine(time: nearest.time, text: trans.text)
+        }
+    }
+
     /// feat 180 锁屏歌词: the text to show on the Lock Screen card for the
     /// line at `index`. Out-of-range and whitespace-only lines (interlude
     /// "♪" placeholders included) yield nil so the card shows nothing

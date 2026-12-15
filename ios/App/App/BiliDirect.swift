@@ -1889,7 +1889,10 @@ final class BiliDirectClient {
     /// pickSubtitleEntry(用户偏好优先)。cid 传 0 时先经 pagelist 自取。
     /// nav 失败直接走 unsigned 老 x/player/v2 降级腿; 结构性坏形(风控
     /// 挑战 HTML)才降级, 合法空清单不算错误。
-    func subtitles(bvid: String, cid cidIn: UInt64) async throws -> (cues: [SubtitleCue], lans: [BiliSubtitleLanguage]) {
+    /// feat 210: 同时回传对照轨 URL(pickTranslationEntry 挑 ≠ 主轨 lan
+    /// 的第一条)——拉不拉对照 JSON 由 Model 层的翻译开关决定, 这里只
+    /// 供数据源, 单轨视频/清单空为 nil。
+    func subtitles(bvid: String, cid cidIn: UInt64) async throws -> (cues: [SubtitleCue], lans: [BiliSubtitleLanguage], translationURL: String?) {
         let cid = cidIn != 0 ? cidIn : try await firstCID(bvid: bvid)
         let cookie = subtitleCookie()
         let key = try? await wbiKeyWithRefresh()
@@ -1906,7 +1909,7 @@ final class BiliDirectClient {
                     // 让 UI 挂"需要登录"而不是静默"暂无歌词"。
                     throw BiliDirectError.needLogin
                 }
-                return (try await pickAndLoad(list.rows), Self.subtitleLangRows(list.rows))
+                return (try await pickAndLoad(list.rows), Self.subtitleLangRows(list.rows), Self.pickTranslationEntry(list.rows, primaryLan: Self.pickSubtitleEntry(list.rows, preferredLan: LocalSubtitleLanguageStore.lan())?.lan)?.subtitleURL)
             }
             let challenge = BiliSearch.isChallenge(data)
             print("SUBTITLE signed decode fail challenge=\(challenge): \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1920,7 +1923,7 @@ final class BiliDirectClient {
         if list.rows.isEmpty, list.needLogin {
             throw BiliDirectError.needLogin
         }
-        return (try await pickAndLoad(list.rows), Self.subtitleLangRows(list.rows))
+        return (try await pickAndLoad(list.rows), Self.subtitleLangRows(list.rows), Self.pickTranslationEntry(list.rows, primaryLan: Self.pickSubtitleEntry(list.rows, preferredLan: LocalSubtitleLanguageStore.lan())?.lan)?.subtitleURL)
     }
 
     /// feat 209: 语言菜单数据源——清单条目折叠成 (lan, lanDoc) 行,
@@ -1954,6 +1957,14 @@ final class BiliDirectClient {
         return list.first(where: { $0.lan.contains("zh") }) ?? list.first
     }
 
+    /// feat 210: 对照轨挑选纯函数——清单里 lan ≠ 主轨 lan 的第一条。
+    /// 主轨 lan 为 nil(清单空/主轨未挑中)或只剩主轨一条(单轨视频,
+    /// 双语无意义)= nil。core 测试 fixture 走同一入口。
+    static func pickTranslationEntry(_ list: [(lan: String, lanDoc: String, subtitleURL: String)], primaryLan: String?) -> (lan: String, lanDoc: String, subtitleURL: String)? {
+        guard let primary = primaryLan else { return nil }
+        return list.first(where: { $0.lan != primary })
+    }
+
     private func pickAndLoad(_ list: [(lan: String, lanDoc: String, subtitleURL: String)]) async throws -> [SubtitleCue] {
         // 挑选策略见 pickSubtitleEntry; 结构对但清单空 = 该视频没有
         // CC, 合法空。
@@ -1961,6 +1972,12 @@ final class BiliDirectClient {
             return []
         }
         return try await subtitleBody(urlString: chosen.subtitleURL)
+    }
+
+    /// feat 210: 对照轨 JSON 拉取——与主轨同一 subtitleBody 解码链,
+    /// MusicService 薄包装的落点。
+    func subtitleTranslationBody(urlString: String) async throws -> [SubtitleCue] {
+        try await subtitleBody(urlString: urlString)
     }
 
     private func subtitleBody(urlString: String) async throws -> [SubtitleCue] {
@@ -1988,20 +2005,26 @@ final class BiliDirectClient {
                 let subtitleURL: String?
                 enum CodingKeys: String, CodingKey { case lan, lanDoc = "lan_doc", subtitleURL = "subtitle_url" }
             }
-            struct Box: Decodable {
+            /// data.subtitle 层——subtitles 清单住这里(真机 2026-12-16
+            /// 实证 data.subtitle.subtitles)。
+            struct InnerBox: Decodable {
                 let subtitles: [Subtitle]?
-                let needLoginSubtitle: Bool?
-                enum CodingKeys: String, CodingKey { case subtitles, needLoginSubtitle = "need_login_subtitle" }
             }
-            let subtitle: Box?
-            enum CodingKeys: String, CodingKey { case subtitle = "data" }
+            /// data 层: need_login_subtitle 挂在 data 一侧, 不在
+            /// data.subtitle 里; 清单要再下一层。
+            struct Box: Decodable {
+                let subtitle: InnerBox?
+                let needLoginSubtitle: Bool?
+                enum CodingKeys: String, CodingKey { case subtitle, needLoginSubtitle = "need_login_subtitle" }
+            }
+            let data: Box?
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
-        let rows: [(lan: String, lanDoc: String, subtitleURL: String)] = (payload.subtitle?.subtitles ?? []).compactMap { row in
+        let rows: [(lan: String, lanDoc: String, subtitleURL: String)] = (payload.data?.subtitle?.subtitles ?? []).compactMap { row in
             guard let subtitleURL = row.subtitleURL else { return nil }
             return (lan: row.lan ?? "", lanDoc: row.lanDoc ?? "", subtitleURL: subtitleURL)
         }
-        return (rows, payload.subtitle?.needLoginSubtitle ?? false)
+        return (rows, payload.data?.needLoginSubtitle ?? false)
     }
 
     /// 解析 aisubtitle JSON: {body: [{from,to,content}]} → SubtitleCue

@@ -74,9 +74,16 @@ import AVFoundation
         return nil
     }
 
-    func loadSubtitles(bvid: String, cid: UInt64) async throws -> (cues: [SubtitleCue], lans: [BiliDirectClient.BiliSubtitleLanguage]) {
+    func loadSubtitles(bvid: String, cid: UInt64) async throws -> (cues: [SubtitleCue], lans: [BiliDirectClient.BiliSubtitleLanguage], translationURL: String?) {
         let result = try await BiliDirectClient.shared.subtitles(bvid: bvid, cid: cid)
-        return (PlaybackState.sanitizedSubtitles(result.cues), result.lans)
+        return (PlaybackState.sanitizedSubtitles(result.cues), result.lans, result.translationURL)
+    }
+
+    /// feat 210: 对照轨 JSON 拉取——与主轨同一净化链, URL 由
+    /// loadSubtitles 的清单腿一并带回(零额外清单请求)。
+    func loadSubtitleTranslation(urlString: String) async throws -> [SubtitleCue] {
+        let cues = try await BiliDirectClient.shared.subtitleTranslationBody(urlString: urlString)
+        return PlaybackState.sanitizedSubtitles(cues)
     }
 
     struct PlayingArchive {

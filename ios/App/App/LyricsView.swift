@@ -137,12 +137,17 @@ struct LyricsView: View {
 
     /// 翻译开关 (YTM 的 lyrics translation toggle): 本曲无翻译数据时整颗
     /// 不渲染。样式沿用校准行的 bordered 胶囊,active 态同 controlButton
-    /// (实白 vs 42% 白)。
+    /// (实白 vs 42% 白)。feat 210: CC 双语同颗开关——worker 歌词无翻译
+    /// 而字幕轨承载歌词面且清单 ≥2 行时同样露面;打开时若对照行还没拉
+    /// (加载时开关是关的)走一次补拉。
     private var translationToggle: some View {
         Button {
             let next = !translationOn
             LyricsTranslationPreference.set(next)
             translationOn = next
+            if next, player.subtitleDualAvailable {
+                Task { await player.loadSubtitleTranslationIfNeeded() }
+            }
         } label: {
             Label("翻译", systemImage: translationOn ? "character.book.closed.fill" : "character.book.closed")
                 .font(.caption.weight(.semibold))
@@ -170,10 +175,15 @@ struct LyricsView: View {
     }
 
     /// 译文按原文行的时间戳索引:渲染时逐行查表,某行没有对应译文
-    /// (远端曲目/部分行缺译)就只渲染原文。
+    /// (远端曲目/部分行缺译)就只渲染原文。feat 210: 歌词面由 CC 字幕
+    /// 承载(track 无 worker 歌词)时改查对照轨行——两轨时间戳已在
+    /// Model 加载时吸附到主轨,同一张表直接命中。
     private var translationBySeconds: [Double: String] {
-        Dictionary(player.track.lyricsTranslation.map { ($0.seconds, $0.text) },
-                   uniquingKeysWith: { first, _ in first })
+        if player.subtitleDualAvailable {
+            return player.subtitleTranslationBySeconds
+        }
+        return Dictionary(player.track.lyricsTranslation.map { ($0.seconds, $0.text) },
+                          uniquingKeysWith: { first, _ in first })
     }
 
     var body: some View {
@@ -247,7 +257,7 @@ struct LyricsView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         lyricCalibrationRow
-                        if !player.track.lyricsTranslation.isEmpty { translationToggle }
+                        if !player.track.lyricsTranslation.isEmpty || player.subtitleDualAvailable { translationToggle }
                         lyricCardButton
                     }
                 }

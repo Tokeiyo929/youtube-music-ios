@@ -180,6 +180,26 @@ final class MusicPlayerModel {
     private(set) var subtitleLans: [BiliDirectClient.BiliSubtitleLanguage] = []
     private(set) var subtitlePreferredLan = LocalSubtitleLanguageStore.lan() ?? ""
 
+    /// feat 210: CC 双语对照——第二轨字幕(≠ 主轨 lan)按主轨时间戳吸附
+    /// 后的对照行。渲染层与 worker 歌词翻译同面(LyricsTimeline 的
+    /// translations 查表), 翻译开关(LyricsTranslationPreference)同颗;
+    /// 对照轨 URL 随主轨清单腿带回, 翻译开关打开时才补拉 JSON。
+    private(set) var subtitleTranslationLines: [LyricLine] = []
+    @ObservationIgnored private var subtitleTranslationURL: String?
+
+    /// feat 210: CC 面双语可用——歌词面正由字幕轨承载(无 worker 歌词)、
+    /// 主轨行已就绪、清单 ≥2 行。翻译开关露面与补拉都看它。
+    var subtitleDualAvailable: Bool {
+        track.lyrics.isEmpty && !subtitleLyrics.isEmpty && subtitleLans.count > 1
+    }
+
+    /// feat 210: 对照行按主轨行时间戳的查表——渲染层与
+    /// track.lyricsTranslation 的 translationBySeconds 同构。
+    var subtitleTranslationBySeconds: [Double: String] {
+        Dictionary(subtitleTranslationLines.map { ($0.seconds, $0.text) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
     /// Repeating the same action restarts its display time without blocking the row.
     func showAppendToast(_ text: String) {
         toastDismissal?.cancel()
@@ -1633,6 +1653,7 @@ final class MusicPlayerModel {
                 let result = try await musicService.loadSubtitles(bvid: media.bvid, cid: media.cid)
                 guard !Task.isCancelled, subtitleRequest?.id == id else { return }
                 if subtitleLans != result.lans { subtitleLans = result.lans }
+                subtitleTranslationURL = result.translationURL
                 let cues = result.cues
                 if subtitleTimeline.isEmpty {
                     subtitleTimeline = SubtitleTimeline(cues)
@@ -1644,6 +1665,7 @@ final class MusicPlayerModel {
                         if lockScreenLyricsOn { syncLiveActivity() }
                     }
                 }
+                await loadSubtitleTranslationIfNeeded()
                 subtitleLoadState = .loaded
             } catch BiliDirectError.needLogin {
                 guard !Task.isCancelled, subtitleRequest?.id == id else { return }
@@ -1658,6 +1680,19 @@ final class MusicPlayerModel {
         await task.value
     }
 
+    /// feat 210: 拉对照轨并按主轨时间戳吸附——URL 随主轨清单腿带回,
+    /// 翻译开关打开且主轨行非空才拉(CC 面), 失败静默(对照是锦上添花,
+    /// 不毁主轨)。行已在(重入)直接返回。
+    func loadSubtitleTranslationIfNeeded() async {
+        guard LyricsTranslationPreference.isOn(), let url = subtitleTranslationURL,
+              !subtitleLyrics.isEmpty, subtitleTranslationLines.isEmpty else { return }
+        guard let cues = try? await musicService.loadSubtitleTranslation(urlString: url), !cues.isEmpty else { return }
+        subtitleTranslationLines = LyricLine.alignTranslationLines(
+            primary: subtitleLyrics,
+            translation: LyricLine.lines(fromSubtitleCues: cues)
+        )
+    }
+
     /// feat 209: 切换 CC 字幕语言——持久化偏好并强制重载同一请求链
     /// (清掉时间线后 loadSubtitlesIfNeeded 放行, pickSubtitleEntry 拿新
     /// 偏好重挑)。bvid=0 的种子曲早退, 重载不会起网络腿。
@@ -1670,6 +1705,7 @@ final class MusicPlayerModel {
         if let pending = subtitleRequest { await pending.task.value }
         subtitleTimeline = SubtitleTimeline([])
         subtitleLyrics = []
+        subtitleTranslationLines = []
         subtitleLoadState = .idle
         await loadSubtitlesIfNeeded()
     }
@@ -1680,6 +1716,22 @@ final class MusicPlayerModel {
     func harnessSeedSubtitleLans(_ rows: [BiliDirectClient.BiliSubtitleLanguage]) {
         subtitleLans = rows
         note("subtitle lans seeded \(rows.map(\.lan).joined(separator: ","))")
+    }
+
+    /// feat 210: smoke 免网络腿种子——直注已吸附的对照行(真曲走
+    /// loadSubtitleTranslationIfNeeded 的拉取+对齐链), probe 侧用同一
+    /// LyricLine(time:text:) 构造, seconds 随 time 字符串自洽。
+    func harnessSeedSubtitleTranslationLines(_ lines: [LyricLine]) {
+        subtitleTranslationLines = lines
+        note("subtitle translation seeded \(lines.count)")
+    }
+
+    /// feat 210: smoke 免网络腿种子——直注主轨字幕行, 双语门
+    /// (subtitleDualAvailable)的「主轨行已就绪」腿在这; 真曲走
+    /// loadSubtitlesIfNeeded 的解码路径。传 [] 即清空, 还原同门。
+    func harnessSeedSubtitleLyrics(_ lines: [LyricLine]) {
+        subtitleLyrics = lines
+        note("subtitle lyrics seeded \(lines.count)")
     }
     #endif
 
@@ -1708,6 +1760,8 @@ final class MusicPlayerModel {
             subtitleRequest = nil
             subtitleTimeline = SubtitleTimeline([])
             subtitleLyrics = []
+            subtitleTranslationLines = []
+            subtitleTranslationURL = nil
             subtitleLoadState = .idle
         }
         track = target

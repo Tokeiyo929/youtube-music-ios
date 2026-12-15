@@ -66,6 +66,7 @@ struct CorePlaybackTests {
         nerdStatsChecks()
         subtitleChecks()
         subtitlePickChecks()
+        subtitleTranslationChecks()
         subtitleLyricLinesChecks()
         lyricCardChecks()
         streamCacheChecks()
@@ -2069,6 +2070,13 @@ struct CorePlaybackTests {
         precondition(list?.rows.count == 3, "every URL-bearing row decodes")
         precondition(list?.rows[0].lanDoc == "English", "lan_doc rides the decode")
         precondition(list?.rows[1].lanDoc == "", "a missing lan_doc folds to blank")
+        // 登录墙形状: need_login_subtitle 挂 data 层, 清单空。
+        let wallJSON = """
+        {"code":0,"data":{"subtitle":{"subtitles":[]},"need_login_subtitle":true}}
+        """
+        let wall = BiliDirectClient.decodeSubtitleList(Data(wallJSON.utf8))
+        precondition(wall?.needLogin == true && wall?.rows.isEmpty == true,
+                     "the login wall reads from the data level")
         let rows = list?.rows ?? []
         let langRows = BiliDirectClient.subtitleLangRows(rows)
         precondition(langRows.map(\.lan) == ["en", "zh-Hans", "ai-zh"], "lang rows keep list order")
@@ -2102,6 +2110,54 @@ struct CorePlaybackTests {
         precondition(LocalSubtitleLanguageStore.lan(defaults: defaults) == nil, "a blank write reads back as no preference")
         LocalSubtitleLanguageStore.clear(defaults: defaults)
         precondition(LocalSubtitleLanguageStore.lan(defaults: defaults) == nil, "a clear leaves no preference")
+    }
+
+    /// feat 210 (CC 双语对照): the translation pick and the line-binding
+    /// mirror. The pick skips the primary lan and folds to nil when nothing
+    /// else remains; the binding overlays each translation line on the
+    /// nearest primary line inside the strict half-second window, keeping
+    /// the primary spelling so the view's exact-seconds lookup hits.
+    static func subtitleTranslationChecks() {
+        let rows: [(lan: String, lanDoc: String, subtitleURL: String)] = [
+            ("zh-Hans", "简体中文", "//z"), ("en", "English", "//e"), ("ko", "한국어", "//k"),
+        ]
+        precondition(BiliDirectClient.pickTranslationEntry(rows, primaryLan: "zh-Hans")?.subtitleURL == "//e",
+                     "the translation is the first non-primary row")
+        precondition(BiliDirectClient.pickTranslationEntry(rows, primaryLan: "en")?.subtitleURL == "//z",
+                     "skipping the primary keeps list order")
+        precondition(BiliDirectClient.pickTranslationEntry(rows, primaryLan: "ko")?.subtitleURL == "//z",
+                     "an unrelated primary still skips only itself")
+        precondition(BiliDirectClient.pickTranslationEntry(rows, primaryLan: nil) == nil,
+                     "a nil primary drops the translation leg")
+        let zhOnly = [rows[0]]
+        precondition(BiliDirectClient.pickTranslationEntry(zhOnly, primaryLan: "zh-Hans") == nil,
+                     "the primary alone leaves no translation")
+        precondition(BiliDirectClient.pickTranslationEntry([], primaryLan: nil) == nil,
+                     "an empty list reads nil and the caller drops the leg")
+
+        let primary = [
+            LyricLine(time: "00:08.00", text: "主行一"),
+            LyricLine(time: "00:20.00", text: "主行二"),
+            LyricLine(time: "00:32.50", text: "主行三"),
+        ]
+        let aligns = LyricLine.alignTranslationLines(
+            primary: primary,
+            translation: [
+                LyricLine(time: "00:08.20", text: "line one"),
+                LyricLine(time: "00:20.30", text: "line two"),
+                LyricLine(time: "00:32.10", text: "line three"),
+                LyricLine(time: "00:41.00", text: "interlude"),
+            ])
+        precondition(aligns.count == 3, "the out-of-window interlude drops")
+        precondition(aligns[0].time == "00:08.00" && aligns[0].text == "line one",
+                     "a close line binds to the nearest primary")
+        precondition(aligns[1].time == "00:20.00", "the binding keeps the primary's spelling")
+        precondition(aligns[2].time == "00:32.50", "a line nearer another primary binds there")
+        precondition(LyricLine.alignTranslationLines(primary: [], translation: [LyricLine(time: "00:08.20", text: "x")]).isEmpty,
+                     "no primary lines means no bindings")
+        let threshold = LyricLine.alignTranslationLines(
+            primary: primary, translation: [LyricLine(time: "00:08.50", text: "edge")])
+        precondition(threshold.isEmpty, "exactly at the 0.5s window stays unbound")
     }
 
     /// feat 100 (B站 CC 字幕当歌词): the cue → lyric-line conversion
