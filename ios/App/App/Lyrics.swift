@@ -352,7 +352,8 @@ enum DanmakuLayout {
     /// and, critically, stays stable as playback advances (an index taken
     /// from the visible window alone would re-lane a comment mid-flight
     /// every time an older one expired).
-    static func entries(on danmaku: [Danmaku], at seconds: Double, window: Double = DanmakuLayout.window) -> [DanmakuEntry] {
+    static func entries(on danmaku: [Danmaku], at seconds: Double, window: Double = DanmakuLayout.window,
+                        limit: Int = 0, include: (Danmaku, Int) -> Bool = { _, _ in true }) -> [DanmakuEntry] {
         guard seconds.isFinite, window > 0 else { return [] }
         var start = 0
         var end = danmaku.count
@@ -368,7 +369,10 @@ enum DanmakuLayout {
         for index in start..<danmaku.count {
             let entry = danmaku[index]
             guard entry.seconds <= seconds else { break }
-            result.append(DanmakuEntry(id: index, comment: entry, lane: index % laneCount, elapsed: seconds - entry.seconds))
+            let lane = index % laneCount
+            guard include(entry, lane) else { continue }
+            result.append(DanmakuEntry(id: index, comment: entry, lane: lane, elapsed: seconds - entry.seconds))
+            if limit > 0 && result.count == limit { break }
         }
         return result
     }

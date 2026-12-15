@@ -63,59 +63,53 @@ final class VideoPlayerView: UIView {
     }
 }
 
-/// Bilibili's signature scrolling overlay for the fullscreen video: a
-/// TimelineView samples the player's real clock ~30 times a second and
-/// re-derives the whole comment set from the pure DanmakuLayout contract —
-/// no per-comment timers, no observed per-comment state, so pausing
-/// (frozen clock freezes every comment) and seeking (elapsed re-derives
-/// from the new position) fall out of the clock for free. Mounts on the
-/// fullscreen cover only: the inline artwork square is too cramped for
-/// drifting text. The overlay never intercepts touches, so the tap
-/// toggling the controls keeps working underneath.
-/// feat 57 CC 字幕: YTM captions ride the bottom of the fullscreen
-/// picture — one scrim-backed line, above the controls, only when the
-/// switch is on and the archive carries cues. 15 fps sampling is plenty
-/// for text that changes at word pace and half the cost of danmaku's 30.
-private struct SubtitleOverlayView: View {
-    let player: AVPlayer
-    let cues: [SubtitleCue]
-    /// The probe restores the queue without remounting a stream, so the
-    /// AVPlayer can carry no item and its clock reads non-finite — the
-    /// core query returns nil for a non-finite head. Fall back to the
-    /// model's timeline clock (0 when paused at the top), which a live
-    /// item never diverges from enough to matter for a caption.
-    let fallbackNow: Double
+/// Keep the clock local to each overlay. Paused playback and buffering
+/// need only a static frame, updated by seeks through the model.
+private struct VideoOverlayClock<Content: View>: View {
+    let model: MusicPlayerModel
+    let fps: Double
+    @ViewBuilder var content: (Double) -> Content
 
     var body: some View {
-        if cues.isEmpty {
-            Color.clear
+        if model.isPlaying && !model.isBuffering {
+            TimelineView(.animation(minimumInterval: 1 / fps)) { _ in
+                content(model.livePlaybackSeconds)
+            }
         } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { _ in
-                let t = player.currentTime().seconds
-                let text = PlaybackState.subtitleCueAt(cues, now: t.isFinite ? t : fallbackNow)
-                if let text {
+            content(model.livePlaybackSeconds)
+        }
+    }
+}
+
+private struct SubtitleOverlayView: View {
+    let model: MusicPlayerModel
+
+    var body: some View {
+        let timeline = model.subtitleTimeline
+        if !timeline.isEmpty {
+            VideoOverlayClock(model: model, fps: 15) { seconds in
+                if let text = timeline.text(at: seconds) {
                     Text(text)
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
                         .padding(.horizontal, 24)
                         .padding(.bottom, 86)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .transition(.opacity)
                         .animation(.easeInOut(duration: 0.2), value: text)
-                } else {
-                    Color.clear
                 }
             }
             .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
         }
     }
 }
 
 private struct DanmakuOverlayView: View {
-    let player: AVPlayer
+    let model: MusicPlayerModel
     let danmaku: [Danmaku]
     /// The settings drawer's live values, passed down so the overlay stays
     /// a pure renderer: the drawer owns the state, this view only obeys.
@@ -154,34 +148,25 @@ private struct DanmakuOverlayView: View {
     private let edgeInset: CGFloat = 12
 
     var body: some View {
-        if danmaku.isEmpty {
-            Color.clear
-        } else {
-            // 30 fps is plenty for drifting text and a third of the cost of
-            // animation-rate sampling.
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
-                // feat 48 弹幕校时: the offset applies as one clock shift
-                // here — every filter downstream (modes, keywords, density,
-                // lanes) keeps operating on the shifted instant.
-                let seconds = DanmakuSettings.shiftedClock(
-                    player.currentTime().seconds, offset: timelineOffset)
-                GeometryReader { proxy in
-                    let entries = DanmakuLayout.entries(on: danmaku, at: seconds, window: window)
-                        .filter { DanmakuSettings.allows(mode: $0.comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom) }
-                        .filter { DanmakuSettings.survivesKeywords($0.comment.text, blocked: blockedKeywords) }
-                        .filter { DanmakuSettings.survivesSender($0.comment.sender, blocked: blockedSenders) }
-                    let areaed = DanmakuSettings.areaCapped(entries, ratio: areaRatio)
-                    let visible = DanmakuSettings.densityCapped(areaed, cap: densityCap)
-                    ZStack {
-                        ForEach(visible, id: \.id) { entry in
-                            commentLabel(for: entry.comment)
-                                .position(position(for: entry, size: proxy.size))
-                        }
+        let lanes = DanmakuSettings.areaLanes(ratio: areaRatio, total: DanmakuLayout.laneCount)
+        VideoOverlayClock(model: model, fps: 30) { now in
+            let seconds = DanmakuSettings.shiftedClock(now, offset: timelineOffset)
+            let visible = DanmakuLayout.entries(on: danmaku, at: seconds, window: window, limit: densityCap) { comment, lane in
+                (comment.mode == 4 || lane < lanes)
+                    && DanmakuSettings.allows(mode: comment.mode, scrolling: allowScrolling, top: allowTop, bottom: allowBottom)
+                    && DanmakuSettings.survivesSender(comment.sender, blocked: blockedSenders)
+                    && DanmakuSettings.survivesKeywords(comment.text, blocked: blockedKeywords)
+            }
+            GeometryReader { proxy in
+                ZStack {
+                    ForEach(visible, id: \.id) { entry in
+                        commentLabel(for: entry.comment)
+                            .position(position(for: entry, size: proxy.size))
                     }
                 }
-                .allowsHitTesting(false)
             }
         }
+        .allowsHitTesting(false)
     }
 
     private func commentLabel(for comment: Danmaku) -> some View {
@@ -873,7 +858,7 @@ struct VideoFullscreenView: View {
             // lane 0 colliding with the status bar when the overlay went
             // edge-to-edge, so the lanes now start below the notch.
             if !model.danmaku.isEmpty, showsDanmaku {
-                DanmakuOverlayView(player: model.videoPlayer, danmaku: model.danmaku,
+                DanmakuOverlayView(model: model, danmaku: model.danmaku,
                                    opacity: model.danmakuOpacity,
                                    window: DanmakuSettings.travelWindow(speedScale: model.danmakuSpeed),
                                    allowScrolling: allowScrolling,
@@ -887,9 +872,7 @@ struct VideoFullscreenView: View {
                                    areaRatio: model.danmakuAreaRatio)
             }
             if model.isSubtitlesOn {
-                SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues,
-                                    fallbackNow: model.elapsedSeconds)
-                    .allowsHitTesting(false)
+                SubtitleOverlayView(model: model)
             }
             if let scrub = surfaceScrub {
                 Text(PlaybackState.scrubBubble(elapsed: scrub.origin, offset: scrub.offset, duration: scrub.duration))

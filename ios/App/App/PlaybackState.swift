@@ -1444,9 +1444,7 @@ struct PlaybackState {
 
     // MARK: - feat 57 CC 字幕
 
-    /// feat 57 CC 字幕 sanitize: 丢非有限/零宽/倒挂窗口与空白文本, 文本
-    /// 去首尾空白, 尾部封顶防病态档案膨胀逐帧查找。保序不排序 —— 查找
-    /// 线性扫取最后命中, 乱序档案天然容忍(后写者胜出)。
+    /// Keep archive order so the last covering cue wins when captions overlap.
     static let subtitleCueCap = 2000
 
     static func sanitizedSubtitles(_ raw: [SubtitleCue]) -> [SubtitleCue] {
@@ -1465,9 +1463,7 @@ struct PlaybackState {
     /// 窗口外读 nil, 非有限播放头读 nil。
     static func subtitleCueAt(_ cues: [SubtitleCue], now: Double) -> String? {
         guard now.isFinite else { return nil }
-        var hit: String?
-        for cue in cues where cue.from <= now && now < cue.to { hit = cue.text }
-        return hit
+        return cues.last { $0.from <= now && now < $0.to }?.text
     }
 }
 
@@ -1477,6 +1473,31 @@ struct SubtitleCue: Equatable {
     let from: Double
     let to: Double
     let text: String
+}
+
+/// Check the ordering once per archive, not on each playback frame.
+struct SubtitleTimeline {
+    private let cues: [SubtitleCue]
+    private let sequential: Bool
+    var isEmpty: Bool { cues.isEmpty }
+
+    init(_ cues: [SubtitleCue]) {
+        self.cues = cues
+        sequential = zip(cues, cues.dropFirst()).allSatisfy { previous, next in previous.to <= next.from }
+    }
+
+    func text(at seconds: Double) -> String? {
+        guard seconds.isFinite else { return nil }
+        guard sequential else { return PlaybackState.subtitleCueAt(cues, now: seconds) }
+        var low = 0
+        var high = cues.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if cues[mid].to <= seconds { low = mid + 1 } else { high = mid }
+        }
+        guard low < cues.count, cues[low].from <= seconds else { return nil }
+        return cues[low].text
+    }
 }
 
 // MARK: - feat 59 响度归一化

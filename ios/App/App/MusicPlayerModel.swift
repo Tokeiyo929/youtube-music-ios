@@ -172,7 +172,7 @@ final class MusicPlayerModel {
         case idle, loading, loaded, failed
     }
 
-    private(set) var subtitleCues: [SubtitleCue] = []
+    private(set) var subtitleTimeline = SubtitleTimeline([])
     private var subtitleLyrics: [LyricLine] = []
     private(set) var subtitleLoadState = SubtitleLoadState.idle
     @ObservationIgnored private var subtitleRequest: (id: UUID, task: Task<Void, Never>)?
@@ -1421,7 +1421,7 @@ final class MusicPlayerModel {
             second += 2.5
             index += 1
         }
-        subtitleCues = seeded
+        subtitleTimeline = SubtitleTimeline(seeded)
         note("subtitles seeded n=\(seeded.count)")
     }
 
@@ -1430,7 +1430,8 @@ final class MusicPlayerModel {
     /// drops the overlay without touching the persisted switch — the next
     /// real load re-fetches through loadSubtitlesIfNeeded.
     func harnessClearSubtitles() {
-        subtitleCues = []
+        subtitleTimeline = SubtitleTimeline([])
+        subtitleLoadState = .idle
         note("subtitles seed cleared")
     }
 
@@ -1610,7 +1611,7 @@ final class MusicPlayerModel {
 
     func loadSubtitlesIfNeeded() async {
         let media = track.mediaID
-        guard media.bvid != "0", media.cid != 0, subtitleCues.isEmpty else { return }
+        guard media.bvid != "0", media.cid != 0, subtitleTimeline.isEmpty, subtitleLoadState != .loaded else { return }
         if let subtitleRequest {
             await subtitleRequest.task.value
             return
@@ -1622,8 +1623,8 @@ final class MusicPlayerModel {
             do {
                 let cues = try await musicService.loadSubtitles(bvid: media.bvid, cid: media.cid)
                 guard !Task.isCancelled, subtitleRequest?.id == id else { return }
-                if subtitleCues.isEmpty {
-                    subtitleCues = cues
+                if subtitleTimeline.isEmpty {
+                    subtitleTimeline = SubtitleTimeline(cues)
                     if track.lyrics.isEmpty {
                         subtitleLyrics = LyricLine.lines(fromSubtitleCues: cues)
                         playbackState.setLyricTimes(subtitleLyrics.map(\.seconds))
@@ -1664,7 +1665,7 @@ final class MusicPlayerModel {
         if track.mediaID != target.mediaID {
             subtitleRequest?.task.cancel()
             subtitleRequest = nil
-            subtitleCues = []
+            subtitleTimeline = SubtitleTimeline([])
             subtitleLyrics = []
             subtitleLoadState = .idle
         }
