@@ -1222,6 +1222,13 @@ extension MusicHomeView {
             // (197 承接 196)。
             print("HARNESS commentFavoriteSortProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCommentFavoriteSortProbe() }
+        }, replyThreadPagingProbe: {
+            // 198-reply-thread-paging (feat 198) 尾窗: 197 移交链尾后注入
+            // 两页楼内行 (楼主行 nestedCount=25, 页1 20 行+页2 5 行), 展开
+            // 拍1 (20/25 药丸在) + 加载更多拍2 (25/25 药丸收敛消失, pn 走
+            // ceil 折算); 还原净零+链尾 finishSmoke (198 承接 197)。
+            print("HARNESS replyThreadPagingProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runReplyThreadPagingProbe() }
         })
     }
 
@@ -7339,8 +7346,8 @@ extension MusicHomeView {
     /// +favoriteComments 镜像同步), 开评论 sheet 直落收藏页签拍 collected
     /// 序 (拍1), 再经 TestHarness.commentFavoriteSortTrigger 点 chip 切
     /// .liked 拍倒序 (拍2, 两序可区分=排序证据); 还原净零: sheet 收起+
-    /// 旗归零+剩余收藏同口撤空, 镜像回 0。done.txt 单点终局承接 (197 承
-    /// 接 196), 链尾最后一只 finishSmoke。
+    /// 旗归零+剩余收藏同口撤空, 镜像回 0。done.txt 单点终局移交 198
+    /// (198 承接 197), finishSmoke 随链尾迁移, 本体只写 restored marker。
     func runCommentFavoriteSortProbe() async {
         // 链门: 196 的 settled marker (双门分离契约)。
         print("HARNESS commentFavoriteSortProbe: waiting for 196 settled marker"); fflush(stdout)
@@ -7397,6 +7404,75 @@ extension MusicHomeView {
         player.note("comment favorite sort probe done restored count=" + String(player.favoriteComments.count) + " expected=0")
         TestHarness.commentFavoriteSortViewOrder = nil
         TestHarness.writeMarker(mode: "smoke", name: "197-comment-favorite-sort-restored")
+    }
+
+    /// 198-reply-thread-paging: 楼中楼分页净零双拍——197 移交链尾后经侧
+    /// 门 replyThreadPageInject 注入两页楼内行 (楼主行 nestedCount=25, 页1
+    /// 20 行+页2 5 行, 行数和=nestedCount 保证药丸第二拍自然收敛), 开评论
+    /// sheet 拍展开后 20/25 药丸在 (拍1), 再经 replyThreadMoreTrigger 加载
+    /// 更多拍 25/25 药丸消失 (拍2, pn 由 ThreadPagePlan ceil 折算, 侧门按
+    /// 序弹页零网络腿); 还原净零: sheet 收起+注入表清空+根行/触发器/出站
+    /// 归零。done.txt 单点终局承接 (198 承接 197), 链尾最后一只 finishSmoke。
+    func runReplyThreadPagingProbe() async {
+        // 链门: 197 的 restored marker (双门分离契约——197 settled 后还有
+        // 收藏撤空还原腿, 等 restored 不等 settled)。
+        print("HARNESS replyThreadPagingProbe: waiting for 197 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("197-comment-favorite-sort-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 注入两页楼内行+楼主行: 侧门键=rpid, 键在=免网络腿, 页序弹尽
+        // 视为空页 (种子保证 20+5=25 恰等于 nestedCount, 两拍内弹尽)。
+        var pageOne: [BiliComment] = []
+        var pageTwo: [BiliComment] = []
+        for i in 0..<20 {
+            pageOne.append(BiliComment(id: "smoke-reply-198-a\(i)", uname: "分页甲\(i)", avatarURL: nil, message: "页一楼内第\(i)条", like: i, action: nil, nestedCount: 0, nested: [], timeText: "1小时前"))
+        }
+        for i in 0..<5 {
+            pageTwo.append(BiliComment(id: "smoke-reply-198-b\(i)", uname: "分页乙\(i)", avatarURL: nil, message: "页二楼内第\(i)条", like: i, action: nil, nestedCount: 0, nested: [], timeText: "2小时前"))
+        }
+        TestHarness.replyThreadPageInject["smoke-rpid-198"] = [pageOne, pageTwo]
+        TestHarness.replyThreadRootRow = BiliComment(id: "smoke-rpid-198", uname: "楼主行", avatarURL: nil, message: "楼中楼分页楼主行", like: 5, action: nil, nestedCount: 25, nested: [], timeText: "3小时前")
+        player.note("reply thread paging seeded pages=2 loaded=0 total=25")
+        // 拍1: 开评论 sheet, 根行插普通列表首位, 行 onAppear 武装展开/
+        // 加载更多触发器 (只根行武装); 触发器幂等展开后拍 20/25。
+        player.presentedSheet = .comments("BV1FT30Orphan0")
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let expandArmed = TestHarness.replyThreadExpandTrigger != nil
+        player.note("reply thread paging expand armed=" + String(expandArmed) + " expected=true")
+        TestHarness.replyThreadExpandTrigger?()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let loadedAfterExpand = TestHarness.replyThreadLoadedRows ?? -1
+        player.note("reply thread paging after expand loaded=" + String(loadedAfterExpand) + " expected=20 pill visible")
+        TestHarness.writeMarker(mode: "smoke", name: "198-reply-thread-paging")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("198-reply-thread-paging") { cont.resume() }
+        }
+        // 拍2: 加载更多触发器 (仅展开态生效), 注入页2 弹出 5 行,
+        // loaded=25=nestedCount → 药丸收敛消失, pn 折算 3 已越界不再取页。
+        let moreArmed = TestHarness.replyThreadMoreTrigger != nil
+        TestHarness.replyThreadMoreTrigger?()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let loadedAfterMore = TestHarness.replyThreadLoadedRows ?? -1
+        player.note("reply thread paging after more loaded=" + String(loadedAfterMore) + " expected=25 pill gone armed=" + String(moreArmed))
+        TestHarness.writeMarker(mode: "smoke", name: "198-reply-thread-paging-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("198-reply-thread-paging-settled") { cont.resume() }
+        }
+        // 还原净零: 收 sheet, 注入表/根行/触发器/出站同口清零。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        TestHarness.replyThreadPageInject = [:]
+        TestHarness.replyThreadRootRow = nil
+        TestHarness.replyThreadExpandTrigger = nil
+        TestHarness.replyThreadMoreTrigger = nil
+        TestHarness.replyThreadLoadedRows = nil
+        player.note("reply thread paging probe done restored inject=0 loaded=nil")
+        TestHarness.writeMarker(mode: "smoke", name: "198-reply-thread-paging-restored")
         TestHarness.finishSmoke()
     }
 

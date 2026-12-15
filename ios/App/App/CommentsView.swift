@@ -586,7 +586,13 @@ struct CommentsView: View {
             // 行留在列表，两张脸同窗可见。
             let seeds = Self.smokeSeedComments()
             pinnedComment = seeds.first
-            comments = Array(seeds.dropFirst())
+            var list = Array(seeds.dropFirst())
+            // feat 198 侧门：楼中楼分页楼主行插普通列表首行（置顶位留给
+            // 194 种子），行内分页/双触发器只在此行武装。
+            if let root = TestHarness.replyThreadRootRow {
+                list.insert(root, at: 0)
+            }
+            comments = list
             nextCursor = nil
             isEnd = true
             allCount = seeds.count
@@ -653,6 +659,9 @@ struct CommentRow: View {
     @State private var isLikingInFlight = false
     // feat 191 点开大图：本行选中的附件，sheet(item:) 呈现。
     @State private var previewPic: BiliComment.ImageAttachment?
+    // feat 198 分页：服务端回执的总行数（注入腿=楼主行 nestedCount），
+    // 加载更多药丸按 ThreadPagePlan 门语义显隐。
+    @State private var threadTotal = 0
 
     init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil, onSeekStamp: ((Int) -> Void)? = nil, onOpenSpace: ((BiliComment) -> Void)? = nil, onOpenMention: ((BiliMention) -> Void)? = nil) {
         self.bvid = bvid
@@ -761,11 +770,22 @@ struct CommentRow: View {
                     onOpenMention?(hit)
                 }
             }
+            // feat 198 同构：楼中楼分页双触发器只在烟测楼主行武装。
+            // 展开触发器幂等（已展开不再折叠，probe 可重入）；加载更多
+            // 仅展开态生效，折叠态调用落回首拉补页。
+            if TestHarness.replyThreadRootRow?.id == comment.id {
+                TestHarness.replyThreadExpandTrigger = { if !isExpanded { toggle() } }
+                TestHarness.replyThreadMoreTrigger = { Task { await loadMoreThread() } }
+            }
         }
         .onDisappear {
             TestHarness.commentLikeTrigger = nil
             TestHarness.commentSpaceTrigger = nil
             TestHarness.commentMentionTrigger = nil
+            if TestHarness.replyThreadRootRow?.id == comment.id {
+                TestHarness.replyThreadExpandTrigger = nil
+                TestHarness.replyThreadMoreTrigger = nil
+            }
         }
     }
 
@@ -979,10 +999,22 @@ struct CommentRow: View {
                 Text("回复加载失败")
                     .font(.caption2)
                     .foregroundStyle(Color.secondary)
-                Button("重试") { Task { await ensureThread() } }
+                Button("重试") { Task { await retryThread() } }
                     .font(.caption2)
                     .buttonStyle(.bordered)
             }
+            .padding(.leading, 32)
+        } else if ThreadPagePlan.hasMore(loaded: visibleReplies.count, total: threadTotal) {
+            // feat 198 加载更多：loaded 追平 total 收敛消失；pn 由已消
+            // 费页数 ceil 折算，半页（25/40）不卡页码。
+            Button {
+                Task { await loadMoreThread() }
+            } label: {
+                Label("加载更多", systemImage: "arrowshape.turn.up.left")
+            }
+            .buttonStyle(.plain)
+            .font(.caption2)
+            .foregroundStyle(Color.secondary)
             .padding(.leading, 32)
         } else {
             Button {
@@ -1012,12 +1044,66 @@ struct CommentRow: View {
         threadFailed = false
         defer { isLoadingThread = false }
         do {
-            let page = try await BiliDirectClient.shared.thread(bvid: bvid, rpid: comment.id)
+            let page = try await loadThreadPage(pn: 1)
             thread = page.comments
+            threadTotal = page.count
+            publishLoadedRows()
             print("THREAD loaded \(page.comments.count) rows root=\(comment.id) count=\(page.count)"); fflush(stdout)
         } catch {
             threadFailed = true
             print("THREAD load fail root=\(comment.id): \(error)"); fflush(stdout)
         }
+    }
+
+    /// feat 198 加载更多：pn 按已消费页数 ceil 折算（半页不卡页码），
+    /// 新页追加到线程尾部；追平 total 后药丸收敛消失。线程尚未展开时
+    /// 落回首拉补页。
+    private func loadMoreThread() async {
+        guard !isLoadingThread else { return }
+        guard thread != nil else {
+            await ensureThread()
+            return
+        }
+        isLoadingThread = true
+        threadFailed = false
+        defer { isLoadingThread = false }
+        let pn = ThreadPagePlan.nextPage(loaded: thread?.count ?? 0)
+        do {
+            let page = try await loadThreadPage(pn: pn)
+            thread = (thread ?? []) + page.comments
+            threadTotal = page.count
+            publishLoadedRows()
+            print("THREAD more pn=\(pn) +\(page.comments.count) rows root=\(comment.id) loaded=\(thread?.count ?? 0)"); fflush(stdout)
+        } catch {
+            threadFailed = true
+            print("THREAD load fail pn=\(pn) root=\(comment.id): \(error)"); fflush(stdout)
+        }
+    }
+
+    /// 198 侧门优先：注入键在位按序弹页（键缺位=真网络腿），两腿共用
+    /// 同一页形状；注入腿的 count 回填楼主行 nestedCount。
+    private func loadThreadPage(pn: Int) async throws -> BiliThreadPage {
+        if TestHarness.replyThreadPageInject[comment.id] != nil {
+            let rows = TestHarness.popReplyThreadPage(rpid: comment.id) ?? []
+            return BiliThreadPage(comments: rows, count: comment.nestedCount)
+        }
+        return try await BiliDirectClient.shared.thread(bvid: bvid, rpid: comment.id, pn: pn)
+    }
+
+    /// 失败重试统一口：首拉失败（线程为空）补拉页 1，加载更多失败
+    /// （线程在位）补拉下一页。
+    private func retryThread() async {
+        if thread == nil {
+            await ensureThread()
+        } else {
+            await loadMoreThread()
+        }
+    }
+
+    /// 198 出站证据：烟测楼主行已展示行数写给 harness（行级 @State
+    /// probe 读不到，只走这条通道）。
+    private func publishLoadedRows() {
+        guard TestHarness.replyThreadRootRow?.id == comment.id else { return }
+        TestHarness.replyThreadLoadedRows = visibleReplies.count
     }
 }

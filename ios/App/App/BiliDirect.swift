@@ -2255,12 +2255,13 @@ final class BiliDirectClient {
 
     /// 楼中楼全量：x/v2/reply/reply 按 root rpid 取一页（免 wbi，
     /// 参数名是 root 不是 rpid——rpid 会回 code 12006）。ps=20 覆盖
-    /// 绝大多数楼，更大楼层后续需要再翻 pn。
-    func thread(bvid: String, rpid: String) async throws -> BiliThreadPage {
+    /// 绝大多数楼；feat 198 pn 翻页（默认首页），调用侧按已展示行数
+    /// 折算下一页页码。
+    func thread(bvid: String, rpid: String, pn: Int = 1) async throws -> BiliThreadPage {
         guard let aid = BiliIDConverter.aid(from: bvid) else {
             throw BiliDirectError.badBvid
         }
-        let url = URL(string: "https://api.bilibili.com/x/v2/reply/reply?type=1&oid=\(aid)&root=\(rpid)&pn=1&ps=20")!
+        let url = URL(string: "https://api.bilibili.com/x/v2/reply/reply?type=1&oid=\(aid)&root=\(rpid)&pn=\(pn)&ps=20")!
         let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
         guard let page = BiliThreadPage.decode(data) else {
             print("THREAD decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)

@@ -862,6 +862,30 @@ enum FavoriteCommentSort: CaseIterable {
     }
 }
 
+/// feat 198 楼中楼分页：ps=20 的页数/下一页页码/药丸可见性纯折叠。
+/// 页码从 1 起；已消费页数按 ceil(loaded/20) 算，容得下半页（第 2 页
+/// 只回 5 行时 loaded=25，下一页仍是 3，floor 直除会把 pn 卡回 2）。
+enum ThreadPagePlan {
+    static let pageSize = 20
+
+    /// total 行要翻几页：0→0，20→1，21→2，40→2，41→3。
+    static func pageCount(total: Int) -> Int {
+        guard total > 0 else { return 0 }
+        return (total + pageSize - 1) / pageSize
+    }
+
+    /// 下一页页码：已消费页数 + 1。loaded=0→1，20→2，25→3，40→3。
+    static func nextPage(loaded: Int) -> Int {
+        pageCount(total: loaded) + 1
+    }
+
+    /// 加载更多药丸可见性：loaded == total 收敛消失；total 缺位（0）
+    /// 恒 false。边界两侧都按门语义（严格 <）。
+    static func hasMore(loaded: Int, total: Int) -> Bool {
+        loaded < total
+    }
+}
+
 /// Older playlists contain bare video IDs. A CID suffix records an exact part.
 struct PlaylistTrackReference {
     let bvid: String

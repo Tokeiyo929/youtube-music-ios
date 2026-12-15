@@ -50,6 +50,7 @@ struct CorePlaybackTests {
         danmakuKeywordStoreChecks()
         favoriteCommentStoreChecks()
         favoriteSortChecks()
+        threadPagePlanChecks()
         reportReasonChecks()
         pinnedCommentChecks()
         commentSpaceMidChecks()
@@ -1591,6 +1592,31 @@ struct CorePlaybackTests {
         precondition(FavoriteCommentSort.sorted([a], by: .liked) == [a], "a single favorite sorts to itself")
         precondition(FavoriteCommentSort.allCases == [.collected, .liked], "the sort chips enumerate collected then liked")
         precondition(FavoriteCommentSort.sorted(disk, by: .liked) == [b, a, c] && disk == [b, a, c], "sorting returns a new array and never mutates the input")
+    }
+
+    /// feat 198 reply-thread load-more paging: the ceil-based page math
+    /// the 加载更多 pill runs on. nextPage must add one to the consumed
+    /// page count (half-page 25/40 → page 3, never floor-divide), and
+    /// hasMore uses the strict < gate so loaded == total collapses the
+    /// pill. Boundary values stay off the pageSize threshold on the
+    /// wrong side of each expectation.
+    static func threadPagePlanChecks() {
+        precondition(ThreadPagePlan.pageCount(total: 0) == 0, "an empty thread has no pages")
+        precondition(ThreadPagePlan.pageCount(total: 1) == 1, "a single row still needs one page")
+        precondition(ThreadPagePlan.pageCount(total: 20) == 1, "an exactly full page stays one page")
+        precondition(ThreadPagePlan.pageCount(total: 21) == 2, "one row past the page size spills to a second page")
+        precondition(ThreadPagePlan.pageCount(total: 40) == 2, "two exactly full pages stay two pages")
+        precondition(ThreadPagePlan.pageCount(total: 41) == 3, "one row past two pages spills to a third page")
+        precondition(ThreadPagePlan.nextPage(loaded: 0) == 1, "the first load targets page 1")
+        precondition(ThreadPagePlan.nextPage(loaded: 20) == 2, "a full consumed page moves to page 2")
+        precondition(ThreadPagePlan.nextPage(loaded: 25) == 3, "a half page keeps the ceil-based page number: 25 rows are 2 consumed pages so next is 3")
+        precondition(ThreadPagePlan.nextPage(loaded: 40) == 3, "two consumed pages move to page 3")
+        precondition(ThreadPagePlan.hasMore(loaded: 0, total: 25), "a fresh expand of a 25-row thread shows the pill")
+        precondition(ThreadPagePlan.hasMore(loaded: 24, total: 25), "one row short of the total still shows the pill")
+        precondition(!ThreadPagePlan.hasMore(loaded: 25, total: 25), "loaded == total collapses the pill (strict <)")
+        precondition(ThreadPagePlan.hasMore(loaded: 25, total: 40), "a half-page thread still has more to load")
+        precondition(!ThreadPagePlan.hasMore(loaded: 40, total: 40), "a fully loaded thread hides the pill")
+        precondition(!ThreadPagePlan.hasMore(loaded: 20, total: 0), "a missing total (0) never offers the pill")
     }
 
     /// Danmaku keyword block (DanmakuSettings.survivesKeywords): the
