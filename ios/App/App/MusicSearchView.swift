@@ -1,4 +1,5 @@
 import AVFoundation
+import ShazamKit
 import Speech
 import SwiftUI
 import UIKit
@@ -117,6 +118,13 @@ struct MusicSearchView: View {
     @State private var liveTranscript = ""
     @State private var voiceFailure: String?
     @State private var voiceEngine: VoiceSearchEngine?
+
+    /// feat 183 听歌识曲面：识曲按钮 → SHManagedSession → 结果卡。
+    /// CI 模拟器没有麦克风也没有 Shazam 服务，种子走 harnessSongMatch
+    /// 在按钮点直落结果卡，与真识别腿同路（同一 parse→verdict 裁定）。
+    @State private var isIdentifying = false
+    @State private var songMatchOutcome: SongMatchPlan.Outcome?
+    @State private var identifyTask: Task<Void, Never>?
 
     /// 最新投稿子分区（YTM New releases 的风格分档）。tids 探针实测
     /// （kw=音乐+pubdate，typename 与标签吻合才收录）：28 全部/31 翻
@@ -318,6 +326,11 @@ struct MusicSearchView: View {
                 if isListening || voiceFailure != nil {
                     voiceStatus
                 }
+                if isIdentifying {
+                    identifyStatus
+                } else if let outcome = songMatchOutcome {
+                    songMatchCard(outcome)
+                }
                 if submittedQuery != nil {
                     searchFilters
                 }
@@ -336,7 +349,10 @@ struct MusicSearchView: View {
         .onChange(of: player.isPlayerPresented) { _, isPresented in
             if isPresented { fieldFocused = false }
         }
-        .onDisappear { stopVoiceSearch() }
+        .onDisappear {
+            stopVoiceSearch()
+            stopIdentification()
+        }
         .onAppear {
             // feat 156 最佳匹配置顶卡: harness 侧门直注行集+query
             // (harnessSearchQuery 契约), 免网络腿直接落结果列表——CI gaia
@@ -396,6 +412,63 @@ struct MusicSearchView: View {
         .padding(.vertical, 6)
     }
 
+    /// feat 183 识曲态条：同构 147 聆听条，单行不高亮。
+    private var identifyStatus: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "music.mic")
+            Text("正在聆听环境音…")
+                .lineLimit(1)
+            Spacer()
+            Button("停止") { stopIdentification() }
+                .foregroundStyle(Color.accentColor)
+        }
+        .font(.footnote)
+        .foregroundStyle(Color.secondary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+
+    /// feat 183 结果卡：可搜=标题/艺人+「搜索这首歌」；不可搜=判词
+    /// 文案只留关闭。识别产物只给确认不直接落词（可能不准）。
+    private func songMatchCard(_ outcome: SongMatchPlan.Outcome) -> some View {
+        VStack(spacing: 8) {
+            if SongMatchPlan.searchText(outcome) != nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "music.note")
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(outcome.title ?? "")
+                            .font(.subheadline).bold().lineLimit(1)
+                        if let artist = outcome.artist, !artist.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Text(artist)
+                                .font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                }
+            } else {
+                let message = SongMatchPlan.verdictText(outcome) ?? "没听出这是什么歌"
+                Label(message, systemImage: outcome.errorMessage == nil ? "questionmark.circle" : "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                if SongMatchPlan.searchText(outcome) != nil {
+                    Button("搜索这首歌") { songMatchSearch(outcome) }
+                        .buttonStyle(.borderedProminent).controlSize(.small)
+                }
+                Button("关闭") { songMatchOutcome = nil }
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(12)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
@@ -414,6 +487,15 @@ struct MusicSearchView: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("语音搜索")
+            Button {
+                if isIdentifying { stopIdentification() } else { startSongIdentification() }
+            } label: {
+                Image(systemName: "music.mic")
+                    .foregroundStyle(isIdentifying ? Color.accentColor : Color.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("听歌识曲")
             if !query.isEmpty {
                 Button {
                     resetSearchResults()
@@ -503,6 +585,43 @@ struct MusicSearchView: View {
         guard !cleaned.isEmpty else { return }
         query = cleaned
         runSearch(cleaned)
+    }
+
+    // MARK: feat 183 听歌识曲
+
+    /// 识曲按钮入口。种子契约（harnessSongMatch）在按钮点消费：
+    /// CI 模拟器没有麦克风与 Shazam 服务，种子直走结果卡与真
+    /// SHManagedSession 结果同路（同一 parse→verdict 裁定）；真路径
+    /// 等 15s 竞争兜底，手动停止只撤旗不覆盖结果。
+    private func startSongIdentification() {
+        guard !isListening, !isIdentifying else { return }  // 与语音搜索互斥
+        songMatchOutcome = nil
+        if let seed = player.harnessSongMatch {
+            player.harnessSongMatch = nil
+            songMatchOutcome = SongMatchPlan.parseSeed(seed)
+            return
+        }
+        isIdentifying = true
+        identifyTask = Task {
+            let outcome = await SongRecognizer.identify()
+            guard isIdentifying else { return }
+            isIdentifying = false
+            songMatchOutcome = outcome
+        }
+    }
+
+    private func stopIdentification() {
+        identifyTask?.cancel()
+        identifyTask = nil
+        isIdentifying = false
+    }
+
+    /// 结果卡的「搜索这首歌」：核心纯函数出词，cleanup 承重同语音
+    /// 搜索收口；词为空（识别产物不可搜）只关卡不动查询。
+    private func songMatchSearch(_ outcome: SongMatchPlan.Outcome) {
+        songMatchOutcome = nil
+        guard let text = SongMatchPlan.searchText(outcome) else { return }
+        acceptTranscript(text)
     }
 
     @ViewBuilder private var resultsList: some View {
@@ -1857,5 +1976,50 @@ final class VoiceSearchEngine {
         task = nil
         request = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+/// feat 183 ShazamKit 包装：类型面封死在这里，core 只见 SongMatchPlan
+/// 三元。SHManagedSession 是 iOS 17+ 的托管识别会话（免 entitlement
+/// 免 delegate 样板），result() await 到 match/noMatch 才返回；15s
+/// 竞争兜底——超时先到按「没听出」收口，后台腿随取消/会话销毁自然
+/// 结束。CI 模拟器无 Shazam 服务，真腿盲区由种子契约覆盖。
+struct SongRecognizer {
+    static func identify() async -> SongMatchPlan.Outcome {
+        let session = SHManagedSession()
+        return await withTaskGroup(of: SongMatchPlan.Outcome.self) { group in
+            group.addTask {
+                do {
+                    let result = try await session.result()
+                    return SongRecognizer.map(result)
+                } catch {
+                    return SongMatchPlan.Outcome(title: nil, artist: nil,
+                                                 errorMessage: error.localizedDescription)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil)
+            }
+            let first = await group.next() ?? SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil)
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// SHManagedSession.Result 三 case 平面化。mediaItems 取第一个；
+    /// notApplicable 不解构关联值（case 有无关联值两头兼容）。
+    private static func map(_ result: SHManagedSession.Result) -> SongMatchPlan.Outcome {
+        switch result {
+        case .match(let match):
+            let item = match.mediaItems.first
+            return SongMatchPlan.Outcome(title: item?.title, artist: item?.artist, errorMessage: nil)
+        case .noMatch:
+            return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil)
+        case .notApplicable:
+            return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: "此环境无法识别")
+        @unknown default:
+            return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: "未知识别结果")
+        }
     }
 }

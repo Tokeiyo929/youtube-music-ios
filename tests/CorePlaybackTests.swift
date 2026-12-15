@@ -168,6 +168,7 @@ struct CorePlaybackTests {
         uniquePlaylistNameChecks()
         playbackInfoSnapshotChecks()
         favSyncScheduleChecks()
+        songMatchPlanChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -189,6 +190,30 @@ struct CorePlaybackTests {
         precondition(!FavSyncSchedule.shouldRun([staleOne], now: now, autoOn: false), "关闸不得跑")
         precondition(!FavSyncSchedule.shouldRun([], now: now, autoOn: true), "零绑定不得跑")
         precondition(FavSyncSchedule.shouldRun([fresh, staleTwo], now: now, autoOn: true), "开关开+有陈账才跑")
+    }
+
+    /// feat 183 识曲裁定面：种子三支("t|a" 拆对 / "err|" 归失败 /
+    /// "__nomatch__" 空手)；搜索词「标题 艺人」+ trim 承重 + 标题空
+    /// 没得搜；判词三支走"可搜=成功"单一定义(成功但字段全空的形状
+    /// 自动归未识别，不出现空白结果卡)。
+    static func songMatchPlanChecks() {
+        let seeded = SongMatchPlan.parseSeed("晴天|周杰伦")
+        precondition(seeded.title == "晴天" && seeded.artist == "周杰伦", "种子 t|a 拆对")
+        let bare = SongMatchPlan.parseSeed("晴天")
+        precondition(bare.title == "晴天" && bare.artist == nil, "无分隔符整串归标题")
+        let failure = SongMatchPlan.parseSeed("err|网络中断")
+        precondition(failure.title == nil && failure.errorMessage == "网络中断", "err| 前缀归失败")
+        let noMatch = SongMatchPlan.parseSeed("__nomatch__")
+        precondition(noMatch.title == nil && noMatch.errorMessage == nil, "__nomatch__ 空手归未识别")
+        precondition(SongMatchPlan.searchText(seeded) == "晴天 周杰伦", "双参齐组「标题 艺人」")
+        precondition(SongMatchPlan.searchText(SongMatchPlan.parseSeed("晴天| ")) == "晴天", "艺人纯空白当无艺人")
+        precondition(SongMatchPlan.searchText(SongMatchPlan.parseSeed(" 晴天 ")) == "晴天", "标题 trim 承重")
+        precondition(SongMatchPlan.searchText(SongMatchPlan.parseSeed("|周杰伦")) == nil, "标题空=没得搜")
+        precondition(SongMatchPlan.searchText(noMatch) == nil, "未识别无搜索词")
+        precondition(SongMatchPlan.verdictText(seeded) == nil, "可搜=成功面无文案")
+        precondition(SongMatchPlan.verdictText(failure) == "识别失败：网络中断", "失败带说明")
+        precondition(SongMatchPlan.verdictText(noMatch) == "没听出这是什么歌", "无 match 落未识别")
+        precondition(SongMatchPlan.verdictText(SongMatchPlan.parseSeed("err|  ")) == "识别失败：服务不可用", "err 空说明落兜底文案")
     }
 
     /// feat 181 快照查询面：三支文案按门语义钉（空白标题→没有；

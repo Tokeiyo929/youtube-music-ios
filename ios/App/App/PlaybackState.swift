@@ -1937,3 +1937,58 @@ enum FavSyncSchedule {
         autoOn && !stale(bindings, now: now).isEmpty
     }
 }
+
+// MARK: - feat 183 听歌识曲 (ShazamKit)
+
+/// 识曲结果的平面化裁定。ShazamKit 类型(SHManagedSession/SHMatch/
+/// SHMediaItem)全封在 app target 的 SongRecognizer wrapper 里，core
+/// 只见 (title, artist, errorMessage) 三元——真识别腿与 CI 种子腿
+/// 共用同一套裁定：搜索词统一产出，成功判词归 nil。
+enum SongMatchPlan {
+    struct Outcome {
+        var title: String?
+        var artist: String?
+        var errorMessage: String?
+    }
+
+    /// CI 种子腿的形状解析："标题|艺人" / "err|说明" / "__nomatch__"。
+    /// 与真腿同落 Outcome，只差数据来源。
+    static func parseSeed(_ seed: String) -> Outcome {
+        let s = seed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s == "__nomatch__" {
+            return Outcome(title: nil, artist: nil, errorMessage: nil)
+        }
+        if s.hasPrefix("err|") {
+            let message = String(s.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return Outcome(title: nil, artist: nil, errorMessage: message.isEmpty ? "服务不可用" : message)
+        }
+        if let bar = s.firstIndex(of: "|") {
+            let title = String(s[..<bar]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let artist = String(s[s.index(after: bar)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return Outcome(title: title.isEmpty ? nil : title,
+                           artist: artist.isEmpty ? nil : artist,
+                           errorMessage: nil)
+        }
+        return Outcome(title: s.isEmpty ? nil : s, artist: nil, errorMessage: nil)
+    }
+
+    /// 搜索词：「标题 艺人」(标题在前艺人消歧，中文场景)。标题空/全
+    /// 空白 = nil(没得搜)；trim 承重——SHMediaItem 字段可能带尾空白。
+    static func searchText(_ outcome: Outcome) -> String? {
+        let title = (outcome.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let artist = (outcome.artist ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return artist.isEmpty ? title : "\(title) \(artist)"
+    }
+
+    /// 三支人话判词：可搜词 = 成功面不吃文案；失败带说明；无 match 落
+    /// 「没听出」。成功单一定义走 searchText 非 nil，识别成功但字段
+    /// 全空的形状自动归未识别，不会出现空白结果卡。
+    static func verdictText(_ outcome: Outcome) -> String? {
+        if searchText(outcome) != nil { return nil }
+        if let message = outcome.errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+            return "识别失败：\(message)"
+        }
+        return "没听出这是什么歌"
+    }
+}

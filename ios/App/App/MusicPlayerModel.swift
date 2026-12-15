@@ -672,6 +672,14 @@ final class MusicPlayerModel {
     /// recognition result. nil leaves the real recognizer path untouched.
     var harnessVoiceTranscript: String?
 
+    /// Test-only: feat 183's song-recognition seed (same family as
+    /// harnessVoiceTranscript, consumed at its own button entry). The CI
+    /// simulator has no mic and no ShazamKit service, so the entry routes
+    /// the seeded "title|artist" / "err|reason" / "__nomatch__" shape
+    /// through the same parse→verdict→card path as a real SHManagedSession
+    /// result. nil leaves the real listener untouched.
+    var harnessSongMatch: String?
+
     /// Test-only: 135-region-chart's region ranking seed (the
     /// harnessSearchQuery contract — armed before the chip tap,
     /// consumed exactly once by the region chip's load path). nil leaves
