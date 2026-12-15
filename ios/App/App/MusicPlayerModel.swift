@@ -2838,6 +2838,10 @@ final class MusicPlayerModel {
         }
     }
 
+    func playlistTracks(_ entries: [BiliPlaylistEntry], album: String) -> [DemoTrack] {
+        entries.map { searchTrack($0.item, cid: $0.cid, album: album, page: $0.page) }
+    }
+
     func playlistTracks(name: String) -> [DemoTrack] {
         playlistEntries(playlistKeys(name)).map(\.track)
     }
@@ -2890,7 +2894,7 @@ final class MusicPlayerModel {
     /// in season order under the playlist share's layout — the artist
     /// share's sibling, only the header's kind word differs.
     func seasonShareText(_ season: BiliSeason) -> String {
-        let rows = season.items.map { (title: $0.title, artist: $0.author) }
+        let rows = season.items.map { (title: $0.item.title, artist: $0.item.author) }
         return PlaybackState.seasonShareText(name: season.title, rows: rows)
     }
 

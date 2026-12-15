@@ -5552,10 +5552,8 @@ extension MusicHomeView {
             BiliSearchItem(bvid: "BV1probeSeason03", title: "probe season ep three", author: "probe uploader",
                            durationSeconds: 198, pic: nil, play: 5000),
         ]
-        let cids: [String: UInt64] = [
-            "BV1probeSeason01": 9101, "BV1probeSeason02": 9102, "BV1probeSeason03": 9103,
-        ]
-        let season = BiliSeason(id: 136, title: "probeSeasonSet", items: seasonItems, cids: cids)
+        let entries = seasonItems.enumerated().map { BiliPlaylistEntry(item: $0.element, cid: UInt64(9101 + $0.offset)) }
+        let season = BiliSeason(id: 136, title: "probeSeasonSet", items: entries)
         player.presentedSheet = .season(season)
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         player.note("season sheet presented rows=3")
@@ -5568,9 +5566,7 @@ extension MusicHomeView {
         // tracks:), probe 复算 uniqueName 锚定新歌单名, .playlist sheet
         // 拍落表结果 (3 行全在)。
         print("HARNESS seasonSaveProbe: beat2 createPlaylist"); fflush(stdout)
-        let tracks = seasonItems.map {
-            player.searchTrack($0, cid: cids[$0.bvid] ?? 0, album: season.title, page: nil)
-        }
+        let tracks = player.playlistTracks(entries, album: season.title)
         let expected = LocalPlaylistStore.uniqueName(for: season.title, existing: Set(player.playlists.map(\.name)))
         let added = player.createPlaylist(named: season.title, tracks: tracks)
         let savedRow = player.playlists.first { $0.name == expected }
@@ -5619,12 +5615,10 @@ extension MusicHomeView {
             BiliSearchItem(bvid: "BV1probeSection03", title: "probe section behind scene", author: "probe uploader",
                            durationSeconds: 198, pic: nil, play: 5000),
         ]
-        let cids: [String: UInt64] = [
-            "BV1probeSection01": 13701, "BV1probeSection02": 13702, "BV1probeSection03": 13703,
-        ]
-        let season = BiliSeason(id: 137, title: "probeSectionSet", items: items, cids: cids, sections: [
-            BiliSeasonSection(title: "正片", items: [items[0], items[1]]),
-            BiliSeasonSection(title: "花絮", items: [items[2]]),
+        let entries = items.enumerated().map { BiliPlaylistEntry(item: $0.element, cid: UInt64(13701 + $0.offset)) }
+        let season = BiliSeason(id: 137, title: "probeSectionSet", items: entries, sections: [
+            BiliSeasonSection(title: "正片", indices: 0..<2),
+            BiliSeasonSection(title: "花絮", indices: 2..<3),
         ])
         player.presentedSheet = .season(season)
         try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -5704,8 +5698,8 @@ extension MusicHomeView {
                            durationSeconds: 512, pic: nil, play: 700),
         ]
         TestHarness.harnessSpaceSeason = BiliSeason(
-            id: 401, title: "probe season one", items: openItems,
-            cids: ["BV1probeOpen01": 13801, "BV1probeOpen02": 13802])
+            id: 401, title: "probe season one",
+            items: openItems.enumerated().map { BiliPlaylistEntry(item: $0.element, cid: UInt64(13801 + $0.offset)) })
         var openReport = "open-missing"
         var openResumed = false
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -6485,15 +6479,14 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
 
         // 合成整季 (138 拍2 同构): 2 集非空 items, 锚 bvid=首集。
-        let probeSeason = BiliSeason(
-            id: 15901, title: "probe season one",
-            items: [
+        let probeItems = [
                 BiliSearchItem(bvid: "BV1probeOpen01", title: "probe season ep one", author: "probe uploader",
                                durationSeconds: 240, pic: nil, play: 900),
                 BiliSearchItem(bvid: "BV1probeOpen02", title: "probe season ep two", author: "probe uploader",
                                durationSeconds: 512, pic: nil, play: 700),
-            ],
-            cids: ["BV1probeOpen01": 15901, "BV1probeOpen02": 15902])
+        ]
+        let probeSeason = BiliSeason(id: 15901, title: "probe season one",
+            items: probeItems.enumerated().map { BiliPlaylistEntry(item: $0.element, cid: UInt64(15901 + $0.offset)) })
         TestHarness.harnessSpaceSeason = probeSeason
 
         // 拍1: 合集 sheet 面——完成键+溢出菜单同位冻结 (直挂种子, 零网络)。

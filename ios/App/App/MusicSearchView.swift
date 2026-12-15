@@ -952,24 +952,12 @@ struct SeasonDetailView: View {
     @State private var savedAsPlaylist = false
 
     var body: some View {
-        // feat 159 the page hosts its own NavigationStack (feat 157's
-        // lesson: every presentation site is a bare sheet, so a page-owned
-        // stack is the only host that keeps the toolbar alive at every
-        // call site with zero call-site changes).
+        let tracks = player.playlistTracks(season.items, album: season.title)
         NavigationStack {
         List {
             Section {
-                // feat 127 合集批量动作：分P页 (PagesDetailView) 同款
-                // PlaylistPlaybackActions——播放全部/随机/入队/缓存
-                // 一排全给。合集=专辑对应物，行 cids 在 view 响应里现成，
-                // 动作面零新增网络。
-                PlaylistPlaybackActions(tracks: tracks) {
-                    dismiss()
-                }
+                PlaylistPlaybackActions(tracks: tracks) { dismiss() }
             }
-            // feat 136 合集存为歌单：整条合集一键落成本地歌单，歌单名
-            // 取合集标题、重名自动挪 " (n)"。YTM 专辑页 "保存到资料库"
-            // 的对应物——本 app 的落地面是 LocalPlaylistStore。
             Section {
                 Button {
                     let added = player.createPlaylist(named: season.title, tracks: tracks)
@@ -981,30 +969,8 @@ struct SeasonDetailView: View {
                 }
                 .disabled(tracks.isEmpty || savedAsPlaylist)
             }
-            if season.sections.count > 1 {
-                // feat 137 合集分节导航：≥2 个非空分节按分节拆 List
-                // Section，分节名做 header；分节名缺失兜底「第 n 节」。
-                // 行播放按 bvid+cid 自解析，拆分节不影响入队/播控。
-                ForEach(Array(season.sections.enumerated()), id: \.offset) { index, section in
-                    Section {
-                        ForEach(section.items, id: \.bvid) { item in
-                            RemoteTrackRow(item: item, cid: season.cids[item.bvid], album: season.title,
-                                           showsPlayCount: false, afterPlay: { dismiss() })
-                        }
-                    } header: {
-                        Text(section.title.isEmpty ? "第 \(index + 1) 节" : section.title)
-                    }
-                }
-            } else {
-                Section {
-                    ForEach(season.items, id: \.bvid) { item in
-                        RemoteTrackRow(item: item, cid: season.cids[item.bvid], album: season.title,
-                                       showsPlayCount: false, afterPlay: { dismiss() })
-                    }
-                } header: {
-                    Text("\(season.items.count) 集")
-                }
-            }
+            RemotePlaylistRows(entries: season.items, tracks: tracks, album: season.title,
+                               sections: season.sections, showsPageNumbers: false)
         }
         .listStyle(.plain)
         .navigationTitle(season.title)
@@ -1028,11 +994,11 @@ struct SeasonDetailView: View {
                     ShareLink(item: player.seasonShareText(season)) {
                         Label("分享", systemImage: "square.and.arrow.up")
                     }
-                    ShareLink(item: AppDeepLink.season(season.items.first?.bvid ?? "")) {
+                    ShareLink(item: AppDeepLink.season(season.items.first?.item.bvid ?? "")) {
                         Label("App 内链接", systemImage: "app")
                     }
                     Button {
-                        player.copySeasonLink(season.items.first?.bvid ?? "")
+                        player.copySeasonLink(season.items.first?.item.bvid ?? "")
                     } label: {
                         Label("复制链接", systemImage: "link")
                     }
@@ -1047,9 +1013,6 @@ struct SeasonDetailView: View {
         }
     }
 
-    private var tracks: [DemoTrack] {
-        season.items.map { player.searchTrack($0, cid: season.cids[$0.bvid] ?? 0, album: season.title, page: nil) }
-    }
 }
 
 struct PagesSheetData {
@@ -1059,15 +1022,16 @@ struct PagesSheetData {
     let pic: URL?
     let pages: [BiliPage]
 
-    func item(for page: BiliPage) -> BiliSearchItem {
-        BiliSearchItem(bvid: bvid, title: page.title.isEmpty ? "P\(page.page)" : page.title,
-                       author: author, durationSeconds: page.seconds, pic: pic, play: 0)
+    var entries: [BiliPlaylistEntry] {
+        pages.map { page in
+            let item = BiliSearchItem(bvid: bvid, title: page.title.isEmpty ? "P\(page.page)" : page.title,
+                                      author: author, durationSeconds: page.seconds, pic: pic, play: 0)
+            return BiliPlaylistEntry(item: item, cid: page.cid, page: page.page)
+        }
     }
 
     @MainActor func tracks(using player: MusicPlayerModel) -> [DemoTrack] {
-        pages.map { page in
-            player.searchTrack(item(for: page), cid: page.cid, album: title, page: page.page)
-        }
+        player.playlistTracks(entries, album: title)
     }
 }
 
@@ -1077,31 +1041,14 @@ struct PagesDetailView: View {
     let sheet: PagesSheetData
 
     var body: some View {
-        let pages = sheet.pages
-        let tracks = sheet.tracks(using: player)
+        let entries = sheet.entries
+        let tracks = player.playlistTracks(entries, album: sheet.title)
         return List {
             Section {
-                PlaylistPlaybackActions(tracks: tracks) {
-                    dismiss()
-                }
+                PlaylistPlaybackActions(tracks: tracks) { dismiss() }
             }
-            Section("\(tracks.count) 首") {
-                ForEach(Array(pages.enumerated()), id: \.element.cid) { index, page in
-                    let item = sheet.item(for: page)
-                    RemoteTrackRow(item: item, cid: page.cid, album: sheet.title, page: page.page,
-                                   displayTitle: page.title.isEmpty ? item.title : "P\(page.page)  \(item.title)",
-                                   showsPlayCount: false, playOverride: {
-                        if tracks[index].mediaID == player.track.mediaID,
-                           player.queue.map(\.mediaID) == tracks.map(\.mediaID) {
-                            player.togglePlayback()
-                            dismiss()
-                        } else {
-                            dismiss()
-                            Task { await player.playTracks(tracks, startingAt: index, shuffle: false, keepCurrentItem: true) }
-                        }
-                    })
-                }
-            }
+            RemotePlaylistRows(entries: entries, tracks: tracks, album: sheet.title,
+                               sections: [], showsPageNumbers: true)
         }
         .listStyle(.plain)
         .overlay {
@@ -1110,6 +1057,59 @@ struct PagesDetailView: View {
         .navigationTitle(sheet.title)
         .navigationBarTitleDisplayMode(.inline)
         .appColorScheme()
+    }
+}
+
+/// Sections are ranges in one ordered playlist. The absolute position also
+/// distinguishes repeated appearances of the same video and part.
+private struct RemotePlaylistRows: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    let entries: [BiliPlaylistEntry]
+    let tracks: [DemoTrack]
+    let album: String
+    let sections: [BiliSeasonSection]
+    let showsPageNumbers: Bool
+
+    var body: some View {
+        let queue = player.queue
+        let sameQueue = queue.elementsEqual(tracks) { $0.mediaID == $1.mediaID }
+        let rowIDs = sameQueue ? player.queueRowIDs : nil
+        let queued = Set(queue.map(\.mediaID))
+        let current: Int? = sameQueue ? player.queueIndex : tracks.firstIndex { $0.mediaID == player.track.mediaID }
+        if sections.count > 1 {
+            ForEach(sections.indices, id: \.self) { index in
+                let section = sections[index]
+                Section(section.title.isEmpty ? "第 \(index + 1) 节" : section.title) {
+                    rows(section.indices, current: current, queued: queued, rowIDs: rowIDs)
+                }
+            }
+        } else {
+            Section(showsPageNumbers ? "\(tracks.count) 首" : "\(tracks.count) 集") {
+                rows(entries.indices, current: current, queued: queued, rowIDs: rowIDs)
+            }
+        }
+    }
+
+    private func rows(_ indices: Range<Int>, current: Int?, queued: Set<DemoTrack.MediaID>, rowIDs: [UUID]?) -> some View {
+        ForEach(indices, id: \.self) { index in
+            let entry = entries[index]
+            let title = entry.page.map { page in
+                let label = "P\(page)"
+                return showsPageNumbers && entry.item.title != label ? "\(label)  \(entry.item.title)" : entry.item.title
+            }
+            RemoteTrackRow(item: entry.item, cid: entry.cid, album: album, page: entry.page,
+                           displayTitle: title,
+                           showsPlayCount: false,
+                           playlistRow: (isCurrent: current == index, isQueued: queued.contains(tracks[index].mediaID), play: {
+                dismiss()
+                if let id = rowIDs?[index] {
+                    Task { await player.playQueueRow(id) }
+                } else {
+                    Task { await player.playTracks(tracks, startingAt: index, keepCurrentItem: true) }
+                }
+            }))
+        }
     }
 }
 
@@ -1534,7 +1534,7 @@ private struct RemoteTrackRow: View {
     var onCurrentTap: (() -> Void)? = nil
     var videoAction: ((SearchVideoAction) async -> Void)? = nil
     var afterPlay: (() -> Void)? = nil
-    var playOverride: (() -> Void)? = nil
+    var playlistRow: (isCurrent: Bool, isQueued: Bool, play: () -> Void)? = nil
 
     @State private var pending = false
 
@@ -1554,13 +1554,13 @@ private struct RemoteTrackRow: View {
 
     var body: some View {
         let single = videoAction == nil || partCount == 1
-        let isCurrent = single && !player.queue.isEmpty && matches(player.track)
+        let isCurrent = playlistRow?.isCurrent ?? (single && !player.queue.isEmpty && matches(player.track))
         let isWaiting = pending && !isCurrent
-        let isQueued = single && player.queue.contains(where: matches)
+        let isQueued = playlistRow?.isQueued ?? (single && player.queue.contains(where: matches))
         HStack(spacing: 8) {
             Button {
-                if let playOverride {
-                    playOverride()
+                if let playlistRow {
+                    playlistRow.play()
                     return
                 }
                 if isCurrent {

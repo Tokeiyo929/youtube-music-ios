@@ -638,42 +638,42 @@ struct BiliVideoDetail: Equatable {
 
 // MARK: - 合集
 
-/// ugc_season sections[] 的一节：标题 + 本节落行的集。plain struct
-/// 不做 Decodable——episode→行映射只在 BiliSeason.init(from:) 走
-/// 一遍，分节随行收拢，避免第二份解码器漂移。
-struct BiliSeasonSection: Equatable {
-    let title: String
-    let items: [BiliSearchItem]
+/// A video can occur more than once, including with different parts.
+struct BiliPlaylistEntry: Equatable {
+    let item: BiliSearchItem
+    let cid: UInt64
+    var page: Int? = nil
 }
 
-/// view 响应 data.ugc_season：视频所属合集（YTM 专辑页的对应物）。
-/// 实测（BV147kWzTEkh 自制地图系列，528 集）单次 view 响应即全量
-/// 带出全部剧集挂在 sections[].episodes[] 下，无需翻页；每集自带
-/// bvid+cid，入队可跳过 pagelist。行宽容化同视频搜索行：嵌套
-/// init(from:) 无一处硬类型断言，缺 bvid/cid/时长的行丢弃而不是
-/// 炸整个数组解码。
-struct BiliSeason: Equatable, Decodable {
+struct BiliSeasonSection: Equatable {
+    let title: String
+    let indices: Range<Int>
+}
+
+struct BiliSeason: Equatable, Decodable, Identifiable {
     let id: Int64
     let title: String
-    /// 合集行直接落 BiliSearchItem 形状——sheet 行视图与入队链路
-    /// 零适配（同一 searchRow、同一 appendSearchResult）。
-    let items: [BiliSearchItem]
-    /// bvid → 合集内 cid：入队时现成，跳过 firstCID 请求。
-    let cids: [String: UInt64]
-    /// 分节行（feat 137 合集分节导航）：只收落行成功的集，空分节
-    /// 丢弃——单分节/无分节时为空，UI 侧按 count>1 才切分节形态。
+    let items: [BiliPlaylistEntry]
     let sections: [BiliSeasonSection]
+
+    init(id: Int64, title: String, items: [BiliPlaylistEntry], sections: [BiliSeasonSection] = []) {
+        self.id = id
+        self.title = title
+        self.items = items
+        self.sections = sections
+    }
 
     private struct Episode: Decodable {
         let bvid: String
         let cid: UInt64
+        let page: BiliPage?
         let title: String?
         let pic: String?
         let author: String?
         let seconds: Int?
         let view: Int?
 
-        enum CodingKeys: String, CodingKey { case bvid, cid, title, arc }
+        enum CodingKeys: String, CodingKey { case bvid, cid, title, arc, page }
         enum ArcKeys: String, CodingKey { case pic, duration, owner, stat }
         enum OwnerKeys: String, CodingKey { case name }
         enum StatKeys: String, CodingKey { case view }
@@ -682,7 +682,11 @@ struct BiliSeason: Equatable, Decodable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             // bvid/cid 是播放链必需键；cid 形状漂移同 mid，字符串也收
             bvid = (try? c.decodeIfPresent(String.self, forKey: .bvid)) ?? ""
-            cid = BiliVideoDetail.flexibleUInt64(c, .cid) ?? 0
+            let part = try? c.decode(BiliPage.self, forKey: .page)
+            let episodeCID = BiliVideoDetail.flexibleUInt64(c, .cid) ?? 0
+            let resolvedCID = episodeCID == 0 ? (part?.cid ?? 0) : episodeCID
+            cid = resolvedCID
+            page = part?.cid == resolvedCID ? part : nil
             title = try? c.decodeIfPresent(String.self, forKey: .title)
             // 封面/时长/UP主/播放数都在 arc 里（实测 ep 顶层只有
             // aid/bvid/cid/title/page...），任一缺失只归空，不陪葬
@@ -706,6 +710,15 @@ struct BiliSeason: Equatable, Decodable {
                 author = nil
             }
         }
+
+        var entry: BiliPlaylistEntry? {
+            let duration = page.flatMap { $0.seconds > 0 ? $0.seconds : nil } ?? seconds ?? 0
+            guard !bvid.isEmpty, cid != 0, duration > 0 else { return nil }
+            let item = BiliSearchItem(bvid: bvid, title: title.map(BiliSearch.stripEmTags) ?? page?.title ?? "",
+                                      author: author ?? "", durationSeconds: duration,
+                                      pic: pic.flatMap(BiliSearch.httpsPic), play: view ?? 0)
+            return BiliPlaylistEntry(item: item, cid: cid, page: page.flatMap { $0.page > 0 ? $0.page : nil })
+        }
     }
 
     /// 占位解码器：空 init(from:) 对任何 JSON 元素都不抛错。unkeyed
@@ -724,53 +737,31 @@ struct BiliSeason: Equatable, Decodable {
             id = (try? c.decodeIfPresent(String.self, forKey: .seasonId))?.flatMap(Int64.init) ?? 0
         }
         title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        // episodes 收拢自 sections[].episodes[]：形状异常的 section
-        // 跳过，单集解不出丢行（AnyElement 垫游标）
-        var rows: [Episode] = []
-        var grouped: [(title: String, episodes: [Episode])] = []
+        var entries: [BiliPlaylistEntry] = []
+        var groups: [BiliSeasonSection] = []
         if var sections = try? c.nestedUnkeyedContainer(forKey: .sections) {
             while !sections.isAtEnd {
-                if let section = try? sections.nestedContainer(keyedBy: SectionKeys.self),
-                   var list = try? section.nestedUnkeyedContainer(forKey: .episodes) {
-                    var group: [Episode] = []
-                    while !list.isAtEnd {
-                        if let ep = try? list.decode(Episode.self) {
-                            rows.append(ep)
-                            group.append(ep)
-                        } else {
-                            _ = try? list.decode(AnyElement.self)
-                        }
-                    }
-                    grouped.append((title: (try? section.decodeIfPresent(String.self, forKey: .title)) ?? "",
-                                    episodes: group))
-                } else {
-                    // 坏 section 不前进游标，垫一行跳过，否则死循环
-                    _ = try? sections.decode(AnyElement.self)
+                guard let section = try? sections.nestedContainer(keyedBy: SectionKeys.self) else {
+                    _ = try sections.decode(AnyElement.self)
+                    continue
                 }
+                // nestedContainer already advanced the section cursor.
+                guard var episodes = try? section.nestedUnkeyedContainer(forKey: .episodes) else { continue }
+                let start = entries.count
+                while !episodes.isAtEnd {
+                    if let episode = try? episodes.decode(Episode.self) {
+                        if let entry = episode.entry { entries.append(entry) }
+                    } else {
+                        _ = try episodes.decode(AnyElement.self)
+                    }
+                }
+                guard entries.count > start else { continue }
+                let name = (try? section.decode(String.self, forKey: .title)) ?? ""
+                groups.append(BiliSeasonSection(title: name, indices: start..<entries.count))
             }
         }
-        func row(for ep: Episode) -> (BiliSearchItem, UInt64)? {
-            guard !ep.bvid.isEmpty, ep.cid != 0, let seconds = ep.seconds, seconds > 0 else { return nil }
-            let row = BiliSearchItem(
-                bvid: ep.bvid,
-                title: ep.title.map(BiliSearch.stripEmTags) ?? "",
-                author: ep.author ?? "",
-                durationSeconds: seconds,
-                pic: ep.pic.flatMap(BiliSearch.httpsPic),
-                play: ep.view ?? 0
-            )
-            return (row, ep.cid)
-        }
-        let mapped = rows.compactMap(row(for:))
-        items = mapped.map(\.0)
-        // 同一视频可能在多个 section 重复出现，取首个
-        cids = Dictionary(mapped.map { ($0.0.bvid, $0.1) }, uniquingKeysWith: { first, _ in first })
-        // 分节只收落行成功的集；空分节丢弃。flat items 与 cids 语义
-        // 不变——分节是平铺之上的分组视图，重复集各节各留一行。
-        sections = grouped.compactMap { group -> BiliSeasonSection? in
-            let groupItems = group.episodes.compactMap(row(for:)).map(\.0)
-            return groupItems.isEmpty ? nil : BiliSeasonSection(title: group.title, items: groupItems)
-        }
+        items = entries
+        sections = groups
     }
 
     /// view 全响应的静态入口（core 测试用 fixture 走同一入口）。
@@ -786,25 +777,7 @@ struct BiliSeason: Equatable, Decodable {
     }
 }
 
-extension BiliSeason {
-    /// 显式成员构造器：init(from:) 写在主体里杀掉了隐式 memberwise
-    /// 合成（自定义 init 只要在主体声明就抑制，放 extension 才不），
-    /// probe/钉测直接构造合集面全靠它。sections 缺省空——单分节
-    /// 调用方免传。
-    init(id: Int64, title: String, items: [BiliSearchItem], cids: [String: UInt64], sections: [BiliSeasonSection] = []) {
-        self.id = id
-        self.title = title
-        self.items = items
-        self.cids = cids
-        self.sections = sections
-    }
-}
-
-// feat 138：货架点开走 sheet(item:)，Identifiable 由 id（season_id）
-// 承担——契约与 PlayerSheet.season 携带的同一实例一致。
-extension BiliSeason: Identifiable {}
-
-/// feat 138 UP主合集货架：seasons_list 响应 data.list[] 的一行——
+// feat 138 UP主合集货架：seasons_list 响应 data.list[] 的一行——
 /// 货架 chip 只需要点开锚 + 展示三件套（season_id/标题/封面/集数），
 /// bvid 是抓取锚（seasons_list 自带一集 bvid，view(bvid:) 响应的
 /// ugc_season 即整季，136/137 同一条解码通路零新增解析）。宽容解码

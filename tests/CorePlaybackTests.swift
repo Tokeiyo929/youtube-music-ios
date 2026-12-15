@@ -5533,17 +5533,15 @@ struct CorePlaybackTests {
         let season = seasonDetail?.season
         precondition(season?.title == "自制地图系列" && season?.id == 308921, "season identity decodes")
         precondition(season?.items.count == 2, "two playable rows survive; the no-duration row drops")
-        let seasonItems = season?.items ?? []
+        let seasonItems = season?.items.map(\.item) ?? []
         precondition(seasonItems[0].bvid == "BV1HS4y1r7Pn" && seasonItems[0].durationSeconds == 195
                      && seasonItems[0].author == "作者甲" && seasonItems[0].play == 12000,
                      "the plain-shaped row decodes whole")
         precondition(seasonItems[1].title == "第二集" && seasonItems[1].durationSeconds == 321
                      && seasonItems[1].play == 300,
                      "string-drifted cid/duration/view decode and em tags strip")
-        let seasonCids = season?.cids ?? [:]
-        precondition(seasonCids["BV1HS4y1r7Pn"] == 510795622 && seasonCids["BV2b"] == 510795623,
-                     "bvid→cid map covers both sections; enqueue skips pagelist")
-        precondition(seasonCids.count == 2, "the dropped row contributes no map entry")
+        precondition(season?.items.map(\.cid) == [510795622, 510795623],
+                     "each surviving episode keeps its own cid")
 
         // 合集形状异常与详情卡解耦：坏 ugc_season 只丢入口。
         let brokenSeasonJSON = """
@@ -5555,7 +5553,7 @@ struct CorePlaybackTests {
         precondition(BiliSeason.decode(Data(brokenSeasonJSON.utf8)) == nil, "no playable rows — season decode is nil")
 
         // 独立入口：season decode 直接吃 view 全响应，与详情卡共用 fixture。
-        precondition(BiliSeason.decode(Data(seasonJSON.utf8))?.cids["BV2b"] == 510795623,
+        precondition(BiliSeason.decode(Data(seasonJSON.utf8))?.items.last?.cid == 510795623,
                      "the static season entry shares the fixture")
 
         // feat 137 合集分节：sections[].title 随行走通，本节落行成功
@@ -5564,11 +5562,11 @@ struct CorePlaybackTests {
         let seasonSections = season?.sections ?? []
         precondition(seasonSections.count == 1, "a section whose rows all drop is not a section")
         precondition(seasonSections[0].title == "", "an absent section title lands empty, not a crash")
-        precondition(seasonSections[0].items.count == 2 && seasonSections[0].items[0].bvid == "BV1HS4y1r7Pn",
+        precondition(seasonSections[0].indices == 0..<2 && seasonItems[0].bvid == "BV1HS4y1r7Pn",
                      "a surviving section mirrors the flat row order")
 
         // 分节标题 decode + 跨节重复集：第二节把 BVe1 重播一遍，flat
-        // 行数是并集（重复各留一行），cids 仍首胜取首节 cid。
+        // 同一个 BV 在两节中有不同的 cid，必须分别保留。
         let twoSeasonJSON = """
         {"code":0,"data":{"ugc_season":{"season_id":7,"title":"双节","sections":[
         {"title":"正片","episodes":[{"bvid":"BVe1","cid":11,"title":"e1","arc":{"duration":100}},{"bvid":"BVe2","cid":12,"title":"e2","arc":{"duration":101}}]},
@@ -5578,20 +5576,17 @@ struct CorePlaybackTests {
         let twoSections = twoSeason?.sections ?? []
         precondition(twoSections.count == 2 && twoSections[0].title == "正片" && twoSections[1].title == "花絮",
                      "section titles decode in order")
-        precondition(twoSections[0].items.count == 2 && twoSections[1].items.count == 2,
-                     "a repeat episode keeps one row per section")
-        precondition(twoSections[1].items[0].bvid == "BVe1" && twoSections[1].items[1].durationSeconds == 103,
-                     "string-drifted cid/duration still map inside a section")
-        let twoCids = twoSeason?.cids ?? [:]
-        precondition(twoCids["BVe1"] == 11 && twoCids.count == 3,
-                     "cross-section repeats keep the first-seen cid")
-        precondition(twoSeason?.items.count == 4, "flat rows stay the union; sections only re-group")
+        precondition(twoSections[0].indices == 0..<2 && twoSections[1].indices == 2..<4,
+                     "section ranges refer to absolute playlist positions")
+        let episodes = twoSeason?.items ?? []
+        precondition(episodes.count == 4 && episodes[2].item.bvid == "BVe1" && episodes[3].item.durationSeconds == 103,
+                     "repeated videos and string durations survive across sections")
+        precondition(episodes.map(\.cid) == [11, 12, 19, 13],
+                     "repeated video IDs must not collapse different parts into the first one")
 
-        // 显式 memberwise 构造器（init(from:) 在主体杀掉了隐式合成，
-        // probe 构造合集面全靠 extension 这份）：sections 缺省空。
-        let synthesized = BiliSeason(id: 9, title: "合成", items: [], cids: [:])
+        let synthesized = BiliSeason(id: 9, title: "合成", items: [])
         precondition(synthesized.sections.isEmpty && synthesized.id == 9,
-                     "the extension memberwise init defaults sections empty")
+                     "the initializer defaults sections empty")
 
         // feat 138 seasons_list 货架解码：真实形状全字段落位，数值
         // 双兼容沿 flexible 助手（season_id/total 字符串漂移照落）。
