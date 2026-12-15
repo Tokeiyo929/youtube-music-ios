@@ -11,50 +11,47 @@ private enum MusicSearchKind: Hashable, CaseIterable {
     var label: String { self == .videos ? "视频" : "UP主" }
 }
 
-// MARK: - b23.tv 短码重定向解析
+/// Keep the selected part when following a shared video or a b23 redirect.
+private struct SearchVideoLink {
+    let bvid: String
+    let page: Int?
 
-/// feat 152 短码解析失败（终态 URL 里探不出 BV——短码过期/失效落到
-/// 错误页时正是这个形状）。
-enum BiliShortCodeError: Error { case badRedirect }
+    init?(_ text: String) {
+        guard let id = BiliVideoLinkProbe.detect(text),
+              let match = text.range(of: id) else { return nil }
+        bvid = id
+        let suffix = text[match.lowerBound...].prefix { $0.isASCII && !$0.isWhitespace }
+        page = URL(string: String(suffix)).flatMap { TrackLink.page(in: $0) }
+    }
 
-/// 短码 → BV 号。URLSession 跟随 302，终态 URL（response.url）带
-/// 真视频页地址，用 151 的 BiliVideoLinkProbe 从中探出 BV。重定向
-/// 链只需 GET 一次（终态页也不必等它加载完——response 在拿到响应头
-/// 即返回）；浏览器 UA 与 B 站 web 接口门禁同理带上。
-/// 住在本文件而非 BiliDirect.swift：core 车道（CorePlaybackTests 那组
-/// swiftc 文件清单）不含 TestHarness.swift，而 resolve 读
-/// TestHarness.harnessShortCodeRedirect 侧门——引用 TestHarness 的
-/// 代码不得住 core 车道文件（151 的 harnessOffsitePageList 消费侧
-/// 同理住在 app 层）。
-enum BiliShortCodeResolver {
-    static func resolve(_ code: String, session: URLSession = .shared) async throws -> String {
+    static func resolve(_ code: String, session: URLSession = .shared) async throws -> SearchVideoLink {
         let finalURL: String
         if let injected = TestHarness.harnessShortCodeRedirect?[code] {
             // 152 侧门: 注入重定向终态免网络腿 (probe 呈现前种、还原清)。
             finalURL = injected
         } else {
             guard let url = URL(string: "https://b23.tv/\(code)") else {
-                throw BiliShortCodeError.badRedirect
+                throw URLError(.badURL)
             }
             var request = URLRequest(url: url)
             request.timeoutInterval = 10
             request.setValue(BiliDirectClient.browserUA, forHTTPHeaderField: "User-Agent")
             let (_, response) = try await session.data(for: request)
             guard let final = response.url?.absoluteString else {
-                throw BiliShortCodeError.badRedirect
+                throw URLError(.badURL)
             }
             finalURL = final
         }
-        guard let bvid = BiliVideoLinkProbe.detect(finalURL) else {
-            throw BiliShortCodeError.badRedirect
+        guard let link = SearchVideoLink(finalURL) else {
+            throw URLError(.badURL)
         }
-        return bvid
+        return link
     }
 }
 
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
+    @State private var linkQuery: String?
     @State private var query = ""
     @State private var submittedQuery: String?
     @State private var searchTask: Task<Void, Never>?
@@ -155,6 +152,7 @@ struct MusicSearchView: View {
         paginationTask?.cancel()
         searchGeneration = UUID()
         submittedQuery = nil
+        linkQuery = nil
         isSearching = false
         failure = false
         results = []
@@ -168,23 +166,21 @@ struct MusicSearchView: View {
     private func runSearch(_ term: String) {
         let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
-        if let bvid = BiliVideoLinkProbe.detect(keyword) {
-            openOffsiteBV(bvid)
-            return
-        }
-        // feat 152: 不透明短码(b23.tv/xxxx)——BV 探测 miss 后进来，302
-        // 重定向解析出 BV 回 151 挂流链；解析不出走全文搜索。
-        if let code = BiliShortCodeProbe.detect(keyword) {
-            openOffsiteShortCode(code)
-            return
-        }
         resetSearchResults()
-        submittedQuery = keyword
         query = keyword
-        recordSearch()
         fieldFocused = false
         suggestTask?.cancel()
         suggestions = []
+        if let link = SearchVideoLink(keyword) {
+            openVideoLink { link }
+            return
+        }
+        if let code = BiliShortCodeProbe.detect(keyword) {
+            openVideoLink { try await SearchVideoLink.resolve(code) }
+            return
+        }
+        submittedQuery = keyword
+        recordSearch()
         isSearching = true
         let generation = searchGeneration
         let scope = kind
@@ -214,63 +210,52 @@ struct MusicSearchView: View {
         }
     }
 
-    /// feat 151 站外 BV 直达：粘贴文本探出 BV 号后跳过全文搜索，直接
-    /// pagelist 取 P1 组 BiliSearchItem 走 playSearchResult 挂流（命中
-    /// 曲库/队列则免挂流），成功后退出搜索页回播放面；失败只落
-    /// toast/note，搜索页保持。不记搜索历史（recordSearch 跳过）。
-    private func openOffsiteBV(_ bvid: String) {
-        resetSearchResults()
-        isSearching = true
-        let generation = searchGeneration
-        searchTask = Task {
-            defer { if searchGeneration == generation { isSearching = false } }
-            await mountOffsiteBV(bvid, generation: generation)
-        }
-    }
-
-    /// feat 152 不透明短码：BV 探测 miss 后进来，b23.tv 短码先走 302
-    /// 重定向解析出 BV，再回 151 挂流链；解析不出只落 toast/note，
-    /// 不降级全文搜索（用户明确给了链接，搜出来的是别的东西）。
-    private func openOffsiteShortCode(_ code: String) {
-        resetSearchResults()
+    private func openVideoLink(_ resolve: @escaping () async throws -> SearchVideoLink) {
+        linkQuery = query
         isSearching = true
         let generation = searchGeneration
         searchTask = Task {
             defer { if searchGeneration == generation { isSearching = false } }
             do {
-                let bvid = try await BiliShortCodeResolver.resolve(code)
-                guard !Task.isCancelled, searchGeneration == generation else { return }
-                await mountOffsiteBV(bvid, generation: generation)
+                let link = try await resolve()
+                try Task.checkCancellation()
+                let pages = try await videoPages(link.bvid)
+                guard !Task.isCancelled, searchGeneration == generation,
+                      player.selectedTab == .search, !player.isPlayerPresented,
+                      player.presentedSheet == nil else { return }
+                guard let first = pages.first else { throw BiliDirectError.badPageListResponse }
+                let item = BiliSearchItem(bvid: link.bvid, title: first.title.isEmpty ? link.bvid : first.title,
+                                          author: "站外视频", durationSeconds: first.seconds, pic: nil, play: 0)
+                if pages.count == 1 {
+                    await player.playSearchResult(item, knownCID: first.cid, album: "站外直开")
+                } else {
+                    let sheet = PagesSheetData(bvid: link.bvid, title: link.bvid, author: item.author,
+                                               pic: item.pic, pages: pages)
+                    if let page = link.page, let index = pages.firstIndex(where: { $0.page == page }) {
+                        await player.playTracks(sheet.tracks(using: player), startingAt: index,
+                                                shuffle: false, keepCurrentItem: true)
+                    } else {
+                        player.presentedSheet = .pages(sheet)
+                    }
+                }
             } catch {
                 guard !Task.isCancelled, searchGeneration == generation else { return }
-                player.note("short code resolve failed for \(code)")
                 Task { await player.showAppendToast("打不开这条链接") }
             }
         }
     }
 
-    /// 151/152 共用挂流尾：BV 号 → 页表 → P1 组 item → playSearchResult
-    /// → 命中即退出搜索页。只能在调用方已建好的 searchTask 内执行
-    /// （重入 resetSearchResults 会 cancel 当前 searchTask）。
-    private func mountOffsiteBV(_ bvid: String, generation: UUID) async {
-        do {
-            // 151 侧门: 注入页表免网络腿 (probe 呈现前种、还原清)。
-            let pages: [BiliPage]
-            if let injected = TestHarness.harnessOffsitePageList?[bvid] {
-                pages = injected
-            } else {
-                pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
-            }
-            guard !Task.isCancelled, searchGeneration == generation else { return }
-            guard let first = pages.first else { throw BiliDirectError.badPageListResponse }
-            let item = BiliSearchItem(bvid: bvid, title: first.title, author: "站外视频", durationSeconds: first.seconds, pic: nil, play: 0)
-            await player.playSearchResult(item, knownCID: first.cid, album: "站外直开")
-            if player.track.bvid == bvid { dismiss() }
-        } catch {
-            guard !Task.isCancelled, searchGeneration == generation else { return }
-            player.note("offsite open failed for \(bvid)")
-            Task { await player.showAppendToast("打不开这条链接") }
+    private func videoPages(_ bvid: String) async throws -> [BiliPage] {
+        if bvid == player.track.bvid, let pages = player.playingArchive?.pages, !pages.isEmpty {
+            return pages
         }
+        let pages: [BiliPage]
+        if let injected = TestHarness.harnessOffsitePageList?[bvid] {
+            pages = injected
+        } else {
+            pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
+        }
+        return MusicService.PlayingArchive(detail: nil, pages: pages).pages
     }
 
     private func loadMoreResults() {
@@ -340,7 +325,7 @@ struct MusicSearchView: View {
             }
         }
         .onChange(of: query) { _, newValue in
-            if let submittedQuery, submittedQuery != newValue.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if let active = submittedQuery ?? linkQuery, active != newValue.trimmingCharacters(in: .whitespacesAndNewlines) {
                 resetSearchResults()
             }
             refreshSuggestions(newValue)
@@ -349,6 +334,7 @@ struct MusicSearchView: View {
             if isPresented { fieldFocused = false }
         }
         .onDisappear {
+            if linkQuery != nil { resetSearchResults() }
             stopVoiceSearch()
             stopIdentification()
         }
@@ -942,7 +928,7 @@ struct MusicSearchView: View {
     private func refreshSuggestions(_ term: String) {
         suggestTask?.cancel()
         let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty, keyword != submittedQuery else {
+        guard !keyword.isEmpty, keyword != submittedQuery, keyword != linkQuery else {
             suggestions = []
             return
         }
@@ -1139,6 +1125,17 @@ struct PagesSheetData {
     let author: String
     let pic: URL?
     let pages: [BiliPage]
+
+    func item(for page: BiliPage) -> BiliSearchItem {
+        BiliSearchItem(bvid: bvid, title: page.title.isEmpty ? "P\(page.page)" : page.title,
+                       author: author, durationSeconds: page.seconds, pic: pic, play: 0)
+    }
+
+    @MainActor func tracks(using player: MusicPlayerModel) -> [DemoTrack] {
+        pages.map { page in
+            player.searchTrack(item(for: page), cid: page.cid, album: title, page: page.page)
+        }
+    }
 }
 
 struct PagesDetailView: View {
@@ -1148,13 +1145,7 @@ struct PagesDetailView: View {
 
     var body: some View {
         let pages = sheet.pages
-        let items = pages.map { page in
-            BiliSearchItem(bvid: sheet.bvid, title: page.title.isEmpty ? "P\(page.page)" : page.title,
-                           author: sheet.author, durationSeconds: page.seconds, pic: sheet.pic, play: 0)
-        }
-        let tracks = zip(pages, items).map { page, item in
-            player.searchTrack(item, cid: page.cid, album: sheet.title, page: page.page)
-        }
+        let tracks = sheet.tracks(using: player)
         return List {
             Section {
                 PlaylistPlaybackActions(tracks: tracks) {
@@ -1163,7 +1154,7 @@ struct PagesDetailView: View {
             }
             Section("\(tracks.count) 首") {
                 ForEach(Array(pages.enumerated()), id: \.element.cid) { index, page in
-                    let item = items[index]
+                    let item = sheet.item(for: page)
                     RemoteTrackRow(item: item, cid: page.cid, album: sheet.title, page: page.page,
                                    displayTitle: page.title.isEmpty ? item.title : "P\(page.page)  \(item.title)",
                                    showsPlayCount: false, playOverride: {
