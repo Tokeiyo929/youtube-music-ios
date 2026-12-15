@@ -142,8 +142,7 @@ final class MusicPlayerModel {
     var lyricsFace: [LyricLine] { track.lyrics.isEmpty ? subtitleLyrics : track.lyrics }
     var selectedTab: MusicTab = .home
     var isPlayerPresented = false
-    /// feat 143 话题 chip 点击的带词跳转：置词后 showTab(.search)，搜索页
-    /// 以 .task(id:) consume-on-read —— 消费即清，避免重复提交。
+    /// 搜索页在选中时消费话题词，即使播放器展开前已经停在搜索页。
     var pendingSearchSeed: String?
 
     func showTab(_ tab: MusicTab) {

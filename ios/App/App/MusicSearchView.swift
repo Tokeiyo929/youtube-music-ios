@@ -199,6 +199,7 @@ struct MusicSearchView: View {
                 let item = BiliSearchItem(bvid: link.bvid, title: title, author: "站外视频",
                                           durationSeconds: pages.reduce(0) { $0 + $1.seconds }, pic: nil, play: 0)
                 results = [item]
+                isSearching = false
                 await handleVideo(item, pages: pages, fallbackCID: nil, album: "站外直开",
                                   action: .open, link: link)
             } catch {
@@ -226,7 +227,10 @@ struct MusicSearchView: View {
         let knownPages = pageLists[item.bvid] ?? (player.track.bvid == item.bvid ? player.playingArchive?.pages : nil)
         return RemoteTrackRow(item: item, cid: knownPages?.first?.cid ?? cid, album: album,
                               showsPlayCount: linkQuery == nil, showsMenu: true,
-                              partCount: knownPages?.count, videoAction: { action in
+                              partCount: knownPages?.count, onCurrentTap: {
+            fieldFocused = false
+            openingVideo = nil
+        }, videoAction: { action in
             fieldFocused = false
             let generation = searchGeneration
             let selection = player.trackSelection
@@ -350,7 +354,13 @@ struct MusicSearchView: View {
                 }
             }
         }
+        .onChange(of: player.selectedTab == .search ? player.pendingSearchSeed : nil, initial: true) { _, seed in
+            guard let seed else { return }
+            player.pendingSearchSeed = nil
+            runSearch(seed)
+        }
         .onChange(of: query) { _, newValue in
+            openingVideo = nil
             if let active = submittedQuery ?? linkQuery, active != newValue.trimmingCharacters(in: .whitespacesAndNewlines) {
                 resetSearchResults()
             }
@@ -394,12 +404,6 @@ struct MusicSearchView: View {
                     durationFilter = MusicSearchDuration(rawValue: max(0, duration)) ?? .all
                     player.harnessSearchDuration = nil
                 }
-                runSearch(seed)
-            }
-            // feat 143 话题 chip 点击走同一 consume-on-read 契约（product
-            // 面）：置词后切 tab，搜索页出现时触发一次真搜索并清词。
-            if let seed = player.pendingSearchSeed {
-                player.pendingSearchSeed = nil
                 runSearch(seed)
             }
             // feat 147 语音搜索：mic 钮入口注册给尾窗 probe（106-follow-up
@@ -1527,6 +1531,7 @@ private struct RemoteTrackRow: View {
     var showsPlayCount = true
     var showsMenu = false
     var partCount: Int? = nil
+    var onCurrentTap: (() -> Void)? = nil
     var videoAction: ((SearchVideoAction) async -> Void)? = nil
     var afterPlay: (() -> Void)? = nil
     var playOverride: (() -> Void)? = nil
@@ -1550,6 +1555,7 @@ private struct RemoteTrackRow: View {
     var body: some View {
         let single = videoAction == nil || partCount == 1
         let isCurrent = single && !player.queue.isEmpty && matches(player.track)
+        let isWaiting = pending && !isCurrent
         let isQueued = single && player.queue.contains(where: matches)
         HStack(spacing: 8) {
             Button {
@@ -1557,11 +1563,12 @@ private struct RemoteTrackRow: View {
                     playOverride()
                     return
                 }
-                if let videoAction {
-                    perform { await videoAction(.open) }
-                } else if isCurrent {
+                if isCurrent {
+                    onCurrentTap?()
                     player.togglePlayback()
                     afterPlay?()
+                } else if let videoAction {
+                    perform { await videoAction(.open) }
                 } else {
                     perform {
                         await player.playSearchResult(item, knownCID: cid, album: album)
@@ -1587,7 +1594,7 @@ private struct RemoteTrackRow: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    if pending {
+                    if isWaiting || (isCurrent && player.isBuffering) {
                         ProgressView()
                     } else if isCurrent && player.isPlaying {
                         PlayingBarsIndicator()
@@ -1597,7 +1604,7 @@ private struct RemoteTrackRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(pending)
+            .disabled(isWaiting)
             .accessibilityHint((partCount ?? 0) > 1 ? "打开分 P 播放列表" : (isCurrent && player.isPlaying ? "暂停" : "播放"))
 
             if showsMenu {
