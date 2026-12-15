@@ -141,6 +141,7 @@
 - 169 弹幕内容合并(30s 窗+xN 徽章)
 - 170 装机即登录(CI secret 烘焙 SESSDATA/bili_jct,空存储首读播种;smoke/autotest 车道豁免)
 - 171 蜂窝独立音质档(音质菜单蜂窝 Section;nil=跟随 Wi-Fi 档;isExpensive 门+data saver 末位定谳;local_cellular_quality_id)
+- 177 B站扫码登录(passport QR generate/poll 免签名端点;CoreImage 现渲二维码;confirmed 落 SESSDATA/jct;account 页旗驱动 navigationDestination;badQRResponse/qrCookiesMissing 两 case 归 failureText)
 
 (134 热搜已整体移除→见拒绝清单;146/160 无实现提交,是两轮选型耗尽定谳)
 
