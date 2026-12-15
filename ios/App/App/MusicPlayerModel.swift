@@ -400,7 +400,7 @@ final class MusicPlayerModel {
         // The loopback proxy host means the stream rides StreamProxy's
         // header-injection lane; anything else hits the CDN directly.
         lines.append("挂载 \(host == "127.0.0.1" ? "本地代理" : host == "未挂流" ? "未挂流" : "直连")")
-        lines.append("音质 \(BilibiliStreamResolver.qualityLabel(for: preferredAudioQuality) ?? "默认") 蜂窝档 \(preferredCellularQuality.flatMap { BilibiliStreamResolver.qualityLabel(for: $0) } ?? "跟随")")
+        lines.append("音质 \(BilibiliStreamResolver.audioLabel(for: preferredAudioQuality) ?? "默认") 蜂窝档 \(BilibiliStreamResolver.audioLabel(for: preferredCellularQuality) ?? "跟随")")
         let ranges = activePlayer.currentItem?.loadedTimeRanges.map { range -> (Double, Double) in
             let r = range.timeRangeValue
             return (r.start.seconds, r.start.seconds + r.duration.seconds)
@@ -438,6 +438,7 @@ final class MusicPlayerModel {
     private var watchers: Set<AnyCancellable> = []
     private var itemWatchers: [String: Set<AnyCancellable>] = [:]
     private var backups: [String: [URL]] = [:]
+    private var mountedStreams: [PlaybackMode: (intent: StreamIntent, stream: BilibiliStream)] = [:]
     private(set) var trackSelection = UUID()
     private var playbackLookup: UUID?
     private struct StreamIntent: Equatable {
@@ -1477,7 +1478,7 @@ final class MusicPlayerModel {
             if let next = self.backups[label]?.first {
                 self.backups[label]?.removeFirst()
                 self.note("\(label) switching to backup CDN")
-                self.replaceItem(self.mediaItem(for: next), on: player, label: label)
+                self.replaceItem(self.musicService.mediaItem(for: next), on: player, label: label)
             } else if player === self.activePlayer {
                 self.failPlayback(advance: self.isPlaying)
             }
@@ -1629,12 +1630,7 @@ final class MusicPlayerModel {
         resetTimeline(for: target)
         isResolveFailed = false
         isBuffering = false
-        qualityLabel = nil
-        selectedVideoQuality = nil
-        videoTiers = []
-        selectedAudioQuality = nil
-        audioTiers = []
-        isPendingAudioSwap = false
+        mountedStreams.removeAll()
         // feat 59 响度均衡换曲重算: 新曲增益取 LocalLoudnessStore, 未测恒 1;
         // 重写经咽喉 (此曲暂暂停挂载, 写入零副作用, 与旧曲尾态解耦)。
         loudnessAmp = LocalLoudnessStore.linearAmp(bvid: target.bvid, cid: target.cid, enabled: isLoudnessNormalizationOn)
@@ -1685,13 +1681,15 @@ final class MusicPlayerModel {
         let intent = StreamIntent(selection: trackSelection, mode: mode,
                                   videoQuality: mode == .video ? preferredVideoQuality : nil, audioQuality: audioQuality)
         if let streamLoad, streamLoad.intent == intent { return streamLoad.task }
-        guard force || needsStream else { return nil }
+        // Switching back to the mounted tier also invalidates an in-flight switch.
+        cancelStreamLoad()
+        let changed = mountedStreams[mode].map { $0.intent != intent } ?? false
+        guard force || needsStream || changed else { return nil }
         guard track.cid != 0 else {
             if needsStream { failPlayback(advance: false) }
             return nil
         }
 
-        cancelStreamLoad()
         let id = UUID()
         let target = track
         if needsStream { isResolveFailed = false }
@@ -1710,98 +1708,34 @@ final class MusicPlayerModel {
     }
 
     private func loadStreams(for target: DemoTrack, intent: StreamIntent, id: UUID) async {
-        await StreamProxyServer.shared.start()
-        guard acceptsStream(id) else { return }
-        let report: (String) -> Void = { [weak self] message in
+        let source = await musicService.preparePlayback(
+            for: target, video: intent.mode == .video, videoQuality: intent.videoQuality,
+            audioQuality: intent.audioQuality
+        ) { [weak self] message in
             guard self?.streamLoad?.id == id else { return }
             self?.note(message)
         }
-        let stream = await musicService.resolveStream(
-            bvid: target.bvid, cid: target.cid, preferredVideoID: intent.videoQuality,
-            preferredAudioID: intent.audioQuality, audioOnly: intent.mode == .audio, note: report
-        )
-        guard acceptsStream(id) else { return }
-        guard let stream else {
+        guard !Task.isCancelled, streamLoad?.id == id, trackSelection == intent.selection,
+              mode == intent.mode else { return }
+        guard let source else {
             if needsStream { failPlayback(advance: false) }
+            else { showAppendToast("切换失败，继续使用当前播放源") }
             note("stream resolution failed")
             return
         }
 
-        if let audio = stream.audioURL,
-           audioPlayer.currentItem == nil || audioPlayer.currentItem?.status == .failed || isPendingAudioSwap {
-            isPendingAudioSwap = false
-            selectedAudioQuality = stream.audioQualityID
-            audioTiers = stream.audioTiers
-            backups["audio"] = stream.audioBackups.filter { $0 != audio }
-            // Mount-grade probing for the audio leg, mirroring the video
-            // composition path: the CDN edges reject unevenly, and a bare
-            // mount only learns of a rejection through the asynchronous
-            // item failure — by which point the whole backup list (same
-            // CDN family, same rejection) has burned with it. Probe the
-            // primary, then each backup, then fall back to the progressive
-            // muxed file (video mode's stable leg) before the asynchronous
-            // swap ever gets a turn.
-            var audioItem = await makeAudioItem(for: audio, muxed: stream.isMuxed)
-            var mountedBackups = stream.audioBackups.filter { $0 != audio }
-            var mountedQuality = stream.audioQualityID
-            var mountedTiers = stream.audioTiers
-            if audioItem == nil, !stream.isMuxed {
-                // Backups carry the same rendition, only a different CDN,
-                // so the quality bookkeeping survives the swap.
-                while let next = mountedBackups.first {
-                    guard acceptsStream(id) else { return }
-                    mountedBackups.removeFirst()
-                    if let candidate = await makeAudioItem(for: next, muxed: false) {
-                        audioItem = candidate
-                        break
-                    }
-                }
-            }
-            if audioItem == nil, !stream.isMuxed {
-                guard acceptsStream(id),
-                      let fallback = await musicService.resolveProgressive(bvid: target.bvid, cid: target.cid, note: report) else { return }
-                audioItem = mediaItem(for: fallback.audioURL ?? audio)
-                mountedBackups = fallback.audioBackups
-                // Muxed payloads spell no separate audio rendition.
-                mountedQuality = nil
-                mountedTiers = []
-            }
-            guard acceptsStream(id) else { return }
-            if let audioItem {
-                selectedAudioQuality = mountedQuality
-                audioTiers = mountedTiers
-                backups["audio"] = mountedBackups
-                replaceItem(audioItem, on: audioPlayer, label: "audio")
-            }
+        // A quality change can take seconds. Snapshot the live position at
+        // handoff, unless a pending seek already holds a more recent target.
+        if seekRequest == nil, activePlayer.currentItem?.status == .readyToPlay {
+            playbackState.sync(seconds: activePlayer.currentTime().seconds)
         }
-        if intent.mode == .video {
-            var videoStream = stream
-            var item = await makeVideoItem(from: videoStream)
-            guard acceptsStream(id), canSelectVideo else { return }
-            if item == nil, !stream.isMuxed,
-               let fallback = await musicService.resolveProgressive(bvid: target.bvid, cid: target.cid, note: report) {
-                guard acceptsStream(id), canSelectVideo else { return }
-                videoStream = fallback
-                item = await makeVideoItem(from: fallback)
-            }
-            guard acceptsStream(id), canSelectVideo else { return }
-            if let item {
-                videoTiers = stream.videoTiers
-                qualityLabel = BilibiliStreamResolver.qualityLabel(for: videoStream.qualityID)
-                selectedVideoQuality = videoStream.qualityID
-                backups["video"] = videoStream.isMuxed ? videoStream.videoBackups : []
-                replaceItem(item, on: videoPlayer, label: "video")
-            }
-        }
-        if needsStream {
-            failPlayback(advance: false)
-        } else {
-            isResolveFailed = false
-            updateNowPlaying()
-        }
+        let label = mode == .audio ? "audio" : "video"
+        mountedStreams[mode] = (intent, source.stream)
+        backups[label] = source.backups
+        isResolveFailed = false
+        replaceItem(source.item, on: activePlayer, label: label)
+        updateNowPlaying()
     }
-
-    private func acceptsStream(_ id: UUID) -> Bool { !Task.isCancelled && streamLoad?.id == id }
 
     private func loadLocalFile() {
         guard let url = LocalImportStore.fileURL(forBvid: track.bvid),
@@ -1827,63 +1761,8 @@ final class MusicPlayerModel {
             replaceItem(nil, on: videoPlayer, label: "video")
         }
         backups["video"] = nil
-        qualityLabel = nil
-        selectedVideoQuality = nil
-        videoTiers = []
+        mountedStreams[.video] = nil
         return wasVideo
-    }
-
-    private func mediaItem(for remote: URL) -> AVPlayerItem {
-        AVPlayerItem(asset: mediaAsset(for: remote))
-    }
-
-    private func mediaAsset(for remote: URL) -> AVURLAsset {
-        if let local = StreamProxyServer.shared.proxyURL(for: remote) { return AVURLAsset(url: local) }
-        let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": StreamProxyServer.injectedHeaders]
-        return AVURLAsset(url: remote, options: options)
-    }
-
-    /// Mounts the audio rendition only after the asset proves itself with a
-    /// track load — the same synchronous probe the video composition path
-    /// applies to both of its assets. Muxed (progressive) files skip the
-    /// probe: they are the stable leg both modes fall back to. Probe
-    /// failure returns nil so the caller can walk the backups and the
-    /// muxed fallback instead of waiting for an asynchronous item failure
-    /// to burn them one by one.
-    private func makeAudioItem(for remote: URL, muxed: Bool) async -> AVPlayerItem? {
-        if muxed { return mediaItem(for: remote) }
-        let asset = mediaAsset(for: remote)
-        do {
-            let tracks = try await asset.loadTracks(withMediaType: .audio)
-            guard !tracks.isEmpty else { return nil }
-            return AVPlayerItem(asset: asset)
-        } catch {
-            return nil
-        }
-    }
-
-    private func makeVideoItem(from stream: BilibiliStream) async -> AVPlayerItem? {
-        guard let video = stream.videoURL else { return nil }
-        if stream.isMuxed { return mediaItem(for: video) }
-        guard let audio = stream.audioURL else { return nil }
-        let videoAsset = mediaAsset(for: video)
-        let audioAsset = mediaAsset(for: audio)
-        do {
-            async let videoTracks = videoAsset.loadTracks(withMediaType: .video)
-            async let audioTracks = audioAsset.loadTracks(withMediaType: .audio)
-            guard let picture = try await videoTracks.first, let sound = try await audioTracks.first else { return nil }
-            let composition = AVMutableComposition()
-            guard let pictureTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-                  let soundTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
-            let pictureRange = try await picture.load(.timeRange)
-            let soundRange = try await sound.load(.timeRange)
-            try pictureTrack.insertTimeRange(pictureRange, of: picture, at: .zero)
-            try soundTrack.insertTimeRange(soundRange, of: sound, at: .zero)
-            pictureTrack.preferredTransform = try await picture.load(.preferredTransform)
-            return AVPlayerItem(asset: composition)
-        } catch {
-            return nil
-        }
     }
 
     func togglePlayback() {
@@ -4852,7 +4731,7 @@ final class MusicPlayerModel {
         guard target != mode, target == .audio || canSelectVideo else { return }
         cancelStreamLoad()
         switchMode(to: target)
-        if needsStream || isPendingAudioSwap { requestStreams(force: isPendingAudioSwap) }
+        requestStreams()
     }
 
     private func switchMode(to target: PlaybackMode) {
@@ -4968,26 +4847,14 @@ final class MusicPlayerModel {
     /// parks the player on the banner instead of burning the whole queue.
     private(set) var consecutiveResolveFailures = 0
 
-    /// The tier the currently loaded stream carries ("1080P"), straight from
-    /// the playurl payload. Stays on the previous value when a refresh fails
-    /// because the failed refresh left the old player items in place — the
-    /// label describes what actually plays, not what was attempted.
-    private(set) var qualityLabel: String?
-
-    /// The qn id actually loaded (quality chip + menu checkmark).
-    private(set) var selectedVideoQuality: Int?
-
-    /// Every tier the last DASH resolve offered, for the quality menu;
-    /// progressive payloads offer one fixed choice, so they leave it empty.
-    private(set) var videoTiers: [BilibiliStream.Tier] = []
-
-    /// The 音质 pick (the 音质 selector's DASH audio id): the audio
-    /// selection mirrors preferredVideoQuality — persisted, and applied by
-    /// re-resolving. The loaded tier surfaces through audioLabel so the
-    /// chip describes what actually plays.
+    // Read the active item's tiers only. A cancelled refresh never changes the menu.
+    private var currentStream: BilibiliStream? { mountedStreams[mode]?.stream }
+    var selectedVideoQuality: Int? { mode == .video ? currentStream?.qualityID : nil }
+    var qualityLabel: String? { BilibiliStreamResolver.qualityLabel(for: selectedVideoQuality) }
+    var videoTiers: [BilibiliStream.Tier] { currentStream?.videoTiers ?? [] }
+    var selectedAudioQuality: Int? { currentStream?.audioQualityID }
+    var audioTiers: [BilibiliStream.Tier] { currentStream?.audioTiers ?? [] }
     private(set) var preferredAudioQuality: Int?
-    private(set) var selectedAudioQuality: Int?
-    private(set) var audioTiers: [BilibiliStream.Tier] = []
 
     /// 171 蜂窝独立音质档 (YTM's mobile audio quality): nil reads as
     /// "follow the Wi-Fi tier" and rides preferredAudioQuality's tier on
@@ -5026,38 +4893,34 @@ final class MusicPlayerModel {
     /// Quality menu action: remember the tier and re-resolve so the video
     /// player loads it. Nil returns to the default progressive choice.
     func setVideoQuality(_ id: Int?) {
-        guard id != preferredVideoQuality else { return }
+        guard id != preferredVideoQuality || id != selectedVideoQuality else { return }
         preferredVideoQuality = id
         if let id { LocalQualityStore.save(id) } else { LocalQualityStore.clear() }
         note("quality → \(id.map(String.init) ?? "default")")
-        requestStreams(force: mode == .video)
+        if mode == .video { requestStreams(force: true) }
     }
 
-    /// 音质 menu action: same re-resolve contract as setVideoQuality — the
-    /// persisted DASH audio id picks the kbps ladder tier, and nil returns
-    /// to the payload's own first (highest) entry. The pending flag forces
-    /// the audio item swap even though a healthy item is sounding; video
-    /// needs no such flag because its replacement is unconditional.
-    private var isPendingAudioSwap = false
     func setAudioQuality(_ id: Int?) {
-        guard id != preferredAudioQuality else { return }
+        let previous = streamAudioQuality
         preferredAudioQuality = id
-        isPendingAudioSwap = true
         if let id { LocalAudioQualityStore.save(id) } else { LocalAudioQualityStore.clear() }
-        note("audio quality → \(id.map(String.init) ?? "default")")
-        requestStreams(force: true)
+        refreshAudioQuality(previous: previous)
     }
 
-    /// 蜂窝档 menu action (feat 171): nil returns to "follow the Wi-Fi
-    /// tier". No forced re-resolve by default — on Wi-Fi the tier waits
-    /// for the next expensive resolve; an active expensive link
-    /// re-resolves immediately, mirroring setAudioQuality's same-link
-    /// contract.
     func setCellularQuality(_ id: Int?) {
-        guard id != preferredCellularQuality else { return }
+        let previous = streamAudioQuality
         preferredCellularQuality = id
-        note("cellular quality → \(id.map(String.init) ?? "follow Wi-Fi")")
-        if pathIsExpensive { requestStreams(force: true) }
+        if pathIsExpensive { refreshAudioQuality(previous: previous) }
+    }
+
+    private func refreshAudioQuality(previous: Int?) {
+        guard !track.isLocal else { return }
+        let requested = streamAudioQuality
+        // Re-selecting a failed tier retries it. Changing an overridden Wi-Fi
+        // preference on cellular leaves the active stream alone.
+        let retry = requested != nil && selectedAudioQuality != requested
+        guard requested != previous || retry else { return }
+        requestStreams(force: retry)
     }
 
     /// 下载音质固定档 (feat 154): nil 表示跟随流媒体音质。模型存储属性
