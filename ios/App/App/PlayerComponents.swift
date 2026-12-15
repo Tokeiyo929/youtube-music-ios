@@ -507,7 +507,7 @@ struct PlayerPreferencesView: View {
             if player.subtitleLans.count > 1 {
                 Picker("字幕语言", selection: Binding(
                     get: { player.subtitlePreferredLan },
-                    set: { Task { await player.setSubtitleLanguage($0) } }
+                    set: { lan in Task { await player.setSubtitleLanguage(lan) } }
                 )) {
                     Text("跟随默认").tag("")
                     ForEach(player.subtitleLans) { row in
