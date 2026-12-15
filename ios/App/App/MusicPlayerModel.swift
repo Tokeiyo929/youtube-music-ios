@@ -20,9 +20,9 @@ enum PlayerSheet: Identifiable {
     /// playlist row opens its detail page here — the same host
     /// playerDetailSheet gives the queue-family page sheets.
     case playlist(String)
-    #if DEBUG
-    case spaceVideos(String)
-    #endif
+    /// feat 200 详情卡 UP 主直达：生产路由（feat 106 smoke 面共用），
+    /// mid 是已知走直入、nil 走名字解析兜底。
+    case spaceVideos(String, UInt64?)
     case season(BiliSeason)
     case pages(PagesSheetData)
     case comments(String)
@@ -50,9 +50,7 @@ enum PlayerSheet: Identifiable {
         case let .artist(name): "artist-\(name)"
         case let .album(name): "album-\(name)"
         case let .playlist(name): "playlist-\(name)"
-        #if DEBUG
-        case let .spaceVideos(name): "spaceVideos-\(name)"
-        #endif
+        case let .spaceVideos(name, mid): "spaceVideos-\(name)-\(mid ?? 0)"
         case .season: "season"
         case let .pages(data): "pages-\(data.bvid)"
         case let .comments(bvid): "comments-\(bvid)"
@@ -716,11 +714,6 @@ final class MusicPlayerModel {
     /// detail view's local selection state).
     #if DEBUG
     var harnessPlaylistDetailName = ""
-    /// 106-follow-up's test-only seed: the probe presents the space-videos
-    /// sheet with this mid so the follow header registers its trigger
-    /// without the resolve network leg (CI has no SESSDATA; the follow
-    /// button's not-logged-in branch is the deterministic surface).
-    var harnessSpaceVideosMID: UInt64 = 0
     #endif
     /// 192-comment-favorite's test-only drill: the comments sheet opens on
     /// the favorites tab so the probe can seed store-backed bookmarks and

@@ -1206,9 +1206,16 @@ extension MusicHomeView {
             // 198-reply-thread-paging (feat 198) 尾窗: 197 移交链尾后注入
             // 两页楼内行 (楼主行 nestedCount=25, 页1 20 行+页2 5 行), 展开
             // 拍1 (20/25 药丸在) + 加载更多拍2 (25/25 药丸收敛消失, pn 走
-            // ceil 折算); 还原净零+链尾 finishSmoke (198 承接 197)。
+            // ceil 折算); 还原净零+200 承接链尾。
             print("HARNESS replyThreadPagingProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runReplyThreadPagingProbe() }
+        }, detailOwnerLinkProbe: {
+            // 200-detail-owner-link (feat 200) 尾窗: 198 移交链尾后注入
+            // view 详情 (owner=stamps mid=7), 详情卡 owner 名按钮触发真
+            // action 开空间页 sheet (mid 直入免解析); 还原净零+链尾
+            // finishSmoke (200 承接 198)。
+            print("HARNESS detailOwnerLinkProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDetailOwnerLinkProbe() }
         })
     }
 
@@ -4849,9 +4856,9 @@ extension MusicHomeView {
     }
 
     // 106-follow-up (feat 106 关注 UP主): 投稿页关注行的净零探测——等
-    // 105 的 restored marker (双门契约, 106 是新链尾), 种 harnessSpaceVideosMID
-    // 免 resolve 网络腿直接呈现 spaceVideos sheet (knownMID 直入 mid, 关注
-    // 行 onAppear 注册 followUpTrigger), probe 触发真发送路径: CI 无
+    // 105 的 restored marker (双门契约, 106 是新链尾), spaceVideos 路由
+    // payload 直带 mid=2 免 resolve 网络腿呈现 sheet (knownMID 直入 mid,
+    // 关注行 onAppear 注册 followUpTrigger), probe 触发真发送路径: CI 无
     // SESSDATA, submitFollow 的未登录分支同步出提示并回报 (净零无关注
     // API 腿, 104 先例); note 链报 report 判据; 还原关 sheet+清桥+
     // registry; done.txt 随 finalizer 走: finishSmoke 单点兜底在本
@@ -4862,8 +4869,7 @@ extension MusicHomeView {
             TestHarness.waitForMarker("105-danmaku-style-restored", retries: 3840) { cont.resume() }
         }
         print("HARNESS followUpProbe: presenting spaceVideos sheet"); fflush(stdout)
-        player.harnessSpaceVideosMID = 2
-        player.presentedSheet = .spaceVideos("Seed Artist")
+        player.presentedSheet = .spaceVideos("Seed Artist", 2)
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         var report = "trigger-missing"
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -4889,7 +4895,6 @@ extension MusicHomeView {
         }
         // Teardown: close the sheet and clear the registry.
         player.presentedSheet = nil
-        player.harnessSpaceVideosMID = 0
         TestHarness.followUpTrigger = nil
         TestHarness.followUpReport = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -5638,8 +5643,8 @@ extension MusicHomeView {
 
     // 138-space-shelf (feat 138 UP主合集货架): 投稿页货架双拍净零探测
     // ——等 137 restored marker (双门契约, 138 是新链尾); 拍1 种
-    // harnessSpaceSeasons 两行合成货架 + harnessSpaceVideosMID 免网络腿
-    // 呈现 spaceVideos sheet (chip onAppear 首胜注册 seasonShelfTrigger,
+    // harnessSpaceSeasons 两行合成货架 + spaceVideos 路由 payload 直带
+    // mid=2 免网络腿呈现 sheet (chip onAppear 首胜注册 seasonShelfTrigger,
     // seasonShelfReport 逐 chip 回报——两 chip 会打两枪, 回报闭包只
     // resume 一次), marker 后拍货架面; 拍2 种 harnessSpaceSeason 整季
     // 直注点开路径 (免 seasons_list+view 两条网络腿), probe 调 trigger
@@ -5661,8 +5666,7 @@ extension MusicHomeView {
         ]
         TestHarness.harnessSpaceSeasons = shelf
         TestHarness.harnessSpaceSeason = nil
-        player.harnessSpaceVideosMID = 2
-        player.presentedSheet = .spaceVideos("Seed Artist")
+        player.presentedSheet = .spaceVideos("Seed Artist", 2)
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         var chipReports: [String] = []
         var chipResumed = false
@@ -5727,7 +5731,6 @@ extension MusicHomeView {
         // 还原: 外层 sheet 一并带走 sheet-over-sheet 的 seasonDetail
         // (宿主 sheet 销毁即连带), 清种子/registry 净零。
         player.presentedSheet = nil
-        player.harnessSpaceVideosMID = 0
         TestHarness.harnessSpaceSeasons = nil
         TestHarness.harnessSpaceSeason = nil
         TestHarness.seasonShelfTrigger = nil
@@ -7281,6 +7284,57 @@ extension MusicHomeView {
         TestHarness.replyThreadLoadedRows = nil
         player.note("reply thread paging probe done restored inject=0 loaded=nil")
         TestHarness.writeMarker(mode: "smoke", name: "198-reply-thread-paging-restored")
+        // 链尾移交: finishSmoke 归 200-detail-owner-link (摘调用, 只留一处)。
+    }
+
+    // 200-detail-owner-link (feat 200 详情卡 UP 主直达): 198 移交链尾后的
+    // 净零探测——等 198 restored marker (双门契约, 200 是新链尾), 注入 view
+    // 详情 (owner=stamps mid=7), 详情卡 owner 名按钮 onAppear 武装触发器,
+    // probe 触发真 Button action: presentedSheet = .spaceVideos(名, mid)。
+    // CI 无 SESSDATA 但 mid 直入免解析免网络腿, 空间页 sheet 的关注行走
+    // 未登录确定表面。还原=收 sheet+恢复 145 族 bare 详情 (owner 保留,
+    // tags/desc 空)。
+    func runDetailOwnerLinkProbe() async {
+        print("HARNESS detailOwnerLinkProbe: waiting for 198 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("198-reply-thread-paging-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 注入 view 详情: owner=stamps mid=7, 无 tags 无 desc (145 族 bare
+        // 变体, 详情卡 owner 行是唯一变量面)。
+        let fixture = "{\"code\":0,\"data\":{\"owner\":{\"name\":\"stamps\",\"mid\":7},\"cid\":9,\"pages\":[{\"cid\":9,\"page\":1,\"part\":\"main\",\"duration\":213}],\"tags\":[],\"desc\":\"\"}}"
+        player.harnessSetArchiveDetailJSON(fixture)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let detail = player.playingArchive?.detail
+        player.note("detail owner link planted name=" + (detail?.ownerName ?? "nil") + " mid=" + String(detail?.ownerMid ?? 0) + " expected=stamps/7")
+        // 拍1: 触发器武装即拍 (按钮在详情卡上, 播放页是基础表面)。
+        let armed = TestHarness.detailOwnerTrigger != nil
+        player.note("detail owner link trigger armed=" + String(armed) + " expected=true")
+        TestHarness.writeMarker(mode: "smoke", name: "200-detail-owner-link")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("200-detail-owner-link") { cont.resume() }
+        }
+        // 拍2: 触发真 action, presentedSheet 换成空间页 sheet=推入证据
+        // (note 链是跨机判据), SpaceVideosView mid=7 直入无解析腿。
+        TestHarness.detailOwnerTrigger?()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let pushed = player.presentedSheet?.id ?? "nil"
+        player.note("detail owner link pushed id=" + pushed + " expected=spaceVideos-stamps-7")
+        TestHarness.writeMarker(mode: "smoke", name: "200-detail-owner-link-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("200-detail-owner-link-settled") { cont.resume() }
+        }
+        // 还原净零: 收 sheet + 触发器出站同口清零; 开拍注入的已是 145 族
+        // bare 变体 (desc 空串与无 desc 键同渲染门), 表面即基线无需回注。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        TestHarness.detailOwnerTrigger = nil
+        player.note("detail owner link probe done restored sheet=nil trigger=nil")
+        TestHarness.writeMarker(mode: "smoke", name: "200-detail-owner-link-restored")
         TestHarness.finishSmoke()
     }
 

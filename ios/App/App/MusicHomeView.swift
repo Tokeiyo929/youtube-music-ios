@@ -206,14 +206,11 @@ struct MusicHomeView: View {
         case let .artist(name): ArtistDetailView(name: name)
         case let .album(name): AlbumDetailView(name: name)
         case let .playlist(name): playerDetailSheet { PlaylistDetailView(name: name) }
-        #if DEBUG
-        case let .spaceVideos(name): playerDetailSheet {
-            // feat 106 smoke 面直呈现投稿页:knownMID 非零免 resolve 网络腿,
-            // 关注行照常注册 trigger(未登录分支是 CI 的确定表面)。
-            SpaceVideosView(artistName: name,
-                            knownMID: player.harnessSpaceVideosMID == 0 ? nil : player.harnessSpaceVideosMID)
+        case let .spaceVideos(name, mid): playerDetailSheet {
+            // feat 200 详情卡 UP 主直达路由(feat 106 smoke 面共用):
+            // knownMID 非零免 resolve 网络腿, nil 走名字解析兜底。
+            SpaceVideosView(artistName: name, knownMID: mid)
         }
-        #endif
         case let .season(season): playerDetailSheet { SeasonDetailView(season: season) }
         case let .pages(data): playerDetailSheet { PagesDetailView(sheet: data) }
         case let .comments(bvid): CommentsView(bvid: bvid, onSeekStamp: { seconds in
@@ -673,6 +670,14 @@ struct MusicHomeView: View {
                     .tint(PlayerStyle.muted)
                     .foregroundStyle(PlayerStyle.muted)
                     .padding(.horizontal, PlayerStyle.sidePadding)
+                    .onAppear {
+                        // feat 200 harness 武装:详情卡默认折叠,owner 按钮不
+                        // 常驻,触发器挂常驻的 DisclosureGroup 自身,闭包体
+                        // 直进与按钮同一真源 openOwnerSpace(),probe 触发即
+                        // 真按钮路径(147 同构)。
+                        TestHarness.detailOwnerTrigger = { openOwnerSpace() }
+                    }
+                    .onDisappear { TestHarness.detailOwnerTrigger = nil }
                     #if DEBUG
                     Text(player.diagnostics)
                         .font(.system(size: 10, design: .monospaced))
@@ -700,6 +705,14 @@ struct MusicHomeView: View {
             await player.loadPlayingArchive(bvid: bvid)
         }
         .background { trackBackdrop }
+    }
+
+    // feat 200 单一真源:详情卡 UP 主名按钮与 harness 触发器共用。mid 已知
+    // 直入 .spaceVideos 免解析免网络腿;detail 未到(解码前)静默不动。
+    private func openOwnerSpace() {
+        if let d = player.playingArchive?.detail {
+            player.presentedSheet = .spaceVideos(d.ownerName, d.ownerMid)
+        }
     }
 
     private var trackDetails: some View {
@@ -882,10 +895,21 @@ struct MusicHomeView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(detail.ownerName)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
+                            // feat 200 UP 主直达:名字本身可点,直开该 UP
+                            // 的空间页 sheet(播放器 overlay 无导航栈,sheet
+                            // 是本上下文的空间页路由);mid 已知直入免解析。
+                            Button {
+                                openOwnerSpace()
+                            } label: {
+                                Text(detail.ownerName)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .underline()
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(detail.ownerName.isEmpty)
+                            .accessibilityLabel("打开 UP 主 \(detail.ownerName) 的空间")
                             Text("\(BiliVideoDetail.countText(detail.view)) 播放 · \(BiliVideoDetail.countText(detail.like)) 点赞 · \(BiliVideoDetail.countText(detail.reply)) 评论")
                                 .font(.caption2)
                                 .foregroundStyle(PlayerStyle.muted)
