@@ -7430,13 +7430,13 @@ extension MusicHomeView {
         var pageOne: [BiliComment] = []
         var pageTwo: [BiliComment] = []
         for i in 0..<20 {
-            pageOne.append(BiliComment(id: "smoke-reply-198-a\(i)", uname: "分页甲\(i)", avatarURL: nil, message: "页一楼内第\(i)条", like: i, action: nil, nestedCount: 0, nested: [], timeText: "1小时前"))
+            pageOne.append(BiliComment(id: "smoke-reply-198-a\(i)", uname: "分页甲\(i)", avatarURL: nil, message: "页一楼内第\(i)条", like: i, action: 0, nestedCount: 0, nested: [], timeText: "1小时前"))
         }
         for i in 0..<5 {
-            pageTwo.append(BiliComment(id: "smoke-reply-198-b\(i)", uname: "分页乙\(i)", avatarURL: nil, message: "页二楼内第\(i)条", like: i, action: nil, nestedCount: 0, nested: [], timeText: "2小时前"))
+            pageTwo.append(BiliComment(id: "smoke-reply-198-b\(i)", uname: "分页乙\(i)", avatarURL: nil, message: "页二楼内第\(i)条", like: i, action: 0, nestedCount: 0, nested: [], timeText: "2小时前"))
         }
         TestHarness.replyThreadPageInject["smoke-rpid-198"] = [pageOne, pageTwo]
-        TestHarness.replyThreadRootRow = BiliComment(id: "smoke-rpid-198", uname: "楼主行", avatarURL: nil, message: "楼中楼分页楼主行", like: 5, action: nil, nestedCount: 25, nested: [], timeText: "3小时前")
+        TestHarness.replyThreadRootRow = BiliComment(id: "smoke-rpid-198", uname: "楼主行", avatarURL: nil, message: "楼中楼分页楼主行", like: 5, action: 0, nestedCount: 25, nested: [], timeText: "3小时前")
         player.note("reply thread paging seeded pages=2 loaded=0 total=25")
         // 拍1: 开评论 sheet, 根行插普通列表首位, 行 onAppear 武装展开/
         // 加载更多触发器 (只根行武装); 触发器幂等展开后拍 20/25。
