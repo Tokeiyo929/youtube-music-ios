@@ -2748,6 +2748,10 @@ struct BiliComment: Identifiable, Equatable {
     }
     let pictures: [ImageAttachment]? = nil
 
+    /// feat 195: 评论者 UID（member.mid），头像块点击直达 UP 主空间页。
+    /// 直接构造（烟测种子/收藏回放）不传时恒 nil，空间页走名字解析兜底。
+    let mid: UInt64? = nil
+
     /// ctime 是 Unix 秒，展示成 B 站风格的相对时间。now 可注入以便
     /// core 测试离线断言。
     static func relativeTime(from unixSeconds: Int, now: Int = Int(Date().timeIntervalSince1970)) -> String {
@@ -3017,7 +3021,19 @@ struct BiliCommentPage: Equatable {
     static func decode(_ data: Data, now: Int = Int(Date().timeIntervalSince1970)) -> BiliCommentPage? {
         struct Payload: Decodable {
             struct Reply: Decodable {
-                struct Member: Decodable { let uname: String; let avatar: String }
+                struct Member: Decodable {
+                    let uname: String
+                    let avatar: String
+                    // feat 195: UID 双形宽容（B 站数字型，字符串漂移兼收）。
+                    // 缺失/漂移恒 nil，只丢跳转面不弃整行。
+                    let mid: UInt64?
+                    init(from decoder: Decoder) throws {
+                        let c = try decoder.container(keyedBy: CodingKeys.self)
+                        uname = try c.decode(String.self, forKey: .uname)
+                        avatar = try c.decode(String.self, forKey: .avatar)
+                        mid = BiliVideoDetail.flexibleUInt64(c, .mid)
+                    }
+                }
                 struct Emote: Decodable { let url: String? }
                 // feat 191: 带图评论条目(img_src 主键,宽高缺失宽容为 nil)。
                 struct Pic: Decodable { let img_src: String?; let img_width: Int?; let img_height: Int? }
@@ -3105,7 +3121,8 @@ struct BiliCommentPage: Equatable {
                 nested: (reply.replies ?? []).map(comment(from:)),
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now),
                 emotes: reply.content.emotes ?? [:],
-                pictures: reply.content.pictures
+                pictures: reply.content.pictures,
+                mid: reply.member.mid
             )
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
@@ -3131,7 +3148,19 @@ struct BiliThreadPage: Equatable {
     static func decode(_ data: Data, now: Int = Int(Date().timeIntervalSince1970)) -> BiliThreadPage? {
         struct Payload: Decodable {
             struct Reply: Decodable {
-                struct Member: Decodable { let uname: String; let avatar: String }
+                struct Member: Decodable {
+                    let uname: String
+                    let avatar: String
+                    // feat 195: UID 双形宽容（B 站数字型，字符串漂移兼收）。
+                    // 缺失/漂移恒 nil，只丢跳转面不弃整行。
+                    let mid: UInt64?
+                    init(from decoder: Decoder) throws {
+                        let c = try decoder.container(keyedBy: CodingKeys.self)
+                        uname = try c.decode(String.self, forKey: .uname)
+                        avatar = try c.decode(String.self, forKey: .avatar)
+                        mid = BiliVideoDetail.flexibleUInt64(c, .mid)
+                    }
+                }
                 struct Emote: Decodable { let url: String? }
                 // feat 191: 带图评论条目(img_src 主键,宽高缺失宽容为 nil)。
                 struct Pic: Decodable { let img_src: String?; let img_width: Int?; let img_height: Int? }
@@ -3186,7 +3215,8 @@ struct BiliThreadPage: Equatable {
                 nested: [],
                 timeText: BiliComment.relativeTime(from: reply.ctime, now: now),
                 emotes: reply.content.emotes ?? [:],
-                pictures: reply.content.pictures
+                pictures: reply.content.pictures,
+                mid: reply.member.mid
             )
         }
         return BiliThreadPage(comments: comments, count: body.page.count)

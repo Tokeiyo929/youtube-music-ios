@@ -45,6 +45,10 @@ struct CommentsView: View {
     @State private var reportTarget: BiliComment?
     @State private var reportNotice: String?
 
+    // feat 195 头像直达空间页：行上报被点的评论，knownMID 用 member.mid
+    // （缺失走名字解析兜底）。NavigationStack 是 sheet 自带宿主。
+    @State private var spaceAuthor: BiliComment?
+
     /// 回复目标：root=根评论 rpid，parent=直接回复的 rpid（行内回复
     /// 两值同根）。name 只用于占位文案。
     struct ReplyTarget: Equatable {
@@ -81,6 +85,10 @@ struct CommentsView: View {
                     } else {
                         listState
                     }
+                }
+                // feat 195 头像块点击推入 UP 主空间页（同 157 艺人页家族）。
+                .navigationDestination(item: $spaceAuthor) { author in
+                    SpaceVideosView(artistName: author.uname, knownMID: author.mid)
                 }
                 // feat 103 发表/回复输入栏常驻底部；空态也有落点（没有
                 // 评论的场景恰恰最想发第一条）。收藏页签没有发表面, 输入
@@ -293,7 +301,7 @@ struct CommentsView: View {
                         .foregroundStyle(Color.secondary)
                         CommentRow(bvid: bvid, comment: pin, onReply: { target in
                             setReplyTarget(from: target)
-                        }, onSeekStamp: seekStamp)
+                        }, onSeekStamp: seekStamp, onOpenSpace: { spaceAuthor = $0 })
                         Divider().opacity(0.4)
                     }
                     .padding(.horizontal, PlayerStyle.sidePadding)
@@ -314,7 +322,7 @@ struct CommentsView: View {
                 ForEach(comments) { comment in
                     CommentRow(bvid: bvid, comment: comment, onReply: { target in
                         setReplyTarget(from: target)
-                    }, onSeekStamp: seekStamp)
+                    }, onSeekStamp: seekStamp, onOpenSpace: { spaceAuthor = $0 })
                         .padding(.horizontal, PlayerStyle.sidePadding)
                         .contextMenu {
                             Button {
@@ -507,8 +515,8 @@ struct CommentsView: View {
             // feat 190:尾巴挂 [doge]——真实小黄脸 URL(x/emote/package
             // 实测),评论窗截图目检表情图内嵌渲染;加载失败回退 token
             // 字面,两种形态都不破窗。
-            BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行 01:23 [doge]", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前", emotes: ["[doge]": "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png"], pictures: [BiliComment.ImageAttachment(url: "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png", width: 320, height: 240)]),
-            BiliComment(id: "smoke-rpid-2", uname: "SmokeSeeder2", avatarURL: nil, message: "烟测种子评论 · 已赞行", like: 34, action: 1, nestedCount: 0, nested: [], timeText: "1小时前"),
+            BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行 01:23 [doge]", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前", emotes: ["[doge]": "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png"], pictures: [BiliComment.ImageAttachment(url: "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png", width: 320, height: 240)], mid: 3),
+            BiliComment(id: "smoke-rpid-2", uname: "SmokeSeeder2", avatarURL: nil, message: "烟测种子评论 · 已赞行", like: 34, action: 1, nestedCount: 0, nested: [], timeText: "1小时前", mid: 4),
         ]
     }
 
@@ -577,6 +585,9 @@ struct CommentRow: View {
     // feat 187 时间戳点击:正文 m:ss 染色可点,行上报秒数,sheet 收起
     // 与 seek 由父级 seekStamp 串好。
     private let onSeekStamp: ((Int) -> Void)?
+    // feat 195 头像块点击：整块（头像+名字+时间）可点，行上抛被点的
+    // 评论，父级推入 UP 主空间页。
+    private let onOpenSpace: ((BiliComment) -> Void)?
     @State private var isExpanded = false
     @State private var thread: [BiliComment]?
     @State private var threadFailed = false
@@ -590,11 +601,12 @@ struct CommentRow: View {
     // feat 191 点开大图：本行选中的附件，sheet(item:) 呈现。
     @State private var previewPic: BiliComment.ImageAttachment?
 
-    init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil, onSeekStamp: ((Int) -> Void)? = nil) {
+    init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil, onSeekStamp: ((Int) -> Void)? = nil, onOpenSpace: ((BiliComment) -> Void)? = nil) {
         self.bvid = bvid
         self.comment = comment
         self.onReply = onReply
         self.onSeekStamp = onSeekStamp
+        self.onOpenSpace = onOpenSpace
         _liked = State(initialValue: comment.action == 1)
         _likeCount = State(initialValue: comment.like)
     }
@@ -613,22 +625,30 @@ struct CommentRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                AsyncImage(url: comment.avatarURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Circle().fill(Color.primary.opacity(0.12))
+                // feat 195 头像块直达空间页：avatar+uname+time 整块可点。
+                Button {
+                    onOpenSpace?(comment)
+                } label: {
+                    HStack(spacing: 10) {
+                        AsyncImage(url: comment.avatarURL) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Circle().fill(Color.primary.opacity(0.12))
+                        }
+                        .frame(width: 32, height: 32)
+                        .clipShape(Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(comment.uname)
+                                .font(.caption2)
+                                .foregroundStyle(Color.secondary)
+                                .lineLimit(1)
+                            Text(comment.timeText)
+                                .font(.caption2)
+                                .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                        }
+                    }
                 }
-                .frame(width: 32, height: 32)
-                .clipShape(Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(comment.uname)
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
-                    Text(comment.timeText)
-                        .font(.caption2)
-                        .foregroundStyle(Color(uiColor: .tertiaryLabel))
-                }
+                .buttonStyle(.plain)
                 Spacer(minLength: 0)
                 Button {
                     onReply?(comment)
@@ -677,8 +697,15 @@ struct CommentRow: View {
         }
         // smoke 车道的点赞触发器：可见行把点赞动作挂进 TestHarness，
         // probe 现场调用（真机无人挂载，覆盖写入无害）。
-        .onAppear { TestHarness.commentLikeTrigger = { toggleLike() } }
-        .onDisappear { TestHarness.commentLikeTrigger = nil }
+        .onAppear {
+            TestHarness.commentLikeTrigger = { toggleLike() }
+            // feat 195 同构：头像块点击触发器，probe 现场推空间页。
+            TestHarness.commentSpaceTrigger = { onOpenSpace?(comment) }
+        }
+        .onDisappear {
+            TestHarness.commentLikeTrigger = nil
+            TestHarness.commentSpaceTrigger = nil
+        }
     }
 
     /// feat 101 点赞/取消。未登录（SESSDATA 或 bili_jct 缺一）直接行内

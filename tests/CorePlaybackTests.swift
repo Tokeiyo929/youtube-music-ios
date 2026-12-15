@@ -51,6 +51,7 @@ struct CorePlaybackTests {
         favoriteCommentStoreChecks()
         reportReasonChecks()
         pinnedCommentChecks()
+        commentSpaceMidChecks()
         danmakuDensityChecks()
         danmakuFontScaleChecks()
         danmakuPersistChecks()
@@ -993,6 +994,40 @@ struct CorePlaybackTests {
             preconditionFailure("the thread like-state fixture decodes")
         }
         precondition(thread.comments[0].action == 1, "the full thread decodes the liked initial state")
+    }
+
+    /// feat 195 评论头像直达 UP 主空间页：member.mid 双形宽容解码钉。
+    /// B 站数字型为主键形状，字符串漂移兼收（UID 大数以字符串下发的
+    /// 历史形态）；缺失恒 nil 只丢跳转面不弃整行。主楼（reply/main）
+    /// 与楼中楼全量（reply/reply）两处 Payload.Member 同契约。
+    static func commentSpaceMidChecks() {
+        // 数字型直落。
+        let numericJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"201\",\"like\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"u\",\"avatar\":\"\",\"mid\":3344},\"content\":{\"message\":\"m\"}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let numeric = BiliCommentPage.decode(Data(numericJSON.utf8)) else {
+            preconditionFailure("the numeric-mid fixture decodes")
+        }
+        precondition(numeric.comments[0].mid == 3344, "a numeric member.mid decodes into the jump surface")
+
+        // 字符串漂移兼收。
+        let stringJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"202\",\"like\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"v\",\"avatar\":\"\",\"mid\":\"2894294340\"},\"content\":{\"message\":\"m\"}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let string = BiliCommentPage.decode(Data(stringJSON.utf8)) else {
+            preconditionFailure("the string-mid fixture decodes")
+        }
+        precondition(string.comments[0].mid == 2_894_294_340, "a string member.mid drifts into the same field")
+
+        // 缺失恒 nil：无 mid 的老 fixture 照样解出行。
+        let bareJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"203\",\"like\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\"}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let bare = BiliCommentPage.decode(Data(bareJSON.utf8)) else {
+            preconditionFailure("the mid-less fixture still decodes")
+        }
+        precondition(bare.comments[0].mid == nil, "a missing member.mid is nil, not zero")
+
+        // 楼中楼全量端点同契约。
+        let threadJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"204\",\"like\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"x\",\"avatar\":\"\",\"mid\":77},\"content\":{\"message\":\"m\"}}],\"page\":{\"count\":1}}}"
+        guard let thread = BiliThreadPage.decode(Data(threadJSON.utf8)) else {
+            preconditionFailure("the thread mid fixture decodes")
+        }
+        precondition(thread.comments[0].mid == 77, "the thread endpoint shares the mid contract")
     }
 
     /// feat 193 评论举报：CommentReportReason 码表纯数据面。B 站

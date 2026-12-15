@@ -163,6 +163,7 @@
 - 193 评论举报(CommentReportReason 码表纯数据面住 BiliDirect:8 枚举码 1 垃圾广告 2 人身攻击 3 色情低俗 4 政治敏感 5 暴恐血腥 6 违禁 7 剧透 8 其他,apiValue/label 直排;reportComment 与 likeComment 同 mutations 门禁 SESSDATA+bili_jct csrf,表单 oid=aid&type=1&rpid&platform=web&reason,拒绝不抛错同 BiliLikeOutcome 三态形状,gaia 挑战无 code 落 rejected+stdout 取证;model reportComment 转接三态归一人话文案,fire-and-forget 无本地镜像无回退面;UI=主楼与收藏页签 contextMenu 举报项→confirmDialog presenting 形式挑理由→sheet 级回执行 6 秒自清;钉测 reportReasonChecks 码值逐项+allCases 序即码值升序+label 互异齐全)
 - 194 置顶评论(BiliCommentPage.pinned 住 BiliDirect:reply/main cursor 节 top.upper.reply 现行形状+top.upper 直挂 Reply 旧形状两级宽容,漂移 top 缺/null/upper.reply null 只弃置顶不弃整页;mergedComments 纯函数按 rpid 把置顶行从 replies 里摘掉——B 站把置顶行同 rpid 双处放进 replies,不去重会双渲染;UI=listState 头位单独置顶块(pin.fill+「置顶」徽标 caption2 secondary)+Divider,评论体走同一 CommentRow 全继承(时间戳/表情/带图/点赞/回复),contextMenu 收藏+举报照抄列表行;空列表但有置顶时列表面仍在——emptyState 门加 pinnedComment==nil 条件;烟种首行走置顶面=未赞行单列头位带徽标+已赞行留列表,评论区窗自然覆盖,零新 smoke probe;钉测 pinnedCommentChecks 双形状解码+双处去重+漂移三面)
 (134 热搜已整体移除→见拒绝清单;146/160 无实现提交,是两轮选型耗尽定谳)
+- 195 评论头像直达 UP 主空间页(BiliComment.mid 住 BiliDirect:reply/main 与 reply/reply 两处 Payload.Member 宽容解码走 flexibleUInt64 双形(数字主键+字符串漂移),缺失恒 nil 只丢跳转面不弃整行;UI=CommentRow 头像块(头像+名字+时间整块 Button .plain)点击 onOpenSpace 行上抛,CommentsView navigationDestination(item:) 推 SpaceVideosView(artistName:knownMID:) 直入 member.mid 免 resolve 网络腿同 106 家族,无 mid 评论行头像不可点走原样;烟种两条 mid=3/4 免网络腿;smoke 尾窗 195-comment-space 单拍+settled 两 marker,192 摘 finishSmoke 移交(195 承接 192);钉测 commentSpaceMidChecks 数字/字符串漂移/缺失三面+thread 同契约)
 
 ### 域前缀纪元(102-112 一带)
 
