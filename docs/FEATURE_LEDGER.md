@@ -31,7 +31,6 @@
 - 51 A-B 段落循环
 - 52 清除已播
 - 53 进度条缓冲段
-- 55 驾驶模式
 - 56 播放诊断(Stats for nerds)
 - 57 CC 字幕显示(YTM CC 字幕按钮)
 - 58 gapless 迁移阶段1+2(AVQueuePlayer,阶段3 不做见拒绝清单)
@@ -78,7 +77,6 @@
 - 94 复制链接+track 深链
 - 95 视频画面截图
 - 96 队列剩余汇总
-- 97 带进度分享(?t=)
 - 98 歌单去重
 - 99 首页真 feed
 - 100 B站 CC/AI 字幕当歌词(app 直连+SESSDATA)
@@ -199,7 +197,7 @@
 ### 无编号早期纪元
 
 - B站直搜(wbi 签名 BiliDirectClient)+ 直搜 sheet + gaia v_voucher 降级老接口
-- 搜索行点播/入队链、流媒体行均衡器标记、分享 sheet 捕获
+- 搜索行点播/入队链、流媒体行均衡器标记、~~分享 sheet 捕获~~(已随 61ab5fa 分享收缩删除)
 - 视频详情卡(owner/stats)+ fetch verdict、up-next strip
 - 评论 sheet / 楼中楼展开 / 自动翻页 / 排序 chips
 - live search suggestions、infinite scroll、搜索 sort chips
@@ -231,6 +229,9 @@
 
 | 特性 | 状态 | 判死理由 | 证据 |
 |---|---|---|---|
+| 点踩(无编号:歌曲卡 sheet/播放页菜单/评论 三面 thumbsdown) | 曾实现→整体移除 | 用户裁定砍除;三面剔除删净+点赞保留,点赞面钉测重写全链摘净 | commit 61ab5fa |
+| 分享收缩(feat 97 带进度分享?t= + 歌曲卡分享 sheet + 裸链分享项) | 曾实现→整体移除 | 用户裁定分享面收敛为单项 TrackShareLink;复制链接(94)/歌词分享卡(47)/分享面浏览深链(131)/AppDeepLink(132)保留 | commit 61ab5fa |
+| 驾驶模式(feat 55) | 曾实现→整体移除 | 用户裁定砍除;DrivingModeView/cover case/菜单按钮/isDrivingPresented 全链摘净,烟测 55 车道整撤,56 ack 重锚 53-buffered-bar | commit 40e7c20 |
 | B站热搜榜(feat 134) | 曾实现→整体移除 | 全站热度榜不筛音乐,与音乐软件定位冲突(项目宗旨锚) | commit 69936ec |
 | B站投币(feat 141) | 曾实现→整体移除 | 交互意义弱(投币对音乐软件无增益),用户裁定砍除;UI/纯函数/smoke 窗/钉块全链摘净 | commit 本批 |
 | 稍后听(feat 64,含 126 import 深链与 129 Siri 入口) | 曾实现→整体移除 | 稍后听是视频/追更概念,纯音乐播放器无此需求;模型/枚举/UI/Widget/Siri/深链/烟测窗/钉测全链摘净 | commit 本批 |
