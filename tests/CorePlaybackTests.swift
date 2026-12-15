@@ -1386,7 +1386,7 @@ struct CorePlaybackTests {
         precondition(PlaybackState.queuePlayNextPlan(order: [0, 1], playing: 0, selection: [0]) == nil, "a batch of only the playing row is refused")
         precondition(PlaybackState.queuePlayNextPlan(order: [0, 1, 2], playing: 1, selection: []) == nil, "an empty batch is refused")
         precondition(PlaybackState.queuePlayNextPlan(order: [1, 2], playing: 0, selection: [1]) == nil, "a playing row missing from the order is refused")
-        precondition(PlaybackState.queuePlayNextPlan(order: [0, 1, 2, 3], playing: 1, selection: [2])! == ([1, 2, 0, 3], 1), "an adjacent batch folds to the same order (the model surfaces a no-op)")
+        precondition(PlaybackState.queuePlayNextPlan(order: [0, 1, 2, 3], playing: 1, selection: [2])! == ([0, 1, 2, 3], 1), "an adjacent batch folds to the same order (the model surfaces a no-op)")
         // Wording pin: the batch names the size like the 60 removal pill.
         precondition(PlaybackState.batchPlayNextToast(count: 2) == "已将 2 首移到下一首", "the batch toast counts the rows that moved")
     }

@@ -179,6 +179,17 @@ struct LibraryView: View {
                 } label: {
                     Label("加入队列", systemImage: "text.badge.plus")
                 }
+                // feat 207: the library multiselect's 下一首播放 — the
+                // selected rows slot right after the playing row (YTM's
+                // batch Play next); the queue menu's batch pill (206) is a
+                // reorder, this one inserts from the catalog.
+                Button {
+                    let tracks = selectedTracks(in: visibleIDs)
+                    player.appendToQueue(tracks, next: true)
+                    exitSelection()
+                } label: {
+                    Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
                 Button {
                     player.downloadTracks(selectedTracks(in: visibleIDs))
                 } label: {

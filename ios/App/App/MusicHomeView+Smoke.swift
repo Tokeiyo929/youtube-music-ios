@@ -1269,6 +1269,15 @@ extension MusicHomeView {
             // 分离铁律, 不吃 205 的 ack)。
             print("HARNESS queuePlayNextProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueuePlayNextProbe() }
+        }, libraryPlayNextProbe: {
+            // 207-library-play-next (feat 207) 尾窗: 206 移交链尾后曲库
+            // 多选的批量下一首——61 multiselectDownloadProbe 同构:
+            // harnessSeedQueue 种 5 行免挂流队列 + drill 侧门直入多选勾
+            // 前两行 (title 序), appendToQueue(next: true) 落到 playing
+            // 行之后 (count 5→7); 门走 206 restored marker (双门分离
+            // 铁律, 不吃 206 的 ack)。
+            print("HARNESS libraryPlayNextProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLibraryPlayNextProbe() }
         })
     }
 
@@ -7854,7 +7863,67 @@ extension MusicHomeView {
         print("HARNESS queuePlayNextProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index)"); fflush(stdout)
         player.note("queue play next probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "206-queue-play-next-restored")
-        // 链尾 finishSmoke 由本窗收笔 (206 承接 205 单点兜底铁律)。
+        // 链尾 finishSmoke 已移交 207-library-play-next (摘调用不是写
+        // 注释, fa90ceb 教训)。
+    }
+
+    /// 207-library-play-next (feat 207) 尾窗: 206 承接链尾。曲库多选批量
+    /// 下一首净零双拍——61 multiselectDownloadProbe 同构: harnessSeedQueue
+    /// 种 5 行免挂流队列 (playing=2), harnessLibrarySelectDrill 侧门让曲库
+    /// sheet 直入多选并勾前两行 (title 序), probe 按视图同源投影重算批量
+    /// (visibleLibraryIndices 默认 query/过滤/.title), appendToQueue(_,
+    /// next: true) 落到 playing 行之后 (count 5→7, playing 游标不动),
+    /// 拍1 冻结勾选面; ack 后按 204 契约 removeQueueIndices{3,4} 摘掉
+    /// 刚 append 的两行 (append 无撤销 pill, 批量移出纯函数同一域), 还原
+    /// 走 harnessRestoreQueue 净零。本体无网络腿 (31/32 免挂流契约)。
+    func runLibraryPlayNextProbe() async {
+        // Serializes with 206's probe (two-gate handoff): the +3s dispatch
+        // fires while 206 still holds its ack, so this probe gates on 206's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS libraryPlayNextProbe probe: waiting for 206 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("206-queue-play-next-restored", retries: 3840) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS libraryPlayNextProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), arming drill"); fflush(stdout)
+        player.harnessLibrarySelectDrill = true
+        player.harnessSeedQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        // The drill checks the view's own projection prefix(2); recompute
+        // the same batch from the model side so the probe's append matches
+        // what the menu button would send (61 同源重算契约).
+        let visible = player.visibleLibraryIndices(query: "", likedOnly: false,
+                                                   followedOnly: false,
+                                                   sort: .title)
+        let batch = visible.prefix(2).map { player.libraryTracks[$0] }
+        print("HARNESS libraryPlayNextProbe probe: library presented drill=\(player.harnessLibrarySelectDrill), batch=\(batch.count), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "207-library-play-next")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("207-library-play-next") { cont.resume() }
+        }
+        // 批量下一首: playing=2 之后整段插入, 行数 5→7, 游标不动。
+        player.appendToQueue(batch, next: true)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS libraryPlayNextProbe probe: appended count=\(player.queue.count) expected=7 index=\(player.queueIndex) expected=2, writing note"); fflush(stdout)
+        player.note("library play next probe appended count \(player.queue.count)")
+        // 还原净零: 摘掉刚 append 的两行 (playing=2 之后即 3,4), 关 sheet,
+        // 写回预态, 旗归零。
+        player.removeQueueIndices(indices: [3, 4])
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: nil)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessLibrarySelectDrill = false
+        let finalCount = player.queue.count
+        print("HARNESS libraryPlayNextProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
+        player.note("library play next probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "207-library-play-next-restored")
+        // 链尾 finishSmoke 由本窗收笔 (206 承接单点兜底铁律)。
         TestHarness.finishSmoke()
     }
 
