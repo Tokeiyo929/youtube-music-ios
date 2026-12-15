@@ -2160,36 +2160,41 @@ final class MusicPlayerModel {
         )
     }
 
-    func playLibrary(indices: [Int], startingAt index: Int? = nil) async {
+    func playLibrary(indices: [Int], startingAt index: Int? = nil, shuffle: Bool? = nil) async {
         let valid = indices.filter { libraryTracks.indices.contains($0) }
         guard !valid.isEmpty else { return }
         let start = index.flatMap { valid.firstIndex(of: $0) } ?? 0
-        await playTracks(valid.map { libraryTracks[$0] }, startingAt: start)
+        await playTracks(valid.map { libraryTracks[$0] }, startingAt: start, shuffle: shuffle ?? isShuffle)
     }
 
     func playLibraryTrack(_ track: DemoTrack) async {
-        if let index = queue.firstIndex(where: { $0.mediaID == track.mediaID }) {
-            if index == queueIndex && self.track.mediaID == track.mediaID {
-                togglePlayback()
-            } else {
-                await play(at: index)
-            }
+        if !queue.isEmpty, self.track.mediaID == track.mediaID {
+            togglePlayback()
+        } else if let index = queue.firstIndex(where: { $0.mediaID == track.mediaID }) {
+            await play(at: index)
         } else {
             insertQueueRows([track], selectInserted: true)
             await play(at: queue.count - 1)
         }
     }
 
-    func playTracks(_ rows: [DemoTrack], startingAt index: Int = 0,
-                    shuffle: Bool? = nil, keepCurrentItem: Bool = false) async {
+    func playTracks(_ rows: [DemoTrack], startingAt requested: Int? = nil,
+                    shuffle: Bool = false, keepCurrentItem: Bool = false) async {
+        guard !rows.isEmpty else { return }
+        // Keep the list intact. Only its playback order is randomized, so
+        // turning shuffle off restores the original position of every row.
+        let order = shuffle && requested == nil
+            ? PlaybackState.libraryShuffleOrder(indices: Array(rows.indices), seed: UInt64.random(in: 1...UInt64.max))
+            : nil
+        let index = requested ?? order?.first ?? 0
         guard rows.indices.contains(index) else { return }
         let keepPlaying = keepCurrentItem && !queue.isEmpty && track.mediaID == rows[index].mediaID
         playbackLookup = nil
-        if let shuffle, shuffle != isShuffle {
+        if shuffle != isShuffle {
             isShuffle = shuffle
             LocalPlaybackModeStore.save(shuffle: shuffle)
         }
-        replaceQueue(with: rows, at: index)
+        replaceQueue(with: rows, at: index, shuffled: order)
         if keepPlaying {
             if !isPlaying { togglePlayback() }
         } else {
@@ -2284,7 +2289,7 @@ final class MusicPlayerModel {
     // Release 也编（playShortcutSource 的 .liked 路径在快捷指令面板
     // 上是 Release 面；曾裹 #if DEBUG 被 CI Release 整块编译掉）。
     func playLikedSongs() async {
-        await playLibrary(indices: libraryIndices(for: orderedLikedBvids))
+        await playLibrary(indices: libraryIndices(for: orderedLikedBvids), shuffle: false)
     }
 
     /// Mirrors LocalPlayHistory's pause flag so the settings toggle and the
@@ -3584,27 +3589,9 @@ final class MusicPlayerModel {
         note("supermix started q=\(queue.count) roll=\(supermixRolls)")
     }
 
-    /// 曲库's roll counter: every tap advances the seed, so consecutive
-    /// taps within the same second still land different orders (the
-    /// supermix's roll pattern).
-    var libraryShuffleRolls = 0
-
-    /// 62's 全部随机播放 (YTM's Library Songs shuffle): the sheet's visible
-    /// rows become Up Next in a freshly rolled order — the queue takeover
-    /// the supermix and 热门 50 share, fed by the sheet's own projection.
-    /// An empty pool (no rows match the current filters) is a no-op note.
     func playLibraryShuffled(indices: [Int]) async {
-        guard !indices.isEmpty else {
-            note("no library rows to shuffle — the filters emptied the sheet")
-            return
-        }
-        libraryShuffleRolls += 1
-        let order = PlaybackState.libraryShuffleOrder(
-            indices: indices,
-            seed: UInt64(bitPattern: Int64(Date().timeIntervalSince1970)) &+ UInt64(libraryShuffleRolls)
-        )
-        await playLibrary(indices: order)
-        note("library shuffled q=\(queue.count) roll=\(libraryShuffleRolls)")
+        let tracks = indices.compactMap { libraryTracks.indices.contains($0) ? libraryTracks[$0] : nil }
+        await playTracks(tracks, shuffle: true, keepCurrentItem: true)
     }
 
     /// 热门 50's rows: the pure chart over this queue's play counts.

@@ -779,34 +779,23 @@ struct PlaybackState {
     /// pins the pool, the exclusions, the determinism and the cap.
     static func supermix(counts: [String: Int], liked: Set<String>, disliked: Set<String>, recent: [String], related: [String], catalogBvids: [String], shuffleSeed: UInt64, limit: Int) -> [String] {
         guard limit > 0 else { return [] }
-        var pool = catalogBvids.filter { bvid in
-            if disliked.contains(bvid) { return false }
-            return liked.contains(bvid)
-                || (counts[bvid] ?? 0) > 0
-                || recent.contains(bvid)
-                || related.contains(bvid)
+        let recentIDs = Set(recent)
+        let relatedIDs = Set(related)
+        var pool = catalogBvids.filter { id in
+            !disliked.contains(id) && (liked.contains(id) || (counts[id] ?? 0) > 0
+                || recentIDs.contains(id) || relatedIDs.contains(id))
         }
-        guard !pool.isEmpty else { return [] }
-        // SplitMix64 Fisher-Yates: two rounds of mixing per draw keep the
-        // low bits usable even for adjacent seeds, so consecutive taps
-        // really do land different orders.
-        var state = shuffleSeed &* 0x9E3779B97F4A7C15
-        for index in stride(from: pool.count - 1, to: 0, by: -1) {
-            state = (state ^ (state >> 30)) &* 0xBF58476D1CE4E5B9
-            state = (state ^ (state >> 27)) &* 0x94D049BB133111EB
-            state ^= state >> 31
-            pool.swapAt(index, Int(state % UInt64(index + 1)))
-        }
+        shuffle(&pool, seed: shuffleSeed)
         return Array(pool.prefix(limit))
     }
 
-    /// 62's 全部随机播放 order: a seeded Fisher-Yates over the sheet's
-    /// visible indices. The same seed replays the same order (testable), a
-    /// fresh seed is a fresh roll — the fold is the supermix's SplitMix64,
-    /// so consecutive taps land different orders. Pure so the core test
-    /// layer pins the determinism, the permutation and the exact order.
     static func libraryShuffleOrder(indices: [Int], seed: UInt64) -> [Int] {
-        var pool = indices
+        var order = indices
+        shuffle(&order, seed: seed)
+        return order
+    }
+
+    private static func shuffle<Element>(_ pool: inout [Element], seed: UInt64) {
         var state = seed &* 0x9E3779B97F4A7C15
         for index in stride(from: pool.count - 1, to: 0, by: -1) {
             state = (state ^ (state >> 30)) &* 0xBF58476D1CE4E5B9
@@ -814,7 +803,6 @@ struct PlaybackState {
             state ^= state >> 31
             pool.swapAt(index, Int(state % UInt64(index + 1)))
         }
-        return pool
     }
 
     /// YouTube Music's playlist "Sort by": display-only reordering of the

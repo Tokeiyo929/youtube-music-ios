@@ -1804,8 +1804,7 @@ extension MusicHomeView {
     // 62-shuffle-all: 曲库「随机播放全部」按钮的真流探测——种 6 行同真实
     // cid 的种子队列 (同 03-lyrics 的挂载路由, 首行挂载必成, 无曲终无失败
     // 连跳), 曲库 sheet 冻结按钮 marker 后 ack, probe 走真路径
-    // playLibraryShuffled (队列接管同构 supermix/热门 50): 断言 queueIndex
-    // 0 + 行集合守恒 (种子 6 行打乱只换序不增减) + roll 推进全落 note 链;
+    // 随机播放保留原列表，当前曲应是播放顺序中的第一行。
     // 还原预态 (track 快照回挂) 后 finishSmoke 从 61 移交 (TestHarness 签名
     // 契约, 单点兜底)。
     func runShuffleAllProbe() async {
@@ -1842,10 +1841,11 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         let afterCount = player.queue.count
         let idx = player.queueIndex
-        let rolls = player.libraryShuffleRolls
+        let order = player.queuePlaybackOrder
         let sameSet = Set(player.queue.map(\.title)) == seededTitles
-        print("HARNESS shuffleAllProbe probe: index=\(idx) expected 0, rows \(beforeCount)->\(afterCount) expected equal, sameSet=\(sameSet) rolls=\(rolls), track=\(player.track.title)"); fflush(stdout)
-        player.note("shuffle all probe idx=\(idx) rows=\(afterCount) sameSet=\(sameSet) rolls=\(rolls)")
+        let shuffled = player.isShuffle && order.first == idx && order.sorted() == Array(player.queue.indices)
+        print("HARNESS shuffleAllProbe probe: index=\(idx) rows \(beforeCount)->\(afterCount), sameSet=\(sameSet) shuffled=\(shuffled), track=\(player.track.title)"); fflush(stdout)
+        player.note("shuffle all probe idx=\(idx) rows=\(afterCount) sameSet=\(sameSet) shuffled=\(shuffled)")
         player.isLibraryPresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)

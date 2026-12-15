@@ -760,9 +760,8 @@ struct PlaylistPlaybackActions: View {
     }
 
     private func start(shuffle: Bool) {
-        let start = shuffle ? tracks.indices.randomElement() : tracks.indices.first
-        guard let start else { return }
+        guard !tracks.isEmpty else { return }
         onPlay()
-        Task { await player.playTracks(tracks, startingAt: start, shuffle: shuffle, keepCurrentItem: true) }
+        Task { await player.playTracks(tracks, shuffle: shuffle, keepCurrentItem: true) }
     }
 }
