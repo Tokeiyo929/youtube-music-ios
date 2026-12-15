@@ -1775,10 +1775,6 @@ enum ShortcutRoute: Equatable {
     case plain(text: String)
     case playlist(name: String)
     case source(ShortcutSource)
-    /// feat 176 车机浏览面：艺人/专辑分组行的桥前缀，直接接管 feat
-    /// 77/78 既有播放入口（playArtist/playAlbum）。
-    case artist(name: String)
-    case album(name: String)
     /// source 前缀后跟无效 raw（旧桥残留/手写值）：单列出来让消费端
     /// note 降级，不脑补成某个默认源。
     case unknownSource(raw: String)
@@ -1793,14 +1789,6 @@ enum ShortcutRoute: Equatable {
             if raw.isEmpty { return .plain(text: query) }
             if let source = ShortcutSource(rawValue: raw) { return .source(source) }
             return .unknownSource(raw: raw)
-        }
-        if query.hasPrefix("artist:") {
-            let name = String(query.dropFirst("artist:".count))
-            return name.isEmpty ? .plain(text: query) : .artist(name: name)
-        }
-        if query.hasPrefix("album:") {
-            let name = String(query.dropFirst("album:".count))
-            return name.isEmpty ? .plain(text: query) : .album(name: name)
         }
         return .plain(text: query)
     }
