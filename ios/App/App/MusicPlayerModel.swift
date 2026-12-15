@@ -196,7 +196,7 @@ final class MusicPlayerModel {
     /// applying would have no sound to speed up anyway.
     private(set) var isHoldSpeedActive = false
     func setHoldSpeed(on: Bool) {
-        guard on != isHoldSpeedActive, !on || activePlayer.currentItem != nil else { return }
+        guard on != isHoldSpeedActive, !on || (isPlaying && activePlayer.currentItem != nil) else { return }
         isHoldSpeedActive = on
         startActivePlayerIfReady()
         updateNowPlaying()
@@ -232,19 +232,7 @@ final class MusicPlayerModel {
         note("brightness at \(Int(screenBrightness * 100))%")
     }
 
-    /// 87's volume drag (Bilibili's 右半纵向滑动): dragging up/down over
-    /// the video cover's right half moves the playback volume while the
-    /// finger is down. The anchor is the persisted user volume at drag
-    /// start, and every event writes the model's `volume` property — its
-    /// didSet persists to LocalVolumeStore and syncs both players, the
-    /// same write the volume slider makes; an active sleep-fade or
-    /// crossfade ramp self-heals on its next absolute-value tick. A
-    /// failed gate never starts the drag, keeping 73's horizontal skip
-    /// untouched; once started, the stroke keeps adjusting until release
-    /// even if the finger drifts. The start guards are mutually exclusive
-    /// with the brightness drag's — a brightness stroke drifting across
-    /// the midline never starts volume, and a volume stroke drifting left
-    /// never starts brightness, so one stroke answers exactly one owner.
+    /// Apply video drag feedback live, then persist the final volume once.
     private(set) var isVolumeAdjusting = false
     private var volumeAnchor: Double = 1.0
 
@@ -261,6 +249,7 @@ final class MusicPlayerModel {
     func endVolumeDrag() {
         guard isVolumeAdjusting else { return }
         isVolumeAdjusting = false
+        LocalVolumeStore.save(Double(volume))
         note("volume at \(Int(volume * 100))%")
     }
 
@@ -320,7 +309,8 @@ final class MusicPlayerModel {
         didSet {
             let clamped = min(max(volume, 0), 1)
             if clamped != volume { volume = clamped }
-            LocalVolumeStore.save(Double(clamped))
+            guard clamped != oldValue else { return }
+            if !isVolumeAdjusting { LocalVolumeStore.save(Double(clamped)) }
             syncPlayerVolume()
         }
     }
@@ -1821,6 +1811,7 @@ final class MusicPlayerModel {
     }
 
     private func pausePlayback() {
+        isHoldSpeedActive = false
         playbackState.pause()
         audioPlayer.pause()
         videoPlayer.pause()

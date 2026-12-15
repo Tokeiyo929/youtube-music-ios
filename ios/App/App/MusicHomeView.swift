@@ -16,9 +16,6 @@ struct MusicHomeView: View {
     @State private var showsTrackDetails = false
     @State private var playerCover: PlayerCover?
     @State private var isInlineVideoDetached = false
-    @State private var artworkDragIsHorizontal: Bool?
-    @GestureState private var isArtworkDragging = false
-    @GestureState private var isHoldingSpeed = false
 
     /// Stage size for the video/cover square. Portrait keeps the Apple
     /// Music capped square; landscape video (the rotation round's payoff)
@@ -394,94 +391,10 @@ struct MusicHomeView: View {
         // on iPad instead of letting it swallow the whole screen.
         .frame(width: stageSize(proxy).width, height: stageSize(proxy).height)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        // Double-tap, routed by mode (feat 73): the audio cover likes the
-        // playing track — only-add, an already-liked cover keeps quiet —
-        // while video mode keeps the double-tap seek, YouTube Music's
-        // video gesture: the left half rewinds 10 seconds, the right half
-        // jumps 10 seconds forward. The tap location is artwork-relative,
-        // so the split uses the stage width, not the reader's; the mode
-        // gate is what lets both gestures share the artwork.
-        .gesture(
-            SpatialTapGesture(count: 2).onEnded { value in
-                let halfWidth = stageSize(proxy).width / 2
-                switch PlaybackState.doubleTapCoverAction(isAudio: player.mode == .audio,
-                                                          inLeftHalf: value.location.x < halfWidth) {
-                case .like:
-                    let wasLiked = player.isLiked
-                    player.doubleTapLike()
-                    if wasLiked { Haptics.tap() } else { Haptics.success() }
-                case .seekBack: player.seekRelative(-10)
-                case .seekForward: player.seekRelative(10)
-                }
-            }
-        )
-        // 片5 (cover zoom): a single tap on the audio cover opens the
-        // fullscreen artwork viewer, YTM's cover affordance — video mode
-        // keeps its own gestures (double-tap seek, pinch zoom). SwiftUI
-        // disambiguates count:1 vs count:2 by the double-tap window, so
-        // both share the stage without stealing each other.
-        .onTapGesture {
-            if player.mode == .audio { player.isCoverZoomPresented = true }
-        }
-        // Horizontal swipe to skip, YouTube Music's track gesture: left
-        // advances, right goes back. Horizontal must win over vertical or a
-        // lazy vertical drag half-triggers a skip on release.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .updating($isArtworkDragging) { _, dragging, _ in dragging = true }
-                .onChanged { value in
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    if artworkDragIsHorizontal == nil { artworkDragIsHorizontal = abs(dx) > abs(dy) }
-                    guard player.mode == .video, artworkDragIsHorizontal == false else { return }
-                    let stage = stageSize(proxy)
-                    let leftHalf = value.startLocation.x < stage.width / 2
-                    if leftHalf {
-                        player.applyBrightnessDrag(gateActive: true, translationY: Double(dy), containerHeight: Double(stage.height))
-                    } else {
-                        player.applyVolumeDrag(gateActive: true, translationY: Double(dy), containerHeight: Double(stage.height))
-                    }
-                }
-                .onEnded { value in
-                    let dx = value.translation.width
-                    if artworkDragIsHorizontal == true, abs(dx) > 42 {
-                        Task { dx < 0 ? await player.skipForward() : await player.skipBackward() }
-                    }
-                    endArtworkDrag()
-                }
-        )
-        .onChange(of: isArtworkDragging) { _, dragging in
-            if !dragging { endArtworkDrag() }
-        }
-        .onDisappear {
-            endArtworkDrag()
-            player.setHoldSpeed(on: false)
-        }
-        .highPriorityGesture(
-            MagnifyGesture()
-                .onChanged { value in
-                    player.applyVideoZoom(magnification: Double(value.magnification))
-                }
-                .onEnded { _ in
-                    player.endVideoZoom()
-                }
-        )
-        // Press-and-hold 2x, YouTube Music's hold gesture: pressing the
-        // artwork doubles the rate and releasing restores the persisted
-        // pick. The pressing callback fires on touch-down, so the speed-up
-        // starts without waiting for a duration threshold; a large
-        // minimumDuration keeps the perform closure (which fires only
-        // after it) out of the way, and a 44pt maximumDistance lets the
-        // swipe-to-skip drag cancel the hold on its way out.
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.35, maximumDistance: 20)
-                .sequenced(before: DragGesture(minimumDistance: 0))
-                .updating($isHoldingSpeed) { phase, holding, _ in
-                    if case .second(true, _) = phase { holding = true }
-                }
-        )
-        .onChange(of: isHoldingSpeed) { _, holding in
-            player.setHoldSpeed(on: holding)
+        .overlay {
+            ArtworkGestures(size: stageSize(proxy), mode: player.mode)
+                .id(player.trackSelection)
+                .id(player.mode)
         }
         // 86's brightness indicator: floats at the stage's left edge while
         // the drag lasts — a capsule with the sun glyph, a thin fill bar
@@ -583,12 +496,6 @@ struct MusicHomeView: View {
     private func openFullscreenVideo() {
         isInlineVideoDetached = true
         playerCover = .video
-    }
-
-    private func endArtworkDrag() {
-        artworkDragIsHorizontal = nil
-        player.endBrightnessDrag()
-        player.endVolumeDrag()
     }
 
     private var titleBlock: some View {
