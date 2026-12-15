@@ -461,6 +461,7 @@ final class MusicPlayerModel {
         UserDefaults.standard.removeObject(forKey: "local_pending_play_reports")
         likedBvids = LocalLikeStore.liked()
         dislikedBvids = LocalDislikeStore.disliked()
+        bilibiliFavBvids = LocalBiliFavStore.favoured()
         trackAliases = LocalAliasStore.all()
         playlistCovers = LocalPlaylistCoverStore.all()
         blockedArtists = LocalBlockedArtistStore.blockedArtists()
@@ -4437,6 +4438,11 @@ final class MusicPlayerModel {
     /// changes; every title render site funnels through displayName(for:)
     /// which prefers the alias and falls back to the original title.
     private(set) var trackAliases: [String: String] = [:]
+    /// feat 179 Bilibili-fav echo: bvids this app has pushed into the B站
+    /// default favorites folder; the star chip's lit state renders from
+    /// this mirror (no read-back endpoint exists, so it can't track the
+    /// folder itself — LocalBiliFavStore stays the source of truth).
+    private(set) var bilibiliFavBvids: Set<String> = []
     /// 歌单自定义封面 (feat 68): mirrors LocalPlaylistCoverStore so
     /// SwiftUI observes changes; the playlist row and detail hero funnel
     /// through playlistCoverURL(for:) which prefers the custom URL and
@@ -4598,18 +4604,23 @@ final class MusicPlayerModel {
     }
 
     /// feat 178 收进 B 站收藏夹：x/v3/fav/resource/deal add=1 把这首歌
-    /// 写进 B 站账号的默认收藏夹。fire-and-forget：B 站收藏是独立域，
-    /// 本地 likedBvids 不镜像它、拒单也不回退——没有回拉就没有状态可
-    /// 错（pushVideoLike 的"单向不回拉"同一哲学）。autoSmoke/autoTest
-    /// 豁免同点赞：探针里这颗按钮会变真账号写操作（feat 170）。
+    /// 写进 B 站账号的默认收藏夹。ok 落地后进本地回显镜像（feat 179），
+    /// star chip 的亮态从镜像渲染——与 likedBvids 同构的"写即镜像"。
+    /// 拒单不回退不插镜像（pushVideoLike 单向同哲学）。autoSmoke/
+    /// autoTest 豁免同点赞：探针里这颗按钮会变真账号写操作（feat 170）。
     func favToBilibili(bvid: String) {
         pushVideoFav(bvid: bvid, add: true)
     }
 
+    /// star chip 亮态 (feat 179)：只反映本 app 亲手收进的那批 bvid，
+    /// B 站收藏夹本身没有读回端点可拉（has/fav 404 实证）。
+    var isFavToBilibili: Bool { bilibiliFavBvids.contains(track.bvid) }
+
     /// 收藏写操作的 fire-and-forget 腿。outcome 进 note 链之外还有
     /// 人话 toast 回执——按下 star 零反馈比重复收藏更迷惑（feat 162
-    /// 空计划回执同一教训）；toast 是结果面不是状态面，本地面仍不被
-    /// 改写。三 case 全列不加 default：新 outcome 落地时编译器逼着补。
+    /// 空计划回执同一教训）；toast 是结果面，但 ok 分支同时写镜像让
+    /// 亮态面跟上（toast 与镜像不冲突：前者给反馈后者给状态）。
+    /// 三 case 全列不加 default：新 outcome 落地时编译器逼着补。
     private func pushVideoFav(bvid: String, add: Bool) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -4620,12 +4631,32 @@ final class MusicPlayerModel {
             note("bilibili fav \(outcome)")
             let toast: String
             switch outcome {
-            case .ok: toast = "已收进 B 站收藏夹"
+            case .ok:
+                toast = "已收进 B 站收藏夹"
+                LocalBiliFavStore.insert(bvid)
+                bilibiliFavBvids = LocalBiliFavStore.favoured()
             case .notLoggedIn: toast = "未登录 B 站，无法收藏"
             case .rejected: toast = "B 站收藏被拒（风控或网络）"
             }
             await showAppendToast(toast)
         }
+    }
+
+    /// feat 179 harness 种子：免挂流窗里预置收藏镜像（探针里的按钮会
+    /// 变真账号写操作，种子必须绕开网络腿）。
+    func harnessSeedBiliFav(bvids: [String]) {
+        var entries = LocalBiliFavStore.favoured()
+        for bvid in bvids { entries = LocalBiliFavStore.inserting(bvid, into: entries) }
+        LocalBiliFavStore.save(entries)
+        bilibiliFavBvids = entries
+        print("HARNESS bili fav seeded: \(entries.count)"); fflush(stdout)
+    }
+
+    /// feat 179 harness 清空：跨 launch 残留防御（smoke 种子铁律）。
+    func harnessClearBiliFav() {
+        LocalBiliFavStore.clearAll()
+        bilibiliFavBvids = []
+        print("HARNESS bili fav cleared"); fflush(stdout)
     }
 
     var isDisliked: Bool { dislikedBvids.contains(track.bvid) }

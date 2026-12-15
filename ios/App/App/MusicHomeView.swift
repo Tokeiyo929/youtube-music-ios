@@ -1134,22 +1134,23 @@ struct MusicHomeView: View {
                 .lineLimit(1)
             }
             .accessibilityLabel("评论")
-            // Bilibili-fav chip (feat 178): one tap posts this track into
+            // Bilibili-fav chip (feat 178/179): one tap posts this track into
             // the account's default Bilibili favorites folder (x/v3/fav/
-            // resource/deal add=1). Fire-and-forget write, so there is no
-            // state to mirror — the star never toggles; outcomes land in
-            // the note chain like the like push.
+            // resource/deal add=1). The star lights up once the ok lands in
+            // the LocalBiliFavStore mirror (feat 179) — no read-back endpoint
+            // exists, so the mirror tracks "collected from this app", the
+            // same shape as likedBvids for the thumb chip.
             Button {
                 Haptics.tap()
                 player.favToBilibili(bvid: player.track.bvid)
             } label: {
                 Image(systemName: "star.fill")
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(player.isFavToBilibili ? Color.yellow : Color.white)
                     .padding(.horizontal, 14)
                     .frame(minWidth: 44, minHeight: 44)
                     .background(PlayerStyle.surface, in: Capsule())
             }
-            .accessibilityLabel("收进 B 站收藏夹")
+            .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
             // Save chip, YouTube Music's save-to-playlist menu: every local
             // list toggles the playing track's membership; 新建歌单 creates
             // a list with the track already in it.

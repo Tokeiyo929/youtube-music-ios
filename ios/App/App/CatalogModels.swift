@@ -346,6 +346,48 @@ enum LocalLikeStore {
     }
 }
 
+/// Bilibili-fav echo set (feat 179): the star chip on the playing page
+/// lights up for bvids this app has pushed into the account's default
+/// Bilibili favorites folder. Append-only — the write leg (feat 178) has
+/// no remove path, so the store mirrors "collected from this app" rather
+/// than the folder itself; cross-device status has no read endpoint to
+/// pull from anyway (x/web-interface/archive/has/fav is a 404 page, the
+/// has/like sibling answers -101 — verified 2026-12-15). Kept here so the
+/// Foundation-only core test layer can exercise it with an isolated
+/// defaults suite, exactly like LocalLikeStore.
+enum LocalBiliFavStore {
+    static let storageKey = "local_bilibili_fav_bvids"
+
+    /// 收藏落盘的纯函数：缺席键插入、在席键幂等(重复收藏 add=1 在 B 站
+    /// 侧本来就成功，镜像侧跟着幂等)。空键拒收，净零。
+    static func inserting(_ bvid: String, into entries: Set<String>) -> Set<String> {
+        guard !bvid.isEmpty else { return entries }
+        return entries.union([bvid])
+    }
+
+    static func favoured(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: storageKey) ?? [])
+    }
+
+    /// 变异型写入（模型侧 pushVideoFav ok 分支的入口）：读-改-写一步。
+    static func insert(_ bvid: String, defaults: UserDefaults = .standard) {
+        save(inserting(bvid, into: favoured(defaults: defaults)), defaults: defaults)
+    }
+
+    static func save(_ entries: Set<String>, defaults: UserDefaults = .standard) {
+        defaults.set(entries.sorted(), forKey: storageKey)
+    }
+
+    static func isFavoured(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
+        favoured(defaults: defaults).contains(bvid)
+    }
+
+    /// 清空(测试入口防御用)。
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// 本地歌曲别名（B 站投稿标题常乱，单曲可改个顺眼的名字）：a
 /// bvid→alias dictionary overriding the displayed title everywhere the
 /// row renders. Empty/trim-blank aliases and aliases identical to the

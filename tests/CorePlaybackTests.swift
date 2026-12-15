@@ -74,6 +74,7 @@ struct CorePlaybackTests {
         playCountPullChecks()
         localLikeStoreChecks()
         likeOrderChecks()
+        localBiliFavStoreChecks()
         aliasStoreChecks()
         playlistCoverStoreChecks()
         localDislikeStoreChecks()
@@ -266,6 +267,35 @@ struct CorePlaybackTests {
         LocalLikeStore.clearAll(defaults: defaults)
         precondition(LocalLikeStore.ordered(defaults: defaults).isEmpty, "clearAll empties the entries")
         precondition(LocalLikeStore.liked(defaults: defaults).isEmpty, "clearAll empties the set view")
+    }
+
+    /// Bilibili-fav echo set (feat 179): inserting a bvid persists and
+    /// reads back through the store, a duplicate insert is idempotent (the
+    /// B站 side treats repeat add=1 as success, so the mirror follows),
+    /// an empty key is refused net-zero, clearAll empties the table, and
+    /// the mutating insert composes with the pure inserting — mirroring
+    /// LocalLikeStore's read-modify-write idiom.
+    static func localBiliFavStoreChecks() {
+        let suite = "coretest.bilifav.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalBiliFavStore.isFavoured("BV1d6Et6WE8E", defaults: defaults), "fresh track starts unfavoured")
+        LocalBiliFavStore.insert("BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalBiliFavStore.isFavoured("BV1d6Et6WE8E", defaults: defaults), "the insert persists in the store")
+        LocalBiliFavStore.insert("BV1d6Et6WE8E", defaults: defaults)
+        precondition(LocalBiliFavStore.favoured(defaults: defaults) == ["BV1d6Et6WE8E"], "a duplicate insert stays a single row")
+        LocalBiliFavStore.insert("", defaults: defaults)
+        precondition(LocalBiliFavStore.favoured(defaults: defaults) == ["BV1d6Et6WE8E"], "an empty key is refused net-zero")
+        var set = LocalBiliFavStore.favoured(defaults: defaults)
+        set = LocalBiliFavStore.inserting("BV11113zgENH", into: set)
+        LocalBiliFavStore.save(set, defaults: defaults)
+        precondition(LocalBiliFavStore.favoured(defaults: defaults) == ["BV1d6Et6WE8E", "BV11113zgENH"],
+                     "the pure composing path lands the same store")
+        precondition(LocalBiliFavStore.inserting("BV1d6Et6WE8E", into: set) == set, "inserting on a present key is a no-op")
+        LocalBiliFavStore.clearAll(defaults: defaults)
+        precondition(LocalBiliFavStore.favoured(defaults: defaults).isEmpty, "clearAll empties the echo set")
     }
 
     /// 本地歌曲别名 (LocalAliasStore): setting an alias persists and
