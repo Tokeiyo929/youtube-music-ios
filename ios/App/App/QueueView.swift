@@ -825,12 +825,14 @@ struct QueueRow: View {
         } label: {
             Label("加入歌单", systemImage: "music.note.list")
         }
-        ShareLink(item: item.bilibiliURL) {
-            Label("分享", systemImage: "square.and.arrow.up")
-        }
-        // feat 132 出站深链: 收件人装有本 App 点开直达这首歌。
-        ShareLink(item: AppDeepLink.track(item.bvid)) {
-            Label("App 内链接", systemImage: "app")
+        if !item.isLocal {
+            ShareLink(item: item.bilibiliURL) {
+                Label("分享", systemImage: "square.and.arrow.up")
+            }
+            // feat 132 出站深链: 收件人装有本 App 点开直达这首歌。
+            ShareLink(item: AppDeepLink.track(item.bvid)) {
+                Label("App 内链接", systemImage: "app")
+            }
         }
         // 加入队列 (YTM's Add to queue in the track menu): the row's
         // track waits once more at the tail, playback untouched;
@@ -846,14 +848,13 @@ struct QueueRow: View {
             Label(player.likedBvids.contains(item.bvid) ? "取消点赞" : "点赞",
                   systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
         }
-        // feat 178/179 收进 B 站收藏夹: the row's bvid goes to the account's
-        // default Bilibili favorites folder. The label tracks the mirror
-        // (LocalBiliFavStore) once the write lands, like the like row above.
-        Button {
-            player.favToBilibili(bvid: item.bvid)
-        } label: {
-            Label(player.bilibiliFavBvids.contains(item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
-                  systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
+        if !item.isLocal {
+            Button {
+                player.favToBilibili(bvid: item.bvid)
+            } label: {
+                Label(player.bilibiliFavBvids.contains(item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
+                      systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
+            }
         }
         // 踩 (YTM's thumbs-down in the track menu): the daily mix
         // drops this row's track; disliking the playing one skips it.
@@ -863,14 +864,12 @@ struct QueueRow: View {
             Label(player.dislikedBvids.contains(item.bvid) ? "取消踩" : "踩",
                   systemImage: player.dislikedBvids.contains(item.bvid) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
         }
-        // 立即缓存 (YTM's Download), then the track menu navigation:
-        // 查看专辑 → 查看艺人 open the row's own metadata pages; an
-        // empty album name (some catalog rows carry none) hides the
-        // album entry.
-        Button {
-            player.downloadTracks([item])
-        } label: {
-            Label("立即缓存", systemImage: "arrow.down.circle")
+        if !item.isLocal {
+            Button {
+                player.downloadTracks([item])
+            } label: {
+                Label("立即缓存", systemImage: "arrow.down.circle")
+            }
         }
         if !item.album.isEmpty {
             Button {
@@ -919,24 +918,23 @@ struct QueueRow: View {
                 Label("恢复原名", systemImage: "arrow.uturn.backward")
             }
         }
-        // 复制链接 (feat 94, YTM's share copy link): the canonical
-        // watch URL straight to the clipboard — no share sheet hop —
-        // and the bottom toast confirms it.
-        Button {
-            player.copyTrackLink(item.bilibiliURL)
-        } label: {
-            Label("复制链接", systemImage: "link")
-        }
-        // 复制进度链接 (feat 97, YTM's copy link at current time): the
-        // playing row's clock rides the share link, so the recipient
-        // lands mid-song; the paused/bare clock keeps the plain link.
-        if isCurrent {
+        if !item.isLocal {
             Button {
-                if isCurrentRow(item) {
-                    player.copyTrackLink(item.bilibiliURL, at: player.elapsedSeconds)
-                }
+                player.copyTrackLink(item.bilibiliURL)
             } label: {
-                Label("复制进度链接", systemImage: "link.circle.fill")
+                Label("复制链接", systemImage: "link")
+            }
+            // 复制进度链接 (feat 97, YTM's copy link at current time): the
+            // playing row's clock rides the share link, so the recipient
+            // lands mid-song; the paused/bare clock keeps the plain link.
+            if isCurrent {
+                Button {
+                    if isCurrentRow(item) {
+                        player.copyTrackLink(item.bilibiliURL, at: player.elapsedSeconds)
+                    }
+                } label: {
+                    Label("复制进度链接", systemImage: "link.circle.fill")
+                }
             }
         }
         // 睡眠定时器 (YTM's Sleep Timer, the track menu's last row):

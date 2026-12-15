@@ -1082,43 +1082,34 @@ struct MusicHomeView: View {
                 .accessibilityLabel(player.isDisliked ? "取消踩" : "踩")
             }
             .background(PlayerStyle.surface, in: Capsule())
-            // Comments chip, YouTube Music's comment entry: opens the
-            // comment sheet fetched from reply/main. The count is the real
-            // archive reply total (raw digits — countText's 万/亿 are CJK
-            // and CJK glyphs vanish under minimumScaleFactor chips, CI
-            // 46895213889); without a detail card the chip is icon-only.
-            Button {
-                player.presentedSheet = .comments(player.track.bvid)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "bubble.left.fill")
-                    if let reply = archiveDetail?.reply {
-                        Text(String(reply))
+            if !player.track.isLocal {
+                Button {
+                    player.presentedSheet = .comments(player.track.bvid)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bubble.left.fill")
+                        if let reply = archiveDetail?.reply {
+                            Text(String(reply))
+                        }
                     }
-                }
-                .padding(.horizontal, 14)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(PlayerStyle.surface, in: Capsule())
-                .lineLimit(1)
-            }
-            .accessibilityLabel("评论")
-            // Bilibili-fav chip (feat 178/179): one tap posts this track into
-            // the account's default Bilibili favorites folder (x/v3/fav/
-            // resource/deal add=1). The star lights up once the ok lands in
-            // the LocalBiliFavStore mirror (feat 179) — no read-back endpoint
-            // exists, so the mirror tracks "collected from this app", the
-            // same shape as likedBvids for the thumb chip.
-            Button {
-                Haptics.tap()
-                player.favToBilibili(bvid: player.track.bvid)
-            } label: {
-                Image(systemName: "star.fill")
-                    .foregroundStyle(player.isFavToBilibili ? Color.yellow : Color.white)
                     .padding(.horizontal, 14)
                     .frame(minWidth: 44, minHeight: 44)
                     .background(PlayerStyle.surface, in: Capsule())
+                    .lineLimit(1)
+                }
+                .accessibilityLabel("评论")
+                Button {
+                    Haptics.tap()
+                    player.favToBilibili(bvid: player.track.bvid)
+                } label: {
+                    Image(systemName: "star.fill")
+                        .foregroundStyle(player.isFavToBilibili ? Color.yellow : Color.white)
+                        .padding(.horizontal, 14)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(PlayerStyle.surface, in: Capsule())
+                }
+                .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
             }
-            .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
             // Save chip, YouTube Music's save-to-playlist menu: every local
             // list toggles the playing track's membership; 新建歌单 creates
             // a list with the track already in it.
@@ -1141,33 +1132,32 @@ struct MusicHomeView: View {
                     .minimumScaleFactor(0.6)
             }
             .accessibilityLabel("保存到歌单")
-            // Share chip, YouTube Music's share menu: plain link, or one
-            // stamped with ?t=<seconds> so Bilibili's web player opens the
-            // recipient straight at this moment.
-            Menu {
-                let url = trackShareURL
-                ShareLink(item: url) {
-                    Label("分享", systemImage: "arrowshape.turn.up.right.fill")
+            if !player.track.isLocal {
+                Menu {
+                    let url = trackShareURL
+                    ShareLink(item: url) {
+                        Label("分享", systemImage: "arrowshape.turn.up.right.fill")
+                    }
+                    ShareLink(item: TrackLink.timeStamped(url, at: player.elapsedSeconds)) {
+                        Label("从当前进度分享", systemImage: "clock")
+                    }
+                    // feat 132 outbound deep link: recipients with the app
+                    // installed open the track in-app directly.
+                    ShareLink(item: AppDeepLink.track(player.track.bvid)) {
+                        Label("App 内链接", systemImage: "app")
+                    }
+                } label: {
+                    // Icon only, YouTube Music's share chip: the share count is
+                    // not public there, and the row's five chips overflowed the
+                    // screen edge with the padded count (CI 02 captures showed
+                    // the chip's right edge clipped since it landed).
+                    Image(systemName: "arrowshape.turn.up.right.fill")
+                        .padding(.horizontal, 14)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(PlayerStyle.surface, in: Capsule())
                 }
-                ShareLink(item: TrackLink.timeStamped(url, at: player.elapsedSeconds)) {
-                    Label("从当前进度分享", systemImage: "clock")
-                }
-                // feat 132 outbound deep link: recipients with the app
-                // installed open the track in-app directly.
-                ShareLink(item: AppDeepLink.track(player.track.bvid)) {
-                    Label("App 内链接", systemImage: "app")
-                }
-            } label: {
-                // Icon only, YouTube Music's share chip: the share count is
-                // not public there, and the row's five chips overflowed the
-                // screen edge with the padded count (CI 02 captures showed
-                // the chip's right edge clipped since it landed).
-                Image(systemName: "arrowshape.turn.up.right.fill")
-                    .padding(.horizontal, 14)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .background(PlayerStyle.surface, in: Capsule())
+                .accessibilityLabel("分享")
             }
-            .accessibilityLabel("分享")
             }
             .padding(.horizontal, PlayerStyle.sidePadding)
         }

@@ -4351,24 +4351,7 @@ final class MusicPlayerModel {
     private(set) var abLoopEnd: Double?
     var isLiked: Bool { likedBvids.contains(track.bvid) }
 
-    func toggleLike() {
-        let liked = LocalLikeStore.toggle(track.bvid, title: track.title)
-        // Liking clears the thumbs-down, but only when one is actually
-        // there — the old flip call planted a dislike on fresh tracks.
-        if liked, LocalDislikeStore.clearing(track.bvid) {
-            dislikedBvids = LocalDislikeStore.disliked()
-        }
-        likedBvids = LocalLikeStore.liked()
-        // ①指令：本地取消同步摘账目——孤儿账目会在下次回删里误摘
-        // 重新喜欢（push 被拒）的行。
-        if !liked { LocalLikeStore.dropSynced(track.bvid) }
-        note("like \(liked ? "on" : "off")")
-        pushVideoLike(bvid: track.bvid, liked: liked)
-        // A fresh like jumps the track to the head of the Smart Downloads
-        // worklist, so warm it right away instead of waiting for next launch.
-        if liked { kickPrecache() }
-        syncFeedbackActive()
-    }
+    func toggleLike() { toggleLike(bvid: track.bvid) }
 
     /// 73's double-tap-cover like (音频封面双击): only-add — a tap over an
     /// already-liked cover keeps the like instead of flipping it off, the
@@ -4384,7 +4367,8 @@ final class MusicPlayerModel {
     /// track, not just the playing one (YouTube Music's Up Next row menu).
     /// Same store, same Smart Downloads bump as the playing-row button.
     func toggleLike(bvid: String) {
-        let liked = LocalLikeStore.toggle(bvid, title: queue.first { $0.bvid == bvid }?.title)
+        let title = bvid == track.bvid ? track.title : libraryTrack(bvid: bvid)?.title ?? queue.first { $0.bvid == bvid }?.title
+        let liked = LocalLikeStore.toggle(bvid, title: title)
         // Same guarded clear as the playing-row toggle: a like must never
         // plant a thumbs-down on an undisliked row.
         if liked, LocalDislikeStore.clearing(bvid) {
@@ -4394,9 +4378,10 @@ final class MusicPlayerModel {
         // 同单赞路径的①指令账目卫生：本地取消即摘账目。
         if !liked { LocalLikeStore.dropSynced(bvid) }
         note("like \(liked ? "on" : "off")")
+        syncFeedbackActive()
+        guard !LocalImportStore.isLocalBvid(bvid) else { return }
         pushVideoLike(bvid: bvid, liked: liked)
         if liked { kickPrecache() }
-        syncFeedbackActive()
     }
 
     /// 喜欢歌曲↔B站点赞接线：本地翻转落定后把同语义顺带推给 B 站
@@ -4444,9 +4429,11 @@ final class MusicPlayerModel {
         let likeToast = PlaybackState.batchLikeToast(count: plan.count)
         note(likeToast)
         showAppendToast(likeToast)
-        kickPrecache()
         syncFeedbackActive()
-        pushVideoLikes(plan: plan)
+        let videos = plan.filter { !LocalImportStore.isLocalBvid($0) }
+        guard !videos.isEmpty else { return }
+        kickPrecache()
+        pushVideoLikes(plan: videos)
     }
 
     /// feat 185 批量腿补推：批量点赞不再留在本地域——逐条串行推 B 站
@@ -4804,7 +4791,7 @@ final class MusicPlayerModel {
     }
 
     private func extendQueueWithRadio() async {
-        guard isRadioOn, let source = queue.last else { return }
+        guard isRadioOn, let source = queue.last, !source.isLocal else { return }
         let revision = queueRevision
         if let radioLoad, radioLoad.revision == revision {
             await radioLoad.task.value
@@ -5244,7 +5231,7 @@ final class MusicPlayerModel {
                     isAvailable: pathIsAvailable, wifiOnly: isPrecacheWifiOnly
                 ) else { return }
                 if isPlaying, bvid == track.bvid { continue }
-                guard let target = libraryTrack(bvid: bvid), !isAudioCached(target) else { continue }
+                guard let target = libraryTrack(bvid: bvid), !target.isLocal, !isAudioCached(target) else { continue }
                 _ = await downloadAudio(for: target)
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -5252,8 +5239,13 @@ final class MusicPlayerModel {
     }
 
     /// Capture the generation at tap time, before the first task is scheduled.
-    func downloadTracks(_ rows: [DemoTrack], completion: @escaping () -> Void = {}) {
-        guard !rows.isEmpty else { completion(); return }
+    func downloadTracks(_ selection: [DemoTrack], completion: @escaping () -> Void = {}) {
+        let rows = selection.filter { !$0.isLocal }
+        guard !rows.isEmpty else {
+            if !selection.isEmpty { showAppendToast("本地歌曲已在设备上") }
+            completion()
+            return
+        }
         let generation = audioCache.generation
         Task {
             defer { completion() }

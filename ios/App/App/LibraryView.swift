@@ -263,10 +263,12 @@ private struct LibraryRowButton: View {
                 Button(action: onEnterSelection) {
                     Label("多选", systemImage: "checkmark.circle")
                 }
-                Button {
-                    player.copyTrackLink(track.bilibiliURL)
-                } label: {
-                    Label("复制链接", systemImage: "link")
+                if !track.isLocal {
+                    Button {
+                        player.copyTrackLink(track.bilibiliURL)
+                    } label: {
+                        Label("复制链接", systemImage: "link")
+                    }
                 }
             }
         }
