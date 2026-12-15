@@ -1048,6 +1048,9 @@ struct MusicHomeView: View {
     #endif
 
     private var actionRow: some View {
+        // This computed subview owns its own @Bindable for $player (run
+        // 49630047051, "cannot find '$player' in scope").
+        @Bindable var player = player
         // Horizontally scrollable, YouTube Music's action chips row: the
         // row grew past five chips (the share chip went icon-only for
         // exactly this overflow), so scrolling replaces compression.
@@ -1157,9 +1160,9 @@ struct MusicHomeView: View {
             }
         } message: {
             Text("将当前曲目加入新歌单")
+        }
         .sheet(isPresented: $player.isFavTargetPickerPresented) {
             BiliFavTargetSheet()
-        }
         }
     }
 
