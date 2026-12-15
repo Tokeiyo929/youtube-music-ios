@@ -785,6 +785,54 @@ enum LocalDanmakuBlockedSenderStore {
     }
 }
 
+/// feat 192 收藏的评论：跨视频的评论书签。rpid 即 B 站全局唯一评论主
+/// 键（直接存 BiliComment.id 的字符串原样，免 Int 解析的 +/- 号坑），
+/// 行渲染需要的快照字段随收藏动作一并落盘——收藏是快照不是活引用，
+/// 源视频后续的点赞数变化不回灌。
+struct FavoriteComment: Codable, Equatable {
+    let rpid: String
+    let bvid: String
+    let uname: String
+    let message: String
+    let like: Int
+    let action: Int
+    let timeText: String
+    let avatarURL: String?
+}
+
+/// 本地收藏评论存储（YTM 的 已收藏评论 页签在评论 sheet 内）：单键数组
+/// 存 Codable 记录，toggle 按 rpid 去重——已存在即移除，否则插到最前
+/// （阅读序=最近收藏在前）。与弹幕屏蔽发送者 store 同构：入口防御，
+/// 坏 JSON 整表读空不崩。
+enum LocalFavoriteCommentStore {
+    static let storageKey = "local_favorite_comments"
+
+    static func records(defaults: UserDefaults = .standard) -> [FavoriteComment] {
+        guard let data = defaults.data(forKey: storageKey) else { return [] }
+        return (try? JSONDecoder().decode([FavoriteComment].self, from: data)) ?? []
+    }
+
+    static func isFavorited(_ rpid: String, defaults: UserDefaults = .standard) -> Bool {
+        records(defaults: defaults).contains { $0.rpid == rpid }
+    }
+
+    /// Flips the favorite and reports the new state. Upsert by rpid: a
+    /// re-favorite of an existing rpid (different snapshot fields) removes
+    /// rather than duplicates, so the list never shows one comment twice.
+    @discardableResult
+    static func toggle(_ record: FavoriteComment, defaults: UserDefaults = .standard) -> Bool {
+        var existing = records(defaults: defaults)
+        if let index = existing.firstIndex(where: { $0.rpid == record.rpid }) {
+            existing.remove(at: index)
+        } else {
+            existing.insert(record, at: 0)
+        }
+        guard let data = try? JSONEncoder().encode(existing) else { return false }
+        defaults.set(data, forKey: storageKey)
+        return existing.contains { $0.rpid == record.rpid }
+    }
+}
+
 /// Older playlists contain bare video IDs. A CID suffix records an exact part.
 struct PlaylistTrackReference {
     let bvid: String

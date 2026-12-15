@@ -10,6 +10,12 @@ struct CommentsView: View {
     // 再由呈现侧(唯一调用点 MusicHomeView)对 player.seek。真机有值,
     // 其他呈现语境 nil 安全。
     var onSeekStamp: ((Int) -> Void)?
+    // feat 192 收藏评论: favorites 页签支持。favorites 是 model 镜像快照
+    // (上游=MusicPlayerModel.favoriteComments), onToggleFavorite 翻一条;
+    // 全部带默认值, 其他呈现语境零改动。
+    var initialFavoritesMode: Bool = false
+    var favorites: [FavoriteComment] = []
+    var onToggleFavorite: ((BiliComment) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var comments: [BiliComment] = []
     @State private var nextCursor: Int?
@@ -18,6 +24,9 @@ struct CommentsView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var sortMode = CommentSort.hot
+    // feat 192 收藏页签的本地呈现态: 上游 initialFavoritesMode 只在首次
+    // task 消费一次(harness probe 免点书签 chip 的侧门)。
+    @State private var showFavorites = false
 
     // feat 103 评论发表：草稿、回复目标与发送流转收在 sheet 级（输入栏
     // 是全 sheet 单例，行级状态教训只适用于列表行自己的展开/点赞态）。
@@ -54,15 +63,20 @@ struct CommentsView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Group {
-                    if comments.isEmpty {
+                    if showFavorites {
+                        favoritesState
+                    } else if comments.isEmpty {
                         emptyState
                     } else {
                         listState
                     }
                 }
                 // feat 103 发表/回复输入栏常驻底部；空态也有落点（没有
-                // 评论的场景恰恰最想发第一条）。
-                inputBar
+                // 评论的场景恰恰最想发第一条）。收藏页签没有发表面, 输入
+                // 栏随页签收起。
+                if !showFavorites {
+                    inputBar
+                }
             }
             .navigationTitle("评论")
             .navigationBarTitleDisplayMode(.inline)
@@ -73,7 +87,10 @@ struct CommentsView: View {
             }
         }
         .appColorScheme()
-        .task { await load(.first) }
+        .task {
+            showFavorites = initialFavoritesMode
+            await load(.first)
+        }
     }
 
     private var emptyState: some View {
@@ -222,6 +239,14 @@ struct CommentsView: View {
                         setReplyTarget(from: target)
                     }, onSeekStamp: seekStamp)
                         .padding(.horizontal, PlayerStyle.sidePadding)
+                        .contextMenu {
+                            Button {
+                                onToggleFavorite?(comment)
+                            } label: {
+                                Label(isFavorited(comment.id) ? "取消收藏" : "收藏评论",
+                                      systemImage: isFavorited(comment.id) ? "bookmark.fill" : "bookmark")
+                            }
+                        }
                     if comment.id != comments.last?.id { Divider().opacity(0.4) }
                 }
                 footer
@@ -285,9 +310,70 @@ struct CommentsView: View {
                         .fixedSize()
                 }
             }
+            // feat 192 收藏评论: 页签切换骑在排序 chip 行上（YTM 评论
+            // sheet 同构的收藏入口）。chip 只放图标免 CJK 压缩字形坑。
+            Button {
+                showFavorites.toggle()
+            } label: {
+                Image(systemName: showFavorites ? "bookmark.fill" : "bookmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(showFavorites ? Color.primary : Color.secondary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .background(showFavorites ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
+                    .fixedSize()
+            }
             Spacer()
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
+    }
+
+    /// feat 192 收藏的评论页签：rpid 快照行（收藏时刻的点赞数/头像），
+    /// 重构 BiliComment 复用 CommentRow 的渲染面。回复与时间戳跳转在
+    /// 页签不可用（评论可能来自别的视频），两个闭包缺省 nil；长按取
+    /// 消收藏走同一 toggle。
+    @ViewBuilder private var favoritesState: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                sortChips
+                if favorites.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "bookmark")
+                            .font(.title3)
+                            .foregroundStyle(Color.secondary)
+                        Text("还没有收藏的评论")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 40)
+                } else {
+                    ForEach(favorites, id: \.rpid) { record in
+                        CommentRow(bvid: record.bvid, comment: reconstructed(record))
+                            .padding(.horizontal, PlayerStyle.sidePadding)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    onToggleFavorite?(reconstructed(record))
+                                } label: {
+                                    Label("取消收藏", systemImage: "bookmark.slash")
+                                }
+                            }
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+        }
+    }
+
+    /// favorites 快照 → CommentRow 的渲染态。avatarURL 落盘的是字符串,
+    /// 重构时扁平化回 URL;坏串 flatMap 天然安全。
+    private func reconstructed(_ record: FavoriteComment) -> BiliComment {
+        BiliComment(id: record.rpid, uname: record.uname, avatarURL: record.avatarURL.flatMap(URL.init(string:)), message: record.message, like: record.like, action: record.action, nestedCount: 0, nested: [], timeText: record.timeText)
+    }
+
+    /// rpid → 收藏态（mirror 快照查找，行渲染态不另存副本）。
+    private func isFavorited(_ rpid: String) -> Bool {
+        favorites.contains { $0.rpid == rpid }
     }
 
     private func switchSort(_ candidate: CommentSort) {
@@ -322,7 +408,10 @@ struct CommentsView: View {
     /// 打 stdout 留证据，与 SEARCH/VIEW/COMMENTS 客户端行同一裁决链。
     /// smoke 种子行：免网络给点赞面铺两行——一行未赞（点出未登录
     /// hint），一行 action=1 已赞初始态（实心 + 计数不重复加）。
-    private static func smokeSeedComments() -> [BiliComment] {
+    /// 收宽为 internal: 收藏评论 probe(feat 192)用同一份种子行经
+    /// model.toggleFavoriteComment 写入 store, 收藏页签才能呈现同一批
+    /// 内容。种子行不变。
+    static func smokeSeedComments() -> [BiliComment] {
         [
             // feat 187:未赞行带时间戳——既有评论窗截图自然带出染色可点
             // 的 01:23(解析钉测在 core 车道,渲染面靠这张图目检)。

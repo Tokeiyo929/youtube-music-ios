@@ -179,6 +179,10 @@ struct MusicHomeView: View {
         case let .comments(bvid): CommentsView(bvid: bvid, onSeekStamp: { seconds in
             // feat 187 评论区时间戳跳转:点戳收 sheet 后跳到该秒。
             player.seek(to: Double(seconds))
+        }, initialFavoritesMode: player.harnessCommentsFavoritesMode, favorites: player.favoriteComments, onToggleFavorite: { comment in
+            // feat 192 收藏评论:行级长按走 model 的快照 toggle,书签态
+            // 与收藏页签同读一份 mirror。
+            player.toggleFavoriteComment(comment, bvid: bvid)
         })
         }
     }

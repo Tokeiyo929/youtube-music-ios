@@ -488,6 +488,7 @@ final class MusicPlayerModel {
         followedArtists = LocalFollowedArtistStore.followedArtists()
         danmakuKeywords = LocalDanmakuKeywordStore.keywords()
         danmakuBlockedSenders = LocalDanmakuBlockedSenderStore.blockedSenders()
+        favoriteComments = LocalFavoriteCommentStore.records()
         recentBvids = LocalPlayHistory.recentBvids()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
         preferredVideoQuality = LocalQualityStore.quality()
@@ -746,6 +747,11 @@ final class MusicPlayerModel {
     /// button's not-logged-in branch is the deterministic surface).
     var harnessSpaceVideosMID: UInt64 = 0
     #endif
+    /// 192-comment-favorite's test-only drill: the comments sheet opens on
+    /// the favorites tab so the probe can seed store-backed bookmarks and
+    /// photograph that pane without tapping the bookmark chip (in-sheet
+    /// chips are off the programmatic drive path).
+    var harnessCommentsFavoritesMode = false
     var harnessPlaylistSelectDrill = false
     /// 85-description's test-only drill: the probe arms the flag while the
     /// detail sheet presents; PlaylistDetailView's onAppear consumes it by
@@ -4042,6 +4048,23 @@ final class MusicPlayerModel {
         return blocked
     }
 
+    /// feat 192 收藏评论: snapshots one comment into the persisted
+    /// favorites list (or removes it on a second toggle) and mirrors the
+    /// store — the sheet's bookmark row and the favorites tab both read
+    /// this, same contract as the sender-block toggle above.
+    @discardableResult
+    func toggleFavoriteComment(_ comment: BiliComment, bvid: String) -> Bool {
+        let record = FavoriteComment(
+            rpid: comment.id, bvid: bvid, uname: comment.uname,
+            message: comment.message, like: comment.like, action: comment.action,
+            timeText: comment.timeText,
+            avatarURL: comment.avatarURL?.absoluteString)
+        let favored = LocalFavoriteCommentStore.toggle(record)
+        favoriteComments = LocalFavoriteCommentStore.records()
+        note("comment favorite \(favored) \(record.rpid)")
+        return favored
+    }
+
     /// feat 46 弹幕设置持久化: the drawer's 透明度/滚动速度 chips write
     /// through here — the same setters a harness probe drives — so every
     /// tap lands in UserDefaults and the next launch opens at the same
@@ -4304,6 +4327,10 @@ final class MusicPlayerModel {
     /// SwiftUI observes the toggle — the overlay and the list panel both
     /// read this snapshot, exactly like the keyword mirror above.
     private(set) var danmakuBlockedSenders: Set<String> = []
+    /// feat 192 收藏评论: mirrors LocalFavoriteCommentStore so SwiftUI
+    /// observes the bookmark toggle — the comments sheet's favorites tab
+    /// reads this snapshot, same contract as the mirrors above.
+    private(set) var favoriteComments: [FavoriteComment] = []
     /// feat 46 弹幕设置持久化: the drawer's opacity/speed ride the model
     /// (like the keyword block) so SwiftUI observes the drawer's taps and a
     /// harness probe can drive the same write path. Seeds sanitize whatever

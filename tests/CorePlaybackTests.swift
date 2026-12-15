@@ -48,6 +48,7 @@ struct CorePlaybackTests {
         localFollowedArtistStoreChecks()
         danmakuKeywordChecks()
         danmakuKeywordStoreChecks()
+        favoriteCommentStoreChecks()
         danmakuDensityChecks()
         danmakuFontScaleChecks()
         danmakuPersistChecks()
@@ -1418,6 +1419,37 @@ struct CorePlaybackTests {
         precondition(LocalFollowedArtistStore.isFollowing("歌手乙", defaults: defaults), "follows are per-artist")
         precondition(!LocalBlockedArtistStore.isBlocked("歌手乙", defaults: defaults), "the block store stays untouched")
         precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
+    }
+
+    /// feat 192 favorite-comment store (LocalFavoriteCommentStore): a
+    /// fresh rpid starts unfavored, the toggle inserts newest-first and
+    /// persists in the injected defaults suite, a second toggle removes
+    /// (never duplicates), re-favoriting the same rpid with a fresher
+    /// snapshot still dedupes, and the danmaku block-sender store's key
+    /// stays untouched.
+    static func favoriteCommentStoreChecks() {
+        let suite = "coretest.favcom.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalFavoriteCommentStore.isFavorited("smoke-rpid-1", defaults: defaults), "a fresh rpid starts unfavored")
+        let first = FavoriteComment(rpid: "smoke-rpid-1", bvid: "BV1FT30Orphan0", uname: "路人甲", message: "前排", like: 3, action: 0, timeText: "1分钟前", avatarURL: nil)
+        precondition(LocalFavoriteCommentStore.toggle(first, defaults: defaults), "the first toggle favorites the comment")
+        precondition(LocalFavoriteCommentStore.isFavorited("smoke-rpid-1", defaults: defaults), "the favorite persists in the store")
+        let second = FavoriteComment(rpid: "smoke-rpid-2", bvid: "BV1FT30Orphan0", uname: "路人乙", message: "赞", like: 9, action: 1, timeText: "2分钟前", avatarURL: "https://i0.hdslb.com/bfs/face/a.png")
+        LocalFavoriteCommentStore.toggle(second, defaults: defaults)
+        let records = LocalFavoriteCommentStore.records(defaults: defaults)
+        precondition(records.count == 2, "two favorites persist: \(records.count)")
+        precondition(records.map { $0.rpid } == ["smoke-rpid-2", "smoke-rpid-1"], "newest favorite reads first")
+        precondition(!LocalFavoriteCommentStore.toggle(second, defaults: defaults), "a second toggle unfavorites")
+        precondition(LocalFavoriteCommentStore.records(defaults: defaults).map { $0.rpid } == ["smoke-rpid-1"], "only the other favorite remains")
+        let refreshed = FavoriteComment(rpid: "smoke-rpid-1", bvid: "BV1FT30Orphan0", uname: "路人甲", message: "前排", like: 7, action: 1, timeText: "3分钟前", avatarURL: nil)
+        precondition(LocalFavoriteCommentStore.toggle(refreshed, defaults: defaults), "re-favoriting flips it back on")
+        let deduped = LocalFavoriteCommentStore.records(defaults: defaults)
+        precondition(deduped.count == 1, "re-favorite never duplicates: \(deduped.count)")
+        precondition(deduped[0].like == 7, "the fresher snapshot wins the upsert")
+        precondition(!LocalDanmakuBlockedSenderStore.isBlocked("路人甲", defaults: defaults), "the danmaku block store stays untouched")
     }
 
     /// Danmaku keyword block (DanmakuSettings.survivesKeywords): the
