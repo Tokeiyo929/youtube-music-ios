@@ -142,7 +142,7 @@
 - 170 装机即登录(CI secret 烘焙 SESSDATA/bili_jct,空存储首读播种;smoke/autotest 车道豁免)
 - 171 蜂窝独立音质档(音质菜单蜂窝 Section;nil=跟随 Wi-Fi 档;isExpensive 门+data saver 末位定谳;local_cellular_quality_id)
 - 177 B站扫码登录(passport QR generate/poll 免签名端点;CoreImage 现渲二维码;confirmed 落 SESSDATA/jct;account 页旗驱动 navigationDestination;badQRResponse/qrCookiesMissing 两 case 归 failureText)
-- 178 收进 B站收藏夹(x/v3/fav/resource/deal add=1 写默认收藏夹;rid=aid 走 BiliIDConverter 纯数学;播放页 star chip+队列行菜单项;fire-and-forget 拒单不回退,pushVideoLike 单向同哲学;autoSmoke/autoTest 豁免真账号写腿,chip 渲染由播放页既有窗自然覆盖)
+- 178 收进 B站收藏夹(x/v3/fav/resource/deal add=1 写默认收藏夹;rid=aid 走 BiliIDConverter 纯数学;播放页 star chip+队列行菜单项;fire-and-forget 拒单不回退,pushVideoLike 单向同哲学;补片三态 toast 回执——无本地镜像面必须人话回执,已收进/未登录/风控拒绝;autoSmoke/autoTest 豁免真账号写腿,chip 渲染由播放页既有窗自然覆盖)
 
 (134 热搜已整体移除→见拒绝清单;146/160 无实现提交,是两轮选型耗尽定谳)
 
