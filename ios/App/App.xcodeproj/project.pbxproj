@@ -37,6 +37,7 @@
 		CCD5ABF218044C52BCCA00A2 /* AudioCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00A1 /* AudioCache.swift */; };
 		CCD5ABF218044C52BCCA00B2 /* ArtworkGestures.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00B1 /* ArtworkGestures.swift */; };
 		CCD5ABF218044C52BCCA00C2 /* VideoFrameCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00C1 /* VideoFrameCapture.swift */; };
+		CCD5ABF218044C52BCCA00D2 /* PlaybackClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00D1 /* PlaybackClock.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		AA0000CC00000000000000CCB /* Widget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CCA /* Widget.swift */; };
@@ -106,6 +107,7 @@
 		CCD5ABF218044C52BCCA00A1 /* AudioCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCache.swift; sourceTree = "<group>"; };
 		CCD5ABF218044C52BCCA00B1 /* ArtworkGestures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkGestures.swift; sourceTree = "<group>"; };
 		CCD5ABF218044C52BCCA00C1 /* VideoFrameCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFrameCapture.swift; sourceTree = "<group>"; };
+		CCD5ABF218044C52BCCA00D1 /* PlaybackClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackClock.swift; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* YouTubeMusic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = YouTubeMusic.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3101FED79650016851F /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = LaunchScreen; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -192,6 +194,7 @@
 				CCD5ABF218044C52BCCA00A1 /* AudioCache.swift */,
 				CCD5ABF218044C52BCCA00B1 /* ArtworkGestures.swift */,
 				CCD5ABF218044C52BCCA00C1 /* VideoFrameCapture.swift */,
+				CCD5ABF218044C52BCCA00D1 /* PlaybackClock.swift */,
 				AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */,
 				AA0000CC00000000000000CF1 /* PlaybackControlIntent.swift */,
 				AA0000DD00000000000000DDA /* QuickActions.swift */,
@@ -335,6 +338,7 @@
 				CCD5ABF218044C52BCCA00A2 /* AudioCache.swift in Sources */,
 				CCD5ABF218044C52BCCA00B2 /* ArtworkGestures.swift in Sources */,
 				CCD5ABF218044C52BCCA00C2 /* VideoFrameCapture.swift in Sources */,
+				CCD5ABF218044C52BCCA00D2 /* PlaybackClock.swift in Sources */,
 				AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */,
 				AA0000CC00000000000000CF2 /* PlaybackControlIntent.swift in Sources */,
 				AA0000DD00000000000000DDB /* QuickActions.swift in Sources */,

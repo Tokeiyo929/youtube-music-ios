@@ -1243,26 +1243,7 @@ struct VideoFullscreenView: View {
                             .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
                     }
                     .accessibilityLabel("画面调节")
-                    // feat 51 A-B 段落循环: the three-state cycle chip —
-                    // unarmed taps arm A at the playhead, armed-A taps arm
-                    // B there (a B at-or-before A re-arms A instead, so a
-                    // mistap never wipes the window), a full loop's tap
-                    // disarms. Armed renders filled so the live window is
-                    // legible against the letterboxed video. The tick gate
-                    // in syncFromPlayer does the actual rewinding.
-                    Button {
-                        if model.abLoopStart == nil, model.abLoopEnd == nil {
-                            model.setABLoop(start: model.progress, end: nil)
-                        } else if model.abLoopStart != nil, model.abLoopEnd == nil {
-                            if let start = model.abLoopStart, model.progress > start {
-                                model.setABLoop(start: start, end: model.progress)
-                            } else {
-                                model.setABLoop(start: model.progress, end: nil)
-                            }
-                        } else {
-                            model.clearABLoop()
-                        }
-                    } label: {
+                    Button(action: model.cycleABLoop) {
                         Text(PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(model.abLoopStart == nil && model.abLoopEnd == nil ? .white : Color.black)
@@ -1276,7 +1257,10 @@ struct VideoFullscreenView: View {
                                 }
                             }
                     }
+                    .disabled(model.duration <= 0 && model.abLoopEnd == nil)
                     .accessibilityLabel("A-B 循环")
+                    .accessibilityValue(PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd))
+                    .accessibilityHint(model.abLoopEnd != nil ? "取消循环" : model.abLoopStart != nil ? "设置终点" : "设置起点")
                     Spacer()
                 }
                 ScrubSlider(model: model, touchHeight: 44, showsPlaybackButton: true,

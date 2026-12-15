@@ -1479,7 +1479,10 @@ final class MusicPlayerModel {
         let player = slot == .audio ? audioPlayer : videoPlayer
         let label = slot == .audio ? "audio" : "video"
         itemWatchers[slot] = nil
-        if player === activePlayer { seekRequest = nil }
+        if player === activePlayer {
+            playbackClock.stop()
+            seekRequest = nil
+        }
         player.currentItem?.cancelPendingSeeks()
         if slot == .video { frameCapture?.bind(item) }
         player.replaceCurrentItem(with: item)
@@ -1682,7 +1685,7 @@ final class MusicPlayerModel {
         isHoldSpeedActive = false
         abLoopStart = nil
         abLoopEnd = nil
-        stopSyncTimer()
+        playbackClock.stop()
         audioPlayer.pause()
         videoPlayer.pause()
         replaceItem(nil, for: .audio)
@@ -1861,7 +1864,7 @@ final class MusicPlayerModel {
             capturePlaybackPosition()
         }
         playbackState.pause()
-        stopSyncTimer()
+        playbackClock.stop()
         isBuffering = false
         trackFade = .steady
         syncPlayerVolume()
@@ -1875,20 +1878,20 @@ final class MusicPlayerModel {
         playbackState.play()
         startActivePlayerIfReady()
         updateBuffering()
-        stopSyncTimer()
-        syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.syncFromPlayer() }
-        }
     }
 
     private func startActivePlayerIfReady() {
         guard isPlaying, seekRequest == nil, !needsStream else { return }
+        observePlaybackClock()
         if activePlayer.rate != activePlaybackRate { activePlayer.rate = activePlaybackRate }
     }
 
-    private func stopSyncTimer() {
-        syncTimer?.invalidate()
-        syncTimer = nil
+    private func observePlaybackClock() {
+        guard isPlaying, !needsStream else { return }
+        let boundary = abLoopStart == nil ? nil : abLoopEnd.map { $0 * duration }
+        playbackClock.observe(activePlayer, loopEnd: boundary) { [weak self] in
+            self?.syncFromPlayer()
+        }
     }
 
     // MARK: Queue navigation (shuffle / repeat / previous / next)
@@ -4068,28 +4071,44 @@ final class MusicPlayerModel {
         note("dominant backdrop \(PlaybackState.backdropLabel(for: sanitized))")
     }
 
-    /// feat 51 A-B 段落循环: the chip drives the whole pair through here —
-    /// the same setter a harness probe drives — so the window survives the
-    /// sanitize as one atomic write and an inverted pair collapses to
-    /// unarmed instead of firing the rewind every tick. A lone point
-    /// survives as the armed waiting state. Not persisted: see the
-    /// property comment.
+    func cycleABLoop() {
+        if abLoopEnd != nil {
+            clearABLoop()
+            return
+        }
+        guard duration > 0 else { return }
+        let point = min(livePlaybackSeconds / duration, 1)
+        guard let start = abLoopStart, (point - start) * duration >= 1.0 / 600 else {
+            setABLoop(start: point, end: nil)
+            return
+        }
+        setABLoop(start: start, end: point)
+        seek(to: start * duration)
+    }
+
     func setABLoop(start: Double?, end: Double?) {
         let pair = PlaybackState.sanitizedABLoop(start: start, end: end)
         guard pair.0 != abLoopStart || pair.1 != abLoopEnd else { return }
         abLoopStart = pair.0
         abLoopEnd = pair.1
+        if abLoopEnd != nil, trackFade != .steady {
+            trackFade = .steady
+            syncPlayerVolume()
+        }
+        observePlaybackClock()
         note("a-b loop \(PlaybackState.abLoopLabel(start: abLoopStart, end: abLoopEnd))")
     }
 
-    /// feat 51's disarm: the chip's third state and the probe's net-zero
-    /// restore both land here, so the label falls back to the plain name
-    /// and the tick gate drops out of the clock.
     func clearABLoop() {
-        guard abLoopStart != nil || abLoopEnd != nil else { return }
-        abLoopStart = nil
-        abLoopEnd = nil
-        note("a-b loop cleared")
+        setABLoop(start: nil, end: nil)
+    }
+
+    private func rewindLoopIfNeeded(at position: Double) -> Bool {
+        guard duration > 0, let start = PlaybackState.abLoopEndpoint(
+            current: position, start: abLoopStart, end: abLoopEnd
+        ) else { return false }
+        seek(to: start * duration)
+        return true
     }
 
     /// feat 50 封面主色渐变's sampler: the fresh cover votes in a 16×16
@@ -4633,6 +4652,8 @@ final class MusicPlayerModel {
     /// own end is a no-op, so the explicit seek is what makes it actually loop.
     /// Other modes follow the pure repeatAdvance decision, nil meaning stop.
     private func handleTrackEnd() {
+        // A boundary at the last sample may deliver only the end notification.
+        if rewindLoopIfNeeded(at: 1) { return }
         let fadeIn = trackFade == .falling
         pausePlayback(atEnd: true)
         if isStopAfterTrackArmed {
@@ -4775,6 +4796,7 @@ final class MusicPlayerModel {
 
     private func switchMode(to target: PlaybackMode) {
         let outgoing = activePlayer
+        playbackClock.stop()
         outgoing.pause()
         capturePlaybackPosition()
         outgoing.currentItem?.cancelPendingSeeks()
@@ -4792,6 +4814,7 @@ final class MusicPlayerModel {
     private func adoptMediaDuration() {
         guard let seconds = activePlayer.currentItem?.duration.seconds, seconds.isFinite, seconds > 0 else { return }
         let durationChanged = playbackState.setDuration(seconds)
+        if durationChanged { observePlaybackClock() }
         if let start = requestedStartTime, activePlayer.currentItem?.status == .readyToPlay {
             seek(to: start)
         } else if durationChanged {
@@ -5247,7 +5270,7 @@ final class MusicPlayerModel {
     /// the stop-after-track flag runs.
     var isSleepTimerArmed: Bool { sleepDeadline != nil || isStopAfterTrackArmed }
 
-    private var syncTimer: Timer?
+    private let playbackClock = PlaybackClock()
     private enum TrackFade { case steady, rising, falling }
     @ObservationIgnored private var trackFade = TrackFade.steady
     // Lock-screen integration state; behavior lives in the extension below.
@@ -5266,25 +5289,9 @@ final class MusicPlayerModel {
         let seconds = activePlayer.currentTime().seconds
         guard seconds.isFinite else { return }
         playbackState.sync(seconds: seconds)
-        // feat 51 A-B 段落循环's tick gate: a crossed armed end rewinds the
-        // playhead to the loop start on this very tick. Early return — the
-        // crossfade ramp and resume save below belong to the old position's
-        // math, and seek already lands the new one. The rewound start sits
-        // below the gate, so the next tick reads it as free play again.
-        if let rewind = PlaybackState.abLoopEndpoint(current: playbackState.progress, start: abLoopStart, end: abLoopEnd) {
-            seek(to: rewind * duration)
-            return
-        }
-        // feat 155 skip-silence's tick gate: a position inside a measured
-        // silence window jumps to the window tail (+ epsilon cushion) on this
-        // very tick. Placement after outro skip keeps the track-end semantics
-        // first (tail silence ends the song rather than extending it); the
-        // early return follows the A-B gate's discipline — the crossfade ramp
-        // below belongs to the old position's math. The
-        // decision body lives in skipSilenceGateTick(at:) so the smoke tail
-        // window drives the same verdict (免挂流 CI 无真实播放时钟).
+        if rewindLoopIfNeeded(at: progress) { return }
         if skipSilenceGateTick(at: seconds) { return }
-        applyCrossfadeRamp(elapsed: seconds)
+        if abLoopEnd == nil { applyCrossfadeRamp(elapsed: seconds) }
     }
 
     private func applyCrossfadeRamp(elapsed: Double) {
@@ -5359,6 +5366,7 @@ final class MusicPlayerModel {
                   atSeconds: seconds,
                   in: audioCache.silenceWindows(for: track.mediaID)),
               target < duration else { return false }
+        if let end = abLoopEnd, abLoopStart != nil, target >= end * duration { return false }
         note("skip silence at \(Int(seconds))s")
         seek(to: target)
         return true
