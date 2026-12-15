@@ -58,6 +58,7 @@ struct CorePlaybackTests {
         danmakuMergeChecks()
         descTimestampsChecks()
         commentSegmentsChecks()
+        emoteChecks()
         credentialVerdictChecks()
         queueSortChecks()
         videoGravityChecks()
@@ -1644,6 +1645,72 @@ struct CorePlaybackTests {
         }
         precondition(stampSeconds("1:23 上行\n第 1:60 分钟") == [[83], []],
             "stamps stay per-line and a malformed line stays plain")
+    }
+
+    /// feat 190 评论表情 (BiliComment.emoteSplit + content.emote 解码):
+    /// token 键含括号、未匹配括号块与无闭合尾巴照字面、连续 token 零
+    /// 空段;解码宽容面(null/坏形状只弃表情不弃整行),主楼与楼中楼同构。
+    static func emoteChecks() {
+        let emotes = ["[doge]": "http://x/doge.png", "[妙啊]": "http://x/miao.png"]
+        // 无括号纯文本单段;空文本零段(ForEach 零占位)。
+        precondition(BiliComment.emoteSplit("纯文字", emotes: emotes) == [BiliComment.EmoteSpan(text: "纯文字", emoteURL: nil)],
+            "a bracket-free line is one text span")
+        precondition(BiliComment.emoteSplit("", emotes: emotes).isEmpty, "an empty line yields nothing")
+        // 前/中/后夹 token;连续 token 不产空文本段。
+        precondition(BiliComment.emoteSplit("[doge]前[妙啊]后", emotes: emotes) == [
+            BiliComment.EmoteSpan(text: "[doge]", emoteURL: "http://x/doge.png"),
+            BiliComment.EmoteSpan(text: "前", emoteURL: nil),
+            BiliComment.EmoteSpan(text: "[妙啊]", emoteURL: "http://x/miao.png"),
+            BiliComment.EmoteSpan(text: "后", emoteURL: nil),
+        ], "tokens split out of the middle with surrounding text kept")
+        precondition(BiliComment.emoteSplit("[doge][doge]", emotes: emotes) == [
+            BiliComment.EmoteSpan(text: "[doge]", emoteURL: "http://x/doge.png"),
+            BiliComment.EmoteSpan(text: "[doge]", emoteURL: "http://x/doge.png"),
+        ], "consecutive tokens produce no empty text span")
+        // 未匹配括号块照字面;无闭合括号尾巴整段纯文本。
+        precondition(BiliComment.emoteSplit("前[doge]中[笑cry]尾[没闭合", emotes: emotes) == [
+            BiliComment.EmoteSpan(text: "前", emoteURL: nil),
+            BiliComment.EmoteSpan(text: "[doge]", emoteURL: "http://x/doge.png"),
+            BiliComment.EmoteSpan(text: "中[笑cry]尾[没闭合", emoteURL: nil),
+        ], "unmatched bracket blocks stay literal with the tail")
+        // 与时间戳正交合成: descSegments 先拆, token 段再进 emoteSplit。
+        let stamped = BiliVideoDetail.commentSegments("1:23 [doge]")
+        precondition(stamped.count == 1 && stamped[0].count == 2 && stamped[0][0].isStamp, "the stamp segment still splits first")
+        precondition(BiliComment.emoteSplit(stamped[0][1].text, emotes: emotes) == [
+            BiliComment.EmoteSpan(text: " ", emoteURL: nil),
+            BiliComment.EmoteSpan(text: "[doge]", emoteURL: "http://x/doge.png"),
+        ], "the trailing text segment splits into its own emote span")
+
+        // 解码面: content.emote 键含括号,主楼行注入 emotes;action 字段
+        // 同 fixture 家族顺手带上。
+        let emoteJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"201\",\"like\":1,\"ctime\":1760000000,\"member\":{\"uname\":\"u\",\"avatar\":\"\"},\"content\":{\"message\":\"赞[doge]\",\"emote\":{\"[doge]\":{\"url\":\"http://x/doge.png\"},\"[妙啊]\":{\"url\":\"http://x/miao.png\"}}}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let emotePage = BiliCommentPage.decode(Data(emoteJSON.utf8), now: 1760000060) else {
+            preconditionFailure("the emote fixture decodes")
+        }
+        precondition(emotePage.comments[0].emotes == ["[doge]": "http://x/doge.png", "[妙啊]": "http://x/miao.png"],
+            "content.emote decodes into a token-to-url map")
+        // 宽容: emote 为 null/数组/坏条目只弃表情不弃整行;空串 url 过滤。
+        let nullJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"202\",\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"emote\":null}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let nullPage = BiliCommentPage.decode(Data(nullJSON.utf8), now: 1760000060) else {
+            preconditionFailure("an emote:null row still decodes")
+        }
+        precondition(nullPage.comments[0].emotes.isEmpty, "a null emote decodes as no emotes")
+        let weirdJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"203\",\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"emote\":[\"bad\"]}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let weirdPage = BiliCommentPage.decode(Data(weirdJSON.utf8), now: 1760000060) else {
+            preconditionFailure("an emote shape drift still decodes the row")
+        }
+        precondition(weirdPage.comments[0].emotes.isEmpty, "a drifted emote shape decodes as no emotes")
+        let emptyJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"204\",\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"emote\":{\"[x]\":{\"url\":\"\"}}}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        guard let emptyPage = BiliCommentPage.decode(Data(emptyJSON.utf8), now: 1760000060) else {
+            preconditionFailure("an empty-url emote row still decodes")
+        }
+        precondition(emptyPage.comments[0].emotes.isEmpty, "an empty url is filtered out")
+        // 楼中楼全量同构: reply/reply 行也注入 emotes。
+        let threadJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"205\",\"like\":3,\"ctime\":1760000000,\"member\":{\"uname\":\"x\",\"avatar\":\"\"},\"content\":{\"message\":\"哈[doge]\",\"emote\":{\"[doge]\":{\"url\":\"http://x/doge.png\"}}}}],\"page\":{\"count\":1}}}"
+        guard let thread = BiliThreadPage.decode(Data(threadJSON.utf8), now: 1760000060) else {
+            preconditionFailure("the thread emote fixture decodes")
+        }
+        precondition(thread.comments[0].emotes == ["[doge]": "http://x/doge.png"], "the full thread carries the same emote map")
     }
 
     static func credentialVerdictChecks() {

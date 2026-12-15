@@ -326,7 +326,10 @@ struct CommentsView: View {
         [
             // feat 187:未赞行带时间戳——既有评论窗截图自然带出染色可点
             // 的 01:23(解析钉测在 core 车道,渲染面靠这张图目检)。
-            BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行 01:23", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前"),
+            // feat 190:尾巴挂 [doge]——真实小黄脸 URL(x/emote/package
+            // 实测),评论窗截图目检表情图内嵌渲染;加载失败回退 token
+            // 字面,两种形态都不破窗。
+            BiliComment(id: "smoke-rpid-1", uname: "SmokeSeeder", avatarURL: nil, message: "烟测种子评论 · 未赞行 01:23 [doge]", like: 12, action: 0, nestedCount: 0, nested: [], timeText: "3天前", emotes: ["[doge]": "https://i0.hdslb.com/bfs/emote/3087d273a78ccaff4bb1e9972e2ba2a7583c9f11.png"]),
             BiliComment(id: "smoke-rpid-2", uname: "SmokeSeeder2", avatarURL: nil, message: "烟测种子评论 · 已赞行", like: 34, action: 1, nestedCount: 0, nested: [], timeText: "1小时前"),
         ]
     }
@@ -457,7 +460,7 @@ struct CommentRow: View {
                 }
                 .buttonStyle(.plain)
             }
-            messageBody(comment.message, font: .subheadline)
+            messageBody(comment.message, emotes: comment.emotes, font: .subheadline)
             if let hintText = hintText {
                 Text(hintText)
                     .font(.caption2)
@@ -546,7 +549,7 @@ struct CommentRow: View {
                     .font(.caption2)
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 }
-                messageBody(reply.message, font: .caption)
+                messageBody(reply.message, emotes: reply.emotes, font: .caption)
             }
         }
         .padding(.leading, 32)
@@ -555,7 +558,9 @@ struct CommentRow: View {
     /// feat 187 评论正文渲染：多行按行拆段（commentSegments），时间戳
     /// 片段染色可点——语义与简介行（feat 145 descLineView）同族，只是
     /// 字体按主楼/楼中楼传入，点击走 onSeekStamp 由 sheet 收起后跳转。
-    @ViewBuilder private func messageBody(_ message: String, font: Font) -> some View {
+    /// feat 190 再叠一层表情：非时间戳段进 emoteSplit，token 段渲染成
+    /// 网络表情图（加载失败回退 token 字面），无 emotes 表恒走纯文本。
+    @ViewBuilder private func messageBody(_ message: String, emotes: [String: String] = [:], font: Font) -> some View {
         ForEach(
             Array(BiliVideoDetail.commentSegments(message).enumerated()),
             id: \.offset
@@ -571,12 +576,35 @@ struct CommentRow: View {
                                 .foregroundStyle(Color.cyan)
                         }
                     } else {
-                        Text(segment.text)
-                            .font(font)
-                            .foregroundStyle(Color.primary)
+                        ForEach(
+                            Array(BiliComment.emoteSplit(segment.text, emotes: emotes).enumerated()),
+                            id: \.offset
+                        ) { _, span in
+                            emoteSpanView(span, font: font)
+                        }
                     }
                 }
             }
+        }
+    }
+
+    /// 单个 emote 片段：有 URL 拉表情图（20pt 内嵌文本行），失败/无
+    /// URL 回退 token 字面文本。
+    @ViewBuilder private func emoteSpanView(_ span: BiliComment.EmoteSpan, font: Font) -> some View {
+        if let url = span.emoteURL, let remote = URL(string: url) {
+            AsyncImage(url: remote) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFit().frame(height: 20)
+                } else if case .failure = phase {
+                    Text(span.text).font(font).foregroundStyle(Color.primary)
+                } else {
+                    Color.clear.frame(height: 20)
+                }
+            }
+        } else {
+            Text(span.text)
+                .font(font)
+                .foregroundStyle(Color.primary)
         }
     }
 

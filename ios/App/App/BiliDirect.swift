@@ -2692,6 +2692,11 @@ struct BiliComment: Identifiable, Equatable {
     let nested: [BiliComment]
     let timeText: String
 
+    /// feat 190: emote token(含方括号)→PNG URL。网络行由解码器从
+    /// content.emote 注入;直接构造(烟测种子)不传时恒空,消息里的
+    /// 方括号 token 照字面当纯文本渲染。
+    let emotes: [String: String] = [:]
+
     /// ctime 是 Unix 秒，展示成 B 站风格的相对时间。now 可注入以便
     /// core 测试离线断言。
     static func relativeTime(from unixSeconds: Int, now: Int = Int(Date().timeIntervalSince1970)) -> String {
@@ -2702,6 +2707,48 @@ struct BiliComment: Identifiable, Equatable {
         if diff < 86400 * 30 { return "\(diff / 86400)天前" }
         if diff < 86400 * 365 { return "\(diff / 86400 / 30)个月前" }
         return "\(diff / 86400 / 365)年前"
+    }
+
+    /// feat 190: 一行消息按 emote token 拆出的片段。emoteURL 非空即
+    /// 表情图片段,nil 是纯文本片段。
+    struct EmoteSpan: Equatable {
+        let text: String
+        let emoteURL: String?
+    }
+
+    /// 把一行文本按 emote token 再拆——与 descSegments 的时间戳拆段
+    /// 同族但正交(时间戳段不含方括号、表情 token 不含冒号数字,逐段
+    /// 再拆即可合成,互不重算)。token 键含括号;未匹配的括号块与无
+    /// 闭合括号的尾巴照字面留在文本里。空文本零段(ForEach 零占位)。
+    static func emoteSplit(_ text: String, emotes: [String: String]) -> [EmoteSpan] {
+        guard !text.isEmpty else { return [] }
+        guard let first = text.firstIndex(of: "[") else {
+            return [EmoteSpan(text: text, emoteURL: nil)]
+        }
+        var rows: [EmoteSpan] = []
+        var buffer = String(text[..<first])
+        var cursor = first
+        while cursor < text.endIndex {
+            guard let close = text[cursor...].firstIndex(of: "]") else {
+                buffer += String(text[cursor...])
+                break
+            }
+            let token = String(text[text.index(after: cursor)..<close])
+            if let url = emotes["[\(token)]"] {
+                if !buffer.isEmpty {
+                    rows.append(EmoteSpan(text: buffer, emoteURL: nil))
+                    buffer = ""
+                }
+                rows.append(EmoteSpan(text: "[\(token)]", emoteURL: url))
+            } else {
+                buffer += String(text[cursor...close])
+            }
+            cursor = text.index(after: close)
+        }
+        if !buffer.isEmpty {
+            rows.append(EmoteSpan(text: buffer, emoteURL: nil))
+        }
+        return rows
     }
 }
 
@@ -2868,7 +2915,22 @@ struct BiliCommentPage: Equatable {
         struct Payload: Decodable {
             struct Reply: Decodable {
                 struct Member: Decodable { let uname: String; let avatar: String }
-                struct Content: Decodable { let message: String }
+                struct Emote: Decodable { let url: String? }
+                struct Content: Decodable {
+                    let message: String
+                    // feat 190: 表情字典,键即含括号的 token 文本(url 为
+                    // PNG)。形状漂移(null/数组/坏条目)只弃表情不弃整行:
+                    // dict 级 try?,条目级 url 可选,空串过滤。
+                    let emotes: [String: String]?
+                    enum CodingKeys: String, CodingKey { case message, emote }
+                    init(from decoder: Decoder) throws {
+                        let c = try decoder.container(keyedBy: CodingKeys.self)
+                        message = try c.decode(String.self, forKey: .message)
+                        emotes = (try? c.decodeIfPresent([String: Emote].self, forKey: .emote))?
+                            .compactMapValues { $0.url }
+                            .filter { !$0.value.isEmpty }
+                    }
+                }
                 let like: Int
                 // feat 101: 已赞标记，1=已赞；未登录恒缺省或 0。
                 let action: Int?
@@ -2905,7 +2967,8 @@ struct BiliCommentPage: Equatable {
                 action: reply.action ?? 0,
                 nestedCount: reply.rcount ?? 0,
                 nested: (reply.replies ?? []).map(comment(from:)),
-                timeText: BiliComment.relativeTime(from: reply.ctime, now: now)
+                timeText: BiliComment.relativeTime(from: reply.ctime, now: now),
+                emotes: reply.content.emotes ?? [:]
             )
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
@@ -2930,7 +2993,22 @@ struct BiliThreadPage: Equatable {
         struct Payload: Decodable {
             struct Reply: Decodable {
                 struct Member: Decodable { let uname: String; let avatar: String }
-                struct Content: Decodable { let message: String }
+                struct Emote: Decodable { let url: String? }
+                struct Content: Decodable {
+                    let message: String
+                    // feat 190: 表情字典,键即含括号的 token 文本(url 为
+                    // PNG)。形状漂移(null/数组/坏条目)只弃表情不弃整行:
+                    // dict 级 try?,条目级 url 可选,空串过滤。
+                    let emotes: [String: String]?
+                    enum CodingKeys: String, CodingKey { case message, emote }
+                    init(from decoder: Decoder) throws {
+                        let c = try decoder.container(keyedBy: CodingKeys.self)
+                        message = try c.decode(String.self, forKey: .message)
+                        emotes = (try? c.decodeIfPresent([String: Emote].self, forKey: .emote))?
+                            .compactMapValues { $0.url }
+                            .filter { !$0.value.isEmpty }
+                    }
+                }
                 let like: Int
                 // feat 101: 已赞标记（楼中楼全量条目同带）。
                 let action: Int?
@@ -2959,7 +3037,8 @@ struct BiliThreadPage: Equatable {
                 action: reply.action ?? 0,
                 nestedCount: 0,
                 nested: [],
-                timeText: BiliComment.relativeTime(from: reply.ctime, now: now)
+                timeText: BiliComment.relativeTime(from: reply.ctime, now: now),
+                emotes: reply.content.emotes ?? [:]
             )
         }
         return BiliThreadPage(comments: comments, count: body.page.count)
