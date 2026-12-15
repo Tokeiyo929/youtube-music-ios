@@ -888,13 +888,10 @@ struct VideoFullscreenView: View {
             }
             if model.isSubtitlesOn {
                 SubtitleOverlayView(player: model.videoPlayer, cues: model.subtitleCues,
-                                    fallbackNow: model.progress * model.duration)
+                                    fallbackNow: model.elapsedSeconds)
+                    .allowsHitTesting(false)
             }
-            if let offset = scrubOffset {
-                // 92 滑动进度: B站's drag bubble rides center-screen while
-                // the finger is down — current time → landing time in the
-                // shared clock format. Hit-testing off so the drag keeps
-                // flowing underneath it.
+            if let scrub = surfaceScrub {
                 Text(PlaybackState.scrubBubble(elapsed: scrub.origin, offset: scrub.offset, duration: scrub.duration))
                     .font(.title3.monospacedDigit().weight(.semibold))
                     .foregroundStyle(.white)
@@ -911,9 +908,6 @@ struct VideoFullscreenView: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isLocked = false
-                        // Restart the auto-hide countdown; if the old
-                        // countdown is still alive it will simply win a
-                        // little earlier — B站's unlock behaves the same.
                         showsControls = true
                     }
                     model.note("unlocked")
