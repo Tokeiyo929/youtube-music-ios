@@ -10,7 +10,20 @@ final class AudioCache {
     private var audioCids: [String: Set<UInt64>] = [:]
     private var downloads: [URL: Task<Bool, Never>] = [:]
     @ObservationIgnored private var analyses: [URL: Task<Void, Never>] = [:]
+    @ObservationIgnored private var silence: (id: DemoTrack.MediaID, windows: [SilenceDetection.Window])?
     private(set) var generation = UUID()
+
+    // Keep even an empty result off the playback timer's UserDefaults path.
+    func silenceWindows(for id: DemoTrack.MediaID) -> [SilenceDetection.Window] {
+        if let silence, silence.id == id { return silence.windows }
+        let windows = LocalSilenceStore.windows(bvid: id.bvid, cid: id.cid)
+        silence = (id, windows)
+        return windows
+    }
+
+    func resetSilenceWindows() {
+        silence = nil
+    }
 
     var pendingCount: Int { downloads.count }
 
@@ -45,6 +58,7 @@ final class AudioCache {
         if let entry = StreamCache.parsed(name), entry.kind == "audio" {
             LocalLoudnessStore.remove(bvid: entry.bvid, cid: entry.cid)
             LocalSilenceStore.remove(bvid: entry.bvid, cid: entry.cid)
+            if silence?.id == DemoTrack.MediaID(bvid: entry.bvid, cid: entry.cid) { silence = nil }
         }
         return true
     }
@@ -58,6 +72,7 @@ final class AudioCache {
         StreamCache.clearAll()
         LocalLoudnessStore.removeAll()
         LocalSilenceStore.removeAll()
+        silence = nil
         refresh()
     }
 
@@ -114,7 +129,10 @@ final class AudioCache {
         guard !Task.isCancelled else { return }
         analyses[file] = nil
         guard let result, StreamCache.has(file) else { return }
-        if let windows = result.windows { LocalSilenceStore.save(bvid: bvid, cid: cid, windows) }
+        if let windows = result.windows {
+            LocalSilenceStore.save(bvid: bvid, cid: cid, windows)
+            if silence?.id == DemoTrack.MediaID(bvid: bvid, cid: cid) { silence = nil }
+        }
         if let lufs = result.lufs {
             LocalLoudnessStore.save(bvid: bvid, cid: cid, lufs)
             onLoudness()

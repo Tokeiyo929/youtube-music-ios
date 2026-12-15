@@ -331,9 +331,6 @@ final class MusicPlayerModel {
     /// 关闭恒 1。不持久化——换曲时 prepareTrack/adoptAutoAdvance 从
     /// LocalLoudnessStore 重算, 启动首曲同路。
     private(set) var loudnessAmp: Float = 1.0
-    /// feat 155 跳过静音开关 (settings Toggle, LocalSkipSilencePrefStore
-    /// 持久化, 默认关)。开启时播放 tick 逐拍查 LocalSilenceStore 裁决
-    /// seek; 无区间数据恒不跳, 特性零风险。
     private(set) var isSkipSilenceOn = LocalSkipSilencePrefStore.isOn()
     /// feat 167 触感反馈开关 (LocalHapticsPrefStore 持久化, 默认开)。
     /// Haptics 动作位静态门读同一存储, 模型态只承载设置面呈现。
@@ -5261,6 +5258,7 @@ final class MusicPlayerModel {
     /// feat 155 跳过静音开关: 仅持久化。区间数据不受开关门控 (download 即
     /// 测), 开启即刻生效; tick 门按开关+数据裁决, 关闭即全部不动。
     func setSkipSilence(_ on: Bool) {
+        audioCache.resetSilenceWindows()
         guard isSkipSilenceOn != on else { return }
         isSkipSilenceOn = on
         LocalSkipSilencePrefStore.save(on)
@@ -5285,7 +5283,7 @@ final class MusicPlayerModel {
         guard isSkipSilenceOn,
               let target = SilenceDetection.skipTarget(
                   atSeconds: seconds,
-                  in: LocalSilenceStore.windows(bvid: track.bvid, cid: track.cid)),
+                  in: audioCache.silenceWindows(for: track.mediaID)),
               target < duration else { return false }
         note("skip silence at \(Int(seconds))s")
         seek(to: target)

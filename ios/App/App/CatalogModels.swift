@@ -2817,13 +2817,15 @@ enum LocalLoudnessStore {
     }
 
     static func lufs(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) -> Double? {
-        lufs(defaults: defaults)[key(bvid: bvid, cid: cid)]
+        let raw = defaults.dictionary(forKey: storageKey)?[key(bvid: bvid, cid: cid)]
+        guard let value = (raw as? NSNumber)?.doubleValue, value.isFinite else { return nil }
+        return value
     }
 
     /// 只在测得时写; 非 finite 静默丢弃。
     static func save(bvid: String, cid: UInt64, _ value: Double, defaults: UserDefaults = .standard) {
         guard value.isFinite else { return }
-        var all = lufs(defaults: defaults)
+        var all = defaults.dictionary(forKey: storageKey) ?? [:]
         all[key(bvid: bvid, cid: cid)] = value
         defaults.set(all, forKey: storageKey)
     }
@@ -2840,7 +2842,7 @@ enum LocalLoudnessStore {
 
     /// 缓存条目删除联动: 删掉 .audio 文件即清测量, 视频文件删除不动。
     static func remove(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) {
-        var all = lufs(defaults: defaults)
+        var all = defaults.dictionary(forKey: storageKey) ?? [:]
         guard all.removeValue(forKey: key(bvid: bvid, cid: cid)) != nil else { return }
         defaults.set(all, forKey: storageKey)
     }
@@ -2894,27 +2896,14 @@ enum LocalSilenceStore {
         "\(bvid)-\(cid)"
     }
 
-    /// 全量读出; 每对必须恰两元素、均 finite、0 ≤ start < end, 其余剔除
-    /// (手改 plist 容错, 同 loudness 的非 finite 防御)。
-    static func allWindows(defaults: UserDefaults = .standard) -> [String: [SilenceDetection.Window]] {
-        let raw = defaults.dictionary(forKey: storageKey) ?? [:]
-        var out: [String: [SilenceDetection.Window]] = [:]
-        out.reserveCapacity(raw.count)
-        for (k, list) in raw {
-            guard let pairs = list as? [[Double]] else { continue }
-            let valid = pairs.compactMap { pair -> SilenceDetection.Window? in
-                guard pair.count == 2 else { return nil }
-                let s = pair[0], e = pair[1]
-                guard s.isFinite, e.isFinite, s >= 0, s < e else { return nil }
-                return SilenceDetection.Window(start: s, end: e)
-            }
-            out[k] = valid
-        }
-        return out
-    }
-
     static func windows(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) -> [SilenceDetection.Window] {
-        allWindows(defaults: defaults)[key(bvid: bvid, cid: cid)] ?? []
+        let raw = defaults.dictionary(forKey: storageKey)?[key(bvid: bvid, cid: cid)]
+        guard let pairs = raw as? [[Double]] else { return [] }
+        return pairs.compactMap { pair in
+            guard pair.count == 2, pair[0].isFinite, pair[1].isFinite,
+                  pair[0] >= 0, pair[0] < pair[1] else { return nil }
+            return SilenceDetection.Window(start: pair[0], end: pair[1])
+        }
     }
 
     /// 是否测过 (含"无静音"的空测量); 分析 hook 的重测门。
@@ -2925,16 +2914,16 @@ enum LocalSilenceStore {
     /// 只写合法区间, 其余静默剔除; 空数组照写 (标记"测过, 无静音")。
     static func save(bvid: String, cid: UInt64, _ windows: [SilenceDetection.Window], defaults: UserDefaults = .standard) {
         let valid = windows.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.start < $0.end }
-        var all = allWindows(defaults: defaults)
-        all[key(bvid: bvid, cid: cid)] = valid
-        defaults.set(all.mapValues { $0.map { window in [window.start, window.end] } }, forKey: storageKey)
+        var all = defaults.dictionary(forKey: storageKey) ?? [:]
+        all[key(bvid: bvid, cid: cid)] = valid.map { [$0.start, $0.end] }
+        defaults.set(all, forKey: storageKey)
     }
 
     /// 缓存条目删除联动: 删掉 .audio 文件即清测量, 视频文件删除不动。
     static func remove(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) {
-        var all = allWindows(defaults: defaults)
+        var all = defaults.dictionary(forKey: storageKey) ?? [:]
         guard all.removeValue(forKey: key(bvid: bvid, cid: cid)) != nil else { return }
-        defaults.set(all.mapValues { $0.map { window in [window.start, window.end] } }, forKey: storageKey)
+        defaults.set(all, forKey: storageKey)
     }
 
     /// 全清 (clearStreamCache 联动)。
