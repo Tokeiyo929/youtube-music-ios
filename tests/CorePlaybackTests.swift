@@ -84,8 +84,6 @@ struct CorePlaybackTests {
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
-        radioSeedToggleChecks()
-        radioSeedRemoveChecks()
         watchHistoryPauseChecks()
         failureAdvanceChecks()
         searchHistoryChecks()
@@ -128,7 +126,6 @@ struct CorePlaybackTests {
         queueStoreChecks()
         dailyMixChecks()
         supermixChecks()
-        curatedStationChecks()
         shareTextChecks()
         albumShareTextChecks()
         artistShareTextChecks()
@@ -142,8 +139,6 @@ struct CorePlaybackTests {
         playlistGroupChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
-        artistRadioSeedChecks()
-        playlistRadioIndicesChecks()
         colorSchemeChecks()
         loudnessMathChecks()
         loudnessStoreChecks()
@@ -756,54 +751,6 @@ struct CorePlaybackTests {
         let rolled = PlaybackState.libraryShuffleOrder(indices: [2, 0, 1], seed: 99)
         precondition(rolled.sorted() == [0, 1, 2], "every roll is a permutation of the pool")
         precondition(PlaybackState.libraryShuffleOrder(indices: [], seed: 1) == [], "an empty pool rolls empty")
-    }
-
-    /// 77's artist-page 开始电台 seed draw (PlaybackState.artistRadioSeed):
-    /// one SplitMix64 die roll over the artist's own indices — the same
-    /// seed replays the same pick, the adjacent seed can land elsewhere,
-    /// every pick stays inside the pool, and an empty artist rolls nothing.
-    static func artistRadioSeedChecks() {
-        // An empty artist (no catalog rows) refuses the draw — the pill's
-        // guard keeps the radio takeover from firing on nothing.
-        precondition(PlaybackState.artistRadioSeed(indices: [], seed: 42) == nil, "an empty artist rolls nothing")
-
-        // Determinism: the same seed replays the exact pinned pick
-        // (SplitMix64 verified locally: seed 7 lands index 1).
-        precondition(PlaybackState.artistRadioSeed(indices: [11, 22, 33, 44], seed: 7) == 22, "seed 7 replays the pinned pick")
-        precondition(PlaybackState.artistRadioSeed(indices: [11, 22, 33, 44], seed: 7) == 22, "the same seed replays the same pick")
-
-        // The adjacent seed still lands a legal pool member (the fold keeps
-        // consecutive taps apart — the supermix precedent).
-        precondition(PlaybackState.artistRadioSeed(indices: [11, 22, 33, 44], seed: 8) == 11, "the adjacent seed lands a different member")
-
-        // Every roll stays inside the pool: sweep a wide seed range and
-        // collect — the draw never escapes the artist's own indices.
-        let pool = [0, 1, 2, 3, 4, 5, 6, 7]
-        let sweep = (0..<512).compactMap { PlaybackState.artistRadioSeed(indices: pool, seed: UInt64($0)) }
-        precondition(Set(sweep).isSubset(of: Set(pool)), "every roll stays inside the pool")
-        precondition(Set(sweep) == Set(pool), "the sweep covers every pool member")
-    }
-
-    /// 102's playlist-radio seed pool (PlaybackState.playlistRadioIndices):
-    /// the playlist's rows resolve back into library indices by bvid —
-    /// playlist order wins, unresolved rows drop, duplicates survive, and
-    /// an empty pool (stale rows, nothing resolved) comes back empty for
-    /// the model's guard to refuse.
-    static func playlistRadioIndicesChecks() {
-        // Mixed pool: vC and vA resolve in playlist order, vX drops, the
-        // repeated vC keeps both draws — [2, 0, 2], not library order.
-        let library = ["vA", "vB", "vC", "vD"]
-        precondition(PlaybackState.playlistRadioIndices(tracks: ["vC", "vA", "vX", "vC"], libraryBvids: library) == [2, 0, 2], "the pool keeps playlist order, drops unresolved rows and survives duplicates")
-
-        // A playlist of only stale rows resolves to nothing — the model's
-        // guard refuses the takeover instead of seeding from an empty pool.
-        precondition(PlaybackState.playlistRadioIndices(tracks: ["vZ"], libraryBvids: library) == [], "an all-stale playlist rolls an empty pool")
-
-        // An empty playlist is the empty pool as-is.
-        precondition(PlaybackState.playlistRadioIndices(tracks: [], libraryBvids: library) == [], "an empty playlist rolls an empty pool")
-
-        // A duplicated library bvid binds to the first match only.
-        precondition(PlaybackState.playlistRadioIndices(tracks: ["vA"], libraryBvids: ["vA", "vB", "vA"]) == [0], "the first library match wins")
     }
 
     /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key
@@ -2482,66 +2429,6 @@ struct CorePlaybackTests {
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removing an absent key changes nothing")
     }
 
-    /// Single-entry seed removal (the radio's per-row 移出): the pure form
-    /// drops only the named seed and is a no-op on an absent key, the store
-    /// form skips the write entirely when the key is already gone, and a
-    /// surviving seed's clock stays untouched so the 电台's newest-first
-    /// ordering holds — the same contract the history removal pins.
-    static func radioSeedRemoveChecks() {
-        // Pure form: exact drop, absent-key no-op.
-        let entries = ["BV1d6Et6WE8E": LocalRadioSeeds.Entry(title: "a", at: 300.0),
-                       "BV11113zgENH": LocalRadioSeeds.Entry(title: "b", at: 200.0),
-                       "BV1GtW7pLDs2": LocalRadioSeeds.Entry(title: "c", at: 100.0)]
-        let dropped = LocalRadioSeeds.removingOne("BV11113zgENH", from: entries)
-        precondition(dropped.count == 2 && dropped["BV11113zgENH"] == nil, "the named seed leaves the pool")
-        precondition(dropped["BV1d6Et6WE8E"] == entries["BV1d6Et6WE8E"], "a surviving seed keeps its title and clock")
-        precondition(LocalRadioSeeds.removingOne("BV1absent", from: entries).count == 3, "an absent key returns the pool unchanged")
-        // Store form: toggle three in, remove one, absent key writes nothing.
-        let suite = "coretest.radioseeds.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        LocalRadioSeeds.toggle(bvid: "BV1d6Et6WE8E", title: "a", at: Date(timeIntervalSince1970: 300), defaults: defaults)
-        LocalRadioSeeds.toggle(bvid: "BV11113zgENH", title: "b", at: Date(timeIntervalSince1970: 200), defaults: defaults)
-        LocalRadioSeeds.toggle(bvid: "BV1GtW7pLDs2", title: "c", at: Date(timeIntervalSince1970: 100), defaults: defaults)
-        LocalRadioSeeds.removeOne(bvid: "BV11113zgENH", defaults: defaults)
-        let after = LocalRadioSeeds.all(defaults: defaults)
-        precondition(after.count == 2 && after["BV11113zgENH"] == nil, "the store drops exactly the named seed")
-        precondition(after["BV1GtW7pLDs2"]?.at == 100.0, "a surviving seed keeps its original clock")
-        LocalRadioSeeds.removeOne(bvid: "BV11113zgENH", defaults: defaults)
-        precondition(LocalRadioSeeds.all(defaults: defaults).count == 2, "removing again is a store no-op")
-    }
-
-    /// The seed toggle (YouTube Music's 加入电台): a present key drops out,
-    /// an absent key enters with its title/clock snapshot, and re-toggling
-    /// the same bvid restores the pool — the pure form pins all three arms,
-    /// the store form pins the round trip through the tolerant-decode
-    /// channel (the plist flatten/unflatten in dictionary()).
-    static func radioSeedToggleChecks() {
-        // Pure form: absent key enters, present key drops, re-toggle restores.
-        var pool: [String: LocalRadioSeeds.Entry] = ["BV1GtW7pLDs2": LocalRadioSeeds.Entry(title: "c", at: 100.0)]
-        pool = LocalRadioSeeds.toggling("BV1d6Et6WE8E", title: "a", at: 300.0, in: pool)
-        precondition(pool["BV1d6Et6WE8E"] == LocalRadioSeeds.Entry(title: "a", at: 300.0), "an absent key enters with its snapshot")
-        precondition(pool["BV1GtW7pLDs2"] == LocalRadioSeeds.Entry(title: "c", at: 100.0), "the existing seed is untouched")
-        pool = LocalRadioSeeds.toggling("BV1d6Et6WE8E", title: "a", at: 300.0, in: pool)
-        precondition(pool.count == 1 && pool["BV1d6Et6WE8E"] == nil, "a present key drops out")
-        pool = LocalRadioSeeds.toggling("BV1d6Et6WE8E", title: "a", at: 300.0, in: pool)
-        precondition(pool.count == 2, "re-toggling the same bvid re-enters it")
-        // Store form: round trip through the plist flatten/unflatten channel.
-        let suite = "coretest.radioseeds.toggle.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        LocalRadioSeeds.toggle(bvid: "BV1d6Et6WE8E", title: "a", at: Date(timeIntervalSince1970: 300), defaults: defaults)
-        LocalRadioSeeds.toggle(bvid: "BV11113zgENH", title: "b", at: Date(timeIntervalSince1970: 200), defaults: defaults)
-        precondition(LocalRadioSeeds.all(defaults: defaults).count == 2, "two toggles land two seeds")
-        precondition(LocalRadioSeeds.isSeeded("BV11113zgENH", defaults: defaults), "isSeeded sees the stored key")
-        LocalRadioSeeds.toggle(bvid: "BV11113zgENH", title: "b", at: Date(timeIntervalSince1970: 200), defaults: defaults)
-        precondition(!LocalRadioSeeds.isSeeded("BV11113zgENH", defaults: defaults) && LocalRadioSeeds.isSeeded("BV1d6Et6WE8E", defaults: defaults), "the store toggle drops only the named key")
-    }
-
     /// The pause switch (YouTube Music's pause watch history): while armed,
     /// record() is a no-op and older entries stay untouched; lifting the
     /// pause lets recording resume, and clearing history leaves the flag
@@ -3823,37 +3710,6 @@ struct CorePlaybackTests {
         let discovery = PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: ["E"], catalogBvids: catalog, shuffleSeed: 3, limit: 30)
         precondition(discovery == ["E"], "a related-only track enters the mix without any local signal")
         precondition(PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: [], catalogBvids: [], shuffleSeed: 5, limit: 30).isEmpty, "an empty catalog rolls nothing")
-    }
-
-    /// Curated stations (PlaybackState.curatedStationPool): each station
-    /// pools by its own rule — longform keeps full five-minute rows, on
-    /// repeat keeps twice-played rows, discovery keeps never-played rows —
-    /// the same seed replays the order, fresh seeds re-roll it, the cap
-    /// trims, and the defensive cases (empty catalog, mismatched durations,
-    /// non-positive limit) roll nothing.
-    static func curatedStationChecks() {
-        let bvids = ["A", "B", "C", "D"]
-        let durations = [120.0, 299.0, 300.0, 301.0]
-        let counts = ["A": 2, "B": 1]
-        // 长歌连播:299 秒出池,边界 300 秒整进池。
-        let longform = PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations, counts: counts, seed: 7, limit: 30)
-        precondition(Set(longform) == [2, 3], "longform keeps only rows at five minutes or longer; the 299s row stays out")
-        precondition(PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations, counts: counts, seed: 7, limit: 30) == longform, "the same seed replays the same order")
-        // 常听回响:计数两次进池,一次与零次都出池。
-        let onRepeat = PlaybackState.curatedStationPool(station: .onRepeat, bvids: bvids, durations: durations, counts: counts, seed: 7, limit: 30)
-        precondition(onRepeat == [0], "on repeat keeps only rows played twice or more; once and never both stay out")
-        // 未听之旅:零计数进池,听过的全出池。
-        let discovery = PlaybackState.curatedStationPool(station: .discovery, bvids: bvids, durations: durations, counts: counts, seed: 7, limit: 30)
-        precondition(Set(discovery) == [2, 3], "discovery keeps every never-played row; B played once stays out")
-        // 重掷新序:16 个新种子至少落出两种顺序——有界的确定性钉测。
-        let orders = Set((1...16).map { PlaybackState.curatedStationPool(station: .discovery, bvids: bvids, durations: durations, counts: counts, seed: UInt64($0), limit: 30) })
-        precondition(orders.count > 1, "fresh seeds re-roll the order")
-        // 上限裁剪与防守用例:空目录、长短错位、非正上限都滚出空池。
-        precondition(PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations, counts: counts, seed: 9, limit: 1).count == 1, "the cap trims the shuffled pool")
-        precondition(PlaybackState.curatedStationPool(station: .onRepeat, bvids: [], durations: [], counts: [:], seed: 5, limit: 30).isEmpty, "an empty catalog rolls nothing")
-        precondition(PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations.dropLast(), counts: counts, seed: 5, limit: 30).isEmpty, "a mismatched durations projection is a misuse and rolls nothing")
-        precondition(PlaybackState.curatedStationPool(station: .longform, bvids: bvids, durations: durations, counts: counts, seed: 5, limit: 0).isEmpty, "a non-positive limit plays nothing")
-        precondition(PlaybackState.curatedStationPool(station: .onRepeat, bvids: bvids, durations: durations, counts: [:], seed: 5, limit: 30).isEmpty, "a station whose pool matches nothing rolls nothing")
     }
 
     /// Playlist share text (PlaybackState.playlistShareText): a header

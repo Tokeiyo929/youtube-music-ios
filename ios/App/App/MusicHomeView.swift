@@ -177,7 +177,6 @@ struct MusicHomeView: View {
         case let .season(season): playerDetailSheet { SeasonDetailView(season: season) }
         case let .pages(data): playerDetailSheet { PagesDetailView(sheet: data) }
         case let .comments(bvid): CommentsView(bvid: bvid)
-        case let .related(bvid): playerDetailSheet { RelatedVideosView(bvid: bvid) }
         }
     }
 
@@ -262,14 +261,6 @@ struct MusicHomeView: View {
                     }
                 } label: {
                     Label("睡眠定时器", systemImage: player.isSleepTimerArmed ? "moon.zzz.fill" : "moon.zzz")
-                }
-                // 开始电台 (YTM's Start radio in the player overflow): the
-                // now-playing track takes the queue over with its related
-                // songs queued behind; playback keeps its position.
-                Button {
-                    Task { await player.startPlayerRadio() }
-                } label: {
-                    Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
                 }
                 Button("驾驶模式", systemImage: "car.fill") { playerCover = .driving }
                 Button("分享歌曲卡片", systemImage: "square.and.arrow.up") { player.presentedSheet = .shareCard }
@@ -665,35 +656,15 @@ struct MusicHomeView: View {
                     }
                 }
             }
-            // 相关推荐入口（YTM Radio 的对应物）：archive/related 游客
-            // 可达，行自带 cid 入队零请求。不依赖 archiveDetail——所有
-            // 歌都出。tap 时从正播 track 拷 bvid 快照，切歌不惊扰已打开
-            // 的列表（同分P快照语义）。
-            Button {
-                player.presentedSheet = .related(player.track.bvid)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(.caption2)
-                        .foregroundStyle(PlayerStyle.muted)
-                    Text("相关推荐 · Radio")
-                        .font(.caption)
-                        .foregroundStyle(PlayerStyle.muted)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .font(.caption2)
-                        .foregroundStyle(PlayerStyle.muted)
-                }
-            }
-            // 电台运行态（YTM "Playing from" 的对应物）：radio on 时多
-            // 一行来源指示，右侧 xmark 一键关电台——setRadio(on: false)
+            // 接续播放运行态（YTM "Playing from" 的对应物）：radio on 时多
+            // 一行来源指示，右侧 xmark 一键关接续——setRadio(on: false)
             // 状态层早就在（1810 行），此前 UI 零显示、开关无处可按。
             if player.isRadioOn {
                 HStack(spacing: 4) {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.caption2)
                         .foregroundStyle(PlayerStyle.muted)
-                    Text("电台播放中")
+                    Text("接续播放中")
                         .font(.caption)
                         .foregroundStyle(PlayerStyle.muted)
                         .lineLimit(1)
@@ -704,7 +675,7 @@ struct MusicHomeView: View {
                         HStack(spacing: 2) {
                             Image(systemName: "xmark")
                                 .font(.caption2)
-                            Text("关电台")
+                            Text("关闭")
                                 .font(.caption)
                         }
                         .foregroundStyle(PlayerStyle.muted)

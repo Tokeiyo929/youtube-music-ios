@@ -1135,7 +1135,7 @@ struct SeasonDetailView: View {
         List {
             Section {
                 // feat 127 合集批量动作：分P页 (PagesDetailView) 同款
-                // PlaylistPlaybackActions——播放全部/随机/电台/入队/缓存
+                // PlaylistPlaybackActions——播放全部/随机/入队/缓存
                 // 一排全给。合集=专辑对应物，行 cids 在 view 响应里现成，
                 // 动作面零新增网络。
                 PlaylistPlaybackActions(tracks: tracks) {
@@ -1690,86 +1690,6 @@ struct SpaceVideosView: View {
     }
 }
 
-/// 相关推荐列表（YTM Radio 的对应物）：archive/related 游客可达，行
-/// 自带 cid——tap 即播零请求、+ 直接入队（同分P行的 knownCID 路径）。
-/// 端点一次全量无分页；空载荷=风控降级信号，空态文案据此提示。
-struct RelatedVideosView: View {
-    @Environment(\.dismiss) private var dismiss
-    let bvid: String
-
-    @State private var rows: [BiliRelatedRow] = []
-    @State private var isResolving = true
-    @State private var failure = false
-    @State private var failureDetail = ""
-
-    var body: some View {
-        Group {
-            if failure {
-                ContentUnavailableView {
-                    Label("无法加载相关推荐", systemImage: "dot.radiowaves.left.and.right")
-                } description: {
-                    Text(failureDetail)
-                } actions: {
-                    Button("重试") {
-                        failure = false
-                        isResolving = true
-                        Task { await load() }
-                    }
-                }
-            } else if isResolving {
-                ProgressView()
-            } else if rows.isEmpty {
-                // 行数 0 = gaia 空成功形状的降级信号（decode 非空才早退），
-                // 不是"真没有相关"——文案按风控提示。
-                ContentUnavailableView("暂无相关推荐", systemImage: "dot.radiowaves.left.and.right",
-                                       description: Text("风控可能拦下了这次请求，稍后再试"))
-            } else {
-                List {
-                    Section {
-                        ForEach(rows, id: \.item.bvid) { row in
-                            RemoteTrackRow(item: row.item, cid: row.cid, album: "相关推荐",
-                                           showsMenu: true, afterPlay: { dismiss() })
-                        }
-                    } header: {
-                        Text("\(rows.count) 条")
-                    }
-                }
-                .listStyle(.plain)
-            }
-        }
-        .navigationTitle("相关推荐")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
-        .appColorScheme()
-    }
-
-    private func load() async {
-        defer { isResolving = false }
-        // 161 侧门: 行为门先行 ("fail"=失败脸零网络), 行注入次之
-        // (两者 nil=生产 relatedVideos 腿)。probe 呈现前种、还原清。
-        if TestHarness.harnessRelatedBehavior == "fail" {
-            failure = true
-            failureDetail = PlaybackState.failureText(for: BiliDirectError.badRelatedResponse)
-            print("RELATED harness fail"); fflush(stdout)
-            return
-        }
-        if let seeded = TestHarness.harnessRelatedRows {
-            rows = seeded
-            print("RELATED harness rows=\(rows.count)"); fflush(stdout)
-            return
-        }
-        do {
-            rows = try await BiliDirectClient.shared.relatedVideos(bvid: bvid)
-            print("RELATED ok rows=\(rows.count)"); fflush(stdout)
-        } catch {
-            failure = true
-            failureDetail = PlaybackState.failureText(for: error)
-            print("RELATED error: \(error)"); fflush(stdout)
-        }
-    }
-
-}
-
 private struct RemoteTrackRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let item: BiliSearchItem
@@ -1861,12 +1781,6 @@ private struct RemoteTrackRow: View {
                         Label(isQueued ? "已在队列" : "加入队列", systemImage: isQueued ? "checkmark" : "plus")
                     }
                     .disabled(isQueued)
-                    Button {
-                        let radioAlbum = album == "搜索" ? "电台" : album
-                        perform { await player.startSearchResultRadio(item, knownCID: cid, album: radioAlbum) }
-                    } label: {
-                        Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
-                    }
                 } label: {
                     controlIcon("ellipsis")
                 }

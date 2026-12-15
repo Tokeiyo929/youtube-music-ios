@@ -27,7 +27,6 @@ enum PlayerSheet: Identifiable {
     case season(BiliSeason)
     case pages(PagesSheetData)
     case comments(String)
-    case related(String)
 
     var id: String {
         switch self {
@@ -58,7 +57,6 @@ enum PlayerSheet: Identifiable {
         case .season: "season"
         case let .pages(data): "pages-\(data.bvid)"
         case let .comments(bvid): "comments-\(bvid)"
-        case let .related(bvid): "related-\(bvid)"
         }
     }
 }
@@ -492,7 +490,6 @@ final class MusicPlayerModel {
         danmakuBlockedSenders = LocalDanmakuBlockedSenderStore.blockedSenders()
         recentBvids = LocalPlayHistory.recentBvids()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
-        reloadRadioSeeds()
         preferredVideoQuality = LocalQualityStore.quality()
         preferredAudioQuality = LocalAudioQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
@@ -1280,51 +1277,6 @@ final class MusicPlayerModel {
         supermixRolls = 0
     }
 
-    /// Test-only seed for 148-curated-stations: four library rows shaped
-    /// for the curated pool rules (durations 120/299/300/301, tallies
-    /// A:2/B:1/C:0/D:0) all sharing bilibiliSample's real cid so the
-    /// station's mount leg resolves in CI; the library snapshot and count
-    /// restore is harnessRestoreCuratedLibrary's job via the pre-state.
-    func harnessSeedCuratedLibrary() {
-        let base = DemoTrack.bilibiliSample
-        let shapes: [(String, Double)] = [("stA", 120), ("stB", 299), ("stC", 300), ("stD", 301)]
-        let rows = shapes.map { name, dur -> DemoTrack in
-            DemoTrack(
-                title: name,
-                artist: base.artist,
-                album: base.album,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: "BVcur\(name)",
-                cid: base.cid,
-                duration: dur,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
-        setLibrary(rows, persist: false)
-        var tally = LocalPlayCounter.counts()
-        tally["BVcurstA"] = 2
-        tally["BVcurstB"] = 1
-        UserDefaults.standard.set(tally, forKey: LocalPlayCounter.storageKey)
-        playCounts = LocalPlayCounter.counts()
-        print("HARNESS curated library seed: rows=\(rows.count) a=\(rows[0].duration) b=\(rows[1].duration) c=\(rows[2].duration) d=\(rows[3].duration)"); fflush(stdout)
-    }
-
-    /// Test-only restore for 148: the library snapshot goes back through
-    /// the same setLibrary path the fixture seeded, the count mirror
-    /// reinstates the caller's captured pre-state, and the roll counter
-    /// returns to zero.
-    func harnessRestoreCuratedLibrary(mirrorCounts: [String: Int]) {
-        if let snapshot = libraryBeforeFixture {
-            setLibrary(snapshot, persist: false)
-            libraryBeforeFixture = nil
-        }
-        playCounts = mirrorCounts
-        curatedStationRolls = 0
-    }
 
     /// Test-only restore for 150: rememberTracks persisted the import rows
     /// into LocalLibraryStore (libraryBeforeFixture is nil on this lane), so
@@ -2078,7 +2030,7 @@ final class MusicPlayerModel {
             // 的单次回报同姿态。
             Task { await openSeasonDeepLink(bvid) }
         case .openSource(let source):
-            // feat 131 电台深链: 直接落 ShortcutRoute 分派后的终点
+            // feat 131 源深链: 直接落 ShortcutRoute 分派后的终点
             // playShortcutSource, 与快捷指令同一批播放入口。
             Task { await playShortcutSource(source) }
         case .playPause:
@@ -2473,30 +2425,6 @@ final class MusicPlayerModel {
         note("history restored \(bvid)")
     }
 
-    /// Mirrors LocalRadioSeeds so SwiftUI observes changes; radioSeedBvids
-    /// keeps the 曲库's 电台 section newest-first without re-sorting per
-    /// render. Store stays the truth — every mutation re-reads it.
-    private(set) var radioSeeds: [String: LocalRadioSeeds.Entry] = [:]
-    private(set) var radioSeedBvids: [String] = []
-
-    func isSeededRadio(_ bvid: String) -> Bool { radioSeeds[bvid] != nil }
-
-    /// 电台种子 toggle (YTM's 加入电台 from the library row menu): flips
-    /// one bvid's membership and keeps the mirror current.
-    func toggleRadioSeed(bvid: String, title: String) {
-        LocalRadioSeeds.toggle(bvid: bvid, title: title)
-        reloadRadioSeeds()
-        note("radio seed \(isSeededRadio(bvid) ? "on" : "off") \(bvid)")
-    }
-
-    /// Single-entry seed removal (the 曲库电台 row menu): same contract as
-    /// history removal — an absent key is a silent no-op.
-    func removeRadioSeed(bvid: String) {
-        LocalRadioSeeds.removeOne(bvid: bvid)
-        reloadRadioSeeds()
-        note("radio seed removed \(bvid)")
-    }
-
     var orderedLikedBvids: [String] {
         let liked = likedBvids
         return LocalLikeStore.ordered().filter { liked.contains($0) }
@@ -2506,12 +2434,6 @@ final class MusicPlayerModel {
     // 上是 Release 面；曾裹 #if DEBUG 被 CI Release 整块编译掉）。
     func playLikedSongs() async {
         await playLibrary(indices: libraryIndices(for: orderedLikedBvids))
-    }
-
-    private func reloadRadioSeeds() {
-        let all = LocalRadioSeeds.all()
-        radioSeeds = all
-        radioSeedBvids = all.sorted { $0.value.at > $1.value.at }.map(\.key)
     }
 
     /// Mirrors LocalPlayHistory's pause flag so the settings toggle and the
@@ -3431,45 +3353,6 @@ final class MusicPlayerModel {
         await playArtist(name)
     }
 
-    /// The artist page's 开始电台 (YTM's artist-page Radio pill): one
-    /// seeded die roll picks the start track from the artist's own rows —
-    /// every tap lands a fresh start, the roll counter keeping back-to-back
-    /// taps inside the same epoch second apart — then the shared radio
-    /// takeover replaces the queue with that single track and extends
-    /// beyond the artist through related songs. Unlike 随机播放 the
-    /// artist's rows do not survive: the radio's related material, not a
-    /// shuffled catalog, is what rolls on.
-    func playArtistRadio(_ name: String) async {
-        let indices = artistIndices(name)
-        artistRadioRolls += 1
-        let seed = UInt64(bitPattern: Int64(Date().timeIntervalSince1970)) &+ UInt64(artistRadioRolls)
-        guard let seedIndex = PlaybackState.artistRadioSeed(indices: indices, seed: seed), seedIndex < libraryTracks.count else {
-            note("artist \(name) empty in catalog")
-            return
-        }
-        await seedRadio(from: libraryTracks[seedIndex])
-    }
-
-    /// The playlist page's 开始电台 (YTM's playlist-detail Start radio):
-    /// the playlist's catalog rows form the seed pool, one seeded die roll
-    /// picks the start track — the same per-tap re-roll contract as the
-    /// artist radio — then the shared takeover replaces the queue with that
-    /// single track and the radio's related extension rolls on. Rows that
-    /// no longer resolve in the catalog drop out of the pool.
-    func playPlaylistRadio(_ tracks: [DemoTrack]) async {
-        let indices = PlaybackState.playlistRadioIndices(
-            tracks: tracks.map(\.bvid),
-            libraryBvids: libraryTracks.map(\.bvid)
-        )
-        playlistRadioRolls += 1
-        let seed = UInt64(bitPattern: Int64(Date().timeIntervalSince1970)) &+ UInt64(playlistRadioRolls)
-        guard let seedIndex = PlaybackState.artistRadioSeed(indices: indices, seed: seed), seedIndex < libraryTracks.count else {
-            note("playlist radio pool empty")
-            return
-        }
-        await seedRadio(from: libraryTracks[seedIndex])
-    }
-
     /// The artist page's 加入队列: the artist's own rows line up at the
     /// queue's tail without touching playback, so the current song keeps
     /// playing while the artist waits its turn. The indices snapshot into
@@ -3757,62 +3640,6 @@ final class MusicPlayerModel {
         return track
     }
 
-    /// The result rows' 开始电台 (YTM's Start radio from the row menu): the
-    /// tapped track takes the queue over — the old radio context ends with
-    /// the old queue — and its related songs line up behind it, with the
-    /// radio toggle turned on so later advances keep extending. An
-    /// unqueued hit resolves its missing cid through the same lane the
-    /// other row actions use.
-    func startSearchResultRadio(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "电台") async {
-        if let existing = searchResultIndex(item, cid: knownCID) {
-            await seedRadio(from: queue[existing])
-            return
-        }
-        let request = UUID()
-        playbackLookup = request
-        defer { if playbackLookup == request { playbackLookup = nil } }
-        let cid = await resolveCID(item, knownCID: knownCID)
-        guard !Task.isCancelled, playbackLookup == request, let cid else { return }
-        await seedRadio(from: Self.searchTrack(item, cid: cid, album: album))
-    }
-
-    /// The shared radio takeover: one track becomes the whole queue — the
-    /// old radio context ends with the old queue — and its related songs
-    /// line up behind it. Both the result-row menus (search hit) and the
-    /// queue's track menu (queued track, cid already in hand) land here.
-    /// Turning the toggle on seeds the tail itself; already-on radio
-    /// still extends for this new seed.
-    func seedRadio(from seed: DemoTrack) async {
-        radioBvids.removeAll()
-        replaceQueue(with: [seed], at: 0)
-        let revision = queueRevision
-        await play(at: 0)
-        guard !Task.isCancelled, queueRevision == revision, track.mediaID == seed.mediaID else { return }
-        if !isRadioOn {
-            setRadio(on: true)
-        } else {
-            await extendQueueWithRadio()
-        }
-        note("radio started from \(seed.bvid)")
-    }
-
-    /// The player menu's 开始电台 (YTM's Start radio in the overflow menu):
-    /// the now-playing track becomes the whole queue — playback keeps its
-    /// position, no remount, unlike the row menus' takeover which restarts
-    /// the seed — and the radio toggle seeds the related tail, reusing
-    /// seedRadio's fold + toggle minus the play() leg.
-    func startPlayerRadio() async {
-        guard queue.indices.contains(queueIndex) else { return }
-        let seed = track
-        replaceQueue(with: [seed], at: 0)
-        if !isRadioOn {
-            setRadio(on: true)
-        } else {
-            await extendQueueWithRadio()
-        }
-        note("radio started from \(seed.bvid)")
-    }
-
     /// The album page's siblings (YTM's "more from the artist"): the hero
     /// artist's other albums in first-seen order, the page's own album
     /// folded out by otherAlbumGroups.
@@ -3870,16 +3697,6 @@ final class MusicPlayerModel {
     /// unlike the daily mix's once-per-day rotation.
     var supermixRolls = 0
 
-    /// 77's artist-radio roll counter: same per-tap re-roll contract as
-    /// supermixRolls, so two 开始电台 taps inside the same epoch second
-    /// still seed different start tracks.
-    var artistRadioRolls = 0
-
-    /// 102's playlist-radio roll counter: same per-tap re-roll contract as
-    /// artistRadioRolls, so two 开始电台 taps inside the same epoch second
-    /// still seed different start tracks.
-    var playlistRadioRolls = 0
-
     /// 超级混音's pool: the dice roll over liked + counted + recent + the
     /// radio's related material. The seed folds the roll counter into the
     /// epoch second so consecutive taps within the same second still land
@@ -3934,32 +3751,6 @@ final class MusicPlayerModel {
         )
         await playLibrary(indices: order)
         note("library shuffled q=\(queue.count) roll=\(libraryShuffleRolls)")
-    }
-
-    /// 148 精选电台's roll counter: same per-tap re-roll contract as the
-    /// supermix / artist / playlist radio families, so two taps inside the
-    /// same epoch second still land different orders.
-    var curatedStationRolls = 0
-
-    /// 148 精选电台's play action: pool by the station's rule, then the
-    /// same queue takeover as the other radios. An empty pool (e.g. no
-    /// five-minute rows yet) is a no-op note, not a silent restart.
-    func playCuratedStation(_ station: PlaybackState.CuratedStation) async {
-        curatedStationRolls += 1
-        let indices = PlaybackState.curatedStationPool(
-            station: station,
-            bvids: libraryTracks.map(\.bvid),
-            durations: libraryTracks.map(\.duration),
-            counts: playCounts,
-            seed: UInt64(bitPattern: Int64(Date().timeIntervalSince1970)) &+ UInt64(curatedStationRolls),
-            limit: 30
-        )
-        guard !indices.isEmpty else {
-            note("\(station.title) pool empty")
-            return
-        }
-        await playLibrary(indices: indices)
-        note("\(station.title) started q=\(queue.count) roll=\(curatedStationRolls)")
     }
 
     /// 热门 50's rows: the pure chart over this queue's play counts.

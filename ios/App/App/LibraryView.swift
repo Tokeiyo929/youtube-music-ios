@@ -21,7 +21,6 @@ struct LibraryView: View {
             List {
                 if !isSelecting && query.isEmpty {
                     collectionLinks
-                    radioSection
                 }
                 Section {
                     if tracks.isEmpty {
@@ -133,70 +132,6 @@ struct LibraryView: View {
             }
         }
         .foregroundStyle(Color.primary)
-    }
-
-    @ViewBuilder
-    private var radioSection: some View {
-        if !player.radioSeedBvids.isEmpty {
-            Section("电台 · \(player.radioSeedBvids.count)") {
-                ForEach(player.radioSeedBvids, id: \.self) { bvid in
-                    if let seed = player.radioSeeds[bvid] {
-                        Button {
-                            Task {
-                                await player.playSearchResult(
-                                    BiliSearchItem(bvid: bvid, title: seed.title, author: "",
-                                                   durationSeconds: 0, pic: nil, play: 0),
-                                    album: "电台")
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(player.displayName(for: bvid, fallback: seed.title))
-                                    .font(.body)
-                                    .foregroundStyle(Color.primary)
-                                    .lineLimit(1)
-                                Text(Date(timeIntervalSince1970: seed.at), style: .relative)
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.secondary)
-                                    .lineLimit(1)
-                                if player.isRadioOn && player.queue.first?.bvid == bvid {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "dot.radiowaves.left.and.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(Color.secondary)
-                                        Text("播放中")
-                                            .font(.footnote)
-                                            .foregroundStyle(Color.secondary)
-                                    }
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                Task {
-                                    await player.startSearchResultRadio(
-                                        BiliSearchItem(bvid: bvid, title: seed.title, author: "",
-                                                       durationSeconds: 0, pic: nil, play: 0),
-                                        album: "电台")
-                                }
-                            } label: {
-                                Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
-                            }
-                            Button {
-                                player.removeRadioSeed(bvid: bvid)
-                            } label: {
-                                Label("从电台移出", systemImage: "dot.radiowaves.left.and.right.slash")
-                            }
-                            Button {
-                                player.copyTrackLink(TrackLink.url(for: bvid))
-                            } label: {
-                                Label("复制链接", systemImage: "link")
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private func songControls(visible: [Int]) -> some View {
@@ -329,12 +264,6 @@ private struct LibraryRowButton: View {
                     Label("多选", systemImage: "checkmark.circle")
                 }
                 Button {
-                    player.toggleRadioSeed(bvid: track.bvid, title: track.title)
-                } label: {
-                    Label(player.isSeededRadio(track.bvid) ? "从电台移出" : "加入电台",
-                          systemImage: player.isSeededRadio(track.bvid) ? "dot.radiowaves.left.and.right.slash" : "dot.radiowaves.left.and.right")
-                }
-                Button {
                     player.copyTrackLink(track.bilibiliURL)
                 } label: {
                     Label("复制链接", systemImage: "link")
@@ -429,24 +358,6 @@ struct ArtistDetailView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "text.badge.plus")
                                 Text("加入队列")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(indices.isEmpty)
-                        // feat 77 开始电台 (YTM's artist-page Radio pill):
-                        // a seeded die roll picks one of the artist's own
-                        // rows as the start track, then the radio's related
-                        // material rolls on beyond the catalog.
-                        Button {
-                            Task { await player.playArtistRadio(name) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "dot.radiowaves.left.and.right")
-                                Text("开始电台")
                             }
                             .font(.callout.weight(.semibold))
                             .foregroundStyle(Color.primary)
@@ -679,27 +590,6 @@ struct AlbumDetailView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "text.badge.plus")
                                 Text("加入队列")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(indices.isEmpty)
-                        // feat 157 开始电台 (YTM's album-page Radio pill):
-                        // the artist page's radio pill reaching this page —
-                        // one seeded die roll picks one of the album's own
-                        // rows as the start track, then the radio's related
-                        // material rolls on beyond the catalog, exactly the
-                        // playlist detail's radio contract.
-                        Button {
-                            let tracks = indices.map { player.libraryTracks[$0] }
-                            Task { await player.playPlaylistRadio(tracks) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "dot.radiowaves.left.and.right")
-                                Text("开始电台")
                             }
                             .font(.callout.weight(.semibold))
                             .foregroundStyle(Color.primary)

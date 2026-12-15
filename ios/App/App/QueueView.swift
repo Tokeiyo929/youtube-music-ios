@@ -840,14 +840,6 @@ struct QueueRow: View {
         ShareLink(item: AppDeepLink.track(item.bvid)) {
             Label("App 内链接", systemImage: "app")
         }
-        // 开始电台 (YTM's Start radio in the track menu): the queued
-        // track takes the queue over with its related songs queued
-        // behind; the row's cid rides along, so zero resolution.
-        Button {
-            Task { await player.seedRadio(from: item) }
-        } label: {
-            Label("开始电台", systemImage: "dot.radiowaves.left.and.right")
-        }
         // 加入队列 (YTM's Add to queue in the track menu): the row's
         // track waits once more at the tail, playback untouched;
         // duplicates play once each. The row's cid rides along.
