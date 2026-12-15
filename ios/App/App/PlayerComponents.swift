@@ -353,7 +353,6 @@ struct PlayerToast: View {
 struct MiniPlayerBar: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.colorScheme) private var colorScheme
-    var allowsSwipeToOpen = true
     let openPlayer: () -> Void
 
     var body: some View {
@@ -389,13 +388,6 @@ struct MiniPlayerBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .overlay(alignment: .bottom) { MiniPlayerProgress() }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 22).onEnded { value in
-                guard allowsSwipeToOpen, value.translation.height < -32,
-                      -value.translation.height > abs(value.translation.width) else { return }
-                openPlayer()
-            }
-        )
         .background(colorScheme == .dark
                     ? Color(red: 0.11, green: 0.11, blue: 0.12)
                     : Color(.secondarySystemBackground))

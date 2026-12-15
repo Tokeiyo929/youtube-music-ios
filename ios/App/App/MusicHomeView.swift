@@ -17,6 +17,14 @@ struct MusicHomeView: View {
     @State private var playerCover: PlayerCover?
     @State private var isInlineVideoDetached = false
 
+    private enum PanelDrag {
+        case ignored
+        case vertical(CGFloat)
+    }
+
+    @GestureState(resetTransaction: Transaction(animation: .snappy))
+    private var panelDrag: PanelDrag? = nil
+
     /// Stage size for the video/cover square. Portrait keeps the Apple
     /// Music capped square; landscape video (the rotation round's payoff)
     /// widens to a full-width 16:9 stage bounded by the height left under
@@ -32,16 +40,44 @@ struct MusicHomeView: View {
         return CGSize(width: width, height: width * 9 / 16)
     }
 
-    func openPlayer() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-            player.isPlayerPresented = true
+    private var miniPlayer: some View {
+        MiniPlayerBar(openPlayer: openPlayer)
+            .simultaneousGesture(panelSwipe(expanding: true))
+    }
+
+    func openPlayer() { setPlayerExpanded(true) }
+    func closePlayer() { setPlayerExpanded(false) }
+
+    private func setPlayerExpanded(_ expanded: Bool) {
+        guard player.isPlayerPresented != expanded else { return }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy) {
+            player.isPlayerPresented = expanded
         }
     }
 
-    func closePlayer() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-            player.isPlayerPresented = false
-        }
+    /// Only the mini bar and player header own this gesture. A global
+    /// coordinate space keeps the moving header from chasing its own offset.
+    private func panelSwipe(expanding: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($panelDrag) { value, drag, transaction in
+                if case .ignored = drag { return }
+                let delta = value.translation
+                if drag == nil && (abs(delta.width) >= abs(delta.height) || (delta.height < 0) != expanding) {
+                    drag = .ignored
+                    return
+                }
+                transaction.animation = nil
+                drag = .vertical(expanding ? min(0, delta.height) : max(0, delta.height))
+            }
+            .onEnded { value in
+                guard case .vertical = panelDrag, player.isPlayerPresented != expanding else { return }
+                let direction: CGFloat = expanding ? -1 : 1
+                let distance = direction * value.translation.height
+                let speed = direction * value.velocity.height
+                guard distance > abs(value.translation.width), speed > -250,
+                      distance >= 60 || (distance >= 16 && speed > 250) else { return }
+                setPlayerExpanded(expanding)
+            }
     }
 
     /// feat 117 分栏详情列: the selected tab's content view, reused
@@ -55,7 +91,7 @@ struct MusicHomeView: View {
             case .library: LibraryView()
             }
         }
-        .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+        .safeAreaInset(edge: .bottom) { miniPlayer }
     }
 
     var body: some View {
@@ -77,17 +113,17 @@ struct MusicHomeView: View {
             } else {
                 TabView(selection: $player.selectedTab) {
                     HomeFeedView()
-                        .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+                        .safeAreaInset(edge: .bottom) { miniPlayer }
                         .tag(MusicTab.home)
                         .tabItem { Label("首页", systemImage: "house.fill") }
 
                     MusicSearchView()
-                        .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+                        .safeAreaInset(edge: .bottom) { miniPlayer }
                         .tag(MusicTab.search)
                         .tabItem { Label("搜索", systemImage: "magnifyingglass") }
 
                     LibraryView()
-                        .safeAreaInset(edge: .bottom) { MiniPlayerBar(openPlayer: openPlayer) }
+                        .safeAreaInset(edge: .bottom) { miniPlayer }
                         .tag(MusicTab.library)
                         .tabItem { Label("曲库", systemImage: "bookmark") }
                 }
@@ -95,12 +131,10 @@ struct MusicHomeView: View {
                 .accessibilityHidden(player.isPlayerPresented)
             }
 
-            if player.isPlayerPresented {
-                playerSurface
-                    .background(PlayerStyle.background.ignoresSafeArea())
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom))
-                    .zIndex(1)
-            }
+            playerSurface
+                .allowsHitTesting(player.isPlayerPresented)
+                .accessibilityHidden(!player.isPlayerPresented)
+                .zIndex(1)
         }
         // feat 115 键盘快捷键: 硬件键盘的隐藏代理挂根层——按键在窗口
         // 任何位置生效,与页面无关,零像素零可达性干扰。
@@ -210,16 +244,31 @@ struct MusicHomeView: View {
 
     private var playerSurface: some View {
         GeometryReader { proxy in
-            if horizontalSizeClass == .regular && proxy.size.width >= 720 {
-                HStack(spacing: 0) {
-                    GeometryReader { column in playerColumn(proxy: column, showsQueuePane: true) }
-                    PlayerQueuePane()
-                        .frame(width: 340)
+            let expanded = player.isPlayerPresented
+            let offset = panelOffset(height: proxy.size.height + proxy.safeAreaInsets.bottom)
+            if expanded || offset < 0 {
+                Group {
+                    if horizontalSizeClass == .regular && proxy.size.width >= 720 {
+                        HStack(spacing: 0) {
+                            GeometryReader { column in playerColumn(proxy: column, showsQueuePane: true) }
+                            PlayerQueuePane()
+                                .frame(width: 340)
+                        }
+                    } else {
+                        playerColumn(proxy: proxy, showsQueuePane: false)
+                    }
                 }
-            } else {
-                playerColumn(proxy: proxy, showsQueuePane: false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(PlayerStyle.background.ignoresSafeArea())
+                .offset(y: expanded ? max(0, offset) : proxy.size.height + proxy.safeAreaInsets.bottom + offset)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom))
             }
         }
+    }
+
+    private func panelOffset(height: CGFloat) -> CGFloat {
+        guard !reduceMotion, case .vertical(let distance) = panelDrag else { return 0 }
+        return min(max(distance, -height), height)
     }
 
     private var topBar: some View {
@@ -244,13 +293,8 @@ struct MusicHomeView: View {
             playerMenu
             .accessibilityLabel("更多操作")
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24).onEnded { value in
-                guard value.translation.height > 44,
-                      value.translation.height > abs(value.translation.width) else { return }
-                closePlayer()
-            }
-        )
+        .contentShape(Rectangle())
+        .simultaneousGesture(panelSwipe(expanding: false))
         .foregroundStyle(.white)
         .padding(.horizontal, PlayerStyle.sidePadding)
         .padding(.top, 10)
@@ -651,7 +695,10 @@ struct MusicHomeView: View {
             playbackControls
             playerBottomActions(showsQueuePeek: !showsQueuePane)
         }
-        .task(id: bvid) { await player.loadPlayingArchive(bvid: bvid) }
+        .task(id: player.isPlayerPresented ? bvid : nil) {
+            guard player.isPlayerPresented else { return }
+            await player.loadPlayingArchive(bvid: bvid)
+        }
         .background { trackBackdrop }
     }
 

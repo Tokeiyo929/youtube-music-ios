@@ -224,7 +224,7 @@ struct QueueView: View {
             Text("正在播放")
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16)
-            MiniPlayerBar(allowsSwipeToOpen: false) {
+            MiniPlayerBar {
                 player.isPlayerPresented = true
                 dismiss()
             }
