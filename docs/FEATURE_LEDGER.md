@@ -148,7 +148,8 @@
 - 181 快捷指令查询当前播放(PlaybackInfoIntent 读侧不开前台,Intent ReturnsValue\<String\> 可接后续动作+Siri 念 dialog;LocalNowPlayingInfo 快照由 updateNowPlaying 全事件落盘,900s 陈旧窗严格阈值,只对声称在播降级「可能还在」,暂停态不吃窗;纯函数三支文案+store 往返钉测走隔离 suite,短语并入 MusicShortcuts 单 provider)
 - 182 收藏夹订阅后台自动同步(76 送达腿补 BGAppRefresh:FavSyncSchedule 调度门纯函数——stale 按 syncedAt 挑陈账恰 6h 整算陈账 >= 语义,shouldRun 三门开关/非空/陈账非空;App.init 注册赶 finish launching 前,进后台 submitNext 续排,处理器经弱引用驱动 syncFavSubscriptions 只跑陈账 fid 限面;开关 favSyncAutoOn 走 setFavSyncAuto 单路径+设置抽屉行;Info.plist fetch 模式+BGTaskSchedulerPermittedIdentifiers;autoSmoke/autoTest 豁免真网络腿,模拟器 submit 拒绝静默)
 
-- 183 听歌识曲(SHManagedSession 歌曲识别:识曲按钮同列搜索框语音按钮,15s 竞争兜底超时按没听出收口;SongMatchPlan 纯函数住 PlaybackState——searchText nil 收敛可搜判定(空串=可搜,blank 全灭不可搜),verdictText 错误面/没听出双文案全灭没听出;SongRecognizer 包装住 App 侧类型面,SHManagedSession.Result 三 case 平面化 mediaItems 取首条,notApplicable 不解构两头兼容;结果卡可搜=标题艺人+搜索这首歌按钮,不可搜=判词只留关闭;识别与语音搜索互斥,落词走 cleanup 同 147 收口;种子 harnessSongMatch 按钮点消费直落结果卡)
+- 183 听歌识曲(SHManagedSession 歌曲识别:识曲按钮同列搜索框语音按钮,15s 竞争兜底超时按没听出收口;SongMatchPlan 纯函数住 PlaybackState——searchText nil 收敛可搜判定(空串=可搜,blank 全灭不可搜),verdictText 错误面/没听出双文案全灭没听出;SongRecognizer 包装住 App 侧类型面,SHSession.Result 三 case match/noMatch/error(doc JSON 铁证,noMatch/error 裸 case 不绑关联值),.match(SHMatch)→mediaItems 首条取 title/artist;结果卡可搜=标题艺人+搜索这首歌按钮,不可搜=判词只留关闭;识别与语音搜索互斥,落词走 cleanup 同 147 收口;种子 harnessSongMatch 按钮点消费直落结果卡)
+- 184 逐字歌词卡拉OK扫光(沉浸态活动行逐字点亮:KaraokeSweep 纯函数住 Lyrics.swift core 车道——lineEnd 行窗=下一行起点 LRC 语义,尾行/乱序下一行不前进落 +10s 兜底窗,越界归零;highlightedCount 码点前缀插值,端点语义 now 恰等 start 全暗/恰等或越过 end 全亮,零宽窗开局即全亮,空行 0;model liveLyricSeconds 直读 AVPlayer.currentTime() 减 lyricOffset 同 updateLyricIndex 坐标系,NaN 回退 tick 时钟 max(0) 钳;UI 沉浸活动行双层 Text 暗白全行+白亮前缀同字体像素对齐,TimelineView(.animation 0.05s paused:!isPlaying) 逐帧重绘仅活动行,AVPlayer currentTime 非 @Observable 重绘节奏属视图)
 
 (134 热搜已整体移除→见拒绝清单;146/160 无实现提交,是两轮选型耗尽定谳)
 

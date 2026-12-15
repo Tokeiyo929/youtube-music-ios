@@ -174,6 +174,45 @@ extension LyricScale {
     }
 }
 
+/// feat 184 逐字歌词卡拉OK扫光: the immersive active line lights up
+/// character by character as the playhead moves through it (two-layer
+/// Text, the lit prefix drawn over the full dimmed line — same font, same
+/// layout, so the overlay is pixel-aligned). Pure helpers so the core
+/// test layer pins the interpolation and the boundary semantics.
+enum KaraokeSweep {
+    /// When a line stops being "current": the next line's start (LRC/CC
+    /// semantics — a line ends exactly when the next one begins). The last
+    /// line, and any line whose neighbor is not strictly later (disordered
+    /// or duplicate timestamps), gets a fixed 10s coverage window instead,
+    /// so the sweep never hangs on a degenerate interval.
+    static func lineEnd(in lines: [LyricLine], at index: Int) -> Double {
+        guard lines.indices.contains(index) else { return 0 }
+        let start = lines[index].seconds
+        if lines.indices.contains(index + 1) {
+            let next = lines[index + 1].seconds
+            if next > start { return next }
+        }
+        return start + 10
+    }
+
+    /// How many characters (code points, matching `text.count` so the
+    /// prefix slicing and the count share one definition) are lit at `now`.
+    /// Before the start nothing is lit; past the end — and on zero/negative
+    /// duration lines once they have begun — everything is; inside the
+    /// line the progress is linear, floored to whole characters and
+    /// clamped. The exact-equality endpoints are deliberate semantics:
+    /// at `start` nothing has swept yet, at `end` the line is complete.
+    static func highlightedCount(text: String, start: Double, end: Double, now: Double) -> Int {
+        let count = text.count
+        guard count > 0 else { return 0 }
+        guard now >= start else { return 0 }
+        guard end > start, now < end else { return count }
+        let ratio = (now - start) / (end - start)
+        let lit = Int((ratio * Double(count)).rounded(.down))
+        return min(max(lit, 0), count)
+    }
+}
+
 /// 歌词分享卡片 (YTM 的 share-lyrics): 卡片装当前行前后各 context 行的
 /// 窗口, 页脚标题超长截断。纯函数让核心层钉住裁剪边界——窗口以
 /// [start, end) 半开区间返回, 空词表给空卡片而不是崩溃。

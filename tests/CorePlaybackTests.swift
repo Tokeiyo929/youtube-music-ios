@@ -169,6 +169,7 @@ struct CorePlaybackTests {
         playbackInfoSnapshotChecks()
         favSyncScheduleChecks()
         songMatchPlanChecks()
+        karaokeSweepChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -214,6 +215,37 @@ struct CorePlaybackTests {
         precondition(SongMatchPlan.verdictText(failure) == "识别失败：网络中断", "失败带说明")
         precondition(SongMatchPlan.verdictText(noMatch) == "没听出这是什么歌", "无 match 落未识别")
         precondition(SongMatchPlan.verdictText(SongMatchPlan.parseSeed("err|  ")) == "识别失败：服务不可用", "err 空说明落兜底文案")
+    }
+
+    /// feat 184 逐字歌词卡拉OK扫光：行窗=下一行起点(LRC 语义)，尾行
+    /// 与乱序下一行(不前进)都落 +10s 兜底窗；点亮数=码点前缀插值，
+    /// 端点语义钉死(now 恰等 start 全暗、恰等/越过 end 全亮)；插值
+    /// 取样取二进制精确比例(0.25/0.75)避开不可精确表示的浮点；
+    /// CJK 按 String.count 码点计=逐字扫光对中文逐字。
+    static func karaokeSweepChecks() {
+        let ordered = [
+            LyricLine(time: "00:10.00", text: "first"),
+            LyricLine(time: "00:20.00", text: "second"),
+            LyricLine(time: "00:30.00", text: "third"),
+        ]
+        precondition(KaraokeSweep.lineEnd(in: ordered, at: 0) == 20, "行窗=下一行起点")
+        precondition(KaraokeSweep.lineEnd(in: ordered, at: 2) == 40, "尾行落 +10s 兜底窗")
+        let disordered = [
+            LyricLine(time: "00:10.00", text: "later"),
+            LyricLine(time: "00:05.00", text: "earlier"),
+        ]
+        precondition(KaraokeSweep.lineEnd(in: disordered, at: 0) == 20, "乱序下一行不前进也落兜底窗")
+        precondition(KaraokeSweep.lineEnd(in: ordered, at: 9) == 0, "越界行窗归零不参与")
+        let text = "ABCDE"
+        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 5) == 0, "now<start 全暗")
+        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 10) == 0, "恰等 start 全暗")
+        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 20) == 5, "恰等 end 全亮")
+        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 25) == 5, "越过 end 全亮")
+        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 12.5) == 1, "1/4 处亮 1")
+        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 17.5) == 3, "3/4 处亮 3")
+        precondition(KaraokeSweep.highlightedCount(text: "晴天的歌", start: 0, end: 4, now: 1) == 1, "CJK 码点前缀插值")
+        precondition(KaraokeSweep.highlightedCount(text: "", start: 10, end: 20, now: 15) == 0, "空行无字可亮")
+        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 10, now: 10) == 5, "零宽窗开局即全亮")
     }
 
     /// feat 181 快照查询面：三支文案按门语义钉（空白标题→没有；

@@ -11,6 +11,12 @@ private struct LyricLineRow: View {
     let scale: Double
     let translated: String?
     let seek: () -> Void
+    /// feat 184 逐字扫光: non-nil only on the immersive active line, whose
+    /// TimelineView re-evaluates the row every animation frame. The value
+    /// is the continuous lyric clock (already offset-calibrated); the
+    /// sweep end comes from KaraokeSweep.lineEnd so this row only reads.
+    var sweepNow: Double? = nil
+    var sweepEnd: Double = 0
 
     var body: some View {
         Button(action: seek) {
@@ -41,16 +47,38 @@ private struct LyricLineRow: View {
                 let size = immersive
                     ? (isActive ? LyricScale.immersiveActiveSize(for: scale) : LyricScale.immersiveRestSize(for: scale))
                     : (isActive ? LyricScale.activeSize(for: scale) : LyricScale.restSize(for: scale))
-                Text(line.text)
-                    .font(.system(size: CGFloat(size * fontScale), weight: isActive ? .bold : .medium))
-                    .foregroundStyle(immersive ? .white : (isActive ? .white : PlayerStyle.muted))
-                    .opacity(immersive ? LyricScale.immersiveOpacity(distance: distance) : 1)
+                lineText(size: size)
                 if let translated {
                     Text(translated)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.white.opacity(0.55))
                 }
             }
+        }
+    }
+
+    /// feat 184 逐字扫光: the immersive active line renders as two stacked
+    /// Texts — the full line at 55% white underneath, the lit prefix at
+    /// full white on top. Same font/weight/point size on both layers, so
+    /// the top-left ZStack alignment pins them pixel-for-pixel and only
+    /// the swept prefix appears bright. Plain and rest lines keep the
+    /// single-Text path (and its fade).
+    @ViewBuilder
+    private func lineText(size: Double) -> some View {
+        let font = Font.system(size: CGFloat(size * fontScale), weight: isActive ? .bold : .medium)
+        if isActive, immersive, let sweepNow {
+            ZStack(alignment: .topLeading) {
+                Text(line.text).font(font).foregroundStyle(.white.opacity(0.55))
+                Text(String(line.text.prefix(
+                    KaraokeSweep.highlightedCount(text: line.text, start: line.seconds, end: sweepEnd, now: sweepNow)
+                )))
+                .font(font).foregroundStyle(.white)
+            }
+        } else {
+            Text(line.text)
+                .font(font)
+                .foregroundStyle(immersive ? .white : (isActive ? .white : PlayerStyle.muted))
+                .opacity(immersive ? LyricScale.immersiveOpacity(distance: distance) : 1)
         }
     }
 }
@@ -236,21 +264,30 @@ private struct LyricsTimeline: View {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     ForEach(lines.indices, id: \.self) { index in
                         let line = lines[index]
-                        LyricLineRow(
-                            line: line,
-                            isActive: index == activeIndex,
-                            distance: immersive ? abs(index - activeIndex) : 0,
-                            immersive: immersive,
-                            scale: player.lyricScale,
-                            translated: translations[line.seconds],
-                            seek: {
-                                let previous = player.currentLyricIndex
-                                player.seekToLyric(seconds: line.seconds)
-                                followState = .following
-                                if player.currentLyricIndex == previous { scrollToCurrent(proxy) }
+                        let row = lyricRow(proxy, index: index, activeIndex: activeIndex)
+                        // feat 184: only the immersive active line needs a
+                        // per-frame clock; everything else keeps the cheap
+                        // single-Text path. Paused when playback stops, so
+                        // the sweep freezes exactly with the playhead.
+                        if immersive, index == activeIndex {
+                            TimelineView(.animation(minimumInterval: 0.05, paused: !player.isPlaying)) { _ in
+                                LyricLineRow(
+                                    line: line,
+                                    isActive: true,
+                                    distance: 0,
+                                    immersive: true,
+                                    scale: player.lyricScale,
+                                    translated: translations[line.seconds],
+                                    seek: row.seek,
+                                    sweepNow: player.liveLyricSeconds,
+                                    sweepEnd: KaraokeSweep.lineEnd(in: lines, at: index)
+                                )
+                                .id(line.id)
                             }
-                        )
-                        .id(line.id)
+                        } else {
+                            row
+                                .id(line.id)
+                        }
                     }
                 }
                 .padding(.horizontal, 28)
@@ -301,6 +338,27 @@ private struct LyricsTimeline: View {
                 }
             }
         }
+    }
+
+    /// Shared row builder: both the plain path and the swept TimelineView
+    /// branch above need the same parameter list (the seek closure
+    /// captures the ScrollViewReader and the follow state, so it lives
+    /// here rather than being inlined twice).
+    private func lyricRow(_ proxy: ScrollViewProxy, index: Int, activeIndex: Int) -> LyricLineRow {
+        LyricLineRow(
+            line: lines[index],
+            isActive: index == activeIndex,
+            distance: immersive ? abs(index - activeIndex) : 0,
+            immersive: immersive,
+            scale: player.lyricScale,
+            translated: translations[lines[index].seconds],
+            seek: {
+                let previous = player.currentLyricIndex
+                player.seekToLyric(seconds: lines[index].seconds)
+                followState = .following
+                if player.currentLyricIndex == previous { scrollToCurrent(proxy) }
+            }
+        )
     }
 
     private func follow(_ proxy: ScrollViewProxy) {
