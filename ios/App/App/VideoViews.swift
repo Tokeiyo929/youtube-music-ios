@@ -829,7 +829,7 @@ struct VideoFullscreenView: View {
                 danmakuSendHint = "已发送 · \(DanmakuPost.colorName(for: color)) · \(DanmakuPost.modeName(for: mode))"
                 TestHarness.danmakuSendReport?("sent")
             case .notLoggedIn:
-                danmakuSendHint = "请先在「播放设置」的「B 站字幕登录」中登录后再发送"
+                danmakuSendHint = PlaybackState.biliLoginHint
                 TestHarness.danmakuSendReport?("not-logged-in hint")
             case .rejected:
                 danmakuSendHint = "弹幕未被接受，请稍后再试"

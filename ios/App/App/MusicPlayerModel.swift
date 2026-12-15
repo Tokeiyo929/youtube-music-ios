@@ -170,7 +170,7 @@ final class MusicPlayerModel {
     @ObservationIgnored private var hasLoadedDanmaku = false
 
     enum SubtitleLoadState {
-        case idle, loading, loaded, failed
+        case idle, loading, loaded, requiresLogin, failed
     }
 
     private(set) var subtitleTimeline = SubtitleTimeline([])
@@ -1647,6 +1647,9 @@ final class MusicPlayerModel {
                     }
                 }
                 subtitleLoadState = .loaded
+            } catch BiliDirectError.needLogin {
+                guard !Task.isCancelled, subtitleRequest?.id == id else { return }
+                subtitleLoadState = .requiresLogin
             } catch {
                 guard !Task.isCancelled, subtitleRequest?.id == id else { return }
                 subtitleLoadState = .failed
@@ -3925,7 +3928,7 @@ final class MusicPlayerModel {
         note("comment report \(comment.id) reason=\(reason.apiValue) outcome=\(outcome == .ok ? "ok" : outcome == .notLoggedIn ? "notLoggedIn" : "rejected")")
         switch outcome {
         case .ok: return "已提交举报 · 感谢反馈"
-        case .notLoggedIn: return "登录后才可举报 · 缓存设置粘贴 SESSDATA 与 bili_jct"
+        case .notLoggedIn: return PlaybackState.biliLoginHint
         case .rejected: return "举报失败 · 稍后再试"
         }
     }

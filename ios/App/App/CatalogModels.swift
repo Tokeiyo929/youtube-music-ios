@@ -1618,7 +1618,7 @@ enum CloudBackupKey {
 }
 
 /// feat 100 (B站 CC 字幕登录墙): the user's SESSDATA cookie value, pasted
-/// into 缓存设置 like the cloud backup token. The player/CC subtitle list
+/// in 播放设置 → B 站字幕登录. The player/CC subtitle list
 /// (player/wbi/v2) returns `data.need_login_subtitle=true` and an empty
 /// subtitles array for unauthenticated requests — app-direct requests on
 /// a residential IP with this cookie are the only egress that gets real
@@ -1629,8 +1629,8 @@ enum CloudBackupKey {
 /// build-ios.yml 的烘焙步骤把占位串替换成 secrets.BILI_SESSDATA /
 /// secrets.BILI_JCT 的值(无 secret 时替换成空串)后编译,真凭据只存
 /// 在于 CI 构建,不进仓库。装机后第
-/// 一次读到空存储就从烘焙值播种进 UserDefaults,用户从此无需再在缓存
-/// 设置粘贴。smoke/autotest 车道(-autoSmoke/-autoTest 启动参)恒不播
+/// 一次读到空存储就从烘焙值播种进 UserDefaults,用户无需再手动粘贴。
+/// smoke/autotest 车道(-autoSmoke/-autoTest 启动参)恒不播
 /// 种——那两道车道靠未登录分支出确定性文案,且带凭据会把探针的点赞/
 /// 评论/关注变成对真实账号的写操作。
 enum BiliBakedCredentials {
@@ -1682,7 +1682,7 @@ enum BiliSessdataKey {
 }
 
 /// feat 101 (评论点赞): bili_jct cookie value, pasted alongside SESSDATA
-/// in 缓存设置. B 站 mutation endpoints (POST x/v2/reply/like) require
+/// in 播放设置 → B 站字幕登录. B 站 mutation endpoints (POST x/v2/reply/like) require
 /// the csrf parameter to equal the bili_jct cookie — SESSDATA alone
 /// authenticates reads but cannot authorize writes. Same browser-cookie
 /// paste flow as BiliSessdataKey.

@@ -208,9 +208,16 @@ struct LyricsView: View {
             switch player.subtitleLoadState {
             case .idle where player.track.cid != 0 && player.track.bvid != "0", .loading:
                 ProgressView("正在加载歌词")
-            case .failed:
+            case .requiresLogin, .failed:
+                let needsLogin = player.subtitleLoadState == .requiresLogin
                 ContentUnavailableView {
-                    Label("歌词加载失败", systemImage: "wifi.exclamationmark")
+                    if needsLogin {
+                        Label("这首歌的字幕需要登录", systemImage: "person.crop.circle")
+                    } else {
+                        Label("歌词加载失败", systemImage: "exclamationmark.triangle")
+                    }
+                } description: {
+                    if needsLogin { Text(PlaybackState.biliLoginHint) }
                 } actions: {
                     Button("重试") { Task { await player.loadSubtitlesIfNeeded() } }
                 }

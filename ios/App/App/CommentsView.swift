@@ -264,7 +264,7 @@ struct CommentsView: View {
             await load(.first)
             TestHarness.commentPostReport?("sent")
         case .notLoggedIn:
-            postHint = "未登录：在缓存设置粘贴 SESSDATA 与 bili_jct 后可评论"
+            postHint = PlaybackState.biliLoginHint
             // smoke 车道的单次回报（probe 挂 continuation 接住，真机为 nil）。
             TestHarness.commentPostReport?("not-logged-in hint")
         case .rejected:
@@ -793,7 +793,7 @@ struct CommentRow: View {
     /// hint 不发网络；已登录乐观翻转，接口失败回退并给出行内原因。
     private func toggleLike() {
         guard BiliSessdataKey.value() != nil, BiliJctKey.value() != nil else {
-            hintText = "登录后才可点赞 · 缓存设置粘贴 SESSDATA 与 bili_jct"
+            hintText = PlaybackState.biliLoginHint
             // smoke 车道的单次回报（probe 挂 continuation 接住，真机为 nil）。
             TestHarness.commentLikeReport?("not-logged-in hint")
             return
@@ -814,7 +814,7 @@ struct CommentRow: View {
             if outcome != .ok {
                 liked = wasLiked
                 hintText = outcome == .notLoggedIn
-                    ? "登录已失效 · 重新粘贴 SESSDATA 与 bili_jct"
+                    ? PlaybackState.biliLoginHint
                     : "点赞失败 · 稍后再试"
             }
             isLikingInFlight = false

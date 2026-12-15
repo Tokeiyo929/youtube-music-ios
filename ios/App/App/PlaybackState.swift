@@ -188,7 +188,7 @@ struct PlaybackState {
     /// 形状只进 stdout，不上 UI。
     static func failureText(for error: Error) -> String {
         switch error as? BiliDirectError {
-        case .needLogin: return "需要登录 B 站后才能使用此功能"
+        case .needLogin: return biliLoginHint
         case .badNavResponse, .badSearchResponse, .badPageListResponse, .badSubtitleResponse,
              .badViewResponse, .badStatResponse, .badCommentsResponse, .badSpaceResponse,
              .badRelatedResponse, .badRankingResponse, .badFavResponse, .badLikedResponse,
@@ -198,6 +198,8 @@ struct PlaybackState {
         case nil: return "网络请求失败，请检查网络后重试"
         }
     }
+
+    static let biliLoginHint = "请在「播放设置」中打开「账号」，扫码登录 B 站后重试。"
 
     /// 播放失败的自动跳过（YTM's auto-skip on playback failure）：失败曲不
     /// 重播，直接队列下一首；到队尾或连续失败达熔断线返回 nil 停住。

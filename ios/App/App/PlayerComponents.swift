@@ -645,7 +645,7 @@ struct AccountView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("未登录").font(.headline)
-                            Text("粘贴 SESSDATA 后刷新即可识别身份。")
+                            Text("可在下方扫码登录，或通过「B 站字幕登录」手动填写凭据。")
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
                         }

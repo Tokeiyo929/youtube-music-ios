@@ -1443,7 +1443,7 @@ struct SpaceVideosView: View {
             followHint = follow ? "已关注「\(artistName)」" : "已取消关注"
             TestHarness.followUpReport?(follow ? "followed" : "unfollowed")
         case .notLoggedIn:
-            followHint = "未登录：在缓存设置粘贴 SESSDATA 与 bili_jct 后可关注 UP主"
+            followHint = PlaybackState.biliLoginHint
             TestHarness.followUpReport?("not-logged-in hint")
         case .rejected:
             followHint = "请求被拒绝（风控或服务端），稍后再试"
