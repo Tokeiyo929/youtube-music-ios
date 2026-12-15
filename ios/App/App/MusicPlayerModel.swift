@@ -3892,6 +3892,34 @@ final class MusicPlayerModel {
         trimQueue(keeping: survivors, message: PlaybackState.batchRemovalToast(count: removable.count), undoable: true)
     }
 
+    /// feat 206: the queue multiselect's 下一首播放 pill — the selected
+    /// rows (relative order intact) jump right after the playing row in
+    /// playback-order space, so a shuffle queue moves the same rows without
+    /// touching the rows themselves. Joins the 41/52 undo contract like
+    /// 204's batch removal: one pre-state snapshot re-installed after the
+    /// reorder (replaceQueue clears the pill inside), so undo restores the
+    /// whole move in one tap.
+    func playNextQueueIndices(indices: Set<Int>) {
+        let order = queuePlaybackOrder
+        guard let plan = PlaybackState.queuePlayNextPlan(
+            order: order, playing: queueIndex, selection: indices) else {
+            note("没有可移到下一首的行")
+            return
+        }
+        // A selection already sitting right after the playing row folds to
+        // the same order — surface it instead of re-arming an undo pill.
+        guard plan.order != order else {
+            note("选中行已在下一首")
+            return
+        }
+        let message = PlaybackState.batchPlayNextToast(count: plan.moved)
+        let snapshot = QueueUndo(message: message, rows: queue, ids: queueRowIDs, index: queueIndex,
+                                 shuffledOrder: shuffledOrder, selection: trackSelection)
+        applyQueueOrder(plan.order)
+        queueUndoSnapshot = snapshot
+        note(message)
+    }
+
     /// 63's dedupe (the queue sheet's 去重 button): the pure plan names the
     /// duplicate rows and the 60 removeQueueIndices funnel does the actual
     /// removal — cursor remap, playing-row guard, persistence and the 撤销

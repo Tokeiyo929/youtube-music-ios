@@ -292,6 +292,38 @@ struct PlaybackState {
         "已点赞 \(count) 首"
     }
 
+    /// feat 206's batch play-next wording (the queue multiselect 下一首
+    /// 播放 pill): a batch names the size like the 60 removal pill. Pure
+    /// so the core test layer pins it.
+    static func batchPlayNextToast(count: Int) -> String {
+        "已将 \(count) 首移到下一首"
+    }
+
+    /// feat 206's batch play-next plan (the queue multiselect 下一首播放
+    /// pill): the selected rows keep their relative order and land right
+    /// after the playing row, everything else holding their positions. The
+    /// plan folds in playback-order space — the 60/63/204 family — so a
+    /// shuffle queue moves the same rows while the model's applyQueueOrder
+    /// remaps the cursor and shuffledOrder. A selected playing row stays
+    /// put (it can't move; only the others go). nil when the moving
+    /// selection is empty or the playing row is missing from the order
+    /// (refuse the whole batch, 31/60 mirror contract).
+    static func queuePlayNextPlan(order: [Int], playing: Int, selection: Set<Int>) -> (order: [Int], moved: Int)? {
+        guard order.contains(playing) else { return nil }
+        let moving = order.filter { selection.contains($0) && $0 != playing }
+        guard !moving.isEmpty else { return nil }
+        let movingSet = Set(moving)
+        var result: [Int] = []
+        for row in order {
+            if movingSet.contains(row) { continue }
+            result.append(row)
+            if row == playing {
+                result.append(contentsOf: moving)
+            }
+        }
+        return (result, moving.count)
+    }
+
     /// feat 185: B站点赞列表逐页早停的纯判定。空页立停是唯一硬规则;
     /// total(信封 count)≤0 视作未知——只认空页,不按 0 行装整卷拉完;
     /// 攒够(或超过)声明的 total 立停。返回 true=翻页结束。

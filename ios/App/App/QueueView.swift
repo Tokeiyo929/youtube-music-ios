@@ -421,6 +421,12 @@ struct QueueView: View {
                     }
                 }
                 .disabled(player.playlists.isEmpty)
+                Button {
+                    player.playNextQueueIndices(indices: selectedIndices(checked))
+                    exitSelection()
+                } label: {
+                    Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
                 Button(role: .destructive) {
                     player.removeQueueIndices(indices: selectedIndices(checked))
                     exitSelection()
