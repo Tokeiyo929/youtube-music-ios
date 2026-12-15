@@ -3716,8 +3716,8 @@ struct CorePlaybackTests {
         precondition(pending.rows == ["A", "P"], "unconfirmed local-only rows survive (pending push)")
         precondition(pending.removed.isEmpty, "nothing is pruned without a journal entry")
 
-        let journalOnly = LocalLikeStore.reconciling(remote: ["R1", "R2"], into: ["A", "J"], synced: ["J", "X"])
-        precondition(journalOnly.rows == ["R1", "R2"], "a journal row the remote dropped is pruned even after a merge")
+        let journalOnly = LocalLikeStore.reconciling(remote: ["R1", "R2"], into: ["A", "J", "R1", "R2"], synced: ["J", "X"])
+        precondition(journalOnly.rows == ["A", "R1", "R2"], "a journal row the remote dropped is pruned even after a merge")
         precondition(journalOnly.removed == ["J"], "the removed list keeps to journal-confirmed rows")
 
         let dirty = LocalLikeStore.reconciling(remote: ["R1", ""], into: ["", "R1", "S"], synced: ["S"])
