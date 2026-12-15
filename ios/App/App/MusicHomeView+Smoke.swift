@@ -1234,6 +1234,15 @@ extension MusicHomeView {
             // 据); 还原净零+链尾 finishSmoke (202 承接 201)。
             print("HARNESS playlistAddProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistAddProbe() }
+        }, historyBatchProbe: {
+            // 203-history-batch-delete (feat 203) 尾窗: 202 移交链尾后种
+            // 3 条合成键历史 (bucket 家族同构免挂流), history onAppear 消
+            // 费 drill 进多选 (预选最近 2 行), fire 消费与删除按钮同一
+            // removePlayHistoryBatch (3→1 回执, 未选行不动); 拍1 多选面,
+            // 拍2 移除回执; 还原净零 (titles 表自还, harnessRestore 不盖)
+            // +链尾 finishSmoke (203 承接 202)。
+            print("HARNESS historyBatchProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistoryBatchDeleteProbe() }
         })
     }
 
@@ -7539,6 +7548,90 @@ extension MusicHomeView {
         print("HARNESS playlistAddProbe: restored rows=\(player.queue.count) expected=\(preRows.count) A gone=\(player.playlists.contains(where: { $0.name == sourceName }) == false) B gone=\(player.playlists.contains(where: { $0.name == targetName }) == false)"); fflush(stdout)
         player.note("add probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "202-playlist-add-restored")
+        // 链尾 finishSmoke 已移交 203-history-batch-delete (摘调用不是
+        // 写注释铁律)。
+    }
+
+    /// 203-history-batch-delete (feat 203) 尾窗: 202 承接链尾。历史页
+    /// 多选删除净零双拍——种子 3 条合成键历史 (bucket 家族同构免挂流,
+    /// CI 队列 5 行共用 bvid 的派生种子恒 1 行, 故不走队列派生), drill
+    /// 旗驱动 history onAppear 进多选并预选最近 2 行, fire 旗消费与底栏
+    /// 删除按钮同一 removePlayHistoryBatch (3→1 回执); 还原双向走 model
+    /// harness 方法 + titles 表自还 (harnessRestore 只盖 storage/pics
+    /// 两键, 110 的 oldBucket 同款教训; parts 键 private 不可触, 本窗
+    /// 种子无 parts 行故 remove 对空表无写)。合成种子恒 3 行, 无 park
+    /// 分支无网络腿; 本窗收笔链尾 finishSmoke (203 承接 202)。
+    func runHistoryBatchDeleteProbe() async {
+        print("HARNESS historyBatchProbe: waiting for 202 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("202-playlist-add-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 两层呈现与双旗先归零再开拍 (sheet 栈跨窗残留教训)。
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        player.harnessHistoryBatchDrill = false
+        player.harnessHistoryBatchFire = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldTitles = defaults.object(forKey: LocalPlayHistory.titlesKey)
+        let oldRecent = player.recentBvids
+        let oldTable = player.lastPlayedTable
+        // 合成键种子 [今天, -1h, -2天] 三行, 各落快照标题/封面。
+        let seedBvids = ["BV1FT30HBatch0", "BV1FT30HBatch1", "BV1FT30HBatch2"]
+        let now = Date()
+        let offsets: [TimeInterval] = [0, -3600, -2 * 86400]
+        var entries: [String: Double] = [:]
+        for (index, bvid) in seedBvids.enumerated() {
+            entries[bvid] = now.addingTimeInterval(offsets[index]).timeIntervalSince1970
+            LocalPlayHistory.saveTitle("batch\(index)", for: bvid)
+            LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: bvid)
+        }
+        player.harnessSeedHistoryPage(entries: entries)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let before = player.recentBvids.count
+        player.note("batch probe seeded before=\(before) expected=3")
+        print("HARNESS historyBatchProbe: seeded \(before) entries, marker 1"); fflush(stdout)
+        // drill 先种 (history onAppear 消费进多选: 预选最近 2 行)。
+        player.harnessHistoryBatchDrill = true
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "203-history-batch-delete")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("203-history-batch-delete") { cont.resume() }
+        }
+        // 拍2: fire 消费走与底栏删除按钮同一 removePlayHistoryBatch——
+        // 3→1, 被选两行移除, 未选行 clock 不动 (写操作有本地镜像, 以状
+        // 态计数为反馈不依赖 toast)。
+        player.harnessHistoryBatchFire = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let after = player.recentBvids.count
+        let removedOK = after == 1 && !player.recentBvids.contains(seedBvids[0]) && !player.recentBvids.contains(seedBvids[1]) && player.recentBvids.contains(seedBvids[2])
+        player.note("batch probe removed before=\(before) after=\(after) expected=1 removed=\(removedOK)")
+        print("HARNESS historyBatchProbe: removed before=\(before) after=\(after) ok=\(removedOK), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "203-history-batch-delete-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("203-history-batch-delete-settled") { cont.resume() }
+        }
+        // 还原净零: 关两层 → 双旗清零 → titles 表自还 → history/
+        // pics/recent 走 model harness restore (110 同契约)。
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        player.harnessHistoryBatchDrill = false
+        player.harnessHistoryBatchFire = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        if let oldTitles { defaults.set(oldTitles, forKey: LocalPlayHistory.titlesKey) }
+        else { defaults.removeObject(forKey: LocalPlayHistory.titlesKey) }
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        let tableAfter = player.lastPlayedTable
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        print("HARNESS historyBatchProbe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) recent=\(player.recentBvids.count) expected=\(oldRecent.count) table=\(tableAfter.count) expected=\(oldTable.count)"); fflush(stdout)
+        player.note("batch probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "203-history-batch-delete-restored")
+        // 链尾 finishSmoke 由本窗收笔 (203 承接 202 单点兜底铁律)。
         TestHarness.finishSmoke()
     }
 

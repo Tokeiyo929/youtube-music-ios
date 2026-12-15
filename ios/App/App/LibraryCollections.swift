@@ -8,6 +8,11 @@ struct HistoryPage: View {
     // your last History view; the smoke probe writes this key directly and
     // re-presents the page so the first render shows the new bucketing.
     @AppStorage("historyBucket") private var bucket: LocalPlayHistory.HistoryBucket = .day
+    // Feature 203's multi-select: rows toggle checkmarks in selection
+    // mode instead of playing, and the bottom bar sweeps the checked
+    // rows out of the history in one batch.
+    @State private var isSelecting = false
+    @State private var selection: Set<String> = []
 
     var body: some View {
         let entries = player.recentBvids
@@ -20,25 +25,37 @@ struct HistoryPage: View {
             let title = track.map { player.displayName(for: $0) } ?? titles[bvid] ?? bvid
             return (title: title, artist: track?.artist ?? "")
         }
+        // 203's sweep list, newest-first like the history itself; entries
+        // order keeps the batch removal and the 已选 counter aligned.
+        let checked = entries.filter { selection.contains($0) }
 
         NavigationStack {
             List {
-                if player.isWatchHistoryPaused {
-                    Label("历史记录已暂停", systemImage: "pause.circle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if term.isEmpty {
-                    ForEach(groups) { group in
-                        Section(group.label) {
-                            ForEach(group.bvids, id: \.self) { bvid in
-                                historyRow(bvid, title: titles[bvid], cover: covers[bvid])
-                            }
-                        }
+                if isSelecting {
+                    // 203: selection flattens the whole history into one
+                    // tappable list — buckets and search are a browsing
+                    // aid, not a picking aid, so they step aside here.
+                    ForEach(entries, id: \.self) { bvid in
+                        selectRow(bvid, title: titles[bvid])
                     }
                 } else {
-                    ForEach(matches, id: \.self) { bvid in
-                        historyRow(bvid, title: titles[bvid], cover: covers[bvid])
+                    if player.isWatchHistoryPaused {
+                        Label("历史记录已暂停", systemImage: "pause.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if term.isEmpty {
+                        ForEach(groups) { group in
+                            Section(group.label) {
+                                ForEach(group.bvids, id: \.self) { bvid in
+                                    historyRow(bvid, title: titles[bvid], cover: covers[bvid])
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(matches, id: \.self) { bvid in
+                            historyRow(bvid, title: titles[bvid], cover: covers[bvid])
+                        }
                     }
                 }
             }
@@ -53,26 +70,62 @@ struct HistoryPage: View {
             .searchable(text: $query, prompt: "搜索播放历史")
             .navigationTitle("播放历史")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Toggle("暂停记录最近播放", isOn: Binding(
-                            get: { player.isWatchHistoryPaused },
-                            set: { player.setWatchHistoryPaused($0) }
-                        ))
-                        Picker("聚合粒度", selection: $bucket) {
-                            ForEach(LocalPlayHistory.HistoryBucket.allCases, id: \.self) { mode in
-                                Text(mode == .day ? "按天" : mode == .week ? "按周" : "按月")
-                                    .tag(mode)
-                            }
+            .safeAreaInset(edge: .bottom) {
+                if isSelecting {
+                    HStack {
+                        Text("已选 \(checked.count)")
+                            .font(.subheadline.weight(.medium))
+                            .monospacedDigit()
+                        Spacer()
+                        Button {
+                            player.removePlayHistoryBatch(checked)
+                            exitSelection()
+                        } label: {
+                            Label("删除", systemImage: "trash")
                         }
-                        .pickerStyle(.inline)
-                        Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
-                            .disabled(entries.isEmpty)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
+                        .buttonStyle(.borderedProminent)
+                        .disabled(checked.isEmpty)
                     }
-                    .accessibilityLabel("历史记录操作")
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(.bar)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    // 203: entering selection replaces the rows' play-tap
+                    // with checkmark toggles; the menu (with 清除最近播放)
+                    // steps aside so the two destructive paths never mix.
+                    if isSelecting {
+                        Button("取消") { exitSelection() }
+                    } else {
+                        Button("选择") { isSelecting = true }
+                            .disabled(entries.isEmpty)
+                    }
+                }
+                if !isSelecting {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Toggle("暂停记录最近播放", isOn: Binding(
+                                get: { player.isWatchHistoryPaused },
+                                set: { player.setWatchHistoryPaused($0) }
+                            ))
+                            Picker("聚合粒度", selection: $bucket) {
+                                ForEach(LocalPlayHistory.HistoryBucket.allCases, id: \.self) { mode in
+                                    Text(mode == .day ? "按天" : mode == .week ? "按周" : "按月")
+                                        .tag(mode)
+                                }
+                            }
+                            .pickerStyle(.inline)
+                            Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
+                                .disabled(entries.isEmpty)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("历史记录操作")
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
@@ -81,6 +134,21 @@ struct HistoryPage: View {
             #if DEBUG
             .onAppear {
                 if let seeded = player.harnessHistorySearchQuery { query = seeded }
+                if !isSelecting { selection = [] } // stale picks from an earlier presentation
+                // 203 drill: preselect the two newest rows so the probe
+                // never touches this page-local selection state, same
+                // drill-pair pattern as the 201/202 playlist sheets.
+                if player.harnessHistoryBatchDrill, selection.isEmpty {
+                    isSelecting = true
+                    selection = Set(entries.prefix(2))
+                    player.harnessHistoryBatchDrill = false
+                }
+            }
+            .onChange(of: player.harnessHistoryBatchFire) { _, fire in
+                if fire, isSelecting {
+                    player.removePlayHistoryBatch(entries.filter { selection.contains($0) })
+                    player.harnessHistoryBatchFire = false
+                }
             }
             #endif
         }
@@ -104,6 +172,37 @@ struct HistoryPage: View {
                 player.removePlayHistory(bvid: bvid)
             })
         }
+    }
+
+    /// 203's selection row: tapping toggles the checkmark instead of
+    /// playing; the play affordances stay out of the way while picking.
+    private func selectRow(_ bvid: String, title: String?) -> some View {
+        let on = selection.contains(bvid)
+        return Button {
+            if on {
+                selection.remove(bvid)
+            } else {
+                selection.insert(bvid)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                Text(title ?? bvid)
+                    .font(.body)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel((on ? "取消选择 " : "选择 ") + (title ?? bvid))
+    }
+
+    private func exitSelection() {
+        isSelecting = false
+        selection = []
     }
 }
 

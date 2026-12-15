@@ -173,6 +173,8 @@
 
 - 202 歌单多选「添加到另一歌单」(CopyToPlaylistSheet 住 PlaylistViews 与 MoveToPlaylistSheet 同构:候选=playlists 排除源歌单自身,performAdd=addTracksToPlaylist(target, tracks: chosen) 只加不删——同曲去重跳过,目标已有同曲仍是添加不复制;工具栏「添加到另一歌单」行+多选批量选中升起 sheet,与移动行共存于多选工具栏;回执走 appendToast(无本地镜像写操作两级原则,与 move 的状态回执分叉);smoke 尾窗 202-playlist-add 双拍:harnessPlaylistCopyDrill 进多选前 2 行勾选+900ms 后升 sheet,CopyToPlaylistSheet onAppear 读 harnessPlaylistCopyTarget 预选+onChange harnessPlaylistCopyFire 走与添加按钮同一 performAdd;种子 A=[b0,b1,b2] B=[],期望添加后 A=3/B=2(对照 move 终态 A=1/B=3,复制不删源是本次差异判据);201 摘 finishSmoke 移交(202 承接 201))
 
+- 203 历史页多选批量删除(removePlayHistoryBatch([bvids]) 住 MusicPlayerModel:循环 LocalPlayHistory.remove(同步摘 storage/titles/pics/parts 四表行)——纯本地写操作有本地镜像故回执走状态计数不弹 toast(写操作两级原则);HistoryPage 重构为多选模式:列表行点击按 editMode 分流(多选态 toggle 勾选/常态点播该曲),工具栏 editButton 进入/退出+全选,底栏已选 N 计数+删除按钮(与 harness fire 同一 removePlayHistoryBatch,checked.isEmpty 禁用);smoke 尾窗 203-history-batch-delete 双拍:合成键种子 BV1FT30HBatch0/1/2(CI 队列 5 行共用 bvid 派生去重恒 1 行故不走队列派生;bucket 家族同构免挂流),drill 旗经 history onAppear 消费进多选预选最近 2 行,fire 旗 onChange 走与底栏删除同一 removePlayHistoryBatch(3→1 回执,未选行不动);还原净零=双旗清零+titles 表自还(harnessRestore 只盖 storage/pics 两键,110 oldBucket 同款教训;parts 键 private 不可触且本窗种子无 parts 行 remove 对空表无写);202 摘 finishSmoke 移交(203 承接 202))
+
 - 早期补记(无 feat 编号) 队列另存为歌单(saveQueueAsPlaylist 住 MusicPlayerModel:空名/空队列双门,LocalPlaylistStore.create 后按 queuePlaybackOrder 落盘——乱序队列照播放序写入,返回 addTracksToPlaylist 去重后的实加计数;UI=QueueView 另存为歌单入口;commit fb8195c)
 - 早期补记(无 feat 编号) 睡眠定时淡出(PlaybackState.sleepFadeSpan=30s+fadeVolume(secondsRemaining:fadeSpan:) 线性 ramp 纯函数与 crossfade 同源,睡眠定时器 tick 剩余<=30s 起 players 音量按剩余时间线性压到静音;UI=队列曲目菜单末行「睡眠定时器」moon.zzz;钉测 CorePlaybackTests 跨度外恒 1/半程半响度/ramp 线性三面;commit c0891ef)
 

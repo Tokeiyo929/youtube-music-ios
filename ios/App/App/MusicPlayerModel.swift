@@ -744,6 +744,13 @@ final class MusicPlayerModel {
     var harnessPlaylistCopyDrill = false
     var harnessPlaylistCopyTarget = ""
     var harnessPlaylistCopyFire = false
+    /// 203-history-batch-delete's test-only drill pair: HistoryPage's
+    /// onAppear consumes the drill into 多选 preselecting the two newest
+    /// rows and consumes the fire to run the batch delete (same
+    /// removePlayHistoryBatch path as the 删除 bar) — the probe can't
+    /// reach the page's local selection state.
+    var harnessHistoryBatchDrill = false
+    var harnessHistoryBatchFire = false
     /// 60-library-multiselect's test-only drill: LibraryView's onAppear
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).
@@ -2335,6 +2342,20 @@ final class MusicPlayerModel {
         lastPlayedTable[bvid] = nil
         recentParts[bvid] = nil
         note("history removed \(bvid)")
+    }
+
+    /// Feature 203's batch removal: sweeps a multi-selection out of the
+    /// play history in one pass — the same per-entry teardown the single
+    /// delete runs, but one note for the whole sweep so the smoke note
+    /// chain reads the batch as a single verdict.
+    func removePlayHistoryBatch(_ bvids: [String]) {
+        for bvid in bvids {
+            LocalPlayHistory.remove(bvid: bvid)
+            recentBvids.removeAll { $0 == bvid }
+            lastPlayedTable[bvid] = nil
+            recentParts[bvid] = nil
+        }
+        note("history removed batch \(bvids.count)")
     }
 
     /// Harness-only idempotency: writes a removed entry back at its original
