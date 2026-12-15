@@ -51,6 +51,9 @@ struct CommentsView: View {
     // feat 196: 正文 @提及 点击推入被 @ 者空间页（与 195 头像块同族，
     // 独立 item 类型各挂一个 navigationDestination）。
     @State private var spaceMention: BiliMention?
+    // feat 197 收藏页签本地排序（UI 态;纯函数=FavoriteCommentSort.sorted,
+    // collected=落盘序即最近收藏在前,liked=快照点赞数降序）。
+    @State private var favoriteSort: FavoriteCommentSort = .collected
 
     /// 回复目标：root=根评论 rpid，parent=直接回复的 rpid（行内回复
     /// 两值同根）。name 只用于占位文案。
@@ -394,18 +397,48 @@ struct CommentsView: View {
     /// 换序失败回退旧列表——排序切换不该把已有内容变成失败态。
     private var sortChips: some View {
         HStack(spacing: 8) {
-            ForEach(CommentSort.allCases, id: \.self) { candidate in
-                Button {
-                    switchSort(candidate)
-                } label: {
-                    Text(candidate.label)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(sortMode == candidate ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .background(sortMode == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
-                        // Fixed size: squeezed CJK glyphs vanish.
-                        .fixedSize()
+            // feat 197: 收藏页签里服务端排序 chips 换成本地收藏排序——
+            // 服务端模式对快照列表无意义,本地重排零网络腿。
+            if showFavorites {
+                ForEach(FavoriteCommentSort.allCases, id: \.self) { candidate in
+                    Button {
+                        favoriteSort = candidate
+                    } label: {
+                        Text(favoriteSortLabel(candidate))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(favoriteSort == candidate ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 14)
+                            .frame(height: 32)
+                            .background(favoriteSort == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
+                            // Fixed size: squeezed CJK glyphs vanish.
+                            .fixedSize()
+                    }
+                    // 尾窗触发器挂点赞数 chip（195/196 家族同构:视图注册
+                    // 闭包,harness 调用即改 @State 触发重排）。命中时顺带
+                    // 写视图侧 liked 序快照——probe 侧只能读 model 镜像
+                    // (不随本地 @State 翻转), 排序证据必须从这里出站。
+                    .onAppear {
+                        TestHarness.commentFavoriteSortTrigger = {
+                            favoriteSort = .liked
+                            TestHarness.commentFavoriteSortViewOrder = FavoriteCommentSort.sorted(favorites, by: .liked).map { $0.rpid }.joined(separator: ",")
+                        }
+                    }
+                    .onDisappear { TestHarness.commentFavoriteSortTrigger = nil }
+                }
+            } else {
+                ForEach(CommentSort.allCases, id: \.self) { candidate in
+                    Button {
+                        switchSort(candidate)
+                    } label: {
+                        Text(candidate.label)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(sortMode == candidate ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 14)
+                            .frame(height: 32)
+                            .background(sortMode == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
+                            // Fixed size: squeezed CJK glyphs vanish.
+                            .fixedSize()
+                    }
                 }
             }
             // feat 192 收藏评论: 页签切换骑在排序 chip 行上（YTM 评论
@@ -446,7 +479,7 @@ struct CommentsView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 40)
                 } else {
-                    ForEach(favorites, id: \.rpid) { record in
+                    ForEach(FavoriteCommentSort.sorted(favorites, by: favoriteSort), id: \.rpid) { record in
                         CommentRow(bvid: record.bvid, comment: reconstructed(record))
                             .padding(.horizontal, PlayerStyle.sidePadding)
                             .contextMenu {
@@ -466,6 +499,15 @@ struct CommentsView: View {
                 }
             }
             .padding(.vertical, 8)
+        }
+    }
+
+    /// feat 197 收藏排序 chip 文案（UI 域映射,与 CommentSort.label 同族;
+    /// chip 只放短词防 CJK 压缩字形坑,fixedSize 已兜底）。
+    private func favoriteSortLabel(_ mode: FavoriteCommentSort) -> String {
+        switch mode {
+        case .collected: return "收藏时间"
+        case .liked: return "点赞数"
         }
     }
 

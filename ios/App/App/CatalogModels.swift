@@ -834,6 +834,34 @@ enum LocalFavoriteCommentStore {
     }
 }
 
+/// feat 197 收藏页签的本地排序。collected=落盘序（收藏动作插队首即
+/// 最近收藏在前，恒等投影）；liked=快照点赞数降序。快照不含收藏时刻，
+/// 落盘序即收藏时序的唯一真源。同赞数不引入第二键——并列保持收藏序
+/// （稳定化用枚举下标，Swift sorted 不承诺稳定）。
+enum FavoriteCommentSort: CaseIterable {
+    case collected
+    case liked
+
+    /// Sorts a favorites snapshot for the tab. Returns a new array; the
+    /// input (store order) is never mutated.
+    static func sorted(_ records: [FavoriteComment], by mode: FavoriteCommentSort) -> [FavoriteComment] {
+        let indexed = records.enumerated().map { (offset: $0.offset, record: $0.element) }
+        let arranged: [(offset: Int, record: FavoriteComment)]
+        switch mode {
+        case .collected:
+            arranged = indexed
+        case .liked:
+            arranged = indexed.sorted { lhs, rhs in
+                if lhs.record.like != rhs.record.like {
+                    return lhs.record.like > rhs.record.like
+                }
+                return lhs.offset < rhs.offset
+            }
+        }
+        return arranged.map(\.record)
+    }
+}
+
 /// Older playlists contain bare video IDs. A CID suffix records an exact part.
 struct PlaylistTrackReference {
     let bvid: String

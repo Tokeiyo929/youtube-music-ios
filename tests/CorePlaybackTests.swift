@@ -49,6 +49,7 @@ struct CorePlaybackTests {
         danmakuKeywordChecks()
         danmakuKeywordStoreChecks()
         favoriteCommentStoreChecks()
+        favoriteSortChecks()
         reportReasonChecks()
         pinnedCommentChecks()
         commentSpaceMidChecks()
@@ -1571,6 +1572,25 @@ struct CorePlaybackTests {
         precondition(!LocalFavoriteCommentStore.toggle(refreshed, defaults: defaults), "a second toggle on a drifted snapshot still unfavorites")
         precondition(LocalFavoriteCommentStore.records(defaults: defaults).isEmpty, "the flip matches by rpid regardless of snapshot drift")
         precondition(!LocalDanmakuBlockedSenderStore.isBlocked("路人甲", defaults: defaults), "the danmaku block store stays untouched")
+    }
+
+    /// feat 197 favorite-tab sorting: collected is the identity
+    /// projection of the store order (collection recency), liked is a
+    /// like-count descending pass whose equal-like ties keep the
+    /// collection order (explicit offset tie-break, not documented-stable
+    /// sorted). Empty and single-row boundaries pin the edges.
+    static func favoriteSortChecks() {
+        let a = FavoriteComment(rpid: "r1", bvid: "BV1FT30Orphan0", uname: "甲", message: "m1", like: 3, action: 0, timeText: "t", avatarURL: nil)
+        let b = FavoriteComment(rpid: "r2", bvid: "BV1FT30Orphan0", uname: "乙", message: "m2", like: 9, action: 0, timeText: "t", avatarURL: nil)
+        let c = FavoriteComment(rpid: "r3", bvid: "BV1FT30Orphan0", uname: "丙", message: "m3", like: 3, action: 0, timeText: "t", avatarURL: nil)
+        let disk = [b, a, c]
+        precondition(FavoriteCommentSort.sorted(disk, by: .collected) == disk, "collected keeps the store order verbatim")
+        let liked = FavoriteCommentSort.sorted(disk, by: .liked)
+        precondition(liked.map { $0.rpid } == ["r2", "r1", "r3"], "liked is like-descending and the like-3 tie keeps collection order: \(liked.map { $0.rpid })")
+        precondition(FavoriteCommentSort.sorted([], by: .liked).isEmpty, "an empty favorites tab sorts to empty")
+        precondition(FavoriteCommentSort.sorted([a], by: .liked) == [a], "a single favorite sorts to itself")
+        precondition(FavoriteCommentSort.allCases == [.collected, .liked], "the sort chips enumerate collected then liked")
+        precondition(FavoriteCommentSort.sorted(disk, by: .liked) == [b, a, c] && disk == [b, a, c], "sorting returns a new array and never mutates the input")
     }
 
     /// Danmaku keyword block (DanmakuSettings.survivesKeywords): the
