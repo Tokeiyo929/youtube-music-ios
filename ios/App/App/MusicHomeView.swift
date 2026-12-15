@@ -4,7 +4,7 @@ import AVKit
 
 struct MusicHomeView: View {
     private enum PlayerCover: String, Identifiable {
-        case video, driving
+        case video
 
         var id: String { rawValue }
     }
@@ -155,8 +155,6 @@ struct MusicHomeView: View {
             switch cover {
             case .video:
                 VideoFullscreenView(model: player, onClose: { playerCover = nil })
-            case .driving:
-                DrivingModeView(model: player, onClose: { playerCover = nil })
             }
         }
         .onChange(of: player.mode) { _, mode in
@@ -319,7 +317,6 @@ struct MusicHomeView: View {
                 } label: {
                     Label("睡眠定时器", systemImage: player.isSleepTimerArmed ? "moon.zzz.fill" : "moon.zzz")
                 }
-                Button("驾驶模式", systemImage: "car.fill") { playerCover = .driving }
             }
             Section {
                 Button("播放设置", systemImage: "gearshape") { player.presentedSheet = .preferences }
@@ -1001,13 +998,6 @@ struct MusicHomeView: View {
         }
     }
 
-    var isDrivingPresented: Bool {
-        get { playerCover == .driving }
-        nonmutating set {
-            if newValue { playerCover = .driving }
-            else if playerCover == .driving { playerCover = nil }
-        }
-    }
     #endif
 
     private var actionRow: some View {

@@ -262,14 +262,6 @@ extension MusicHomeView {
             // 展示态镜像，算术归 core 钉测）。
             print("HARNESS bufferedBarProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runBufferedBarProbe() }
-        }, drivingProbe: {
-            // 55-driving: 驾驶模式的净零探测——先等 53 的 ack 串行化，拉起
-            // 常暗简化播放层（菜单项本体的 fullScreenCover，无网络腿），
-            // 截图冻结驾驶面（黑底 + 大封面 + 巨型传输键），ack 后关层还
-            // 原（本体在 runDrivingProbe()，同悬崖契约）；finishSmoke 随
-            // 单点兜底铁律移到本 probe 的自身完成路径（dfef762）。
-            print("HARNESS drivingProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDrivingProbe() }
         }, nerdStatsProbe: {
             // 56-nerdstats: 诊断 sheet 的净零探测——先等 55 的 ack 串行
             // 化, 拉起播放诊断 sheet（菜单项本体的 sheet, 无网络腿）,
@@ -7532,43 +7524,21 @@ extension MusicHomeView {
         player.harnessBufferedOverride = nil
         print("HARNESS bufferedBarProbe probe: restored override=nil buffered=\(Int(player.bufferedProgress * 100))%"); fflush(stdout)
         player.note("buffered bar probe restored")
-        // done.txt rides the final probe's own completion
-        // (runDrivingProbe), never a concurrent timer (47722516304).
+        // done.txt rides the chain-tail probe's own completion, never a
+        // concurrent timer (47722516304).
     }
 
-    /// 55-driving smoke lane: waits for 53's ack (serial ack chain), lifts
-    /// the always-dark simplified player (the menu item's own cover — no
-    /// network leg), freezes the driving surface at the marker and restores
-    /// the base player after the ack. Zero-state: presentation toggle only.
-    func runDrivingProbe() async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("53-buffered-bar") { cont.resume() }
-        }
-        isDrivingPresented = true
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        print("HARNESS drivingProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "55-driving")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("55-driving") { cont.resume() }
-        }
-        isDrivingPresented = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS drivingProbe probe: restored"); fflush(stdout)
-        player.note("driving mode probe restored")
-        // done.txt no longer lands here — the single finalizer moved to the
-        // next lane's own completion (runNerdStatsProbe, dfef762 contract).
-    }
-
-    /// 56-nerdstats smoke lane: waits for 55's ack (serial ack chain),
+    /// 56-nerdstats smoke lane: waits for 53's ack (serial ack chain),
     /// lifts the stats-for-nerds sheet (the menu item's own sheet — no
     /// network leg), freezes the diagnostic rows at the marker and closes
     /// the sheet after the ack. Zero-state: presentation toggle only.
     func runNerdStatsProbe() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("55-driving") { cont.resume() }
+            TestHarness.waitForAck("53-buffered-bar") { cont.resume() }
         }
-        // Both this probe and runDrivingProbe resume on the same ack-55, so
-        // the sheet request must wait out the cover's dismissal (run 47801218688:
+        // The 55-driving lane is gone and this probe now resumes on 53's ack
+        // directly; the cover dismissal rides that same ack, so the sheet
+        // request must still wait out the restore window (run 47801218688:
         // presenting into a live dismissal swallowed the sheet and the capture
         // froze the bare player) before it can attach.
         try? await Task.sleep(nanoseconds: 1_500_000_000)
