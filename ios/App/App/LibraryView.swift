@@ -173,6 +173,14 @@ struct LibraryView: View {
             } label: {
                 Label("绑定收藏夹", systemImage: "square.and.arrow.down")
             }
+            // feat 214 我的关注列表页: 54 关注集合的列举面,标题与页头同
+            // 源(空裸题/有数带计数,喜欢歌曲行同形)。
+            Button {
+                player.presentedSheet = .followings
+            } label: {
+                Label(PlaybackState.followedArtistsTitle(count: player.followedArtists.count),
+                      systemImage: "person.badge.checkmark")
+            }
         }
         .foregroundStyle(Color.primary)
     }
@@ -759,6 +767,75 @@ struct LibraryArtistsPage: View {
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $isArtistDetailPresented) {
                 ArtistDetailView(name: artistDetailName)
+            }
+            .appColorScheme()
+        }
+    }
+}
+
+/// feat 214 我的关注列表页 (YTM's Library → 关注 section): 54's local
+/// follow set finally gets its listing surface — one row per followed
+/// artist with the cached-track count, tapping through to the same artist
+/// page, and the row swipe unfollowing via the real toggleFollowedArtist
+/// path the artist-page chip uses. The merge is
+/// PlaybackState.followedArtistRows; the smoke harness keys live in the
+/// model and ride the page itself (212 收夹 sheet 同门: Out 行清单、
+/// Fire 火种走真回调、Fired 回显后同刻清空).
+struct FollowedArtistsPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @State private var artistDetailName = ""
+    @State private var isArtistDetailPresented = false
+
+    private var rows: [PlaybackState.FollowedArtistRow] {
+        PlaybackState.followedArtistRows(followed: player.followedArtists,
+                                         libraryArtists: player.libraryTracks.map(\.artist))
+    }
+
+    private var rowsOut: String {
+        rows.map { "\($0.name):\($0.trackCount)" }.joined(separator: "|")
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(rows, id: \.name) { row in
+                    LibraryGroupRow(icon: "person.badge.checkmark", name: row.name, count: row.trackCount) {
+                        artistDetailName = row.name
+                        isArtistDetailPresented = true
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            player.toggleFollowedArtist(row.name)
+                        } label: {
+                            Label("取消关注", systemImage: "person.badge.minus")
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if rows.isEmpty {
+                    ContentUnavailableView("还没有关注", systemImage: "person.badge.checkmark",
+                                           description: Text("在艺人页点亮关注，名单会出现在这里"))
+                }
+            }
+            .navigationTitle("我的关注")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $isArtistDetailPresented) {
+                ArtistDetailView(name: artistDetailName)
+            }
+            .onAppear {
+                // 214 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
+                if player.harnessFollowingsOut.isEmpty {
+                    player.harnessFollowingsOut = rowsOut
+                }
+            }
+            .onChange(of: player.harnessFollowingsFire) { fire in
+                // 211/212 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
+                guard !fire.isEmpty else { return }
+                player.toggleFollowedArtist(fire)
+                player.harnessFollowingsFired = fire
+                player.harnessFollowingsOut = rowsOut
+                player.harnessFollowingsFire = ""
             }
             .appColorScheme()
         }

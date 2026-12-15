@@ -21,6 +21,7 @@ struct CorePlaybackTests {
         libraryRowsChecks()
         libraryVisibleIndicesChecks()
         libraryIndexChecks()
+        followedArtistsChecks()
         queueDeduplicationChecks()
         biliFavChecks()
         favFolderPickerChecks()
@@ -786,6 +787,33 @@ struct CorePlaybackTests {
         precondition(PlaybackState.libraryIndexLetter(atY: 500, height: 64, letters: letters) == "D", "overshooting y clamps to the bottom")
         precondition(PlaybackState.libraryIndexLetter(atY: 10, height: 0, letters: letters) == nil, "a zero-height bar maps nothing")
         precondition(PlaybackState.libraryIndexLetter(atY: 10, height: 64, letters: []) == nil, "an empty bar maps nothing")
+    }
+
+    /// 214's 我的关注列表页 (PlaybackState.followedArtistRows): the followed
+    /// set drives the rows, library artist rows only donate counts, and the
+    /// order is the code-point sort the smoke assertions rely on.
+    static func followedArtistsChecks() {
+        // An empty follow set lists nothing, whatever the library holds.
+        precondition(PlaybackState.followedArtistRows(followed: [], libraryArtists: ["a"]) == [], "an empty follow set lists nothing")
+
+        // Following with no cached tracks still lists — unfollow, not data
+        // loss, removes a row.
+        precondition(PlaybackState.followedArtistRows(followed: ["Aster"], libraryArtists: []) == [PlaybackState.FollowedArtistRow(name: "Aster", trackCount: 0)], "a followed artist without cached tracks lists with count 0")
+
+        // Duplicate library artist rows aggregate into one count.
+        precondition(PlaybackState.followedArtistRows(followed: ["Bravo"], libraryArtists: ["Bravo", "Bravo", "other"]) == [PlaybackState.FollowedArtistRow(name: "Bravo", trackCount: 2)], "duplicate library rows aggregate into one count")
+
+        // Mixed keys: per-rule groups then merged — code-point order puts
+        // Latin before CJK, and each count reads from library rows only.
+        let mixed = PlaybackState.followedArtistRows(followed: ["晴天", "Aster", "Bravo"], libraryArtists: ["晴天", "Aster", "Aster"])
+        precondition(mixed.map(\.name) == ["Aster", "Bravo", "晴天"], "rows sort by code point, Latin before CJK")
+        precondition(mixed[0].trackCount == 2, "the count comes from duplicate library rows")
+        precondition(mixed[1].trackCount == 0, "a followed artist absent from the library reads 0")
+
+        // The entry label: bare when empty, count badge once populated —
+        // the same shape as the 喜欢的歌曲 library row.
+        precondition(PlaybackState.followedArtistsTitle(count: 0) == "我的关注", "an empty page keeps the bare title")
+        precondition(PlaybackState.followedArtistsTitle(count: 2) == "我的关注 · 2", "the title carries the count badge")
     }
 
     /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key

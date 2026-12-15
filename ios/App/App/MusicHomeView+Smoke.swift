@@ -1141,6 +1141,14 @@ extension MusicHomeView {
             // 不吃 212 的 ack)。
             print("HARNESS speedMenuProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSpeedMenuProbe() }
+        }, followingsProbe: {
+            // 214-followings (feat 214 我的关注列表页) 尾窗: 213 移交链尾
+            // 后的免挂流列表窗——fire 消费走 toggleFollowedArtist 真路径
+            // (艺人页 chip 与行侧滑同门); 拍1 种两艺人证 Out 行清单落地,
+            // 拍2 fire 取消关注证行面收紧。门走 213 restored marker (双门
+            // 分离铁律, 不吃 213 的 ack)。
+            print("HARNESS followingsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFollowingsProbe() }
         })
     }
 
@@ -7694,7 +7702,61 @@ extension MusicHomeView {
         let allCleared = player.harnessSpeedTierOut.isEmpty && player.harnessSpeedTierFired.isEmpty && player.userSpeedTier == 1.0
         player.note("speed tier probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "213-speed-menu-restored")
-        // Single finisher rule: chain tail moves here from 212.
+        // 链尾 finishSmoke 已移交 214-followings (摘调用不是写注释)。
+    }
+
+    // 214-followings: 我的关注列表页尾窗——54 的本地关注集合第一次有列
+    // 举面。拍1 种两艺人 (ASCII 名防 Edit 截断) 开页面证 Out 行清单
+    // (码点序 Aster|Bravo, 各带缓存计数 0——关注为真源不碰曲库); 拍2
+    // fire "Bravo" 走 toggleFollowedArtist 真路径 (艺人页 chip 同门) 证
+    // 行面收紧成单行。免挂流零网络腿, 判据全走 Out/Fired/note 链; 门走
+    // 213 restored marker (双门分离铁律, 不吃 213 的 ack)。
+    func runFollowingsProbe() async {
+        print("HARNESS followingsProbe: waiting for 213 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("213-speed-menu-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 关注 store 落盘先清空再开拍 (持久态种子教训)。
+        player.harnessClearFollowedArtists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 种两艺人后开页面, onAppear 写 Out。
+        player.harnessSeedFollowedArtists("Aster,Bravo")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = .followings
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outA = player.harnessFollowingsOut
+        player.note("followings page out=" + outA + " expected out=Aster:0|Bravo:0")
+        TestHarness.writeMarker(mode: "smoke", name: "214-followings")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("214-followings") { cont.resume() }
+        }
+        // 拍2: fire 取消关注 Bravo——消费走 toggleFollowedArtist 真路径,
+        // Fired 回显后 Out 重写反映收紧后的行面。
+        player.harnessFollowingsFire = "Bravo"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessFollowingsOut
+        let firedB = player.harnessFollowingsFired
+        let fireClearedB = player.harnessFollowingsFire.isEmpty
+        player.note("followings unfired out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " expected out=Aster:0 fired=Bravo fireCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "214-followings-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("214-followings-2") { cont.resume() }
+        }
+        // 还原: 关 sheet + store 落盘清空 + 三键清零 (链尾 contract: 收笔
+        // 时呈现栈排空)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessClearFollowedArtists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessFollowingsOut.isEmpty && player.harnessFollowingsFired.isEmpty && player.followedArtists.isEmpty
+        player.note("followings probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "214-followings-restored")
+        // Single finisher rule: chain tail moves here from 213.
         TestHarness.finishSmoke()
     }
 

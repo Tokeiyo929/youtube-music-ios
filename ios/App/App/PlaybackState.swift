@@ -1107,6 +1107,31 @@ struct PlaybackState {
         return letters[min(max(index, 0), letters.count - 1)]
     }
 
+    /// feat 214 我的关注列表页 (YTM's library 关注 section): the followed
+    /// set is the source of truth and library artist rows only supply a
+    /// per-artist track count — an artist followed with no cached tracks
+    /// still lists with count 0 (unfollow is the page's own action, not a
+    /// data loss). Code-point sort keeps the deterministic order the smoke
+    /// assertions rely on; LibrarySort's 码点序 idiom matches. Pure so the
+    /// core test layer pins the merge.
+    struct FollowedArtistRow: Equatable {
+        let name: String
+        let trackCount: Int
+    }
+
+    static func followedArtistRows(followed: Set<String>, libraryArtists: [String]) -> [FollowedArtistRow] {
+        var counts: [String: Int] = [:]
+        for artist in libraryArtists { counts[artist, default: 0] += 1 }
+        return followed.sorted().map { FollowedArtistRow(name: $0, trackCount: counts[$0] ?? 0) }
+    }
+
+    /// The library entry's label mirrors the 喜欢的歌曲 row: the bare title
+    /// when empty, the count badge once there is anything to list. Pure so
+    /// the entry and the page header agree.
+    static func followedArtistsTitle(count: Int) -> String {
+        count == 0 ? "我的关注" : "我的关注 · \(count)"
+    }
+
     /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows
     /// whose title or artist contains the query, case-insensitively, keeping
     /// the sort's order. Whitespace around the query is trimmed and an empty

@@ -11,6 +11,8 @@ import BackgroundTasks
 enum PlayerSheet: Identifiable {
     case queue, lyrics, cache, recap, diagnostics, preferences, account, about
     case history, liked, favoritesImport, artists, albums, stats
+    /// feat 214 我的关注列表页：54 的本地关注集合第一次有了列举面。
+    case followings
     #if DEBUG
     case fixturePlaylist
     #endif
@@ -43,6 +45,7 @@ enum PlayerSheet: Identifiable {
         case .artists: "artists"
         case .albums: "albums"
         case .stats: "stats"
+        case .followings: "followings"
         #if DEBUG
         case .fixturePlaylist: "fixturePlaylist"
         #endif
@@ -4601,6 +4604,36 @@ final class MusicPlayerModel {
         harnessSpeedTierOut = ""
         harnessSpeedTierFired = ""
         print("HARNESS speed tier cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 214 我的关注列表页 harness 键
+    /// harnessFollowingsFire: 烟窗写入的艺人名，页面 onChange 消费走真
+    /// 回调路径 (toggleFollowedArtist——艺人页 chip 与行侧滑同门) 并回报
+    /// Fired=名字；Out: 页面 onAppear 行清单回写「name:count」竖线连接，
+    /// fire 后重写反映取消关注后的行面。fire 写入后同刻清空防重复
+    /// (211 火种同门)。
+    var harnessFollowingsFire = ""
+    var harnessFollowingsOut = ""
+    var harnessFollowingsFired = ""
+
+    /// 214 烟窗种子：逗号名单直落 LocalFollowedArtistStore 并刷新模型
+    /// 集合（ASCII 名防 Edit 截断），不碰曲库——列表面按关注集为真源。
+    func harnessSeedFollowedArtists(_ csv: String) {
+        for name in csv.split(separator: ",").map(String.init) where !name.isEmpty {
+            if !LocalFollowedArtistStore.isFollowing(name) { LocalFollowedArtistStore.toggle(name) }
+        }
+        followedArtists = LocalFollowedArtistStore.followedArtists()
+        print("HARNESS followed artists seeded: \(followedArtists.count)"); fflush(stdout)
+    }
+
+    /// 214 跨 launch 残留防御：store 落盘清空 + 模型集合归空 + 三键清零。
+    func harnessClearFollowedArtists() {
+        UserDefaults.standard.set([], forKey: LocalFollowedArtistStore.storageKey)
+        followedArtists = []
+        harnessFollowingsFire = ""
+        harnessFollowingsOut = ""
+        harnessFollowingsFired = ""
+        print("HARNESS followed artists cleared"); fflush(stdout)
     }
 
     func seekToLyric(seconds: Double) {
