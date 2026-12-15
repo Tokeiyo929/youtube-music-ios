@@ -83,6 +83,13 @@ struct PlaylistBackupView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .disabled(cloudBusy)
+                .onChange(of: cloudToken) { _, newValue in
+                    // 口令只在开关联动/手动同步时落盘曾导致「默认开启却从未写过键」:
+                    // token() 恒 nil,schedulePlayCountSync 每次播放都静默 no-op。
+                    guard !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    guard saveCloudToken() else { return }
+                    player.schedulePlayCountSync()
+                }
             Toggle("同步此设备的播放次数", isOn: $syncPlaybackOnThisDevice)
                 .onChange(of: syncPlaybackOnThisDevice) { _, enabled in
                     guard enabled else { return }

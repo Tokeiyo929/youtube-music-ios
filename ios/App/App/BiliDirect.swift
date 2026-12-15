@@ -2211,10 +2211,16 @@ final class BiliDirectClient {
         return .rejected
     }
 
-    /// 新收藏契约的目标收藏夹：默认收藏夹 fid 恒等于用户 mid（空间
-    /// favlist URL 同源事实）。nav(带 SESSDATA) 取 mid 宽容解码；nil =
-    /// 凭据缺失/nav 拒绝/异常形状，调用侧归 rejected。
+    /// 新收藏契约的目标收藏夹：不再按「默认收藏夹 fid == mid」的未经
+    /// 验证猜测直发 deal（实测被服务端拒绝）。先拉 created/list-all
+    /// 真实自建收藏夹列表，首行即默认收藏夹；列表为空/解码失败才回退
+    /// mid 推断。nil = 凭据缺失/两路全败，调用侧归 rejected。
     func defaultFavFolderFid() async -> String? {
+        let folders = (try? await fetchFavFolders()) ?? []
+        if let first = folders.first {
+            print("FAV default fid resolved: \(first.id) (\(first.title), \(first.mediaCount))"); fflush(stdout)
+            return first.id
+        }
         guard let sessdata = BiliSessdataKey.value() else { return nil }
         let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
         let navURL = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
