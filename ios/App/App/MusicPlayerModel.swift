@@ -2894,10 +2894,13 @@ final class MusicPlayerModel {
         replaceQueue(with: updatedRows, at: selectInserted ? index : queueIndex, shuffled: updatedOrder, ids: ids)
     }
 
-    func appendToQueue(_ rows: [DemoTrack]) async {
+    func appendToQueue(_ rows: [DemoTrack], next: Bool = false) async {
         guard !rows.isEmpty else { return }
-        insertQueueRows(rows)
-        if let toast = PlaybackState.appendedToast(count: rows.count) {
+        let playNext = next && !queue.isEmpty
+        insertQueueRows(rows, next: playNext)
+        if playNext {
+            await showAppendToast("接下来播放 \(rows.count) 首")
+        } else if let toast = PlaybackState.appendedToast(count: rows.count) {
             await showAppendToast(toast)
         }
     }

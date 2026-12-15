@@ -49,9 +49,13 @@ private struct SearchVideoLink {
     }
 }
 
+private enum SearchVideoAction { case open, next, append }
+
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var linkQuery: String?
+    @State private var pageLists: [String: [BiliPage]] = [:]
+    @State private var openingVideo: UUID?
     @State private var query = ""
     @State private var submittedQuery: String?
     @State private var searchTask: Task<Void, Never>?
@@ -153,6 +157,8 @@ struct MusicSearchView: View {
         searchGeneration = UUID()
         submittedQuery = nil
         linkQuery = nil
+        openingVideo = nil
+        pageLists.removeAll()
         isSearching = false
         failure = false
         results = []
@@ -224,38 +230,93 @@ struct MusicSearchView: View {
                       player.selectedTab == .search, !player.isPlayerPresented,
                       player.presentedSheet == nil else { return }
                 guard let first = pages.first else { throw BiliDirectError.badPageListResponse }
-                let item = BiliSearchItem(bvid: link.bvid, title: first.title.isEmpty ? link.bvid : first.title,
-                                          author: "站外视频", durationSeconds: first.seconds, pic: nil, play: 0)
-                if pages.count == 1 {
-                    await player.playSearchResult(item, knownCID: first.cid, album: "站外直开")
-                } else {
-                    let sheet = PagesSheetData(bvid: link.bvid, title: link.bvid, author: item.author,
-                                               pic: item.pic, pages: pages)
-                    if let page = link.page, let index = pages.firstIndex(where: { $0.page == page }) {
-                        await player.playTracks(sheet.tracks(using: player), startingAt: index,
-                                                shuffle: false, keepCurrentItem: true)
-                    } else {
-                        player.presentedSheet = .pages(sheet)
-                    }
-                }
+                let title = pages.count > 1 || first.title.isEmpty ? link.bvid : first.title
+                let item = BiliSearchItem(bvid: link.bvid, title: title, author: "站外视频",
+                                          durationSeconds: pages.reduce(0) { $0 + $1.seconds }, pic: nil, play: 0)
+                results = [item]
+                await handleVideo(item, pages: pages, fallbackCID: nil, album: "站外直开",
+                                  action: .open, link: link)
             } catch {
                 guard !Task.isCancelled, searchGeneration == generation else { return }
+                failure = true
                 Task { await player.showAppendToast("打不开这条链接") }
             }
         }
     }
 
     private func videoPages(_ bvid: String) async throws -> [BiliPage] {
-        if bvid == player.track.bvid, let pages = player.playingArchive?.pages, !pages.isEmpty {
-            return pages
-        }
+        if let pages = pageLists[bvid] { return pages }
         let pages: [BiliPage]
         if let injected = TestHarness.harnessOffsitePageList?[bvid] {
             pages = injected
+        } else if bvid == player.track.bvid, let existing = player.playingArchive?.pages, !existing.isEmpty {
+            pages = existing
         } else {
             pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
         }
         return MusicService.PlayingArchive(detail: nil, pages: pages).pages
+    }
+
+    private func searchRow(_ item: BiliSearchItem, cid: UInt64? = nil, album: String = "搜索") -> some View {
+        let knownPages = pageLists[item.bvid] ?? (player.track.bvid == item.bvid ? player.playingArchive?.pages : nil)
+        return RemoteTrackRow(item: item, cid: knownPages?.first?.cid ?? cid, album: album,
+                              showsPlayCount: linkQuery == nil, showsMenu: true,
+                              partCount: knownPages?.count, videoAction: { action in
+            fieldFocused = false
+            let generation = searchGeneration
+            let selection = player.trackSelection
+            let request = UUID()
+            if action == .open { openingVideo = request }
+            let pages = (try? await videoPages(item.bvid)) ?? []
+            guard !Task.isCancelled, generation == searchGeneration else { return }
+            if action == .open {
+                guard openingVideo == request, selection == player.trackSelection, player.selectedTab == .search,
+                      !player.isPlayerPresented, player.presentedSheet == nil else { return }
+                openingVideo = nil
+            }
+            await handleVideo(item, pages: pages, fallbackCID: cid, album: album, action: action)
+        })
+    }
+
+    private func handleVideo(_ item: BiliSearchItem, pages: [BiliPage], fallbackCID: UInt64?,
+                             album: String, action: SearchVideoAction, link: SearchVideoLink? = nil) async {
+        if !pages.isEmpty, pageLists[item.bvid] == nil { pageLists[item.bvid] = pages }
+        if pages.count > 1 {
+            let sheet = PagesSheetData(bvid: item.bvid, title: item.title, author: item.author,
+                                       pic: item.pic, pages: pages)
+            switch action {
+            case .open:
+                if let page = link?.page, let index = pages.firstIndex(where: { $0.page == page }) {
+                    await player.playTracks(sheet.tracks(using: player), startingAt: index,
+                                            shuffle: false, keepCurrentItem: true)
+                } else {
+                    player.presentedSheet = .pages(sheet)
+                }
+            case .next, .append:
+                await player.appendToQueue(sheet.tracks(using: player), next: action == .next)
+            }
+            return
+        }
+
+        // A failed page lookup must not strand a locally playable song.
+        guard let cid = pages.first?.cid ?? fallbackCID ?? player.libraryTrack(bvid: item.bvid)?.cid
+                ?? player.queue.first(where: { $0.bvid == item.bvid })?.cid,
+              cid != 0 else {
+            await player.showAppendToast("无法加载这首歌")
+            return
+        }
+        switch action {
+        case .open:
+            if link == nil, !player.queue.isEmpty, player.track.bvid == item.bvid, player.track.cid == cid {
+                player.togglePlayback()
+            } else {
+                await player.playSearchResult(item, knownCID: cid, album: album)
+            }
+        case .next:
+            await player.playSearchResultNext(item, knownCID: cid, album: album)
+        case .append:
+            await player.appendSearchResult(item, knownCID: cid, album: album)
+        }
     }
 
     private func loadMoreResults() {
@@ -331,10 +392,14 @@ struct MusicSearchView: View {
             refreshSuggestions(newValue)
         }
         .onChange(of: player.isPlayerPresented) { _, isPresented in
-            if isPresented { fieldFocused = false }
+            if isPresented {
+                fieldFocused = false
+                openingVideo = nil
+            }
         }
         .onDisappear {
-            if linkQuery != nil { resetSearchResults() }
+            openingVideo = nil
+            if linkQuery != nil && isSearching { resetSearchResults() }
             stopVoiceSearch()
             stopIdentification()
         }
@@ -641,6 +706,9 @@ struct MusicSearchView: View {
             suggestionList
         } else if query.isEmpty {
             historyList
+        } else if linkQuery != nil, let item = results.first {
+            List { searchRow(item, album: "站外直开") }
+                .listStyle(.plain)
         } else if submittedQuery == nil {
             ContentUnavailableView("输入关键词后搜索", systemImage: "magnifyingglass")
         } else if kind == .users && !users.isEmpty {
@@ -657,11 +725,11 @@ struct MusicSearchView: View {
                 if let top = BiliSearch.BestMatchPlan.topCard(
                     items: results, query: submittedQuery ?? query) {
                     Section("最佳匹配") {
-                        RemoteTrackRow(item: top, showsMenu: true, onPlay: { fieldFocused = false })
+                        searchRow(top)
                     }
                 }
                 ForEach(results, id: \.bvid) { item in
-                    RemoteTrackRow(item: item, showsMenu: true, onPlay: { fieldFocused = false })
+                    searchRow(item)
                 }
                 moreFooter
             }
@@ -856,9 +924,7 @@ struct MusicSearchView: View {
     }
 
     private func chartRow(_ item: BiliSearchItem, cid: UInt64?) -> some View {
-        RemoteTrackRow(item: item, cid: cid,
-                       album: chartShowsLatest ? "最新投稿" : (chartShowsRegion ? "音乐区榜" : "热门榜"),
-                       showsMenu: true)
+        searchRow(item, cid: cid, album: chartShowsRegion ? "音乐区榜" : "热门榜")
     }
 
     /// 135 分区榜拉取：免签端点无 wbi 无降级腿，失败/空数组都归
@@ -1597,7 +1663,8 @@ private struct RemoteTrackRow: View {
     var showsAuthor = true
     var showsPlayCount = true
     var showsMenu = false
-    var onPlay: (() -> Void)? = nil
+    var partCount: Int? = nil
+    var videoAction: ((SearchVideoAction) async -> Void)? = nil
     var afterPlay: (() -> Void)? = nil
     var playOverride: (() -> Void)? = nil
 
@@ -1608,6 +1675,7 @@ private struct RemoteTrackRow: View {
     private var subtitle: String {
         var parts = [PlaybackState.clockText(Double(item.durationSeconds))]
         if showsAuthor && !item.author.isEmpty { parts.insert(item.author, at: 0) }
+        if let partCount, partCount > 1 { parts.insert("\(partCount) 首", at: 0) }
         if showsPlayCount { parts.append("\(BiliVideoDetail.countText(item.play))播放") }
         return parts.joined(separator: " · ")
     }
@@ -1617,16 +1685,18 @@ private struct RemoteTrackRow: View {
     }
 
     var body: some View {
-        let isCurrent = !player.queue.isEmpty && matches(player.track)
-        let isQueued = player.queue.contains(where: matches)
+        let single = videoAction == nil || partCount == 1
+        let isCurrent = single && !player.queue.isEmpty && matches(player.track)
+        let isQueued = single && player.queue.contains(where: matches)
         HStack(spacing: 8) {
             Button {
                 if let playOverride {
                     playOverride()
                     return
                 }
-                onPlay?()
-                if isCurrent {
+                if let videoAction {
+                    perform { await videoAction(.open) }
+                } else if isCurrent {
                     player.togglePlayback()
                     afterPlay?()
                 } else {
@@ -1665,12 +1735,15 @@ private struct RemoteTrackRow: View {
             }
             .buttonStyle(.plain)
             .disabled(pending)
-            .accessibilityHint(isCurrent && player.isPlaying ? "暂停" : "播放")
+            .accessibilityHint((partCount ?? 0) > 1 ? "打开分 P 播放列表" : (isCurrent && player.isPlaying ? "暂停" : "播放"))
 
             if showsMenu {
                 Menu {
                     Button {
-                        perform { await player.playSearchResultNext(item, knownCID: cid, album: album) }
+                        perform {
+                            if let videoAction { await videoAction(.next) }
+                            else { await player.playSearchResultNext(item, knownCID: cid, album: album) }
+                        }
                     } label: {
                         Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
                     }
@@ -1702,7 +1775,10 @@ private struct RemoteTrackRow: View {
     }
 
     private func enqueue() {
-        perform { await player.appendSearchResult(item, knownCID: cid, album: album, page: page) }
+        perform {
+            if let videoAction { await videoAction(.append) }
+            else { await player.appendSearchResult(item, knownCID: cid, album: album, page: page) }
+        }
     }
 
     private func perform(_ action: @escaping @MainActor () async -> Void) {
