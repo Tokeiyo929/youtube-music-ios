@@ -655,8 +655,8 @@ struct BiliVideoDetail: Equatable {
             pages: detail.pages,
             ownerMid: detail.owner?.mid.flatMap { UInt64(max(0, $0)) },
             tags: detail.tags ?? [],
-            staff: staffRows,
-            desc: detail.desc ?? ""
+            desc: detail.desc ?? "",
+            staff: staffRows
         )
     }
 
@@ -1885,10 +1885,11 @@ final class BiliDirectClient {
 
     /// feat 57 CC 字幕: x/player/wbi/v2 报回 data.subtitle.subtitles[]
     /// (无 CC 时合法为空), 挑一条字幕 URL 再拉 aisubtitle JSON 的 body。
-    /// cid 传 0 时先经 pagelist 自取。nav 失败直接走 unsigned 老
-    /// x/player/v2 降级腿; 结构性坏形(风控挑战 HTML)才降级, 合法空清单
-    /// 不算错误。
-    func subtitles(bvid: String, cid cidIn: UInt64) async throws -> [SubtitleCue] {
+    /// feat 209: 同时回传全部条目的 (lan, lanDoc) 给语言菜单, 挑选走
+    /// pickSubtitleEntry(用户偏好优先)。cid 传 0 时先经 pagelist 自取。
+    /// nav 失败直接走 unsigned 老 x/player/v2 降级腿; 结构性坏形(风控
+    /// 挑战 HTML)才降级, 合法空清单不算错误。
+    func subtitles(bvid: String, cid cidIn: UInt64) async throws -> (cues: [SubtitleCue], lans: [BiliSubtitleLanguage]) {
         let cid = cidIn != 0 ? cidIn : try await firstCID(bvid: bvid)
         let cookie = subtitleCookie()
         let key = try? await wbiKeyWithRefresh()
@@ -1905,7 +1906,7 @@ final class BiliDirectClient {
                     // 让 UI 挂"需要登录"而不是静默"暂无歌词"。
                     throw BiliDirectError.needLogin
                 }
-                return try await pickAndLoad(list.rows)
+                return (try await pickAndLoad(list.rows), Self.subtitleLangRows(list.rows))
             }
             let challenge = BiliSearch.isChallenge(data)
             print("SUBTITLE signed decode fail challenge=\(challenge): \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1919,7 +1920,20 @@ final class BiliDirectClient {
         if list.rows.isEmpty, list.needLogin {
             throw BiliDirectError.needLogin
         }
-        return try await pickAndLoad(list.rows)
+        return (try await pickAndLoad(list.rows), Self.subtitleLangRows(list.rows))
+    }
+
+    /// feat 209: 语言菜单数据源——清单条目折叠成 (lan, lanDoc) 行,
+    /// 纯函数, core 测试 fixture 走同一入口。struct 而非 tuple: ForEach
+    /// keyPath id 不支持 tuple 成员。
+    struct BiliSubtitleLanguage: Equatable, Identifiable {
+        let lan: String
+        let lanDoc: String
+        var id: String { lan }
+    }
+
+    static func subtitleLangRows(_ list: [(lan: String, lanDoc: String, subtitleURL: String)]) -> [BiliSubtitleLanguage] {
+        list.map { BiliSubtitleLanguage(lan: $0.lan, lanDoc: $0.lanDoc) }
     }
 
     /// feat 100: CC 字幕的登录墙腿 — 未登录 player/v2 回 need_login_subtitle
@@ -1930,10 +1944,20 @@ final class BiliDirectClient {
         return "\(buvidCookie); SESSDATA=\(sessdata)"
     }
 
-    private func pickAndLoad(_ list: [(lan: String, subtitleURL: String)]) async throws -> [SubtitleCue] {
-        // 优先 zh 族(人工 zh-Hans 与 AI ai-zh 都算), 没有就第一条;
-        // 结构对但清单空 = 该视频没有 CC, 合法空。
-        guard let chosen = list.first(where: { $0.lan.contains("zh") }) ?? list.first else {
+    /// feat 209: 字幕条目挑选纯函数。用户所选语言精确匹配优先, 其次
+    /// zh 族(人工 zh-Hans 与 AI ai-zh 都算), 没有就第一条; 清单空=nil。
+    /// core 测试 fixture 走同一入口。
+    static func pickSubtitleEntry(_ list: [(lan: String, lanDoc: String, subtitleURL: String)], preferredLan: String?) -> (lan: String, lanDoc: String, subtitleURL: String)? {
+        if let preferred = preferredLan, !preferred.isEmpty, let hit = list.first(where: { $0.lan == preferred }) {
+            return hit
+        }
+        return list.first(where: { $0.lan.contains("zh") }) ?? list.first
+    }
+
+    private func pickAndLoad(_ list: [(lan: String, lanDoc: String, subtitleURL: String)]) async throws -> [SubtitleCue] {
+        // 挑选策略见 pickSubtitleEntry; 结构对但清单空 = 该视频没有
+        // CC, 合法空。
+        guard let chosen = Self.pickSubtitleEntry(list, preferredLan: LocalSubtitleLanguageStore.lan()) else {
             return []
         }
         return try await subtitleBody(urlString: chosen.subtitleURL)
@@ -1956,12 +1980,13 @@ final class BiliDirectClient {
     /// needLogin=false = 该视频无 CC(合法空); rows 空 + needLogin=true
     /// = 登录墙(need_login_subtitle, 凭据缺失或失效), 调用方显性抛
     /// needLogin 而不是静默"暂无歌词"。core 测试 fixture 走同一入口。
-    static func decodeSubtitleList(_ data: Data) -> (rows: [(lan: String, subtitleURL: String)], needLogin: Bool)? {
+    static func decodeSubtitleList(_ data: Data) -> (rows: [(lan: String, lanDoc: String, subtitleURL: String)], needLogin: Bool)? {
         struct Payload: Decodable {
             struct Subtitle: Decodable {
                 let lan: String?
+                let lanDoc: String?
                 let subtitleURL: String?
-                enum CodingKeys: String, CodingKey { case lan, subtitleURL = "subtitle_url" }
+                enum CodingKeys: String, CodingKey { case lan, lanDoc = "lan_doc", subtitleURL = "subtitle_url" }
             }
             struct Box: Decodable {
                 let subtitles: [Subtitle]?
@@ -1972,9 +1997,9 @@ final class BiliDirectClient {
             enum CodingKeys: String, CodingKey { case subtitle = "data" }
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
-        let rows: [(lan: String, subtitleURL: String)] = (payload.subtitle?.subtitles ?? []).compactMap { row in
+        let rows: [(lan: String, lanDoc: String, subtitleURL: String)] = (payload.subtitle?.subtitles ?? []).compactMap { row in
             guard let subtitleURL = row.subtitleURL else { return nil }
-            return (lan: row.lan ?? "", subtitleURL: subtitleURL)
+            return (lan: row.lan ?? "", lanDoc: row.lanDoc ?? "", subtitleURL: subtitleURL)
         }
         return (rows, payload.subtitle?.needLoginSubtitle ?? false)
     }

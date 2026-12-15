@@ -179,6 +179,7 @@
 - 207 曲库多选批量下一首——LibraryView 多选菜单「下一首播放」项复用 appendToQueue(_, next:)(206 同管线,选行插到 playing 行之后,MusicPlayerModel:2870);烟测尾窗 207-library-play-next:harnessSeedQueue 种 5 行免挂流队列(playing=2)+harnessLibrarySelectDrill 侧门直入曲库多选勾前两行(title 序投影),fire 后 count 5→7 index=2,还原摘除 2 行净零;门走 206 restored marker 双门分离(不吃 206 ack);206 摘 finishSmoke 移交(207 承接 206)
 
 - 208 联合投稿贡献者——BiliDirect 解 archive/detail.view 响应 data.staff[](BiliStaffRow:mid/title/label/区别 type 1=UP主 2=剪辑 3=引导),creditsRows 纯函数非 UP 主行折叠「剪辑:名1 名2」;详情卡贡献者 section(UP 主行走既有 openOwnerSpace,非 UP 主行带 mid 走 openOwnerSpace(mid:) 直达空间);烟测尾窗 208-staff-credits:200-detail-owner-link 模板(harnessSetArchiveDetailJSON 注 fixture 双 staff 行+detailOwnerTrigger 同构 staffCreditsTrigger),拍1 卡面行+拍2 fire 推空间 sheet;207 承接 finishSmoke 链尾(208 承接 207)
+- 209 CC 字幕多语言选择——BiliDirect 字幕清单解 lan_doc(展示名)+subtitles() 出口双值(cues+lans);pickSubtitleEntry 纯函数 preferredLan 精确命中置顶→兜底第一行→无清单 nil(钉测 subtitlePickChecks 五面);MusicService.loadSubtitles 双值返程,Model 持久偏好 LocalSubtitleLanguageStore(lan/save,与 CC 歌词存储同族)+setSubtitleLanguage 强制重载同一请求链(清时间线+loadState 归 idle 放行重挑),UI=偏好 sheet Picker(行数>1 才露面,lanDoc 展示名回退 lan);烟测尾窗 209-subtitle-lang:免挂流合成单行(bvid=0/cid=0 走 cid 门早退零网络腿)种两行语言菜单双拍(拍1 菜单纯零面 live/stored 空+行数 2,拍2 UI 同款门切换 live=stored=zh-Hans 且 loadState 原样钉早退),还原=行清空+偏好复位+队列快照回写;208 承接 finishSmoke 链尾(209 承接 208)
 
 - 早期补记(无 feat 编号) 队列另存为歌单(saveQueueAsPlaylist 住 MusicPlayerModel:空名/空队列双门,LocalPlaylistStore.create 后按 queuePlaybackOrder 落盘——乱序队列照播放序写入,返回 addTracksToPlaylist 去重后的实加计数;UI=QueueView 另存为歌单入口;commit fb8195c)
 - 早期补记(无 feat 编号) 睡眠定时淡出(PlaybackState.sleepFadeSpan=30s+fadeVolume(secondsRemaining:fadeSpan:) 线性 ramp 纯函数与 crossfade 同源,睡眠定时器 tick 剩余<=30s 起 players 音量按剩余时间线性压到静音;UI=队列曲目菜单末行「睡眠定时器」moon.zzz;钉测 CorePlaybackTests 跨度外恒 1/半程半响度/ramp 线性三面;commit c0891ef)
@@ -244,7 +245,7 @@
 | CarPlay 车机面(feat 114+172-175: 车机列表/搜索/队列面/正在播放收藏钮/收藏钮状态镜像) | 曾实现→整体移除 | 车机场景维护面大(delegate 全文件+场景声明+五特征钉测族)而真实使用价值不抵,用户裁定砍除;delegate/目录折叠/场景声明/消费接线/smoke 窗/钉测全链摘净 | commit 本批 |
 | 电台特性族(feat 19/20/21 探针窗+77 艺人页电台+102 歌单电台+148 精选电台+搜索结果电台+播放页种子电台+曲库电台收藏) | 曾实现→整体移除 | 用户裁定电台族整体移除(同 CarPlay 先例);删面=七入口+5 探针窗+4 钉测族,保留接续自动连播链(isRadioOn/extendQueueWithRadio/BiliRelated/首页接续指示行/单曲循环曲终续接);勿再提电台类候选,电台相关=黑名单级 | commit b3d91d5(注意:该提交信息对「100」的编号引用有误,账本 100=CC/AI 字幕当歌词未删,lyricsFace 代码健在) |
 | equalizer 均衡器 | 拒绝(选型二轮终局) | 唯一零命中候选,但实现=播放引擎重构,毁 gapless AVQueuePlayer 迁移定案 | feat 160 定谳 |
-| YTM credits(贡献者页) | 拒绝(feat 69 sweep) | 数据源死:YouTube 数据源不引,B 站无对等接口 | feat 69 定谳 |
+| YTM credits(贡献者页) | 翻案(feat 69 sweep 判死→feat 208 落地) | 69 时误判「B 站无对等接口」;联合投稿视频 archive/detail.view 的 data.staff[] 即对等数据源,208 已实现 | feat 69 定谳→feat 208 |
 | 章节特性(chapters/时间轴导航) | 数据链路判死 | 未登录 view_points 恒空 9/9;desc 时间轴命中 0/9;B站接口需 API UA 而非浏览器 UA | 章节数据源判死记忆 |
 | CC 字幕走 worker 出口 | 死路→改道 | worker 出口 412+need_login_subtitle 登录墙;活路=app 直连+SESSDATA(feat 100 已落地) | feat 100 定案 |
 | egolite cookie 提取 | 死路→改道 | CDP guard/独占锁/v20 app-bound 三层防护全死;活路=QR 扫码登录 | egolite 记忆 |

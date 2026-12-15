@@ -65,6 +65,7 @@ struct CorePlaybackTests {
         clearPlayedChecks()
         nerdStatsChecks()
         subtitleChecks()
+        subtitlePickChecks()
         subtitleLyricLinesChecks()
         lyricCardChecks()
         streamCacheChecks()
@@ -2050,6 +2051,57 @@ struct CorePlaybackTests {
         precondition(PlaybackState.subtitleCueAt(disordered, now: 2) == "early", "the later covering cue wins in archive order")
         precondition(PlaybackState.subtitleCueAt(disordered, now: 5) == "late", "the trailing window still covers past the nested one")
         precondition(PlaybackState.subtitleCueAt([cue], now: .nan) == nil, "a non-finite playhead reads nil")
+    }
+
+    /// feat 209 (CC 字幕语言): lan_doc 随清单解码、挑选纯函数偏好序
+    /// (精确偏好 > zh 族 > 首条) 与语言偏好持久化。选择面在设置 Picker,
+    /// 这里钉数据与挑选两半。
+    static func subtitlePickChecks() {
+        let listJSON = """
+        {"code":0,"data":{"subtitle":{"subtitles":[
+            {"lan":"en","lan_doc":"English","subtitle_url":"//e"},
+            {"lan":"zh-Hans","subtitle_url":"//z"},
+            {"lan":"ai-zh","lan_doc":"AI 中文","subtitle_url":"//a"}
+        ]}}}
+        """
+        let list = BiliDirectClient.decodeSubtitleList(Data(listJSON.utf8))
+        precondition(list?.needLogin == false, "a populated list is not the login wall")
+        precondition(list?.rows.count == 3, "every URL-bearing row decodes")
+        precondition(list?.rows[0].lanDoc == "English", "lan_doc rides the decode")
+        precondition(list?.rows[1].lanDoc == "", "a missing lan_doc folds to blank")
+        let rows = list?.rows ?? []
+        let langRows = BiliDirectClient.subtitleLangRows(rows)
+        precondition(langRows.map(\.lan) == ["en", "zh-Hans", "ai-zh"], "lang rows keep list order")
+        precondition(langRows[0].lanDoc == "English" && langRows[2].lanDoc == "AI 中文", "lang rows carry the display names")
+        // 挑选序: 精确偏好命中最先, 偏好不在清单则回落 zh 族, 再回落首条。
+        precondition(BiliDirectClient.pickSubtitleEntry(rows, preferredLan: "ai-zh")?.subtitleURL == "//a",
+                     "the preferred lan wins an exact match")
+        precondition(BiliDirectClient.pickSubtitleEntry(rows, preferredLan: "ko")?.subtitleURL == "//z",
+                     "an unmet preference falls through to the zh family")
+        precondition(BiliDirectClient.pickSubtitleEntry(rows, preferredLan: nil)?.subtitleURL == "//z",
+                     "no preference keeps the zh-family default")
+        precondition(BiliDirectClient.pickSubtitleEntry(rows, preferredLan: "")?.subtitleURL == "//z",
+                     "a blank preference behaves like none")
+        precondition(BiliDirectClient.pickSubtitleEntry(Array(rows.reversed()), preferredLan: nil)?.lan == "ai-zh",
+                     "the ai-zh row counts as zh family too")
+        let englishOnly = [rows[0]]
+        precondition(BiliDirectClient.pickSubtitleEntry(englishOnly, preferredLan: nil)?.lan == "en",
+                     "no zh row at all folds to the first entry")
+        precondition(BiliDirectClient.pickSubtitleEntry([], preferredLan: "en") == nil,
+                     "an empty list reads nil and the caller treats it as no CC")
+        // 偏好持久化: 空 = 无偏好, 覆盖写与清除走同一 store。
+        let suite = "coretest.subtitlelan.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalSubtitleLanguageStore.lan(defaults: defaults) == nil, "a fresh store has no preference")
+        LocalSubtitleLanguageStore.save("en", defaults: defaults)
+        precondition(LocalSubtitleLanguageStore.lan(defaults: defaults) == "en", "the saved lan reads back")
+        LocalSubtitleLanguageStore.save("", defaults: defaults)
+        precondition(LocalSubtitleLanguageStore.lan(defaults: defaults) == nil, "a blank write reads back as no preference")
+        LocalSubtitleLanguageStore.clear(defaults: defaults)
+        precondition(LocalSubtitleLanguageStore.lan(defaults: defaults) == nil, "a clear leaves no preference")
     }
 
     /// feat 100 (B站 CC 字幕当歌词): the cue → lyric-line conversion

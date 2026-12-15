@@ -1105,6 +1105,14 @@ extension MusicHomeView {
             // 门走 207 restored marker (双门分离铁律, 不吃 207 的 ack)。
             print("HARNESS staffCreditsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runStaffCreditsProbe() }
+        }, subtitleLangProbe: {
+            // 209-subtitle-lang (feat 209) 尾窗: 208 移交链尾后 171 同构的
+            // note 链证据窗——字幕语言切换走 UI Picker 绑定的同一入口
+            // setSubtitleLanguage, 合成 bvid=0/cid=0 轨触发 cid 门早退
+            // (免挂流零重载); 门走 208 restored marker (双门分离铁律,
+            // 不吃 208 的 ack)。
+            print("HARNESS subtitleLangProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSubtitleLangProbe() }
         })
     }
 
@@ -7322,7 +7330,93 @@ extension MusicHomeView {
         TestHarness.staffCreditsTrigger = nil
         player.note("staff credits probe done restored sheet=nil trigger=nil")
         TestHarness.writeMarker(mode: "smoke", name: "208-staff-credits-restored")
-        // 链尾 finishSmoke 由本窗收笔 (207 承接单点兜底铁律)。
+        // 链尾 finishSmoke 已移交 209-subtitle-lang (摘调用不是写注释)。
+    }
+
+    // 209-subtitle-lang (feat 209 CC 字幕多语言选择): 208 移交链尾后的
+    // 双拍净零探测——171-audio-cellular 同构的 note 链证据窗。等 208
+    // restored marker (双门契约, 209 是新链尾), 先快照队列/播表/在播曲,
+    // 换种 bvid=0 cid=0 的合成单行队列 (免挂流契约: setSubtitleLanguage
+    // 在 cid 门早退, 不起网络腿也不动挂载面); 先复位偏好再开拍 (跨
+    // launch 残留铁律, 复位撞脏残留同样走早退路径)。种两行语言菜单
+    // (ASCII lanDoc 防 chip 压缩丢字形), 开偏好 sheet 拍1 (菜单纯零面:
+    // live/stored 空 + 行数 2); 拍2 走 UI 同款 setSubtitleLanguage 门,
+    // 双读回执 live=stored=zh-Hans 且 loadState 原样 (cid 门早退钉)。
+    // 还原=行清空+偏好复位+队列快照回写+收 sheet。无网络腿。
+    func runSubtitleLangProbe() async {
+        print("HARNESS subtitleLangProbe: waiting for 208 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("208-staff-credits-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 快照→换轨: harnessSnapshotQueue 付 opaque 快照, harnessRestoreQueue
+        // 同门种合成单行 (bvid=0/cid=0), 曲名 ASCII。
+        let (preRows, preIndex, preTrack) = player.harnessSnapshotQueue()
+        let base = DemoTrack.bilibiliSample
+        let synthetic = DemoTrack(
+            title: "sub",
+            artist: base.artist,
+            album: base.album,
+            artworkURL: base.artworkURL,
+            lyrics: base.lyrics,
+            bilibiliURL: base.bilibiliURL,
+            bvid: "0",
+            cid: 0,
+            duration: base.duration,
+            version: base.version,
+            lyricsTranslation: base.lyricsTranslation
+        )
+        player.harnessRestoreQueue(storedRows: [synthetic], storedIndex: 0, storedTrack: synthetic)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 脏残留复位: 先回空偏好 (合成轨上即使撞残留也走 cid 门早退)。
+        await player.setSubtitleLanguage("")
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        // 拍1: 种两行语言菜单 → 偏好 sheet 打开 (菜单纯零面)。
+        player.harnessSeedSubtitleLans([
+            BiliDirectClient.BiliSubtitleLanguage(lan: "zh-Hans", lanDoc: "Simplified Chinese"),
+            BiliDirectClient.BiliSubtitleLanguage(lan: "en", lanDoc: "English"),
+        ])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = .preferences
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let live = player.subtitlePreferredLan
+        let stored = LocalSubtitleLanguageStore.lan() ?? "nil"
+        player.note("subtitle lang baseline live=" + live + " stored=" + stored + " rows=" + String(player.subtitleLans.count) + " expected live= stored=nil rows=2")
+        TestHarness.writeMarker(mode: "smoke", name: "209-subtitle-lang")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("209-subtitle-lang") { cont.resume() }
+        }
+        // 拍2: UI 同款切换门 (Picker 绑定同一入口), 双读回执 + 状态钉。
+        let stateBefore = player.subtitleLoadState
+        await player.setSubtitleLanguage("zh-Hans")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let switched = player.subtitlePreferredLan
+        let storedSwitched = LocalSubtitleLanguageStore.lan() ?? "nil"
+        let stateAfter = player.subtitleLoadState
+        player.note("subtitle lang switch live=" + switched + " stored=" + storedSwitched + " state " + String(describing: stateBefore) + "->" + String(describing: stateAfter) + " expected live=zh-Hans stored=zh-Hans state unchanged")
+        TestHarness.writeMarker(mode: "smoke", name: "209-subtitle-lang-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("209-subtitle-lang-2") { cont.resume() }
+        }
+        // 还原净零: 行清空 (count>1 门收回 picker 行) → 偏好复位 (仍在
+        // 合成轨上, 早退路径) → 队列快照回写 (播表+在播曲原样) → 收 sheet。
+        player.harnessSeedSubtitleLans([])
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        await player.setSubtitleLanguage("")
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let finalLive = player.subtitlePreferredLan
+        let finalStored = LocalSubtitleLanguageStore.lan() ?? "nil"
+        player.note("subtitle lang probe done restored live=" + finalLive + " stored=" + finalStored + " expected live= stored=nil")
+        TestHarness.writeMarker(mode: "smoke", name: "209-subtitle-lang-restored")
+        // 链尾 finishSmoke 由本窗收笔 (208 承接单点兜底铁律)。
         TestHarness.finishSmoke()
     }
 

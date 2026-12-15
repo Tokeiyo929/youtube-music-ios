@@ -74,9 +74,9 @@ import AVFoundation
         return nil
     }
 
-    func loadSubtitles(bvid: String, cid: UInt64) async throws -> [SubtitleCue] {
-        let cues = try await BiliDirectClient.shared.subtitles(bvid: bvid, cid: cid)
-        return PlaybackState.sanitizedSubtitles(cues)
+    func loadSubtitles(bvid: String, cid: UInt64) async throws -> (cues: [SubtitleCue], lans: [BiliDirectClient.BiliSubtitleLanguage]) {
+        let result = try await BiliDirectClient.shared.subtitles(bvid: bvid, cid: cid)
+        return (PlaybackState.sanitizedSubtitles(result.cues), result.lans)
     }
 
     struct PlayingArchive {

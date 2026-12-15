@@ -501,6 +501,20 @@ struct PlayerPreferencesView: View {
                 get: { player.isSubtitlesOn },
                 set: { player.setSubtitlesOn($0) }
             ))
+            // feat 209: CC 字幕语言——清单 >1 行才露面(单语言视频没有
+            // 选择可言); 空串 tag = 跟随默认(zh 族优先), 选择持久化进
+            // LocalSubtitleLanguageStore 并强制重载清单重新挑选。
+            if player.subtitleLans.count > 1 {
+                Picker("字幕语言", selection: Binding(
+                    get: { player.subtitlePreferredLan },
+                    set: { Task { await player.setSubtitleLanguage($0) } }
+                )) {
+                    Text("跟随默认").tag("")
+                    ForEach(player.subtitleLans) { row in
+                        Text(row.lanDoc.isEmpty ? row.lan : row.lanDoc).tag(row.lan)
+                    }
+                }
+            }
             // feat 180: 锁屏卡片显示当前歌词行(仅在换行时推送更新)。
             Toggle("锁屏歌词", isOn: Binding(
                 get: { player.lockScreenLyricsOn },

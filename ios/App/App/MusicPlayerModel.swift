@@ -174,6 +174,12 @@ final class MusicPlayerModel {
     @ObservationIgnored private var subtitleRequest: (id: UUID, task: Task<Void, Never>)?
     private(set) var isSubtitlesOn = UserDefaults.standard.object(forKey: "subtitle_cc_on") as? Bool ?? true
 
+    /// feat 209: 字幕语言菜单数据源(最近一次清单解码折叠的 lan 行)与
+    /// 用户偏好(持久化进 LocalSubtitleLanguageStore)。菜单 >1 行才露面,
+    /// 无偏好时挑选走 pickSubtitleEntry 的 zh 族默认, 行为与旧版一致。
+    private(set) var subtitleLans: [BiliDirectClient.BiliSubtitleLanguage] = []
+    private(set) var subtitlePreferredLan = LocalSubtitleLanguageStore.lan() ?? ""
+
     /// Repeating the same action restarts its display time without blocking the row.
     func showAppendToast(_ text: String) {
         toastDismissal?.cancel()
@@ -1624,8 +1630,10 @@ final class MusicPlayerModel {
         let task = Task {
             defer { if subtitleRequest?.id == id { subtitleRequest = nil } }
             do {
-                let cues = try await musicService.loadSubtitles(bvid: media.bvid, cid: media.cid)
+                let result = try await musicService.loadSubtitles(bvid: media.bvid, cid: media.cid)
                 guard !Task.isCancelled, subtitleRequest?.id == id else { return }
+                if subtitleLans != result.lans { subtitleLans = result.lans }
+                let cues = result.cues
                 if subtitleTimeline.isEmpty {
                     subtitleTimeline = SubtitleTimeline(cues)
                     if track.lyrics.isEmpty {
@@ -1649,6 +1657,31 @@ final class MusicPlayerModel {
         subtitleRequest = (id, task)
         await task.value
     }
+
+    /// feat 209: 切换 CC 字幕语言——持久化偏好并强制重载同一请求链
+    /// (清掉时间线后 loadSubtitlesIfNeeded 放行, pickSubtitleEntry 拿新
+    /// 偏好重挑)。bvid=0 的种子曲早退, 重载不会起网络腿。
+    func setSubtitleLanguage(_ lan: String) async {
+        guard lan != subtitlePreferredLan else { return }
+        subtitlePreferredLan = lan
+        LocalSubtitleLanguageStore.save(lan)
+        note("subtitle language -> \(lan)")
+        guard track.mediaID.bvid != "0", track.mediaID.cid != 0 else { return }
+        if let pending = subtitleRequest { await pending.task.value }
+        subtitleTimeline = SubtitleTimeline([])
+        subtitleLyrics = []
+        subtitleLoadState = .idle
+        await loadSubtitlesIfNeeded()
+    }
+
+    #if DEBUG
+    /// smoke 免网络腿种子: 直注语言菜单行(真曲走 loadSubtitlesIfNeeded
+    /// 的解码路径), 与 harnessSeedSubtitles 同族。
+    func harnessSeedSubtitleLans(_ rows: [BiliDirectClient.BiliSubtitleLanguage]) {
+        subtitleLans = rows
+        note("subtitle lans seeded \(rows.map(\.lan).joined(separator: ","))")
+    }
+    #endif
 
     private func resetTimeline(for track: DemoTrack) {
         playbackState = PlaybackState(duration: track.duration, lyricTimes: lyricsFace.map(\.seconds))

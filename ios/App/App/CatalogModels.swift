@@ -1893,6 +1893,27 @@ enum LocalAudioQualityStore {
     }
 }
 
+/// feat 209: CC 字幕语言偏好(BiliDirect.pickSubtitleEntry 挑选链的
+/// 精确匹配第一顺位)。空 = 跟随默认 zh 族策略, 与无偏好行为一致。
+/// 与 LocalAudioQualityStore 同款习语, core 测试层用隔离 defaults
+/// suite 直接钉。
+enum LocalSubtitleLanguageStore {
+    static let storageKey = "local_subtitle_lan"
+
+    static func lan(defaults: UserDefaults = .standard) -> String? {
+        let value = defaults.string(forKey: storageKey) ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    static func save(_ lan: String, defaults: UserDefaults = .standard) {
+        defaults.set(lan, forKey: storageKey)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// Download quality (feat 154, YouTube Music's download quality setting):
 /// its own key so downloads can pin a lower or higher tier than the
 /// streaming quality without the streaming menu ever touching it. The
