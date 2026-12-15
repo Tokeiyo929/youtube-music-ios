@@ -111,6 +111,7 @@ struct CorePlaybackTests {
         batchLikeChecks()
         likedMergeChecks()
         likedPageChecks()
+        songMatchHistoryChecks()
         doubleTapCoverChecks()
         brightnessDragChecks()
         volumeDragChecks()
@@ -3318,6 +3319,63 @@ struct CorePlaybackTests {
         precondition(PlaybackState.likedPageDone(accumulated: 45, total: 40, pageRows: 5) == true, "overshooting the count also stops")
         precondition(PlaybackState.likedPageDone(accumulated: 20, total: 0, pageRows: 20) == false, "a missing count defers to the empty-page rule")
         precondition(PlaybackState.likedPageDone(accumulated: 0, total: 0, pageRows: 0) == true, "an empty page stops regardless")
+    }
+
+    /// feat 186: 识曲历史 (SongMatchHistoryStore + historyEntry): the
+    /// newest attempt lands on top, the tail trims at the cap, a corrupted
+    /// blob row skips itself instead of dragging the table, searchable
+    /// matches keep the title/artist snapshot with no verdict while
+    /// unsearchable outcomes carry the verdict text instead, and a real
+    /// (isolated) defaults suite round-trips record/ordered/clearAll.
+    static func songMatchHistoryChecks() {
+        let newest = SongMatchHistoryEntry(title: "A", artist: nil, verdict: nil, timestamp: 1)
+        let mid = SongMatchHistoryEntry(title: "B", artist: "x", verdict: nil, timestamp: 2)
+        let older = SongMatchHistoryEntry(title: "C", artist: nil, verdict: "没听出这是什么歌", timestamp: 3)
+        let oldest = SongMatchHistoryEntry(title: nil, artist: nil, verdict: "识别失败:无网", timestamp: 4)
+
+        let seeded = SongMatchHistoryStore.appending(mid, into: SongMatchHistoryStore.appending(older, into: SongMatchHistoryStore.appending(oldest, into: []), limit: 3))
+        precondition(seeded.map(\.title) == ["B", "C", nil], "each insert fronts the row, newest first")
+        let trimmed = SongMatchHistoryStore.appending(newest, into: seeded, limit: 3)
+        precondition(trimmed.map(\.title) == ["A", "B", "C"], "the cap trims the oldest tail, not the front")
+        precondition(SongMatchHistoryStore.appending(newest, into: seeded, limit: 50).count == 4, "below the cap nothing is dropped")
+
+        let goodData = (try? JSONEncoder().encode(mid)) ?? Data()
+        precondition(!goodData.isEmpty, "the fixture row encodes")
+        let decoded = SongMatchHistoryStore.decoding([goodData, Data("not json".utf8), goodData])
+        precondition(decoded.count == 2 && decoded[0].title == "B" && decoded[1].title == "B",
+                     "a corrupted blob row skips itself without dragging its neighbors")
+
+        let searchable = SongMatchHistoryEntry(title: "  晴天  ", artist: "周杰伦 ", verdict: nil, timestamp: 0)
+        precondition(searchable.searchText == "晴天 周杰伦", "the search ladder trims both halves and joins them")
+        precondition(SongMatchHistoryEntry(title: "晴天", artist: "", verdict: nil, timestamp: 0).searchText == "晴天",
+                     "a blank artist drops out of the ladder")
+        precondition(SongMatchHistoryEntry(title: "  ", artist: "x", verdict: "v", timestamp: 0).searchText == nil,
+                     "a whitespace-only title stays unsearchable")
+
+        let matchOutcome = SongMatchPlan.Outcome(title: "晴天", artist: "周杰伦", errorMessage: nil)
+        let matchEntry = SongMatchPlan.historyEntry(matchOutcome, timestamp: 7)
+        precondition(matchEntry.title == "晴天" && matchEntry.artist == "周杰伦" && matchEntry.verdict == nil && matchEntry.timestamp == 7,
+                     "a searchable outcome keeps the snapshot and no verdict")
+        let errorEntry = SongMatchPlan.historyEntry(SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: "无网络"), timestamp: 8)
+        precondition(errorEntry.title == nil && errorEntry.verdict == "识别失败：无网络",
+                     "an error outcome carries the verdict text instead of a title")
+        let nomatchEntry = SongMatchPlan.historyEntry(SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil), timestamp: 9)
+        precondition(nomatchEntry.verdict == "没听出这是什么歌" && nomatchEntry.searchText == nil,
+                     "the no-match verdict lands as an unsearchable row")
+
+        let suite = "coretest.songmatch.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("cannot open the isolated test suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        SongMatchHistoryStore.record(matchEntry, defaults: defaults)
+        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: "second", artist: nil, verdict: nil, timestamp: 20), defaults: defaults)
+        let rows = SongMatchHistoryStore.ordered(defaults: defaults)
+        precondition(rows.map(\.title) == ["second", "晴天"], "record lands newest on top through the real store")
+
+        SongMatchHistoryStore.clearAll(defaults: defaults)
+        precondition(SongMatchHistoryStore.ordered(defaults: defaults).isEmpty, "clearAll empties the table")
     }
 
     /// Double-tap artwork (PlaybackState.doubleTapCoverAction): the mode

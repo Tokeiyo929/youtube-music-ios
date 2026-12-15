@@ -1939,4 +1939,17 @@ enum SongMatchPlan {
         }
         return "没听出这是什么歌"
     }
+
+    /// feat 186 识曲历史：识别产出→历史条目。可搜=标题艺人快照落行、
+    /// verdict 空缺；不可搜=判词文案进 verdict、标题艺人不落(历史行
+    /// 复用同一判词面)。没听出与失败都是事件，一并记录——历史的
+    /// 意义是「我识别过什么」。
+    static func historyEntry(_ outcome: Outcome,
+                             timestamp: Double = Date().timeIntervalSince1970) -> SongMatchHistoryEntry {
+        if let verdict = verdictText(outcome) {
+            return SongMatchHistoryEntry(title: nil, artist: nil, verdict: verdict, timestamp: timestamp)
+        }
+        return SongMatchHistoryEntry(title: outcome.title, artist: outcome.artist,
+                                     verdict: nil, timestamp: timestamp)
+    }
 }

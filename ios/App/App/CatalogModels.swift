@@ -393,6 +393,85 @@ enum LocalLikeStore {
     }
 }
 
+/// feat 186 识曲历史: every recognition attempt lands here — searchable
+/// matches AND failures, the point of the list is "what did I try to
+/// identify". Per-entry JSON blob storage with tolerant per-row decode
+/// (a corrupted row skips itself, never drags the table), defaults suite
+/// injectable for the Foundation-only core test lane, exactly like
+/// LocalLikeStore.
+struct SongMatchHistoryEntry: Codable, Hashable {
+    var title: String?
+    var artist: String?
+    var verdict: String?
+    var timestamp: Double
+}
+
+extension SongMatchHistoryEntry {
+    /// 宽容解码：任意字段可缺可空，timestamp 缺失或坏型回退当前时刻
+    /// ——单行形状漂移在 decoding 的逐行 skip 再兜一层，绝不拖垮整表
+    /// (tolerant-decode 镜像习惯：硬 try 只留给容器本身)。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        artist = try c.decodeIfPresent(String.self, forKey: .artist)
+        verdict = try c.decodeIfPresent(String.self, forKey: .verdict)
+        let t = try? c.decodeIfPresent(Double.self, forKey: .timestamp)
+        timestamp = t ?? Date().timeIntervalSince1970
+    }
+
+    /// 搜索词阶梯同 SongMatchPlan.searchText：标题必须非空(trim 承重
+    /// ——识别产物可能带尾空白)，艺人消歧。verdict 行(失败/没听出)
+    /// 无标题，天然 nil 不可搜。
+    var searchText: String? {
+        let t = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        let a = (artist ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return a.isEmpty ? t : "\(t) \(a)"
+    }
+}
+
+enum SongMatchHistoryStore {
+    static let storageKey = "song_match_history"
+    static let maxEntries = 50
+
+    /// 纯函数：新条目置顶(最新识别在最上)，超出上限截掉最老的尾巴。
+    static func appending(_ entry: SongMatchHistoryEntry,
+                          into rows: [SongMatchHistoryEntry],
+                          limit: Int = 50) -> [SongMatchHistoryEntry] {
+        var rows = rows
+        rows.insert(entry, at: 0)
+        return rows.count > limit ? Array(rows.prefix(limit)) : rows
+    }
+
+    /// 有序读：逐行宽容解码，外界写坏的单行跳行不炸不碰邻行。
+    static func decoding(_ blobs: [Data]) -> [SongMatchHistoryEntry] {
+        blobs.compactMap { try? JSONDecoder().decode(SongMatchHistoryEntry.self, from: $0) }
+    }
+
+    static func ordered(defaults: UserDefaults = .standard) -> [SongMatchHistoryEntry] {
+        decoding(defaults.object(forKey: storageKey) as? [Data] ?? [])
+    }
+
+    /// 落笔：纯函数出新表后整表回写。记录点永远有新条目，无差异
+    /// 短路形态(同 mergeRemote 的差异判断不适用)。
+    static func record(_ entry: SongMatchHistoryEntry, defaults: UserDefaults = .standard) {
+        let updated = appending(entry, into: ordered(defaults: defaults))
+        let blobs = updated.compactMap { try? JSONEncoder().encode($0) }
+        defaults.set(blobs, forKey: storageKey)
+    }
+
+    /// 整表回写(历史页单行删除用)：读改序落盘与 record 共形。
+    static func rewrite(_ rows: [SongMatchHistoryEntry], defaults: UserDefaults = .standard) {
+        let blobs = rows.compactMap { try? JSONEncoder().encode($0) }
+        defaults.set(blobs, forKey: storageKey)
+    }
+
+    /// 清空(历史页「清空」入口+测试防御)：整键移除。
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// Bilibili-fav echo set (feat 179): the star chip on the playing page
 /// lights up for bvids this app has pushed into the account's default
 /// Bilibili favorites folder. Append-only — the write leg (feat 178) has

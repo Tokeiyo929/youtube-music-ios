@@ -125,6 +125,8 @@ struct MusicSearchView: View {
     @State private var isIdentifying = false
     @State private var songMatchOutcome: SongMatchPlan.Outcome?
     @State private var identifyTask: Task<Void, Never>?
+    /// feat 186 识曲历史：入口在识曲按钮旁的历史按钮，sheet 呈现。
+    @State private var showSongMatchHistory = false
 
     /// 最新投稿子分区（YTM New releases 的风格分档）。tids 探针实测
     /// （kw=音乐+pubdate，typename 与标签吻合才收录）：28 全部/31 翻
@@ -340,6 +342,16 @@ struct MusicSearchView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .appColorScheme()
+        .sheet(isPresented: $showSongMatchHistory) {
+            // 内层 sheet 显式包 NavigationStack（sheet 裸呈现工具栏死
+            // 接线铁律）；历史行点「搜索」回调进主查询链。
+            NavigationStack {
+                SongMatchHistoryView { text in
+                    showSongMatchHistory = false
+                    acceptTranscript(text)
+                }
+            }
+        }
         .onChange(of: query) { _, newValue in
             if let submittedQuery, submittedQuery != newValue.trimmingCharacters(in: .whitespacesAndNewlines) {
                 resetSearchResults()
@@ -496,6 +508,16 @@ struct MusicSearchView: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("听歌识曲")
+            // feat 186: 识曲历史入口——列表为空时按钮置灰但仍在（占位
+            // 保布局稳定，与识曲按钮同族 44pt 圆形图标钮）。
+            Button { showSongMatchHistory = true } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .foregroundStyle(SongMatchHistoryStore.ordered().isEmpty
+                                     ? Color.secondary.opacity(0.4) : Color.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("识曲历史")
             if !query.isEmpty {
                 Button {
                     resetSearchResults()
@@ -598,7 +620,7 @@ struct MusicSearchView: View {
         songMatchOutcome = nil
         if let seed = player.harnessSongMatch {
             player.harnessSongMatch = nil
-            songMatchOutcome = SongMatchPlan.parseSeed(seed)
+            presentSongMatch(SongMatchPlan.parseSeed(seed))
             return
         }
         isIdentifying = true
@@ -606,8 +628,15 @@ struct MusicSearchView: View {
             let outcome = await SongRecognizer.identify()
             guard isIdentifying else { return }
             isIdentifying = false
-            songMatchOutcome = outcome
+            presentSongMatch(outcome)
         }
+    }
+
+    /// feat 186: 识别产出落卡前先入历史(成功与失败都是事件)，种子腿
+    /// 与真腿共用同一记录点，判词面与卡片完全同源。
+    private func presentSongMatch(_ outcome: SongMatchPlan.Outcome) {
+        SongMatchHistoryStore.record(SongMatchPlan.historyEntry(outcome))
+        songMatchOutcome = outcome
     }
 
     private func stopIdentification() {
@@ -1903,6 +1932,84 @@ final class VoiceSearchEngine {
 /// 模式匹配任意 arity），绕开文档页外的类型面。15s 竞争兜底——超时
 /// 先到按「没听出」收口，后台腿随取消/会话销毁自然结束。CI 模拟器
 /// 无 Shazam 服务，真腿盲区由种子契约覆盖。
+/// feat 186 识曲历史页：成功行=标题+艺人+「搜索」动作；失败/没听出
+/// 行=判词文案+不可搜（无动作钮，历史的意义是记录识别过什么）。
+/// 每次呈现时从 store 现读（记录点写侧同域，无独立状态要同步）。
+struct SongMatchHistoryView: View {
+    /// 可搜行的「搜索」动作：父层收口到主查询链（sheet 先关再喂词）。
+    let onSearch: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmClear = false
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        return f
+    }()
+
+    private var rows: [SongMatchHistoryEntry] { SongMatchHistoryStore.ordered() }
+
+    var body: some View {
+        List {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, entry in
+                historyRow(entry)
+            }
+            .onDelete { offsets in
+                var remaining = rows
+                remaining.remove(atOffsets: offsets)
+                SongMatchHistoryStore.rewrite(remaining)
+            }
+        }
+        .navigationTitle("识曲历史")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("清空") { confirmClear = true }
+                    .disabled(rows.isEmpty)
+            }
+        }
+        .confirmationDialog("清空识曲历史？", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("清空", role: .destructive) { SongMatchHistoryStore.clearAll() }
+            Button("取消", role: .cancel) {}
+        }
+        .overlay {
+            if rows.isEmpty {
+                ContentUnavailableView("还没有识曲记录", systemImage: "music.mic",
+                                       description: Text("点识曲按钮识别过的歌会出现在这里"))
+            }
+        }
+    }
+
+    @ViewBuilder private func historyRow(_ entry: SongMatchHistoryEntry) -> some View {
+        if let text = entry.searchText {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.title ?? "")
+                        .font(.subheadline).bold().lineLimit(1)
+                    if let artist = entry.artist, !artist.isEmpty {
+                        Text(artist).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 4) {
+                    Button("搜索") { onSearch(text) }
+                        .buttonStyle(.bordered).controlSize(.small)
+                    Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: entry.timestamp)))
+                        .font(.caption2).foregroundStyle(Color.secondary)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.verdict ?? "没听出这是什么歌")
+                    .font(.subheadline).foregroundStyle(Color.secondary)
+                Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: entry.timestamp)))
+                    .font(.caption2).foregroundStyle(Color.secondary)
+            }
+        }
+    }
+}
+
 struct SongRecognizer {
     static func identify() async -> SongMatchPlan.Outcome {
         let session = SHManagedSession()
