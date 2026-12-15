@@ -50,6 +50,7 @@ struct CorePlaybackTests {
         danmakuKeywordStoreChecks()
         favoriteCommentStoreChecks()
         reportReasonChecks()
+        pinnedCommentChecks()
         danmakuDensityChecks()
         danmakuFontScaleChecks()
         danmakuPersistChecks()
@@ -1016,6 +1017,66 @@ struct CorePlaybackTests {
         let labels = CommentReportReason.allCases.map(\.label)
         precondition(labels.allSatisfy { !$0.isEmpty }, "every reason carries a label")
         precondition(Set(labels).count == 8, "reason labels are distinct")
+    }
+
+    /// feat 194 置顶评论：top 节双形状解码（reply/main 现行的 cursor 形
+    /// top.upper.reply 与旧形 top.upper 直挂 Reply）+ 漂移宽容（top 缺/
+    /// null、upper.reply null 只弃置顶不弃整页）+ mergedComments 按
+    /// rpid 把置顶行从列表里摘掉防双渲染。
+    static func pinnedCommentChecks() {
+        // 现行形状：top.upper 是 { reply: {...} } 盒子。
+        let freshJSON = """
+        {"data":{"replies":[{"rpid_str":"1","member":{"uname":"A","avatar":""},"content":{"message":"普通行"},"like":1,"ctime":1700000000}],"cursor":{"next":null,"is_end":true,"all_count":2},"top":{"upper":{"reply":{"rpid_str":"9","member":{"uname":"UP","avatar":""},"content":{"message":"置顶行"},"like":99,"ctime":1700000001}}}}}
+        """
+        guard let fresh = BiliCommentPage.decode(Data(freshJSON.utf8)) else {
+            precondition(false, "cursor-shaped top page decodes")
+        }
+        precondition(fresh.pinned?.id == "9", "cursor-shaped top yields pinned comment")
+        precondition(fresh.pinned?.message == "置顶行", "pinned carries its body")
+        precondition(fresh.pinned?.uname == "UP", "pinned carries its author")
+        precondition(fresh.comments.map(\.id) == ["1"], "replies land in the list")
+        // 双处出现去重：置顶行同 rpid 混进 replies（B 站现行行为），
+        // mergedComments 只留头位一份、普通行原位保留。
+        let dupedJSON = """
+        {"data":{"replies":[{"rpid_str":"9","member":{"uname":"UP","avatar":""},"content":{"message":"置顶行"},"like":99,"ctime":1700000001},{"rpid_str":"1","member":{"uname":"A","avatar":""},"content":{"message":"普通行"},"like":1,"ctime":1700000000}],"cursor":{"next":null,"is_end":true,"all_count":2},"top":{"upper":{"reply":{"rpid_str":"9","member":{"uname":"UP","avatar":""},"content":{"message":"置顶行"},"like":99,"ctime":1700000001}}}}}
+        """
+        guard let duped = BiliCommentPage.decode(Data(dupedJSON.utf8)) else {
+            precondition(false, "duped top page decodes")
+        }
+        precondition(duped.comments.count == 2, "raw decode keeps both occurrences")
+        precondition(duped.mergedComments().map(\.id) == ["1"], "mergedComments drops the pinned row from the list")
+        // 旧形状：top.upper 直挂 Reply。
+        let legacyJSON = """
+        {"data":{"replies":[],"cursor":{"next":null,"is_end":true,"all_count":1},"top":{"upper":{"rpid_str":"8","member":{"uname":"UP","avatar":""},"content":{"message":"旧置顶"},"like":0,"ctime":1700000002}}}}
+        """
+        guard let legacy = BiliCommentPage.decode(Data(legacyJSON.utf8)) else {
+            precondition(false, "legacy top page decodes")
+        }
+        precondition(legacy.pinned?.id == "8", "legacy top.upper direct Reply yields pinned")
+        precondition(legacy.mergedComments().isEmpty, "list stays empty beside the legacy pin")
+        // 漂移三面：top 缺、top null、upper.reply null——只弃置顶不弃页。
+        let noTopJSON = """
+        {"data":{"replies":[{"rpid_str":"1","member":{"uname":"A","avatar":""},"content":{"message":"普通行"},"like":1,"ctime":1700000000}],"cursor":{"next":null,"is_end":true,"all_count":1}}}
+        """
+        guard let noTop = BiliCommentPage.decode(Data(noTopJSON.utf8)) else {
+            precondition(false, "top-less page decodes")
+        }
+        precondition(noTop.pinned == nil, "missing top keeps the page alive without a pin")
+        precondition(noTop.mergedComments().map(\.id) == ["1"], "list unchanged without a pin")
+        let nullTopJSON = """
+        {"data":{"replies":[],"cursor":{"next":null,"is_end":true,"all_count":0},"top":null}}
+        """
+        guard let nullTop = BiliCommentPage.decode(Data(nullTopJSON.utf8)) else {
+            precondition(false, "null-top page decodes")
+        }
+        precondition(nullTop.pinned == nil && nullTop.comments.isEmpty, "null top keeps the page alive")
+        let nullReplyJSON = """
+        {"data":{"replies":[],"cursor":{"next":null,"is_end":true,"all_count":0},"top":{"upper":{"reply":null}}}}
+        """
+        guard let nullReply = BiliCommentPage.decode(Data(nullReplyJSON.utf8)) else {
+            precondition(false, "null upper.reply page decodes")
+        }
+        precondition(nullReply.pinned == nil, "null upper.reply yields no pin")
     }
 
     /// feat 103 评论发表：CommentPost 纯函数面。body 字段顺序、message

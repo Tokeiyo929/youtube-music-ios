@@ -21,6 +21,9 @@ struct CommentsView: View {
     var onReport: ((BiliComment, CommentReportReason) async -> String)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var comments: [BiliComment] = []
+    // feat 194 置顶评论：首页 top 节解出的 UP 主置顶行，渲染在列表头
+    // 带「置顶」徽标；翻页与失败不触碰（置顶是页面级属性不是流内容）。
+    @State private var pinnedComment: BiliComment?
     @State private var nextCursor: Int?
     @State private var isEnd = false
     @State private var allCount = 0
@@ -72,7 +75,8 @@ struct CommentsView: View {
                 Group {
                     if showFavorites {
                         favoritesState
-                    } else if comments.isEmpty {
+                    } else if comments.isEmpty && pinnedComment == nil {
+                        // feat 194：唯一的评论是置顶行时列表空但置顶面仍在。
                         emptyState
                     } else {
                         listState
@@ -276,6 +280,37 @@ struct CommentsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 sortChips
+                // feat 194 置顶行：列表头单独呈现 + 徽标，评论体走同一
+                // CommentRow（时间戳/表情/带图/点赞/回复全继承）。置顶行
+                // 已从列表里按 rpid 去掉，不会双渲染。
+                if let pin = pinnedComment {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "pin.fill")
+                            Text("置顶")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.secondary)
+                        CommentRow(bvid: bvid, comment: pin, onReply: { target in
+                            setReplyTarget(from: target)
+                        }, onSeekStamp: seekStamp)
+                        Divider().opacity(0.4)
+                    }
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .contextMenu {
+                        Button {
+                            onToggleFavorite?(pin)
+                        } label: {
+                            Label(isFavorited(pin.id) ? "取消收藏" : "收藏评论",
+                                  systemImage: isFavorited(pin.id) ? "bookmark.fill" : "bookmark")
+                        }
+                        Button {
+                            reportTarget = pin
+                        } label: {
+                            Label("举报", systemImage: "exclamationmark.bubble")
+                        }
+                    }
+                }
                 ForEach(comments) { comment in
                     CommentRow(bvid: bvid, comment: comment, onReply: { target in
                         setReplyTarget(from: target)
@@ -444,7 +479,7 @@ struct CommentsView: View {
             defer { isLoading = false }
             do {
                 let page = try await BiliDirectClient.shared.comments(bvid: bvid, cursor: 0, mode: candidate.rawValue)
-                comments = page.comments
+                applyFirstPage(page)
                 nextCursor = page.nextCursor
                 isEnd = page.isEnd
                 allCount = page.allCount
@@ -477,14 +512,25 @@ struct CommentsView: View {
         ]
     }
 
+    /// feat 194 首页落地：置顶行单列头位 + 从列表按 rpid 去重（B 站把
+    /// 置顶行同时放进 replies，不去重会双渲染）。无置顶时列表原样。
+    private func applyFirstPage(_ page: BiliCommentPage) {
+        pinnedComment = page.pinned
+        comments = page.mergedComments()
+    }
+
     private func load(_ stage: FetchStage) async {
         // smoke 种子行（harness override）：CI 无登录拉不到评论，翻开
         // 种子开关就走本地行，点赞面的未登录 hint 才有落点。
         if TestHarness.harnessCommentsSeeded && stage == .first {
-            comments = Self.smokeSeedComments()
+            // feat 194 种子：首行走置顶面——未赞行单列头位带徽标，已赞
+            // 行留在列表，两张脸同窗可见。
+            let seeds = Self.smokeSeedComments()
+            pinnedComment = seeds.first
+            comments = Array(seeds.dropFirst())
             nextCursor = nil
             isEnd = true
-            allCount = comments.count
+            allCount = seeds.count
             return
         }
         guard !isLoading else { return }
@@ -501,7 +547,7 @@ struct CommentsView: View {
         do {
             let page = try await BiliDirectClient.shared.comments(bvid: bvid, cursor: cursor, mode: sortMode.rawValue)
             if stage == .first {
-                comments = page.comments
+                applyFirstPage(page)
             } else {
                 comments += page.comments
             }
@@ -511,7 +557,7 @@ struct CommentsView: View {
             // 自动翻页死循环护栏：空页但游标未收尾时按到底处理，
             // 否则 footer 复现即再触发，无评论的视频会狂打接口。
             if comments.isEmpty && !isEnd { isEnd = true }
-            print("COMMENTS loaded \(page.comments.count) rows cursor=\(cursor) all=\(page.allCount) end=\(isEnd)"); fflush(stdout)
+            print("COMMENTS loaded \(page.comments.count) rows cursor=\(cursor) all=\(page.allCount) end=\(isEnd) pin=\(page.pinned != nil)"); fflush(stdout)
         } catch {
             errorMessage = "评论加载失败，检查网络后重试"
             print("COMMENTS load fail stage=\(stage) cursor=\(cursor): \(error)"); fflush(stdout)

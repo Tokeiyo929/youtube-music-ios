@@ -2995,9 +2995,20 @@ struct BiliRelation {
 /// 一页评论 + 翻页游标。nextCursor 为 nil 或 isEnd 为真表示没有下一页。
 struct BiliCommentPage: Equatable {
     let comments: [BiliComment]
+    // feat 194 置顶评论：reply/main top 节里的 UP 主置顶行（仅首页有
+    // 语义，UI 只在首页消费），无置顶/漂移时 nil。
+    let pinned: BiliComment?
     let nextCursor: Int?
     let isEnd: Bool
     let allCount: Int
+
+    /// feat 194 首页落地：B 站把置顶行同时放进 replies（2026-12-15 探针
+    /// 实证同一 rpid 双处出现），首页列表按 rpid 去重防双渲染；无置顶时
+    /// 列表原样。纯函数住核心车道让钉测消费。
+    func mergedComments() -> [BiliComment] {
+        guard let pin = pinned else { return comments }
+        return comments.filter { $0.id != pin.id }
+    }
 
     /// 解码 reply/main 的 data 节。replies 在 0 条评论时是 null，like/
     /// rcount/ctime 是裸 JSON 数字（B 站直连无 worker 的 int8 引号问题）。
@@ -3048,11 +3059,36 @@ struct BiliCommentPage: Equatable {
                 let is_end: Bool
                 let all_count: Int
             }
+            // feat 194 置顶节：cursor 形状是 top.upper.reply（B 站现行
+            // reply/main），旧形状 top.upper 直挂 Reply。两级都宽容——
+            // 漂移(null/数组/非对象)只弃置顶不弃整页。
+            struct TopSection: Decodable {
+                let upper: Reply?
+                enum Keys: String, CodingKey { case upper, reply }
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: Keys.self)
+                    if let box = try? c.nestedContainer(keyedBy: Keys.self, forKey: .upper),
+                       let reply = try? box.decode(Reply.self, forKey: .reply) {
+                        upper = reply
+                    } else {
+                        upper = try? c.decode(Reply.self, forKey: .upper)
+                    }
+                }
+            }
             // 完整 body 走同一入口（生产与 core 测试同构），信封里剥
             // data 节；code != 0 的拒绝体没有 data，自然解出 nil。
             struct PayloadData: Decodable {
                 let replies: [Reply]?
                 let cursor: Cursor
+                let top: TopSection?
+                enum Keys: String, CodingKey { case replies, cursor, top }
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: Keys.self)
+                    replies = try c.decodeIfPresent([Reply].self, forKey: .replies)
+                    cursor = try c.decode(Cursor.self, forKey: .cursor)
+                    // top 节整体漂移（非对象/null）只弃置顶不弃整页。
+                    top = try? c.decodeIfPresent(TopSection.self, forKey: .top)
+                }
             }
             let data: PayloadData?
         }
@@ -3074,8 +3110,10 @@ struct BiliCommentPage: Equatable {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
               let body = payload.data else { return nil }
         let comments = (body.replies ?? []).map(comment(from:))
+        let pinned = body.top?.upper.map(comment(from:))
         return BiliCommentPage(
             comments: comments,
+            pinned: pinned,
             nextCursor: body.cursor.next,
             isEnd: body.cursor.is_end,
             allCount: body.cursor.all_count
