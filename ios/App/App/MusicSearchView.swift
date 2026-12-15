@@ -78,26 +78,19 @@ struct MusicSearchView: View {
     /// suggest 端点；提交后清空，让位给结果列表。
     @State private var suggestions: [String] = []
     @State private var suggestTask: Task<Void, Never>?
-    @State private var chartRows: [BiliRelatedRow] = []
-    @State private var chartLoaded = false
-    @State private var chartLoading = false
-    @State private var chartFailure = false
-    @State private var chartShowsLatest = false
-    /// 135 音乐区分区榜（ranking/region rid=28）：三态榜单的第三面。
-    /// 旗与 chartShowsLatest 互斥（chip 三选一），由各 chip 点击点同步。
-    @State private var chartShowsRegion = false
-    @State private var regionRows: [BiliSearchItem] = []
-    @State private var regionLoaded = false
-    @State private var regionLoading = false
-    @State private var regionFailure = false
-    @State private var latestRows: [BiliSearchItem] = []
-    @State private var latestLoaded = false
-    /// 最新投稿的子分区（YTM New releases 的风格分档）：tids 全部来自
-    /// 探针实测——235/198 老分区表已漂到运动区，硬编码旧表会混进篮球。
-    @State private var latestTids: UInt64 = 28
-    @State private var latestLoading = false
-    @State private var latestFailure = false
-    @State private var latestTask: Task<Void, Never>?
+    private enum Chart: String, CaseIterable {
+        case hot = "热门榜"
+        case region = "音乐区榜"
+    }
+
+    private struct ChartRow {
+        let item: BiliSearchItem
+        let cid: UInt64?
+    }
+
+    @State private var chart: Chart = .hot
+    @State private var charts: [Chart: [ChartRow]] = [:]
+    @State private var failedChart: Chart?
     @FocusState private var fieldFocused: Bool
     /// feat 147 语音搜索面：麦克风按钮 → 识别会话 → cleanup 落词的同片
     /// 三个状态。CI 模拟器没有麦克风，种子走 harnessVoiceTranscript 在
@@ -115,34 +108,6 @@ struct MusicSearchView: View {
     @State private var identifyTask: Task<Void, Never>?
     /// feat 186 识曲历史：入口在识曲按钮旁的历史按钮，sheet 呈现。
     @State private var showSongMatchHistory = false
-
-    /// 最新投稿子分区（YTM New releases 的风格分档）。tids 探针实测
-    /// （kw=音乐+pubdate，typename 与标签吻合才收录）：28 全部/31 翻
-    /// 唱/59 演奏/29 音乐现场/30 VOCALOID；235/198/199 在 2026 分区
-    /// 改版后返回篮球/街舞/明星舞蹈，不照旧分区表硬编码。
-    private enum LatestZone: CaseIterable {
-        case all, cover, perform, live, vocaloid
-
-        var tids: UInt64 {
-            switch self {
-            case .all: return 28
-            case .cover: return 31
-            case .perform: return 59
-            case .live: return 29
-            case .vocaloid: return 30
-            }
-        }
-
-        var label: String {
-            switch self {
-            case .all: return "全部"
-            case .cover: return "翻唱"
-            case .perform: return "演奏"
-            case .live: return "现场"
-            case .vocaloid: return "VOCALOID"
-            }
-        }
-    }
 
     private func recordSearch() {
         let updated = LocalSearchHistory.updated(searchHistory, with: query)
@@ -802,97 +767,42 @@ struct MusicSearchView: View {
             }
             Section {
                 ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    chartChip("热门榜", selected: !chartShowsLatest && !chartShowsRegion) {
-                        guard chartShowsLatest || chartShowsRegion else { return }
-                        chartShowsLatest = false
-                        chartShowsRegion = false
+                    HStack(spacing: 8) {
+                        ForEach(Chart.allCases, id: \.self) { option in
+                            chartChip(option.rawValue, selected: chart == option) {
+                                guard chart != option else { return }
+                                openingVideo = nil
+                                chart = option
+                            }
+                        }
                     }
-                    // 135 音乐区分区榜：ranking/region rid=28 的周榜
-                    // （day=1 实测行数最多），免签端点，行无 cid 走兜底链。
-                    chartChip("音乐区榜", selected: chartShowsRegion) {
-                        guard !chartShowsRegion else { return }
-                        chartShowsRegion = true
-                        chartShowsLatest = false
-                        if !regionLoaded && !regionLoading { loadRegion() }
-                    }
-                }
                 }
                 .listRowBackground(Color.clear)
 
-                if chartShowsRegion {
-                    if regionLoading {
-                        ProgressView("正在加载分区榜")
-                    } else if regionFailure {
-                        Button("重试加载分区榜") {
-                            regionFailure = false
-                            loadRegion()
-                        }
-                    } else if regionRows.isEmpty {
-                        Text("分区榜暂无内容").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(regionRows.prefix(20), id: \.bvid) { item in
-                            chartRow(item, cid: nil)
-                        }
+                if let rows = charts[chart] {
+                    if rows.isEmpty {
+                        Text("\(chart.rawValue)暂无内容").foregroundStyle(.secondary)
                     }
-                } else if chartShowsLatest {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(LatestZone.allCases, id: \.tids) { zone in
-                                chartChip(zone.label, selected: latestTids == zone.tids) {
-                                    if zone.tids != latestTids { loadLatest(tids: zone.tids) }
-                                }
-                            }
-                        }
-                        .padding(.vertical, 2)
+                    ForEach(rows, id: \.item.bvid) { row in
+                        searchRow(row.item, cid: row.cid, album: chart.rawValue)
                     }
-                    .listRowBackground(Color.clear)
-
-                    if latestLoading {
-                        ProgressView("正在加载投稿")
-                    } else if latestFailure {
-                        Button("重试加载投稿") { loadLatest(tids: latestTids) }
-                    } else if latestRows.isEmpty {
-                        Text("暂无投稿").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(latestRows.prefix(20), id: \.bvid) { item in
-                            chartRow(item, cid: nil)
-                        }
-                    }
+                } else if failedChart == chart {
+                    Button("重试加载\(chart.rawValue)") { failedChart = nil }
                 } else {
-                    if chartLoading || (!chartLoaded && !chartFailure) {
-                        ProgressView("正在加载热门榜")
-                    } else if chartFailure {
-                        Button("重试加载热门榜") {
-                            chartFailure = false
-                            Task { await loadChart() }
-                        }
-                    } else if chartRows.isEmpty {
-                        Text("热门榜暂无内容").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(chartRows.prefix(20), id: \.item.bvid) { row in
-                            chartRow(row.item, cid: row.cid)
-                        }
-                    }
+                    ProgressView("正在加载\(chart.rawValue)")
+                        .task(id: chart) { await loadChart(chart) }
                 }
             }
         }
-        .task { await loadChart() }
-        // 135 分区榜种子自驱：probe 够不到视图本地 @State chip，所以
-        // 侧门在出现即跑的消费点直接掀 region 面——armed 即翻旗+触发
-        // loadRegion（loadRegion 内消费一次即清）。
-        .task {
-            if player.harnessRegionRankRows != nil {
-                chartShowsRegion = true
-                chartShowsLatest = false
-                loadRegion()
+        .onAppear {
+            if let seeds = player.harnessRegionRankRows {
+                player.harnessRegionRankRows = nil
+                charts[.region] = seeds.map { ChartRow(item: $0, cid: nil) }
+                chart = .region
             }
         }
     }
 
-    /// 榜单区排序 chip：同 orderChips 的 Capsule 语言（白字白底选中态、
-    /// fixedSize 防压缩 chip 里 CJK 字形消失），tap 即切模式；「最新」
-    /// 首切触发懒加载。
     private func chartChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
@@ -908,70 +818,23 @@ struct MusicSearchView: View {
         .accessibilityLabel(selected ? "\(title)（当前）" : title)
     }
 
-    private func loadChart() async {
-        guard !chartLoaded, !chartLoading else { return }
-        chartLoading = true
-        defer { chartLoading = false }
+    private func loadChart(_ requested: Chart) async {
+        guard requested == chart, charts[requested] == nil else { return }
         do {
-            let fetched = try await BiliDirectClient.shared.rankingChart()
+            let rows: [ChartRow]
+            switch requested {
+            case .hot:
+                let items = try await BiliDirectClient.shared.rankingChart()
+                rows = items.prefix(20).map { ChartRow(item: $0.item, cid: $0.cid) }
+            case .region:
+                let items = try await BiliDirectClient.shared.regionRanking()
+                rows = items.prefix(20).map { ChartRow(item: $0, cid: nil) }
+            }
             guard !Task.isCancelled else { return }
-            chartRows = fetched
-            chartLoaded = true
+            charts[requested] = rows
         } catch {
             guard !Task.isCancelled else { return }
-            chartFailure = true
-        }
-    }
-
-    private func chartRow(_ item: BiliSearchItem, cid: UInt64?) -> some View {
-        searchRow(item, cid: cid, album: chartShowsRegion ? "音乐区榜" : "热门榜")
-    }
-
-    /// 135 分区榜拉取：免签端点无 wbi 无降级腿，失败/空数组都归
-    /// regionFailure 渲染重试面，与 loadLatest 的 Task 包装同款。
-    /// harnessRegionRankRows 侧门：armed before presentation，这里消费
-    /// 一次即清，真网络腿不碰。
-    private func loadRegion() {
-        guard !regionLoaded, !regionLoading else { return }
-        regionLoading = true
-        Task {
-            defer { regionLoading = false }
-            if let seeds = player.harnessRegionRankRows {
-                player.harnessRegionRankRows = nil
-                regionRows = seeds
-                regionLoaded = true
-                return
-            }
-            do {
-                let rows = try await BiliDirectClient.shared.regionRanking()
-                guard !Task.isCancelled else { return }
-                regionRows = rows
-                regionLoaded = true
-            } catch {
-                guard !Task.isCancelled else { return }
-                regionFailure = true
-            }
-        }
-    }
-
-    private func loadLatest(tids: UInt64) {
-        latestTask?.cancel()
-        latestTids = tids
-        latestLoaded = false
-        latestRows = []
-        latestFailure = false
-        latestLoading = true
-        latestTask = Task {
-            do {
-                let rows = try await BiliDirectClient.shared.latestZone(tids: tids)
-                guard !Task.isCancelled else { return }
-                latestRows = rows
-                latestLoaded = true
-            } catch {
-                guard !Task.isCancelled else { return }
-                latestFailure = true
-            }
-            latestLoading = false
+            failedChart = requested
         }
     }
 
