@@ -9,6 +9,8 @@ struct HomeFeedView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     speedDialShelf
                     startTiles
+                    let forgotten = forgottenTracks
+                    if !forgotten.isEmpty { forgottenShelf(forgotten) }
                     let recent = recentTracks
                     if !recent.isEmpty { recentShelf(recent) }
                     if !player.playlists.isEmpty { playlistShelf }
@@ -143,6 +145,59 @@ struct HomeFeedView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("快乐开始")
+    }
+
+    // MARK: - 久未听的点赞 shelf
+
+    /// Liked tracks whose last play is older than the plan's threshold,
+    /// ordered stale-first. Resolution goes through the history store —
+    /// the plan only admits bvids that have a last-played timestamp, so
+    /// every survivor resolves there; unplayed likes never enter.
+    private var forgottenTracks: [DemoTrack] {
+        let bvids = ForgottenFavoritesPlan.forgottenBvids(
+            liked: player.likedBvids,
+            lastPlayed: player.lastPlayedTable,
+            now: Date().timeIntervalSince1970)
+        return Array(bvids.lazy.compactMap { player.historyTrack(bvid: $0) }.prefix(12))
+    }
+
+    private func forgottenShelf(_ tracks: [DemoTrack]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("久未听的点赞")
+                .font(.title3.weight(.bold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(tracks, id: \.bvid) { track in
+                        Button {
+                            Task { await player.playLibraryTrack(track) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                CachedArtwork(url: track.artworkURL) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Color.gray.opacity(0.3)
+                                }
+                                .frame(width: 132, height: 132)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                Text(player.displayName(for: track))
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(Color.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Text(track.artist)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 132)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("久未听的点赞")
     }
 
     // MARK: - 最近播放 shelf

@@ -470,6 +470,7 @@ final class MusicPlayerModel {
         danmakuBlockedSenders = LocalDanmakuBlockedSenderStore.blockedSenders()
         favoriteComments = LocalFavoriteCommentStore.records()
         recentBvids = LocalPlayHistory.recentBvids()
+        lastPlayedTable = LocalPlayHistory.all()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
         preferredVideoQuality = LocalQualityStore.quality()
         preferredAudioQuality = LocalAudioQualityStore.quality()
@@ -1213,6 +1214,7 @@ final class MusicPlayerModel {
         defaults.set(history, forKey: LocalPlayHistory.storageKey)
         playCounts = LocalPlayCounter.counts()
         recentBvids = LocalPlayHistory.recentBvids()
+        lastPlayedTable = LocalPlayHistory.all()
     }
 
     func harnessRestoreRecap(storedTally: Any?, storedHistory: Any?,
@@ -1224,6 +1226,7 @@ final class MusicPlayerModel {
         else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
         playCounts = mirrorCounts
         recentBvids = mirrorRecent
+        lastPlayedTable = LocalPlayHistory.all()
     }
 
     /// Test-only entries for the 26-history-page probe: seeds the
@@ -1235,6 +1238,7 @@ final class MusicPlayerModel {
     func harnessSeedHistoryPage(entries: [String: Double]) {
         UserDefaults.standard.set(entries, forKey: LocalPlayHistory.storageKey)
         recentBvids = LocalPlayHistory.recentBvids()
+        lastPlayedTable = LocalPlayHistory.all()
     }
 
     func harnessRestoreHistoryPage(storedHistory: Any?, storedPics: Any? = nil, mirrorRecent: [String]) {
@@ -1246,6 +1250,7 @@ final class MusicPlayerModel {
         if let storedPics { defaults.set(storedPics, forKey: LocalPlayHistory.picsKey) }
         else { defaults.removeObject(forKey: LocalPlayHistory.picsKey) }
         recentBvids = mirrorRecent
+        lastPlayedTable = LocalPlayHistory.all()
     }
 
     /// Test-only supermix seeding: writes the like store and the play
@@ -1472,6 +1477,7 @@ final class MusicPlayerModel {
             seeded += 1
         }
         recentBvids = LocalPlayHistory.recentBvids()
+        lastPlayedTable = LocalPlayHistory.all()
         note("history seeded n=\(seeded)")
         print("HARNESS history seeded n=\(seeded)"); fflush(stdout)
     }
@@ -2303,6 +2309,7 @@ final class MusicPlayerModel {
     func clearPlayHistory() {
         LocalPlayHistory.clearAll()
         recentBvids.removeAll()
+        lastPlayedTable.removeAll()
         recentParts.removeAll()
         note("history cleared")
     }
@@ -2314,6 +2321,7 @@ final class MusicPlayerModel {
     func removePlayHistory(bvid: String) {
         LocalPlayHistory.remove(bvid: bvid)
         recentBvids.removeAll { $0 == bvid }
+        lastPlayedTable[bvid] = nil
         recentParts[bvid] = nil
         note("history removed \(bvid)")
     }
@@ -2327,6 +2335,7 @@ final class MusicPlayerModel {
         guard LocalPlayHistory.record(bvid: bvid, cid: cid, at: date, title: title, pic: pic) else { return }
         recentParts[bvid] = cid
         recentBvids = LocalPlayHistory.recentBvids()
+        lastPlayedTable = LocalPlayHistory.all()
         note("history restored \(bvid)")
     }
 
@@ -3664,6 +3673,9 @@ final class MusicPlayerModel {
     /// keeps init's early self-calls legal before the load line.
     private(set) var recentBvids: [String] = []
     private(set) var recentParts = LocalPlayHistory.partSnapshots()
+    /// bvid→末次播放时间戳镜像,久未听的点赞 shelf 按陈旧度排序用;
+    /// 刷新点与 recentBvids 严格同位,两条镜像永不脱节。
+    private(set) var lastPlayedTable: [String: Double] = [:]
 
     func historyTrack(bvid: String) -> DemoTrack? {
         libraryTrack(bvid: bvid, cid: recentParts[bvid])
@@ -4567,6 +4579,8 @@ final class MusicPlayerModel {
         let bvid = track.bvid
         playCounts[bvid] = LocalPlayCounter.increment(bvid: bvid)
         if LocalPlayHistory.record(bvid: bvid, cid: track.cid, title: track.title, pic: track.artworkURL.absoluteString) {
+            // 末次播放时间戳镜像走同一条 record 成功门,不重读全表。
+            lastPlayedTable[bvid] = Date().timeIntervalSince1970
             if track.cid > 0 { recentParts[bvid] = track.cid }
             if recentBvids.first != bvid {
                 recentBvids.removeAll { $0 == bvid }

@@ -5730,6 +5730,38 @@ struct CorePlaybackTests {
         precondition(SpeedDialPlan.tiles(playlists: rackLists, isPinned: { _ in true }).first?.name == "歌单0", "the cap keeps the caller's head")
         precondition(SpeedDialPlan.tiles(playlists: Array(dialLists.prefix(2)), isPinned: dialPinned.contains).count == 1, "under the cap nothing is invented")
 
+        // Forgotten favorites: a liked track whose last play is older than
+        // the threshold surfaces stale-first. Each rule gets its own
+        // scenario — the like gate, the played gate, the threshold's two
+        // sides, and the stale-first ordering — so one fixture never
+        // satisfies several rules at once.
+        let favNow = 1_800_000_000.0
+        let day = 86_400.0
+        precondition(
+            ForgottenFavoritesPlan.forgottenBvids(liked: ["old1"], lastPlayed: ["old1": favNow - 40 * day], now: favNow) == ["old1"],
+            "a stale liked track enters")
+        precondition(
+            ForgottenFavoritesPlan.forgottenBvids(liked: [], lastPlayed: ["old1": favNow - 40 * day], now: favNow).isEmpty,
+            "a played track that is not liked never enters")
+        precondition(
+            ForgottenFavoritesPlan.forgottenBvids(liked: ["fresh"], lastPlayed: ["fresh": favNow - 5 * day], now: favNow).isEmpty,
+            "a recently played like never enters")
+        precondition(
+            ForgottenFavoritesPlan.forgottenBvids(liked: ["ghost"], lastPlayed: [:], now: favNow).isEmpty,
+            "a like with no play history never enters")
+        precondition(
+            ForgottenFavoritesPlan.forgottenBvids(liked: ["edge"], lastPlayed: ["edge": favNow - 30 * day], now: favNow) == ["edge"],
+            "exactly at the threshold is inclusive")
+        precondition(
+            ForgottenFavoritesPlan.forgottenBvids(liked: ["edge"], lastPlayed: ["edge": favNow - 30 * day + 1], now: favNow).isEmpty,
+            "one second inside the threshold stays out")
+        let favLiked = ["b", "a", "c", "d", "e"]
+        let favTable = ["a": favNow - 35 * day, "b": favNow - 40 * day, "c": favNow - 5 * day,
+                        "d": favNow - 30 * day, "e": favNow - 32 * day, "skip": favNow - 99 * day]
+        precondition(
+            ForgottenFavoritesPlan.forgottenBvids(liked: favLiked, lastPlayed: favTable, now: favNow) == ["b", "e", "a", "d"],
+            "stale-first ordering ignores the caller's order and stray rows")
+
         // Comments decode: reply/main's page shape — replies may be null on
         // an empty archive, cursor carries pagination, and the relative time
         // comes from an injected now so the assertion is deterministic.
