@@ -1065,13 +1065,10 @@ struct VideoFullscreenView: View {
                                             duration: model.duration, width: 1, offset: armed)
                 model.note("scrub drill armed")
             }
-            // feat 95 截图: prime the pixel sink at presentation so the
-            // capture button's first tap finds a decoded buffer at the
-            // clock (an output bolted on at tap time can copy nil).
-            // Re-attachment after a track swap is handled inside
-            // attachFrameOutput.
-            model.attachFrameOutput()
+            model.beginFrameCapture()
         }
+        .onDisappear { model.endFrameCapture() }
+        .overlay { PlayerToast().environment(model) }
     }
 
     private var videoGestureSurface: some View {
@@ -1182,10 +1179,6 @@ struct VideoFullscreenView: View {
                 }
                 .accessibilityLabel("弹幕设置")
                 Button {
-                    // feat 95 截图: the tap samples the pixel sink and
-                    // raises the share overlay in one shot. A nil return
-                    // (empty sink) stays silent above the video — the note
-                    // chain is the failure channel, not a broken toast.
                     model.captureVideoFrame()
                 } label: {
                     Image(systemName: "camera.viewfinder")

@@ -1472,6 +1472,7 @@ final class MusicPlayerModel {
         itemWatchers[slot] = nil
         if player === activePlayer { seekRequest = nil }
         player.currentItem?.cancelPendingSeeks()
+        if slot == .video { frameCapture?.bind(item) }
         player.replaceCurrentItem(with: item)
         guard let item else {
             mountedStreams[slot] = nil
@@ -1974,52 +1975,27 @@ final class MusicPlayerModel {
     /// (probe bodies reach only model surface, never view-local state).
     var capturedFrame: UIImage?
 
-    /// The pixel sink attached to the current item. Recreated per item:
-    /// copyPixelBuffer only yields buffers this output itself saw decode
-    /// for that item, so an item swap orphans the old sink.
-    private var frameOutput: AVPlayerItemVideoOutput?
+    @ObservationIgnored private var frameCapture: VideoFrameCapture?
 
-    /// Attach the pixel sink to the current item (idempotent — the
-    /// fullscreen cover's onAppear and the capture button both call
-    /// this). Attached early, the player keeps a decode queue primed for
-    /// the output; a sink bolted on at capture time can find nothing at
-    /// the clock and copy nil.
-    func attachFrameOutput() {
-        guard let item = videoPlayer.currentItem else { return }
-        if let output = frameOutput, item.outputs.contains(output) { return }
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-        ])
-        item.add(output)
-        frameOutput = output
+    func beginFrameCapture() {
+        if frameCapture == nil { frameCapture = VideoFrameCapture() }
+        frameCapture?.bind(videoPlayer.currentItem)
     }
 
-    /// feat 95 截图: sample the pixel sink at the player's current clock
-    /// and park the UIImage in capturedFrame for the share overlay.
-    /// Returns the image so the button can distinguish the empty sink;
-    /// the note chain (the core filename formatter's clock half) is the
-    /// probe channel, the overlay itself the user-visible surface.
+    func endFrameCapture() {
+        frameCapture?.bind(nil)
+        frameCapture = nil
+        capturedFrame = nil
+    }
+
     @discardableResult
     func captureVideoFrame() -> UIImage? {
-        attachFrameOutput()
-        guard let output = frameOutput, videoPlayer.currentItem != nil else {
-            note("frame capture failed: no sink")
+        guard mode == .video, seekRequest == nil, let image = frameCapture?.image() else {
+            showAppendToast("当前画面还未就绪，请稍后再试")
             return nil
         }
-        let now = videoPlayer.currentTime()
-        guard let buffer = output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: nil) else {
-            note("frame capture failed: no buffer")
-            return nil
-        }
-        let ciImage = CIImage(cvPixelBuffer: buffer)
-        let context = CIContext(options: [.workingColorSpace: NSNull()])
-        guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else {
-            note("frame capture failed: render")
-            return nil
-        }
-        let image = UIImage(cgImage: cgImage)
         capturedFrame = image
-        note("frame captured " + FrameCapture.fileName(bvid: track.bvid, seconds: elapsedSeconds))
+        note("frame captured " + FrameCapture.fileName(bvid: track.bvid, seconds: livePlaybackSeconds))
         return image
     }
 

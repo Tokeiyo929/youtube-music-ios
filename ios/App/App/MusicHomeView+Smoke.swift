@@ -4358,7 +4358,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         await player.playLibraryShuffled(indices: Array(0..<player.queue.count))
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        // 呈现腿: 全屏后 onAppear 走 attachFrameOutput priming sink, 再等
+        // 呈现腿: 全屏后 onAppear 走 beginFrameCapture, 再等
         // 一拍让首帧渲染进 output。
         isVideoFullscreen = true
         try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -4366,7 +4366,6 @@ extension MusicHomeView {
         let frame = player.captureVideoFrame()
         if let frame = frame {
             print("HARNESS frameProbe: captured size=\(frame.size.width)x\(frame.size.height)"); fflush(stdout)
-            player.capturedFrame = frame
         } else {
             print("HARNESS frameProbe: capture returned nil"); fflush(stdout)
         }
