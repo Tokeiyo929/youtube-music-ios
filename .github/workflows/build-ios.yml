@@ -3,6 +3,12 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      ipa_only:
+        description: Build only the unsigned device IPA without credentials, tests or publication
+        required: false
+        type: boolean
+        default: false
 jobs:
   build:
     runs-on: macos-15
@@ -11,6 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Bake B站 credentials from secrets
+        if: ${{ !inputs.ipa_only }}
         env:
           BILI_SESSDATA: ${{ secrets.BILI_SESSDATA }}
           BILI_JCT: ${{ secrets.BILI_JCT }}
@@ -29,6 +36,7 @@ jobs:
           print("baked credentials present:", bool(os.environ.get("BILI_SESSDATA", "").strip()))
           PY
       - name: Core playback self test
+        if: ${{ !inputs.ipa_only }}
         timeout-minutes: 5
         run: |
           mkdir -p build
@@ -45,11 +53,13 @@ jobs:
           name: youtube-music-unsigned-ipa
           path: youtube-music-unsigned.ipa
       - name: Build simulator app
+        if: ${{ !inputs.ipa_only }}
         working-directory: ios/App
         run: |
           UDID=$(xcrun simctl list devices available | grep -m1 'iPhone' | sed -E 's/.*\(([A-F0-9-]{36})\).*/\1/')
           xcodebuild -project App.xcodeproj -scheme YouTubeMusic -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build
       - name: Simulator smoke and self test
+        if: ${{ !inputs.ipa_only }}
         working-directory: .
         run: |
           UDID=$(xcrun simctl list devices available | grep -m1 'iPhone' | sed -E 's/.*\(([A-F0-9-]{36})\).*/\1/')
@@ -65,6 +75,7 @@ jobs:
           bash tests/run_simulator_tests.sh "$UDID" autotest
           bash tests/run_simulator_tests.sh "$UDID" smoke
       - name: iPad split evidence (31-ipad-split)
+        if: ${{ !inputs.ipa_only }}
         working-directory: .
         run: |
           IPAD=$(xcrun simctl list devices available | grep -m1 'iPad' | sed -E 's/.*\(([A-F0-9-]{36})\).*/\1/')
@@ -84,7 +95,7 @@ jobs:
           xcrun simctl install "$IPAD" ios/App/build/Build/Products/Debug-iphonesimulator/YouTubeMusic.app
           bash tests/run_simulator_tests.sh "$IPAD" ipad31
       - name: Upload simulator evidence
-        if: always()
+        if: always() && !inputs.ipa_only
         uses: actions/upload-artifact@v4
         with:
           name: youtube-music-simulator-evidence
@@ -97,7 +108,7 @@ jobs:
             ipad31-console.txt
           if-no-files-found: ignore
       - name: Publish IPA release
-        if: github.ref == 'refs/heads/master'
+        if: github.ref == 'refs/heads/master' && !inputs.ipa_only
         run: gh release create "ipa-${{ github.run_number }}" youtube-music-unsigned.ipa --title "YouTube Music IPA build ${{ github.run_number }}" --notes "Unsigned IPA and simulator smoke evidence"
         env:
           GH_TOKEN: ${{ github.token }}
