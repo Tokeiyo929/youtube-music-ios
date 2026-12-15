@@ -322,7 +322,7 @@ final class MusicPlayerModel {
             let clamped = min(max(volume, 0), 1)
             if clamped != volume { volume = clamped }
             LocalVolumeStore.save(Double(clamped))
-            syncPlayerVolume(factor: 1)
+            syncPlayerVolume()
         }
     }
     /// feat 59 响度均衡开关 (settings Toggle, LocalLoudnessPrefStore 持久化,
@@ -1602,7 +1602,8 @@ final class MusicPlayerModel {
         playbackState.setLyricOffset(LocalLyricOffsetStore.offset(bvid: track.bvid))
     }
 
-    private func prepareTrack(_ target: DemoTrack) {
+    private func prepareTrack(_ target: DemoTrack, fadeIn: Bool = false) {
+        trackFade = fadeIn && crossfadeSeconds > 0 ? .rising : .steady
         trackSelection = UUID()
         playbackLookup = nil
         cancelStreamLoad()
@@ -1634,7 +1635,7 @@ final class MusicPlayerModel {
         // feat 59 响度均衡换曲重算: 新曲增益取 LocalLoudnessStore, 未测恒 1;
         // 重写经咽喉 (此曲暂暂停挂载, 写入零副作用, 与旧曲尾态解耦)。
         loudnessAmp = LocalLoudnessStore.linearAmp(bvid: target.bvid, cid: target.cid, enabled: isLoudnessNormalizationOn)
-        syncPlayerVolume(factor: 1)
+        syncPlayerVolume()
         let cached = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
         if !target.isLocal, StreamCache.has(cached) {
             replaceItem(AVPlayerItem(url: cached), on: audioPlayer, label: "audio")
@@ -1789,9 +1790,8 @@ final class MusicPlayerModel {
         videoPlayer.pause()
         stopSyncTimer()
         isBuffering = false
-        isCrossfadeFadingOut = false
-        isCrossfadeFadingIn = false
-        restoreCrossfadeLoudness()
+        trackFade = .steady
+        syncPlayerVolume()
         updateNowPlaying()
     }
 
@@ -2202,22 +2202,10 @@ final class MusicPlayerModel {
         }
     }
 
-    func play(at index: Int, startAt seconds: Double? = nil) async {
+    func play(at index: Int, startAt seconds: Double? = nil, fadeIn: Bool = false) async {
         guard queue.indices.contains(index) else { return }
-        // The handoff consumes a running fade-out and, when one was live (a
-        // natural end), opens the incoming track with the fade-in ramp
-        // pinned at silence; a plain pick mid-track hard-cuts at full
-        // loudness, like YTM's crossfade.
-        let wasFadingOut = isCrossfadeFadingOut
-        isCrossfadeFadingOut = false
-        isCrossfadeFadingIn = wasFadingOut
-        if wasFadingOut {
-            syncPlayerVolume(factor: 0)
-        } else {
-            restoreCrossfadeLoudness()
-        }
         selectQueueIndex(index)
-        prepareTrack(queue[index])
+        prepareTrack(queue[index], fadeIn: fadeIn)
         rememberTracks([track])
         note("switch \(track.bvid)")
         if let seconds { seek(to: seconds) }
@@ -4573,13 +4561,9 @@ final class MusicPlayerModel {
     /// own end is a no-op, so the explicit seek is what makes it actually loop.
     /// Other modes follow the pure repeatAdvance decision, nil meaning stop.
     private func handleTrackEnd() {
-        stopSyncTimer()
+        let fadeIn = trackFade == .falling
         playbackState.seek(progress: 1)
-        playbackState.pause()
-        audioPlayer.pause()
-        videoPlayer.pause()
-        updateNowPlaying()
-        // 播完本曲 beats every advance path, including repeat-one replay.
+        pausePlayback()
         if isStopAfterTrackArmed {
             isStopAfterTrackArmed = false
             note("stopped after track")
@@ -4588,28 +4572,25 @@ final class MusicPlayerModel {
         if repeatMode == .one {
             countedSelection = nil
             seek(to: 0)
+            if fadeIn {
+                trackFade = .rising
+                syncPlayerVolume()
+            }
             startPlayback()
             updateNowPlaying()
             return
         }
         let selection = trackSelection
         Task {
-            guard trackSelection == selection, !isPlaying else { return }
+            guard trackSelection == selection, !isPlaying, progress >= 1 else { return }
             if let next = automaticNext(mode: repeatMode) {
-                await play(at: next)
-                return
-            }
-            if isRadioOn, repeatMode == .off {
+                await play(at: next, fadeIn: fadeIn)
+            } else if isRadioOn, repeatMode == .off {
                 await extendQueueWithRadio()
-                guard trackSelection == selection, !isPlaying, isRadioOn, repeatMode == .off else { return }
-                if let next = automaticNext(mode: .off) {
-                    await play(at: next)
-                    return
-                }
+                guard trackSelection == selection, !isPlaying, progress >= 1,
+                      isRadioOn, repeatMode == .off, let next = automaticNext(mode: .off) else { return }
+                await play(at: next, fadeIn: fadeIn)
             }
-            isCrossfadeFadingOut = false
-            isCrossfadeFadingIn = false
-            restoreCrossfadeLoudness()
         }
     }
 
@@ -4759,9 +4740,8 @@ final class MusicPlayerModel {
         requestedStartTime = nil
         playbackState.sync(seconds: target)
         seekActivePlayer()
-        isCrossfadeFadingOut = false
-        isCrossfadeFadingIn = false
-        restoreCrossfadeLoudness()
+        trackFade = .steady
+        syncPlayerVolume()
         updateNowPlaying()
     }
 
@@ -5032,9 +5012,8 @@ final class MusicPlayerModel {
             LocalCrossfadeStore.save(seconds: crossfadeSeconds)
             // A span change ends any live ramp cleanly at full loudness;
             // the next natural end picks the new span up.
-            isCrossfadeFadingOut = false
-            isCrossfadeFadingIn = false
-            restoreCrossfadeLoudness()
+            trackFade = .steady
+            syncPlayerVolume()
             note("crossfade → \(PlaybackState.crossfadeLabel(crossfadeSeconds))")
         }
     }
@@ -5124,7 +5103,7 @@ final class MusicPlayerModel {
             guard let self, self.track.mediaID == target.mediaID else { return }
             self.loudnessAmp = LocalLoudnessStore.linearAmp(
                 bvid: target.bvid, cid: target.cid, enabled: self.isLoudnessNormalizationOn)
-            self.syncPlayerVolume(factor: 1)
+            self.syncPlayerVolume()
         }
     }
 
@@ -5141,12 +5120,10 @@ final class MusicPlayerModel {
 
     // MARK: Sleep timer (YouTube Music's overflow menu)
 
-    private(set) var sleepDeadline: Date?
+    private(set) var sleepDeadline: Date? {
+        didSet { syncPlayerVolume() }
+    }
     private var sleepTimer: Timer?
-    /// Set once the deadline is inside the fade span and the players' live
-    /// volume has started ramping down. The fade bypasses the `volume`
-    /// property on purpose — the persisted loudness must survive the nap.
-    private var isSleepFadeActive = false
     /// Bilibili's 播完本曲 option: no fixed deadline, playback pauses when
     /// the current track ends instead of advancing. Mutually exclusive with
     /// the minute-based timer — arming one disarms the other.
@@ -5159,7 +5136,6 @@ final class MusicPlayerModel {
     func setSleepTimer(minutes: Double?) {
         sleepTimer?.invalidate()
         sleepTimer = nil
-        restoreSleepFade()
         if minutes != nil, isStopAfterTrackArmed {
             isStopAfterTrackArmed = false
         }
@@ -5178,57 +5154,23 @@ final class MusicPlayerModel {
         }
     }
 
-    /// Per-second sleep check: inside the fade span the players' live volume
-    /// ramps down (without touching the persisted `volume`), and at the
-    /// deadline the timer fires and playback pauses.
     private func sleepTick() {
-        guard let deadline = sleepDeadline else {
-            sleepTimer?.invalidate()
-            sleepTimer = nil
-            return
+        guard let remaining = sleepDeadline?.timeIntervalSinceNow else { return }
+        if remaining <= 0 {
+            if isPlaying { pausePlayback() }
+            setSleepTimer(minutes: nil)
+            note("sleep timer fired")
+        } else if remaining <= PlaybackState.sleepFadeSpan {
+            syncPlayerVolume()
         }
-        let remaining = deadline.timeIntervalSinceNow
-        guard remaining > 0 else {
-            restoreSleepFade()
-            sleepTimerFired()
-            return
-        }
-        guard remaining <= PlaybackState.sleepFadeSpan else { return }
-        if !isSleepFadeActive {
-            isSleepFadeActive = true
-            note("sleep fade \(Int(PlaybackState.sleepFadeSpan))s")
-        }
-        syncPlayerVolume(factor: Float(PlaybackState.fadeVolume(secondsRemaining: remaining, fadeSpan: PlaybackState.sleepFadeSpan)))
-    }
-
-    /// Ends a running fade by handing the players their persisted loudness
-    /// back. No-op when nothing was fading.
-    private func restoreSleepFade() {
-        guard isSleepFadeActive else { return }
-        isSleepFadeActive = false
-        syncPlayerVolume(factor: 1)
     }
 
     /// The 播完本曲 arm/cancel; true pauses at this track's natural end.
     func setStopAfterTrack(_ on: Bool) {
         guard isStopAfterTrackArmed != on else { return }
         isStopAfterTrackArmed = on
-        if on {
-            sleepTimer?.invalidate()
-            sleepTimer = nil
-            restoreSleepFade()
-            sleepDeadline = nil
-        }
+        if on { setSleepTimer(minutes: nil) }
         note(on ? "stop after track" : "stop-after off")
-    }
-
-    private func sleepTimerFired() {
-        sleepTimer?.invalidate()
-        sleepTimer = nil
-        restoreSleepFade()
-        sleepDeadline = nil
-        if isPlaying { pausePlayback() }
-        note("sleep timer fired")
     }
 
     /// Menu-side readiness: the 关闭 entry only appears while a timer or
@@ -5236,13 +5178,8 @@ final class MusicPlayerModel {
     var isSleepTimerArmed: Bool { sleepDeadline != nil || isStopAfterTrackArmed }
 
     private var syncTimer: Timer?
-    // 曲间过渡 one-shot arms: the fade-out arms once the remaining timeline
-    // dips inside the span (the 0.5 s sync tick drives both ramps from
-    // there), and the advance that consumes it arms the fade-in. Manual
-    // paths restore full loudness and drop both arms — a ramp is an
-    // automatic-handoff artifact, not a loudness the user picked.
-    private var isCrossfadeFadingOut = false
-    private var isCrossfadeFadingIn = false
+    private enum TrackFade { case steady, rising, falling }
+    @ObservationIgnored private var trackFade = TrackFade.steady
     // Lock-screen integration state; behavior lives in the extension below.
     private var interruptionToken: NSObjectProtocol?
     private var interruptedSelection: UUID?
@@ -5280,54 +5217,35 @@ final class MusicPlayerModel {
         applyCrossfadeRamp(elapsed: seconds)
     }
 
-    /// The 0.5 s sync tick drives both 曲间过渡 ramps: the fade-out arms once
-    /// the remaining timeline dips inside the span and steps down every tick
-    /// (the same linear curve as the sleep-timer fade), while a consumed
-    /// natural end leaves the fade-in armed and the next track's ticks step
-    /// it back to full. Both ramps route through syncPlayerVolume (user
-    /// volume × ramp factor × loudness amp) and never touch the persisted
-    /// volume — the sleep-fade contract. The
-    /// tick's isPlaying guard means a buffering fade-in simply waits until
-    /// audio actually runs, and a resume position already past the span
-    /// saturates to full on the first tick.
     private func applyCrossfadeRamp(elapsed: Double) {
-        guard crossfadeSeconds > 0 else { return }
-        if isCrossfadeFadingIn {
-            let step = PlaybackState.crossfadeInVolume(secondsElapsed: elapsed, span: crossfadeSeconds)
-            if step >= 1 {
-                isCrossfadeFadingIn = false
-                restoreCrossfadeLoudness()
-            } else {
-                syncPlayerVolume(factor: Float(step))
-            }
-            return
+        guard crossfadeSeconds > 0, duration > 0 else { return }
+        if trackFade == .rising, elapsed >= crossfadeSeconds {
+            trackFade = .steady
+            syncPlayerVolume()
         }
-        guard duration > 0 else { return }
-        let remaining = (1 - playbackState.progress) * duration
-        if isCrossfadeFadingOut {
-            let step = PlaybackState.fadeVolume(secondsRemaining: remaining, fadeSpan: crossfadeSeconds)
-            syncPlayerVolume(factor: Float(step))
-            return
+        if trackFade == .steady {
+            guard PlaybackState.shouldStartCrossfade(secondsRemaining: duration - elapsed,
+                                                      span: crossfadeSeconds) else { return }
+            trackFade = .falling
         }
-        guard PlaybackState.shouldStartCrossfade(secondsRemaining: remaining, span: crossfadeSeconds) else { return }
-        isCrossfadeFadingOut = true
-        note("crossfade out (\(PlaybackState.crossfadeLabel(crossfadeSeconds)))")
+        syncPlayerVolume()
     }
 
-    /// feat 59 响度均衡咽喉: 两个 player 的物理音量写入点全数归一到这里,
-    /// 最终值 = 用户音量 × 波形系数 (fade/ramp/step, 满幅恒 1) × 当前曲
-    /// 归一化增益。ramp 期间换曲/切开关会用新 amp 顶掉旧 ramp 值, 下一个
-    /// tick 的 ramp 公式按绝对值续写, 自愈。
-    private func syncPlayerVolume(factor: Float) {
-        let level = volume * factor * loudnessAmp
+    // Every volume update composes the same gains. A loudness measurement,
+    // volume drag or track switch cannot override a running sleep fade.
+    private func syncPlayerVolume() {
+        let transition: Double
+        switch trackFade {
+        case .steady: transition = 1
+        case .rising: transition = PlaybackState.crossfadeInVolume(secondsElapsed: elapsedSeconds, span: crossfadeSeconds)
+        case .falling: transition = PlaybackState.fadeVolume(secondsRemaining: duration - elapsedSeconds, fadeSpan: crossfadeSeconds)
+        }
+        let sleep = sleepDeadline.map {
+            PlaybackState.fadeVolume(secondsRemaining: $0.timeIntervalSinceNow, fadeSpan: PlaybackState.sleepFadeSpan)
+        } ?? 1
+        let level = min(1, volume * loudnessAmp * Float(transition * sleep))
         audioPlayer.volume = level
         videoPlayer.volume = level
-    }
-
-    /// Hands both players their persisted loudness back after any ramp or
-    /// manual path — the same both-player write the volume didSet does.
-    private func restoreCrossfadeLoudness() {
-        syncPlayerVolume(factor: 1)
     }
 
     /// feat 59 响度均衡开关: 持久化 + 当前曲即时重算经咽喉。测量不受开关
@@ -5337,7 +5255,7 @@ final class MusicPlayerModel {
         isLoudnessNormalizationOn = on
         LocalLoudnessPrefStore.save(on)
         loudnessAmp = LocalLoudnessStore.linearAmp(bvid: track.bvid, cid: track.cid, enabled: on)
-        syncPlayerVolume(factor: 1)
+        syncPlayerVolume()
         note(on ? "响度均衡开 (目标 \(Int(LocalLoudnessTargetStore.target())) LUFS)" : "响度均衡关")
     }
 
@@ -5383,7 +5301,7 @@ final class MusicPlayerModel {
         LocalLoudnessTargetStore.save(value)
         loudnessAmp = LocalLoudnessStore.linearAmp(
             bvid: track.bvid, cid: track.cid, enabled: isLoudnessNormalizationOn)
-        syncPlayerVolume(factor: 1)
+        syncPlayerVolume()
         note("响度目标 → \(Int(value)) LUFS")
     }
 }
