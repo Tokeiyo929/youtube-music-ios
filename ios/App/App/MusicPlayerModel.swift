@@ -9,7 +9,7 @@ import Network
 import BackgroundTasks
 
 enum PlayerSheet: Identifiable {
-    case queue, lyrics, cache, shareCard, recap, diagnostics, preferences, account, about
+    case queue, lyrics, cache, recap, diagnostics, preferences, account, about
     case history, liked, favoritesImport, artists, albums, stats
     #if DEBUG
     case fixturePlaylist
@@ -32,7 +32,6 @@ enum PlayerSheet: Identifiable {
         case .queue: "queue"
         case .lyrics: "lyrics"
         case .cache: "cache"
-        case .shareCard: "shareCard"
         case .recap: "recap"
         case .diagnostics: "diagnostics"
         case .preferences: "preferences"
@@ -458,7 +457,6 @@ final class MusicPlayerModel {
         playCounts = LocalPlayCounter.counts()
         UserDefaults.standard.removeObject(forKey: "local_pending_play_reports")
         likedBvids = LocalLikeStore.liked()
-        dislikedBvids = LocalDislikeStore.disliked()
         bilibiliFavBvids = LocalBiliFavStore.favoured()
         trackAliases = LocalAliasStore.all()
         playlistCovers = LocalPlaylistCoverStore.all()
@@ -1353,11 +1351,10 @@ final class MusicPlayerModel {
     }
 
     /// Test-only entry for the smoke tour's share capture: the share chip is
-    /// a SwiftUI Menu holding ShareLink, and a Menu cannot be opened
-    /// programmatically — so the tour presents the same system share sheet
-    /// ShareLink opens, with the same bilibili URL, on the key window's
-    /// topmost view controller. The 11-share capture then freezes the
-    /// sheet's URL preview.
+    /// a ShareLink, and a Menu cannot be opened programmatically — so the
+    /// tour presents the same system share sheet ShareLink opens, with the
+    /// same in-app deep link, on the key window's topmost view controller.
+    /// The 11-share capture then freezes the sheet's URL preview.
     func harnessPresentShare() {
         note("share sheet requested")
         var topVC = UIApplication.shared.connectedScenes
@@ -1375,8 +1372,9 @@ final class MusicPlayerModel {
             chain.append(String(describing: type(of: next)))
             hop = next
         }
-        print("HARNESS share: chain=\(chain.joined(separator: " -> ")) top=\(String(describing: type(of: topVC))) url=\(track.bilibiliURL.absoluteString)"); fflush(stdout)
-        let sheet = UIActivityViewController(activityItems: [track.bilibiliURL], applicationActivities: nil)
+        let shareURL = AppDeepLink.track(track.bvid)
+        print("HARNESS share: chain=\(chain.joined(separator: " -> ")) top=\(String(describing: type(of: topVC))) url=\(shareURL.absoluteString)"); fflush(stdout)
+        let sheet = UIActivityViewController(activityItems: [shareURL], applicationActivities: nil)
         topVC?.present(sheet, animated: true) {
             print("HARNESS share sheet presented"); fflush(stdout)
         }
@@ -2544,8 +2542,7 @@ final class MusicPlayerModel {
         let admitted = Set(PlaybackState.playlistSuggestionAdmissions(
             bvids: rows.map(\.item.bvid),
             existing: Set(playlistTracks(name: name).map(\.bvid)),
-            queued: Set(queue.map(\.bvid)),
-            disliked: dislikedBvids))
+            queued: Set(queue.map(\.bvid))))
         var seen: Set<String> = []
         playlistSuggestions = rows.filter { admitted.contains($0.item.bvid) && seen.insert($0.item.bvid).inserted }
     }
@@ -3598,7 +3595,7 @@ final class MusicPlayerModel {
 
     var dailyMixBvids: [String] {
         PlaybackState.dailyMix(
-            counts: playCounts, liked: likedBvids, disliked: dislikedBvids, recent: recentBvids,
+            counts: playCounts, liked: likedBvids, recent: recentBvids,
             catalogBvids: libraryTracks.map(\.bvid),
             daySeed: Int(Date().timeIntervalSince1970 / 86400) + mixReshuffles, limit: 25
         )
@@ -3633,7 +3630,7 @@ final class MusicPlayerModel {
     /// different orders.
     var supermixBvids: [String] {
         PlaybackState.supermix(
-            counts: playCounts, liked: likedBvids, disliked: dislikedBvids, recent: recentBvids,
+            counts: playCounts, liked: likedBvids, recent: recentBvids,
             related: Array(radioBvids), catalogBvids: libraryTracks.map(\.bvid),
             shuffleSeed: UInt64(bitPattern: Int64(Date().timeIntervalSince1970)) &+ UInt64(supermixRolls), limit: 30
         )
@@ -4260,10 +4257,6 @@ final class MusicPlayerModel {
     /// the source of truth across launches. The inline default keeps init's
     /// early self-calls (lock-screen wiring) legal before the load line.
     private(set) var likedBvids: Set<String> = []
-    /// Thumbs-downed tracks (YouTube Music's 不感兴趣): mirrors
-    /// LocalDislikeStore so SwiftUI observes changes. A dislike unlikes
-    /// and hides the track from the daily mix.
-    private(set) var dislikedBvids: Set<String> = []
     /// Blocked artists (YouTube Music's queue-row 屏蔽歌手): mirrors
     /// LocalBlockedArtistStore so SwiftUI observes changes. The auto-advance
     /// drops their queue rows; a manual skip is never intercepted.
@@ -4371,11 +4364,6 @@ final class MusicPlayerModel {
     func toggleLike(bvid: String) {
         let title = bvid == track.bvid ? track.title : libraryTrack(bvid: bvid)?.title ?? queue.first { $0.bvid == bvid }?.title
         let liked = LocalLikeStore.toggle(bvid, title: title)
-        // Same guarded clear as the playing-row toggle: a like must never
-        // plant a thumbs-down on an undisliked row.
-        if liked, LocalDislikeStore.clearing(bvid) {
-            dislikedBvids = LocalDislikeStore.disliked()
-        }
         likedBvids = LocalLikeStore.liked()
         // 同单赞路径的①指令账目卫生：本地取消即摘账目。
         if !liked { LocalLikeStore.dropSynced(bvid) }
@@ -4406,11 +4394,8 @@ final class MusicPlayerModel {
     /// 72's batch-like (the queue multiselect 点赞 pill): only-add through
     /// the pinned plan — checked rows already liked drop out, so a batch
     /// over liked rows is an empty plan that notes instead of mass-unliking.
-    /// The thumbs-down is deliberately untouched here: the single-row
-    /// toggle's "liking clears the thumbs-down" is a flip, and flipping a
-    /// not-disliked row would add the dislike — the batch keeps to its one
-    /// promise. One store refresh, one precache kick and one sync at the
-    /// end instead of one per row, and one note names the size. feat 185:
+    /// One store refresh, one precache kick and one sync at the end
+    /// instead of one per row, and one note names the size. feat 185:
     /// the batch no longer stays in the local domain — plan rows get a
     /// serial push leg (pushVideoLikes), so 批量点赞 on B站 lands as
     /// likes like the single-row path does.
@@ -4594,43 +4579,6 @@ final class MusicPlayerModel {
         LocalBiliFavStore.clearAll()
         bilibiliFavBvids = []
         print("HARNESS bili fav cleared"); fflush(stdout)
-    }
-
-    var isDisliked: Bool { dislikedBvids.contains(track.bvid) }
-
-    /// Thumbs-down (YouTube Music's 不感兴趣): records the dislike,
-    /// unlikes the track, and — pressing the thumb on the playing track —
-    /// advances to the next one, YTM's skip behavior. Tapping again
-    /// un-dislikes without moving playback.
-    func toggleDislike() {
-        toggleDislike(bvid: track.bvid)
-    }
-
-    /// Thumbs-down from the queue row's long-press menu: any row can be
-    /// disliked, not just the playing one. Only the playing track skips.
-    func toggleDislike(bvid: String) {
-        let disliked = LocalDislikeStore.toggle(bvid)
-        dislikedBvids = LocalDislikeStore.disliked()
-        syncFeedbackActive()
-        if disliked {
-            if likedBvids.contains(bvid) { toggleLike(bvid: bvid) }
-            if bvid == track.bvid {
-                let rowID = currentQueueRowID
-                note("dislike on for current track")
-                Task {
-                    guard currentQueueRowID == rowID, dislikedBvids.contains(bvid) else { return }
-                    if canSkipForward {
-                        await skipForward()
-                    } else {
-                        remotePause()
-                    }
-                }
-            } else {
-                note("disliked a row")
-            }
-        } else {
-            note("dislike off")
-        }
     }
 
     func seekToLyric(seconds: Double) {
@@ -4842,7 +4790,7 @@ final class MusicPlayerModel {
         guard !Task.isCancelled, isRadioOn, queueRevision == revision else { return }
 
         let admitted = Set(PlaybackState.radioAdmissions(
-            bvids: archives.compactMap(\.bvid), queued: Set(queue.map(\.bvid)), disliked: dislikedBvids
+            bvids: archives.compactMap(\.bvid), queued: Set(queue.map(\.bvid))
         ))
         var seen: Set<String> = []
         let candidates = archives.compactMap { archive -> (BiliRelated.Archive, BiliSearchItem)? in
@@ -4858,7 +4806,7 @@ final class MusicPlayerModel {
             }
         }
         guard !Task.isCancelled, isRadioOn, queueRevision == revision else { return }
-        fresh.removeAll { dislikedBvids.contains($0.bvid) || blockedArtists.contains($0.artist) }
+        fresh.removeAll { blockedArtists.contains($0.artist) }
         guard !fresh.isEmpty else {
             note("radio found nothing new")
             return
@@ -5569,15 +5517,10 @@ extension MusicPlayerModel {
             Task { @MainActor in self?.seekRelative(-10) }
             return .success
         }
-        // Lock-screen and headphone thumbs (Apple Music's feedback row):
-        // like toggles the playing track, dislike carries the row's own
-        // semantics — pressing it skips past the track, YTM's gesture.
+        // Lock-screen and headphone thumb (Apple Music's feedback row):
+        // like toggles the playing track.
         center.likeCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.toggleLike() }
-            return .success
-        }
-        center.dislikeCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.toggleDislike() }
             return .success
         }
     }
@@ -5590,12 +5533,11 @@ extension MusicPlayerModel {
         syncLiveActivity()
     }
 
-    /// Mirrors the thumbs into the remote commands' active flags so the
+    /// Mirrors the thumb into the remote command's active flag so the
     /// lock screen renders the like as lit, not just as a tappable button.
     private func syncFeedbackActive() {
         let center = MPRemoteCommandCenter.shared()
         center.likeCommand.isActive = likedBvids.contains(track.bvid)
-        center.dislikeCommand.isActive = dislikedBvids.contains(track.bvid)
     }
 
     func remotePlay() {
@@ -5830,11 +5772,6 @@ extension MusicPlayerModel {
     var isCacheManagerPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.cache.id }
         set { setSheet(.cache, isPresented: newValue) }
-    }
-
-    var isShareCardPresented: Bool {
-        get { presentedSheet?.id == PlayerSheet.shareCard.id }
-        set { setSheet(.shareCard, isPresented: newValue) }
     }
 
     var isRecapPresented: Bool {

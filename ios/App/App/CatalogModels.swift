@@ -685,50 +685,10 @@ enum LocalPlaylistCoverStore {
     }
 }
 
-/// Local dislikes (YouTube Music's thumbs-down): a bvid set marking
-/// "不感兴趣" tracks — the daily mix drops them and pressing the thumb
-/// on the playing track skips to the next. Kept here so the
-/// Foundation-only core test layer can exercise it with an isolated
-/// defaults suite, exactly like LocalLikeStore.
-enum LocalDislikeStore {
-    static let storageKey = "local_disliked_bvids"
-
-    static func isDisliked(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
-        disliked(defaults: defaults).contains(bvid)
-    }
-
-    /// Flips the dislike and reports the new state. Entries written
-    /// outside this type must not sink the rest, so the read is
-    /// defensive too — same shape as the like store.
-    @discardableResult
-    static func toggle(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
-        var set = disliked(defaults: defaults)
-        if set.contains(bvid) { set.remove(bvid) } else { set.insert(bvid) }
-        defaults.set(Array(set), forKey: storageKey)
-        return set.contains(bvid)
-    }
-
-    static func disliked(defaults: UserDefaults = .standard) -> Set<String> {
-        Set(defaults.stringArray(forKey: storageKey) ?? [])
-    }
-
-    /// 点赞侧清踩用的定向清除：有踩才摘，缺席键原样返回不落盘。
-    /// like 清踩绝不能走 toggle——翻转语义会给未踩行反加一踩
-    /// （a0c2a6f 批量收藏路径已点名绕开，单行路径同坑）。
-    @discardableResult
-    static func clearing(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
-        guard disliked(defaults: defaults).contains(bvid) else { return false }
-        var set = disliked(defaults: defaults)
-        set.remove(bvid)
-        defaults.set(Array(set), forKey: storageKey)
-        return true
-    }
-}
-
 /// 屏蔽歌手（YouTube Music 的队列行长按 → 屏蔽歌手）：an artist-name
 /// set — 自动推进跳过他们的队列行（手动切歌不受影响）。Kept here so
 /// the Foundation-only core test layer can exercise it with an isolated
-/// defaults suite, exactly like LocalDislikeStore.
+/// defaults suite, exactly like LocalLikeStore.
 enum LocalBlockedArtistStore {
     static let storageKey = "local_blocked_artists"
 
@@ -737,8 +697,7 @@ enum LocalBlockedArtistStore {
     }
 
     /// Flips the block and reports the new state. Entries written outside
-    /// this type must not sink the rest, so the read is defensive too —
-    /// same shape as the dislike store.
+    /// this type must not sink the rest, so the read is defensive too.
     @discardableResult
     static func toggle(_ name: String, defaults: UserDefaults = .standard) -> Bool {
         var set = blockedArtists(defaults: defaults)

@@ -60,11 +60,6 @@ extension MusicHomeView {
         }, dismissTop: { done in
             print("HARNESS dismissTop fired"); fflush(stdout)
             model.harnessDismissTop { done() }
-        }, presentShareCard: {
-            // 14-sharecard: 与菜单入口同链 (isShareCardPresented →
-            // sheet → ImageRenderer 渲染 → 预览)。
-            print("HARNESS presentShareCard fired"); fflush(stdout)
-            model.isShareCardPresented = true
         }, presentLibrary: {
             // 15-library: 与曲库按钮同链 (isLibraryPresented →
             // LibraryView sheet)。

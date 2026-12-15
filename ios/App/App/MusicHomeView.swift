@@ -185,7 +185,6 @@ struct MusicHomeView: View {
         case .queue: QueueView()
         case .lyrics: LyricsView()
         case .cache: CacheView()
-        case .shareCard: ShareCardSheet(player: player)
         case .recap: RecapSheet()
         case .diagnostics: NerdStatsSheet()
         case .preferences: PlayerPreferencesView()
@@ -321,7 +320,6 @@ struct MusicHomeView: View {
                     Label("睡眠定时器", systemImage: player.isSleepTimerArmed ? "moon.zzz.fill" : "moon.zzz")
                 }
                 Button("驾驶模式", systemImage: "car.fill") { playerCover = .driving }
-                Button("分享歌曲卡片", systemImage: "square.and.arrow.up") { player.presentedSheet = .shareCard }
             }
             Section {
                 Button("播放设置", systemImage: "gearshape") { player.presentedSheet = .preferences }
@@ -1018,40 +1016,27 @@ struct MusicHomeView: View {
         // exactly this overflow), so scrolling replaces compression.
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                // Like chip, YouTube Music's thumb pair: the up thumb toggles
-            // and persists locally; the down thumb records 不感兴趣 — it
-            // unlikes, drops the track from the daily mix and skips it.
-            HStack(spacing: 0) {
-                Button {
-                    let wasLiked = player.isLiked
-                    player.toggleLike()
-                    if wasLiked { Haptics.tap() } else { Haptics.success() }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                            .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
-                        if let likes = archiveDetail?.like {
-                            Text(BiliVideoDetail.countText(likes))
+                // Like chip, YouTube Music's thumb: toggles and persists
+                // locally.
+                HStack(spacing: 0) {
+                    Button {
+                        let wasLiked = player.isLiked
+                        player.toggleLike()
+                        if wasLiked { Haptics.tap() } else { Haptics.success() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                                .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
+                            if let likes = archiveDetail?.like {
+                                Text(BiliVideoDetail.countText(likes))
+                            }
                         }
-                    }
-                    .padding(.leading, 12)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
-                Divider().frame(height: 20)
-                Button {
-                    Haptics.tap()
-                    player.toggleDislike()
-                } label: {
-                    Image(systemName: player.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                        .foregroundStyle(player.isDisliked ? Color.yellow : Color.white)
-                        .padding(.horizontal, 12)
-                        .frame(height: 40)
+                        .padding(.leading, 12)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
                 }
-                .accessibilityLabel(player.isDisliked ? "取消踩" : "踩")
-            }
             .background(PlayerStyle.surface, in: Capsule())
             if !player.track.isLocal {
                 Button {
@@ -1104,7 +1089,7 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel("保存到歌单")
             if !player.track.isLocal {
-                TrackShareMenu()
+                TrackShareLink()
             }
             }
             .padding(.horizontal, PlayerStyle.sidePadding)
@@ -1171,45 +1156,19 @@ struct MusicHomeView: View {
     }
 }
 
-/// Only the timestamped item needs to follow playback progress.
-private struct TrackShareMenu: View {
+/// The song card, the bare bilibili link and the timestamped share were
+/// removed with the share-card chain; only the in-app deep link remains.
+private struct TrackShareLink: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
-        Menu {
-            let url = trackShareURL
-            ShareLink(item: url) {
-                Label("分享", systemImage: "arrowshape.turn.up.right.fill")
-            }
-            TimedTrackShareLink(url: url)
-            ShareLink(item: AppDeepLink.track(player.track.bvid)) {
-                Label("App 内链接", systemImage: "app")
-            }
-        } label: {
+        ShareLink(item: AppDeepLink.track(player.track.bvid)) {
             Image(systemName: "arrowshape.turn.up.right.fill")
                 .padding(.horizontal, 14)
                 .frame(minWidth: 44, minHeight: 44)
                 .background(PlayerStyle.surface, in: Capsule())
         }
         .accessibilityLabel("分享")
-    }
-
-    private var trackShareURL: URL {
-        let track = player.track
-        guard let pages = player.playingArchive?.pages, pages.count > 1,
-              let page = pages.first(where: { $0.cid == track.cid && $0.page > 0 }) else { return track.bilibiliURL }
-        return TrackLink.url(for: track.bvid, page: page.page)
-    }
-}
-
-private struct TimedTrackShareLink: View {
-    @Environment(MusicPlayerModel.self) private var player
-    let url: URL
-
-    var body: some View {
-        ShareLink(item: TrackLink.timeStamped(url, at: player.elapsedSeconds)) {
-            Label("从当前进度分享", systemImage: "clock")
-        }
     }
 }
 

@@ -556,27 +556,26 @@ struct PlaybackState {
         return farthest / duration
     }
 
-    /// The admission gate for radio candidates (YouTube Music's dislike
-    /// feedback): a related track joins the queue tail only when it is
-    /// neither already queued nor disliked. Order-preserving so the related
-    /// list's recommendation ranking survives the filter. Pure so the core
-    /// test layer pins it.
-    static func radioAdmissions(bvids: [String], queued: Set<String>, disliked: Set<String>) -> [String] {
-        bvids.filter { !queued.contains($0) && !disliked.contains($0) }
+    /// The admission gate for radio candidates: a related track joins the
+    /// queue tail only when it is not already queued. Order-preserving so
+    /// the related list's recommendation ranking survives the filter. Pure
+    /// so the core test layer pins it.
+    static func radioAdmissions(bvids: [String], queued: Set<String>) -> [String] {
+        bvids.filter { !queued.contains($0) }
     }
 
     /// feat 130 歌单推荐补全（YTM 的 "Suggest songs for this playlist"）：
     /// 相关推荐候选进详情页「猜你想加入」shelf 的准入漏斗。同 bvid 只留
-    /// 首条；已在歌单/已在队列/已点踩三面剔除——歌单自己的行与用户刚入
-    /// 队的行不该再被"推荐"回来；然后截到 limit。保序：relatedVideos
-    /// 的推荐排位穿过漏斗存活。Pure so the core test layer pins it.
-    static func playlistSuggestionAdmissions(bvids: [String], existing: Set<String>, queued: Set<String>, disliked: Set<String>, limit: Int = 8) -> [String] {
+    /// 首条；已在歌单/已在队列两面剔除——歌单自己的行与用户刚入队的行
+    /// 不该再被"推荐"回来；然后截到 limit。保序：relatedVideos 的推荐
+    /// 排位穿过漏斗存活。Pure so the core test layer pins it.
+    static func playlistSuggestionAdmissions(bvids: [String], existing: Set<String>, queued: Set<String>, limit: Int = 8) -> [String] {
         guard limit > 0 else { return [] }
         var seen: Set<String> = []
         var out: [String] = []
         for bvid in bvids {
             guard seen.insert(bvid).inserted else { continue }
-            guard !existing.contains(bvid), !queued.contains(bvid), !disliked.contains(bvid) else { continue }
+            guard !existing.contains(bvid), !queued.contains(bvid) else { continue }
             out.append(bvid)
             if out.count >= limit { break }
         }
@@ -778,18 +777,15 @@ struct PlaybackState {
     /// track can't dominate), likes and listening recency — ranked by
     /// score, then rotated by the calendar-day seed so the order shifts
     /// daily without losing the ranking. Tracks never played, liked or
-    /// recently heard score zero and stay out; a thumbs-downed track
-    /// stays out however strong its other signals are ("不感兴趣" wins).
-    /// Pure so the core test layer pins the scoring, the cap, the
-    /// exclusions and the per-day rotation.
-    static func dailyMix(counts: [String: Int], liked: Set<String>, disliked: Set<String>, recent: [String], catalogBvids: [String], daySeed: Int, limit: Int) -> [String] {
+    /// recently heard score zero and stay out. Pure so the core test layer
+    /// pins the scoring, the cap, the exclusions and the per-day rotation.
+    static func dailyMix(counts: [String: Int], liked: Set<String>, recent: [String], catalogBvids: [String], daySeed: Int, limit: Int) -> [String] {
         var recency: [String: Int] = [:]
         for (index, bvid) in recent.enumerated() where recency[bvid] == nil { recency[bvid] = index }
-        // The dislike filter stands alone: chaining it onto the scoring
-        // pipeline pushed the whole expression over the type-check cliff
+        // The scoring pipeline stands alone: chaining more filters onto it
+        // pushed the whole expression over the type-check cliff
         // (run 47114325153).
-        let candidates = catalogBvids.filter { !disliked.contains($0) }
-        let scored = candidates
+        let scored = catalogBvids
             .map { bvid -> (bvid: String, score: Int) in
                 let count = min(max(counts[bvid] ?? 0, 0), 20)
                 let like = liked.contains(bvid) ? 5 : 0
@@ -806,20 +802,20 @@ struct PlaybackState {
 
     /// 超级混音 (YTM's Supermix): a per-tap dice roll over the personal
     /// pool — liked tracks, played counts, listening recency and the
-    /// radio's related material, dislike-filtered. Unlike dailyMix's
-    /// ranked-then-daily-rotated list, the order here is a seeded shuffle:
-    /// the same seed replays the same order (testable), a fresh seed is a
-    /// fresh roll (YTM's every-tap-is-different). Related-only tracks
-    /// with no local signal still enter the pool — the discovery half of
-    /// the blend that dailyMix scores out. Pure so the core test layer
-    /// pins the pool, the exclusions, the determinism and the cap.
-    static func supermix(counts: [String: Int], liked: Set<String>, disliked: Set<String>, recent: [String], related: [String], catalogBvids: [String], shuffleSeed: UInt64, limit: Int) -> [String] {
+    /// radio's related material. Unlike dailyMix's ranked-then-daily-
+    /// rotated list, the order here is a seeded shuffle: the same seed
+    /// replays the same order (testable), a fresh seed is a fresh roll
+    /// (YTM's every-tap-is-different). Related-only tracks with no local
+    /// signal still enter the pool — the discovery half of the blend that
+    /// dailyMix scores out. Pure so the core test layer pins the pool,
+    /// the exclusions, the determinism and the cap.
+    static func supermix(counts: [String: Int], liked: Set<String>, recent: [String], related: [String], catalogBvids: [String], shuffleSeed: UInt64, limit: Int) -> [String] {
         guard limit > 0 else { return [] }
         let recentIDs = Set(recent)
         let relatedIDs = Set(related)
         var pool = catalogBvids.filter { id in
-            !disliked.contains(id) && (liked.contains(id) || (counts[id] ?? 0) > 0
-                || recentIDs.contains(id) || relatedIDs.contains(id))
+            liked.contains(id) || (counts[id] ?? 0) > 0
+                || recentIDs.contains(id) || relatedIDs.contains(id)
         }
         shuffle(&pool, seed: shuffleSeed)
         return Array(pool.prefix(limit))

@@ -90,7 +90,6 @@ struct CorePlaybackTests {
         localBiliFavStoreChecks()
         aliasStoreChecks()
         playlistCoverStoreChecks()
-        localDislikeStoreChecks()
         playHistoryChecks()
         playHistoryRemoveChecks()
         playHistoryGroupChecks()
@@ -475,32 +474,6 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistCoverStore.all(defaults: defaults).count == 2, "renaming a coverless playlist is a no-op")
         LocalPlaylistCoverStore.clearAll(defaults: defaults)
         precondition(LocalPlaylistCoverStore.all(defaults: defaults).isEmpty, "clearAll empties the table")
-    }
-
-    /// Local dislikes (LocalDislikeStore): the thumbs-down round-trips
-    /// through an isolated defaults suite, per-track and independent of
-    /// the like store's entries.
-    static func localDislikeStoreChecks() {
-        let suite = "coretest.dislikes.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "fresh track starts undisliked")
-        precondition(LocalDislikeStore.toggle("BV1d6Et6WE8E", defaults: defaults), "the first toggle dislikes the track")
-        precondition(LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike persists in the store")
-        precondition(!LocalDislikeStore.toggle("BV1d6Et6WE8E", defaults: defaults), "a second toggle un-dislikes")
-        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults))
-        LocalDislikeStore.toggle("BV11113zgENH", defaults: defaults)
-        precondition(LocalDislikeStore.isDisliked("BV11113zgENH", defaults: defaults), "dislikes are per-track")
-        precondition(!LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "the like store stays untouched")
-        // like-side clear must be targeted, not a flip: clearing an
-        // undisliked track is a no-op (the old toggle call planted a
-        // thumbs-down on every fresh like), clearing a disliked one removes it.
-        precondition(!LocalDislikeStore.clearing("BV1d6Et6WE8E", defaults: defaults), "clearing an undisliked track reports no removal")
-        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "clearing must never add a dislike")
-        precondition(LocalDislikeStore.clearing("BV11113zgENH", defaults: defaults), "clearing a disliked track removes it")
-        precondition(!LocalDislikeStore.isDisliked("BV11113zgENH", defaults: defaults), "the cleared track leaves the store")
     }
 
     /// LocalQualityStore: nil until chosen, the pick persists, and clearing
@@ -1489,7 +1462,6 @@ struct CorePlaybackTests {
         precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults))
         LocalBlockedArtistStore.toggle("歌手乙", defaults: defaults)
         precondition(LocalBlockedArtistStore.isBlocked("歌手乙", defaults: defaults), "blocks are per-artist")
-        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like store stays untouched")
     }
 
@@ -1543,7 +1515,6 @@ struct CorePlaybackTests {
         LocalFollowedArtistStore.toggle("歌手乙", defaults: defaults)
         precondition(LocalFollowedArtistStore.isFollowing("歌手乙", defaults: defaults), "follows are per-artist")
         precondition(!LocalBlockedArtistStore.isBlocked("歌手乙", defaults: defaults), "the block store stays untouched")
-        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
     }
 
     /// feat 192 favorite-comment store (LocalFavoriteCommentStore): a
@@ -2191,7 +2162,6 @@ struct CorePlaybackTests {
         precondition(LocalDanmakuKeywordStore.keywords(defaults: defaults).count == 50, "the list caps at 50 words")
         precondition(!LocalDanmakuKeywordStore.keywords(defaults: defaults).contains("gk"), "the cap drops the oldest word")
         precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults), "the artist store stays untouched")
-        precondition(!LocalDislikeStore.isDisliked("BV1d6Et6WE8E", defaults: defaults), "the dislike store stays untouched")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like store stays untouched")
     }
 
@@ -3175,29 +3145,29 @@ struct CorePlaybackTests {
         precondition(!minted.isEmpty && minted.hasSuffix("infoc"), "the minted cookie carries the site suffix")
         precondition(LocalBuvidStore.ensure(defaults: defaults) == minted, "the cookie is stable for the install's lifetime")
 
-        // The admission gate (YTM's dislike feedback): queued and disliked
-        // candidates both drop out in order, the clean ones keep their
-        // related-list ranking, and overlapping exclusions don't resurrect.
+        // The admission gate: queued candidates drop out in order, the
+        // clean ones keep their related-list ranking, and overlapping
+        // exclusions don't resurrect.
         let relatedBvids = ["BVR1", "BVQ", "BVR2", "BVD", "BVR3"]
         let admissions = PlaybackState.radioAdmissions(
-            bvids: relatedBvids, queued: ["BVQ"], disliked: ["BVD", "BVR2"])
-        precondition(admissions == ["BVR1", "BVR3"], "disliked and queued candidates never queue, order survives")
-        precondition(PlaybackState.radioAdmissions(bvids: relatedBvids, queued: [], disliked: []).count == 5, "nothing excluded, everything admits")
-        precondition(PlaybackState.radioAdmissions(bvids: ["BVD"], queued: ["BVD"], disliked: ["BVD"]) == [], "a bvid in both lists still drops out")
+            bvids: relatedBvids, queued: ["BVQ"])
+        precondition(admissions == ["BVR1", "BVR2", "BVD", "BVR3"], "queued candidates never queue, order survives")
+        precondition(PlaybackState.radioAdmissions(bvids: relatedBvids, queued: []).count == 5, "nothing excluded, everything admits")
+        precondition(PlaybackState.radioAdmissions(bvids: ["BVD"], queued: ["BVD"]) == [], "a queued bvid still drops out")
     }
 
     /// feat 130 歌单推荐补全：详情页「猜你想加入」shelf 的准入漏斗。
-    /// 三面剔除沿 radioAdmissions 同一语义（歌单已有/队列已有/点踩都
-    /// 不再"推荐"回来），shelf 特有的两条：同 bvid 只留首条、漏斗出口
+    /// 两面剔除沿 radioAdmissions 同一语义（歌单已有/队列已有都不再
+    /// "推荐"回来），shelf 特有的两条：同 bvid 只留首条、漏斗出口
     /// 截到 limit；limit 非正整面空。
     static func playlistSuggestionAdmissionsChecks() {
         let candidates = ["BVS1", "BVS2", "BVS1", "BVS3", "BVS2", "BVS4", "BVS5", "BVS6", "BVS7", "BVS8", "BVS9"]
         let admissions = PlaybackState.playlistSuggestionAdmissions(
-            bvids: candidates, existing: ["BVS3"], queued: ["BVS4"], disliked: ["BVS5"], limit: 8)
-        precondition(admissions == ["BVS1", "BVS2", "BVS6", "BVS7", "BVS8", "BVS9"], "excluded and duplicate candidates drop, admitted order survives")
-        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], disliked: [], limit: 3) == ["BVS1", "BVS2", "BVS3"], "the shelf truncates to the limit after dedupe")
-        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], disliked: [], limit: 0) == [], "a zero limit shelves nothing")
-        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: [], existing: [], queued: [], disliked: [], limit: 8) == [], "no candidates shelves nothing")
+            bvids: candidates, existing: ["BVS3"], queued: ["BVS4"], limit: 8)
+        precondition(admissions == ["BVS1", "BVS2", "BVS5", "BVS6", "BVS7", "BVS8", "BVS9"], "excluded and duplicate candidates drop, admitted order survives")
+        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], limit: 3) == ["BVS1", "BVS2", "BVS3"], "the shelf truncates to the limit after dedupe")
+        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], limit: 0) == [], "a zero limit shelves nothing")
+        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: [], existing: [], queued: [], limit: 8) == [], "no candidates shelves nothing")
     }
 
     /// feat 136 合集存为歌单 (LocalPlaylistStore.uniqueName)：空闲名原样
@@ -4203,47 +4173,43 @@ struct CorePlaybackTests {
         let counts = ["A": 30, "B": 12, "C": 3]
         let liked: Set<String> = ["D"]
         let recent = ["B", "Z", "Z", "Z", "Z", "C"]
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25) == ["A", "B", "C", "D"], "score order with the bvid tie-break; the cap keeps 30 plays at 20")
-        precondition(!PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25).contains("E"), "a never-touched row scores zero and stays out")
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25) == ["B", "C", "D", "A"], "the day seed rotates the picked order")
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25).sorted() == ["A", "B", "C", "D"], "rotation keeps the membership")
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: catalog, daySeed: 1, limit: 2) == ["B", "A"], "the cap trims the tail before rotation")
-        precondition(PlaybackState.dailyMix(counts: [:], liked: [], disliked: [], recent: [], catalogBvids: catalog, daySeed: 5, limit: 25) == [], "no signals, no mix")
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: [], recent: recent, catalogBvids: [], daySeed: 5, limit: 25) == [], "an empty catalog maps nothing")
-        // 不感兴趣 wins: B holds the second-highest score, a thumbs-down
-        // still drops it from the mix entirely.
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: ["B"], recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25) == ["A", "C", "D"], "a disliked track stays out however strong its signals")
-        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, disliked: ["B", "C", "D"], recent: recent, catalogBvids: catalog, daySeed: 3, limit: 25) == ["A"], "disliking all but one leaves that one")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25) == ["A", "B", "C", "D"], "score order with the bvid tie-break; the cap keeps 30 plays at 20")
+        precondition(!PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 0, limit: 25).contains("E"), "a never-touched row scores zero and stays out")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25) == ["B", "C", "D", "A"], "the day seed rotates the picked order")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 25).sorted() == ["A", "B", "C", "D"], "rotation keeps the membership")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 2) == ["B", "A"], "the cap trims the tail before rotation")
+        precondition(PlaybackState.dailyMix(counts: [:], liked: [], recent: [], catalogBvids: catalog, daySeed: 5, limit: 25) == [], "no signals, no mix")
+        precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: [], daySeed: 5, limit: 25) == [], "an empty catalog maps nothing")
     }
 
     /// Supermix (PlaybackState.supermix): the pool is liked ∪ counted ∪
-    /// recent ∪ related minus dislikes (related-only material with no
-    /// local signal enters — dailyMix would score it out), the same seed
-    /// replays the same order, fresh seeds re-roll it, and the cap and
-    /// the empty cases hold.
+    /// recent ∪ related (related-only material with no local signal
+    /// enters — dailyMix would score it out), the same seed replays the
+    /// same order, fresh seeds re-roll it, and the cap and the empty
+    /// cases hold.
     static func supermixChecks() {
         let catalog = ["A", "B", "C", "D", "E", "F"]
-        precondition(PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: [], catalogBvids: catalog, shuffleSeed: 7, limit: 30).isEmpty, "no signals and no related material leave the mix empty")
-        precondition(PlaybackState.supermix(counts: [:], liked: ["A"], disliked: [], recent: [], related: [], catalogBvids: catalog, shuffleSeed: 7, limit: 0).isEmpty, "a non-positive limit plays nothing")
+        precondition(PlaybackState.supermix(counts: [:], liked: [], recent: [], related: [], catalogBvids: catalog, shuffleSeed: 7, limit: 30).isEmpty, "no signals and no related material leave the mix empty")
+        precondition(PlaybackState.supermix(counts: [:], liked: ["A"], recent: [], related: [], catalogBvids: catalog, shuffleSeed: 7, limit: 0).isEmpty, "a non-positive limit plays nothing")
         let inputs: (UInt64) -> [String] = { seed in
             PlaybackState.supermix(
-                counts: ["B": 3], liked: ["A"], disliked: ["D"], recent: ["C"],
+                counts: ["B": 3], liked: ["A"], recent: ["C"],
                 related: ["E"], catalogBvids: catalog, shuffleSeed: seed, limit: 30
             )
         }
         let pool = inputs(42)
-        precondition(Set(pool) == ["A", "B", "C", "E"], "the pool is liked ∪ counted ∪ recent ∪ related, minus dislikes; untouched F and disliked D stay out")
+        precondition(Set(pool) == ["A", "B", "C", "E"], "the pool is liked ∪ counted ∪ recent ∪ related; untouched F and un-signaled D stay out")
         precondition(inputs(42) == pool, "the same seed replays the same order")
         // Re-roll: among 16 fresh seeds at least two distinct orders land —
         // a bounded, deterministic pin for "each tap is a new roll".
         let orders = Set((1...16).map { inputs(UInt64($0)) })
         precondition(orders.count > 1, "fresh seeds re-roll the order")
-        precondition(PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: ["A", "B", "C"], catalogBvids: catalog, shuffleSeed: 9, limit: 2).count == 2, "the cap trims the shuffled pool")
+        precondition(PlaybackState.supermix(counts: [:], liked: [], recent: [], related: ["A", "B", "C"], catalogBvids: catalog, shuffleSeed: 9, limit: 2).count == 2, "the cap trims the shuffled pool")
         // Related-only discovery: never played, never liked, but surfaced
         // by the radio — exactly what dailyMix scores out.
-        let discovery = PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: ["E"], catalogBvids: catalog, shuffleSeed: 3, limit: 30)
+        let discovery = PlaybackState.supermix(counts: [:], liked: [], recent: [], related: ["E"], catalogBvids: catalog, shuffleSeed: 3, limit: 30)
         precondition(discovery == ["E"], "a related-only track enters the mix without any local signal")
-        precondition(PlaybackState.supermix(counts: [:], liked: [], disliked: [], recent: [], related: [], catalogBvids: [], shuffleSeed: 5, limit: 30).isEmpty, "an empty catalog rolls nothing")
+        precondition(PlaybackState.supermix(counts: [:], liked: [], recent: [], related: [], catalogBvids: [], shuffleSeed: 5, limit: 30).isEmpty, "an empty catalog rolls nothing")
     }
 
     /// Playlist share text (PlaybackState.playlistShareText): a header

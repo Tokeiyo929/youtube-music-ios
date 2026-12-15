@@ -874,14 +874,6 @@ struct QueueRow: View {
                       systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
             }
         }
-        // 踩 (YTM's thumbs-down in the track menu): the daily mix
-        // drops this row's track; disliking the playing one skips it.
-        Button {
-            player.toggleDislike(bvid: item.bvid)
-        } label: {
-            Label(player.dislikedBvids.contains(item.bvid) ? "取消踩" : "踩",
-                  systemImage: player.dislikedBvids.contains(item.bvid) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-        }
         if !item.isLocal {
             Button {
                 player.downloadTracks([item])
