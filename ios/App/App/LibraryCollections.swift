@@ -106,8 +106,6 @@ struct HistoryPage: View {
                 if !isSelecting {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
                             Toggle("暂停记录最近播放", isOn: Binding(
                                 get: { player.isWatchHistoryPaused },
                                 set: { player.setWatchHistoryPaused($0) }
