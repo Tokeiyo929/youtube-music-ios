@@ -432,9 +432,15 @@ final class MusicPlayerModel {
         archiveSnapshot = (bvid, archive)
     }
     private var watchers: Set<AnyCancellable> = []
-    private var itemWatchers: [String: Set<AnyCancellable>] = [:]
-    private var backups: [String: [URL]] = [:]
-    private var mountedStreams: [PlaybackMode: (intent: StreamIntent, stream: BilibiliStream)] = [:]
+    private struct MountedStream {
+        let intent: StreamIntent
+        let stream: BilibiliStream
+        var backups: [URL]
+    }
+
+    @ObservationIgnored private var itemWatchers: [PlaybackMode: Set<AnyCancellable>] = [:]
+    @ObservationIgnored private var previousSources: [PlaybackMode: (asset: AVAsset, stream: MountedStream?)] = [:]
+    private var mountedStreams: [PlaybackMode: MountedStream] = [:]
     private(set) var trackSelection = UUID()
     private var playbackLookup: UUID?
     private struct StreamIntent: Equatable {
@@ -1453,32 +1459,40 @@ final class MusicPlayerModel {
         print("HARNESS history seeded n=\(seeded)"); fflush(stdout)
     }
 
-    private func replaceItem(_ item: AVPlayerItem?, on player: AVPlayer, label: String) {
-        itemWatchers[label] = nil
+    private func replaceItem(_ item: AVPlayerItem?, for slot: PlaybackMode) {
+        let player = slot == .audio ? audioPlayer : videoPlayer
+        let label = slot == .audio ? "audio" : "video"
+        itemWatchers[slot] = nil
         if player === activePlayer { seekRequest = nil }
         player.currentItem?.cancelPendingSeeks()
         player.replaceCurrentItem(with: item)
-        guard let item else { return }
+        guard let item else {
+            mountedStreams[slot] = nil
+            previousSources[slot] = nil
+            return
+        }
 
         var subscriptions: Set<AnyCancellable> = []
         item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self, weak player, weak item] status in
             guard let self, let player, let item, item === player.currentItem,
                   status == item.status else { return }
             self.note("\(label) status=\(Self.itemStatusName(status)) err=\(item.error?.localizedDescription ?? "none")")
-            if status == .readyToPlay, player === self.activePlayer {
+            if status == .readyToPlay {
+                self.previousSources[slot] = nil
+                guard player === self.activePlayer else { return }
                 self.adoptMediaDuration()
                 self.updateBuffering()
-            }
-            guard status == .failed else { return }
-            if player === self.audioPlayer, self.recoverCachedAudio(item) { return }
-            if let next = self.backups[label]?.first {
-                self.backups[label]?.removeFirst()
-                self.note("\(label) switching to backup CDN")
-                self.replaceItem(self.musicService.mediaItem(for: next), on: player, label: label)
-            } else if player === self.activePlayer {
-                self.failPlayback(advance: self.isPlaying)
+            } else if status == .failed {
+                self.handleItemFailure(item, for: slot)
             }
         }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak item] _ in
+                guard let self, let item else { return }
+                self.handleItemFailure(item, for: slot)
+            }
+            .store(in: &subscriptions)
         item.publisher(for: \.duration, options: [.new])
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -1495,7 +1509,7 @@ final class MusicPlayerModel {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.note("\(label) buffered \(Int($0))s") }
             .store(in: &subscriptions)
-        itemWatchers[label] = subscriptions
+        itemWatchers[slot] = subscriptions
 
         if player === activePlayer {
             adoptMediaDuration()
@@ -1504,10 +1518,37 @@ final class MusicPlayerModel {
         }
     }
 
+    private func handleItemFailure(_ item: AVPlayerItem, for slot: PlaybackMode) {
+        let player = slot == .audio ? audioPlayer : videoPlayer
+        // Status and failed-to-end can both fire, including after a retry.
+        guard item === player.currentItem else { return }
+        if slot == .audio, recoverCachedAudio(item) { return }
+        if let next = mountedStreams[slot]?.backups.first {
+            mountedStreams[slot]?.backups.removeFirst()
+            note("switching to backup CDN")
+            replaceItem(musicService.mediaItem(for: next), for: slot)
+            return
+        }
+        if let previous = previousSources.removeValue(forKey: slot) {
+            mountedStreams[slot] = previous.stream
+            replaceItem(AVPlayerItem(asset: previous.asset), for: slot)
+            if slot == mode { showAppendToast("切换失败，继续使用原播放源") }
+            return
+        }
+        replaceItem(nil, for: slot)
+        guard slot == mode else { return }
+        // A newer quality request may still provide a replacement.
+        if streamLoad != nil {
+            updateBuffering()
+            return
+        }
+        failPlayback(advance: isPlaying && (track.isLocal || pathIsAvailable))
+    }
+
     private func recoverCachedAudio(_ item: AVPlayerItem) -> Bool {
         let cached = StreamCache.fileURL(for: track.bvid, cid: track.cid, kind: "audio")
         guard (item.asset as? AVURLAsset)?.url == cached else { return false }
-        replaceItem(nil, on: audioPlayer, label: "audio")
+        replaceItem(nil, for: .audio)
         audioCache.removeFile(cached.lastPathComponent)
         refreshCacheStats()
         note("cached audio could not open")
@@ -1611,9 +1652,8 @@ final class MusicPlayerModel {
         stopSyncTimer()
         audioPlayer.pause()
         videoPlayer.pause()
-        replaceItem(nil, on: audioPlayer, label: "audio")
-        replaceItem(nil, on: videoPlayer, label: "video")
-        backups.removeAll()
+        replaceItem(nil, for: .audio)
+        replaceItem(nil, for: .video)
         if track.cid != target.cid { danmaku = [] }
         if track.mediaID != target.mediaID {
             subtitleRequest?.task.cancel()
@@ -1627,14 +1667,13 @@ final class MusicPlayerModel {
         resetTimeline(for: target)
         isResolveFailed = false
         isBuffering = false
-        mountedStreams.removeAll()
         // feat 59 响度均衡换曲重算: 新曲增益取 LocalLoudnessStore, 未测恒 1;
         // 重写经咽喉 (此曲暂暂停挂载, 写入零副作用, 与旧曲尾态解耦)。
         loudnessAmp = LocalLoudnessStore.linearAmp(bvid: target.bvid, cid: target.cid, enabled: isLoudnessNormalizationOn)
         syncPlayerVolume()
         let cached = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
         if !target.isLocal, StreamCache.has(cached) {
-            replaceItem(AVPlayerItem(url: cached), on: audioPlayer, label: "audio")
+            replaceItem(AVPlayerItem(url: cached), for: .audio)
             note("audio from cache")
         }
         loadArtworkIfNeeded()
@@ -1726,11 +1765,14 @@ final class MusicPlayerModel {
         if seekRequest == nil, activePlayer.currentItem?.status == .readyToPlay {
             playbackState.sync(seconds: activePlayer.currentTime().seconds)
         }
-        let label = mode == .audio ? "audio" : "video"
-        mountedStreams[mode] = (intent, source.stream)
-        backups[label] = source.backups
+        // Asset preparation does not guarantee AVPlayerItem will become ready.
+        // Retain the last playable source only until the new item is ready.
+        if let current = activePlayer.currentItem, current.status == .readyToPlay {
+            previousSources[mode] = (current.asset, mountedStreams[mode])
+        }
+        mountedStreams[mode] = MountedStream(intent: intent, stream: source.stream, backups: source.backups)
         isResolveFailed = false
-        replaceItem(source.item, on: activePlayer, label: label)
+        replaceItem(source.item, for: mode)
         updateNowPlaying()
     }
 
@@ -1742,7 +1784,7 @@ final class MusicPlayerModel {
             return
         }
         isResolveFailed = false
-        replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
+        replaceItem(AVPlayerItem(url: url), for: .audio)
         updateNowPlaying()
     }
 
@@ -1755,10 +1797,8 @@ final class MusicPlayerModel {
             switchMode(to: .audio)
         }
         if videoPlayer.currentItem != nil {
-            replaceItem(nil, on: videoPlayer, label: "video")
+            replaceItem(nil, for: .video)
         }
-        backups["video"] = nil
-        mountedStreams[.video] = nil
         return wasVideo
     }
 
@@ -4806,7 +4846,7 @@ final class MusicPlayerModel {
     private(set) var isResolveFailed = false
 
     /// How many tracks in a row exhausted every backup CDN before the auto
-    /// skip kicked in. A ready item zeroes it; reaching the bailout limit
+    /// skip kicked in. Audible playback zeroes it. Reaching the bailout limit
     /// parks the player on the banner instead of burning the whole queue.
     private(set) var consecutiveResolveFailures = 0
 
@@ -5643,7 +5683,7 @@ extension MusicPlayerModel {
         replaceQueue(with: fixture, at: 0)
         prepareTrack(fixture[0])
         seek(to: 1)
-        replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
+        replaceItem(AVPlayerItem(url: url), for: .audio)
         let sought = await waitForPlaybackCheck {
             abs(self.duration - 2) < 0.05 && abs(self.audioPlayer.currentTime().seconds - 1) < 0.05 && self.seekRequest == nil
         }
@@ -5670,7 +5710,7 @@ extension MusicPlayerModel {
         selectQueueIndex(0)
         prepareTrack(queue[0])
         repeatMode = .one
-        replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
+        replaceItem(AVPlayerItem(url: url), for: .audio)
         setStopAfterTrack(true)
         startPlayback()
         guard await waitForPlaybackCheck({ !self.isPlaying && self.progress == 1 }),
