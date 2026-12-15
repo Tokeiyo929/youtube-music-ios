@@ -2524,31 +2524,6 @@ enum LocalPlayHistory {
         return tally
     }
 
-    /// 久未听的点赞(Forgotten favorites)选曲纯函数:点赞曲目里末次播放
-    /// 距今超过阈值的,按"越久没听越靠前"排序。从未播放过的点赞不入场
-    /// ——那是"还没听过",不是"听腻了忘了";刚点赞的也绝不入场。
-    /// 输入顺序无关(镜像侧是 Set,点赞序已丢),排序只看播放时间戳。
-    /// 两张存储表都是 Foundation-only,这个 plan 同层,核心车道可钉。
-    enum ForgottenFavoritesPlan {
-        /// 遗忘窗:约一个月,对齐 YTM 自动歌单的默认节奏。
-        static let thresholdDays: Int = 30
-
-        static func forgottenBvids(liked: [String],
-                                   lastPlayed: [String: Double],
-                                   now: Double,
-                                   thresholdDays: Int = ForgottenFavoritesPlan.thresholdDays) -> [String] {
-            let likedSet = Set(liked)
-            let threshold = Double(thresholdDays) * 86_400
-            return lastPlayed
-                .filter { entry in
-                    guard likedSet.contains(entry.key) else { return false }
-                    return now - entry.value >= threshold
-                }
-                .sorted { $0.value < $1.value }
-                .map(\.key)
-        }
-    }
-
     /// The History page's bucketing granularity selector (feature 110's
     /// week/month aggregation): day is YTM's own calendar shape, week and
     /// month collapse the same tally onto calendar week/month starts so
@@ -2680,6 +2655,32 @@ enum LocalPlayHistory {
                 || bvid.lowercased().contains(folded)
                 || row.artist.lowercased().contains(folded)
         }
+    }
+}
+
+/// 久未听的点赞(Forgotten favorites)选曲纯函数:点赞曲目里末次播放
+/// 距今超过阈值的,按"越久没听越靠前"排序。从未播放过的点赞不入场
+/// ——那是"还没听过",不是"听腻了忘了";刚点赞的也绝不入场。
+/// 输入顺序无关(镜像侧是 Set,点赞序已丢),排序只看播放时间戳。
+/// 两张存储表都是 Foundation-only,住 LocalPlayHistory 同层的顶层,
+/// 核心车道裸名可钉。
+enum ForgottenFavoritesPlan {
+    /// 遗忘窗:约一个月,对齐 YTM 自动歌单的默认节奏。
+    static let thresholdDays: Int = 30
+
+    static func forgottenBvids(liked: [String],
+                               lastPlayed: [String: Double],
+                               now: Double,
+                               thresholdDays: Int = ForgottenFavoritesPlan.thresholdDays) -> [String] {
+        let likedSet = Set(liked)
+        let threshold = Double(thresholdDays) * 86_400
+        return lastPlayed
+            .filter { entry in
+                guard likedSet.contains(entry.key) else { return false }
+                return now - entry.value >= threshold
+            }
+            .sorted { $0.value < $1.value }
+            .map(\.key)
     }
 }
 
