@@ -70,11 +70,13 @@ final class MusicPlayerModel {
     }
 
     private(set) var track = DemoTrack.bilibiliSample
-    var mode: PlaybackMode = .audio {
-        didSet {
-            // 88: a zoomed frame belongs to the video stage only —
-            // leaving video mode folds the zoom back to the natural size.
-            if case .audio = mode, videoZoom != 1.0 { videoZoom = 1.0 }
+    // Imported audio temporarily uses Song without changing the user's video choice.
+    private var preferredMode: PlaybackMode = .audio
+    var mode: PlaybackMode {
+        get { track.isLocal ? .audio : preferredMode }
+        set {
+            preferredMode = newValue
+            if newValue == .audio { videoZoom = 1 }
         }
     }
     // Keep time updates from invalidating views observing only transport state or lyrics.
@@ -427,7 +429,7 @@ final class MusicPlayerModel {
     }
 
     func loadPlayingArchive(bvid: String) async {
-        guard !Task.isCancelled, bvid == track.bvid else { return }
+        guard !Task.isCancelled, bvid == track.bvid, !track.isLocal else { return }
         if let archive = playingArchive, !archive.pages.isEmpty { return }
         guard let archive = await musicService.loadPlayingArchive(for: track),
               !Task.isCancelled, bvid == track.bvid else { return }
@@ -1623,6 +1625,7 @@ final class MusicPlayerModel {
             subtitleLoadState = .idle
         }
         track = target
+        if target.isLocal { videoZoom = 1 }
         resetTimeline(for: target)
         isResolveFailed = false
         isBuffering = false
@@ -1637,7 +1640,7 @@ final class MusicPlayerModel {
         loudnessAmp = LocalLoudnessStore.linearAmp(bvid: target.bvid, cid: target.cid, enabled: isLoudnessNormalizationOn)
         syncPlayerVolume(factor: 1)
         let cached = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
-        if StreamCache.has(cached) {
+        if !target.isLocal, StreamCache.has(cached) {
             replaceItem(AVPlayerItem(url: cached), on: audioPlayer, label: "audio")
             note("audio from cache")
         }
@@ -1647,7 +1650,7 @@ final class MusicPlayerModel {
     }
 
     var canSelectVideo: Bool {
-        !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
+        !track.isLocal && !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
     }
 
     private var needsStream: Bool {
@@ -1673,6 +1676,10 @@ final class MusicPlayerModel {
 
     @discardableResult
     private func requestStreams(force: Bool = false) -> Task<Void, Never>? {
+        if track.isLocal {
+            if needsStream { loadLocalFile() }
+            return nil
+        }
         suppressVideoIfNeeded()
         let audioQuality = streamAudioQuality
         let intent = StreamIntent(selection: trackSelection, mode: mode,
@@ -1703,10 +1710,6 @@ final class MusicPlayerModel {
     }
 
     private func loadStreams(for target: DemoTrack, intent: StreamIntent, id: UUID) async {
-        if LocalImportStore.isLocalBvid(target.bvid) {
-            await loadLocalFile(for: target, intent: intent, id: id)
-            return
-        }
         await StreamProxyServer.shared.start()
         guard acceptsStream(id) else { return }
         let report: (String) -> Void = { [weak self] message in
@@ -1800,31 +1803,15 @@ final class MusicPlayerModel {
 
     private func acceptsStream(_ id: UUID) -> Bool { !Task.isCancelled && streamLoad?.id == id }
 
-    /// feat 150: locally imported audio files mount straight from the
-    /// LocalImports directory — no proxy, no injected headers, no resolve.
-    /// A video request still gets the audio item; imported files are
-    /// audio-only, so the video player is emptied and the playback mode
-    /// flag stays untouched for the next bilibili row.
-    private func loadLocalFile(for target: DemoTrack, intent: StreamIntent, id: UUID) async {
-        guard acceptsStream(id) else { return }
-        let fileName = String(target.bvid.dropFirst(LocalImportStore.bvidPrefix.count))
-        let url = LocalImportStore.importDirectory().appendingPathComponent(fileName)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            note("本地文件缺失: \(fileName)")
-            if needsStream { failPlayback(advance: true) }
+    private func loadLocalFile() {
+        guard let url = LocalImportStore.fileURL(forBvid: track.bvid),
+              FileManager.default.isReadableFile(atPath: url.path) else {
+            note("本地文件不可用")
+            failPlayback(advance: isPlaying)
             return
         }
-        isPendingAudioSwap = false
-        selectedAudioQuality = 0
-        audioTiers = []
-        backups["audio"] = []
-        replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
-        if intent.mode == .video, videoPlayer.currentItem != nil {
-            replaceItem(nil, on: videoPlayer, label: "video")
-            qualityLabel = nil
-            note("本地曲目仅音频")
-        }
         isResolveFailed = false
+        replaceItem(AVPlayerItem(url: url), on: audioPlayer, label: "audio")
         updateNowPlaying()
     }
 
@@ -5795,6 +5782,7 @@ extension MusicPlayerModel {
         ambientArtwork = nil
         themeColor = nil
         updateNowPlaying()
+        guard !track.isLocal else { return }
         let source = track.artworkURL
         artworkLoad = Task { [weak self] in
             guard let (data, response) = try? await URLSession.shared.data(from: source),

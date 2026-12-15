@@ -111,7 +111,7 @@ struct SavedTracksPage: View {
 
     var body: some View {
         let entries = player.orderedLikedBvids
-        let tracks = player.libraryIndices(for: entries).map { player.libraryTracks[$0] }.filter { $0.cid != 0 }
+        let tracks = player.libraryIndices(for: entries).map { player.libraryTracks[$0] }.filter(\.hasPlaybackSource)
         NavigationStack {
             List {
                 ForEach(entries, id: \.self) { bvid in

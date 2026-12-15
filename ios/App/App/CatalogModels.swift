@@ -89,6 +89,8 @@ struct DemoTrack {
     }
 
     var mediaID: MediaID { MediaID(bvid: bvid, cid: cid) }
+    var isLocal: Bool { LocalImportStore.isLocalBvid(bvid) }
+    var hasPlaybackSource: Bool { isLocal || cid != 0 }
 
     static func mergingCatalog(_ catalog: [DemoTrack], into queue: [DemoTrack], addingNewTracks: Bool) -> [DemoTrack] {
         let metadata = Dictionary(catalog.map { ($0.mediaID, $0) }, uniquingKeysWith: { first, _ in first })
@@ -966,6 +968,11 @@ struct PlaylistTrackReference {
     }
 
     init?(_ key: String) {
+        // A local file name can itself contain "#" or "#cid=".
+        if LocalImportStore.isLocalBvid(key) {
+            self.init(bvid: key)
+            return
+        }
         let fields = key.split(separator: "#", omittingEmptySubsequences: false)
         guard let first = fields.first, !first.isEmpty else { return nil }
         if fields.count == 1 {
@@ -1914,6 +1921,13 @@ enum LocalImportStore {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         return dir
+    }
+
+    static func fileURL(forBvid bvid: String) -> URL? {
+        guard isLocalBvid(bvid) else { return nil }
+        let name = String(bvid.dropFirst(bvidPrefix.count))
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return nil }
+        return importDirectory().appendingPathComponent(name, isDirectory: false)
     }
 
     static func fileURL(for track: LocalImportTrack) -> URL {

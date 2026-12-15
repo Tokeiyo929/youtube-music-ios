@@ -736,7 +736,7 @@ struct MusicHomeView: View {
             .scrollIndicators(.hidden)
             .scrollDisabled(player.isBrightnessAdjusting || player.isVolumeAdjusting)
             if player.isResolveFailed {
-                Text("无法连接播放源")
+                Text(player.track.isLocal ? "无法打开本地音频文件" : "无法连接播放源")
                     .font(.footnote)
                     .foregroundStyle(PlayerStyle.muted)
             }
