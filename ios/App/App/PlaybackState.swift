@@ -1992,3 +1992,26 @@ enum SongMatchPlan {
         return needLogin ? "未登录 B 站，无法收藏" : "B 站收藏被拒（风控或网络）"
     }
 }
+
+/// feat 213 播放速度：YTM 四档 0.5/1/1.5/2。菜单是持久档位的唯一写入者，
+/// 所以持久值只接受恰在清单的档位——脏输入（NaN、越界、近似值）一律
+/// 回 1.0，不做就近钳制：用户没点过的档位不该从坏存储里长出来。
+enum PlaybackSpeedPlan {
+    static let tiers: [Double] = [0.5, 1.0, 1.5, 2.0]
+
+    static func sanitizeTier(_ raw: Double) -> Double {
+        tiers.contains(raw) ? raw : 1.0
+    }
+
+    /// hold-2x 优先于用户档位（setHoldSpeed 的临时压倒语义）；松开落回
+    /// 用户档。倍率只在这里折算，调用侧不重复写三目。
+    static func effectiveRate(isHoldActive: Bool, tier: Double) -> Float {
+        isHoldActive ? 2.0 : Float(tier)
+    }
+
+    /// 菜单行文案：整值档位不带小数（1x 而非 1.0x）。只吃 sanitize 过
+    /// 的档位——NaN 的形状不在此契约内。
+    static func tierLabel(_ tier: Double) -> String {
+        tier == tier.rounded() ? "\(Int(tier))x" : "\(tier)x"
+    }
+}

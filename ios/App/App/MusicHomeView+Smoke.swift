@@ -1133,6 +1133,14 @@ extension MusicHomeView {
             // echo + fire real-callback path, restore to zero.
             print("HARNESS favTargetProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFavTargetProbe() }
+        }, speedMenuProbe: {
+            // 213-speed-menu (feat 213 播放速度) 尾窗: 212 移交链尾后的
+            // 免挂流档位窗——fire 消费走 didSet→setUserSpeedTier 真路径
+            // (菜单 Button 同门, 菜单本体探测摸不到); 拍1 合法 1.5 落地,
+            // 拍2 脏值打回 1.0。门走 212 restored marker (双门分离铁律,
+            // 不吃 212 的 ack)。
+            print("HARNESS speedMenuProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSpeedMenuProbe() }
         })
     }
 
@@ -7636,7 +7644,57 @@ extension MusicHomeView {
         let allCleared = player.harnessFavTargetOut.isEmpty && player.harnessFavTargetFired.isEmpty && player.pendingFavTargetBvid == nil
         player.note("fav target probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "212-fav-target-restored")
-        // Single finisher rule: chain tail moves here from 211.
+        // 链尾 finishSmoke 已移交 213-speed-menu (摘调用不是写注释)。
+    }
+
+    // 213-speed-menu: 播放速度档位尾窗——didSet 消费走 setUserSpeedTier
+    // 真路径 (菜单 Button 同门, 菜单本体探测摸不到: 211 索引条注同门)。
+    // 拍1 合法档 1.5 落地 (Out tier/rate 回显 + Fired 标签 + 持久腿),
+    // 拍2 脏值 "1.3" 被 sanitize 打回 1.0 (严格档位清单, 不做就近钳制,
+    // 用户没点过的档位不从坏存储长出来); 免挂流零网络腿, 判据全走
+    // Out/Fired/note 链。门走 212 restored marker (双门分离铁律, 不吃
+    // 212 的 ack)。
+    func runSpeedMenuProbe() async {
+        print("HARNESS speedMenuProbe: waiting for 212 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("212-fav-target-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 档位持久键先归 1.0 再开拍 (持久态种子教训)。
+        player.harnessClearSpeedTier()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 合法档 1.5。
+        player.harnessSpeedTierFire = "1.5"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outA = player.harnessSpeedTierOut
+        let firedA = player.harnessSpeedTierFired
+        let fireClearedA = player.harnessSpeedTierFire.isEmpty
+        player.note("speed tier 1.5 landed out=" + outA + " fired=" + firedA + " fireCleared=" + String(fireClearedA) + " expected out=tier=1.5x rate=1.50 fired=1.5x fireCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "213-speed-menu")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("213-speed-menu") { cont.resume() }
+        }
+        // 拍2: 脏档 1.3 → 严格清单回 1.0 (不就近钳制)。
+        player.harnessSpeedTierFire = "1.3"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessSpeedTierOut
+        let firedB = player.harnessSpeedTierFired
+        player.note("speed tier dirty 1.3 landed out=" + outB + " fired=" + firedB + " expected out=tier=1x rate=1.00 fired=1x")
+        TestHarness.writeMarker(mode: "smoke", name: "213-speed-menu-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("213-speed-menu-2") { cont.resume() }
+        }
+        // 还原: 持久档归 1.0 + 三键清零。
+        player.harnessClearSpeedTier()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessSpeedTierOut.isEmpty && player.harnessSpeedTierFired.isEmpty && player.userSpeedTier == 1.0
+        player.note("speed tier probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "213-speed-menu-restored")
+        // Single finisher rule: chain tail moves here from 212.
         TestHarness.finishSmoke()
     }
 

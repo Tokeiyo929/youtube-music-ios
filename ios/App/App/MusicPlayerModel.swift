@@ -174,6 +174,11 @@ final class MusicPlayerModel {
     @ObservationIgnored private var subtitleRequest: (id: UUID, task: Task<Void, Never>)?
     private(set) var isSubtitlesOn = UserDefaults.standard.object(forKey: "subtitle_cc_on") as? Bool ?? true
 
+    /// feat 213 默认播放速度(YTM 四档 0.5/1/1.5/2),跨启动持久;hold-2x
+    /// 只临时压倒不改变它。菜单是唯一写入者,脏持久值启动即回 1.0。
+    private(set) var userSpeedTier = PlaybackSpeedPlan.sanitizeTier(
+        UserDefaults.standard.object(forKey: "user_speed_tier") as? Double ?? 1.0)
+
     /// feat 209: 字幕语言菜单数据源(最近一次清单解码折叠的 lan 行)与
     /// 用户偏好(持久化进 LocalSubtitleLanguageStore)。菜单 >1 行才露面,
     /// 无偏好时挑选走 pickSubtitleEntry 的 zh 族默认, 行为与旧版一致。
@@ -223,6 +228,19 @@ final class MusicPlayerModel {
         startActivePlayerIfReady()
         updateNowPlaying()
         note("hold speed \(on ? "on" : "off")")
+    }
+
+    /// 213 播放速度菜单(播放页 ⋯ 菜单):设置默认档位并持久化。立即生效
+    /// 于进行中的播放(与 hold 开合同一 apply 通道);hold 压倒期间改档,
+    /// 松开后落回新档。数值经 sanitize,菜单外的形状回 1.0。
+    func setUserSpeedTier(_ raw: Double) {
+        let tier = PlaybackSpeedPlan.sanitizeTier(raw)
+        guard tier != userSpeedTier else { return }
+        userSpeedTier = tier
+        UserDefaults.standard.set(tier, forKey: "user_speed_tier")
+        startActivePlayerIfReady()
+        updateNowPlaying()
+        note("speed tier \(PlaybackSpeedPlan.tierLabel(tier))")
     }
 
     /// 86's brightness drag (Bilibili's 左半纵向滑动): dragging up/down
@@ -1992,7 +2010,7 @@ final class MusicPlayerModel {
         updateNowPlaying()
     }
 
-    private var activePlaybackRate: Float { Float(isHoldSpeedActive ? 2 : 1) }
+    private var activePlaybackRate: Float { PlaybackSpeedPlan.effectiveRate(isHoldActive: isHoldSpeedActive, tier: userSpeedTier) }
 
     private func startPlayback() {
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -4555,6 +4573,34 @@ final class MusicPlayerModel {
         harnessFavTargetOut = ""
         harnessFavTargetFired = ""
         print("HARNESS fav target cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 213 播放速度 harness 键
+    /// harnessSpeedTierFire: 烟窗写入的档位字面量("0.5"/"1"/"1.5"/"2"或
+    /// 脏值)，didSet 消费走 setUserSpeedTier 真路径（菜单 Button 同门——
+    /// 菜单本体探测摸不到，211 索引条注同门）；Out 回显持久档+目标倍率
+    /// (effectiveRate 免挂流值，活动 player.rate 只在真挂载播放时有义)，
+    /// Fired 回显档位标签。fire 写入后同刻清空防重复（211/212 火种同门）。
+    var harnessSpeedTierOut = ""
+    var harnessSpeedTierFire = "" {
+        didSet {
+            guard !harnessSpeedTierFire.isEmpty else { return }
+            setUserSpeedTier(Double(harnessSpeedTierFire) ?? 1.0)
+            let rate = PlaybackSpeedPlan.effectiveRate(isHoldActive: false, tier: userSpeedTier)
+            harnessSpeedTierOut = "tier=\(PlaybackSpeedPlan.tierLabel(userSpeedTier)) rate=\(String(format: "%.2f", rate))"
+            harnessSpeedTierFired = PlaybackSpeedPlan.tierLabel(userSpeedTier)
+            harnessSpeedTierFire = ""
+        }
+    }
+    var harnessSpeedTierFired = ""
+
+    /// 213 跨 launch 残留防御：持久档回 1.0（setUserSpeedTier 持久化腿）
+    /// + 三键清零。档位持久键本身也归 1.0，下一烟窗启动即基线。
+    func harnessClearSpeedTier() {
+        if userSpeedTier != 1.0 { setUserSpeedTier(1.0) }
+        harnessSpeedTierOut = ""
+        harnessSpeedTierFired = ""
+        print("HARNESS speed tier cleared"); fflush(stdout)
     }
 
     func seekToLyric(seconds: Double) {
