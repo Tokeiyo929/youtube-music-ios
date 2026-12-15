@@ -1844,17 +1844,17 @@ struct CorePlaybackTests {
         precondition(emotePage.comments[0].emotes == ["[doge]": "http://x/doge.png", "[妙啊]": "http://x/miao.png"],
             "content.emote decodes into a token-to-url map")
         // 宽容: emote 为 null/数组/坏条目只弃表情不弃整行;空串 url 过滤。
-        let nullJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"202\",\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"emote\":null}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        let nullJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"202\",\"like\":0,\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"emote\":null}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
         guard let nullPage = BiliCommentPage.decode(Data(nullJSON.utf8), now: 1760000060) else {
             preconditionFailure("an emote:null row still decodes")
         }
         precondition(nullPage.comments[0].emotes.isEmpty, "a null emote decodes as no emotes")
-        let weirdJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"203\",\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"emote\":[\"bad\"]}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        let weirdJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"203\",\"like\":0,\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"emote\":[\"bad\"]}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
         guard let weirdPage = BiliCommentPage.decode(Data(weirdJSON.utf8), now: 1760000060) else {
             preconditionFailure("an emote shape drift still decodes the row")
         }
         precondition(weirdPage.comments[0].emotes.isEmpty, "a drifted emote shape decodes as no emotes")
-        let emptyJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"204\",\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"emote\":{\"[x]\":{\"url\":\"\"}}}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
+        let emptyJSON = "{\"code\":0,\"data\":{\"replies\":[{\"rpid_str\":\"204\",\"like\":0,\"ctime\":1760000000,\"member\":{\"uname\":\"w\",\"avatar\":\"\"},\"content\":{\"message\":\"m\",\"emote\":{\"[x]\":{\"url\":\"\"}}}}],\"cursor\":{\"next\":null,\"is_end\":true,\"all_count\":1}}}"
         guard let emptyPage = BiliCommentPage.decode(Data(emptyJSON.utf8), now: 1760000060) else {
             preconditionFailure("an empty-url emote row still decodes")
         }
