@@ -482,6 +482,12 @@ struct PlayerPreferencesView: View {
                 get: { player.lockScreenLyricsOn },
                 set: { player.setLockScreenLyrics($0) }
             ))
+            // feat 182: 订阅的收藏夹进后台自动同步(≥6h 陈账才真跑,
+            // 系统预算粗粒度不承诺时刻); 手动腿在歌单详情页。
+            Toggle("收藏夹自动同步", isOn: Binding(
+                get: { player.favSyncAutoOn },
+                set: { player.setFavSyncAuto($0) }
+            ))
             // feat 112: 账号页入口——置旗走独立 sheet(同 smoke probe 的
             // 呈现路径),不用 NavigationLink 嵌套栈。
             Button("账号") { player.isAccountPresented = true }

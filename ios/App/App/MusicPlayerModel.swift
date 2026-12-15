@@ -7,6 +7,7 @@ import Observation
 import Combine
 import CoreImage.CIFilterBuiltins
 import Network
+import BackgroundTasks
 
 enum PlayerSheet: Identifiable {
     case queue, lyrics, cache, shareCard, recap, diagnostics, preferences, account, about
@@ -491,6 +492,8 @@ final class MusicPlayerModel {
         isDataSaverOn = LocalDataSaverStore.isOn()
         isVideoPlaybackOn = LocalVideoPlaybackStore.isOn()
         lockScreenLyricsOn = LocalLockScreenLyricsStore.isOn()
+        // feat 182: 缺读=on 的后台自动同步开关, init 直读不触发 didSet。
+        favSyncAutoOn = (UserDefaults.standard.object(forKey: "favsync_auto_on") as? Bool) ?? true
         crossfadeSeconds = LocalCrossfadeStore.seconds()
         startNetworkMonitor()
         let savedLibrary = LocalLibraryStore.load()
@@ -3350,8 +3353,12 @@ final class MusicPlayerModel {
     /// CI's empty pull legs make each pass a no-op there, so the appear
     /// hook is smoke-safe.
     @discardableResult
-    func syncFavSubscriptions() async -> String? {
-        let bindings = LocalFavSubStore.all()
+    /// `onlyFids` 限定本轮同步面(feat 182 后台腿只喂陈账 fid); nil =
+    /// 全量, 前台手动腿与曲库页 appear 腿原样。过滤不掉的绑定(比如
+    /// 只传了已删除的 fid)自然空跑, 与既有空收藏夹行为同形。
+    func syncFavSubscriptions(onlyFids: [String]? = nil) async -> String? {
+        let allBindings = LocalFavSubStore.all()
+        let bindings = onlyFids.map { fids in allBindings.filter { fids.contains($0.fid) } } ?? allBindings
         guard !bindings.isEmpty else { return nil }
         var addedTotal = 0
         var syncedCount = 0
@@ -4281,6 +4288,13 @@ final class MusicPlayerModel {
     func setLockScreenLyrics(_ value: Bool) {
         guard value != lockScreenLyricsOn else { return }
         lockScreenLyricsOn = value
+    }
+
+    /// feat 182: 抽屉开关的唯一写路径(同 setLockScreenLyrics 形状,
+    /// 持久化+note 走属性 didSet)。
+    func setFavSyncAuto(_ value: Bool) {
+        guard value != favSyncAutoOn else { return }
+        favSyncAutoOn = value
     }
 
     /// feat 48 弹幕校时: the drawer's 校时 chip writes through here — the
@@ -5289,6 +5303,16 @@ final class MusicPlayerModel {
             note("lock screen lyrics → \(lockScreenLyricsOn ? "on" : "off")")
         }
     }
+    /// feat 182 收藏夹订阅后台自动同步开关: 默认开, 缺读=on(同 180
+    /// 的缺读语义)。didSet 只持久化+note, 后台处理器读这一位过
+    /// FavSyncSchedule 的开关门。
+    var favSyncAutoOn = true {
+        didSet {
+            guard favSyncAutoOn != oldValue else { return }
+            UserDefaults.standard.set(favSyncAutoOn, forKey: "favsync_auto_on")
+            note("fav sync auto → \(favSyncAutoOn ? "on" : "off")")
+        }
+    }
     /// 曲间过渡 (YTM's crossfade): the span the automatic track handoff
     /// ramps across — the outgoing track fades to silence over its last
     /// span seconds, the next one opens silent and ramps up. Manual picks,
@@ -6283,3 +6307,87 @@ extension MusicPlayerModel {
     }
 }
 #endif
+
+// MARK: - feat 182 收藏夹订阅后台自动同步 (BGAppRefresh)
+
+/// BGAppRefreshTask 的注册/提交/处理器: App 冷启动注册一次并首次提交,
+/// 进后台时补提交下一次唤醒。处理器内再过 FavSyncSchedule 的三门, 只把
+/// 陈账 fid 喂给既有的 syncFavSubscriptions(它自己回写戳)——前台手动
+/// 腿、曲库 appear 腿不受影响。CI/烟测的 -autoSmoke/-autoTest 豁免同
+/// feat 170 门: 处理器会动真网络。模拟器 submit 恒抛(平台不支持),
+/// try? 吞掉即可。注册必须赶在 App finish launching 之前(App.init),
+/// 否则系统后台拉起时处理器缺席会直接终止进程。
+enum FavSyncBackground {
+    /// 与 Info.plist 的 BGTaskSchedulerPermittedIdentifiers 逐字对齐;
+    /// register 未列入该表的标识符是 ObjC 异常即 crash。
+    static let taskIdentifier = "com.example.youtubeMusic.favsync"
+
+    private static var registered = false
+    private static weak var playerRef: MusicPlayerModel?
+
+    /// 完成闸: 系统的 expirationHandler 与同步 Task 都可能想调
+    /// setTaskCompleted, 双调会 crash, 先到先得。
+    private final class CompletionGate {
+        private let lock = NSLock()
+        private var done = false
+        func once(_ body: () -> Void) {
+            lock.lock(); defer { lock.unlock() }
+            guard !done else { return }
+            done = true
+            body()
+        }
+    }
+
+    /// App.init 里调用一次; 幂等。烟测车道直接不注册。
+    static func register() {
+        guard !registered else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-autoSmoke")
+            || ProcessInfo.processInfo.arguments.contains("-autoTest") { return }
+        #endif
+        registered = true
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier, using: nil) { task in
+            guard let refresh = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            handle(refresh)
+        }
+        submitNext()
+    }
+
+    /// 根视图 .task 里认领 player(弱引用); 后台拉起时若 .task 还没跑
+    /// 到这里, 处理器按失败完成, 系统会再排——不猜半成品状态。
+    static func adopt(player: MusicPlayerModel) {
+        playerRef = player
+    }
+
+    /// 进后台时提交下一次唤醒请求。失败只吞掉——系统预算用尽是常态。
+    static func submitNext() {
+        guard registered else { return }
+        let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: FavSyncSchedule.minInterval)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    private static func handle(_ task: BGAppRefreshTask) {
+        let gate = CompletionGate()
+        task.expirationHandler = { gate.once { task.setTaskCompleted(success: false) } }
+        guard let player = playerRef else {
+            gate.once { task.setTaskCompleted(success: false) }
+            return
+        }
+        // model 是 @MainActor: 读开关+同步腿都挂主 actor(LocalFavSubStore
+        // 的一次解码量级工作, 前台腿 76 本就同语境)。
+        Task { @MainActor in
+            let bindings = LocalFavSubStore.all()
+            let now = Date()
+            guard FavSyncSchedule.shouldRun(bindings, now: now, autoOn: player.favSyncAutoOn) else {
+                gate.once { task.setTaskCompleted(success: true) }
+                return
+            }
+            await player.syncFavSubscriptions(onlyFids: FavSyncSchedule.stale(bindings, now: now).map(\.fid))
+            gate.once { task.setTaskCompleted(success: true) }
+        }
+    }
+}

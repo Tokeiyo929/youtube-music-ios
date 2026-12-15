@@ -1914,3 +1914,26 @@ enum LocalNowPlayingInfo {
         return snapshot(defaults: defaults)?.text(now: now) ?? empty.text(now: now)
     }
 }
+
+// MARK: - feat 182 收藏夹订阅后台自动同步 (BGAppRefresh)
+
+/// 76 订阅同步的后台送达腿：绑定语义本来就是 auto-synced playlist
+/// (76 代码注释锚)，缺的只是不打开 App 也跑的那一刀。调度策略纯函数
+/// 建在绑定各自的 syncedAt 上(同步路径回写戳,零新增也盖章),零绑定或
+/// 关闸都不值得申请后台唤醒。BGAppRefreshTask 的系统预算通常一天几次，
+/// 6h 是保守下限——门只决定要不要申请，跑不跑仍由系统掷骰。
+enum FavSyncSchedule {
+    /// 两次同步的最小间隔；恰好 6h 整算陈账(>= 语义)。
+    static let minInterval: TimeInterval = 6 * 3600
+
+    /// 挑出超过 minInterval 没回写戳的绑定。吃 Binding 而非裸时间戳，
+    /// 让 fid 序(all() 的确定性序)原样传给跑侧。
+    static func stale(_ bindings: [LocalFavSubStore.Binding], now: Date, minInterval: TimeInterval = FavSyncSchedule.minInterval) -> [LocalFavSubStore.Binding] {
+        bindings.filter { now.timeIntervalSince($0.syncedAt) >= minInterval }
+    }
+
+    /// 总闸：开关开且至少一条绑定陈账才申请唤醒。
+    static func shouldRun(_ bindings: [LocalFavSubStore.Binding], now: Date, autoOn: Bool) -> Bool {
+        autoOn && !stale(bindings, now: now).isEmpty
+    }
+}

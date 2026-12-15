@@ -167,7 +167,28 @@ struct CorePlaybackTests {
         playlistSuggestionAdmissionsChecks()
         uniquePlaylistNameChecks()
         playbackInfoSnapshotChecks()
+        favSyncScheduleChecks()
         print("CORE PLAYBACK PASS")
+    }
+
+    /// feat 182 调度门：stale 按 syncedAt 年龄挑陈账(恰 6h 整算陈账,
+    /// 锁 >= 算子;取值避开其他恰等位),保序;shouldRun 三门(开关、
+    /// 陈账非空、零绑定)各自独立钉。
+    static func favSyncScheduleChecks() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func binding(_ fid: String, age: TimeInterval) -> LocalFavSubStore.Binding {
+            LocalFavSubStore.Binding(fid: fid, playlistName: "歌单-\(fid)", syncedAt: Date(timeIntervalSince1970: now.timeIntervalSince1970 - age))
+        }
+        let fresh = binding("f1", age: FavSyncSchedule.minInterval - 1)
+        let staleOne = binding("f2", age: FavSyncSchedule.minInterval)
+        let staleTwo = binding("f3", age: FavSyncSchedule.minInterval + 1)
+        precondition(FavSyncSchedule.stale([fresh], now: now).isEmpty, "新鲜绑定不得判陈账")
+        precondition(FavSyncSchedule.stale([staleOne], now: now).map(\.fid) == ["f2"], "恰 6h 整算陈账(>= 语义)")
+        precondition(FavSyncSchedule.stale([fresh, staleOne, staleTwo], now: now).map(\.fid) == ["f2", "f3"], "陈账挑出保序")
+        precondition(!FavSyncSchedule.shouldRun([fresh], now: now, autoOn: true), "全新鲜不得跑")
+        precondition(!FavSyncSchedule.shouldRun([staleOne], now: now, autoOn: false), "关闸不得跑")
+        precondition(!FavSyncSchedule.shouldRun([], now: now, autoOn: true), "零绑定不得跑")
+        precondition(FavSyncSchedule.shouldRun([fresh, staleTwo], now: now, autoOn: true), "开关开+有陈账才跑")
     }
 
     /// feat 181 快照查询面：三支文案按门语义钉（空白标题→没有；
