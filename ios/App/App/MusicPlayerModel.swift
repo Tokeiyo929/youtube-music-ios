@@ -4606,8 +4606,10 @@ final class MusicPlayerModel {
         pushVideoFav(bvid: bvid, add: true)
     }
 
-    /// 收藏写操作的 fire-and-forget 腿。outcome 只进 note 链——成功/
-    /// 未登录/风控拒绝都改变不了本地面。
+    /// 收藏写操作的 fire-and-forget 腿。outcome 进 note 链之外还有
+    /// 人话 toast 回执——按下 star 零反馈比重复收藏更迷惑（feat 162
+    /// 空计划回执同一教训）；toast 是结果面不是状态面，本地面仍不被
+    /// 改写。三 case 全列不加 default：新 outcome 落地时编译器逼着补。
     private func pushVideoFav(bvid: String, add: Bool) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -4616,6 +4618,13 @@ final class MusicPlayerModel {
         Task {
             let outcome = (try? await BiliDirectClient.shared.favVideo(bvid: bvid, add: add)) ?? .rejected
             note("bilibili fav \(outcome)")
+            let toast: String
+            switch outcome {
+            case .ok: toast = "已收进 B 站收藏夹"
+            case .notLoggedIn: toast = "未登录 B 站，无法收藏"
+            case .rejected: toast = "B 站收藏被拒（风控或网络）"
+            }
+            await showAppendToast(toast)
         }
     }
 
