@@ -2,24 +2,25 @@
 
 - App 入口在 [YouTubeMusicApp.swift](../ios/App/App/YouTubeMusicApp.swift)，负责注入播放器、启动曲库加载、接收快捷动作和系统搜索。
 - [MusicPlayerModel.swift](../ios/App/App/MusicPlayerModel.swift) 负责播放队列、音频和视频切换、系统媒体控制。当前 AVPlayerItem 的结束通知交给同一个队列入口处理，排队顺序、循环、屏蔽歌手和播完本曲都在这里裁决。[PlaybackState.swift](../ios/App/App/PlaybackState.swift) 提供纯 Swift 的进度、歌词索引及队列规则。
-- [MusicService.swift](../ios/App/App/MusicService.swift) 负责媒体解析、播放次数同步和歌单云备份。[BiliDirect.swift](../ios/App/App/BiliDirect.swift) 处理 B 站直连接口。相关推荐和电台共用响应解码，有效的 cid 直接用于播放，缺 cid 的电台行才查询视频详情。
+- [MusicService.swift](../ios/App/App/MusicService.swift) 按当前模式准备播放源，负责解析地址、组装音视频轨和提供备用地址，也处理播放次数同步和歌单云备份。[BiliDirect.swift](../ios/App/App/BiliDirect.swift) 处理 B 站直连接口。相关推荐和电台共用响应解码，有效的 cid 直接用于播放，缺 cid 的电台行才查询视频详情。
 - 主播放器、搜索、曲库、队列、下载、歌词、评论和视频界面分别有对应源码文件。视图从播放器读取所需状态，进度、播放状态、歌词索引分别触发更新。
+- 导入的本地文件直接交给音频播放器。切回在线曲目后恢复用户选择的模式。切换音质时保留原播放源，等新媒体就绪后再释放。加载失败和播放途中失败都按当前媒体对象处理，先尝试备用地址，切换失败时可退回原播放源。已经暂停或离线时，在线源失败不会触发自动切歌。
 - 视频在进入 Video 模式时挂载。视频播放使用渐进式 MP4，DASH 源将视频轨和音频轨装入同一个 AVPlayerItem。切换模式继承进度和播放状态。进度条和全屏横滑松手时按秒跳转，换曲或切换播放模式会取消旧手势。时长尚未加载时，进度条等待时长，歌词和续播的指定秒数在时长可用后应用。[InnerTune Player.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Player.kt)
 - 曲库从 B 站搜索、收藏夹和已播放曲目积累，保存在设备上。队列单独落盘，切换歌单、清除已播或移出队列都不会使曲库丢歌。音频缓存命中时可离线播放。
-- AVPlayer 开始播放时记一次本机播放次数。暂停后续播和切换音视频模式沿用同一次播放。开启此设备的同步后，只上传视频 ID 和本机累计次数。旧版共享曲库和全局计数已退役。
-- [PlayerComponents.swift](../ios/App/App/PlayerComponents.swift) 提供迷你播放器和共享进度条。[MusicHomeView+Smoke.swift](../ios/App/App/MusicHomeView+Smoke.swift) 承载 Debug 巡检入口。
+- AVPlayer 开始播放时记一次本机播放次数。暂停后续播和切换音视频模式沿用同一次播放。自动上报仅包含视频 ID 和累计次数，同一视频的各分 P 共用计数。手动点“立即同步播放次数”会先按视频 ID 取本机与云端计数的较大值，再上传未同步的记录。手动同步后，本机显示值可能包含其他设备的播放记录。旧版共享曲库和全局计数已退役。
+- [PlayerComponents.swift](../ios/App/App/PlayerComponents.swift) 提供迷你播放器和共享进度条。[ArtworkGestures.swift](../ios/App/App/ArtworkGestures.swift) 区分封面单击与双击、长按加速与滑动切歌。视频双击按左右半区后退或前进，纵向滑动按起点调节亮度或音量。[InnerTune Thumbnail.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Thumbnail.kt) · [MusicHomeView+Smoke.swift](../ios/App/App/MusicHomeView+Smoke.swift) 承载 Debug 巡检入口。
 
 [核心回归](../tests/CorePlaybackTests.swift) 覆盖队列刷新、循环边界及进度规则。[iOS 工作流](../.github/workflows/build-ios.yml) 负责编译、运行本地音频夹具、模拟器截图和证据归档。
 
 播放器展开在根导航之上，首页、搜索和曲库保留各自的页面状态。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。进度、传输按钮、队列和歌词入口固定在播放页底部。迷你、主播放器、驾驶模式和全屏视频共用播放按钮，失败时可直接重新连接。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。播放菜单保留当前会话的操作，长期偏好在播放设置中调整。
 
-队列页只展示当前曲目、待播和可展开的已播队列。 随机播放沿用当前队列的一份顺序，手动切歌、自然播完、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。 本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后可以继续使用已保存的顺序。搜索、排序和多选在各自的操作状态下进行。曲库的播放历史、稍后听、喜欢和收藏夹导入由 [LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 负责。
+队列浏览时，当前播放行位于列表顶部。滚出视野后可点“回到当前”，切歌时自动回到顶部。移除后的撤销窗口持续五秒，关闭再打开队列不会重置计时。随机播放沿用当前队列的一份顺序，手动切歌、自然播完、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后可以继续使用已保存的顺序。搜索、排序和多选在各自的操作状态下进行。曲库的播放历史、稍后听、喜欢和收藏夹导入由 [LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 负责。
 
 曲库负责歌单管理，首页歌单卡片与曲库共用 [PlaylistViews.swift](../ios/App/App/PlaylistViews.swift) 的详情。搜索、榜单、投稿、合集、分 P 和相关推荐共用 [MusicSearchView.swift](../ios/App/App/MusicSearchView.swift) 的曲目行。
 
 B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队列。点播从选中的分 P 开始，播放全部按 P 序，随机、加入队列和缓存复用歌单控件。另存歌单、重排、合并、备份和 m3u 导入导出保留分 P 身份。旧版视频 ID 仍可按曲库中的对应曲目播放。[InnerTune LocalPlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/LocalPlaylistScreen.kt)
 
-搜索结果、最佳匹配、榜单和粘贴链接共用分 P 列表。点多 P 视频先打开歌单，链接指定了有效的 P 序时从该 P 起播。下一首播放和加入队列使用整个列表，按 P 序一次插入。分 P 页内的单行操作只作用于选中的 cid。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
+搜索结果、最佳匹配、榜单和粘贴链接共用分 P 列表。当前单曲在缓冲时也可点按暂停。点多 P 视频先打开歌单，链接指定了有效的 P 序时从该 P 起播。下一首播放和加入队列使用整个列表，按 P 序一次插入。分 P 页内的单行操作只作用于选中的 cid。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
 
 分享和复制使用曲目的播放链接，带进度的链接保留已知 P 序和当前秒数。[InnerTune SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt#L283)
 
@@ -27,7 +28,7 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 
 歌单内搜索只筛选显示的行，点歌后从该曲开始按当前排序播放整张歌单。播放全部关闭随机，随机按钮重新生成播放顺序。[InnerTune MusicService.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/MusicService.kt#L432)
 
-[AudioCache.swift](../ios/App/App/AudioCache.swift) 按视频和分 P 管理离线文件，容量清理、列表与播放提示共用一次目录扫描的结果。清空时取消下载和分析，等待中的批量下载在下一首开始前退出。响度和静音检测共用一次后台解码。歌单备份、文件导入导出和本机播放次数同步从歌单管理进入。字幕登录在播放设置中。[InnerTune StorageSettings.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/StorageSettings.kt) · [BackupAndRestore.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/BackupAndRestore.kt)
+[AudioCache.swift](../ios/App/App/AudioCache.swift) 按视频和分 P 管理离线文件，容量清理、列表与播放提示共用一次目录扫描的结果。清空时取消下载和分析，等待中的批量下载在下一首开始前退出。响度和静音检测共用一次后台解码。播放计时器复用当前分 P 的静音区间，测量完成、删除缓存或切换开关后再读取。歌单备份、文件导入导出和本机播放次数同步从歌单管理进入。字幕登录在播放设置中。[InnerTune StorageSettings.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/StorageSettings.kt) · [BackupAndRestore.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/BackupAndRestore.kt)
 
 播放历史按日期分组，并按曲名、艺人或视频 ID 搜索。喜欢与稍后听共用收藏列表和曲目行。点正在播放的歌曲可暂停或继续，更多菜单和侧滑提供移除操作。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
