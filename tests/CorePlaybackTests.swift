@@ -1546,8 +1546,9 @@ struct CorePlaybackTests {
     /// feat 192 favorite-comment store (LocalFavoriteCommentStore): a
     /// fresh rpid starts unfavored, the toggle inserts newest-first and
     /// persists in the injected defaults suite, a second toggle removes
-    /// (never duplicates), re-favoriting the same rpid with a fresher
-    /// snapshot still dedupes, and the danmaku block-sender store's key
+    /// (never duplicates) — flip semantics keyed by rpid alone, so a
+    /// re-toggle of the same rpid with a drifted snapshot unfavorites
+    /// instead of resurrecting, and the danmaku block-sender store's key
     /// stays untouched.
     static func favoriteCommentStoreChecks() {
         let suite = "coretest.favcom.\(UUID().uuidString)"
@@ -1567,10 +1568,8 @@ struct CorePlaybackTests {
         precondition(!LocalFavoriteCommentStore.toggle(second, defaults: defaults), "a second toggle unfavorites")
         precondition(LocalFavoriteCommentStore.records(defaults: defaults).map { $0.rpid } == ["smoke-rpid-1"], "only the other favorite remains")
         let refreshed = FavoriteComment(rpid: "smoke-rpid-1", bvid: "BV1FT30Orphan0", uname: "路人甲", message: "前排", like: 7, action: 1, timeText: "3分钟前", avatarURL: nil)
-        precondition(LocalFavoriteCommentStore.toggle(refreshed, defaults: defaults), "re-favoriting flips it back on")
-        let deduped = LocalFavoriteCommentStore.records(defaults: defaults)
-        precondition(deduped.count == 1, "re-favorite never duplicates: \(deduped.count)")
-        precondition(deduped[0].like == 7, "the fresher snapshot wins the upsert")
+        precondition(!LocalFavoriteCommentStore.toggle(refreshed, defaults: defaults), "a second toggle on a drifted snapshot still unfavorites")
+        precondition(LocalFavoriteCommentStore.records(defaults: defaults).isEmpty, "the flip matches by rpid regardless of snapshot drift")
         precondition(!LocalDanmakuBlockedSenderStore.isBlocked("路人甲", defaults: defaults), "the danmaku block store stays untouched")
     }
 

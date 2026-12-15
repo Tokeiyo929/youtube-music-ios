@@ -3217,7 +3217,7 @@ struct BiliCommentPage: Equatable {
                 emotes: reply.content.emotes ?? [:],
                 pictures: reply.content.pictures,
                 mid: reply.member.mid,
-                mentions: reply.content.members ?? []
+                mentions: reply.content.members
             )
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
@@ -3320,7 +3320,7 @@ struct BiliThreadPage: Equatable {
                 emotes: reply.content.emotes ?? [:],
                 pictures: reply.content.pictures,
                 mid: reply.member.mid,
-                mentions: reply.content.members ?? []
+                mentions: reply.content.members
             )
         }
         return BiliThreadPage(comments: comments, count: body.page.count)

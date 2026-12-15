@@ -816,9 +816,10 @@ enum LocalFavoriteCommentStore {
         records(defaults: defaults).contains { $0.rpid == rpid }
     }
 
-    /// Flips the favorite and reports the new state. Upsert by rpid: a
-    /// re-favorite of an existing rpid (different snapshot fields) removes
-    /// rather than duplicates, so the list never shows one comment twice.
+    /// Flips the favorite and reports the new state. Matching is by rpid
+    /// only: a re-toggle of an existing rpid (whatever its snapshot
+    /// fields) removes rather than duplicates, so the list never shows
+    /// one comment twice.
     @discardableResult
     static func toggle(_ record: FavoriteComment, defaults: UserDefaults = .standard) -> Bool {
         var existing = records(defaults: defaults)
