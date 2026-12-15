@@ -1981,21 +1981,32 @@ final class VoiceSearchEngine {
 
 /// feat 183 ShazamKit 包装：类型面封死在这里，core 只见 SongMatchPlan
 /// 三元。SHManagedSession 是 iOS 17+ 的托管识别会话（免 entitlement
-/// 免 delegate 样板），真实签名是 result() async throws -> SHMatch
-/// （不存在 SHManagedSession.Result 枚举——CI 编译实证）；没匹配的
-/// 表达两头兼容：或抛错落判词，或空 mediaItems 归「没听出」。15s
-/// 竞争兜底——超时先到按「没听出」收口，后台腿随取消/会话销毁自然
-/// 结束。CI 模拟器无 Shazam 服务，真腿盲区由种子契约覆盖。
+/// 免 delegate 样板），result() async throws 的返回类型静态拼法是
+/// SHSession.Result——Apple 文档 JSON 铁证（shsession/result 页）：
+/// @frozen enum，三 case match(_:) / noMatch(_:) / error(_:_:)。
+/// .match 载荷是 SHMatch（mediaItems 按匹配质量有序），SHMediaItem
+/// .title/.artist 可空字符串。noMatch/error 的关联值不绑（裸 case
+/// 模式匹配任意 arity），绕开文档页外的类型面。15s 竞争兜底——超时
+/// 先到按「没听出」收口，后台腿随取消/会话销毁自然结束。CI 模拟器
+/// 无 Shazam 服务，真腿盲区由种子契约覆盖。
 struct SongRecognizer {
     static func identify() async -> SongMatchPlan.Outcome {
         let session = SHManagedSession()
         return await withTaskGroup(of: SongMatchPlan.Outcome.self) { group in
             group.addTask {
                 do {
-                    let match = try await session.result()
-                    let item = match.mediaItems.first
-                    return SongMatchPlan.Outcome(title: item?.title, artist: item?.artist,
-                                                 errorMessage: nil)
+                    let result = try await session.result()
+                    switch result {
+                    case .match(let match):
+                        let item = match.mediaItems.first
+                        return SongMatchPlan.Outcome(title: item?.title, artist: item?.artist,
+                                                     errorMessage: nil)
+                    case .noMatch:
+                        return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil)
+                    case .error:
+                        return SongMatchPlan.Outcome(title: nil, artist: nil,
+                                                     errorMessage: "识别出错，稍后再试")
+                    }
                 } catch {
                     return SongMatchPlan.Outcome(title: nil, artist: nil,
                                                  errorMessage: error.localizedDescription)
