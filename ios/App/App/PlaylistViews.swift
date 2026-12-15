@@ -344,6 +344,84 @@ private struct MergePlaylistSheet: View {
     }
 }
 
+// feat 201 歌单多选移动的目标 picker：与合并 sheet 同构，候选排除源
+// 歌单自身。移动语义 = 先 addTracksToPlaylist 再 removePlaylistTracks；
+// 若目标已有同曲（add 去重跳过），remove 照常收尾，仍是移动不复制。
+private struct MoveToPlaylistSheet: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    let source: String
+    let mediaIDs: Set<DemoTrack.MediaID>
+    var onMoved: () -> Void = {}
+    @State private var target: String?
+
+    private var candidates: [String] {
+        player.playlists.map(\.name).filter { $0 != source }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("把 \(mediaIDs.count) 首移到") {
+                    ForEach(candidates, id: \.self) { name in
+                        Button {
+                            target = name
+                        } label: {
+                            HStack {
+                                Text(name)
+                                    .foregroundStyle(Color.primary)
+                                Spacer()
+                                if target == name {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("移动歌曲")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("移动") { performMove() }
+                        .disabled(target == nil)
+                }
+            }
+            .onAppear {
+                // 201 的烟测 drill: 目标名经 model 旗注入 (probe 够不到
+                // sheet 本地 @State), 读到即预选并消费, 防跨窗残留。
+                if !player.harnessPlaylistMoveTarget.isEmpty {
+                    target = player.harnessPlaylistMoveTarget
+                    player.harnessPlaylistMoveTarget = ""
+                    player.note("move sheet planted target")
+                }
+            }
+            .onChange(of: player.harnessPlaylistMoveFire) { _, fired in
+                // 201 的烟测 fire: 与移动按钮同一 performMove path, 消费
+                // 后复位 (复位触发的 false 分支被 if 跳过)。
+                if fired {
+                    player.harnessPlaylistMoveFire = false
+                    performMove()
+                }
+            }
+        }
+    }
+
+    private func performMove() {
+        guard let target else { return }
+        let chosen = player.playlistTracks(name: source)
+            .filter { mediaIDs.contains($0.mediaID) }
+        player.addTracksToPlaylist(target, tracks: chosen)
+        player.removePlaylistTracks(name: source, ids: mediaIDs)
+        onMoved()
+        dismiss()
+    }
+}
+
 private struct PlaylistCover: View {
     let covers: [URL]
     /// Rows wear the compact 34pt tile; the detail header scales the same
@@ -385,6 +463,7 @@ struct PlaylistDetailView: View {
     @FocusState private var searchFocused: Bool
     @State private var isSelecting = false
     @State private var selection: Set<DemoTrack.MediaID> = []
+    @State private var isMoving = false
     @State private var isEditingDescription = false
     @State private var descriptionDraft = ""
 
@@ -486,6 +565,12 @@ struct PlaylistDetailView: View {
         } message: {
             Text("留空则清除描述")
         }
+        // feat 201 歌单多选移动：批量选中后整批搬到另一歌单。sheet 内
+        // 完成移动才 exitSelection（取消则保留勾选），源歌单就地消失的
+        // 行即回执，不再弹 toast（有本地镜像的写操作两级原则）。
+        .sheet(isPresented: $isMoving) {
+            MoveToPlaylistSheet(source: name, mediaIDs: checked, onMoved: { exitSelection() })
+        }
         .onChange(of: visibleIDs) { _, ids in
             if isSelecting { selection.formIntersection(ids) }
         }
@@ -495,6 +580,19 @@ struct PlaylistDetailView: View {
                 selection = Set(visible.prefix(2).map(\.mediaID))
                 isSelecting = true
                 player.note("select drill armed")
+            }
+            if player.harnessPlaylistMoveDrill {
+                // 201 的烟测 drill: 与 selectDrill 同构进多选 (前 2 行勾
+                // 选), 再延迟升起移动 sheet——窗1 拍批次 pills 的 3s 截图
+                // 预算盖住这 900ms, 窗2 才见 sheet。
+                player.harnessPlaylistMoveDrill = false
+                selection = Set(visible.prefix(2).map(\.mediaID))
+                isSelecting = true
+                player.note("move drill armed")
+                Task {
+                    try? await Task.sleep(for: .milliseconds(900))
+                    isMoving = true
+                }
             }
             if player.harnessPlaylistDescriptionDrill {
                 player.harnessPlaylistDescriptionDrill = false
@@ -617,6 +715,11 @@ struct PlaylistDetailView: View {
                     exitSelection()
                 } label: {
                     Label("加入队列", systemImage: "text.badge.plus")
+                }
+                Button {
+                    isMoving = true
+                } label: {
+                    Label("移动到另一歌单", systemImage: "rectangle.stack.badge.plus")
                 }
                 Button(role: .destructive) {
                     player.removePlaylistTracks(name: name, ids: selection.intersection(visibleIDs))

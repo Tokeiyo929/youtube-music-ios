@@ -726,6 +726,15 @@ final class MusicPlayerModel {
     /// pre-filling the draft and raising 编辑描述 (the probe can't reach the
     /// view's local alert state).
     var harnessPlaylistDescriptionDrill = false
+    /// 201-playlist-move's test-only drill trio: the re-presented detail
+    /// consumes the drill into 多选 and raises the move sheet after a
+    /// settle delay (the probe can't reach the view's local state);
+    /// MoveToPlaylistSheet reads the target to preselect it and consumes
+    /// the fire to perform the real move (same performMove path as the
+    /// toolbar button).
+    var harnessPlaylistMoveDrill = false
+    var harnessPlaylistMoveTarget = ""
+    var harnessPlaylistMoveFire = false
     /// 60-library-multiselect's test-only drill: LibraryView's onAppear
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).

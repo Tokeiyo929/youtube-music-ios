@@ -1212,10 +1212,19 @@ extension MusicHomeView {
         }, detailOwnerLinkProbe: {
             // 200-detail-owner-link (feat 200) 尾窗: 198 移交链尾后注入
             // view 详情 (owner=stamps mid=7), 详情卡 owner 名按钮触发真
-            // action 开空间页 sheet (mid 直入免解析); 还原净零+链尾
-            // finishSmoke (200 承接 198)。
+            // action 开空间页 sheet (mid 直入免解析); 还原净零+201 承接
+            // 链尾 (200 承接 198)。
             print("HARNESS detailOwnerLinkProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDetailOwnerLinkProbe() }
+        }, playlistMoveProbe: {
+            // 201-playlist-move (feat 201) 尾窗: 200 移交链尾后种 A=[b0,b1,
+            // b2] B=[b3] 两个演练歌单, 详情 sheet 多选前 2 行走 move drill
+            // 升 MoveToPlaylistSheet (target 预选 B), fire 消费与移动按钮
+            // 同一 performMove (add 目标+remove 源=移动不复制); 拍1 批次
+            // pills+sheet 表面, 拍2 A=1/B=3 回执; 还原净零+链尾 finishSmoke
+            // (201 承接 200)。
+            print("HARNESS playlistMoveProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistMoveProbe() }
         })
     }
 
@@ -7335,6 +7344,102 @@ extension MusicHomeView {
         TestHarness.detailOwnerTrigger = nil
         player.note("detail owner link probe done restored sheet=nil trigger=nil")
         TestHarness.writeMarker(mode: "smoke", name: "200-detail-owner-link-restored")
+        // 链尾移交: finishSmoke 归 201-playlist-move (摘调用, 只留一处)。
+    }
+
+    // 201-playlist-move (feat 201 歌单多选移动): 200 移交链尾后的净零探
+    // 测——等 200 restored marker (双门契约, 201 是新链尾)。种 A=3 曲
+    // B=1 曲两歌单 (98 契约: real bvid 免挂流), 呈现 A 详情, move drill
+    // 旗进多选 (前 2 行勾选) + 900ms 后升起移动 sheet, sheet onAppear 读
+    // target 预选 B 行; 拍1=多选批次 pills+sheet 表面。fire 触发与移动按
+    // 钮同一 performMove path (add 目标+remove 源=移动不复制), note 断言
+    // A 余 1 曲 B 增至 3 曲, 拍2=settled。还原=收详情+清三旗+删两歌单+
+    // 队列快照回放。无网络腿。
+    func runPlaylistMoveProbe() async {
+        print("HARNESS playlistMoveProbe: waiting for 200 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("200-detail-owner-link-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 详情呈现与三旗先归零再开拍 (sheet 栈跨窗残留教训)。
+        player.isPlaylistDetailHarnessPresented = false
+        player.harnessPlaylistMoveDrill = false
+        player.harnessPlaylistMoveTarget = ""
+        player.harnessPlaylistMoveFire = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        let sourceName = "probe move A"
+        let targetName = "probe move B"
+        LocalPlaylistStore.delete(sourceName)
+        LocalPlaylistStore.delete(targetName)
+        player.harnessRefreshPlaylists()
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map(\.bvid)
+        guard seedBvids.count >= 4 else {
+            // 前 2 行搬走 + 目标歌单 1 首独占 bvid 需 4 曲; 短种按 98 契
+            // 约 park 链 (restored marker 照写, done.txt 由 finishSmoke
+            // 落笔——201 已是链尾, park 路径自终结)。
+            player.note("move probe seed short=\(seedBvids.count)")
+            print("HARNESS playlistMoveProbe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "201-playlist-move-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // A=[b0,b1,b2] B=[b3]: 前 2 行 (b0,b1) 搬走, 终态 A=1 B=3——与
+        // performMove 的 add+remove 契约逐曲对齐。
+        LocalPlaylistStore.create(sourceName)
+        LocalPlaylistStore.append(bvids: [seedBvids[0], seedBvids[1], seedBvids[2]], name: sourceName)
+        LocalPlaylistStore.create(targetName)
+        LocalPlaylistStore.append(bvids: [seedBvids[3]], name: targetName)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // target 先种 (sheet onAppear 读到即预选 B 并消费), drill 后种
+        // (详情 onAppear 消费进多选, 900ms 后升 sheet)。
+        player.harnessPlaylistMoveTarget = targetName
+        player.harnessPlaylistMoveDrill = true
+        player.harnessPlaylistDetailName = sourceName
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let beforeA = player.playlistTracks(name: sourceName).count
+        let beforeB = player.playlistTracks(name: targetName).count
+        player.note("move probe seeded A=\(beforeA) B=\(beforeB) expected=3/1 sheet up")
+        print("HARNESS playlistMoveProbe: seeded A=\(beforeA) B=\(beforeB), marker 1"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "201-playlist-move")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("201-playlist-move") { cont.resume() }
+        }
+        // 拍2: fire 消费走与移动按钮同一 performMove——add 目标歌单 +
+        // remove 源歌单 (移动不复制), sheet dismiss 后 A 详情就地少 2 行
+        // 即回执 (不再弹 toast, 有镜像写操作两级原则)。
+        player.harnessPlaylistMoveFire = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let afterA = player.playlistTracks(name: sourceName).count
+        let afterB = player.playlistTracks(name: targetName).count
+        let movedOK = afterA == 1 && afterB == 3
+        player.note("move probe performed A=\(afterA) B=\(afterB) expected=1/3 moved=\(movedOK)")
+        print("HARNESS playlistMoveProbe: performed A=\(afterA) B=\(afterB) ok=\(movedOK), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "201-playlist-move-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("201-playlist-move-settled") { cont.resume() }
+        }
+        // 还原净零: 收详情 sheet + 三旗清零 + 删两歌单, 队列交回 200 留
+        // 下的快照 (98 同款 restore 契约)。
+        player.isPlaylistDetailHarnessPresented = false
+        player.harnessPlaylistMoveDrill = false
+        player.harnessPlaylistMoveTarget = ""
+        player.harnessPlaylistMoveFire = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(sourceName)
+        LocalPlaylistStore.delete(targetName)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS playlistMoveProbe: restored rows=\(player.queue.count) expected=\(preRows.count) A gone=\(player.playlists.contains(where: { $0.name == sourceName }) == false) B gone=\(player.playlists.contains(where: { $0.name == targetName }) == false)"); fflush(stdout)
+        player.note("move probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "201-playlist-move-restored")
         TestHarness.finishSmoke()
     }
 
