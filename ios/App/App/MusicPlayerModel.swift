@@ -3876,7 +3876,11 @@ final class MusicPlayerModel {
             note("在播行不可移出")
             return
         }
-        trimQueue(keeping: survivors, message: PlaybackState.batchRemovalToast(count: removable.count))
+        // feat 204: batch removal joins the 41/52 undo contract — the playing
+        // row is excluded above, so the snapshot's trackSelection guard stays
+        // valid and the removal pill offers restore. Dedupe (63) stays
+        // undo-free on purpose: re-running it on a restored queue is lossless.
+        trimQueue(keeping: survivors, message: PlaybackState.batchRemovalToast(count: removable.count), undoable: true)
     }
 
     /// 63's dedupe (the queue sheet's 去重 button): the pure plan names the

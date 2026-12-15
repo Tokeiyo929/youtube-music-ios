@@ -1243,6 +1243,15 @@ extension MusicHomeView {
             // +链尾 finishSmoke (203 承接 202)。
             print("HARNESS historyBatchProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHistoryBatchDeleteProbe() }
+        }, queueBatchUndoProbe: {
+            // 204-queue-batch-undo (feat 204) 尾窗: 203 移交链尾后 32 的批量
+            // 同构——ipadPaneSeed 种 5 行免挂流队列 + 队列 sheet +
+            // removeQueueIndices{3,4} 武装撤销 pill (feat 204 给 60/72 批量
+            // 漏斗接上 41/52 的 undoable 契约), ack 后 undoQueueChange 整段
+            // 插回还原 (playing 游标不动); 门走 203 restored marker
+            // (双门分离铁律, 不吃 203 的 ack)。
+            print("HARNESS queueBatchUndoProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueBatchUndoProbe() }
         })
     }
 
@@ -7631,7 +7640,61 @@ extension MusicHomeView {
         print("HARNESS historyBatchProbe: restored history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil) recent=\(player.recentBvids.count) expected=\(oldRecent.count) table=\(tableAfter.count) expected=\(oldTable.count)"); fflush(stdout)
         player.note("batch probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "203-history-batch-delete-restored")
-        // 链尾 finishSmoke 由本窗收笔 (203 承接 202 单点兜底铁律)。
+        // 链尾 finishSmoke 已移交 204-queue-batch-undo (摘调用不是写注释
+        // 铁律, fa90ceb 教训: 注释写了移交但代码没摘=抢跑杀链)。
+    }
+
+    /// 204-queue-batch-undo (feat 204) 尾窗: 203 承接链尾。队列批量移出撤
+    /// 销净零双拍——60 的批量漏斗契约接上 32 的 undoable 单出撤销: 快照预
+    /// 态 (harnessSnapshotQueue) 后 harnessSeedIpadPane 种 5 行免挂流队列
+    /// (playing=0), 开队列 sheet, removeQueueIndices{3,4} 整段移出 (远离
+    /// 游标不触剔除保护, count 5→3, 撤销 pill 就地武装), 拍1 冻结 pill;
+    /// ack 后 undoQueueChange 整段插回 (count 回 5, 游标不动), 拍2 冻结
+    /// 复原面; 还原走 harnessRestoreQueue 净零 (52 契约, 不赌 undo 结果)。
+    /// 本体无网络腿 (31/32 免挂流契约)。
+    func runQueueBatchUndoProbe() async {
+        // Serializes with 203's probe (two-gate handoff): the +3s dispatch
+        // fires while 203 still holds its ack, so this probe gates on 203's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS queueBatchUndoProbe probe: waiting for 203 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("203-history-batch-delete-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preState = player.harnessSnapshotQueue()
+        print("HARNESS queueBatchUndoProbe probe: snapshot rows=\(player.queue.count) index=\(player.queueIndex), seeding 5-row pane queue"); fflush(stdout)
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 批量移出 {3,4}: 远离 playing=0 不触剔除保护; 撤销 pill 就地武装。
+        player.removeQueueIndices(indices: [3, 4])
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        print("HARNESS queueBatchUndoProbe probe: removed {3,4} count=\(player.queue.count) expected=3 index=\(player.queueIndex) expected=0 armed=\(player.queueUndoOffer != nil), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "204-queue-batch-undo")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("204-queue-batch-undo") { cont.resume() }
+        }
+        // 拍2: 撤销走与 pill 同一 undoQueueChange——{3,4} 整段插回原位。
+        let undone = player.undoQueueChange()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS queueBatchUndoProbe probe: undo=\(undone) count=\(player.queue.count) expected=5 index=\(player.queueIndex) expected=0 armed=\(player.queueUndoOffer != nil), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "204-queue-batch-undo-settled")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("204-queue-batch-undo-settled") { cont.resume() }
+        }
+        // 还原净零: 关 sheet → harnessRestoreQueue 写回预态 (52 契约)。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS queueBatchUndoProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index)"); fflush(stdout)
+        player.note("queue batch undo probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "204-queue-batch-undo-restored")
+        // 链尾 finishSmoke 由本窗收笔 (204 承接 203 单点兜底铁律)。
         TestHarness.finishSmoke()
     }
 
