@@ -448,28 +448,15 @@ extension MusicHomeView {
             // 本体在 runPinProbe()。
             print("HARNESS pinProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPinProbe() }
-        }, incognitoProbe: {
-            // 71-incognito: 无痕播放净零探测——等 70 的 restored marker 串行
-            // 化 (双门契约), 种 3 行真 cid 免挂流队列 + 榜首计数种 7, 开无痕
-            // 后 play(at: 0) 真挂一次 (recordPlay 同步先落笔, 无痕门三路全
-            // 停), 队列 sheet 徽标停在 7 次 + 历史时间戳未动冻 71-incognito;
-            // ack 后关无痕再播一次, 徽标翻 8 次 + 时间戳翻新冻 71-unincognito
-            // (gate 恰好一开); 再 ack 后关 sheet + harnessRestoreRecap 归还
-            // 计数/历史 stores 与镜像 + 队列快照还原, restored marker +
-            // finishSmoke 单点兜底从 70 移交到本 probe 的自身完成路径
-            // (dfef762 契约)。真挂载两腿是本窗仅有的网络面。
-            // 本体在 runIncognitoProbe()。
-            print("HARNESS incognitoProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runIncognitoProbe() }
         }, queueSelectProbe: {
-            // 72-select: 队列多选批量收藏探测——等 71 的 restored marker
+            // 72-select: 队列多选批量收藏探测——等 70 的 restored marker
             // 串行化 (双门契约), 种 3 行真 cid 免挂流队列, 第二行走行菜单
             // toggleLike 预藏 (UI 同路径), 开 harnessQueueSelectDrill 后
             // 唤起队列 sheet——drill 直落双勾多选态, 批量 pills + 勾选圈
             // 冻 72-select; ack 后走 likeQueueBvids (收藏 pill 同一漏斗),
             // note 报 liked +2 only (只加不减实证: 预藏行被计划剔除),
             // 退款 delta 后 restore 归还计数/历史/队列与镜像冻
-            // 72-unselect; finishSmoke 单点兜底从 71 移交到本 probe 的
+            // 72-unselect; finishSmoke 单点兜底从 70 移交到本 probe 的
             // 自身完成路径 (dfef762 契约)。
             // 本体在 runQueueSelectProbe()。
             print("HARNESS queueSelectProbe fired"); fflush(stdout)
@@ -1005,14 +992,6 @@ extension MusicHomeView {
             // finishSmoke 终局自 137 移交。
             print("HARNESS seasonShelfProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeasonShelfProbe() }
-        }, searchPopularProbe: {
-            // 139-search-popular (feat 139 热门榜单族) 尾窗: 138 移交链尾
-            // 后走双拍——拍1 harnessPopularRows 侧门直注两行, 呈搜索页
-            // (onAppear 消费点自掀综合热门面) 拍 chip 条+榜单三态;
-            // 拍2 harnessPreciousRows 直注入站必刷同法再拍; 还原关页+
-            // 种子净零; finishSmoke 终局自 138 移交。
-            print("HARNESS searchPopularProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSearchPopularProbe() }
         }, tagsProbe: {
             // 143-tags (feat 143 话题标签) 尾窗: 142 移交链尾后走单拍——
             // harnessSetArchiveDetailJSON 直注在播曲详情快照 (零网络腿),
@@ -2497,112 +2476,12 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS pinProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) probes clean=\(player.playlists.contains(where: { $0.name == pinnedName || $0.name == otherName }) == false) pins clean=\(PinnedPlaylistStore.pinnedNames().filter { $0 == pinnedName || $0 == otherName }.isEmpty)"); fflush(stdout)
         player.note("pin probe restored")
-        // 71+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
+        // 72+ (若有) 的尾窗 gate 在这个 restored marker 上: ack 文件刚放行
         // 本 probe 的还原, 这个 marker 放行下一窗的 seed——双门分离契约。
-        // done.txt 随 finalizer 走: 单点兜底已移交 71 的自身完成路径
+        // done.txt 随 finalizer 走: 单点兜底已移交 72 的自身完成路径
         // (dfef762 契约), 本 probe 的常规与停车路径都止步于各自的
         // marker。
         TestHarness.writeMarker(mode: "smoke", name: "70-pin-restored")
-    }
-
-    // 71-incognito: 无痕播放的净零探测——溢出菜单里的开关是 UIKit Menu
-    // 呈现、没有可设的呈现旗帜，所以捕获面是队列 sheet 的逐曲播放次数
-    // 徽标（"N 次"，04 契约已在拍）：种 3 行真 cid 免挂流队列后把榜首
-    // 计数种成 7，开无痕再 play(at: 0) 真挂一次——recordPlay 在挂载腿
-    // 之前同步落笔，无痕门三路全停（计数/历史/服务器报告），徽标停在
-    // 7 次 + 历史时间戳原地未动，冻 71-incognito；ack 后关无痕再播一次，
-    // 徽标翻到 8 次 + 时间戳翻新（gate 恰好一开），冻 71-unincognito。
-    // 计数污染全数由 harnessSeedRecap/harnessRestoreRecap 收编（store
-    // 对象快照惯用法），restore 也把队列还回 70 留下的原样；无痕旗是
-    // 会话态不落盘，fresh install 恒 false，无跨 launch 残留。真挂载两腿
-    // 是本窗仅有的网络面（03 契约可接受）。finishSmoke 单点兜底从 71
-    // 移交到 72 的自身完成路径（dfef762 契约）。本体在
-    // runIncognitoProbe()。
-    func runIncognitoProbe() async {
-        // Same serialization contract as 70: the +3s dispatch fires while
-        // 70 still holds its ack, so the probe waits for 70's restored
-        // marker before touching any model state.
-        print("HARNESS incognitoProbe probe: waiting for 70 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("70-pin-restored", retries: 3840) { cont.resume() }
-        }
-        let defaults = UserDefaults.standard
-        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
-        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
-        let mCounts = player.playCounts
-        let mRecent = player.recentBvids
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        let preTrack = player.track
-        player.harnessSeedLikedQueue()
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let seedBvids = player.queue.map(\.bvid)
-        guard seedBvids.count >= 3 else {
-            // Same parking contract as 70: a short seed would index out of
-            // bounds; park the chain (marker, no finalizer) instead of
-            // dying — done.txt rides the single finalizer on 72's own
-            // completion path (dfef762 contract).
-            player.note("incognito probe seed short=\(seedBvids.count)")
-            print("HARNESS incognitoProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
-            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-            TestHarness.writeMarker(mode: "smoke", name: "71-incognito-restored")
-            return
-        }
-        // Park a known count on the head row: the captures read the queue
-        // row's play badge, so 7 → held / 8 → opened is visible evidence.
-        // Seeding rides the same wrapper 23-recap uses (stores + mirrors).
-        var tally = LocalPlayCounter.counts()
-        tally[seedBvids[0]] = 7
-        player.harnessSeedRecap(tally: tally, history: LocalPlayHistory.all())
-        let preTs = LocalPlayHistory.all()[seedBvids[0]]
-        player.setIncognitoPlayback(true)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        await player.play(at: 0)
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let heldTally = player.playCount(for: seedBvids[0]) == 7
-            && LocalPlayCounter.count(for: seedBvids[0]) == 7
-        let heldHistory = LocalPlayHistory.all()[seedBvids[0]] == preTs
-        player.note("incognito probe held tally=\(player.playCount(for: seedBvids[0])) tsSame=\(heldHistory) ok=\(heldTally && heldHistory)")
-        print("HARNESS incognitoProbe probe: held=\(heldTally) tsSame=\(heldHistory), sheet, writing marker"); fflush(stdout)
-        player.isQueuePresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.isQueuePresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        TestHarness.writeMarker(mode: "smoke", name: "71-incognito")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("71-incognito") { cont.resume() }
-        }
-        // The gate-open half: incognito off and the same row replayed — the
-        // badge flips to 8 次 and the history timestamp moves, the second
-        // capture proving the gate opens all three channels at once.
-        player.setIncognitoPlayback(false)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        await player.play(at: 0)
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let openedTally = player.playCount(for: seedBvids[0]) == 8
-            && LocalPlayCounter.count(for: seedBvids[0]) == 8
-        let openedHistory = LocalPlayHistory.all()[seedBvids[0]] != preTs
-        player.note("incognito probe opened tally=\(player.playCount(for: seedBvids[0])) tsMoved=\(openedHistory) ok=\(openedTally && openedHistory)")
-        print("HARNESS incognitoProbe probe: opened=\(openedTally) tsMoved=\(openedHistory), writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "71-unincognito")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("71-unincognito") { cont.resume() }
-        }
-        // Teardown: drop the sheet, hand the tally/history stores and their
-        // mirrors back to exactly what the pre-state held (the Object?
-        // snapshot idiom), then the queue back to what 70's window left.
-        player.isQueuePresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
-                                   mirrorCounts: mCounts, mirrorRecent: mRecent)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS incognitoProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) tally=\(player.playCount(for: seedBvids[0])) incognito=\(player.isIncognitoOn)"); fflush(stdout)
-        player.note("incognito probe restored")
-        // done.txt 随 finalizer 走: 单点兜底已移交 72 的自身完成路径
-        // (dfef762 契约), 本 probe 的常规路径止步于它的 restored marker
-        // — 72 的尾窗 gate 就在这上面 (双门分离契约)。
-        TestHarness.writeMarker(mode: "smoke", name: "71-incognito-restored")
     }
 
     // 72-select: 队列多选批量收藏的净零探测——批量 pills 与勾选圈是
@@ -2614,15 +2493,15 @@ extension MusicHomeView {
     // 出、预藏行保持 liked）。队列/liked 双双快照还原：批量行与预藏行
     // 各 toggle 一次退回原集合（toggleLike 每次落笔后自刷 likedBvids
     // 镜像），队列走 harnessRestoreQueue 惯用法。finishSmoke 单点兜底
-    // 从 71 移交到本 probe 的自身完成路径（dfef762 契约）。本体在
+    // 从 70 移交到本 probe 的自身完成路径（dfef762 契约）。本体在
     // runQueueSelectProbe()。
     func runQueueSelectProbe() async {
-        // Same serialization contract as 71: the +3s dispatch fires while
-        // 71 still holds its ack, so the probe waits for 71's restored
+        // Same serialization contract as 70: the +3s dispatch fires while
+        // 70 still holds its ack, so the probe waits for 70's restored
         // marker before touching any model state (two-gate contract).
-        print("HARNESS queueSelectProbe probe: waiting for 71 restored"); fflush(stdout)
+        print("HARNESS queueSelectProbe probe: waiting for 70 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("71-incognito-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("70-pin-restored", retries: 3840) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2735,7 +2614,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let seedBvids = player.queue.map(\.bvid)
         guard seedBvids.count >= 3 else {
-            // Same parking contract as 71/72: restore and stop at this
+            // Same parking contract as 72: restore and stop at this
             // probe's own restored marker — no finalizer, so a parked
             // chain fails loudly at the runner's window watchdog instead
             // of laundering green.
@@ -2823,7 +2702,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let seedBvids = player.queue.map(\.bvid)
         guard seedBvids.count >= 2 else {
-            // Same parking contract as 71/72/73: restore and stop at this
+            // Same parking contract as 72/73: restore and stop at this
             // probe's own restored marker — no finalizer, so a parked
             // chain fails loudly at the runner's window watchdog instead
             // of laundering green.
@@ -2909,7 +2788,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let seedBvids = player.queue.map(\.bvid)
         guard seedBvids.count >= 2 else {
-            // Same parking contract as 71/72/73/74: restore and stop at
+            // Same parking contract as 72/73/74: restore and stop at
             // this probe's own restored marker — no finalizer, so a
             // parked chain fails loudly at the runner's window watchdog
             // instead of laundering green.
@@ -5864,70 +5743,6 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "138-space-open-restored")
     }
 
-    // 139-search-popular (feat 139 热门榜单族): 链尾双拍净零探测——
-    // 拍1 harnessPopularRows 侧门直注两行 (免签名 popular 网络腿),
-    // 呈搜索页 onAppear 消费点自掀综合热门面, note 链报消费与行数;
-    // 拍2 harnessPreciousRows 直注入站必刷, 关页重呈触发新 .task 自掀;
-    // 还原关页+种子净零, 队列/播放全程未碰; done.txt 终局自 138 移交。
-    func runSearchPopularProbe() async {
-        // 链门: 138 的 restored marker (双门分离契约)。
-        print("HARNESS searchPopularProbe: waiting for 138 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("138-space-open-restored", retries: 3840) { cont.resume() }
-        }
-        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
-        player.presentedSheet = nil
-        player.harnessSearchResults = nil
-
-        // 拍1: 综合热门面——种子直注, onAppear 消费点掀面渲染三行。
-        print("HARNESS searchPopularProbe: beat1 seed popular rows"); fflush(stdout)
-        player.harnessPopularRows = [
-            BiliSearchItem(bvid: "BV1probePopul01", title: "probe popular one", author: "probe author",
-                           durationSeconds: 688, pic: nil, play: 990683),
-            BiliSearchItem(bvid: "BV1probePopul02", title: "probe popular two", author: "probe author",
-                           durationSeconds: 269, pic: nil, play: 181731),
-        ]
-        player.isSearchPresented = true
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        let consumed = player.harnessPopularRows == nil
-        print("HARNESS searchPopularProbe: beat1 presented consumed=\(consumed)"); fflush(stdout)
-        player.note("popular chart seeded consumed=\(consumed)")
-        TestHarness.writeMarker(mode: "smoke", name: "139-search-popular")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("139-search-popular") { cont.resume() }
-        }
-
-        // 拍2: 入站必刷——关页再呈触发新 .task (视图本地 @State 随视图
-        // 销毁, 重呈即回零态, 种子消费点自掀 precious 面)。
-        print("HARNESS searchPopularProbe: beat2 seed precious rows"); fflush(stdout)
-        player.isSearchPresented = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessPreciousRows = [
-            BiliSearchItem(bvid: "BV1probePreci01", title: "probe precious one", author: "probe author",
-                           durationSeconds: 245, pic: nil, play: 4212345),
-            BiliSearchItem(bvid: "BV1probePreci02", title: "probe precious two", author: "probe author",
-                           durationSeconds: 188, pic: nil, play: 15432),
-        ]
-        player.isSearchPresented = true
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        let consumed2 = player.harnessPreciousRows == nil
-        print("HARNESS searchPopularProbe: beat2 presented consumed=\(consumed2)"); fflush(stdout)
-        player.note("precious chart seeded consumed=\(consumed2)")
-        TestHarness.writeMarker(mode: "smoke", name: "139-search-precious")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("139-search-precious") { cont.resume() }
-        }
-
-        // 还原: 关页 + 清种子/侧门, 净零。队列/播放本 probe 全程未碰。
-        player.isSearchPresented = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessPopularRows = nil
-        player.harnessPreciousRows = nil
-        player.harnessSearchResults = nil
-        player.note("popular probe done restored")
-        TestHarness.writeMarker(mode: "smoke", name: "139-search-precious-restored")
-    }
-
     // 143-tags (feat 143 话题标签): 链尾单拍净零探测——CI 免挂流没有详情
     // 网络腿, 详情卡 chips 走 harnessSetArchiveDetailJSON 直注的 detail 快
     // 照 (fixture 形与 core 钉测同源: 3 个合法 tag 行)。note 链报 tag 行
@@ -5935,11 +5750,11 @@ extension MusicHomeView {
     // 还原 = 重注 tags 为空的 detail 快照, chips 行消失回到净零, 队列/播
     // 放全程未碰。本体零网络腿。
     func runTagsProbe() async {
-        // 链门: 139 的 restored marker (双门分离契约; 140/142 砍除后
+        // 链门: 138 的 restored marker (双门分离契约; 140/142 砍除后
         // 直取上一存留窗 restored)。
-        print("HARNESS tagsProbe: waiting for 139 restored marker"); fflush(stdout)
+        print("HARNESS tagsProbe: waiting for 138 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("139-search-precious-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("138-space-open-restored", retries: 3840) { cont.resume() }
         }
         let fixture = """
         {"code":0,"data":{"owner":{"name":"tags","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[{"tag_id":101,"tag_name":"guitar"},{"tag_id":102,"tag_name":"piano"},{"tag_id":"103","tag_name":"cover"}]}}

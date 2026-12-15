@@ -522,10 +522,6 @@ struct PlayerPreferencesView: View {
                 get: { player.isWatchHistoryPaused },
                 set: { player.setWatchHistoryPaused($0) }
             ))
-            Toggle("无痕播放", isOn: Binding(
-                get: { player.isIncognitoOn },
-                set: { player.setIncognitoPlayback($0) }
-            ))
             Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
             Button("查看我的回顾") { destination = .recap }
             LabeledContent("累计播放", value: "\(player.listenStatsTotal) 次")

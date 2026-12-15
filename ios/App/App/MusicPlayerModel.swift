@@ -187,24 +187,10 @@ final class MusicPlayerModel {
         if appendToast == text { appendToast = nil }
     }
 
-    private(set) var playbackSpeed: Double = 1.0
-
-    /// The 倍速 menu's pick: stores the rate and reasserts it on whatever
-    /// is sounding right now, so a mid-song change takes immediately. A
-    /// paused player only stores — applying would unpause it. The choice
-    /// is persisted so the next launch opens at the same rate.
-    func setPlaybackSpeed(_ speed: Double) {
-        playbackSpeed = speed
-        LocalPlaybackModeStore.save(speed: speed)
-        startActivePlayerIfReady()
-        updateNowPlaying()
-        note("speed \(PlaybackState.playbackSpeedLabel(speed))")
-    }
-
     /// Press-and-hold 2x (YouTube Music's hold gesture): a temporary rate
-    /// while the thumb is down. Release restores the persisted pick, so a
-    /// hold never rewrites the 倍速 menu's choice. No rate change while
-    /// paused — applying would have no sound to speed up anyway.
+    /// while the thumb is down. Release restores normal speed, so a hold
+    /// never leaves a changed rate behind. No rate change while paused —
+    /// applying would have no sound to speed up anyway.
     private(set) var isHoldSpeedActive = false
     func setHoldSpeed(on: Bool) {
         guard on != isHoldSpeedActive, !on || activePlayer.currentItem != nil else { return }
@@ -302,14 +288,6 @@ final class MusicPlayerModel {
         guard isVideoZooming else { return }
         isVideoZooming = false
         note("video zoom at \(Int(videoZoom * 100))%")
-    }
-
-    /// Incognito playback omits entries from the device tally and listening history.
-    private(set) var isIncognitoOn = false
-    func setIncognitoPlayback(_ on: Bool) {
-        guard on != isIncognitoOn else { return }
-        isIncognitoOn = on
-        note("incognito \(on ? "on" : "off")")
     }
 
     /// 回顾分享卡片: RecapSheet 内的分享入口置位, sheet 把同一组
@@ -496,7 +474,6 @@ final class MusicPlayerModel {
         isRadioOn = LocalRadioStore.isOn()
         repeatMode = LocalPlaybackModeStore.repeatMode()
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
-        playbackSpeed = LocalPlaybackModeStore.playbackSpeed()
         if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
         lyricScale = LocalLyricScaleStore.scale() ?? 1.0
         appearance = LocalColorSchemeStore.option()
@@ -710,11 +687,6 @@ final class MusicPlayerModel {
     /// of the network leg and the card renders straight from the seed.
     var harnessBestMatchRows: [BiliSearchItem]?
     var harnessBestMatchQuery: String?
-    /// Test-only: 139 综合热门种子(nil=无种子,读侧正常拉取)。侧门直注
-    /// 免网络腿,与 harnessRegionRankRows 同契约。
-    var harnessPopularRows: [BiliSearchItem]?
-    /// Test-only: 139 入站必刷种子,同上。
-    var harnessPreciousRows: [BiliSearchItem]?
 
     /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
     /// the live AVPlayer as always). The bar's fraction arithmetic is
@@ -1950,7 +1922,7 @@ final class MusicPlayerModel {
         updateNowPlaying()
     }
 
-    private var activePlaybackRate: Float { Float(isHoldSpeedActive ? 2 : playbackSpeed) }
+    private var activePlaybackRate: Float { Float(isHoldSpeedActive ? 2 : 1) }
 
     private func startPlayback() {
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -2368,7 +2340,7 @@ final class MusicPlayerModel {
         }
         selectQueueIndex(index)
         prepareTrack(queue[index])
-        if !isIncognitoOn { rememberTracks([track]) }
+        rememberTracks([track])
         note("switch \(track.bvid)")
         if let seconds { seek(to: seconds) }
         startPlayback()
@@ -3542,7 +3514,7 @@ final class MusicPlayerModel {
         }
         guard searchResultIndex(item, cid: cid) == nil else { return }
         let target = searchTrack(item, cid: cid, album: album, page: page)
-        if !isIncognitoOn { rememberTracks([target]) }
+        rememberTracks([target])
         await appendToQueue([target])
     }
 
@@ -3570,7 +3542,7 @@ final class MusicPlayerModel {
                 playNext(at: resolved)
             } else {
                 let track = Self.searchTrack(item, cid: cid, album: album)
-                if !isIncognitoOn { rememberTracks([track]) }
+                rememberTracks([track])
                 if queue.isEmpty {
                     await appendToQueue([track])
                     return
@@ -4411,6 +4383,9 @@ final class MusicPlayerModel {
             dislikedBvids = LocalDislikeStore.disliked()
         }
         likedBvids = LocalLikeStore.liked()
+        // ①指令：本地取消同步摘账目——孤儿账目会在下次回删里误摘
+        // 重新喜欢（push 被拒）的行。
+        if !liked { LocalLikeStore.dropSynced(track.bvid) }
         note("like \(liked ? "on" : "off")")
         pushVideoLike(bvid: track.bvid, liked: liked)
         // A fresh like jumps the track to the head of the Smart Downloads
@@ -4440,6 +4415,8 @@ final class MusicPlayerModel {
             dislikedBvids = LocalDislikeStore.disliked()
         }
         likedBvids = LocalLikeStore.liked()
+        // 同单赞路径的①指令账目卫生：本地取消即摘账目。
+        if !liked { LocalLikeStore.dropSynced(bvid) }
         note("like \(liked ? "on" : "off")")
         pushVideoLike(bvid: bvid, liked: liked)
         if liked { kickPrecache() }
@@ -4448,8 +4425,9 @@ final class MusicPlayerModel {
 
     /// 喜欢歌曲↔B站点赞接线：本地翻转落定后把同语义顺带推给 B 站
     /// （like=1 点亮 / like=2 取消）。单向不回拉——B 站拒单（风控/未登录/
-    /// 挑战）不回退本地状态，本地喜欢是 app 自己的域。autoSmoke/autoTest
-    /// 豁免：探针里这颗按钮会变真账号写操作（feat 170 教训）。
+    /// 挑战）不回退本地状态，本地喜欢是 app 自己的域。①指令账目：
+    /// .ok 回执进同步账本（回删判据的记账侧），拒单不记账。
+    /// autoSmoke/autoTest 豁免：探针里这颗按钮会变真账号写操作（feat 170 教训）。
     private func pushVideoLike(bvid: String, liked: Bool) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -4457,6 +4435,7 @@ final class MusicPlayerModel {
         #endif
         Task {
             let outcome = (try? await BiliDirectClient.shared.likeVideo(bvid: bvid, like: liked)) ?? .rejected
+            if liked, outcome == .ok { LocalLikeStore.markSynced([bvid]) }
             note("bilibili like \(outcome)")
         }
     }
@@ -4513,7 +4492,10 @@ final class MusicPlayerModel {
                     try? await Task.sleep(nanoseconds: 250_000_000)
                 }
                 let outcome = (try? await BiliDirectClient.shared.likeVideo(bvid: bvid, like: true)) ?? .rejected
-                if outcome == .ok { ok += 1 } else { rejected += 1 }
+                if outcome == .ok {
+                    ok += 1
+                    LocalLikeStore.markSynced([bvid])
+                } else { rejected += 1 }
             }
             note("bilibili batch like ok=\(ok) rejected=\(rejected)")
         }
@@ -4521,8 +4503,12 @@ final class MusicPlayerModel {
 
     /// feat 185 B站点赞列表读侧：拉自赞列表合入本地序——远端行是权威
     /// 时间线(API 按点赞时间倒序),本地独有行(还没推上去的)垫在最前,
-    /// 标题快照随行升级。单向合并不回删:B 站没赞而本地有的行不摘
-    /// (那是待补推的腿),想清走页面移出。触发点:喜欢的歌曲页进场
+    /// 标题快照随行升级。①指令回删:B 站曾有(同步账本在内)而本次
+    /// 拉取缺席的行摘除——B 站 web 端取消点赞,app 不残留;从未同步
+    /// 成功的待补推腿不进账本、不动。截断门:本次拉取须覆盖完整列表
+    /// (total > 0 且行数 ≥ total)才回删——分页被顶棚/风控截断时回删
+    /// 会误摘账本行,降级走纯合并;行数为 0 不回删(gaia 空成功教训:
+    /// 空数组是合法 decode,恰是降级信号)。触发点:喜欢的歌曲页进场
     /// (SavedTracksPage.task)。未登录/凭据过期=needLogin 静默收场
     /// (本地列表照常显示,零网络腿打不掉 CI);每页 20 行、最多 10 页
     /// (200 首)——第一版顶棚,不整卷拉到风控脸前。autoSmoke/autoTest
@@ -4545,11 +4531,20 @@ final class MusicPlayerModel {
                     if PlaybackState.likedPageDone(accumulated: all.count, total: total, pageRows: pageResult.rows.count) { break }
                 }
                 let rows = all
+                // ①指令截断门：total 可用且拉满才回删;截断/空成功降级纯合并。
+                let canPrune = total > 0 && rows.count >= total && !rows.isEmpty
                 await MainActor.run {
-                    LocalLikeStore.mergeRemote(rows.map(\.bvid))
-                    LocalLikeStore.upgradeTitles(rows.map { (bvid: $0.bvid, title: $0.title) })
-                    likedBvids = LocalLikeStore.liked()
-                    note("bilibili liked sync \(rows.count) rows")
+                    if canPrune {
+                        let removed = LocalLikeStore.reconcileRemote(rows.map(\.bvid))
+                        LocalLikeStore.upgradeTitles(rows.map { (bvid: $0.bvid, title: $0.title) })
+                        likedBvids = LocalLikeStore.liked()
+                        note("bilibili liked sync \(rows.count) rows" + (removed.isEmpty ? "" : ", pruned \(removed.count)"))
+                    } else {
+                        LocalLikeStore.mergeRemote(rows.map(\.bvid))
+                        LocalLikeStore.upgradeTitles(rows.map { (bvid: $0.bvid, title: $0.title) })
+                        likedBvids = LocalLikeStore.liked()
+                        note("bilibili liked sync \(rows.count) rows, no prune")
+                    }
                 }
             } catch {
                 // needLogin(未登录/凭据过期)与风控拦截同路静默:本地列表
@@ -4661,10 +4656,6 @@ final class MusicPlayerModel {
         if consecutiveResolveFailures != 0 { consecutiveResolveFailures = 0 }
         guard countedSelection != trackSelection else { return }
         countedSelection = trackSelection
-        guard !isIncognitoOn else {
-            note("play-count skipped (incognito) \(track.bvid)")
-            return
-        }
         let bvid = track.bvid
         playCounts[bvid] = LocalPlayCounter.increment(bvid: bvid)
         LocalPlayHistory.record(bvid: bvid, title: track.title, pic: track.artworkURL.absoluteString)
@@ -4885,7 +4876,7 @@ final class MusicPlayerModel {
             return
         }
         radioBvids.formUnion(fresh.map(\.bvid))
-        if !isIncognitoOn { rememberTracks(fresh) }
+        rememberTracks(fresh)
         insertQueueRows(fresh)
         note("radio added \(fresh.count)")
     }
@@ -6084,7 +6075,10 @@ extension MusicPlayerModel {
         let savedShuffle = isShuffle
         let savedShuffleOrder = shuffledOrder
         let savedRadio = isRadioOn
-        let savedIncognito = isIncognitoOn
+        let savedTally = UserDefaults.standard.object(forKey: LocalPlayCounter.storageKey)
+        let savedHistory = UserDefaults.standard.object(forKey: LocalPlayHistory.storageKey)
+        let savedCounts = playCounts
+        let savedRecent = recentBvids
         let id = UUID().uuidString
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).wav")
         defer {
@@ -6093,7 +6087,8 @@ extension MusicPlayerModel {
             prepareTrack(savedTrack)
             repeatMode = savedRepeat
             isRadioOn = savedRadio
-            setIncognitoPlayback(savedIncognito)
+            harnessRestoreRecap(storedTally: savedTally, storedHistory: savedHistory,
+                mirrorCounts: savedCounts, mirrorRecent: savedRecent)
             try? FileManager.default.removeItem(at: url)
         }
         do {
@@ -6114,7 +6109,6 @@ extension MusicPlayerModel {
                       lyrics: [], bilibiliURL: url, bvid: "\(id)-\(part)", cid: 0,
                       duration: 0, version: "", lyricsTranslation: [])
         }
-        setIncognitoPlayback(true)
         repeatMode = .off
         isShuffle = false
         isRadioOn = false

@@ -1098,61 +1098,6 @@ enum BiliRegionRank {
     }
 }
 
-// MARK: - 热门榜单族(feat 139)
-
-/// 综合热门(popular)与入站必刷(precious)共用的行解码。行形状与
-/// ranking/region 同族(bvid/title/author/play/pic),两点漂移:包裹层
-/// 是 data.list(在 data 下解顶层永不命中),duration 双族——popular
-/// 系实测平铺数字秒(688),region 系 "mm:ss" 字符串。宽容双兼容
-/// (tolerant-decode 铁律):一条硬 try 不陪葬整架,缺 bvid 或时长解
-/// 不出的行剔除;code:0+空列表是合法 decode(降级信号交调用侧判,
-/// 与 regionRanking 同契约)。
-enum BiliPopularList {
-    static func decodeRows(_ data: Data) -> [BiliSearchItem]? {
-        struct Row: Decodable {
-            let bvid: String?
-            let title: String?
-            let author: String?
-            let play: Int?
-            let duration: FlexibleSeconds?
-            let pic: String?
-        }
-        struct Envelope: Decodable {
-            struct Payload: Decodable {
-                let list: [Row?]?
-            }
-            let code: Int
-            let data: Payload?
-        }
-        guard let env = try? JSONDecoder().decode(Envelope.self, from: data),
-              env.code == 0, let rows = env.data?.list else { return nil }
-        return rows.compactMap { row in
-            guard let row, let bvid = row.bvid, !bvid.isEmpty,
-                  let seconds = row.duration?.seconds, seconds > 0 else { return nil }
-            return BiliSearchItem(
-                bvid: bvid, title: row.title ?? "", author: row.author ?? "",
-                durationSeconds: seconds, pic: row.pic.flatMap(BiliSearch.httpsPic),
-                play: row.play ?? 0
-            )
-        }
-    }
-
-    /// popular 系数字秒 / region 系 "mm:ss" 的双兼容垫。
-    struct FlexibleSeconds: Decodable {
-        let seconds: Int?
-        init(from decoder: Decoder) throws {
-            let c = try decoder.singleValueContainer()
-            if let n = try? c.decode(Int.self) {
-                seconds = n
-            } else if let text = try? c.decode(String.self) {
-                seconds = BiliSearch.durationSeconds(text)
-            } else {
-                seconds = nil
-            }
-        }
-    }
-}
-
 // MARK: - 收藏夹(feat 65)
 
 /// feat 111 账号收藏夹 picker 的行：created/list-all 返回的自建收藏夹
@@ -1823,41 +1768,6 @@ final class BiliDirectClient {
         return rows
     }
 
-    /// 综合热门(feat 139):x/web-interface/popular?ps=20&pn=1,免签名
-    /// (2026-12-11 探针 code:0,data.list 包裹,duration 平铺数字秒)。
-    /// 行数 0 即降级信号,与 regionRanking 同契约。
-    func popularList() async throws -> [BiliSearchItem] {
-        var comps = URLComponents(string: "https://api.bilibili.com/x/web-interface/popular")!
-        comps.queryItems = [
-            URLQueryItem(name: "ps", value: "20"),
-            URLQueryItem(name: "pn", value: "1"),
-        ]
-        guard let url = comps.url else { throw BiliDirectError.badRankingResponse }
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/v/music")
-        )
-        guard let rows = BiliPopularList.decodeRows(data), !rows.isEmpty else {
-            print("POPULAR decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badRankingResponse
-        }
-        return rows
-    }
-
-    /// 入站必刷(feat 139):x/web-interface/popular/precious,免签名,
-    /// data.title/explain 包裹同族 list(形状与 popular 一致)。契约同上。
-    func preciousPopular() async throws -> [BiliSearchItem] {
-        guard let url = URL(string: "https://api.bilibili.com/x/web-interface/popular/precious") else {
-            throw BiliDirectError.badRankingResponse
-        }
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/v/music")
-        )
-        guard let rows = BiliPopularList.decodeRows(data), !rows.isEmpty else {
-            print("PRECIOUS decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badRankingResponse
-        }
-        return rows
-    }
 
     /// UP主合集货架（feat 138）：x/polymer/web-space/home/seasons_list。
     /// 免签名端点（同 ranking 族，wbi 不拦），referer 挂
@@ -2358,11 +2268,44 @@ final class BiliDirectClient {
         return .rejected
     }
 
+    /// 新收藏契约的目标收藏夹：默认收藏夹 fid 恒等于用户 mid（空间
+    /// favlist URL 同源事实）。nav(带 SESSDATA) 取 mid 宽容解码；nil =
+    /// 凭据缺失/nav 拒绝/异常形状，调用侧归 rejected。
+    func defaultFavFolderFid() async -> String? {
+        guard let sessdata = BiliSessdataKey.value() else { return nil }
+        let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
+        let navURL = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
+        guard let (data, response) = try? await session.data(
+            for: request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie)
+        ), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        struct NavData: Decodable {
+            let mid: Int?
+            enum CodingKeys: String, CodingKey { case mid }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                mid = BiliVideoDetail.flexibleInt(c, .mid)
+            }
+        }
+        struct NavPayload: Decodable {
+            let code: Int
+            let data: NavData?
+        }
+        guard let nav = try? JSONDecoder().decode(NavPayload.self, from: data),
+              nav.code == 0, let mid = nav.data?.mid, mid > 0 else {
+            print("FAV default fid fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return nil
+        }
+        return String(mid)
+    }
+
     /// feat 178 收进 B 站默认收藏夹：POST x/v3/fav/resource/deal。rid
-    /// 只认 aid，先走 BiliIDConverter 纯数学换码。与 likeVideo 同一
-    /// mutations 门禁（SESSDATA + bili_jct csrf），拒绝不抛错返回
-    /// outcome（-101 未登录 / 其他 code 风控或服务端拒绝 / 无 code 是
-    /// gaia 挑战）。调用侧 fire-and-forget：拒单不回退本地收藏状态。
+    /// 只认 aid，先走 BiliIDConverter 纯数学换码；收藏被拒实证后换新
+    /// 契约（老 add=1/2 服务端已弃用），目标收藏夹 fid 走
+    /// add_media_ids/del_media_ids 两键恒在、空值=不动（web 端同形）。
+    /// 与 likeVideo 同一 mutations 门禁（SESSDATA + bili_jct csrf），
+    /// 拒绝不抛错返回 outcome（-101 未登录 / 其他 code 风控或服务端
+    /// 拒绝 / 无 code 是 gaia 挑战）。调用侧 fire-and-forget：拒单不
+    /// 回退本地收藏状态。
     func favVideo(bvid: String, add: Bool) async throws -> BiliFavOutcome {
         guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
             return .notLoggedIn
@@ -2370,11 +2313,19 @@ final class BiliDirectClient {
         guard let aid = BiliIDConverter.aid(from: bvid) else {
             throw BiliDirectError.badBvid
         }
+        guard let fid = await defaultFavFolderFid() else {
+            print("VIDEO-FAV fid resolve fail"); fflush(stdout)
+            return .rejected
+        }
         let url = URL(string: "https://api.bilibili.com/x/v3/fav/resource/deal")!
         var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        r.httpBody = VideoFav.payload(rid: aid, add: add, csrf: jct).data(using: .utf8)
+        r.httpBody = VideoFav.dealPayload(
+            rid: aid, csrf: jct,
+            addMediaIds: add ? [fid] : [],
+            delMediaIds: add ? [] : [fid]
+        ).data(using: .utf8)
         let (data, _) = try await session.data(for: r)
         struct Envelope: Decodable { let code: Int? }
         guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
@@ -2985,15 +2936,14 @@ enum VideoLike {
 }
 
 /// feat 178 收藏的纯函数面：POST x/v3/fav/resource/deal 表单。rid=aid
-/// （type=2 视频资源），add 1=加入默认收藏夹 2=移除——与 like 族同
-/// 约定 1 正向 2 反向（feat 101 语义教训同源）。字段顺序即契约。
+/// （type=2 视频资源）。现行契约（老 add=1/2 已被服务端弃用——收藏
+/// 被拒实证）：add_media_ids/del_media_ids 携目标收藏夹 fid 列表，
+/// 两键恒在、空值=不动（web 端同形），字段顺序即契约。
 enum VideoFav {
-    /// api add 参数值：刚点收藏 → 1，取消收藏 → 2。
-    static func apiValue(add: Bool) -> Int { add ? 1 : 2 }
-
-    /// 表单字段顺序即契约：rid/type/add/csrf。
-    static func payload(rid: UInt64, add: Bool, csrf: String) -> String {
-        "rid=\(rid)&type=2&add=\(apiValue(add: add))&csrf=\(csrf)"
+    /// 表单字段顺序即契约：rid/type/add_media_ids/del_media_ids/csrf。
+    static func dealPayload(rid: UInt64, csrf: String,
+                            addMediaIds: [String], delMediaIds: [String]) -> String {
+        "rid=\(rid)&type=2&add_media_ids=\(addMediaIds.joined(separator: ","))&del_media_ids=\(delMediaIds.joined(separator: ","))&csrf=\(csrf)"
     }
 }
 

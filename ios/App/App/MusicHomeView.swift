@@ -750,29 +750,6 @@ struct MusicHomeView: View {
                 if let quality = player.qualityLabel {
                     qualityChip(label: quality)
                 }
-                // 播放倍速 chip (YTM's playback speed): the label
-                // shows the running rate, the menu picks another.
-                Menu {
-                    ForEach(PlaybackState.playbackSpeeds, id: \.self) { speed in
-                        Button {
-                            player.setPlaybackSpeed(speed)
-                        } label: {
-                            if speed == player.playbackSpeed {
-                                Label(PlaybackState.playbackSpeedLabel(speed), systemImage: "checkmark")
-                            } else {
-                                Text(PlaybackState.playbackSpeedLabel(speed))
-                            }
-                        }
-                    }
-                } label: {
-                    Text(PlaybackState.playbackSpeedLabel(player.playbackSpeed))
-                        .font(.caption.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.12), in: Capsule())
-                        .foregroundStyle(.white.opacity(0.82))
-                }
-                .accessibilityLabel("播放倍速")
             }
             .padding(.top, 14)
             // The 音质 chip (YTM's audio quality setting): with

@@ -379,6 +379,75 @@ enum LocalLikeStore {
         return true
     }
 
+    /// ①指令回删账本：B 站确认过的喜欢 bvid 集——远端拉回的行与
+    /// push .ok 回执都在内。回删只摘"B 站曾有、本次拉取缺席"的行；
+    /// 从未同步成功的本地独有行（待补推腿）不进账本、永不误摘。
+    static let syncedKey = "local_liked_synced"
+
+    static func synced(defaults: UserDefaults = .standard) -> Set<String> {
+        Set((defaults.stringArray(forKey: syncedKey) ?? []).filter { !$0.isEmpty })
+    }
+
+    /// 记账：push .ok 回执或远端行确认后写入。返回是否有变化。
+    @discardableResult
+    static func markSynced(_ bvids: Set<String>, defaults: UserDefaults = .standard) -> Bool {
+        let current = synced(defaults: defaults)
+        let updated = current.union(bvids.filter { !$0.isEmpty })
+        guard updated != current else { return false }
+        defaults.set(updated.sorted(), forKey: syncedKey)
+        return true
+    }
+
+    /// 本地取消点赞时同步摘账目——孤儿账目会在下次回删里误摘重新
+    /// 喜欢（push 被拒）的行：账本只对本地还挂着的行记账。返回是否有变化。
+    @discardableResult
+    static func dropSynced(_ bvid: String, defaults: UserDefaults = .standard) -> Bool {
+        let current = synced(defaults: defaults)
+        guard current.contains(bvid) else { return false }
+        defaults.set(current.subtracting([bvid]).sorted(), forKey: syncedKey)
+        return true
+    }
+
+    /// ①指令回删纯函数：B 站曾有（账本在内）而本次远端缺席的本地行
+    /// 摘除；远端缺席但不在账本 = 从未同步成功的待补推腿，原位不动。
+    /// 返回 (保留行, 被摘键)，纯函数不落盘。空串条目照 merging 的
+    /// 防御语义剔除。
+    static func reconciling(remote: [String], into entries: [String], synced: Set<String>) -> (rows: [String], removed: [String]) {
+        let remoteSet = Set(remote.filter { !$0.isEmpty })
+        var rows: [String] = []
+        var removed: [String] = []
+        for bvid in entries where !bvid.isEmpty {
+            if synced.contains(bvid) && !remoteSet.contains(bvid) {
+                removed.append(bvid)
+            } else {
+                rows.append(bvid)
+            }
+        }
+        return (rows, removed)
+    }
+
+    /// ①指令回删落盘：mergeRemote 语义（合入远端行）之后按账本回删，
+    /// 账本收口 = (旧账 ∪ 远端行) 限定在保留行内——被摘行连账目一起走。
+    /// 只在有差异时落笔。返回被摘的键。调用方须先过截断门（远端拉取
+    /// 覆盖完整列表）才进这里，见 refreshLikedFromBilibili。
+    @discardableResult
+    static func reconcileRemote(_ remote: [String], defaults: UserDefaults = .standard) -> [String] {
+        let entries = ordered(defaults: defaults)
+        let merged = merging(remote: remote, into: entries)
+        let currentSynced = synced(defaults: defaults)
+        let result = reconciling(remote: remote, into: merged, synced: currentSynced)
+        if result.rows != merged {
+            defaults.set(result.rows, forKey: storageKey)
+        }
+        let updatedSynced = currentSynced
+            .union(remote.filter { !$0.isEmpty })
+            .intersection(Set(result.rows))
+        if updatedSynced != currentSynced {
+            defaults.set(updatedSynced.sorted(), forKey: syncedKey)
+        }
+        return result.removed
+    }
+
     /// 页面行阶梯：孤儿行回退点赞时捕获的标题，再退到裸 bvid。
     static func title(for bvid: String, defaults: UserDefaults = .standard) -> String {
         let titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
@@ -2002,7 +2071,6 @@ enum DownloadQualityPlan {
 enum LocalPlaybackModeStore {
     static let repeatKey = "local_repeat_mode"
     static let shuffleKey = "local_shuffle_on"
-    static let speedKey = "local_playback_speed"
 
     static func repeatMode(defaults: UserDefaults = .standard) -> RepeatMode {
         switch defaults.string(forKey: repeatKey) {
@@ -2022,18 +2090,6 @@ enum LocalPlaybackModeStore {
 
     static func save(shuffle: Bool, defaults: UserDefaults = .standard) {
         defaults.set(shuffle, forKey: shuffleKey)
-    }
-
-    /// The persisted playback speed: stored as a raw double, but only the
-    /// offered rates read back — anything else falls to 1.0x so a stale
-    /// or tampered store can't run the audio at an arbitrary rate.
-    static func playbackSpeed(defaults: UserDefaults = .standard) -> Double {
-        let value = defaults.double(forKey: speedKey)
-        return PlaybackState.playbackSpeeds.contains(value) ? value : 1.0
-    }
-
-    static func save(speed: Double, defaults: UserDefaults = .standard) {
-        defaults.set(speed, forKey: speedKey)
     }
 }
 

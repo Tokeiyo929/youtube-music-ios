@@ -121,6 +121,7 @@ struct CorePlaybackTests {
         playlistPinChecks()
         batchLikeChecks()
         likedMergeChecks()
+        likedReconcileChecks()
         likedPageChecks()
         songMatchHistoryChecks()
         doubleTapCoverChecks()
@@ -960,13 +961,12 @@ struct CorePlaybackTests {
         precondition(VideoLike.payload(bvid: "BV1d6Et6WE8E", isLiked: true, csrf: "tok") == "bvid=BV1d6Et6WE8E&like=1&csrf=tok", "form field order is the contract")
         precondition(VideoLike.payload(bvid: "BV1d6Et6WE8E", isLiked: false, csrf: "tok") == "bvid=BV1d6Et6WE8E&like=2&csrf=tok", "cancel rides the same form shape")
 
-        // feat 178 收藏：x/v3/fav/resource/deal 的 add 参数与 like 族同
-        // 约定（1=加入默认收藏夹 2=移除）；rid=aid 走纯数学换码，字段
-        // 顺序即契约（BV1d6Et6WE8E → 116708824058879 探针锚）。
-        precondition(VideoFav.apiValue(add: true) == 1, "the fav action sends add=1")
-        precondition(VideoFav.apiValue(add: false) == 2, "the unfav action sends add=2")
-        precondition(VideoFav.payload(rid: 116_708_824_058_879, add: true, csrf: "tok") == "rid=116708824058879&type=2&add=1&csrf=tok", "fav form field order is the contract")
-        precondition(VideoFav.payload(rid: 116_708_824_058_879, add: false, csrf: "tok") == "rid=116708824058879&type=2&add=2&csrf=tok", "unfav rides the same form shape")
+        // feat 178 收藏（新契约）：x/v3/fav/resource/deal 走
+        // add_media_ids/del_media_ids 携目标收藏夹 fid，两键恒在、
+        // 空值=不动（web 端同形）；rid=aid 走纯数学换码，字段顺序即
+        // 契约（BV1d6Et6WE8E → 116708824058879 探针锚）。
+        precondition(VideoFav.dealPayload(rid: 116_708_824_058_879, csrf: "tok", addMediaIds: ["4"], delMediaIds: []) == "rid=116708824058879&type=2&add_media_ids=4&del_media_ids=&csrf=tok", "fav form field order is the contract")
+        precondition(VideoFav.dealPayload(rid: 116_708_824_058_879, csrf: "tok", addMediaIds: [], delMediaIds: ["4"]) == "rid=116708824058879&type=2&add_media_ids=&del_media_ids=4&csrf=tok", "unfav rides the same form shape")
         precondition(BiliIDConverter.aid(from: "BV1d6Et6WE8E") == 116_708_824_058_879, "the fav rid anchor round-trips through the converter")
 
         // 计数展示与初始态同向 = 显示原值（服务端计数已含自己的赞，
@@ -3237,13 +3237,6 @@ struct CorePlaybackTests {
         precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .off, "repeat-off persists")
         LocalPlaybackModeStore.save(shuffle: false, defaults: defaults)
         precondition(!LocalPlaybackModeStore.isShuffleOn(defaults: defaults), "shuffle clears")
-
-        LocalPlaybackModeStore.save(speed: 1.5, defaults: defaults)
-        precondition(LocalPlaybackModeStore.playbackSpeed(defaults: defaults) == 1.5, "a chosen speed persists")
-        defaults.set(2.7, forKey: LocalPlaybackModeStore.speedKey)
-        precondition(LocalPlaybackModeStore.playbackSpeed(defaults: defaults) == 1.0, "an unoffered rate reads as 1.0x")
-        LocalPlaybackModeStore.save(speed: 0.5, defaults: defaults)
-        precondition(LocalPlaybackModeStore.playbackSpeed(defaults: defaults) == 0.5, "a slow speed persists")
     }
 
     /// Volume persistence (LocalVolumeStore): the saved loudness round-trips,
@@ -3707,6 +3700,55 @@ struct CorePlaybackTests {
 
         let dirty = LocalLikeStore.merging(remote: ["R1", "", "R1"], into: ["", "A", "A"])
         precondition(dirty == ["A", "R1"], "empty and duplicate entries drop on both sides")
+    }
+
+    /// ①指令回删 (LocalLikeStore.reconciling): rows absent from the
+    /// remote fetch but present in the sync journal come off the list —
+    /// an unlike on B站 must not linger in the app. Local-only rows that
+    /// were never confirmed (pending-push leg) stay put: no journal entry,
+    /// no prune. Remote rows never get pruned and keep their API order.
+    static func likedReconcileChecks() {
+        let pruned = LocalLikeStore.reconciling(remote: ["A"], into: ["A", "B", "C"], synced: ["B", "C"])
+        precondition(pruned.rows == ["A"], "journal-confirmed rows missing remotely come off")
+        precondition(pruned.removed == ["B", "C"], "the removed list names exactly the pruned rows")
+
+        let pending = LocalLikeStore.reconciling(remote: ["A"], into: ["A", "P"], synced: [])
+        precondition(pending.rows == ["A", "P"], "unconfirmed local-only rows survive (pending push)")
+        precondition(pending.removed.isEmpty, "nothing is pruned without a journal entry")
+
+        let journalOnly = LocalLikeStore.reconciling(remote: ["R1", "R2"], into: ["A", "J"], synced: ["J", "X"])
+        precondition(journalOnly.rows == ["R1", "R2"], "a journal row the remote dropped is pruned even after a merge")
+        precondition(journalOnly.removed == ["J"], "the removed list keeps to journal-confirmed rows")
+
+        let dirty = LocalLikeStore.reconciling(remote: ["R1", ""], into: ["", "R1", "S"], synced: ["S"])
+        precondition(dirty.rows == ["R1"], "empty entries drop on the reconcile side too")
+        precondition(dirty.removed == ["S"], "non-empty journal rows prune normally around dirty input")
+
+        let suite = "coretest.likedreconcile.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalLikeStore.toggle("A", title: "甲", defaults: defaults)
+        LocalLikeStore.toggle("B", title: "乙", defaults: defaults)
+        LocalLikeStore.markSynced(["B"], defaults: defaults)
+        let removed = LocalLikeStore.reconcileRemote(["A", "R1"], defaults: defaults)
+        precondition(removed == ["B"], "the persisted reconcile prunes the confirmed-then-missing row")
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["A", "R1"], "remote rows keep the API order behind the survivors")
+        precondition(LocalLikeStore.synced(defaults: defaults) == Set(["A", "R1"]), "the journal closes onto the surviving rows only")
+        let again = LocalLikeStore.reconcileRemote(["A", "R1"], defaults: defaults)
+        precondition(again.isEmpty, "a re-run with the same remote is a no-op")
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["A", "R1"], "idempotent reconcile leaves the order untouched")
+
+        let fresh = "coretest.likedreconcile2.\(UUID().uuidString)"
+        guard let freshDefaults = UserDefaults(suiteName: fresh) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { freshDefaults.removePersistentDomain(forName: fresh) }
+        LocalLikeStore.markSynced(["X"], defaults: freshDefaults)
+        precondition(!LocalLikeStore.dropSynced("Y", defaults: freshDefaults), "dropping an unjournaled bvid is inert")
+        precondition(LocalLikeStore.dropSynced("X", defaults: freshDefaults), "dropping a journaled bvid reports the change")
+        precondition(LocalLikeStore.synced(defaults: freshDefaults).isEmpty, "the journal is empty after the drop")
     }
 
     /// feat 185: 点赞页逐页早停 (PlaybackState.likedPageDone): an empty
@@ -4418,10 +4460,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑").isEmpty, "a lone album has no siblings")
         precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑  ").count == 1, "only exact case-insensitive twins fold out")
         precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "YE PAO").count == 1, "a different name never folds out")
-        precondition(PlaybackState.playbackSpeeds.count == 6 && PlaybackState.playbackSpeeds.contains(1.0), "the speed list keeps one normal rate")
-        precondition(PlaybackState.playbackSpeedLabel(1.0) == "1x", "a whole speed drops the decimal")
-        precondition(PlaybackState.playbackSpeedLabel(0.75) == "0.75x", "a fractional speed keeps its exact step")
-        precondition(PlaybackState.playbackSpeedLabel(2.0) == "2x", "the top speed stays bare")
     }
 
     /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):
@@ -5443,57 +5481,6 @@ struct CorePlaybackTests {
                      "missing data or garbage bytes decode nil")
         precondition(BiliRegionRank.requestURL()?.query == "rid=28&day=1",
                      "the URL pins rid=28 (music zone) and day=1 (probed richest day)")
-
-        // 139 hot-chart family (popular + precious): the envelope is
-        // data.list (NOT data-array like region), so an under-data decode
-        // never hits. Probed 2026-12-11: popular rows carry duration as a
-        // flat numeric second count (688); the same FlexibleSeconds also
-        // parses the "m:ss" string family so a region-shaped payload in a
-        // popular envelope still decodes. Rows with an empty bvid, a null
-        // duration or a zero count drop; null row entries are skipped.
-        let popularJSON = """
-        {"code":0,"data":{"list":[
-        {"bvid":"BV1GJ411x7h7","title":"晴天","author":"周杰伦","play":181731286,
-         "duration":269,"pic":"//i0.hdslb.com/bfs/archive/p.jpg"},
-        {"bvid":"BV1numSec","title":"秒","author":"x","play":5,"duration":688,"pic":""},
-        {"bvid":"BV1strSec","title":"串","author":"x","play":6,"duration":"3:08","pic":""},
-        {"bvid":"","title":"no bvid","author":"x","play":1,"duration":60,"pic":""},
-        {"bvid":"BV1noDur","title":"nodur","author":"x","play":2,"pic":""},
-        null,
-        {"bvid":"BV1zero","title":"zero","author":"x","play":3,"duration":0,"pic":""}
-        ]}}
-        """
-        let popularRows = BiliPopularList.decodeRows(Data(popularJSON.utf8))
-        precondition(popularRows?.count == 3, "empty-bvid, null-duration, null and zero-duration rows drop")
-        precondition(popularRows?.first?.durationSeconds == 269
-                     && popularRows?.first?.title == "晴天"
-                     && popularRows?.first?.author == "周杰伦"
-                     && popularRows?.first?.play == 181731286, "flat numeric seconds and author/play land in the item")
-        precondition(popularRows?[1].durationSeconds == 688 && popularRows?[2].durationSeconds == 188,
-                     "numeric 688 stays flat; the m:ss string 3:08 parses to 188")
-        precondition(popularRows?.first?.pic?.absoluteString == "https://i0.hdslb.com/bfs/archive/p.jpg",
-                     "protocol-relative pic gains https")
-        // The precious envelope wraps extra title/explain fields before the
-        // list; the decode must survive and read the same list.
-        let preciousJSON = """
-        {"code":0,"data":{"title":"入站必刷","explain":"过去一个月内质量分最高的视频","list":[
-        {"bvid":"BV1prec","title":"必刷","author":"x","play":7,"duration":42,"pic":""}
-        ]}}
-        """
-        let preciousRows = BiliPopularList.decodeRows(Data(preciousJSON.utf8))
-        precondition(preciousRows?.first?.durationSeconds == 42 && preciousRows?.first?.title == "必刷",
-                     "the precious envelope's extra fields do not block the list")
-        let emptyListJSON = """
-        {"code":0,"data":{"list":[]}}
-        """
-        precondition(BiliPopularList.decodeRows(Data(emptyListJSON.utf8)) == [],
-                     "an empty list decodes empty (the degradation signal)")
-        let bareCodeJSON = """
-        {"code":0}
-        """
-        precondition(BiliPopularList.decodeRows(Data(bareCodeJSON.utf8)) == nil
-                     && BiliPopularList.decodeRows(Data("not-json".utf8)) == nil,
-                     "missing data or garbage bytes decode nil")
 
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
