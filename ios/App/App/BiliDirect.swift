@@ -2712,7 +2712,7 @@ enum BiliShortCodeProbe {
 /// member 对象（members[i].member.uname/mid），漂移退化平铺键直接
 /// 挂在条目上。两形都收，uname 缺失置空由解码侧过滤，mid 漂移恒
 /// nil（丢跳转的精确落点不丢高亮面）。
-struct BiliMention: Equatable {
+struct BiliMention: Equatable, Decodable {
     let uname: String
     var mid: UInt64? = nil
 
