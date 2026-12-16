@@ -9995,7 +9995,8 @@ extension MusicHomeView {
             let titles = ["Zebra", "Mango", "Kiwi", "Lemon", "Apple", "Fig"]
             let durations = [200, 300, 100, 400, 250, 150]
             let item = BiliSearchItem(bvid: "b\(slot)", title: titles[slot],
-                                      author: "probe", durationSeconds: durations[slot], pic: nil)
+                                      author: "probe", durationSeconds: durations[slot],
+                                      pic: nil, play: 0)
             return BiliPlaylistEntry(item: item, cid: 0)
         }
         let season = BiliSeason(id: 249, title: "probeSeasonSort", items: entries, sections: [
