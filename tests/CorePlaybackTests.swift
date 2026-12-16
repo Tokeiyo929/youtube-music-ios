@@ -30,6 +30,7 @@ struct CorePlaybackTests {
         biliFavChecks()
         favFolderPickerChecks()
         favFolderToastChecks()
+        favOutcomeChecks()
         commentLikeChecks()
         commentPostChecks()
         relationChecks()
@@ -1155,6 +1156,55 @@ struct CorePlaybackTests {
 
     /// feat 212 选夹收进 toast 纯函数：六面逐规则枚举（成功带夹名 /
     /// 成功无夹名 / 空白夹名 trim 归默认 / 未登录 / 拒单 / ok 优先级）。
+    static func favOutcomeChecks() {
+        // 逻辑/渲染分离：deal 响应体 → 三态判定住 VideoFav.outcome 纯
+        // 函数，网络面死了也能钉全矩阵（真机 favVideo 只剩网络+打印）。
+        let ok = """
+        {"code":0,"message":"","ttl":1}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: ok) == .ok, "code 0 is ok")
+
+        let notLoggedIn = """
+        {"code":-101,"message":"账号未登录","ttl":1}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: notLoggedIn) == .notLoggedIn, "-101 is notLoggedIn")
+
+        // 服务端 message 短句透传（11010 收藏夹满一类）——人话由服务端
+        // 给，reason 只拼 code+message，不本地映射不脑补。
+        let full = """
+        {"code":11010,"message":"收藏夹已达上限","ttl":1}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: full) == .rejected(reason: "服务端 code=11010：收藏夹已达上限"), "non-zero code passes the server message through verbatim")
+
+        // message 带首尾空白先 trim 再拼。
+        let padded = """
+        {"code":11010,"message":"  收藏夹已达上限  "}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: padded) == .rejected(reason: "服务端 code=11010：收藏夹已达上限"), "message whitespace trims")
+
+        // message 缺席/空/纯空白退裸 code，不出现孤悬冒号。
+        let bare = """
+        {"code":11005,"message":"","ttl":1}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: bare) == .rejected(reason: "服务端 code=11005"), "empty message falls back to bare code")
+        let blank = """
+        {"code":990001,"message":"   "}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: blank) == .rejected(reason: "服务端 code=990001"), "blank message falls back to bare code")
+        let absent = """
+        {"code":799}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: absent) == .rejected(reason: "服务端 code=799"), "absent message falls back to bare code")
+
+        // 无 code = gaia 挑战(v_voucher) 或非 JSON 体。
+        let voucher = """
+        {"v_voucher":"x"}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: voucher) == .rejected(reason: "风控挑战"), "voucher body has no code → challenge")
+        let junk = "<!DOCTYPE html>".data(using: .utf8)!
+        precondition(VideoFav.outcome(from: junk) == .rejected(reason: "风控挑战"), "non-JSON body → challenge")
+    }
+
     static func favFolderToastChecks() {
         precondition(SongMatchPlan.favFolderToast(ok: true, needLogin: false, folderTitle: "夜跑收藏")
                      == "已收进收藏夹「夜跑收藏」",

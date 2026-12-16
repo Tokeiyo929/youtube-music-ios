@@ -2375,7 +2375,8 @@ final class BiliDirectClient {
     /// 拒绝不抛错返回 outcome（-101 未登录 / 其他 code 风控或服务端
     /// 拒绝 / 无 code 是 gaia 挑战）。调用侧 fire-and-forget：拒单不
     /// 回退本地收藏状态。非零 code 的服务端 message 短句透传进 reason
-    /// （11010 收藏夹满一类，人话由服务端给，不本地映射不脑补）。
+    /// （11010 收藏夹满一类，人话由服务端给，不本地映射不脑补）；
+    /// 判定全量住 VideoFav.outcome 纯函数（core 钉测 favOutcomeChecks）。
     /// 212 选夹收进：folderFid 显式传入时跳过默认收藏夹解析，直接作为
     /// 目标夹（选夹 picker 的行 fid 原样过桥）。
     func favVideo(bvid: String, add: Bool, folderFid: String? = nil) async throws -> BiliFavOutcome {
@@ -2408,19 +2409,13 @@ final class BiliDirectClient {
             delMediaIds: add ? [] : [fid]
         ).data(using: .utf8)
         let (data, _) = try await session.data(for: r)
-        // code 之外同时收 message：拒单短句（11010 收藏夹满等）由服务端
-        // 给现成人话，UI 直接展示不脑补（PlaybackState:2063 同哲学）。
-        struct Envelope: Decodable { let code: Int?; let message: String? }
-        guard let env = (try? JSONDecoder().decode(Envelope.self, from: data)), let code = env.code else {
-            print("VIDEO-FAV challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            return .rejected(reason: "风控挑战")
+        // 三态判定收纯函数 VideoFav.outcome（core 钉测），这里只留
+        // 网络与证据打印——逻辑/渲染分离，判定可后台自测不靠真机。
+        let outcome = VideoFav.outcome(from: data)
+        if outcome != .ok {
+            print("VIDEO-FAV not-ok \(outcome): \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         }
-        if code == 0 { return .ok }
-        if code == -101 { return .notLoggedIn }
-        print("VIDEO-FAV reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        let msg = env.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if msg.isEmpty { return .rejected(reason: "服务端 code=\(code)") }
-        return .rejected(reason: "服务端 code=\(code)：\(msg)")
+        return outcome
     }
 
     /// feat 103 发表主楼评论：POST x/v2/reply/add。免 wbi 但必带 SESSDATA
@@ -3004,6 +2999,23 @@ enum VideoFav {
     static func dealPayload(rid: UInt64, csrf: String,
                             addMediaIds: [String], delMediaIds: [String]) -> String {
         "rid=\(rid)&type=2&add_media_ids=\(addMediaIds.joined(separator: ","))&del_media_ids=\(delMediaIds.joined(separator: ","))&csrf=\(csrf)"
+    }
+
+    /// 响应体 → 三态判定（纯函数）：code 缺席=gaia 挑战(v_voucher)、
+    /// 0=ok、-101 未登录；其余 code 服务端 message 短句透传进 reason
+    /// （11010 收藏夹满一类；bilibili-API-collect 已归档清空无码表，
+    /// 人话由服务端给，不本地映射不脑补——PlaybackState:2063 同哲学）。
+    /// message 空/纯空白退裸 code。真机 favVideo 只剩网络+证据打印。
+    static func outcome(from body: Data) -> BiliFavOutcome {
+        struct Envelope: Decodable { let code: Int?; let message: String? }
+        guard let env = (try? JSONDecoder().decode(Envelope.self, from: body)), let code = env.code else {
+            return .rejected(reason: "风控挑战")
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        let msg = env.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if msg.isEmpty { return .rejected(reason: "服务端 code=\(code)") }
+        return .rejected(reason: "服务端 code=\(code)：\(msg)")
     }
 }
 
