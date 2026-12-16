@@ -354,6 +354,46 @@ enum ListenStats {
         guard let best = bins.max(), best > 0 else { return nil }
         return bins.firstIndex(of: best)
     }
+
+    /// feat 231 收听纪录: 全库(无窗口截断)最忙单个自然日——逐条目按
+    /// startOfDay 落格计数, 峰值格计数最大者胜, 并列取最早的一天;
+    /// 空集 nil。与 228 dayTrend 的差别只在窗口: trend 只看今天往前
+    /// N 天, 纪录扫整段 history。history 与 hourHistogram 同源同契约
+    /// ——bvid→最近一次播放时间戳, calendar 注入钉死日界不被时区漂移。
+    static func busiestDay(history: [String: Double], calendar: Calendar = .current) -> (day: Date, count: Int)? {
+        var counts: [Date: Int] = [:]
+        for stamp in history.values {
+            let day = calendar.startOfDay(for: Date(timeIntervalSince1970: stamp))
+            counts[day, default: 0] += 1
+        }
+        var best: (day: Date, count: Int)? = nil
+        for (day, count) in counts {
+            if best == nil || count > best!.count || (count == best!.count && day < best!.day) {
+                best = (day, count)
+            }
+        }
+        return best
+    }
+
+    /// feat 231 收听纪录: 全库最忙单个自然月——逐条目归到自己月初再
+    /// 聚合, 峰值月并列取最早; 空集 nil。与 230 monthTrend 的差别只在
+    /// 窗口: trend 只看 12 格, 纪录扫整段 history, 与 busiestDay 同族
+    /// 差别只在落格粒度(日 vs 月)。
+    static func busiestMonth(history: [String: Double], calendar: Calendar = .current) -> (monthStart: Date, count: Int)? {
+        var counts: [Date: Int] = [:]
+        for stamp in history.values {
+            let date = Date(timeIntervalSince1970: stamp)
+            let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: date)) ?? date
+            counts[monthStart, default: 0] += 1
+        }
+        var best: (monthStart: Date, count: Int)? = nil
+        for (monthStart, count) in counts {
+            if best == nil || count > best!.count || (count == best!.count && monthStart < best!.monthStart) {
+                best = (monthStart, count)
+            }
+        }
+        return best
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

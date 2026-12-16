@@ -158,6 +158,7 @@ struct CorePlaybackTests {
         dayTrendChecks()
         weekdayHistogramChecks()
         monthTrendChecks()
+        recordsChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -3022,6 +3023,62 @@ struct CorePlaybackTests {
         precondition(ListenStats.peakMonth(bins) == 6, "the heaviest month wins the headline")
         precondition(ListenStats.peakMonth([0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]) == 1,
                      "a tie takes the earliest bin")
+    }
+
+    static func recordsChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func stamp(_ y: Int, _ m: Int, _ d: Int, _ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: y, month: m, day: d, hour: hour))!.timeIntervalSince1970
+        }
+        // 空集: 双纪录全 nil。
+        precondition(ListenStats.busiestDay(history: [:], calendar: calendar) == nil,
+                     "an empty history names no busiest day")
+        precondition(ListenStats.busiestMonth(history: [:], calendar: calendar) == nil,
+                     "an empty history names no busiest month")
+        // 单条目: 日与月各计数 1, 落格都是该条目的自然日/月。
+        let day = ListenStats.busiestDay(history: ["a": stamp(2026, 12, 16, 9)], calendar: calendar)!
+        precondition(
+            calendar.isDate(day.day, inSameDayAs: calendar.date(from: DateComponents(year: 2026, month: 12, day: 16))!),
+            "a single entry anchors its own day")
+        precondition(day.count == 1, "a single entry counts one play on the day record")
+        let month = ListenStats.busiestMonth(history: ["a": stamp(2026, 12, 16, 9)], calendar: calendar)!
+        precondition(month.count == 1 && calendar.component(.month, from: month.monthStart) == 12,
+                     "a single entry anchors its own month")
+        // 同日不同时刻聚合: 09 时与 23 时仍同一天。
+        let day2 = ListenStats.busiestDay(history: ["a": stamp(2026, 12, 16, 9), "b": stamp(2026, 12, 16, 23)], calendar: calendar)!
+        precondition(day2.count == 2, "midnight and midnight-near plays aggregate into the same day record")
+        // 跨日分布: 峰值日胜出, 另一天只计数 1。
+        let day3 = ListenStats.busiestDay(
+            history: ["a": stamp(2026, 12, 16, 10), "b": stamp(2026, 12, 16, 11), "c": stamp(2026, 12, 15, 8)],
+            calendar: calendar)!
+        precondition(day3.count == 2 && calendar.isDate(day3.day, inSameDayAs: calendar.date(from: DateComponents(year: 2026, month: 12, day: 16))!),
+                     "the heavier day wins the day record")
+        // 并列取最早日: 12-15 与 12-16 各一枚 → 取 12-15。
+        let day4 = ListenStats.busiestDay(history: ["a": stamp(2026, 12, 16, 8), "b": stamp(2026, 12, 15, 9)], calendar: calendar)!
+        precondition(day4.count == 1 && calendar.isDate(day4.day, inSameDayAs: calendar.date(from: DateComponents(year: 2026, month: 12, day: 15))!),
+                     "a day tie takes the earliest day")
+        // 月界: 11-30 23 时与 12-01 0 时各归各月; 月并列取最早。
+        let month2 = ListenStats.busiestMonth(
+            history: ["a": stamp(2026, 11, 30, 23), "b": stamp(2026, 12, 1, 0)], calendar: calendar)!
+        precondition(month2.count == 1, "November 30 and December 1 stay in their own months")
+        precondition(calendar.component(.month, from: month2.monthStart) == 11, "a month tie takes the earliest month")
+        // 无窗口截断: 100 天前的条目照样参与纪录——这是 231 与 228/230
+        // 的分水岭 (trend 家族只看今天往前, 纪录扫整段 history)。
+        let old = ListenStats.busiestDay(
+            history: ["a": stamp(2026, 8, 5, 10), "b": stamp(2026, 8, 5, 22), "c": stamp(2026, 12, 16, 9)],
+            calendar: calendar)!
+        precondition(old.count == 2 && calendar.isDate(old.day, inSameDayAs: calendar.date(from: DateComponents(year: 2026, month: 8, day: 5))!),
+                     "an August day outcounts today — the record scans the full history, no window")
+        let oldMonth = ListenStats.busiestMonth(
+            history: ["a": stamp(2026, 8, 5, 10), "b": stamp(2026, 8, 20, 22), "c": stamp(2026, 12, 16, 9)],
+            calendar: calendar)!
+        precondition(oldMonth.count == 2 && calendar.component(.month, from: oldMonth.monthStart) == 8,
+                     "an August month outcounts December across a four-month span")
+        // 跨年: 去年 12 月不与今年 12 月聚格。
+        let crossYear = ListenStats.busiestMonth(
+            history: ["a": stamp(2025, 12, 20, 9), "b": stamp(2026, 12, 16, 10)], calendar: calendar)!
+        precondition(crossYear.count == 1, "last December and this December are separate month buckets")
     }
 
     static func cachedAudioCidsChecks() {

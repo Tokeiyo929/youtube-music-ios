@@ -2599,6 +2599,14 @@ final class MusicPlayerModel {
     var listenStatsPeakMonth: Int? {
         ListenStats.peakMonth(listenStatsMonthBins)
     }
+    /// feat 231 收听纪录: 全库最忙单日/单月, 无窗口截断, 与统计页同
+    /// 真源同链, 序列化交纯函数。
+    var listenStatsBusiestDay: (day: Date, count: Int)? {
+        ListenStats.busiestDay(history: LocalPlayHistory.all())
+    }
+    var listenStatsBusiestMonth: (monthStart: Date, count: Int)? {
+        ListenStats.busiestMonth(history: LocalPlayHistory.all())
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5425,6 +5433,35 @@ final class MusicPlayerModel {
             return shape == "1:2" ? "mm:1:2" : "mm:" + shape
         case "monthone":
             return shape == "1:1" ? "mm:1:1" : "mm:" + shape
+        default:
+            return "unknown"
+        }
+    }
+
+    /// harnessRecordsFire: 烟窗写入的火种,「recordshot」/「recordone」由根
+    /// 层 onChange 消费——对 listenStatsBusiestDay/BusiestMonth 双真源判
+    /// 形状, 写 Out=rr:日枚:月枚。判值不判具体日期/月份——种子锚今天+昨
+    /// 天: 两日并列各枚 1, 峰值取最早日计数仍 1 (d1 免疫谁胜出); 同月
+    /// 两枚聚计数 2 (若今天恰是 1 号则跨月各 1——与 230 mm:1:2 先例同
+    /// 位的已接受暴露, 烟窗固定 16 日不触)。消费门挂根层, 探针不开页也
+    /// 能命中 (211/226/227/228/229/230 同门)。
+    var harnessRecordsFire = ""
+    var harnessRecordsOut = ""
+    var harnessRecordsFired = ""
+
+    /// 231 火种裁决: 复用 228 种子 (今天+昨天各一枚)——busiestDay/
+    /// busiestMonth 全库纯净,「recordhot」判日枚 1+月枚 2,「recordone」
+    /// 判摘昨日后日枚 1+月枚 1。
+    func harnessRecordsOutcome(_ fire: String) -> String {
+        switch fire {
+        case "recordshot":
+            let d = listenStatsBusiestDay?.count ?? 0
+            let m = listenStatsBusiestMonth?.count ?? 0
+            return (d == 1 && m == 2) ? "rr:d1m2" : "rr:d\(d)m\(m)"
+        case "recordone":
+            let d = listenStatsBusiestDay?.count ?? 0
+            let m = listenStatsBusiestMonth?.count ?? 0
+            return (d == 1 && m == 1) ? "rr:d1m1" : "rr:d\(d)m\(m)"
         default:
             return "unknown"
         }

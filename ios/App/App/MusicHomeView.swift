@@ -262,6 +262,16 @@ struct MusicHomeView: View {
             player.harnessMonthOut = player.harnessMonthOutcome(fire)
             player.harnessMonthFire = ""
         }
+        .onChange(of: player.harnessRecordsFire) { _, fire in
+            // 231 火种同门:「recordshot」/「recordone」对
+            // listenStatsBusiestDay/BusiestMonth 双真源判形状, 写
+            // Out=rr:日枚:月枚。挂根层——探针不开页也能命中 (211/226/
+            // 227/228/229/230 同门)。Fired 回显后同刻清空防重复。
+            guard !fire.isEmpty else { return }
+            player.harnessRecordsFired = fire
+            player.harnessRecordsOut = player.harnessRecordsOutcome(fire)
+            player.harnessRecordsFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }

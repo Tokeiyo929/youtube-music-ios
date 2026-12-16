@@ -1297,6 +1297,13 @@ extension MusicHomeView {
             // (双门分离铁律, 不吃 229 的 ack)。
             print("HARNESS monthProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runMonthProbe() }
+        }, recordsProbe: {
+            // 231-records (feat 231 收听纪录) 尾窗: 230 移交链尾后的免挂流
+            // 种子窗——种子复用 228 整库两枚, busiestDay/busiestMonth 同真
+            // 源双判。fire 消费门挂根层: 拍1「recordshot」证 rr:d1m2, 拍2
+            // 摘昨日重种「recordone」证 rr:d1m1。门走 230 restored marker。
+            print("HARNESS recordsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRecordsProbe() }
         })
     }
 
@@ -8860,7 +8867,60 @@ extension MusicHomeView {
         let allCleared = player.harnessMonthOut.isEmpty && player.harnessMonthFired.isEmpty && player.harnessMonthFire.isEmpty
         player.note("month probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "230-month-restored")
-        // Single finisher rule: chain tail moved here from 229.
+        // Single finisher rule: chain tail moved to 231.
+    }
+
+    // 231-records: 全史最高单日+单月收听纪录探测——复用 228/230 的整库
+    // 两枚种子 (今天+昨天, 同一自然月), busiestDay 判单日 busiestMonth
+    // 判单月; 免挂流纯种子态零网络腿。
+    func runRecordsProbe() async {
+        // 链门: 230 的 restored marker (双门分离契约)。
+        print("HARNESS recordsProbe: waiting for 230 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("230-month-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御 + 种子: 复用 228 整库两枚 (今天+昨天同月),
+        // restore 幂等前置, 真历史快照进 capture 键原样写回。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSeedTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: recordshot 火种——判 Out=rr:d1m2 (恰一最高日两枚同月聚
+        // 同格; 零命 rr:d0m0/双日扩散 rr:d2*/单月空 rr:*m0 三态全排除)。
+        player.harnessRecordsFire = "recordshot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessRecordsOut
+        let hotOK = outHot == "rr:d1m2"
+        player.note("records hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=rr:d1m2")
+        TestHarness.writeMarker(mode: "smoke", name: "231-records")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("231-records") { cont.resume() }
+        }
+        // 拍2: 摘昨天重种单枚——recordone 判 Out=rr:d1m1 (计数跟随非
+        // 粘连; fire 同门, Fired 回显后同刻清空)。
+        player.harnessSeedTrendOne()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRecordsFire = "recordone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessRecordsOut
+        let oneOK = outOne == "rr:d1m1"
+        player.note("records one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=rr:d1m1")
+        TestHarness.writeMarker(mode: "smoke", name: "231-records-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("231-records-2") { cont.resume() }
+        }
+        // 还原净零: capture 写回真历史 + records 三键清零 allCleared。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessRecordsOut.isEmpty && player.harnessRecordsFired.isEmpty && player.harnessRecordsFire.isEmpty
+        player.note("records probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "231-records-restored")
+        // Single finisher rule: chain tail moved here from 230.
         TestHarness.finishSmoke()
     }
 
