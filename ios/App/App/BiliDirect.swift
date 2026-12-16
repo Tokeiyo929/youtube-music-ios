@@ -2374,7 +2374,8 @@ final class BiliDirectClient {
     /// 与 likeVideo 同一 mutations 门禁（SESSDATA + bili_jct csrf），
     /// 拒绝不抛错返回 outcome（-101 未登录 / 其他 code 风控或服务端
     /// 拒绝 / 无 code 是 gaia 挑战）。调用侧 fire-and-forget：拒单不
-    /// 回退本地收藏状态。
+    /// 回退本地收藏状态。非零 code 的服务端 message 短句透传进 reason
+    /// （11010 收藏夹满一类，人话由服务端给，不本地映射不脑补）。
     /// 212 选夹收进：folderFid 显式传入时跳过默认收藏夹解析，直接作为
     /// 目标夹（选夹 picker 的行 fid 原样过桥）。
     func favVideo(bvid: String, add: Bool, folderFid: String? = nil) async throws -> BiliFavOutcome {
@@ -2407,15 +2408,19 @@ final class BiliDirectClient {
             delMediaIds: add ? [] : [fid]
         ).data(using: .utf8)
         let (data, _) = try await session.data(for: r)
-        struct Envelope: Decodable { let code: Int? }
-        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+        // code 之外同时收 message：拒单短句（11010 收藏夹满等）由服务端
+        // 给现成人话，UI 直接展示不脑补（PlaybackState:2063 同哲学）。
+        struct Envelope: Decodable { let code: Int?; let message: String? }
+        guard let env = (try? JSONDecoder().decode(Envelope.self, from: data)), let code = env.code else {
             print("VIDEO-FAV challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             return .rejected(reason: "风控挑战")
         }
         if code == 0 { return .ok }
         if code == -101 { return .notLoggedIn }
         print("VIDEO-FAV reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        return .rejected(reason: "服务端 code=\(code)")
+        let msg = env.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if msg.isEmpty { return .rejected(reason: "服务端 code=\(code)") }
+        return .rejected(reason: "服务端 code=\(code)：\(msg)")
     }
 
     /// feat 103 发表主楼评论：POST x/v2/reply/add。免 wbi 但必带 SESSDATA
