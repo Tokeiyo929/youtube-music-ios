@@ -7410,24 +7410,24 @@ struct CorePlaybackTests {
     /// 漂移) 与垃圾串归 nil mid 保名 (self-resolve 腿按名字补齐, 绝不
     /// 猜 0)、无关袋子静默。一钉一规则。
     static func newPostTapChecks() {
-        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
-                                            NewPostTapRoute.midKey: NSNumber(value: 42)])
-                     == (name: "老番茄", mid: UInt64(42)),
+        let wellFormed = NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
+                                                NewPostTapRoute.midKey: NSNumber(value: 42)])
+        precondition(wellFormed?.name == "老番茄" && wellFormed?.mid == 42,
                      "a well-formed bag parses the name and the mid")
         precondition(NewPostTapRoute.parse([NewPostTapRoute.midKey: NSNumber(value: 42)]) == nil,
                      "a bag without the name key has no tap landing")
         precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: ""]) == nil,
                      "an empty name is a no-landing bag, not a name-only route")
-        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
-                                            NewPostTapRoute.midKey: "99"])
-                     == (name: "老番茄", mid: UInt64(99)),
+        let stringMid = NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
+                                               NewPostTapRoute.midKey: "99"])
+        precondition(stringMid?.name == "老番茄" && stringMid?.mid == 99,
                      "a string-carried mid survives the serialization drift")
-        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
-                                            NewPostTapRoute.midKey: "not-a-number"])
-                     == (name: "老番茄", mid: nil),
+        let garbageMid = NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
+                                                NewPostTapRoute.midKey: "not-a-number"])
+        precondition(garbageMid != nil && garbageMid?.name == "老番茄" && garbageMid?.mid == nil,
                      "a garbage mid degrades to nil, never a guessed 0")
-        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄"])
-                     == (name: "老番茄", mid: nil),
+        let nameOnly = NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄"])
+        precondition(nameOnly != nil && nameOnly?.name == "老番茄" && nameOnly?.mid == nil,
                      "a name-only bag keeps the self-resolve leg alive")
         precondition(NewPostTapRoute.parse([:]) == nil,
                      "an unrelated bag stays silent")
