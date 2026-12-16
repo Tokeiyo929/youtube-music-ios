@@ -134,6 +134,14 @@ struct PlaybackState {
         return "speaker.wave.1.fill"
     }
 
+    /// feat 266 队列已播行淡显 (YTM 队列已播行的灰色视觉态对应物):
+    /// 行号严格小于在播游标即已播; 在播行与接续行不算已播, 游标 0
+    /// (未接管/队首在播) 无已播概念。UI 只渲染, 判定真源在此。
+    static func queueRowPlayed(_ index: Int, playingIndex: Int) -> Bool {
+        guard playingIndex > 0 else { return false }
+        return index < playingIndex
+    }
+
     /// feat 246 进度条右标剩余形态: "-m:ss" (小时滚动沿 clockText)。
     /// duration ≤ 0 或 elapsed 非 finite → nil (UI 回退总时长); elapsed
     /// 越过 duration 钳 "-0:00"。语义由纯函数钉测背书, UI 只渲染。

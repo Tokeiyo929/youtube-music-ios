@@ -234,7 +234,8 @@ struct QueueView: View {
             }
         }
         return QueueRow(index: index, icon: "music.note", highlightsPlaying: true,
-                        interaction: interaction, isUpcoming: index == upcomingIndex && index != player.queueIndex, queueID: id)
+                        interaction: interaction, isUpcoming: index == upcomingIndex && index != player.queueIndex,
+                        isPlayed: PlaybackState.queueRowPlayed(index, playingIndex: player.queueIndex), queueID: id)
     }
 
     private var nowPlaying: some View {
@@ -611,6 +612,9 @@ struct QueueRow: View {
     var isLibraryTrack = false
     var interaction = Interaction.standard
     var isUpcoming = false
+    /// feat 266 已播淡显: 严格小于在播游标的行整行降不透明度 (YTM 队列
+    /// 已播行视觉态)。默认 false——曲库/歌单/艺人/专辑等其余宿主零影响。
+    var isPlayed = false
     var removeFromHistory: (() -> Void)? = nil
     var queueID: UUID? = nil
 
@@ -656,6 +660,8 @@ struct QueueRow: View {
         let tracks = isLibraryTrack ? player.libraryTracks : player.queue
         if tracks.indices.contains(index), queueID == nil || player.queueRowIDs[index] == queueID {
             rowContent(tracks[index])
+                // 266 已播行整行淡显 (含缩略图与文字), 在播/接续行恒 1。
+                .opacity(isPlayed ? 0.5 : 1)
         }
     }
 

@@ -979,7 +979,9 @@ final class MusicPlayerModel {
     /// sample with distinct titles and bumped cids (the pane's List ids on
     /// element.cid need distinct values) — mounted paused, so the capture
     /// shows four tappable rows beside the player column.
-    func harnessSeedIpadPane() {
+    /// feat 266 起支持指定在播游标播种 (已播淡显烟窗把游标压到 2 使 0/1
+    /// 行成立为已播面); 既有调用侧零改动走默认 0。
+    func harnessSeedIpadPane(playingIndex: Int = 0) {
         let base = DemoTrack.bilibiliSample
         let rows = (0..<5).map { i -> DemoTrack in
             guard i > 0 else { return base }
@@ -999,10 +1001,11 @@ final class MusicPlayerModel {
                 lyricsTranslation: base.lyricsTranslation
             )
         }
-        replaceQueue(with: rows, at: 0)
+        let cursor = max(0, min(playingIndex, rows.count - 1))
+        replaceQueue(with: rows, at: cursor)
         seedFixtureLibrary()
-        track = base
-        resetTimeline(for: base)
+        track = rows[cursor]
+        resetTimeline(for: rows[cursor])
         print("HARNESS ipad pane seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 

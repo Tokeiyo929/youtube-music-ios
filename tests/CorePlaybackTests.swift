@@ -166,6 +166,7 @@ struct CorePlaybackTests {
         queueOriginCaptionChecks()
         volumeMuteToggleChecks()
         volumeGlyphChecks()
+        queueRowPlayedChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         similarArtistChecks()
@@ -5596,6 +5597,19 @@ struct CorePlaybackTests {
         precondition(PlaybackState.volumeGlyph(volume: 0.35, isMuted: false) == "speaker.wave.2.fill", "just past the low gate climbs one phase")
         precondition(PlaybackState.volumeGlyph(volume: 0.67, isMuted: false) == "speaker.wave.2.fill", "the exact high gate stays on the mid phase")
         precondition(PlaybackState.volumeGlyph(volume: 0.68, isMuted: false) == "speaker.wave.3.fill", "just past the high gate reads full waves")
+    }
+
+    /// feat 266 队列已播行淡显 (PlaybackState.queueRowPlayed): 行号严格
+    /// 小于在播游标即已播, 游标 0 无已播概念。逐规则钉: 已播前缀两侧
+    /// (游标前一格/在播行本身/游标后一格), 游标 0 门 (队首在播=全行未播),
+    /// 接续尾行不漏。UI 只渲染, 判定真源在此。
+    static func queueRowPlayedChecks() {
+        precondition(PlaybackState.queueRowPlayed(0, playingIndex: 2), "the row just before the cursor reads played")
+        precondition(PlaybackState.queueRowPlayed(1, playingIndex: 2), "both rows before the cursor read played")
+        precondition(!PlaybackState.queueRowPlayed(2, playingIndex: 2), "the playing row itself is not played")
+        precondition(!PlaybackState.queueRowPlayed(3, playingIndex: 2), "the row just past the cursor reads upcoming")
+        precondition(!PlaybackState.queueRowPlayed(0, playingIndex: 0), "cursor zero (head playing or no handoff) has no played rows")
+        precondition(!PlaybackState.queueRowPlayed(4, playingIndex: 2), "the tail row never leaks into the played set")
     }
 
     /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):

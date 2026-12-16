@@ -1547,6 +1547,12 @@ extension MusicHomeView {
             // 种子窗, 单点兜底铁律)。
             print("HARNESS volumeMuteProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runVolumeMuteProbe() }
+        }, queuePlayedDimProbe: {
+            // 266-queue-played-dim (feat 266 已播行淡显) 尾窗: 265 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(队列行同族, 免挂流
+            // 种子窗, 单点兜底铁律)。
+            print("HARNESS queuePlayedDimProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueuePlayedDimProbe() }
         })
     }
 
@@ -11202,7 +11208,77 @@ extension MusicHomeView {
         print("HARNESS volumeMuteProbe probe: restored volume=\(player.volume) expected=\(preVolume) muted=\(player.isMuted) expected=false"); fflush(stdout)
         player.note("volume mute probe restored volume=" + String(player.volume) + " muted=" + String(player.isMuted))
         TestHarness.writeMarker(mode: "smoke", name: "265-volume-mute-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 264 移交 265 (链尾单点兜底随
+        // 链尾移交 266: finishSmoke 单点兜底由 266-queue-played-dim 承
+        // 接 (摘调用不是写注释)。
+    }
+
+    /// 266-queue-played-dim (feat 266 已播行淡显) 尾窗: 265 承接链尾。
+    /// 队列 sheet 已播行 (严格小于在播游标) 整行 0.5 淡显 (YTM 已播行视
+    /// 觉态)。快照后 harnessSeedIpadPane(playingIndex: 2) 种 5 行免挂流
+    /// 队列、游标压 2 使 0/1 行成立为已播面 (新默认参数面), 开队列
+    /// sheet。判据挂 note 链: queueRowPlayed 五行返回值 [false,false,
+    /// true,false,false]+游标 2+行数 5——纯函数面已由钉测钉死, 本窗钉种
+    /// 子接线 (playingIndex 落地) 与 UI 消费面 (截图目检淡显对比)。拍2
+    /// 游标回 0 (harnessRestoreQueue 注入, 不走 play 真路径免网络腿):
+    /// 已播集合清空全行不淡显; 还原净零: 关 sheet+harnessRestoreQueue
+    /// 写回预态 (52 契约)。本体无网络腿 (31/32 免挂流契约)。
+    func runQueuePlayedDimProbe() async {
+        // Serializes with 265's probe (two-gate handoff): the +3s dispatch
+        // fires while 265 still holds its ack, so this probe gates on 265's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS queuePlayedDimProbe probe: waiting for 265 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("265-volume-mute-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preState = player.harnessSnapshotQueue()
+        print("HARNESS queuePlayedDimProbe probe: snapshot rows=\(player.queue.count) index=\(player.queueIndex), seeding pane queue cursor=2"); fflush(stdout)
+        player.harnessSeedIpadPane(playingIndex: 2)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 拍1: 已播面成立——0/1 行严格小于游标 2 淡显, 在播行 2 与接续
+        // 行 3/4 不淡显。
+        let played1 = (0..<player.queue.count).map {
+            PlaybackState.queueRowPlayed(index: $0, playingIndex: player.queueIndex)
+        }
+        let ok1 = player.queue.count == 5 && player.queueIndex == 2
+            && played1 == [false, false, true, false, false]
+        print("HARNESS queuePlayedDimProbe probe: on count=\(player.queue.count) index=\(player.queueIndex) played=\(played1) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("queue played dim probe on index=" + String(player.queueIndex) + " played=" + played1.map(String.init).joined(separator: ",") + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "266-queue-played-dim")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("266-queue-played-dim") { cont.resume() }
+        }
+        // 拍2: 游标回 0——已播集合清空, 全行不淡显。harnessRestoreQueue
+        // 注入换游标 (不走 play 真路径免网络腿, 52 注入契约同源)。
+        player.harnessRestoreQueue(
+            storedRows: player.queue,
+            storedIndex: 0,
+            storedTrack: player.queue.first)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let played2 = (0..<player.queue.count).map {
+            PlaybackState.queueRowPlayed(index: $0, playingIndex: player.queueIndex)
+        }
+        let ok2 = player.queue.count == 5 && player.queueIndex == 0 && played2.allSatisfy { !$0 }
+        print("HARNESS queuePlayedDimProbe probe: cursor0 index=\(player.queueIndex) played=\(played2) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("queue played dim probe cursor0 index=" + String(player.queueIndex) + " played=" + played2.map(String.init).joined(separator: ",") + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "266-queue-played-dim-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("266-queue-played-dim-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet → harnessRestoreQueue 写回预态 (52 契约)。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS queuePlayedDimProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index)"); fflush(stdout)
+        player.note("queue played dim probe restored rows=" + String(player.queue.count) + " index=" + String(player.queueIndex))
+        TestHarness.writeMarker(mode: "smoke", name: "266-queue-played-dim-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 265 移交 266 (链尾单点兜底随
         // 本窗完成路径)。
         TestHarness.finishSmoke()
     }
