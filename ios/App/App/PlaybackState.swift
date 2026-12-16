@@ -713,6 +713,33 @@ struct PlaybackState {
         return "已把 \(count) 首加入队列"
     }
 
+    /// feat 260's append-time duplicate feedback, first half: how many of
+    /// the incoming rows repeat a key the queue already carries. 63's
+    /// dedupe and enqueueNext both key the queue on mediaID, so the
+    /// overlap counts on the same key. Rows repeated inside the incoming
+    /// batch count individually — the toast counts rows, and each repeat
+    /// is honestly already-in-queue. Pure so the core test layer pins the
+    /// counts.
+    static func appendOverlapCount<Key: Hashable>(existing: [Key], incoming: [Key]) -> Int {
+        guard !incoming.isEmpty else { return 0 }
+        let inQueue = Set(existing)
+        return incoming.filter { inQueue.contains($0) }.count
+    }
+
+    /// feat 260's append confirmation: the two existing shapes (接下来播放
+    /// for the play-next line, appendedToast for the plain append) gain a
+    /// 「N 首已在队列」 tail when the overlap is non-empty — 全部已在队列
+    /// when every incoming row repeats the queue, a per-row count
+    /// otherwise. nil stays nil for an empty append; a defensive overlap
+    /// above the row count keeps the plain line instead of lying. Pure so
+    /// the core test layer pins the wording.
+    static func appendToast(count: Int, overlap: Int, next: Bool) -> String? {
+        guard count > 0 else { return nil }
+        let base = next ? "接下来播放 \(count) 首" : appendedToast(count: count)!
+        guard overlap > 0, overlap <= count else { return base }
+        return overlap == count ? "\(base)(全部已在队列)" : "\(base)(\(overlap) 首已在队列)"
+    }
+
     /// Sleep-timer fade span: the loudness starts ramping down this many
     /// seconds before the deadline.
     static let sleepFadeSpan: Double = 30

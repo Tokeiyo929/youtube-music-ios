@@ -160,6 +160,7 @@ struct CorePlaybackTests {
         hotChartChecks()
         artistGroupChecks()
         playlistGroupChecks()
+        appendOverlapChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         similarArtistChecks()
@@ -5484,6 +5485,28 @@ struct CorePlaybackTests {
         precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑").isEmpty, "a lone album has no siblings")
         precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑  ").count == 1, "only exact case-insensitive twins fold out")
         precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "YE PAO").count == 1, "a different name never folds out")
+    }
+
+    /// feat 260's append duplicate feedback (PlaybackState.appendOverlapCount
+    /// + appendToast): the overlap counts incoming rows whose key the queue
+    /// already carries, and the append confirmation grows a 「已在队列」 tail
+    /// only when that overlap is non-empty. Each rule pins its own case
+    /// before the merged wording.
+    static func appendOverlapChecks() {
+        precondition(PlaybackState.appendOverlapCount(existing: ["a"], incoming: []) == 0, "an empty batch has no overlap")
+        precondition(PlaybackState.appendOverlapCount(existing: [], incoming: ["a", "b"]) == 0, "an empty queue never overlaps")
+        precondition(PlaybackState.appendOverlapCount(existing: ["a"], incoming: ["a", "b"]) == 1, "one repeat counts one row")
+        precondition(PlaybackState.appendOverlapCount(existing: ["a"], incoming: ["a", "a"]) == 2, "in-batch repeats count individually")
+        precondition(PlaybackState.appendOverlapCount(existing: ["a", "b"], incoming: ["a", "b"]) == 2, "every repeat counts")
+        precondition(PlaybackState.appendOverlapCount(existing: [1, 2], incoming: [3, 1]) == 1, "the key type is generic")
+        precondition(PlaybackState.appendToast(count: 0, overlap: 0, next: false) == nil, "an empty append stays silent")
+        precondition(PlaybackState.appendToast(count: 3, overlap: 0, next: false) == "已把 3 首加入队列", "no overlap keeps the plain line")
+        precondition(PlaybackState.appendToast(count: 2, overlap: 0, next: true) == "接下来播放 2 首", "no overlap keeps the play-next line")
+        precondition(PlaybackState.appendToast(count: 3, overlap: 2, next: false) == "已把 3 首加入队列(2 首已在队列)", "a partial overlap names its count")
+        precondition(PlaybackState.appendToast(count: 3, overlap: 1, next: true) == "接下来播放 3 首(1 首已在队列)", "the play-next line takes the tail too")
+        precondition(PlaybackState.appendToast(count: 2, overlap: 2, next: false) == "已把 2 首加入队列(全部已在队列)", "a full overlap says so")
+        precondition(PlaybackState.appendToast(count: 2, overlap: 2, next: true) == "接下来播放 2 首(全部已在队列)", "a full overlap folds into the play-next line too")
+        precondition(PlaybackState.appendToast(count: 2, overlap: 5, next: false) == "已把 2 首加入队列", "an out-of-range overlap keeps the plain line")
     }
 
     /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):

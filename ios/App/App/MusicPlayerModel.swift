@@ -3068,10 +3068,11 @@ final class MusicPlayerModel {
     func appendToQueue(_ rows: [DemoTrack], next: Bool = false) {
         guard !rows.isEmpty else { return }
         let playNext = next && !queue.isEmpty
+        let overlap = PlaybackState.appendOverlapCount(
+            existing: queue.map(\.mediaID), incoming: rows.map(\.mediaID))
         insertQueueRows(rows, next: playNext)
-        if playNext {
-            showAppendToast("接下来播放 \(rows.count) 首")
-        } else if let toast = PlaybackState.appendedToast(count: rows.count) {
+        if let toast = PlaybackState.appendToast(
+            count: rows.count, overlap: overlap, next: playNext) {
             showAppendToast(toast)
         }
     }

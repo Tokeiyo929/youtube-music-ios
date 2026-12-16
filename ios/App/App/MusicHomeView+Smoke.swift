@@ -1509,10 +1509,14 @@ extension MusicHomeView {
             print("HARNESS seekButtonsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeekButtonsProbe() }
         }, groupResetProbe: {
-            // 259-group-reset (feat 259 分组顺序恢复默认) 尾窗: 258 承接链尾,
-            // finishSmoke 单点兜底随本窗完成路径(停车分支同样收链)。
+            // 259-group-reset (feat 259 分组顺序恢复默认) 尾窗: 258 承接链尾。
             print("HARNESS groupResetProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runGroupResetProbe() }
+        }, appendDupProbe: {
+            // 260-append-dup (feat 260 加歌重复反馈) 尾窗: 259 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(停车分支同样收链)。
+            print("HARNESS appendDupProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAppendDupProbe() }
         })
     }
 
@@ -10765,7 +10769,7 @@ extension MusicHomeView {
             print("HARNESS groupResetProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
             TestHarness.writeMarker(mode: "smoke", name: "259-group-reset-restored")
-            TestHarness.finishSmoke()
+            // finishSmoke 单点兜底已移交 260 (摘调用不是写注释)。
             return
         }
         // One row each through the store the 歌单 section reads; the rows
@@ -10838,7 +10842,71 @@ extension MusicHomeView {
         player.note("group reset probe teardown lists=\(listsClean) bindings=\(bindingsClean) order=\(orderClean)")
         print("HARNESS groupResetProbe: teardown lists=\(listsClean) bindings=\(bindingsClean) order=\(orderClean)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "259-group-reset-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 258 移交入本窗完成路径。
+        // finishSmoke 单点兜底已移交 260 (摘调用不是写注释)。
+    }
+
+    // 260-append-dup: 加歌重复反馈的净零探测。append 的重复计数住在 model
+    // 真路径 (appendToQueue 插队前先算 overlap, 文案由 PlaybackState.appendToast
+    // 拼装), 本窗把两条确认拍进截图面: 拍1 普通追加队列前两行 (全已存在) →
+    // 「已把 2 首加入队列(全部已在队列)」, 拍2 play-next 追加同两行 →
+    // 「接下来播放 2 首(全部已在队列)」。种子走 harnessSeedLikedQueue 免挂流,
+    // 追加行直接复用队列前两行 (真实种子行零合成); toast 2s 自灭, 判据挂
+    // note 链的 appendToast 字符串, 落 marker 前重刷一次展示窗口给截图腿。
+    // 还原 = 队列回快照 (零存储残留); 门走 259 restored marker (双门分离),
+    // finishSmoke 单点兜底随本窗完成路径 (停车分支同样收链)。
+    func runAppendDupProbe() async {
+        print("HARNESS appendDupProbe: waiting for 259 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("259-group-reset-restored", retries: 7200) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let dupRows = Array(player.queue.prefix(2))
+        guard dupRows.count >= 2 else {
+            // Parking contract: restore, write the restored marker, and
+            // finish the chain (260 owns the single finalizer now).
+            player.note("append dup probe seed short=" + String(dupRows.count))
+            print("HARNESS appendDupProbe: seed short=" + String(dupRows.count) + ", parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "260-append-dup-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // 拍1: 普通追加——两行都已在队列, 计数面长出「全部已在队列」尾巴。
+        player.appendToQueue(dupRows)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let toast1 = player.appendToast ?? "nil"
+        player.note("append dup probe toast1=\(toast1)")
+        print("HARNESS appendDupProbe: toast1=\(toast1), marker 1"); fflush(stdout)
+        player.showAppendToast(toast1 == "nil" ? "已把 2 首加入队列" : toast1)
+        TestHarness.writeMarker(mode: "smoke", name: "260-append-dup")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("260-append-dup") { cont.resume() }
+        }
+        // 拍2: play-next 追加——同两行换「接下来播放」前缀, 尾巴同长。
+        player.appendToQueue(dupRows, next: true)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let toast2 = player.appendToast ?? "nil"
+        player.note("append dup probe toast2=\(toast2)")
+        print("HARNESS appendDupProbe: toast2=\(toast2), marker 2"); fflush(stdout)
+        player.showAppendToast(toast2 == "nil" ? "接下来播放 2 首" : toast2)
+        TestHarness.writeMarker(mode: "smoke", name: "260-append-dup-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("260-append-dup-2") { cont.resume() }
+        }
+        // Teardown: the queue goes back to exactly what 259's window left
+        // behind; no stores were touched, so the restored marker is the
+        // only residue this window leaves.
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queue.count == preRows.count
+        player.note("append dup probe restored ok=\(restoredOK)")
+        print("HARNESS appendDupProbe: restored ok=\(restoredOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "260-append-dup-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 259 移交入本窗完成路径。
         TestHarness.finishSmoke()
     }
 
