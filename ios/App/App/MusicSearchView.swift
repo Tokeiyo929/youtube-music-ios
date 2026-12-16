@@ -1016,13 +1016,16 @@ struct SeasonDetailView: View {
     @State private var savedAsPlaylist = false
 
     var body: some View {
-        let tracks = player.playlistTracks(season.items, album: season.title)
+        // feat 249 type-check cliff: 排序 pills 加入后 body 单表达式推断
+        // 预算炸裂 (49823946066), let 显式注解断开联合推断 + 排序 pills
+        // 抽独立 var 拆片。
+        let tracks: [DemoTrack] = player.playlistTracks(season.items, album: season.title)
         // feat 249 排序视图: entries/tracks 同序切换 (行点击 playTracks 所
         // 见即所得), 播放全部与存为歌单仍走未排序本体——与 247/248 家族
         // 「重排不碰本体」同语义; sections 的 index ranges 对重排序失真,
         // 排序激活即折平为单一平面 Section。
-        let orderedItems = player.seasonSongItems(season)
-        let orderedTracks = player.playlistTracks(orderedItems, album: season.title)
+        let orderedItems: [BiliPlaylistEntry] = player.seasonSongItems(season)
+        let orderedTracks: [DemoTrack] = player.playlistTracks(orderedItems, album: season.title)
         NavigationStack {
         List {
             Section {
@@ -1039,26 +1042,7 @@ struct SeasonDetailView: View {
                 }
                 .disabled(tracks.isEmpty || savedAsPlaylist)
             }
-            // feat 249 合集页歌曲排序 pills: 与 247/248 同族 — nil=「默认」
-            // 原序, 选中态 accent 胶囊, 同真源 seasonSongItems。
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
-                            id: \.self) { candidate in
-                        Button {
-                            player.setSeasonSongSort(candidate)
-                        } label: {
-                            Text(candidate.map { $0.label } ?? "默认")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(player.seasonSongSort == candidate ? Color.white : Color.primary)
-                                .padding(.horizontal, 12)
-                                .frame(height: 28)
-                                .background(player.seasonSongSort == candidate ? Color.accentColor : Color.quaternary,
-                                            in: Capsule())
-                        }
-                    }
-                }
-            }
+            seasonSortPills
             RemotePlaylistRows(entries: orderedItems, tracks: orderedTracks, album: season.title,
                                sections: player.seasonSongSort == nil ? season.sections : [],
                                showsPageNumbers: false)
@@ -1101,6 +1085,31 @@ struct SeasonDetailView: View {
             }
         }
         .appColorScheme()
+        }
+    }
+
+    /// feat 249 合集页歌曲排序 pills: 与 247/248 同族 — nil=「默认」原
+    /// 序, 选中态 accent 胶囊, 同真源 seasonSongItems。独立 var 拆片
+    /// 防 body 单表达式推断超预算。
+    @ViewBuilder
+    private var seasonSortPills: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
+                        id: \.self) { candidate in
+                    Button {
+                        player.setSeasonSongSort(candidate)
+                    } label: {
+                        Text(candidate.map { $0.label } ?? "默认")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(player.seasonSongSort == candidate ? Color.white : Color.primary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 28)
+                            .background(player.seasonSongSort == candidate ? Color.accentColor : Color.quaternary,
+                                        in: Capsule())
+                    }
+                }
+            }
         }
     }
 

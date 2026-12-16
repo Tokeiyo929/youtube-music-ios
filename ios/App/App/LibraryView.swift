@@ -710,8 +710,11 @@ struct AlbumDetailView: View {
     @State private var siblingAlbumName = ""
 
     var body: some View {
-        let indices = player.albumSongIndices(name)
-        let albumArtist = indices.first.map { player.libraryTracks[$0].artist }
+        // feat 248 type-check cliff: 248 排序 pills 加入后 body 单表达
+        // 式推断预算炸裂, let 显式注解断开 RHS 与视图树的联合推断
+        // (49823316320), 再配 albumSortPills 抽片。
+        let indices: [Int] = player.albumSongIndices(name)
+        let albumArtist: String? = indices.first.map { player.libraryTracks[$0].artist }
         // feat 157 the page hosts its own NavigationStack (feat 148's
         // lesson: all three presentation sites present this page as a
         // bare sheet, so a page-owned stack is the only host that keeps
@@ -820,27 +823,7 @@ struct AlbumDetailView: View {
                         }
                     }
                 }
-                // feat 248 专辑页歌曲排序 pills: 与 247 艺人页同族 —
-                // nil=「默认」目录原序, 选中态 accent 胶囊, 同真源
-                // albumSongIndices。
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
-                                id: \.self) { candidate in
-                            Button {
-                                player.setAlbumSongSort(candidate)
-                            } label: {
-                                Text(candidate.map { $0.label } ?? "默认")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(player.albumSongSort == candidate ? Color.white : Color.primary)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 28)
-                                    .background(player.albumSongSort == candidate ? Color.accentColor : Color.quaternary,
-                                                in: Capsule())
-                            }
-                        }
-                    }
-                }
+                albumSortPills
                 ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
                     QueueRow(index: index, icon: "music.note.list", highlightsPlaying: true, isLibraryTrack: true)
                 }
@@ -904,6 +887,31 @@ struct AlbumDetailView: View {
             AlbumDetailView(name: siblingAlbumName)
         }
         .appColorScheme()
+        }
+    }
+
+    /// feat 248 专辑页歌曲排序 pills: 与 247 艺人页同族 — nil=「默认」
+    /// 目录原序, 选中态 accent 胶囊, 同真源 albumSongIndices。独立
+    /// var 拆片防 body 单表达式推断超预算。
+    @ViewBuilder
+    private var albumSortPills: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
+                        id: \.self) { candidate in
+                    Button {
+                        player.setAlbumSongSort(candidate)
+                    } label: {
+                        Text(candidate.map { $0.label } ?? "默认")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(player.albumSongSort == candidate ? Color.white : Color.primary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 28)
+                            .background(player.albumSongSort == candidate ? Color.accentColor : Color.quaternary,
+                                        in: Capsule())
+                    }
+                }
+            }
         }
     }
 }
