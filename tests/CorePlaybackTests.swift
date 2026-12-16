@@ -119,12 +119,14 @@ struct CorePlaybackTests {
         playlistMergeChecks()
         storeDeduplicateChecks()
         localLikeRemoteMergeChecks()
+        seedIfEmptyChecks()
         playlistPinChecks()
         batchLikeChecks()
         likedMergeChecks()
         likedReconcileChecks()
         likedPageChecks()
         songMatchHistoryChecks()
+        historyRewriteChecks()
         doubleTapCoverChecks()
         brightnessDragChecks()
         volumeDragChecks()
@@ -4356,6 +4358,47 @@ struct CorePlaybackTests {
         precondition((defaults.object(forKey: LocalLikeStore.titlesKey) as? [String: String])?["A"] == "标题", "the snapshot landed under the bvid")
         precondition(LocalLikeStore.upgradeTitles([("A", "标题二")], defaults: defaults) == true, "a non-blank title overwrites even a filled snapshot")
         precondition((defaults.object(forKey: LocalLikeStore.titlesKey) as? [String: String])?["A"] == "标题二", "the overwrite replaced the old snapshot")
+    }
+
+    /// SongMatchHistoryStore.rewrite is the history page's single-row
+    /// delete: whatever array is handed in lands verbatim — no appending,
+    /// no reordering, and an emptied array clears the key outright.
+    /// record's append-on-write shape is pinned separately.
+    static func historyRewriteChecks() {
+        let suite = "coretest.historyrewrite.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let a = SongMatchHistoryEntry(title: "A", artist: nil, verdict: nil, timestamp: 1)
+        let b = SongMatchHistoryEntry(title: "B", artist: nil, verdict: nil, timestamp: 2)
+        SongMatchHistoryStore.rewrite([a, b], defaults: defaults)
+        precondition(SongMatchHistoryStore.ordered(defaults: defaults).map(\.title) == ["A", "B"], "the handed-in order is what lands")
+
+        SongMatchHistoryStore.rewrite([b], defaults: defaults)
+        let rows = SongMatchHistoryStore.ordered(defaults: defaults)
+        precondition(rows.count == 1 && rows[0].title == "B", "the deleted row is gone and the survivor keeps its slot")
+
+        SongMatchHistoryStore.rewrite([], defaults: defaults)
+        precondition(SongMatchHistoryStore.ordered(defaults: defaults).isEmpty, "an emptied table clears the storage key")
+    }
+
+    /// feat 170's baked-credential seeding gate: the self-test process
+    /// itself runs with -autoTest, so the exemption branch is the one
+    /// surface CI can pin — seeding must never fire here, whatever the
+    /// baked value is. The positive path only runs in a plain launch.
+    static func seedIfEmptyChecks() {
+        let suite = "coretest.seedifempty.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(BiliSessdataKey.seedIfEmpty(storageKey: "coretest.seed.a", baked: "real-baked-value", defaults: defaults) == false,
+                     "the -autoTest process must never seed credentials")
+        precondition(defaults.string(forKey: "coretest.seed.a") == nil, "the exempted seeding wrote nothing")
+        precondition(BiliSessdataKey.seedIfEmpty(storageKey: "coretest.seed.b", baked: "", defaults: defaults) == false,
+                     "a blank baked value is inert even before the argument gate")
+        precondition(defaults.string(forKey: "coretest.seed.b") == nil, "the blank seeding wrote nothing")
     }
 
     /// Playlist pinning (feat 70's 置顶): pinned lists lead the read with
