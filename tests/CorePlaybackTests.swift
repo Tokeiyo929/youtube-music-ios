@@ -189,6 +189,7 @@ struct CorePlaybackTests {
         roundTripDeepLinkChecks()
         playlistDeduplicationChecks()
         artistNewPostChecks()
+        newPostTapChecks()
         shortcutRouteChecks()
         keyboardRouteChecks()
         splitSidebarChecks()
@@ -7402,6 +7403,36 @@ struct CorePlaybackTests {
         }
         precondition(ArtistNewPostPlan.delta(seen: [], rows: filler).updatedSeen.count == 50,
                      "the watermark caps at seenCapacity")
+    }
+
+    /// feat 240 订阅新投稿通知点按直达：userInfo 袋的纯解析——名字门
+    /// (缺失/空一律 nil, 点按无落点)、mid 双形状 (NSNumber 直投/字符串
+    /// 漂移) 与垃圾串归 nil mid 保名 (self-resolve 腿按名字补齐, 绝不
+    /// 猜 0)、无关袋子静默。一钉一规则。
+    static func newPostTapChecks() {
+        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
+                                            NewPostTapRoute.midKey: NSNumber(value: 42)])
+                     == (name: "老番茄", mid: UInt64(42)),
+                     "a well-formed bag parses the name and the mid")
+        precondition(NewPostTapRoute.parse([NewPostTapRoute.midKey: NSNumber(value: 42)]) == nil,
+                     "a bag without the name key has no tap landing")
+        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: ""]) == nil,
+                     "an empty name is a no-landing bag, not a name-only route")
+        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
+                                            NewPostTapRoute.midKey: "99"])
+                     == (name: "老番茄", mid: UInt64(99)),
+                     "a string-carried mid survives the serialization drift")
+        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
+                                            NewPostTapRoute.midKey: "not-a-number"])
+                     == (name: "老番茄", mid: nil),
+                     "a garbage mid degrades to nil, never a guessed 0")
+        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄"])
+                     == (name: "老番茄", mid: nil),
+                     "a name-only bag keeps the self-resolve leg alive")
+        precondition(NewPostTapRoute.parse([:]) == nil,
+                     "an unrelated bag stays silent")
+        precondition(NewPostTapRoute.parse(nil) == nil,
+                     "a nil bag stays silent")
     }
 
     /// feat 113 App Intents 参数化播放: the bridge carries prefix strings

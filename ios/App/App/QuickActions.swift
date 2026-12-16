@@ -1,4 +1,5 @@
 import UIKit
+import UserNotifications
 
 /// 主屏快捷动作 (YTM iOS 长按图标的 Quick Actions): 静态项声明在
 /// Info.plist, 选中事件只投递给 scene delegate。SwiftUI 生命周期默认
@@ -54,5 +55,53 @@ final class QuickActionSceneDelegate: NSObject, UISceneDelegate {
         print("[quickAction] warm route \(shortcutItem.type)")
         QuickActionRoute.deliver(shortcutItem.type)
         completionHandler(true)
+    }
+}
+
+/// feat 240 订阅新投稿通知点按直达: 系统通知横幅/通知中心的点按事件把
+/// userInfo 解析成路由。落袋→消费走与 QuickActionRoute 同族双门——
+/// delegate 先醒落袋发 NotificationCenter (热路径即时消费), 冷启动/
+/// 前台化由 scenePhase 补刀吃 pending。纯解析 parse 住 PlaybackState
+/// (core 车道同域钉测), 运行时壳住这里。
+extension NewPostTapRoute {
+    static let notification = Notification.Name("newPostTapRoute")
+
+    static var pending: (name: String, mid: UInt64?)?
+
+    @MainActor
+    static func deliver(_ tap: (name: String, mid: UInt64?)) {
+        pending = tap
+        NotificationCenter.default.post(name: notification, object: nil)
+    }
+
+    /// 消费即清: 命中即直驶 spaceVideos sheet (id 契约
+    /// spaceVideos-<name>-<mid>)。
+    @MainActor
+    static func consumePending(into player: MusicPlayerModel) {
+        guard let tap = pending else { return }
+        pending = nil
+        player.presentedSheet = .spaceVideos(tap.name, tap.mid)
+    }
+}
+
+final class NewPostTapDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = NewPostTapDelegate()
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let tap = NewPostTapRoute.parse(response.notification.request.content.userInfo) {
+            Task { @MainActor in NewPostTapRoute.deliver(tap) }
+        }
+        completionHandler()
+    }
+
+    /// 显式 [] 保持 222/239 的前台姿态: 前台反馈面是 toast, 装上
+    /// delegate 不引入前台横幅——不实现 willPresent 的默认行为随系统
+    /// 版本漂移, 写死才稳。
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([])
     }
 }

@@ -1354,6 +1354,13 @@ extension MusicHomeView {
             // streak:2, 拍2「stone」证 streak:1。门走 237 restored marker。
             print("HARNESS streakProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runStreakProbe() }
+        }, newPostTapProbe: {
+            // 240-newposttap (feat 240 订阅新投稿通知点按直达) 尾窗: 238
+            // 移交链尾后的免挂流种子窗——pending 落袋→consumePending
+            // 直驶 spaceVideos sheet。拍1 证路由落点, 拍2 证消费即清,
+            // 拍3 证还原净零。门走 238 restored marker。
+            print("HARNESS newPostTapProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runNewPostTapProbe() }
         })
     }
 
@@ -9361,7 +9368,57 @@ extension MusicHomeView {
         let allCleared = player.harnessStreakOut.isEmpty && player.harnessStreakFired.isEmpty && player.harnessStreakFire.isEmpty
         player.note("streak probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "238-streak-restored")
-        // Single finisher rule: chain tail moved here from 237.
+        // Single finisher rule: chain tail moved to 240 (next window).
+    }
+
+    // 240-newposttap (feat 240 订阅新投稿通知点按直达) 的净零探测——238
+    // 移交链尾的免挂流种子窗。pending 落袋→consumePending 直驶
+    // spaceVideos sheet (id 契约 spaceVideos-<name>-<mid>, MusicPlayer
+    // Model.swift:72); 本体无网络腿 (sheet 自身的数据腿与路由判据无
+    // 关, 表面带 seed 名即达标)。
+    func runNewPostTapProbe() async {
+        // 链门: 238 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS newPostTapProbe: waiting for 238 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("238-streak-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 拍1: pending 落袋 + 消费——consumePending 直驶 spaceVideos
+        // sheet (mid 给死免 self-resolve 网络腿; seed 名 ASCII 防 CJK
+        // 截断)。
+        NewPostTapRoute.pending = ("SeedArtist", 42)
+        await NewPostTapRoute.consumePending(into: player)
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        let routedID = player.presentedSheet?.id ?? "nil"
+        let routed = routedID == "spaceVideos-SeedArtist-42"
+        player.note("tap route id=" + routedID + " routed=" + String(routed) + " expected spaceVideos-SeedArtist-42")
+        TestHarness.writeMarker(mode: "smoke", name: "240-tap")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("240-tap") { cont.resume() }
+        }
+        // 拍2: 消费即清——二次 consumePending 命中空 pending 早退,
+        // 呈现面维持同 sheet 不动 (QuickActionRoute.consumePending 同
+        // 族语义)。
+        await NewPostTapRoute.consumePending(into: player)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let stillID = player.presentedSheet?.id ?? "nil"
+        let stillSame = stillID == "spaceVideos-SeedArtist-42"
+        player.note("tap replay id=" + stillID + " stillSame=" + String(stillSame) + " expected true")
+        TestHarness.writeMarker(mode: "smoke", name: "240-tap-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("240-tap-2") { cont.resume() }
+        }
+        // 还原净零: sheet 归零 (防残留契约)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cleared = player.presentedSheet == nil
+        player.note("tap probe restored cleared=" + String(cleared) + " expected cleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "240-tap-restored")
+        // Single finisher rule: chain tail moved here from 238.
         TestHarness.finishSmoke()
     }
 

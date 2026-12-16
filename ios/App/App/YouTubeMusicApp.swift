@@ -1,6 +1,7 @@
 import SwiftUI
 import Combine
 import UIKit
+import UserNotifications
 import UniformTypeIdentifiers
 import CoreSpotlight
 
@@ -139,6 +140,9 @@ struct YouTubeMusicApp: App {
     // App.init 是 SwiftUI 侧最早的锚(系统后台拉起时晚注册=进程被杀)。
     init() {
         FavSyncBackground.register()
+        // feat 240 订阅新投稿通知点按直达: delegate 必须赶在首个通知命中
+        // 前装上——init 是 SwiftUI 侧最早的锚 (同 182 注册时序铁律)。
+        UNUserNotificationCenter.current().delegate = NewPostTapDelegate.shared
     }
 
     var body: some Scene {
@@ -189,6 +193,9 @@ struct YouTubeMusicApp: App {
                         // 冷启动快捷动作的补刀: delegate 先醒, pending
                         // 在这里被 SwiftUI 侧消费。
                         QuickActionRoute.consumePending(into: player)
+                        // feat 240: 通知点按 pending 的同款补刀 (delegate
+                        // 先醒落袋, 前台化即消费)。
+                        NewPostTapRoute.consumePending(into: player)
                         // feat 239 订阅新投稿检查轮: 前台化即逐订阅拉一页
                         // pubdate 投稿对照水位, 新增聚合一条通知 (烟/测豁免
                         // 门在 refreshSubscriptionPosts 内部)。
@@ -205,6 +212,11 @@ struct YouTubeMusicApp: App {
                 // 冷启动走上面 scenePhase 的补刀。
                 .onReceive(NotificationCenter.default.publisher(for: QuickActionRoute.notification)) { note in
                     QuickActionRoute.route(note.object as? String, into: player)
+                }
+                // feat 240: 通知点按 (热路径) —— delegate 落袋即发
+                // NotificationCenter, 这里即时消费; 冷启动走 scenePhase 补刀。
+                .onReceive(NotificationCenter.default.publisher(for: NewPostTapRoute.notification)) { _ in
+                    NewPostTapRoute.consumePending(into: player)
                 }
                 // 桌面小组件直达 (YTM's home-screen widget): widgetURL 经
                 // WidgetCommand.parse 分流, 解析成功的命令交给 model 的

@@ -4018,7 +4018,9 @@ final class MusicPlayerModel {
                 DownloadNotifier.post(body: delta.newPosts.count == 1
                                       ? "新投稿：\(titles)"
                                       : "发布了 \(delta.newPosts.count) 个新投稿：\(titles)",
-                                      title: "「\(name)」订阅更新")
+                                      title: "「\(name)」订阅更新",
+                                      userInfo: [NewPostTapRoute.nameKey: name,
+                                                 NewPostTapRoute.midKey: record.mid])
             }
             LocalArtistSubscriptionStore.upsert(
                 ArtistSubscription(name: name, mid: record.mid, lastSeenBvids: delta.updatedSeen))

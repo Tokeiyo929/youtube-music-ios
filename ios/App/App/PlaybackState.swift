@@ -2306,3 +2306,29 @@ enum ArtistNewPostPlan {
                                   updatedSeen: watermark)
     }
 }
+
+/// feat 240 订阅新投稿通知点按直达: 系统通知的 userInfo 只携带艺人名
+/// 与 mid, 解析是纯函数住 core 车道 (钉测同域 artistNewPostChecks);
+/// 运行时壳 (deliver/consumePending/delegate) 引 App 侧类型, 住
+/// QuickActions 同族 extension。
+enum NewPostTapRoute {
+    static let nameKey = "newPostArtistName"
+    static let midKey = "newPostArtistMid"
+
+    /// 形状容差: 名字缺失或空一律 nil (点按无落点, 静默——通知是增强
+    /// 面); mid 兼容 NSNumber (直投) 与字符串 (userInfo 序列化漂移) 双
+    /// 形状, 垃圾串归 nil mid 保留名字——落点的 self-resolve 腿可按名
+    /// 字补齐, 绝不猜 0。
+    static func parse(_ userInfo: [AnyHashable: Any]?) -> (name: String, mid: UInt64?)? {
+        guard let name = userInfo?[nameKey] as? String, !name.isEmpty else { return nil }
+        let mid: UInt64?
+        if let n = userInfo?[midKey] as? NSNumber {
+            mid = n.uint64Value
+        } else if let s = userInfo?[midKey] as? String {
+            mid = UInt64(s)
+        } else {
+            mid = nil
+        }
+        return (name, mid)
+    }
+}
