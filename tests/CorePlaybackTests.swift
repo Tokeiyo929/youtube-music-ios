@@ -4351,7 +4351,8 @@ struct CorePlaybackTests {
         defaults.set(["B"], forKey: LocalLikeStore.storageKey)
         precondition(LocalLikeStore.mergeRemote(["", "A", "", "A"], defaults: defaults) == true, "blank and repeated remote rows still leave something to write")
         precondition(LocalLikeStore.ordered(defaults: defaults) == ["B", "A"], "blanks and repeats drop before the merge lands")
-        precondition(LocalLikeStore.mergeRemote(["B"], defaults: defaults) == false, "remote rows the store already holds are a no-op")
+        precondition(LocalLikeStore.mergeRemote(["B"], defaults: defaults) == true, "a held row arriving from the remote side is a relocate, not a no-op")
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["A", "B"], "the remote timeline re-sorts its rows after the local-only lead")
 
         precondition(LocalLikeStore.upgradeTitles([], defaults: defaults) == false, "no rows means no write")
         defaults.set(["A": ""], forKey: LocalLikeStore.titlesKey)
