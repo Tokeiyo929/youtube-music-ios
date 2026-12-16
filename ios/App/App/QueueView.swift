@@ -875,11 +875,15 @@ struct QueueRow: View {
             }
         }
         if !item.isLocal {
+            let cached = player.isAudioCached(item)
+            let downloading = player.isDownloading(item)
             Button {
                 player.downloadTracks([item])
             } label: {
-                Label("立即缓存", systemImage: "arrow.down.circle")
+                Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
+                      systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
             }
+            .disabled(cached || downloading)
         }
         if !item.album.isEmpty {
             Button {

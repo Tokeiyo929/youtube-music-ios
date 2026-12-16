@@ -6107,6 +6107,7 @@ final class MusicPlayerModel {
 
     func refreshCacheStats() { audioCache.refresh() }
     func isAudioCached(_ track: DemoTrack) -> Bool { audioCache.contains(track) }
+    func isDownloading(_ track: DemoTrack) -> Bool { audioCache.isDownloading(track) }
     func removeCachedTrack(_ id: StreamCache.TrackID) {
         if audioCache.removeTracks(where: { $0 == id }) == 0 {
             showAppendToast("缓存未能删除，请稍后重试")
@@ -6326,7 +6327,8 @@ final class MusicPlayerModel {
 
     /// Capture the generation at tap time, before the first task is scheduled.
     func downloadTracks(_ selection: [DemoTrack], completion: @escaping () -> Void = {}) {
-        let rows = selection.filter { !$0.isLocal }
+        var seen = Set<DemoTrack.MediaID>()
+        let rows = selection.filter { !$0.isLocal && seen.insert($0.mediaID).inserted }
         guard !rows.isEmpty else {
             if !selection.isEmpty { showAppendToast("本地歌曲已在设备上") }
             completion()
@@ -6335,17 +6337,29 @@ final class MusicPlayerModel {
         let generation = audioCache.generation
         Task {
             defer { completion() }
-            var finished = 0
+            var attempted: [DemoTrack] = []
+            var inProgress = false
             for row in rows {
                 guard !Task.isCancelled, generation == audioCache.generation else { return }
-                if await downloadAudio(for: row) { finished += 1 }
+                // Another batch or smart download may have picked this part up while we waited.
+                if audioCache.contains(row) { continue }
+                if audioCache.isDownloading(row) {
+                    inProgress = true
+                    continue
+                }
+                attempted.append(row)
+                _ = await downloadAudio(for: row)
             }
             guard !Task.isCancelled, generation == audioCache.generation else { return }
-            // 单一真源: 文案由 StreamCache.downloadNotifyBody 出, toast 与
-            // 系统通知(222)同措辞不漂移; 通知挂 toast 侧同刻发出。
+            guard !attempted.isEmpty else {
+                showAppendToast(inProgress ? "下载已在进行中" : "所选歌曲已缓存")
+                return
+            }
+            // A later download can evict earlier files under the cache quota.
+            let finished = attempted.lazy.filter { self.audioCache.contains($0) }.count
             let message = StreamCache.downloadNotifyBody(finished: finished,
-                                                         total: rows.count,
-                                                         title: rows.count == 1 ? rows[0].title : nil)
+                                                         total: attempted.count,
+                                                         title: attempted.count == 1 ? attempted[0].title : nil)
                 ?? "下载时出现问题，请稍后重试"
             showAppendToast(message)
             if finished > 0 {
@@ -6357,7 +6371,9 @@ final class MusicPlayerModel {
     /// feat 222 下载完成本地通知的单一出口: Out 观察面回写 posted:body
     /// (真下载收尾与 harness 火种消费同门), 系统通知 fire-and-forget。
     private func notifyDownload(body: String) {
+        #if DEBUG
         harnessNotifyOut = "posted:\(body)"
+        #endif
         DownloadNotifier.post(body: body)
     }
 
