@@ -817,6 +817,7 @@ struct PlaylistDetailView: View {
         .toolbar { toolbar(hasTracks: !tracks.isEmpty) }
         .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
         .appColorScheme()
+        .safeAreaInset(edge: .bottom, spacing: 0) { playlistUndoPill }
         .task(id: name) {
             await player.loadPlaylistSuggestions(for: name)
         }
@@ -1125,6 +1126,30 @@ struct PlaylistDetailView: View {
     private func moveTracks(from source: IndexSet, to destination: Int) {
         guard isReordering else { return }
         player.reorderPlaylist(name: name, from: source, to: destination)
+    }
+
+    /// feat 251's removal undo pill: the queue sheet's removalUndoPill
+    /// face, hung on the playlist detail so the offer is armed wherever
+    /// the removal fired (multi-select menu or the row context menu).
+    @ViewBuilder
+    private var playlistUndoPill: some View {
+        if let undo = player.playlistUndoOffer {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") { player.undoPlaylistChange() }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
     }
 
     private func exitSelection() {

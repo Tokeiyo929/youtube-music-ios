@@ -1433,6 +1433,16 @@ extension MusicHomeView {
             // 面; 还原走 harnessRestoreQueue 净零。门走 249 restored marker。
             print("HARNESS queueMoveProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueMoveProbe() }
+        }, playlistUndoProbe: {
+            // 251-playlist-undo (feat 251 歌单移除撤销 pill) 尾窗: 250 移交链
+            // 尾后的免挂流歌单 sheet 窗——245 种子法: harnessSeedLikedQueue
+            // 种 3 行真 cid 队列 → saveQueueAsPlaylist 种"移除撤销演练"歌
+            // 单, 呈现详情 sheet 后 removePlaylistTracks 前两行 (与行内滑
+            // 删同一入口, 撤销 pill 就地武装), 拍1 冻结 pill 武装面 (store
+            // 3→1); ack 后 undoPlaylistChange 整段插回, 拍2 冻结复原面;
+            // 还原净零 (删演练歌单+队列回写)。门走 250 restored marker。
+            print("HARNESS playlistUndoProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistUndoProbe() }
         })
     }
 
@@ -10088,7 +10098,80 @@ extension MusicHomeView {
         print("HARNESS queueMoveProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index)"); fflush(stdout)
         player.note("queue move probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "250-queue-move-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 249 移交入本 probe 自身完成路径。
+        // 链尾 finishSmoke 已移交 251-playlist-undo (摘调用不是写注释,
+        // fa90ceb 教训: 注释写了移交但代码没摘=抢跑杀链)。
+    }
+
+    /// 251-playlist-undo (feat 251) 尾窗: 250 承接链尾。歌单移除撤销 pill
+    /// 净零双拍——245 种子法: harnessSeedLikedQueue 种 3 行真 cid 免挂流
+    /// 队列, saveQueueAsPlaylist 把队列本尊存成"移除撤销演练"歌单 (行
+    /// bvid 免挂流契约), 呈现详情 sheet 后 removePlaylistTracks 前两行
+    /// (走与行内滑删/批量移除同一入口, 撤销 pill 就地武装, 后序门
+    /// playlistUndoEligible 留原行 store 3→1), 拍1 冻结 pill 武装面;
+    /// ack 后 undoPlaylistChange 整段插回原位 (原序原数), 拍2 冻结复原
+    /// 面; 还原净零 (删演练歌单+队列快照回写)。本体无网络腿。
+    func runPlaylistUndoProbe() async {
+        // Serializes with 250's probe (two-gate handoff): the +3s dispatch
+        // fires while 250 still holds its ack, so this probe gates on 250's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS playlistUndoProbe probe: waiting for 250 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("250-queue-move-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 呈现先归零再开拍 (sheet 栈跨窗残留教训)。
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS playlistUndoProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), seeding"); fflush(stdout)
+        // 种子: 3 行真 cid 免挂流队列 → 队列本尊存成歌单 (60 种子法)。
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let seedName = "移除撤销演练"
+        player.harnessPlaylistDetailName = seedName
+        _ = player.saveQueueAsPlaylist(named: seedName)
+        let before = player.playlistTracks(name: seedName).map(\.mediaID)
+        player.note("playlist undo probe seeded rows=" + String(before.count))
+        print("HARNESS playlistUndoProbe: seeded rows=\(before.count), presenting detail"); fflush(stdout)
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 移除前 2 行: 与行内滑删同一 removePlaylistTracks 入口 (pill
+        // 就地武装, undo 走 undo.rows 整段插回)。
+        let removed = Set(player.playlistTracks(name: seedName).prefix(2).map(\.mediaID))
+        let count = player.removePlaylistTracks(name: seedName, ids: removed)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let live1 = player.playlistTracks(name: seedName).map(\.mediaID)
+        let ok1 = count == 2 && live1 == Array(before.suffix(1)) && player.playlistUndoOffer != nil
+        print("HARNESS playlistUndoProbe probe: removed=\(count) expected=2 live=\(live1.count) expected=1 armed=\(player.playlistUndoOffer != nil) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("playlist undo probe removed=" + String(count) + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "251-playlist-undo")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("251-playlist-undo") { cont.resume() }
+        }
+        // 拍2: 撤销走与 pill 同一 undoPlaylistChange——undo.rows 整段插回
+        // 原位 (原序原数), pill 退役。
+        let undone = player.undoPlaylistChange()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let live2 = player.playlistTracks(name: seedName).map(\.mediaID)
+        let ok2 = undone && live2 == before && player.playlistUndoOffer == nil
+        print("HARNESS playlistUndoProbe probe: undo=\(undone) rows=\(live2.count) expected=\(before.count) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("playlist undo probe undo=" + String(undone) + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "251-playlist-undo-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("251-playlist-undo-2") { cont.resume() }
+        }
+        // 还原净零: 关呈现 → 删演练歌单 → 队列快照回写 (52 契约)。
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.deletePlaylist(seedName)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: nil)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS playlistUndoProbe probe: restored playlistExists=\(player.playlistTracks(name: seedName).count == 0) rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
+        player.note("playlist undo probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "251-playlist-undo-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 250 移交入本 probe 自身完成路径。
         TestHarness.finishSmoke()
     }
 

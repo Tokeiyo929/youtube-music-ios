@@ -313,6 +313,22 @@ struct PlaybackState {
         "已将 \(count) 首移到下一首"
     }
 
+    /// feat 251's playlist removal wording (the queue family names 已移出,
+    /// the playlist domain speaks 已从歌单移除). Pure so the core test
+    /// layer pins it.
+    static func playlistRemoveToast(removed: Int) -> String {
+        "已从歌单移除 \(removed) 首"
+    }
+
+    /// feat 251 歌单移除撤销的子序列门: 撤销 pill 只在移除之后歌单再无
+    /// 任何其他改动时武装 — 当前行恰为快照前行剔除被移除键后的残序。
+    /// 重排/追加/二次改动都会使门落空 (pill 静默消失), 整表写回因此不
+    /// 吞旁路修改。键集语义与 store.remove 的 removeAll 对齐: 同键重复
+    /// 行视作一并移除。Pure so the core test layer pins it.
+    static func playlistUndoEligible(current: [String], before: [String], removed: Set<String>) -> Bool {
+        current == before.filter { !removed.contains($0) }
+    }
+
     /// feat 206's batch play-next plan (the queue multiselect 下一首播放
     /// pill): the selected rows keep their relative order and land right
     /// after the playing row, everything else holding their positions. The

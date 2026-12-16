@@ -2710,11 +2710,20 @@ final class MusicPlayerModel {
 
     @discardableResult
     func removePlaylistTracks(name: String, ids: Set<DemoTrack.MediaID>) -> Int {
-        let keys = Set(playlistKeys(name).filter { key in
+        let before = playlistKeys(name)
+        let keys = Set(before.filter { key in
             playlistMediaID(key).map { ids.contains($0) } ?? false
         })
         let removed = LocalPlaylistStore.remove(bvids: keys, name: name)
-        if removed > 0 { refreshPlaylists() }
+        if removed > 0 {
+            // feat 251: arms the playlist undo pill. The snapshot keeps
+            // the pre-removal rows; the offer gate re-checks the live
+            // store, so any later edit silently disarms the write-back.
+            let message = PlaybackState.playlistRemoveToast(removed: removed)
+            playlistUndoSnapshot = PlaylistUndo(message: message, name: name, rows: before, removed: keys)
+            refreshPlaylists()
+            note(message)
+        }
         return removed
     }
 
@@ -4459,6 +4468,53 @@ final class MusicPlayerModel {
         guard let undo = queueUndoOffer else { return false }
         replaceQueue(with: undo.rows, at: undo.index, shuffled: undo.shuffledOrder, ids: undo.ids)
         note("queue change undone")
+        return true
+    }
+
+    // MARK: Playlist removal undo (feat 251)
+
+    struct PlaylistUndo {
+        let message: String
+        fileprivate let name: String
+        fileprivate let rows: [String]
+        fileprivate let removed: Set<String>
+    }
+
+    // Same 5-second window as the queue undo; closing and reopening the
+    // sheet must not restart it.
+    @ObservationIgnored private var playlistUndoDismissal: Task<Void, Never>?
+    private var playlistUndoSnapshot: PlaylistUndo? {
+        didSet {
+            playlistUndoDismissal?.cancel()
+            playlistUndoDismissal = nil
+            guard playlistUndoSnapshot != nil else { return }
+            playlistUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.playlistUndoSnapshot = nil
+            }
+        }
+    }
+
+    /// The offer survives the snapshot only while the live store still
+    /// matches "snapshot minus removed" (the subsequence gate) — any other
+    /// edit to the playlist in the window silently disarms the pill so the
+    /// restore never swallows it.
+    var playlistUndoOffer: PlaylistUndo? {
+        guard let undo = playlistUndoSnapshot,
+              let current = playlists.first(where: { $0.name == undo.name })?.bvids,
+              PlaybackState.playlistUndoEligible(current: current, before: undo.rows, removed: undo.removed)
+        else { return nil }
+        return undo
+    }
+
+    @discardableResult
+    func undoPlaylistChange() -> Bool {
+        guard let undo = playlistUndoOffer else { return false }
+        LocalPlaylistStore.restoreRows(undo.rows, name: undo.name)
+        refreshPlaylists()
+        playlistUndoSnapshot = nil
+        note("playlist change undone")
         return true
     }
 

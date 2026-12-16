@@ -47,6 +47,7 @@ struct CorePlaybackTests {
         clearQueueChecks()
         removalToastChecks()
         queueRemovalPlanChecks()
+        playlistUndoEligibleChecks()
         queuePlayNextPlanChecks()
         queueBatchMovePlanChecks()
         batchDownloadPlanChecks()
@@ -1739,6 +1740,44 @@ struct CorePlaybackTests {
         precondition(PlaybackState.queueRemovalPlan(total: 1, playing: 0, removing: []) == nil, "a one-track queue has nothing to batch")
         // Wording pin: a batch names the size, unlike the single-row toast.
         precondition(PlaybackState.batchRemovalToast(count: 2) == "已移出 2 首", "the batch toast counts the rows that left")
+    }
+
+    /// feat 251's removal undo: the subsequence gate (the offer survives
+    /// only while the live rows still equal the snapshot minus the removed
+    /// keys), the restore round-trip through the store, and the wording
+    /// pin. The gate mirrors store.remove's set semantics so a duplicate
+    /// key means every occurrence left.
+    static func playlistUndoEligibleChecks() {
+        let before = ["a", "b", "c", "d"]
+        // The fresh survivor projection is exactly what the store holds
+        // after remove(bvids:) — the gate passes and the pill arms.
+        precondition(PlaybackState.playlistUndoEligible(current: ["a", "c", "d"], before: before, removed: ["b"]), "the fresh post-removal rows pass the gate")
+        // Duplicate keys drop every occurrence, mirroring store.remove.
+        precondition(PlaybackState.playlistUndoEligible(current: ["a", "c"], before: ["a", "b", "b", "c"], removed: ["b"]), "duplicate removed keys drop every occurrence")
+        // Any other edit breaks the equality and disarms the write-back.
+        precondition(!PlaybackState.playlistUndoEligible(current: ["c", "a", "d"], before: before, removed: ["b"]), "a reordered list disarms the undo")
+        precondition(!PlaybackState.playlistUndoEligible(current: ["a", "c", "d", "e"], before: before, removed: ["b"]), "an appended row disarms the undo")
+        precondition(!PlaybackState.playlistUndoEligible(current: ["a", "d"], before: before, removed: ["b"]), "a further removal disarms the undo")
+        precondition(PlaybackState.playlistUndoEligible(current: [], before: ["a"], removed: ["a"]), "removing every row still leaves an eligible empty list")
+
+        // The restore round-trip: undo writes the snapshot rows back
+        // wholesale; unknown lists stay inert.
+        let suite = "coretest.playlistundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalPlaylistStore.create("夜跑", defaults: defaults)
+        LocalPlaylistStore.append(bvids: ["A", "B", "C"], name: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistStore.remove(bvids: ["B"], name: "夜跑", defaults: defaults) == 1, "the removal drops the row")
+        LocalPlaylistStore.restoreRows(["A", "B", "C"], name: "夜跑", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["A", "B", "C"], "the undo writes the snapshot rows back")
+        LocalPlaylistStore.restoreRows(["X"], name: "不存在", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).count == 1, "a restore into an unknown list is inert")
+
+        // Wording pin: the playlist domain names the removal site, unlike
+        // the queue family's 已移出.
+        precondition(PlaybackState.playlistRemoveToast(removed: 3) == "已从歌单移除 3 首", "the playlist removal toast names the site")
     }
 
     /// 206's batch play-next plan (PlaybackState.queuePlayNextPlan): the

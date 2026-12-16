@@ -1418,6 +1418,17 @@ enum LocalPlaylistStore {
         return before - joined.count
     }
 
+    /// feat 251's undo write-back: restores one list's rows wholesale.
+    /// The caller gates it through PlaybackState.playlistUndoEligible, so
+    /// the overwrite never swallows a concurrent edit. An unknown list or
+    /// a blank name is inert — undo never conjures a list into being.
+    static func restoreRows(_ rows: [String], name: String, defaults: UserDefaults = .standard) {
+        var lists = dictionary(defaults: defaults)
+        guard !name.isEmpty, lists[name] != nil else { return }
+        lists[name] = rows
+        defaults.set(lists, forKey: storageKey)
+    }
+
     /// Dedupe one list (feat 98's 歌单去重 menu action): keeps each track's
     /// first occurrence and drops later repeats in one store write, so the
     /// remaining order is the deduped original order. An unknown list or
