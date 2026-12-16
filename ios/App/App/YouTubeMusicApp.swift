@@ -206,6 +206,9 @@ struct YouTubeMusicApp: App {
                     // 每次进后台都要续, 系统不自动重排)。
                     if phase == .background {
                         FavSyncBackground.submitNext()
+                        // feat 242: 进后台强制落一次续播位置——杀进程/系统
+                        // 回收时最后一次写入就是这里的冻结时钟。
+                        player.persistPlaybackPosition(force: true)
                     }
                 }
                 // 主屏快捷动作 (YTM's quick actions): 热启动即时路,

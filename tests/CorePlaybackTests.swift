@@ -5724,6 +5724,41 @@ struct CorePlaybackTests {
         defaults.set(corrupt, forKey: LocalQueueStore.snapshotKey)
         precondition(LocalQueueStore.load(defaults: defaults) == nil, "an unparsable snapshot reads as unstored")
 
+        // feat 242 续播位置: the seconds ride the cursor — they save onto
+        // the matching id only, reopen with the queue, and die with the
+        // cursor rewrite that a row change performs.
+        precondition(old?.position == nil, "legacy queues open without a resume position")
+        let resumed = LocalQueueStore.save(tracks: [track, track], index: 1, shuffledOrder: [0, 1], defaults: defaults)!
+        LocalQueueStore.saveIndex(1, id: resumed, defaults: defaults)
+        precondition(LocalQueueStore.load(defaults: defaults)?.position == nil, "a queue without a saved position opens at zero")
+        LocalQueueStore.savePosition(83, id: resumed, defaults: defaults)
+        precondition(LocalQueueStore.load(defaults: defaults)?.position == 83, "the saved position reopens with its queue")
+        LocalQueueStore.savePosition(90, id: "another-queue", defaults: defaults)
+        precondition(LocalQueueStore.load(defaults: defaults)?.position == 83, "a foreign cursor id cannot land its seconds")
+        LocalQueueStore.saveIndex(0, id: resumed, defaults: defaults)
+        precondition(LocalQueueStore.load(defaults: defaults)?.position == nil, "moving to another row drops the stale position")
+        LocalQueueStore.savePosition(12, id: resumed, defaults: defaults)
+        precondition(LocalQueueStore.load(defaults: defaults)?.position == 12, "a live cursor accepts the next position again")
+
+        if var cursor = defaults.dictionary(forKey: LocalQueueStore.cursorKey) {
+            cursor["seconds"] = "not-a-number"
+            defaults.set(cursor, forKey: LocalQueueStore.cursorKey)
+        }
+        precondition(LocalQueueStore.load(defaults: defaults)?.position == nil, "a non-numeric position reads as unstored")
+        if var cursor = defaults.dictionary(forKey: LocalQueueStore.cursorKey) {
+            cursor["seconds"] = -4
+            defaults.set(cursor, forKey: LocalQueueStore.cursorKey)
+        }
+        precondition(LocalQueueStore.load(defaults: defaults)?.position == nil, "a non-positive position reads as unstored")
+
+        precondition(LocalQueueStore.positionBucket(-3) == 0 && LocalQueueStore.positionBucket(0) == 0,
+                     "non-positive seconds stay in the zero bucket")
+        precondition(LocalQueueStore.positionBucket(14.9) == 0, "the opening quarter minute holds the first bucket")
+        precondition(LocalQueueStore.positionBucket(15) == 1, "fifteen seconds rolls into the second bucket")
+        precondition(LocalQueueStore.positionBucket(44.9) == 2, "the third bucket opens at 30")
+        precondition(LocalQueueStore.positionBucket(60) == 4, "one minute lands in the fifth bucket")
+        precondition(LocalQueueStore.positionBucket(Double.nan) == 0, "a non-finite clock never opens a bucket")
+
         // Duration headline (YouTube Music's playlist length line):
         // sub-minute queues stay bare, the minute rounding rounds up at
         // the half, and hours split out past 60.
