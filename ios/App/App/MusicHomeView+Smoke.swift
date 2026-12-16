@@ -11243,7 +11243,7 @@ extension MusicHomeView {
         // 拍1: 已播面成立——0/1 行严格小于游标 2 淡显, 在播行 2 与接续
         // 行 3/4 不淡显。
         let played1 = (0..<player.queue.count).map {
-            PlaybackState.queueRowPlayed(index: $0, playingIndex: player.queueIndex)
+            PlaybackState.queueRowPlayed($0, playingIndex: player.queueIndex)
         }
         let ok1 = player.queue.count == 5 && player.queueIndex == 2
             && played1 == [false, false, true, false, false]
@@ -11261,7 +11261,7 @@ extension MusicHomeView {
             storedTrack: player.queue.first)
         try? await Task.sleep(nanoseconds: 800_000_000)
         let played2 = (0..<player.queue.count).map {
-            PlaybackState.queueRowPlayed(index: $0, playingIndex: player.queueIndex)
+            PlaybackState.queueRowPlayed($0, playingIndex: player.queueIndex)
         }
         let ok2 = player.queue.count == 5 && player.queueIndex == 0 && played2.allSatisfy { !$0 }
         print("HARNESS queuePlayedDimProbe probe: cursor0 index=\(player.queueIndex) played=\(played2) ok=\(ok2), writing marker"); fflush(stdout)
