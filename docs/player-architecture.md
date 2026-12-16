@@ -4,10 +4,10 @@
 
 | 对象 | 使用的标识 | 影响范围 |
 | --- | --- | --- |
-| 视频 | \`bvid\` | 点赞、本机累计次数、最近一次播放时间 |
-| 曲目 | \`(bvid, cid)\` | 分 P 歌单、缓存、字幕和音频分析 |
+| 视频 | `bvid` | 点赞、本机累计次数、最近一次播放时间 |
+| 曲目 | `(bvid, cid)` | 分 P 歌单、缓存、字幕和音频分析 |
 | 队列行 | 独立的 UUID | 同一分 P 重复入队时，移动、移除和多选分别生效 |
-| 本次播放 | \`trackSelection\` | 换曲后旧请求不能替换新播放源。切换音视频和暂停续播沿用同一次播放 |
+| 本次播放 | `trackSelection` | 换曲后旧请求不能替换新播放源。切换音视频和暂停续播沿用同一次播放 |
 
 - App 入口在 [YouTubeMusicApp.swift](../ios/App/App/YouTubeMusicApp.swift)，负责注入播放器、启动曲库加载、接收快捷动作和系统搜索。
 - [MusicPlayerModel.swift](../ios/App/App/MusicPlayerModel.swift) 负责播放队列、音频和视频切换、系统媒体控制。当前 AVPlayerItem 的结束通知交给同一个队列入口处理，排队顺序、循环、屏蔽歌手和播完本曲都在这里裁决。[PlaybackState.swift](../ios/App/App/PlaybackState.swift) 提供纯 Swift 的进度、歌词索引及队列规则。
@@ -47,7 +47,7 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 
 [AudioCache.swift](../ios/App/App/AudioCache.swift) 按视频和分 P 管理离线文件，容量清理、列表与播放提示共用一次目录扫描的结果。清空时取消下载和分析，等待中的批量下载在下一首开始前退出。响度和静音检测共用一次后台解码。播放计时器复用当前分 P 的静音区间，测量完成、删除缓存或切换开关后再读取。歌单备份、文件导入导出和本机播放次数同步从歌单管理进入。字幕登录在播放设置中。[InnerTune StorageSettings.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/StorageSettings.kt) · [BackupAndRestore.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/BackupAndRestore.kt)
 
-手动下载与智能下载均按分 P 去重。点赞触发的智能下载遵循网络偏好，手动下载独立处理。清理孤儿缓存时先解析歌单中的 \`bvid#cid=…\` 引用。只要曲库、歌单、点赞、历史或队列仍引用该视频，就保留它的所有分 P。清理按实际成功删除的缓存组计数，最后刷新一次目录。
+手动下载与智能下载均按分 P 去重。点赞触发的智能下载遵循网络偏好，手动下载独立处理。清理孤儿缓存时先解析歌单中的 `bvid#cid=…` 引用。只要曲库、歌单、点赞、历史或队列仍引用该视频，就保留它的所有分 P。清理按实际成功删除的缓存组计数，最后刷新一次目录。
 
 [LikeSync.swift](../ios/App/App/LikeSync.swift) 负责向 B 站同步点赞。本地点按立即生效，单次和批量操作共用串行队列。翻页过程中发生的本地操作优先，远端列表截断或为空时保留本机记录。取消点赞请求失败时，本次应用会话会忽略该视频的旧远端记录。
 
