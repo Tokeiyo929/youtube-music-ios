@@ -272,6 +272,16 @@ struct MusicHomeView: View {
             player.harnessRecordsOut = player.harnessRecordsOutcome(fire)
             player.harnessRecordsFire = ""
         }
+        .onChange(of: player.harnessOverviewFire) { _, fire in
+            // 232 火种同门:「ovshot」/「ovone」对 listenStatsListeningDays/
+            // UniqueTracks/DailyAverage 三真源判形状, 写 Out=ov:跨:种:均。
+            // 挂根层——探针不开页也能命中 (211/226/227/228/229/230/231
+            // 同门)。Fired 回显后同刻清空防重复。
+            guard !fire.isEmpty else { return }
+            player.harnessOverviewFired = fire
+            player.harnessOverviewOut = player.harnessOverviewOutcome(fire)
+            player.harnessOverviewFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }

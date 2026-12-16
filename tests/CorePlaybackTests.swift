@@ -159,6 +159,7 @@ struct CorePlaybackTests {
         weekdayHistogramChecks()
         monthTrendChecks()
         recordsChecks()
+        overviewChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -3079,6 +3080,41 @@ struct CorePlaybackTests {
         let crossYear = ListenStats.busiestMonth(
             history: ["a": stamp(2025, 12, 20, 9), "b": stamp(2026, 12, 16, 10)], calendar: calendar)!
         precondition(crossYear.count == 1, "last December and this December are separate month buckets")
+    }
+
+    /// feat 232 收听概览: uniqueTracks 曲种数 / listeningDays 收听天数跨度
+    /// / dailyAverage 日均播放三面钉测。
+    static func overviewChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func stamp(_ y: Int, _ m: Int, _ d: Int, _ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: y, month: m, day: d, hour: hour))!.timeIntervalSince1970
+        }
+        // uniqueTracks: 空集 0 / 0 计数键不算种 / 键数即种数, 与量级无关。
+        precondition(ListenStats.uniqueTracks([:]) == 0, "an empty tally names no track kinds")
+        precondition(ListenStats.uniqueTracks(["a": 0]) == 0, "a zero-count key is not a track kind")
+        precondition(ListenStats.uniqueTracks(["a": 7, "b": 1]) == 2, "two keyed tracks are two kinds regardless of magnitude")
+        // listeningDays: 空集 nil / 只听今天 1 天 / 首条 5 天前跨度 6(两端含)。
+        let today = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 9))!
+        precondition(ListenStats.listeningDays(history: [:], today: today, calendar: calendar) == nil,
+                     "an empty history names no listening span")
+        precondition(ListenStats.listeningDays(history: ["a": stamp(2026, 12, 16, 23)], today: today, calendar: calendar) == 1,
+                     "listening only today is a one-day span")
+        precondition(ListenStats.listeningDays(history: ["a": stamp(2026, 12, 11, 8)], today: today, calendar: calendar) == 6,
+                     "a five-days-ago first play spans six calendar days inclusive")
+        // 中间断档不截断: 首条 3 天前, 14/15 两天没听, 跨度仍 4——与
+        // streakDays 断档即止相对。
+        precondition(ListenStats.listeningDays(history: ["a": stamp(2026, 12, 16, 8), "b": stamp(2026, 12, 13, 22)], today: today, calendar: calendar) == 4,
+                     "a gap in the middle does not cut the span short")
+        // dailyAverage: days 0 归 0 / 7÷2 向下取整 3 / 8÷2 恰 4。
+        precondition(ListenStats.dailyAverage(total: 7, days: 0) == 0, "no listening days averages to zero")
+        precondition(ListenStats.dailyAverage(total: 7, days: 2) == 3, "a fractional daily average floors")
+        precondition(ListenStats.dailyAverage(total: 8, days: 2) == 4, "an even split averages exactly")
+        // 三面联动: 今天+昨天各一枚 → 跨度 2, 两种 3 次, 日均 1。
+        let span = ListenStats.listeningDays(history: ["a": stamp(2026, 12, 16, 9), "b": stamp(2026, 12, 15, 10)], today: today, calendar: calendar)!
+        precondition(span == 2 && ListenStats.uniqueTracks(["a": 2, "b": 1]) == 2
+                     && ListenStats.dailyAverage(total: 3, days: span) == 1,
+                     "two days, two kinds and three plays average to one play a day")
     }
 
     static func cachedAudioCidsChecks() {

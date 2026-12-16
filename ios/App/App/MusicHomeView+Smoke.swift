@@ -1304,6 +1304,14 @@ extension MusicHomeView {
             // 摘昨日重种「recordone」证 rr:d1m1。门走 230 restored marker。
             print("HARNESS recordsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runRecordsProbe() }
+        }, overviewProbe: {
+            // 232-overview (feat 232 收听概览) 尾窗: 231 移交链尾后的免挂
+            // 流种子窗——历史腿复用 228 种子, 曲种腿走内存 playCounts 整
+            // 库替换 (23-recap 同门)。fire 消费门挂根层: 拍1「ovshot」证
+            // ov:d2u2a1, 拍2「ovone」证 ov:d1u1a2。门走 231 restored
+            // marker。
+            print("HARNESS overviewProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runOverviewProbe() }
         })
     }
 
@@ -8920,7 +8928,70 @@ extension MusicHomeView {
         let allCleared = player.harnessRecordsOut.isEmpty && player.harnessRecordsFired.isEmpty && player.harnessRecordsFire.isEmpty
         player.note("records probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "231-records-restored")
-        // Single finisher rule: chain tail moved here from 230.
+        // Single finisher rule: chain tail moved to 232.
+    }
+
+    // 232-overview: 收听概览三真源探测 (免挂流纯种子态零网络腿)——跨度
+    // 走 LocalPlayHistory (复用 228 种子), 曲种与日均走内存 playCounts
+    // (23-recap 同门整库替换, 镜像视图侧不可写由模型代写)。拍1 双腿齐
+    // 备判 ov:d2u2a1, 拍2 摘昨日+曲种缩一枚判 ov:d1u1a2, 还原 trend 净
+    // 零面盖住 overview 三键+曲种镜像写回。
+    func runOverviewProbe() async {
+        // 链门: 231 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS overviewProbe: waiting for 231 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("231-records-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御 + restore 幂等前置: 曲种镜像此刻捕获 (种子
+        // 只换内存不落盘——免挂流零真播放, recordPlay 不可能重读镜像,
+        // 镜像写回即净零; 崩在 restore 前的合成库跨 launch 也被镜像重
+        // 建洗回)。
+        let mirrorCounts = player.playCounts
+        player.harnessRestoreTrend()
+        player.harnessRestoreOverviewTally(mirrorCounts)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSeedTrend()
+        player.harnessSeedOverviewTally(["BV1FT30OVAa1": 1, "BV1FT30OVAb2": 1])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: ovshot 火种——判 Out=ov:d2u2a1 (跨度 2/曲种 2/日均 1;
+        // 零命 ov:d0u0a0/单日跨度 ov:d1*/曲种粘连 ov:*u1a2 三态全排除)。
+        player.harnessOverviewFire = "ovshot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessOverviewOut
+        let hotOK = outHot == "ov:d2u2a1"
+        player.note("overview hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=ov:d2u2a1")
+        TestHarness.writeMarker(mode: "smoke", name: "232-overview")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("232-overview") { cont.resume() }
+        }
+        // 拍2: 摘昨日重种单枚 + 曲种缩一枚集中 2 次——ovone 判
+        // Out=ov:d1u1a2 (跨度 1/曲种 1/日均 2 跟随; fire 同门, Fired 回
+        // 显后同刻清空)。
+        player.harnessSeedTrendOne()
+        player.harnessSeedOverviewTally(["BV1FT30OVAa1": 2])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessOverviewFire = "ovone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessOverviewOut
+        let oneOK = outOne == "ov:d1u1a2"
+        player.note("overview one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=ov:d1u1a2")
+        TestHarness.writeMarker(mode: "smoke", name: "232-overview-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("232-overview-2") { cont.resume() }
+        }
+        // 还原净零: trend 写回真历史+两组三键清零 + 曲种镜像写回。
+        player.harnessRestoreTrend()
+        player.harnessRestoreOverviewTally(mirrorCounts)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessOverviewOut.isEmpty && player.harnessOverviewFired.isEmpty && player.harnessOverviewFire.isEmpty
+        player.note("overview probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "232-overview-restored")
+        // Single finisher rule: chain tail moved here from 231.
         TestHarness.finishSmoke()
     }
 

@@ -394,6 +394,29 @@ enum ListenStats {
         }
         return best
     }
+
+    /// feat 232 收听概览: 有声量曲种数——播放计数里 count>0 的键才计入
+    /// (0 计数与防御性负值不算种), 与 226 CSV 导出同真源 playCounts。
+    static func uniqueTracks(_ tally: [String: Int]) -> Int {
+        tally.values.filter { $0 > 0 }.count
+    }
+
+    /// feat 232 收听概览: 收听天数跨度——最早一条 history 条目的自然日到
+    /// 今天(两端含)的日历日数, 空集 nil。与 228 streakDays 相对: streak
+    /// 从今天往回连续、断档即止; 跨度只看首尾, 中间断档不截断。
+    static func listeningDays(history: [String: Double], today: Date, calendar: Calendar = .current) -> Int? {
+        guard let earliest = history.values.map({ calendar.startOfDay(for: Date(timeIntervalSince1970: $0)) }).min() else {
+            return nil
+        }
+        let todayStart = calendar.startOfDay(for: today)
+        return (calendar.dateComponents([.day], from: earliest, to: todayStart).day ?? 0) + 1
+    }
+
+    /// feat 232 收听概览: 日均播放——总次数平摊到收听天数, 向下取整;
+    /// 天数非正(空集/防御)归 0。
+    static func dailyAverage(total: Int, days: Int) -> Int {
+        days > 0 ? total / days : 0
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

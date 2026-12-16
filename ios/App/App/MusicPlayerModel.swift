@@ -2607,6 +2607,18 @@ final class MusicPlayerModel {
     var listenStatsBusiestMonth: (monthStart: Date, count: Int)? {
         ListenStats.busiestMonth(history: LocalPlayHistory.all())
     }
+    /// feat 232 收听概览: 曲种数走 playCounts (与 226 CSV 同真源), 跨度走
+    /// LocalPlayHistory (与 228 streakDays 相对面), 日均=总次数÷跨度取整,
+    /// 序列化交纯函数, 统计页与探针同读一面。
+    var listenStatsUniqueTracks: Int {
+        ListenStats.uniqueTracks(playCounts)
+    }
+    var listenStatsListeningDays: Int? {
+        ListenStats.listeningDays(history: LocalPlayHistory.all(), today: Date())
+    }
+    var listenStatsDailyAverage: Int {
+        ListenStats.dailyAverage(total: listenStatsTotal, days: listenStatsListeningDays ?? 0)
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5384,6 +5396,14 @@ final class MusicPlayerModel {
         harnessWeekdayFire = ""
         harnessWeekdayOut = ""
         harnessWeekdayFired = ""
+        // feat 231/232 同吃 trend 种子的历史腿, 净零面一并盖住两组三键
+        // (records 的月面、overview 的曲种腿各自另有还原, 见各自窗体)。
+        harnessRecordsFire = ""
+        harnessRecordsOut = ""
+        harnessRecordsFired = ""
+        harnessOverviewFire = ""
+        harnessOverviewOut = ""
+        harnessOverviewFired = ""
     }
 
     /// harnessWeekdayFire: 烟窗写入的火种,「weekdayhot」/「weekdayone」由
@@ -5462,9 +5482,45 @@ final class MusicPlayerModel {
             let d = listenStatsBusiestDay?.count ?? 0
             let m = listenStatsBusiestMonth?.count ?? 0
             return (d == 1 && m == 1) ? "rr:d1m1" : "rr:d\(d)m\(m)"
+    // MARK: feat 232 收听概览烟窗火种
+    /// harnessOverviewFire: 烟窗写入的火种,「ovshot」/「ovone」由根层
+    /// onChange 消费——对 listenStatsListeningDays/UniqueTracks/
+    /// DailyAverage 三真源判形状, 写 Out=ov:跨:种:均。判值不判具体日期
+    /// ——种子锚今天+昨天, 跨度恒 2 天 (listeningDays 全史不截断, 空洞
+    /// 不裁)。曲种数走内存 playCounts (23-recap 同门: private(set) 镜
+    /// 像视图侧不可写, 模型代写整库替换)。消费门挂根层, 探针不开页也能
+    /// 命中 (211/226/227/228/229/230/231 同门)。
+    var harnessOverviewFire = ""
+    var harnessOverviewOut = ""
+    var harnessOverviewFired = ""
+
+    /// 232 火种裁决: 复用 228 种子 (今天+昨天各一枚)——listeningDays
+    /// 跨度 2;曲种种子把内存 playCounts 换成两键各 1——曲种 2/总 2/
+    /// 日均 floor(2/2)=1;「ovshot」判 d2u2a1,「ovone」判摘昨日+曲种
+    /// 缩一枚后 d1u1a2 (总 2 不变日均 2 跟随, 计数非粘连)。
+    func harnessOverviewOutcome(_ fire: String) -> String {
+        let span = listenStatsListeningDays ?? 0
+        let u = listenStatsUniqueTracks
+        let avg = listenStatsDailyAverage
+        switch fire {
+        case "ovshot":
+            return (span == 2 && u == 2 && avg == 1) ? "ov:d2u2a1" : "ov:d\(span)u\(u)a\(avg)"
+        case "ovone":
+            return (span == 1 && u == 1 && avg == 2) ? "ov:d1u1a2" : "ov:d\(span)u\(u)a\(avg)"
         default:
             return "unknown"
         }
+    }
+
+    /// 232 曲种种子: 内存 playCounts 整库替换 (private(set) 视图侧不可
+    /// 写, 模型代写)。只换内存不落盘——烟窗免挂流零真播放, 镜像不会被
+    /// recordPlay 重读, 还原写回镜像即净零。
+    func harnessSeedOverviewTally(_ tally: [String: Int]) {
+        playCounts = tally
+    }
+
+    func harnessRestoreOverviewTally(_ mirrorCounts: [String: Int]) {
+        playCounts = mirrorCounts
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键

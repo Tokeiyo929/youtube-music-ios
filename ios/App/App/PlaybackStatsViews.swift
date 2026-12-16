@@ -216,6 +216,15 @@ struct LibraryStatsPage: View {
                             monthText: player.listenStatsBusiestMonth.map { recordText($0.monthStart, unit: .month) } ?? "",
                             monthCount: player.listenStatsBusiestMonth?.count ?? 0)
                     }
+                    // feat 232 收听概览: 跨度/曲种/日均三格全景——跨度全
+                    // 史不截断 (空洞不裁, 与 228 streakDays 的连续相对),
+                    // 曲种走全史 play 计数, 日均=总次数÷跨度取整。
+                    if player.listenStatsListeningDays != nil || player.listenStatsUniqueTracks > 0 {
+                        StatsOverviewCard(
+                            spanDays: player.listenStatsListeningDays,
+                            uniqueTracks: player.listenStatsUniqueTracks,
+                            dailyAverage: player.listenStatsDailyAverage)
+                    }
                     let artists = player.listenStatsArtists
                     if !artists.isEmpty {
                         VStack(spacing: 0) {
@@ -565,6 +574,40 @@ private func recordText(_ date: Date, unit: Calendar.Component) -> String {
         return "\(cal.component(.month, from: date))月\(cal.component(.day, from: date))日"
     }
     return "\(cal.component(.year, from: date))年\(cal.component(.month, from: date))月"
+}
+
+/// feat 232 收听概览卡: 跨度/曲种/日均三格一行 (YTM 概览骨架)。跨度空
+/// 集显示「暂无」; 曲种与日均恒有数值 (零集给 0 种/0 次, 与累计播放
+/// hero 卡同语义)。
+private struct StatsOverviewCard: View {
+    let spanDays: Int?
+    let uniqueTracks: Int
+    let dailyAverage: Int
+
+    var body: some View {
+        HStack(spacing: 0) {
+            overviewCell(title: "收听跨度", value: spanDays.map { "\($0) 天" } ?? "暂无")
+            overviewCell(title: "听过曲种", value: "\(uniqueTracks) 种")
+            overviewCell(title: "日均播放", value: "\(dailyAverage) 次")
+        }
+        .padding(.vertical, 14)
+        .background(PlayerStyle.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func overviewCell(title: String, value: String) -> some View {
+        VStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(PlayerStyle.muted)
+            Text(value)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity)
+    }
 }
 
 /// One stats rank row for an artist: the rank chip, the name, and the
