@@ -254,6 +254,19 @@ enum ListenStats {
             .map { (name: $0.key, count: $0.value) }
     }
 
+    /// feat 234 最常听专辑: bvid→专辑名解析后按专辑聚合播放计数, 同一张
+    /// 专辑里的多首歌的播放次数折叠进一个桶。解析走 bvid→album 映射, 所
+    /// 以曲库已经不认识的 bvid 不落位也不进「未知专辑」桶 (与 topArtists
+    /// 同契约)。最重在前; 并列按专辑名排序保证跨启动确定序。
+    static func topAlbums(_ tally: [String: Int], albums: [String: String]) -> [(name: String, count: Int)] {
+        var sums: [String: Int] = [:]
+        for (bvid, count) in tally where count > 0 {
+            if let album = albums[bvid] { sums[album, default: 0] += count }
+        }
+        return sums.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .map { (name: $0.key, count: $0.value) }
+    }
+
     /// feat 227 收听时段热力图: 24 格直方图, 每格数一条 history 条目落进
     /// 哪个本地小时 (history 与 activeDays 同源同契约——bvid→最近一次播放
     /// 时间戳, calendar 注入让钉测钉死小时边界)。

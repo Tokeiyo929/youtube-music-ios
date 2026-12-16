@@ -240,6 +240,22 @@ struct LibraryStatsPage: View {
                         .background(PlayerStyle.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
+                    // feat 234 最常听专辑: 与艺人榜同门同契约的折叠榜——
+                    // bvid→专辑名解析后每张专辑一个桶, 同专辑多首的播放
+                    // 次数加总 (纯函数 ListenStats.topAlbums)。
+                    let albums = player.listenStatsAlbums
+                    if !albums.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(albums.enumerated()), id: \.element.name) { rank, row in
+                                StatsAlbumRow(rank: rank + 1, row: row)
+                                if rank < albums.count - 1 {
+                                    Divider().padding(.leading, 44)
+                                }
+                            }
+                        }
+                        .background(PlayerStyle.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    }
                     let top = player.listenStatsAllRows
                     if top.isEmpty {
                         Text("还没有收听记录")
@@ -642,6 +658,36 @@ private struct StatsOverviewCard: View {
 
 /// One stats rank row for an artist: the rank chip, the name, and the
 /// aggregated play-count badge — the artists sibling of RecapRow.
+/// feat 234 最常听专辑的行: 与艺人榜行同骨架——名次片 + 专辑名 + 计数
+/// 胶囊, 视觉上与艺人榜同族。
+private struct StatsAlbumRow: View {
+    let rank: Int
+    let row: (name: String, count: Int)
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("\(rank)")
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(rank <= 3 ? .white : PlayerStyle.muted)
+                .frame(width: 24)
+            Text(row.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text("\(row.count) 次")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(PlayerStyle.surface)
+                .clipShape(Capsule())
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+}
+
 private struct StatsArtistRow: View {
     let rank: Int
     let row: (name: String, count: Int)

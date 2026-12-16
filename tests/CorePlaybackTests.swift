@@ -161,6 +161,7 @@ struct CorePlaybackTests {
         recordsChecks()
         overviewChecks()
         firstListenChecks()
+        topAlbumsChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -3881,6 +3882,20 @@ struct CorePlaybackTests {
         precondition(ListenStats.topArtists(["x": 5], artists: [:]).isEmpty, "an unresolved bvid forms no unknown bucket")
         precondition(ListenStats.topArtists(["x": 0], artists: ["x": "One"]).isEmpty, "a zero-count entry contributes nothing")
         precondition(ListenStats.topArtists([:], artists: artistMap).isEmpty, "an empty tally lists no artists")
+    }
+
+    /// feat 234 最常听专辑: bvid→album 解析后按专辑折叠计数, 同一专辑的
+    /// 多首歌加总进一个桶 (与 topArtists 同契约——未解析 bvid 不进桶, 零
+    /// 计数不算, 并列按专辑名排序)。
+    static func topAlbumsChecks() {
+        let albumTally = ["a": 3, "b": 2, "c": 3, "d": 1]
+        let albumMap = ["a": "One", "b": "One", "c": "Two", "d": "Three"]
+        precondition(ListenStats.topAlbums(albumTally, albums: albumMap).map(\.name) == ["One", "Two", "Three"], "tally weights fold per resolved album, heaviest first")
+        precondition(ListenStats.topAlbums(albumTally, albums: albumMap).map(\.count) == [5, 3, 1], "the album sums fold every track of one album")
+        precondition(ListenStats.topAlbums(["x": 2, "y": 2], albums: ["x": "Alpha", "y": "Beta"]).map(\.name) == ["Alpha", "Beta"], "equal counts break ties by name ascending")
+        precondition(ListenStats.topAlbums(["x": 5], albums: [:]).isEmpty, "an unresolved bvid forms no unknown bucket")
+        precondition(ListenStats.topAlbums(["x": 0], albums: ["x": "One"]).isEmpty, "a zero-count entry contributes nothing")
+        precondition(ListenStats.topAlbums([:], albums: albumMap).isEmpty, "an empty tally lists no albums")
     }
 
     /// Loading a local playlist (PlaybackState.playlistOrder): catalog

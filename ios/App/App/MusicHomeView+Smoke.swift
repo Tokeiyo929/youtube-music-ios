@@ -1319,6 +1319,13 @@ extension MusicHomeView {
             // 摘昨日重种「flone」证 fl:0。门走 232 restored marker。
             print("HARNESS firstListenProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFirstListenProbe() }
+        }, albumsProbe: {
+            // 234-albums (feat 234 最常听专辑) 尾窗: 233 移交链尾后的免挂
+            // 流种子窗——合成专辑库 (count 0 行=零网络门) + playCounts 计
+            // 数种子两桶。fire 消费门挂根层: 拍1「abshot」证 ab:2:5, 拍2
+            // 摘 Beta 重种「abone」证 ab:1:2。门走 233 restored marker。
+            print("HARNESS albumsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAlbumsProbe() }
         })
     }
 
@@ -9052,7 +9059,64 @@ extension MusicHomeView {
         let allCleared = player.harnessFirstListenOut.isEmpty && player.harnessFirstListenFired.isEmpty && player.harnessFirstListenFire.isEmpty
         player.note("firstlisten probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "233-firstlisten-restored")
-        // Single finisher rule: chain tail moved here from 232.
+        // Single finisher rule: chain tail moved to 234.
+    }
+
+    // 234-albums: 最常听专辑真源探测 (免挂流纯种子态零网络腿)——合成库
+    // 三行双专辑 (letters 同门 fixture 快照, cid 0 全行零网络挂载门) +
+    // playCounts 整库替换 (232 同门), topAlbums 按 bvid→album 折叠。
+    // 拍1 判 ab:2:5, 拍2 摘 Beta 缩单桶判 ab:1:2, 还原库快照+计数镜像
+    // 净零盖 albums 三键。
+    func runAlbumsProbe() async {
+        // 链门: 233 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS albumsProbe: waiting for 233 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("233-firstlisten-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御 + restore 幂等前置 (窗崩在 restore 前残留
+        // 的合成库也被库快照写回洗回; 计数镜像此刻捕获)。
+        let mirrorCounts = player.playCounts
+        player.harnessRestoreAlbumsFixture(mirrorCounts)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSeedAlbumsFixture()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: abshot 火种——判 Out=ab:2:5 (两桶顶 5; 零命 ab:0:0/单桶
+        // 折叠 ab:1:*/计数粘连三态全排除)。
+        player.harnessAlbumsFire = "abshot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessAlbumsOut
+        let hotOK = outHot == "ab:2:5"
+        player.note("albums hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=ab:2:5")
+        TestHarness.writeMarker(mode: "smoke", name: "234-albums")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("234-albums") { cont.resume() }
+        }
+        // 拍2: 摘 Beta 重种单桶——abone 判 Out=ab:1:2 (单桶顶 2 跟随;
+        // fire 同门, Fired 回显后同刻清空)。
+        player.harnessSeedAlbumsOne()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessAlbumsFire = "abone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessAlbumsOut
+        let oneOK = outOne == "ab:1:2"
+        player.note("albums one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=ab:1:2")
+        TestHarness.writeMarker(mode: "smoke", name: "234-albums-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("234-albums-2") { cont.resume() }
+        }
+        // 还原净零: 库快照写回 + 计数镜像写回 + albums 三键清零
+        // allCleared。
+        player.harnessRestoreAlbumsFixture(mirrorCounts)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessAlbumsOut.isEmpty && player.harnessAlbumsFired.isEmpty && player.harnessAlbumsFire.isEmpty
+        player.note("albums probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "234-albums-restored")
+        // Single finisher rule: chain tail moved here from 233.
         TestHarness.finishSmoke()
     }
 

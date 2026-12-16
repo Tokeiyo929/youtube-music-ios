@@ -2654,6 +2654,13 @@ final class MusicPlayerModel {
         let map = Dictionary(libraryTracks.map { ($0.bvid, $0.artist) }, uniquingKeysWith: { first, _ in first })
         return ListenStats.topArtists(playCounts, artists: map)
     }
+    /// The library stats page's top-albums ranking: the same resolution
+    /// contract as listenStatsArtists, with the bvid→album map instead —
+    /// every track of one album folds into a single bucket.
+    var listenStatsAlbums: [(name: String, count: Int)] {
+        let map = Dictionary(libraryTracks.map { ($0.bvid, $0.album) }, uniquingKeysWith: { first, _ in first })
+        return ListenStats.topAlbums(playCounts, albums: map)
+    }
     /// Full top-tracks ranking for the stats page (recap shows only three):
     /// same resolution contract as listenStatsTopRows, no cap.
     var listenStatsAllRows: [(bvid: String, count: Int, title: String, artist: String, duration: Int?)] {
@@ -5561,6 +5568,77 @@ final class MusicPlayerModel {
         default:
             return "unknown"
         }
+    }
+
+    // MARK: feat 234 最常听专辑烟窗火种
+    /// harnessAlbumsFire: 烟窗写入的火种,「abshot」/「abone」由根层
+    /// onChange 消费——对 listenStatsAlbums 真源判形状, 写 Out=ab:张:顶
+    /// (非零专辑桶数:顶桶计数)。判值不判具体专辑名——种子锚合成双专辑,
+    /// 名字跨启动固定。消费门挂根层, 探针不开页也能命中 (211/226/…/233
+    /// 同门)。
+    var harnessAlbumsFire = ""
+    var harnessAlbumsOut = ""
+    var harnessAlbumsFired = ""
+
+    /// 234 火种裁决: 合成库三行双专辑 (Alpha 桶 abv0:3+abv1:2 折 5,
+    /// Beta 桶 bbv0:1) + playCounts 整库替换同 232 门——「abshot」判两
+    /// 桶顶 5,「abone」判摘 Beta 缩单桶顶 2 (计数跟随非粘连)。
+    func harnessAlbumsOutcome(_ fire: String) -> String {
+        let bins = listenStatsAlbums
+        switch fire {
+        case "abshot":
+            return (bins.count == 2 && bins.first?.count == 5) ? "ab:2:5" : "ab:\(bins.count):\(bins.first?.count ?? 0)"
+        case "abone":
+            return (bins.count == 1 && bins.first?.count == 2) ? "ab:1:2" : "ab:\(bins.count):\(bins.first?.count ?? 0)"
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 234 专辑种子: 合成库三行双专辑走 letters 同门 fixture 快照
+    /// (setLibrary persist:false 不落盘, libraryBeforeFixture 幂等捕
+    /// 获——窗崩在 restore 前残留的合成库也被还原写回), playCounts 整
+    /// 库替换走 232 门 (镜像视图侧不可写由模型代写)。只换内存不落盘——
+    /// 烟窗免挂流零真播放。
+    func harnessSeedAlbumsFixture() {
+        let base = DemoTrack.bilibiliSample
+        var rows: [DemoTrack] = []
+        for spec in [("BV1FT30ABa0", "Alpha", "al0"), ("BV1FT30ABa1", "Alpha", "al1"), ("BV1FT30ABb0", "Beta", "be0")] {
+            rows.append(DemoTrack(
+                title: spec.2,
+                artist: base.artist,
+                album: spec.1,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: spec.0,
+                cid: 0,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            ))
+        }
+        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
+        setLibrary(rows, persist: false)
+        playCounts = ["BV1FT30ABa0": 3, "BV1FT30ABa1": 2, "BV1FT30ABb0": 1]
+        print("HARNESS albums seed: rows=3"); fflush(stdout)
+    }
+
+    /// 234 拍2 种子: 摘 Beta 缩单桶——playCounts 只留 Alpha 顶键, 库
+    /// 不动 (合成库已在场)。计数跟随非粘连 (228 harnessSeedTrendOne 同
+    /// 门命名)。
+    func harnessSeedAlbumsOne() {
+        playCounts = ["BV1FT30ABa0": 2]
+        print("HARNESS albums one: rows=1"); fflush(stdout)
+    }
+
+    func harnessRestoreAlbumsFixture(_ mirrorCounts: [String: Int]) {
+        if let libraryBeforeFixture {
+            setLibrary(libraryBeforeFixture, persist: false)
+            self.libraryBeforeFixture = nil
+        }
+        playCounts = mirrorCounts
+        print("HARNESS albums restored"); fflush(stdout)
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键

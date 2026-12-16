@@ -292,6 +292,16 @@ struct MusicHomeView: View {
             player.harnessFirstListenOut = player.harnessFirstListenOutcome(fire)
             player.harnessFirstListenFire = ""
         }
+        .onChange(of: player.harnessAlbumsFire) { _, fire in
+            // 234 火种同门:「abshot」/「abone」对 listenStatsAlbums 真源
+            // 判形状, 写 Out=ab:张:顶。挂根层——探针不开页也能命中
+            // (211/226/227/228/229/230/231/232/233 同门)。Fired 回显后同
+            // 刻清空防重复。
+            guard !fire.isEmpty else { return }
+            player.harnessAlbumsFired = fire
+            player.harnessAlbumsOut = player.harnessAlbumsOutcome(fire)
+            player.harnessAlbumsFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }
