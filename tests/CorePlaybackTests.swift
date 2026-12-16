@@ -3405,6 +3405,21 @@ struct CorePlaybackTests {
         LocalPlayHistory.setPaused(false, defaults: defaults)
         LocalPlayHistory.remove(bvids: ["BV1absent"], defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removing an absent key changes nothing")
+        // Batch form: two ids drop in one pass and the survivor keeps its clock.
+        precondition(LocalPlayHistory.removing(["BV1d6Et6WE8E", "BV11113zgENH"], from: entries)
+                     == ["BV1GtW7pLDs2": 100.0], "a batch removal takes both rows in one pass")
+        precondition(LocalPlayHistory.removing([], from: entries) == entries, "an empty selection is a no-op")
+        // Partial hit: only ids actually present in history may authorize
+        // dropping their metadata snapshots; an absent companion must not.
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 300), title: "Tx", defaults: defaults)
+        LocalPlayHistory.record(bvid: "BV1GtW7pLDs2", at: Date(timeIntervalSince1970: 100), title: "Tz", defaults: defaults)
+        // An orphaned snapshot (title row with no history entry) may not be
+        // authorized away by a removal that never matched history.
+        defaults.set(["BV1absent": "Torphan", "BV1GtW7pLDs2": "Tz"], forKey: LocalPlayHistory.titlesKey)
+        LocalPlayHistory.remove(bvids: ["BV1d6Et6WE8E", "BV1absent"], defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "a partial-hit selection drops only the real entry")
+        let titles = defaults.object(forKey: LocalPlayHistory.titlesKey) as? [String: String] ?? [:]
+        precondition(titles == ["BV1GtW7pLDs2": "Tz", "BV1absent": "Torphan"], "the absent companion cannot authorize unrelated metadata drops: \(titles)")
     }
 
     /// The pause switch (YouTube Music's pause watch history): while armed,
