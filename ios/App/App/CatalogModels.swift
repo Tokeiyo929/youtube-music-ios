@@ -1002,6 +1002,45 @@ enum LocalFollowedArtistStore {
     }
 }
 
+/// feat 239 订阅 UP主新投稿：关注动作的快照侧录。LocalFollowedArtistStore
+/// 的名字集合是 214 列表页真源，本 store 不动它。mid 是 spaceVideos 的
+/// 必需键——快照只在有 mid 上下文的场合（艺人页投稿 sheet 自解析、检查轮
+/// searchUsers 补解析）才补录；无 mid 的快照不参与检查轮。
+struct ArtistSubscription: Codable, Equatable {
+    let name: String
+    var mid: UInt64
+    /// 上次检查轮见底的 bvid 集（空集=从未检查过，首拍全量登记）。
+    var lastSeenBvids: [String]
+}
+
+enum LocalArtistSubscriptionStore {
+    static let storageKey = "local_artist_subscriptions"
+
+    static func subscriptions(defaults: UserDefaults = .standard) -> [ArtistSubscription] {
+        guard let data = defaults.data(forKey: storageKey) else { return [] }
+        return (try? JSONDecoder().decode([ArtistSubscription].self, from: data)) ?? []
+    }
+
+    static func subscription(named name: String, defaults: UserDefaults = .standard) -> ArtistSubscription? {
+        subscriptions(defaults: defaults).first { $0.name == name }
+    }
+
+    /// Upsert by name：mid 或 lastSeenBvids 任一更新都全量落盘。取消关注
+    /// 不删快照——重关注时检查轮连续（未读水位语义），已取关的订阅由
+    /// 检查轮用关注集合过滤掉。
+    static func upsert(_ record: ArtistSubscription, defaults: UserDefaults = .standard) {
+        var records = subscriptions(defaults: defaults)
+        if let index = records.firstIndex(where: { $0.name == record.name }) {
+            records[index] = record
+        } else {
+            records.append(record)
+        }
+        if let data = try? JSONEncoder().encode(records) {
+            defaults.set(data, forKey: storageKey)
+        }
+    }
+}
+
 /// feat 192 收藏的评论：跨视频的评论书签。rpid 即 B 站全局唯一评论主
 /// 键（直接存 BiliComment.id 的字符串原样，免 Int 解析的 +/- 号坑），
 /// 行渲染需要的快照字段随收藏动作一并落盘——收藏是快照不是活引用，

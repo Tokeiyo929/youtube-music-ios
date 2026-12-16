@@ -189,6 +189,10 @@ struct YouTubeMusicApp: App {
                         // 冷启动快捷动作的补刀: delegate 先醒, pending
                         // 在这里被 SwiftUI 侧消费。
                         QuickActionRoute.consumePending(into: player)
+                        // feat 239 订阅新投稿检查轮: 前台化即逐订阅拉一页
+                        // pubdate 投稿对照水位, 新增聚合一条通知 (烟/测豁免
+                        // 门在 refreshSubscriptionPosts 内部)。
+                        Task { await player.refreshSubscriptionPosts() }
 
                     }
                     // feat 182: 进后台补提交下一次后台唤醒请求(注册后的

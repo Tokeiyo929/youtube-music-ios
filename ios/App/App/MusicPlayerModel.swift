@@ -3975,8 +3975,60 @@ final class MusicPlayerModel {
     func toggleFollowedArtist(_ name: String) -> Bool {
         let followed = LocalFollowedArtistStore.toggle(name)
         followedArtists = LocalFollowedArtistStore.followedArtists()
+        if followed { Task { await resolveSubscriptionMid(for: name) } }
         note("followed \(followed ? "on" : "off") \(name)")
         return followed
+    }
+
+    /// feat 239 订阅新投稿检查轮：逐订阅拉一页 pubdate 投稿对照水位做
+    /// 增量——首拍（水位空）只登记不通知，新增聚合一条系统通知（通知是
+    /// 增强面，风控/网络失败静默跳过，与 138 货架并行可失败同姿态）。
+    /// 已取关的订阅靠关注集合过滤，不删快照（重关注水位连续）。
+    /// -autoSmoke/-autoTest 豁免：烟窗不做真网络检查也不打扰真账号
+    /// （170 安全门同门）。
+    @ObservationIgnored private var isRefreshingSubscriptionPosts = false
+
+    func refreshSubscriptionPosts() async {
+        guard !isRefreshingSubscriptionPosts else { return }
+        let args = ProcessInfo.processInfo.arguments
+        guard !args.contains("-autoSmoke"), !args.contains("-autoTest") else { return }
+        isRefreshingSubscriptionPosts = true
+        defer { isRefreshingSubscriptionPosts = false }
+        for name in LocalFollowedArtistStore.followedArtists().sorted() {
+            var record = LocalArtistSubscriptionStore.subscription(named: name)
+            if record == nil {
+                let users = (try? await BiliDirectClient.shared.searchUsers(keyword: name)) ?? []
+                guard let matched = users.first(where: { $0.name == name }) ?? users.first,
+                      matched.mid != 0 else { continue }
+                let fresh = ArtistSubscription(name: name, mid: matched.mid, lastSeenBvids: [])
+                LocalArtistSubscriptionStore.upsert(fresh)
+                record = fresh
+            }
+            guard let record else { continue }
+            let rows = (try? await BiliDirectClient.shared
+                .spaceVideos(mid: record.mid, order: "pubdate")) ?? []
+            let delta = ArtistNewPostPlan.delta(seen: Set(record.lastSeenBvids), rows: rows)
+            if !delta.newPosts.isEmpty {
+                let titles = delta.newPosts.prefix(3).map(\.title).joined(separator: "、")
+                DownloadNotifier.post(body: delta.newPosts.count == 1
+                                      ? "新投稿：\(titles)"
+                                      : "发布了 \(delta.newPosts.count) 个新投稿：\(titles)",
+                                      title: "「\(name)」订阅更新")
+            }
+            LocalArtistSubscriptionStore.upsert(
+                ArtistSubscription(name: name, mid: record.mid, lastSeenBvids: delta.updatedSeen))
+        }
+    }
+
+    /// 关注动作的 mid 补录：fire-and-forget 搜索解析（读接口不写账
+    /// 号），成功即落快照（空水位=首拍）；失败静默，检查轮再补。
+    private func resolveSubscriptionMid(for name: String) async {
+        guard LocalArtistSubscriptionStore.subscription(named: name) == nil else { return }
+        let users = (try? await BiliDirectClient.shared.searchUsers(keyword: name)) ?? []
+        guard let matched = users.first(where: { $0.name == name }) ?? users.first,
+              matched.mid != 0 else { return }
+        LocalArtistSubscriptionStore.upsert(
+            ArtistSubscription(name: name, mid: matched.mid, lastSeenBvids: []))
     }
 
     /// feat 192 收藏评论: snapshots one comment into the persisted

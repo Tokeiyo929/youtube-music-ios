@@ -2283,3 +2283,26 @@ enum PlaybackSpeedPlan {
         tier == tier.rounded() ? "\(Int(tier))x" : "\(tier)x"
     }
 }
+/// feat 239 订阅 UP主新投稿的增量计算：上次见底集对照本轮 pubdate 行，
+/// 不在 seen 的 bvid 即新增。首拍（seen 空）只登记不通知——检查轮第一
+/// 次跑不该把历史投稿全当新鲜（未读水位语义）。updatedSeen 取本轮行的
+/// bvid 前缀快照，行序=接口 pubdate 序，不重排。
+struct ArtistNewPostDelta: Equatable {
+    let newPosts: [BiliSearchItem]
+    let updatedSeen: [String]
+}
+
+enum ArtistNewPostPlan {
+    /// 登记水位上限：检查轮只拉一页（约 30 行），50 富余两轮快照量，
+    /// 防无界增长。
+    static let seenCapacity = 50
+
+    static func delta(seen: Set<String>, rows: [BiliSearchItem]) -> ArtistNewPostDelta {
+        let watermark = rows.prefix(seenCapacity).map(\.bvid)
+        guard !seen.isEmpty else {
+            return ArtistNewPostDelta(newPosts: [], updatedSeen: watermark)
+        }
+        return ArtistNewPostDelta(newPosts: rows.filter { !seen.contains($0.bvid) },
+                                  updatedSeen: watermark)
+    }
+}

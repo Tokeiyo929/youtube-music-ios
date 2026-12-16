@@ -188,6 +188,7 @@ struct CorePlaybackTests {
         deepLinkBrowseParseChecks()
         roundTripDeepLinkChecks()
         playlistDeduplicationChecks()
+        artistNewPostChecks()
         shortcutRouteChecks()
         keyboardRouteChecks()
         splitSidebarChecks()
@@ -7371,6 +7372,35 @@ struct CorePlaybackTests {
                      "a blank bvid is still a key; blank twins collapse")
         precondition(PlaybackState.deduplicationToast(count: 3) == "已去重 3 首",
                      "the playlist action reuses the queue sheet's dedupe wording")
+    }
+
+    /// feat 239 订阅新投稿增量：首拍登记不通知、空位上限、增量差集、
+    /// 行序保持。纯集合差，一钉一规则。
+    static func artistNewPostChecks() {
+        let rowA = BiliSearchItem(bvid: "BV1a", title: "旧作", author: "Artist",
+                                  durationSeconds: 180, pic: nil, play: 10)
+        let rowB = BiliSearchItem(bvid: "BV1b", title: "新作", author: "Artist",
+                                  durationSeconds: 200, pic: nil, play: 5)
+        precondition(ArtistNewPostPlan.delta(seen: [], rows: [rowA, rowB])
+                     == ArtistNewPostDelta(newPosts: [], updatedSeen: ["BV1a", "BV1b"]),
+                     "a first sweep registers the watermark without calling anything new")
+        precondition(ArtistNewPostPlan.delta(seen: [], rows: []).updatedSeen.isEmpty,
+                     "an empty feed leaves an empty watermark")
+        precondition(ArtistNewPostPlan.delta(seen: ["BV1a"], rows: [rowA, rowB])
+                     == ArtistNewPostDelta(newPosts: [rowB], updatedSeen: ["BV1a", "BV1b"]),
+                     "an unseen row is the only delta")
+        precondition(ArtistNewPostPlan.delta(seen: ["BV1a", "BV1b"], rows: [rowA, rowB])
+                     .newPosts.isEmpty,
+                     "an already-drained feed plans nothing")
+        precondition(ArtistNewPostPlan.delta(seen: ["BV1b"], rows: [rowA, rowB])
+                     == ArtistNewPostDelta(newPosts: [rowA], updatedSeen: ["BV1a", "BV1b"]),
+                     "delta rows keep the feed's pubdate order")
+        let filler = (1...59).map { i in
+            BiliSearchItem(bvid: "BVf\(String(i, radix: 16))", title: "f", author: "Artist",
+                           durationSeconds: 1, pic: nil, play: 0)
+        }
+        precondition(ArtistNewPostPlan.delta(seen: [], rows: filler).updatedSeen.count == 50,
+                     "the watermark caps at seenCapacity")
     }
 
     /// feat 113 App Intents 参数化播放: the bridge carries prefix strings
