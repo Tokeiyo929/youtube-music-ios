@@ -164,6 +164,8 @@ struct CorePlaybackTests {
         appendOverlapChecks()
         radioSourceCaptionChecks()
         queueOriginCaptionChecks()
+        volumeMuteToggleChecks()
+        volumeGlyphChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         similarArtistChecks()
@@ -5561,6 +5563,39 @@ struct CorePlaybackTests {
         precondition(PlaybackState.radioSourceCaption(seedTitle: "晴天") == "接续播放中 · 晴天", "a named seed reads as the playing-from caption")
         precondition(PlaybackState.radioSourceCaption(seedTitle: " 晴天 ") == "接续播放中 · 晴天", "surrounding whitespace trims before the read")
         precondition(PlaybackState.radioSourceCaption(seedTitle: "晴天 (Live)") == "接续播放中 · 晴天 (Live)", "inner whitespace and punctuation stay verbatim")
+    }
+
+    /// feat 265 静音 toggle 计划 (PlaybackState.volumeMuteToggle): 正音
+    /// 量点击→mute (volume 保住不被写 0); muted 点击→unmute (音量为 0
+    /// 时还原上次可闻值); 未静音但音量恰 0 点击→还原 (0 音量读作静默,
+    /// 图标点击是恢复手段); 无上次可闻值→恒等空转。逐规则独立钉; 期望
+    /// 拆字段比 (元组不 conform Equatable 的悬崖邻域, c31cb6b)。
+    static func volumeMuteToggleChecks() {
+        var plan = PlaybackState.volumeMuteToggle(volume: 0.7, isMuted: false, lastNonZero: 0.7)
+        precondition(plan.volume == 0.7 && plan.isMuted, "an audible click mutes while keeping the slider value")
+        plan = PlaybackState.volumeMuteToggle(volume: 0.7, isMuted: true, lastNonZero: 0.7)
+        precondition(plan.volume == 0.7 && !plan.isMuted, "a muted click unmutes and keeps the slider value")
+        plan = PlaybackState.volumeMuteToggle(volume: 0.0, isMuted: true, lastNonZero: 0.5)
+        precondition(plan.volume == 0.5 && !plan.isMuted, "unmuting a zeroed slider restores the last audible level")
+        plan = PlaybackState.volumeMuteToggle(volume: 0.0, isMuted: false, lastNonZero: 0.4)
+        precondition(plan.volume == 0.4 && !plan.isMuted, "clicking the glyph at zero volume restores the last audible level")
+        plan = PlaybackState.volumeMuteToggle(volume: 0.0, isMuted: false, lastNonZero: 0.0)
+        precondition(plan.volume == 0.0 && !plan.isMuted, "no audible history and zero volume are a no-op")
+        plan = PlaybackState.volumeMuteToggle(volume: 0.9, isMuted: false, lastNonZero: 0.2)
+        precondition(plan.volume == 0.9 && plan.isMuted, "muting never overwrites the current slider value")
+    }
+
+    /// feat 265 音量字形 (PlaybackState.volumeGlyph): 静音优先 slash,
+    /// 否则沿用 87 胶囊既有相位; 边界值严禁落在判定门上 (0.34/0.67 钉
+    /// 两侧行为)。
+    static func volumeGlyphChecks() {
+        precondition(PlaybackState.volumeGlyph(volume: 0.7, isMuted: true) == "speaker.slash.fill", "muted wins the slash glyph at any volume")
+        precondition(PlaybackState.volumeGlyph(volume: 0.7, isMuted: false) == "speaker.wave.3.fill", "an audible level above the high gate reads full waves")
+        precondition(PlaybackState.volumeGlyph(volume: 0.0, isMuted: false) == "speaker.slash.fill", "zero volume keeps the 87 slash semantics")
+        precondition(PlaybackState.volumeGlyph(volume: 0.34, isMuted: false) == "speaker.wave.1.fill", "the exact low gate stays on the low phase")
+        precondition(PlaybackState.volumeGlyph(volume: 0.35, isMuted: false) == "speaker.wave.2.fill", "just past the low gate climbs one phase")
+        precondition(PlaybackState.volumeGlyph(volume: 0.67, isMuted: false) == "speaker.wave.2.fill", "the exact high gate stays on the mid phase")
+        precondition(PlaybackState.volumeGlyph(volume: 0.68, isMuted: false) == "speaker.wave.3.fill", "just past the high gate reads full waves")
     }
 
     /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):

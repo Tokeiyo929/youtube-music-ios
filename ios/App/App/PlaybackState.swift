@@ -109,6 +109,31 @@ struct PlaybackState {
         return isShuffle ? base + " · 随机播放中" : base
     }
 
+    /// feat 265 静音 toggle 计划: 静音是独立标志 (isMuted), volume 永不
+    /// 被写 0——引擎侧乘零, 滑条值与上次可闻音量都保住 (YouTube Music
+    /// 音量钮同语义)。规则: 正音量点击→mute; muted 点击→unmute(音量为
+    /// 0 时还原上次可闻值); 未静音但音量恰为 0 点击→还原 (0 音量读作
+    /// 静默, 图标点击是恢复手段); 无上次可闻值且音量为 0→恒等空转。
+    static func volumeMuteToggle(volume: Float, isMuted: Bool, lastNonZero: Float) -> (volume: Float, isMuted: Bool) {
+        if isMuted {
+            return (volume > 0 ? volume : lastNonZero, false)
+        }
+        if volume > 0 {
+            return (volume, true)
+        }
+        return (lastNonZero > 0 ? lastNonZero : volume, false)
+    }
+
+    /// feat 265 音量字形: 静音优先 slash; 否则按 87 胶囊既有相位
+    /// (0/≤0.34/≤0.67/更高)。UI 两处 (87 胶囊 overlay、音量行左钮)
+    /// 共用同一真源, 不容漂移。
+    static func volumeGlyph(volume: Float, isMuted: Bool) -> String {
+        if isMuted || volume <= 0 { return "speaker.slash.fill" }
+        if volume > 0.67 { return "speaker.wave.3.fill" }
+        if volume > 0.34 { return "speaker.wave.2.fill" }
+        return "speaker.wave.1.fill"
+    }
+
     /// feat 246 进度条右标剩余形态: "-m:ss" (小时滚动沿 clockText)。
     /// duration ≤ 0 或 elapsed 非 finite → nil (UI 回退总时长); elapsed
     /// 越过 duration 钳 "-0:00"。语义由纯函数钉测背书, UI 只渲染。

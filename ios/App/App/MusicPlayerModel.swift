@@ -353,8 +353,37 @@ final class MusicPlayerModel {
         didSet {
             let clamped = min(max(volume, 0), 1)
             if clamped != volume { volume = clamped }
+            // feat 265: 任何可闻写入都是上次可闻音量的最新真源; 拖滑条
+            // 到正值即解除静音 (YouTube Music 拖音量条同语义)。静音态
+            // 本体的写入走 toggleMute, 不经此门。
+            if clamped > 0 { lastNonZeroVolume = clamped }
+            if isMuted && clamped > 0 && clamped != oldValue {
+                isMuted = false
+                LocalVolumeStore.saveIsMuted(false)
+            }
             guard clamped != oldValue else { return }
             if !isVolumeAdjusting { LocalVolumeStore.save(Double(clamped)) }
+            syncPlayerVolume()
+        }
+    }
+    /// feat 265 静音标志: 独立于 volume, 引擎咽喉乘零而非写 volume=0
+    /// (滑条值与上次可闻音量都不被静音抹掉, ramp 曲线零接触)。跨会话
+    /// 持久化 (YouTube Music 记忆静音)。
+    private(set) var isMuted = LocalVolumeStore.isMuted()
+    /// feat 265: 最近一次可闻音量 (会话域, 不持久化)。音量被拖到 0 或
+    /// 静音中再点击图标时还原的目标; 初始 1.0 兜底。
+    private(set) var lastNonZeroVolume: Float = 1.0
+    /// feat 265 静音 toggle: 计划由纯函数裁决 (volume/isMuted/lastNonZero
+    /// 三入参), 这里只落盘+过咽喉。isMuted 先行——还原写入的 didSet 静音
+    /// 门已失效; 音量恒等时 (0.7 mute→0.7) didSet 不触发, 静音翻转本身
+    /// 必须显式过咽喉重写引擎电平。
+    func toggleMute() {
+        let plan = PlaybackState.volumeMuteToggle(volume: volume, isMuted: isMuted, lastNonZero: lastNonZeroVolume)
+        isMuted = plan.isMuted
+        LocalVolumeStore.saveIsMuted(plan.isMuted)
+        if plan.volume != volume {
+            volume = plan.volume
+        } else {
             syncPlayerVolume()
         }
     }
@@ -525,7 +554,11 @@ final class MusicPlayerModel {
         queueOrigin = LocalQueueStore.origin()
         repeatMode = LocalPlaybackModeStore.repeatMode()
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
-        if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
+        if let savedVolume = LocalVolumeStore.volume() {
+            volume = Float(savedVolume)
+            // feat 265: 回读即定上次可闻音量; 持久态为 0 时保持 1.0 兜底。
+            if Float(savedVolume) > 0 { lastNonZeroVolume = Float(savedVolume) }
+        }
         lyricScale = LocalLyricScaleStore.scale() ?? 1.0
         appearance = LocalColorSchemeStore.option()
         playlists = LocalPlaylistStore.playlists()
@@ -6940,7 +6973,9 @@ final class MusicPlayerModel {
         let sleep = sleepDeadline.map {
             PlaybackState.fadeVolume(secondsRemaining: $0.timeIntervalSinceNow, fadeSpan: PlaybackState.sleepFadeSpan)
         } ?? 1
-        let level = min(1, volume * loudnessAmp * Float(transition * sleep))
+        // feat 265: 静音在咽喉乘零——volume 属性保持滑条真值, ramp 曲线
+        // (transition/sleep 乘数) 与响度增益零接触。
+        let level = min(1, (isMuted ? Float(0) : volume) * loudnessAmp * Float(transition * sleep))
         audioPlayer.volume = level
         videoPlayer.volume = level
     }

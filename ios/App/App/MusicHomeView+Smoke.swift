@@ -1541,6 +1541,12 @@ extension MusicHomeView {
             // 种子窗, 单点兜底铁律)。
             print("HARNESS queueShuffleProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueShuffleProbe() }
+        }, volumeMuteProbe: {
+            // 265-volume-mute (feat 265 静音 toggle) 尾窗: 264 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(音量行按钮同族, 免挂流
+            // 种子窗, 单点兜底铁律)。
+            print("HARNESS volumeMuteProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runVolumeMuteProbe() }
         })
     }
 
@@ -11134,7 +11140,69 @@ extension MusicHomeView {
         print("HARNESS queueShuffleProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index) shuffle=\(player.isShuffle) expected=false"); fflush(stdout)
         player.note("queue shuffle probe restored shuffle=" + String(player.isShuffle))
         TestHarness.writeMarker(mode: "smoke", name: "264-queue-shuffle-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 263 移交 264 (链尾单点兜底随
+    }
+
+    /// 265-volume-mute (feat 265 静音 toggle) 尾窗: 264 承接链尾。音量行
+    /// 左图标 Button 净零双拍——残留防御: isMuted 跨 launch 持久
+    /// (LocalVolumeStore.mutedKey), 种子前条件拨关; volume 快照预值后设
+    /// 已知 0.75 (二进制精确, 浮点相等比较无 0.6 十进制不精确风险)。
+    /// 拍1 开静音: toggleMute 真路径, 判 isMuted==true+volume 恒等 0.75
+    /// (引擎 choke 乘零不写 volume——滑条值与 lastNonZeroVolume 永不被
+    /// 静音销毁, 本特性核心契约)+字形 speaker.slash.fill; ack 后拍2 关
+    /// 静音: volume 恒等复原+字形 speaker.wave.3.fill; 还原净零: 强制
+    /// 拨关+volume 写回预值 (didSet 持久化+sync)。判据挂 note 链
+    /// (200 先例: 内容不必像素可见)。本体无网络腿无呈现面 (31/32 免挂
+    /// 流契约)。
+    func runVolumeMuteProbe() async {
+        // Serializes with 264's probe (two-gate handoff): the +3s dispatch
+        // fires while 264 still holds its ack, so this probe gates on 264's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS volumeMuteProbe probe: waiting for 264 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("264-queue-shuffle-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: isMuted 跨 launch 持久 (LocalVolumeStore.mutedKey),
+        // 先条件拨关再快照预值 (防御可能写 volume 恢复 lastNonZero, 快照
+        // 在防御后保证预值可信); 已知量 0.75 二进制精确。
+        if player.isMuted { player.toggleMute() }
+        let preVolume = player.volume
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS volumeMuteProbe probe: snapshot volume=\(preVolume) muted=\(player.isMuted), seeding known 0.75"); fflush(stdout)
+        player.volume = 0.75
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // 拍1: 开静音——走与音量行按钮同一 toggleMute 真路径。
+        if !player.isMuted { player.toggleMute() }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let glyph1 = PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted)
+        let ok1 = player.isMuted && player.volume == 0.75 && glyph1 == "speaker.slash.fill"
+        print("HARNESS volumeMuteProbe probe: on volume=\(player.volume) muted=\(player.isMuted) glyph=\(glyph1) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("volume mute probe on volume=" + String(player.volume) + " glyph=" + glyph1 + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "265-volume-mute")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("265-volume-mute") { cont.resume() }
+        }
+        // 拍2: 关静音——volume 恒等复原 (didSet 无写入, sync 重放), 字形
+        // 回满量程波纹 (0.75 > 0.67 门)。
+        if player.isMuted { player.toggleMute() }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let glyph2 = PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted)
+        let ok2 = !player.isMuted && player.volume == 0.75 && glyph2 == "speaker.wave.3.fill"
+        print("HARNESS volumeMuteProbe probe: off volume=\(player.volume) muted=\(player.isMuted) glyph=\(glyph2) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("volume mute probe off volume=" + String(player.volume) + " glyph=" + glyph2 + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "265-volume-mute-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("265-volume-mute-2") { cont.resume() }
+        }
+        // 还原净零: 强制静音关 (清残留而非造残留) → volume 写回预值
+        // (didSet 持久化+sync, 52 契约精神——不赌 toggle 结果)。
+        if player.isMuted { player.toggleMute() }
+        player.volume = preVolume
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS volumeMuteProbe probe: restored volume=\(player.volume) expected=\(preVolume) muted=\(player.isMuted) expected=false"); fflush(stdout)
+        player.note("volume mute probe restored volume=" + String(player.volume) + " muted=" + String(player.isMuted))
+        TestHarness.writeMarker(mode: "smoke", name: "265-volume-mute-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 264 移交 265 (链尾单点兜底随
         // 本窗完成路径)。
         TestHarness.finishSmoke()
     }

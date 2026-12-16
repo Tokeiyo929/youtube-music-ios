@@ -2480,6 +2480,18 @@ enum LocalVolumeStore {
     static func save(_ volume: Double, defaults: UserDefaults = .standard) {
         defaults.set(volume, forKey: storageKey)
     }
+
+    // feat 265 静音 toggle: 静音是独立标志而非 volume=0——滑条值与
+    // 上次可闻音量都不被静音抹掉 (YouTube Music 的音量钮同语义)。
+    static let mutedKey = "local_volume_muted"
+
+    static func isMuted(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: mutedKey)
+    }
+
+    static func saveIsMuted(_ on: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: mutedKey)
+    }
 }
 
 /// Persisted precache policy (YouTube Music's download-over-Wi-Fi-only

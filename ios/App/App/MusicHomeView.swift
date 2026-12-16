@@ -364,9 +364,21 @@ struct MusicHomeView: View {
         // owns its own (run 46999354882, "cannot find '$player' in scope").
         @Bindable var player = player
         return HStack(spacing: 12) {
-            Image(systemName: "speaker.fill")
-                .font(.footnote)
-                .foregroundStyle(PlayerStyle.muted)
+            // feat 265 静音 toggle: 左图标从被动指示升级为音量钮 (YouTube
+            // Music 音量钮对应物)——字形走 volumeGlyph 纯函数 (slash 优
+            // 先), 点击 toggleMute 真路径; 时态图标无色彩逻辑, 不落 tint
+            // 解析陷阱 (264 shuffle 同款)。
+            Button {
+                player.toggleMute()
+            } label: {
+                Image(systemName: PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted))
+                    .font(.footnote)
+                    .foregroundStyle(PlayerStyle.muted)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isMuted ? "取消静音" : "静音")
             Slider(value: $player.volume, in: 0...1)
                 .tint(.white)
                 .accessibilityLabel("音量")
@@ -500,7 +512,9 @@ struct MusicHomeView: View {
         .overlay(alignment: .trailing) {
             if player.isVolumeAdjusting {
                 VStack(spacing: 8) {
-                    Image(systemName: player.volume <= 0 ? "speaker.slash.fill" : (player.volume > 0.67 ? "speaker.wave.3.fill" : (player.volume > 0.34 ? "speaker.wave.2.fill" : "speaker.wave.1.fill")))
+                    // feat 265: 字形真源迁纯函数——静音中 slash 优先于
+                    // 音量相位 (87 既有 0 音量 slash 语义并入)。
+                    Image(systemName: PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted))
                         .font(.system(size: 16, weight: .semibold))
                     Capsule()
                         .fill(Color.white.opacity(0.25))
