@@ -4944,6 +4944,36 @@ final class MusicPlayerModel {
         print("HARNESS smart downloads restored"); fflush(stdout)
     }
 
+    // MARK: feat 222 下载完成本地通知 harness 键
+    /// harnessNotifyFire: 烟窗写入的火种,「finished:total[:title]」由根层
+    /// onChange 消费走 notifyDownload 真路径 (批下载收尾同门: downloadNotifyBody
+    /// 纯函数出文案→Out 回写 posted:body→DownloadNotifier post)。Fired=fire
+    /// 串回显, fire 写入后同刻清空防重复 (211 火种同门)。通知面无持久状态,
+    /// 还原只需三键清零。
+    var harnessNotifyFire = ""
+    var harnessNotifyOut = ""
+    var harnessNotifyFired = ""
+
+    /// 222 火种消费: 解析 finished/total[/title] 出通知文案再走 notifyDownload
+    /// 真路径; 解析不出(零完成失败面等)静默——真路径本就不给失败面发通知。
+    func consumeHarnessNotifyFire(_ fire: String) {
+        let parts = fire.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2,
+              let finished = Int(parts[0]),
+              let total = Int(parts[1]) else { return }
+        let title = parts.count >= 3 ? parts[2] : nil
+        guard let body = StreamCache.downloadNotifyBody(finished: finished, total: total, title: title) else { return }
+        notifyDownload(body: body)
+    }
+
+    /// 222 跨 launch 残留防御: 三键清零。
+    func harnessClearNotify() {
+        harnessNotifyFire = ""
+        harnessNotifyOut = ""
+        harnessNotifyFired = ""
+        print("HARNESS notify cleared"); fflush(stdout)
+    }
+
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键
     /// harnessFavSyncFire: 烟窗写入的 fid,页面 onChange 消费走真回调路径
     /// (removeFavSubscription——歌单菜单取消订阅行同门) 并回报 Fired=fire
@@ -5693,16 +5723,24 @@ final class MusicPlayerModel {
                 if await downloadAudio(for: row) { finished += 1 }
             }
             guard !Task.isCancelled, generation == audioCache.generation else { return }
-            let message: String
-            if finished == 0 {
-                message = "下载时出现问题，请稍后重试"
-            } else if finished < rows.count {
-                message = "\(finished) 首已下载，\(rows.count - finished) 首失败"
-            } else {
-                message = rows.count == 1 ? "已下载「\(rows[0].title)」" : "已下载 \(finished) 首"
-            }
+            // 单一真源: 文案由 StreamCache.downloadNotifyBody 出, toast 与
+            // 系统通知(222)同措辞不漂移; 通知挂 toast 侧同刻发出。
+            let message = StreamCache.downloadNotifyBody(finished: finished,
+                                                         total: rows.count,
+                                                         title: rows.count == 1 ? rows[0].title : nil)
+                ?? "下载时出现问题，请稍后重试"
             showAppendToast(message)
+            if finished > 0 {
+                notifyDownload(body: message)
+            }
         }
+    }
+
+    /// feat 222 下载完成本地通知的单一出口: Out 观察面回写 posted:body
+    /// (真下载收尾与 harness 火种消费同门), 系统通知 fire-and-forget。
+    private func notifyDownload(body: String) {
+        harnessNotifyOut = "posted:\(body)"
+        DownloadNotifier.post(body: body)
     }
 
     private func downloadAudio(for target: DemoTrack) async -> Bool {

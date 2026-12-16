@@ -188,6 +188,16 @@ struct MusicHomeView: View {
             }
             player.harnessSmartFire = ""
         }
+        .onChange(of: player.harnessNotifyFire) { _, fire in
+            // 222 火种同门:「finished:total[:title]」消费走 notifyDownload 真
+            // 路径 (批下载收尾同门: downloadNotifyBody 纯函数出文案→Out 回写
+            // posted:body→DownloadNotifier post)。挂根层——通知面无页可开,
+            // 探针不开页也能命中。Fired 回显后同刻清空。
+            guard !fire.isEmpty else { return }
+            player.harnessNotifyFired = fire
+            player.consumeHarnessNotifyFire(fire)
+            player.harnessNotifyFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }

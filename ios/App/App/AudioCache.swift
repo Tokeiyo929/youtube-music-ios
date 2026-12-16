@@ -1,5 +1,6 @@
 import AVFoundation
 import Observation
+import UserNotifications
 
 /// All file publication, removal and measurement writes run on the same actor.
 /// Network transfers and audio decoding can finish after cancellation.
@@ -190,5 +191,24 @@ private struct AudioMeasurement {
             lufs: loudness ? LoudnessMath.integratedLUFS(blockMeanSquares: accumulator.blockMeanSquares) : nil,
             windows: measureSilence ? SilenceDetection.windows(meanSquares: meanSquares, windowSeconds: windowSeconds) : nil
         )
+    }
+}
+
+/// feat 222 下载完成本地通知: 批下载收尾补一发系统通知——app 在后台或锁屏
+/// 时前台 toast 不可见, 通知面补上这一眼。授权惰性请求, 拒绝即静默——通知
+/// 是增强面, 主反馈面仍是 toast; 前台未开展示 delegate, 只吃 toast 不重复吵。
+enum DownloadNotifier {
+    static func post(body: String) {
+        let center = UNUserNotificationCenter.current()
+        Task {
+            let granted = (try? await center.requestAuthorization(options: [.alert])) ?? false
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "下载完成"
+            content.body = body
+            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString,
+                                                        content: content,
+                                                        trigger: nil))
+        }
     }
 }

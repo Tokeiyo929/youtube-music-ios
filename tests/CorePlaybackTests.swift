@@ -149,6 +149,7 @@ struct CorePlaybackTests {
         playlistGridColumnsChecks()
         similarArtistChecks()
         smartDownloadPlanChecks()
+        downloadNotifyBodyChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -2641,6 +2642,41 @@ struct CorePlaybackTests {
         suite.removeObject(forKey: LocalSmartDownloadsStore.storageKey)
         precondition(LocalSmartDownloadsStore.isEnabled(defaults: suite), "re-reading an absent key reads as on again")
         UserDefaults().removePersistentDomain(forName: suiteName)
+    }
+
+    static func downloadNotifyBodyChecks() {
+        precondition(
+            StreamCache.downloadNotifyBody(finished: 0, total: 3, title: nil) == nil,
+            "a zero-finished batch is the failure face, not a notify"
+        )
+        precondition(
+            StreamCache.downloadNotifyBody(finished: 2, total: 0, title: nil) == nil,
+            "an empty batch notifies nothing"
+        )
+        precondition(
+            StreamCache.downloadNotifyBody(finished: -1, total: 3, title: nil) == nil,
+            "a negative finished count is inert"
+        )
+        precondition(
+            StreamCache.downloadNotifyBody(finished: 1, total: 1, title: "A") == "已下载「A」",
+            "a single full batch names the track"
+        )
+        precondition(
+            StreamCache.downloadNotifyBody(finished: 1, total: 1, title: nil) == "已下载 1 首",
+            "a single full batch without a title still counts"
+        )
+        precondition(
+            StreamCache.downloadNotifyBody(finished: 3, total: 3, title: "A") == "已下载 3 首",
+            "a multi full batch reports the count, not one title"
+        )
+        precondition(
+            StreamCache.downloadNotifyBody(finished: 2, total: 3, title: nil) == "2 首已下载，1 首失败",
+            "a partial batch splits finished and failed"
+        )
+        precondition(
+            StreamCache.downloadNotifyBody(finished: 2, total: 3, title: "A") == "2 首已下载，1 首失败",
+            "a partial batch ignores the title"
+        )
     }
 
     static func cachedAudioCidsChecks() {

@@ -113,6 +113,21 @@ enum StreamCache {
         return order
     }
 
+    /// feat 222 下载完成通知文案: 批下载收尾的人话 body, 与前台 toast 同一
+    /// 真源——通知与 toast 不会漂移成两套措辞。零完成(失败面)返回 nil 留给
+    /// 调用侧, 成功与部分成功面由纯函数出文案: 单行全成带题名, 多行全成
+    /// 报计数, 部分成功报成败拆分。Pure so the core test layer pins the copy.
+    static func downloadNotifyBody(finished: Int, total: Int, title: String?) -> String? {
+        guard total > 0, finished > 0 else { return nil }
+        if finished == total {
+            if finished == 1 {
+                return title.map { "已下载「\($0)」" } ?? "已下载 1 首"
+            }
+            return "已下载 \(finished) 首"
+        }
+        return "\(finished) 首已下载，\(total - finished) 首失败"
+    }
+
     /// Splits a cache filename into its identity parts, the inverse of
     /// fileURL(for:kind:): `<bvid>-<cid>.<kind>`. BV ids are alphanumeric,
     /// so the last dash separates them; anything the app didn't write

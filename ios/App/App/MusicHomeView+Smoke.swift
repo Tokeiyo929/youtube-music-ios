@@ -1206,6 +1206,15 @@ extension MusicHomeView {
             // (双门分离铁律, 不吃 220 的 ack)。
             print("HARNESS smartDownloadsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSmartDownloadsProbe() }
+        }, notifyProbe: {
+            // 222-notify (feat 222 下载完成本地通知) 尾窗: 221 移交链尾后
+            // 的免挂流火种窗——fire 消费门挂根层 (通知面无页可开, 探针不
+            // 开页): 拍1 fire「2:3」走 notifyDownload 真路径→Out=posted:body
+            // (downloadNotifyBody 纯函数出文案), 拍2 fire「1:1:smooth」证
+            // 单行带题名面。门走 221 restored marker (双门分离铁律, 不吃
+            // 221 的 ack)。
+            print("HARNESS notifyProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runNotifyDownloadProbe() }
         })
     }
 
@@ -8242,7 +8251,65 @@ extension MusicHomeView {
         let allCleared = player.harnessSmartOut.isEmpty && player.harnessSmartFired.isEmpty && player.harnessSmartFire.isEmpty && player.isSmartDownloadsOn && !player.likedBvids.contains("BV1FT30SmD0")
         player.note("smart probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "221-smart-restored")
-        // Single finisher rule: chain tail moved here from 220.
+        // Single finisher rule: chain tail moved to 222 (notifyDownloadProbe).
+    }
+
+    /// 222-notify 的 probe 本体：等 221 restored marker (双门分离铁律) →
+    /// 呈现态归零 → 三键清零 (通知面无持久状态, restore=清键) →
+    /// 拍1 fire「2:3」消费走 notifyDownload 真路径 (批下载收尾同门:
+    /// downloadNotifyBody 纯函数出文案→Out=「posted:2 首已下载，1 首失败」
+    /// →DownloadNotifier post, 授权拒绝即静默零崩溃) → 自驱 marker →
+    /// ack → 拍2 fire「1:1:smooth」证单行带题名面 Out=「posted:已下载
+    /// 「smooth」」+ Fired 回显 + fireCleared → 还原三键清零 allCleared →
+    /// restored marker。净零: 文案面在纯函数钉测, 本窗只证观察面回写与
+    /// 真路径消费; UNUserNotificationCenter add 无网络腿。
+    /// 链尾 finishSmoke 由 221 移交至此 (单点铁律)。
+    func runNotifyDownloadProbe() async {
+        print("HARNESS notifyDownloadProbe: waiting for 221 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("221-smart-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 三键清零。
+        player.harnessClearNotify()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: fire「2:3」——消费走 notifyDownload 真路径, Out 回写 posted:body。
+        player.harnessNotifyFire = "2:3"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outA = player.harnessNotifyOut
+        let firedA = player.harnessNotifyFired
+        let fireClearedA = player.harnessNotifyFire.isEmpty
+        let partialOK = outA == "posted:2 首已下载，1 首失败"
+        player.note("notify partial out=" + outA + " fired=" + firedA + " fireCleared=" + String(fireClearedA) + " partialOK=" + String(partialOK) + " expected out=posted:2 首已下载，1 首失败")
+        TestHarness.writeMarker(mode: "smoke", name: "222-notify")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("222-notify") { cont.resume() }
+        }
+        // 拍2: fire「1:1:smooth」——单行全成带题名面 (纯函数第三分支)。
+        player.harnessNotifyFire = "1:1:smooth"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessNotifyOut
+        let firedB = player.harnessNotifyFired
+        let fireClearedB = player.harnessNotifyFire.isEmpty
+        let singleOK = outB == "posted:已下载「smooth」"
+        player.note("notify single out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " singleOK=" + String(singleOK) + " expected out=posted:已下载「smooth」")
+        TestHarness.writeMarker(mode: "smoke", name: "222-notify-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("222-notify-2") { cont.resume() }
+        }
+        // 还原: 三键清零 (链尾 contract: 收笔时呈现栈排空)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessClearNotify()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessNotifyOut.isEmpty && player.harnessNotifyFired.isEmpty && player.harnessNotifyFire.isEmpty
+        player.note("notify probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "222-notify-restored")
+        // Single finisher rule: chain tail moved here from 221.
         TestHarness.finishSmoke()
     }
 
