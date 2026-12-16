@@ -591,7 +591,7 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistSortStore.sortKey(for: "夜间歌单", defaults: defaults) == .artist, "a new choice overwrites")
         LocalPlaylistSortStore.set(.custom, for: "夜间歌单", defaults: defaults)
         precondition(LocalPlaylistSortStore.sortKey(for: "夜间歌单", defaults: defaults) == .custom, "custom is a legal persisted value")
-        defaults.set(["幽灵歌单": "bogus", "空值歌单": ""], forKey: LocalPlaylistSortStore.storageKey)
+        defaults.set(["幽灵歌单": "bogus", "空值歌单": "", "夜间歌单": "custom"], forKey: LocalPlaylistSortStore.storageKey)
         precondition(LocalPlaylistSortStore.sortKey(for: "幽灵歌单", defaults: defaults) == nil, "an unknown raw value reads as absent")
         precondition(LocalPlaylistSortStore.sortKey(for: "空值歌单", defaults: defaults) == nil, "an empty raw value reads as absent")
         precondition(LocalPlaylistSortStore.sortKey(for: "夜间歌单", defaults: defaults) == .custom, "the defensive read keeps valid rows")
