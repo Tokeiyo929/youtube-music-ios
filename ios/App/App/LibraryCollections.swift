@@ -19,7 +19,7 @@ struct HistoryPage: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let titles = LocalPlayHistory.titleSnapshots()
         let covers = LocalPlayHistory.picSnapshots()
-        let groups = term.isEmpty ? LocalPlayHistory.groups(from: player.historyTally(), granularity: bucket) : []
+        let groups = term.isEmpty ? LocalPlayHistory.groups(from: player.lastPlayedTable, granularity: bucket) : []
         let matches = LocalPlayHistory.filtering(bvids: entries, query: term) { bvid in
             let track = player.historyTrack(bvid: bvid)
             let title = track.map { player.displayName(for: $0) } ?? titles[bvid] ?? bvid

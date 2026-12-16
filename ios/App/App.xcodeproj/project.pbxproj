@@ -38,6 +38,7 @@
 		CCD5ABF218044C52BCCA00B2 /* ArtworkGestures.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00B1 /* ArtworkGestures.swift */; };
 		CCD5ABF218044C52BCCA00D2 /* PlaybackClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00D1 /* PlaybackClock.swift */; };
 		CCD5ABF218044C52BCCA00F2 /* SubtitleSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00F1 /* SubtitleSession.swift */; };
+		49589E7F7CAC447FA468C0C2 /* ListeningReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49589E7F7CAC447FA468C0C1 /* ListeningReport.swift */; };
 		A2193FF2FC334A38893BAB72 /* LikeSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2193FF2FC334A38893BAB71 /* LikeSync.swift */; };
 		CCD5ABF218044C52BCCA00E2 /* PlaybackActivityPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD5ABF218044C52BCCA00E1 /* PlaybackActivityPublisher.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
@@ -110,6 +111,7 @@
 		CCD5ABF218044C52BCCA00B1 /* ArtworkGestures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkGestures.swift; sourceTree = "<group>"; };
 		CCD5ABF218044C52BCCA00D1 /* PlaybackClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackClock.swift; sourceTree = "<group>"; };
 		CCD5ABF218044C52BCCA00F1 /* SubtitleSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleSession.swift; sourceTree = "<group>"; };
+		49589E7F7CAC447FA468C0C1 /* ListeningReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningReport.swift; sourceTree = "<group>"; };
 		A2193FF2FC334A38893BAB71 /* LikeSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LikeSync.swift; sourceTree = "<group>"; };
 		CCD5ABF218044C52BCCA00E1 /* PlaybackActivityPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackActivityPublisher.swift; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* YouTubeMusic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = YouTubeMusic.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -199,6 +201,7 @@
 				CCD5ABF218044C52BCCA00B1 /* ArtworkGestures.swift */,
 				CCD5ABF218044C52BCCA00D1 /* PlaybackClock.swift */,
 				CCD5ABF218044C52BCCA00F1 /* SubtitleSession.swift */,
+				49589E7F7CAC447FA468C0C1 /* ListeningReport.swift */,
 				A2193FF2FC334A38893BAB71 /* LikeSync.swift */,
 				CCD5ABF218044C52BCCA00E1 /* PlaybackActivityPublisher.swift */,
 				AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */,
@@ -345,6 +348,7 @@
 				CCD5ABF218044C52BCCA00B2 /* ArtworkGestures.swift in Sources */,
 				CCD5ABF218044C52BCCA00D2 /* PlaybackClock.swift in Sources */,
 				CCD5ABF218044C52BCCA00F2 /* SubtitleSession.swift in Sources */,
+				49589E7F7CAC447FA468C0C2 /* ListeningReport.swift in Sources */,
 				A2193FF2FC334A38893BAB72 /* LikeSync.swift in Sources */,
 				CCD5ABF218044C52BCCA00E2 /* PlaybackActivityPublisher.swift in Sources */,
 				AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */,

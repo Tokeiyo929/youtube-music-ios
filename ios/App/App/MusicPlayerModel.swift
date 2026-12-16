@@ -2385,14 +2385,6 @@ final class MusicPlayerModel {
         note(paused ? "watch history paused" : "watch history resumed")
     }
 
-    /// The raw when-did-I-play-this map, read live for the queue sheet's
-    /// grouped History rows: the sheet renders each body pass, so a fresh
-    /// read beats caching a tally the model would have to invalidate on
-    /// every record.
-    func historyTally() -> [String: Double] {
-        LocalPlayHistory.all()
-    }
-
     // MARK: feat 220 相似歌手 shelf (YTM 的 "Fans might also like")
     /// The artist page's similar-artist rows: playlist co-membership and
     /// same-day co-listening around this artist, folded once per evidence
@@ -2409,7 +2401,7 @@ final class MusicPlayerModel {
         }
         var dayBuckets: [Date: [String]] = [:]
         let calendar = Calendar.current
-        for (bvid, epoch) in historyTally() {
+        for (bvid, epoch) in lastPlayedTable {
             guard let artist = artistByBvid[bvid] else { continue }
             let day = calendar.startOfDay(for: Date(timeIntervalSince1970: epoch))
             dayBuckets[day, default: []].append(artist)
@@ -2420,149 +2412,6 @@ final class MusicPlayerModel {
             dayArtistSets: Array(dayBuckets.values),
             blocked: Set(blockedArtists.map { $0.lowercased() })
         )
-    }
-
-    /// Listening stats use this device's video counts, independent of history edits.
-    var listenStatsTotal: Int { ListenStats.totalPlays(playCounts) }
-    var listenStatsTop: [(bvid: String, count: Int)] { ListenStats.topTracks(playCounts, limit: 3) }
-    func listenStatsActiveDays(window: Int) -> Int {
-        ListenStats.activeDays(history: LocalPlayHistory.all(), now: Date(), window: window)
-    }
-    /// feat 227 收听时段热力图: 与 activeDays 同源 (LocalPlayHistory 的
-    /// bvid→最近播放时间戳), 序列化交纯函数, 统计页与探针同读一面。
-    var listenStatsHourBins: [Int] {
-        ListenStats.hourHistogram(history: LocalPlayHistory.all())
-    }
-    var listenStatsPeakHour: Int? {
-        ListenStats.peakHour(listenStatsHourBins)
-    }
-    /// feat 228 收听趋势与连听: 与 hourHistogram 同源 (LocalPlayHistory
-    /// 的 bvid→最近播放时间戳), 序列化交纯函数, 统计页与探针同读一面。
-    var listenStatsDayTrend: [Int] {
-        ListenStats.dayTrend(history: LocalPlayHistory.all(), today: Date(), days: 14)
-    }
-    var listenStatsStreakDays: Int {
-        ListenStats.streakDays(history: LocalPlayHistory.all(), today: Date())
-    }
-    /// feat 229 收听星期分布: 与 hourHistogram 同源同契约, 7 格周一开头,
-    /// 序列化交纯函数, 统计页与探针同读一面。
-    var listenStatsWeekdayBins: [Int] {
-        ListenStats.weekdayHistogram(history: LocalPlayHistory.all())
-    }
-    var listenStatsPeakWeekday: Int? {
-        ListenStats.peakWeekday(listenStatsWeekdayBins)
-    }
-    /// feat 230 收听月度趋势: 与 weekdayHistogram 同源同契约, 12 格逐月
-    /// 计数, 序列化交纯函数, 统计页与探针同读一面。
-    var listenStatsMonthBins: [Int] {
-        ListenStats.monthTrend(history: LocalPlayHistory.all(), today: Date(), months: 12)
-    }
-    var listenStatsPeakMonth: Int? {
-        ListenStats.peakMonth(listenStatsMonthBins)
-    }
-    /// feat 231 收听纪录: 全库最忙单日/单月, 无窗口截断, 与统计页同
-    /// 真源同链, 序列化交纯函数。
-    var listenStatsBusiestDay: (day: Date, count: Int)? {
-        ListenStats.busiestDay(history: LocalPlayHistory.all())
-    }
-    var listenStatsBusiestMonth: (monthStart: Date, count: Int)? {
-        ListenStats.busiestMonth(history: LocalPlayHistory.all())
-    }
-    /// feat 232 收听概览: 曲种数走 playCounts (与 226 CSV 同真源), 跨度走
-    /// LocalPlayHistory (与 228 streakDays 相对面), 日均=总次数÷跨度取整,
-    /// 序列化交纯函数, 统计页与探针同读一面。
-    var listenStatsUniqueTracks: Int {
-        ListenStats.uniqueTracks(playCounts)
-    }
-    var listenStatsListeningDays: Int? {
-        ListenStats.listeningDays(history: LocalPlayHistory.all(), today: Date())
-    }
-    var listenStatsDailyAverage: Int {
-        ListenStats.dailyAverage(total: listenStatsTotal, days: listenStatsListeningDays ?? 0)
-    }
-    /// feat 233 首听日期: 全史最早一条播放的自然日, 与统计页同真源同链,
-    /// 序列化交纯函数 (YTM "Listening since" 对等面)。
-    var listenStatsFirstListen: Date? {
-        ListenStats.firstListen(history: LocalPlayHistory.all())
-    }
-    /// feat 236 最近收听: 全史最新一条播放的自然日, 与统计页同真源同链,
-    /// 序列化交纯函数 (firstListen 的镜像面)。
-    var listenStatsLastListen: Date? {
-        ListenStats.lastListen(history: LocalPlayHistory.all())
-    }
-    /// feat 237 最长空窗: 首听到今天之间最长连续无收听的日历日数, 与统计
-    /// 页同真源同链, 序列化交纯函数 (streakDays 的负像面)。
-    var listenStatsLongestGap: Int? {
-        ListenStats.longestGapDays(history: LocalPlayHistory.all(), today: Date())
-    }
-    /// feat 238 最长连听: 全史最长一段连续有收听的日历日数, 与统计页同
-    /// 真源同链, 序列化交纯函数 (237 longestGapDays 的镜像面, 不吃
-    /// today——历史极值不随今天衰减)。
-    var listenStatsLongestStreak: Int? {
-        ListenStats.longestStreakDays(history: LocalPlayHistory.all())
-    }
-    /// The recap sheet's listening-minutes card: durations resolve from the
-    /// queue (every track this device has queued this session), so only
-    /// those plays contribute — an unknown-duration entry would be a guess.
-    var listenStatsDurations: [String: Double] {
-        Dictionary(queue.map { ($0.bvid, Double($0.duration)) }, uniquingKeysWith: { first, _ in first })
-    }
-    var listenStatsMinutes: Int {
-        ListenStats.totalMinutes(playCounts, durations: listenStatsDurations)
-    }
-    /// Top tracks expanded into renderable rows: the queue supplies title/
-    /// artist/duration; a bvid that never queued renders as the raw id with
-    /// no duration rather than an empty row, so the recap still counts it.
-    var listenStatsTopRows: [(bvid: String, count: Int, title: String, artist: String, duration: Int?)] {
-        let durations = listenStatsDurations
-        return listenStatsTop.map { entry in
-            let match = libraryTrack(bvid: entry.bvid)
-            return (entry.bvid, entry.count,
-                    match?.title ?? String(entry.bvid.prefix(12)),
-                    match?.artist ?? "",
-                    durations[entry.bvid].map(Int.init))
-        }
-    }
-    /// The library stats page's top-artists ranking: the library supplies
-    /// the bvid→artist resolution (a bvid that left the library drops out
-    /// rather than forming an unknown-artist bucket), the tally supplies
-    /// the weights.
-    var listenStatsArtists: [(name: String, count: Int)] {
-        let map = Dictionary(libraryTracks.map { ($0.bvid, $0.artist) }, uniquingKeysWith: { first, _ in first })
-        return ListenStats.topArtists(playCounts, artists: map)
-    }
-    /// The library stats page's top-albums ranking: the same resolution
-    /// contract as listenStatsArtists, with the bvid→album map instead —
-    /// every track of one album folds into a single bucket.
-    var listenStatsAlbums: [(name: String, count: Int)] {
-        let map = Dictionary(libraryTracks.map { ($0.bvid, $0.album) }, uniquingKeysWith: { first, _ in first })
-        return ListenStats.topAlbums(playCounts, albums: map)
-    }
-    /// The library stats page's play-count depth distribution: four buckets
-    /// (exactly 1 / exactly 2 / 3–5 / 6+) counting distinct tracks per
-    /// bucket, straight off the tally with no library resolution needed.
-    var listenStatsCountBuckets: [Int] {
-        ListenStats.countBuckets(playCounts)
-    }
-    /// Full top-tracks ranking for the stats page (recap shows only three):
-    /// same resolution contract as listenStatsTopRows, no cap.
-    var listenStatsAllRows: [(bvid: String, count: Int, title: String, artist: String, duration: Int?)] {
-        let durations = listenStatsDurations
-        return ListenStats.topTracks(playCounts, limit: playCounts.count).map { entry in
-            let match = libraryTrack(bvid: entry.bvid)
-            return (entry.bvid, entry.count,
-                    match?.title ?? String(entry.bvid.prefix(12)),
-                    match?.artist ?? "",
-                    durations[entry.bvid].map(Int.init))
-        }
-    }
-
-    /// feat 226 统计 CSV 导出文本: listenStatsAllRows 同真源——计数、题名
-    /// 与艺人解析、行序 (计数降序) 与统计页逐行同链, 序列化交 StatsCSV。
-    var statsCSVText: String {
-        StatsCSV.document(rows: listenStatsAllRows.map { row in
-            StatsCSV.Row(title: row.title, artist: row.artist, plays: row.count, bvid: row.bvid)
-        })
     }
 
     /// Local playlists (YouTube Music's Save to playlist): the observed
@@ -4987,7 +4836,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 226 统计 CSV 导出 harness 键
     /// harnessCSVFire: 烟窗写入的火种,「csvplain」/「csvesc」由根层
-    /// onChange 消费——对 statsCSVText 真源逐字 contains 写 Out=plain:1
+    /// onChange 消费——对 listeningReport.csv 真源逐字 contains 写 Out=plain:1
     /// /esc:1 (0 为反向三态)。Fired 回显后同刻清空防重复 (211 火种同门)。
     /// 消费门挂根层: 导出面无页可开, 探针不开页也能命中 onChange。
     var harnessCSVFire = ""
@@ -4997,7 +4846,7 @@ final class MusicPlayerModel {
     /// 226 烟窗种子: 两枚合成播放计数 (3/1 两档差分) 直入内存 playCounts
     /// ——不落 LocalPlayCounter: UserDefaults 写入会进播放同步上报链,
     /// 烘焙凭据下探针变真账号写操作 (170 安全门同因), 内存种子零持久化
-    /// 零上报。bvid 为合成 12 字 BV 不在任何曲库 → 题名走 listenStatsAllRows
+    /// 零上报。bvid 为合成 12 字 BV 不在任何曲库 → 题名走 listeningReport.allRows
     /// 的回退 (bvid 前 12 字)、艺人空, CSV 行形状完全确定; 前面网络窗的
     /// 真曲行文不含 BV1FT30CSV 前缀, contains 判据污染免疫。
     func harnessSeedCSV() {
@@ -5023,7 +4872,7 @@ final class MusicPlayerModel {
     /// 「csvplain」查 a1 计数 3 行,「csvesc」查 b2 计数 1 行; 两行独立
     /// 命中互不重叠, 每拍恰一条差分 (排除双留/双出/反向三态)。
     func harnessCSVOutcome(_ fire: String) -> String {
-        let text = statsCSVText
+        let text = listeningReport.csv
         switch fire {
         case "csvplain":
             return text.contains("BV1FT30CSVa1,,3,BV1FT30CSVa1") ? "plain:1" : "plain:0"
@@ -5036,7 +4885,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 227 收听时段热力图 harness 键
     /// harnessHeatmapFire: 烟窗写入的火种,「heathot」/「heatone」由根层
-    /// onChange 消费——对 listenStatsHourBins 真源判非零格数与计数,写
+    /// onChange 消费——对 listeningReport.hourBins 真源判非零格数与计数,写
     /// Out=hh:格:枚 (hh:1:2 / hh:1:1;hh:0:0 / hh:1:1(拍1 单枚)/ hh:2:*
     /// 双格扩散三态全排除)。判值不判具体小时——种子锚当前小时格,判据
     /// 跨小时边界免疫 (fire 与判据间 1.5s 窗撞边界的概率归零)。
@@ -5049,7 +4898,7 @@ final class MusicPlayerModel {
     /// histogram 全库纯净, 「恰一个非零格且计数 N」判据不掺真历史行;
     /// 「heathot」判 a1+b2 同格双枚 (2),「heatone」判摘 b2 后单枚 (1)。
     func harnessHeatmapOutcome(_ fire: String) -> String {
-        let bins = listenStatsHourBins
+        let bins = listeningReport.hourBins
         let liveHours = bins.filter { $0 > 0 }
         let shape = "\(liveHours.count):\(liveHours.reduce(0, +))"
         switch fire {
@@ -5069,6 +4918,7 @@ final class MusicPlayerModel {
     /// 不走 record——record 有 isPaused 门, 探针绕开旗子副作用。
     /// 合成 bvid 12 字 BV 不在任何曲库, 题名回退不参与热力图判据。
     func harnessSeedHeatmap() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
         let defaults = UserDefaults.standard
         if defaults.object(forKey: "harness_heatmap_capture") == nil {
             if let data = try? JSONEncoder().encode(LocalPlayHistory.all()) {
@@ -5088,6 +4938,7 @@ final class MusicPlayerModel {
     /// 拍2 前置: 摘 b2 后重种单枚 (整库覆盖天然幂等; capture 键 nil 才
     /// 写, 不会重复快照)。
     func harnessSeedHeatmapOne() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
         let calendar = Calendar.current
         let hourStart = calendar.date(
             from: calendar.dateComponents([.year, .month, .day, .hour], from: Date()))!
@@ -5098,6 +4949,7 @@ final class MusicPlayerModel {
     }
 
     func harnessRestoreHeatmap() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
         let defaults = UserDefaults.standard
         if let data = defaults.data(forKey: "harness_heatmap_capture"),
            let snapshot = try? JSONDecoder().decode([String: Double].self, from: data) {
@@ -5116,7 +4968,7 @@ final class MusicPlayerModel {
     }
 
     /// harnessTrendFire: 烟窗写入的火种,「trendhot」/「trendone」由根层
-    /// onChange 消费——对 listenStatsDayTrend 与 listenStatsStreakDays
+    /// onChange 消费——对 listeningReport.dayTrend 与 listeningReport.streakDays
     /// 真源判形状, 写 Out=dd:格:枚:连 (dd:2:2:2 / dd:1:1:1)。判值不判
     /// 具体日期——种子锚今天+昨天, 判据跨午夜边界免疫 (fire 与判据间
     /// 1.5s 窗撞午夜的窗口归零)。消费门挂根层: 统计页面无页可开, 探针
@@ -5129,8 +4981,8 @@ final class MusicPlayerModel {
     /// trend 全库纯净, 「恰两日连听 2」判据不掺真历史行;「trendhot」判
     /// 两日两枚连听 2,「trendone」判摘昨日后单日连听 1。
     func harnessTrendOutcome(_ fire: String) -> String {
-        let liveDays = listenStatsDayTrend.filter { $0 > 0 }
-        let shape = "\(liveDays.count):\(liveDays.reduce(0, +)):\(listenStatsStreakDays)"
+        let liveDays = listeningReport.dayTrend.filter { $0 > 0 }
+        let shape = "\(liveDays.count):\(liveDays.reduce(0, +)):\(listeningReport.streakDays)"
         switch fire {
         case "trendhot":
             return shape == "2:2:2" ? "dd:2:2:2" : "dd:" + shape
@@ -5148,6 +5000,7 @@ final class MusicPlayerModel {
     /// (nil 才写, 跨 launch 幂等), restore 原样写回。直写 storageKey
     /// 不走 record——record 有 isPaused 门, 探针绕开旗子副作用。
     func harnessSeedTrend() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
         let defaults = UserDefaults.standard
         if defaults.object(forKey: "harness_trend_capture") == nil {
             if let data = try? JSONEncoder().encode(LocalPlayHistory.all()) {
@@ -5166,6 +5019,7 @@ final class MusicPlayerModel {
     /// 拍2 前置: 摘昨天那枚重种单枚 (整库覆盖天然幂等; capture 键 nil
     /// 才写, 不会重复快照)。
     func harnessSeedTrendOne() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
         let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: Date())
         UserDefaults.standard.set(
@@ -5177,6 +5031,7 @@ final class MusicPlayerModel {
     /// firstListen 判起点吃「仅今天」, lastListen 判终点要「仅昨天」才有
     /// 差分; 同不触 capture 键, restore 仍走快照写回)。
     func harnessSeedTrendYesterday() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
         let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: Date())
         let yesterday = calendar.date(byAdding: .day, value: -1, to: dayStart)!
@@ -5186,6 +5041,7 @@ final class MusicPlayerModel {
     }
 
     func harnessRestoreTrend() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
         let defaults = UserDefaults.standard
         if let data = defaults.data(forKey: "harness_trend_capture"),
            let snapshot = try? JSONDecoder().decode([String: Double].self, from: data) {
@@ -5230,7 +5086,7 @@ final class MusicPlayerModel {
     }
 
     /// harnessWeekdayFire: 烟窗写入的火种,「weekdayhot」/「weekdayone」由
-    /// 根层 onChange 消费——对 listenStatsWeekdayBins 真源判形状, 写
+    /// 根层 onChange 消费——对 listeningReport.weekdayBins 真源判形状, 写
     /// Out=wd:格:枚 (wd:2:2 / wd:1:1)。判值不判具体星期——种子锚今天+
     /// 昨天, 两枚恒落两个不同星期格, 判据对今天是周几全免疫 (fire 与判
     /// 据间 1.5s 窗撞午夜也只换格不换形状)。消费门挂根层: 统计页面无页
@@ -5243,7 +5099,7 @@ final class MusicPlayerModel {
     /// 全库纯净, 「恰两格各一枚」判据不掺真历史行;「weekdayhot」判两格
     /// 两枚,「weekdayone」判摘昨日后单格单枚。
     func harnessWeekdayOutcome(_ fire: String) -> String {
-        let bins = listenStatsWeekdayBins
+        let bins = listeningReport.weekdayBins
         let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
         switch fire {
         case "weekdayhot":
@@ -5256,7 +5112,7 @@ final class MusicPlayerModel {
     }
 
     /// harnessMonthFire: 烟窗写入的火种,「monthhot」/「monthone」由根层
-    /// onChange 消费——对 listenStatsMonthBins 真源判形状, 写 Out=mm:格:枚
+    /// onChange 消费——对 listeningReport.monthBins 真源判形状, 写 Out=mm:格:枚
     /// (mm:1:2 / mm:1:1)。判值不判具体月份——种子锚今天+昨天, 同一自然月
     /// 两枚恒聚同格, 判据对今天是几月全免疫 (fire 与判据间 1.5s 窗跨月末
     /// 也只换格不换形状)。消费门挂根层: 统计页面无页可开, 探针不开页也
@@ -5269,7 +5125,7 @@ final class MusicPlayerModel {
     /// 纯净,「恰一格计数 2」判据不掺真历史行;「monthhot」判一格两枚,
     /// 「monthone」判摘昨日后单格单枚。
     func harnessMonthOutcome(_ fire: String) -> String {
-        let bins = listenStatsMonthBins
+        let bins = listeningReport.monthBins
         let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
         switch fire {
         case "monthhot":
@@ -5282,7 +5138,7 @@ final class MusicPlayerModel {
     }
 
     /// harnessRecordsFire: 烟窗写入的火种,「recordshot」/「recordone」由根
-    /// 层 onChange 消费——对 listenStatsBusiestDay/BusiestMonth 双真源判
+    /// 层 onChange 消费——对 listeningReport.busiestDay/BusiestMonth 双真源判
     /// 形状, 写 Out=rr:日枚:月枚。判值不判具体日期/月份——种子锚今天+昨
     /// 天: 两日并列各枚 1, 峰值取最早日计数仍 1 (d1 免疫谁胜出); 同月
     /// 两枚聚计数 2 (若今天恰是 1 号则跨月各 1——与 230 mm:1:2 先例同
@@ -5298,12 +5154,12 @@ final class MusicPlayerModel {
     func harnessRecordsOutcome(_ fire: String) -> String {
         switch fire {
         case "recordshot":
-            let d = listenStatsBusiestDay?.count ?? 0
-            let m = listenStatsBusiestMonth?.count ?? 0
+            let d = listeningReport.busiestDay?.count ?? 0
+            let m = listeningReport.busiestMonth?.count ?? 0
             return (d == 1 && m == 2) ? "rr:d1m2" : "rr:d\(d)m\(m)"
         case "recordone":
-            let d = listenStatsBusiestDay?.count ?? 0
-            let m = listenStatsBusiestMonth?.count ?? 0
+            let d = listeningReport.busiestDay?.count ?? 0
+            let m = listeningReport.busiestMonth?.count ?? 0
             return (d == 1 && m == 1) ? "rr:d1m1" : "rr:d\(d)m\(m)"
         default:
             return "unknown"
@@ -5312,7 +5168,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 232 收听概览烟窗火种
     /// harnessOverviewFire: 烟窗写入的火种,「ovshot」/「ovone」由根层
-    /// onChange 消费——对 listenStatsListeningDays/UniqueTracks/
+    /// onChange 消费——对 listeningReport.listeningDays/UniqueTracks/
     /// DailyAverage 三真源判形状, 写 Out=ov:跨:种:均。判值不判具体日期
     /// ——种子锚今天+昨天, 跨度恒 2 天 (listeningDays 全史不截断, 空洞
     /// 不裁)。曲种数走内存 playCounts (23-recap 同门: private(set) 镜
@@ -5327,9 +5183,9 @@ final class MusicPlayerModel {
     /// 日均 floor(2/2)=1;「ovshot」判 d2u2a1,「ovone」判摘昨日+曲种
     /// 缩一枚后 d1u1a2 (总 2 不变日均 2 跟随, 计数非粘连)。
     func harnessOverviewOutcome(_ fire: String) -> String {
-        let span = listenStatsListeningDays ?? 0
-        let u = listenStatsUniqueTracks
-        let avg = listenStatsDailyAverage
+        let span = listeningReport.listeningDays ?? 0
+        let u = listeningReport.uniqueTracks
+        let avg = listeningReport.dailyAverage
         switch fire {
         case "ovshot":
             return (span == 2 && u == 2 && avg == 1) ? "ov:d2u2a1" : "ov:d\(span)u\(u)a\(avg)"
@@ -5353,7 +5209,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 233 首听日期烟窗火种
     /// harnessFirstListenFire: 烟窗写入的火种,「flshot」/「flone」由根层
-    /// onChange 消费——对 listenStatsFirstListen 真源判形状, 写
+    /// onChange 消费——对 listeningReport.firstListen 真源判形状, 写
     /// Out=fl:跨天数。判值不判具体日期——种子锚今天+昨天 (复用 228
     /// harnessSeedTrend), 首听=最早一条=昨天, 跨度恒 1 天;「flone」摘
     /// 昨日重种单枚, 首听=今天, 跨度恒 0 天。空集 nil→fl:none, 真历史
@@ -5368,7 +5224,7 @@ final class MusicPlayerModel {
     /// 粘连。日差走 calendar 纯差值, 跨日界/时区免疫。
     func harnessFirstListenOutcome(_ fire: String) -> String {
         let today = Calendar.current.startOfDay(for: Date())
-        let diff = listenStatsFirstListen.flatMap { first in
+        let diff = listeningReport.firstListen.flatMap { first in
             Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: first), to: today).day
         }
         switch fire {
@@ -5383,7 +5239,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 234 最常听专辑烟窗火种
     /// harnessAlbumsFire: 烟窗写入的火种,「abshot」/「abone」由根层
-    /// onChange 消费——对 listenStatsAlbums 真源判形状, 写 Out=ab:张:顶
+    /// onChange 消费——对 listeningReport.albums 真源判形状, 写 Out=ab:张:顶
     /// (非零专辑桶数:顶桶计数)。判值不判具体专辑名——种子锚合成双专辑,
     /// 名字跨启动固定。消费门挂根层, 探针不开页也能命中 (211/226/…/233
     /// 同门)。
@@ -5402,7 +5258,7 @@ final class MusicPlayerModel {
     /// Beta 桶 bbv0:1) + playCounts 整库替换同 232 门——「abshot」判两
     /// 桶顶 5,「abone」判摘 Beta 缩单桶顶 2 (计数跟随非粘连)。
     func harnessAlbumsOutcome(_ fire: String) -> String {
-        let bins = listenStatsAlbums
+        let bins = listeningReport.albums
         switch fire {
         case "abshot":
             return (bins.count == 2 && bins.first?.count == 5) ? "ab:2:5" : "ab:\(bins.count):\(bins.first?.count ?? 0)"
@@ -5419,7 +5275,7 @@ final class MusicPlayerModel {
     /// 形状, 判值不判具体日期跨日界免疫。
     func harnessLastListenOutcome(_ fire: String) -> String {
         let today = Calendar.current.startOfDay(for: Date())
-        let diff = listenStatsLastListen.flatMap { last in
+        let diff = listeningReport.lastListen.flatMap { last in
             Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: last), to: today).day
         }
         switch fire {
@@ -5446,12 +5302,12 @@ final class MusicPlayerModel {
     var harnessStreakOut = ""
     var harnessStreakFired = ""
 
-    /// 237 火种裁决: listenStatsLongestGap 空窗天数——「gpshot」判今昨
+    /// 237 火种裁决: listeningReport.longestGap 空窗天数——「gpshot」判今昨
     /// 相邻两枚种子空窗 0 (今天有收听),「gpone」判摘今天重种仅昨天空窗
     /// 1 (尾段跟随非粘连); 零命 gap:none (空集 nil) 与真历史污染 gap:d2+
     /// 之外的形状, 判值不判具体日期跨日界免疫。
     func harnessGapOutcome(_ fire: String) -> String {
-        let gap = listenStatsLongestGap
+        let gap = listeningReport.longestGap
         switch fire {
         case "gpshot":
             return gap == 0 ? "gap:0" : (gap.map { "gap:d\($0)" } ?? "gap:none")
@@ -5462,12 +5318,12 @@ final class MusicPlayerModel {
         }
     }
 
-    /// 238 火种裁决: listenStatsLongestStreak 连听天数——「stshot」判
+    /// 238 火种裁决: listeningReport.longestStreak 连听天数——「stshot」判
     /// 今昨相邻两枚种子连听 2 (两天都有收听),「stone」判摘今天重种仅
     /// 昨天连听 1 (尾段跟随非粘连); 零命 streak:none (空集 nil) 与真
     /// 历史污染 streak:dN 两态排除, 判值不判具体日期跨日界免疫。
     func harnessStreakOutcome(_ fire: String) -> String {
-        let streak = listenStatsLongestStreak
+        let streak = listeningReport.longestStreak
         switch fire {
         case "stshot":
             return streak == 2 ? "streak:2" : (streak.map { "streak:d" + String($0) } ?? "streak:none")
@@ -5526,7 +5382,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 235 收听次数分布 harness 键
     /// harnessCountFire: 烟窗写入的火种,「cbshot」/「cbone」由根层
-    /// onChange 消费——对 listenStatsCountBuckets 真源判四格形状, 写
+    /// onChange 消费——对 listeningReport.countBuckets 真源判四格形状, 写
     /// Out=cb:1次:2次:3-5:6+。纯 tally 域零日界风险, 232 计数镜像门
     /// (private(set) 视图侧不可写由模型代写)。Fired 回显后同刻清空防
     /// 重复 (211 火种同门)。
@@ -5538,7 +5394,7 @@ final class MusicPlayerModel {
     /// 拍1 判 cb:1:1:2:1 (五键 {a:1,b:2,c:3,d:3,e:6}), 拍2 缩两键判
     /// cb:1:1:0:0 (跟随非粘连); 兜底照抄真源形状, 命中门零歧义。
     func harnessCountOutcome(_ fire: String) -> String {
-        let bins = listenStatsCountBuckets
+        let bins = listeningReport.countBuckets
         switch fire {
         case "cbshot":
             return bins == [1, 1, 2, 1] ? "cb:1:1:2:1" : "cb:\(bins.map(String.init).joined(separator: ":"))"
@@ -5657,9 +5513,10 @@ final class MusicPlayerModel {
         countedSelection = trackSelection
         let bvid = track.bvid
         playCounts[bvid] = LocalPlayCounter.increment(bvid: bvid)
-        if LocalPlayHistory.record(bvid: bvid, cid: track.cid, title: track.title, pic: track.artworkURL.absoluteString) {
+        let playedAt = Date()
+        if LocalPlayHistory.record(bvid: bvid, cid: track.cid, at: playedAt, title: track.title, pic: track.artworkURL.absoluteString) {
             // 末次播放时间戳镜像走同一条 record 成功门,不重读全表。
-            lastPlayedTable[bvid] = Date().timeIntervalSince1970
+            lastPlayedTable[bvid] = playedAt.timeIntervalSince1970
             if track.cid > 0 { recentParts[bvid] = track.cid }
             if recentBvids.first != bvid {
                 recentBvids.removeAll { $0 == bvid }

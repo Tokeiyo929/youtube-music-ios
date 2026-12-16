@@ -115,7 +115,7 @@ struct RecapShareCardView: View {
                 }
                 HStack(spacing: 10) {
                     statCard(value: total, label: "累计播放")
-                    statCard(value: minutes, label: "收听分钟")
+                    statCard(value: minutes, label: "估算分钟")
                     statCard(value: activeDays, label: "7 天活跃")
                 }
                 VStack(spacing: 12) {

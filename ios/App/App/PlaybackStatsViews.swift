@@ -55,7 +55,7 @@ struct RecapSheet: View {
                 VStack(spacing: 14) {
                     HStack(spacing: 14) {
                         recapCard(value: player.listenStatsTotal, label: "累计播放")
-                        recapCard(value: player.listenStatsMinutes, label: "收听分钟")
+                        recapCard(value: player.listenStatsMinutes, label: "估算分钟")
                         recapCard(value: player.listenStatsActiveDays(window: 7), label: "7 天活跃")
                     }
                     let top = player.listenStatsTopRows
@@ -174,63 +174,68 @@ struct LibraryStatsPage: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
+        let report = player.listeningReport
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
                     HStack(spacing: 14) {
-                        statsCard(value: player.listenStatsTotal, label: "累计播放")
-                        statsCard(value: player.listenStatsMinutes, label: "收听分钟")
-                        statsCard(value: player.listenStatsActiveDays(window: 7), label: "7 天活跃")
+                        statsCard(value: report.total, label: "累计播放")
+                        statsCard(value: report.minutes, label: "估算分钟")
+                        statsCard(value: report.activeDays, label: "7 天活跃")
                     }
-                    let hourBins = player.listenStatsHourBins
+                    Text("每个视频只保留最近一次播放时间。日期和趋势按这些记录统计，累计次数包含重复播放。")
+                        .font(.footnote)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    let hourBins = report.hourBins
                     if hourBins.contains(where: { $0 > 0 }) {
                         // feat 227 收听时段热力图: 24 格小时条 + 最常听时段
                         // 头行, 数据与 activeDays 同源 (最近播放时间戳)。
-                        StatsHourHeatCard(bins: hourBins, peak: player.listenStatsPeakHour ?? 0)
+                        StatsHourHeatCard(bins: hourBins, peak: report.peakHour ?? 0)
                     }
-                    let trendBins = player.listenStatsDayTrend
+                    let trendBins = report.dayTrend
                     if trendBins.contains(where: { $0 > 0 }) {
                         // feat 228 收听趋势: 14 日竖条 + 连听徽章, 数据与
                         // hourHistogram 同源 (最近播放时间戳)。
-                        StatsTrendCard(bins: trendBins, streak: player.listenStatsStreakDays)
+                        StatsTrendCard(bins: trendBins, streak: report.streakDays)
                     }
-                    let weekdayBins = player.listenStatsWeekdayBins
+                    let weekdayBins = report.weekdayBins
                     if weekdayBins.contains(where: { $0 > 0 }) {
                         // feat 229 收听星期分布: 7 格周一开头条 + 最常听星
                         // 期几头行, 数据与 hourHistogram 同源 (最近播放时间
                         // 戳)。
-                        StatsWeekdayCard(bins: weekdayBins, peak: player.listenStatsPeakWeekday ?? 0)
+                        StatsWeekdayCard(bins: weekdayBins, peak: report.peakWeekday ?? 0)
                     }
-                    let monthBins = player.listenStatsMonthBins
+                    let monthBins = report.monthBins
                     if monthBins.contains(where: { $0 > 0 }) {
                         // feat 230 收听月度趋势: 12 月竖条 + 最常听月份头行,
                         // 数据与 hourHistogram 同源 (最近播放时间戳)。
-                        StatsMonthTrendCard(bins: monthBins, peak: player.listenStatsPeakMonth ?? 0)
+                        StatsMonthTrendCard(bins: monthBins, peak: report.peakMonth ?? 0)
                     }
                     // feat 231 收听纪录: 全史最高单日/单月双行, 无窗口截
                     // 断——与 trend 家族(只看今天往前)的差别就是这条。233
                     // 补首听第三行, 236 补末听第四行 (镜像面)。
-                    if let record = player.listenStatsBusiestDay {
+                    if let record = report.busiestDay {
                         StatsRecordCard(
                             dayText: recordText(record.day, unit: .day),
                             dayCount: record.count,
-                            monthText: player.listenStatsBusiestMonth.map { recordText($0.monthStart, unit: .month) } ?? "",
-                            monthCount: player.listenStatsBusiestMonth?.count ?? 0,
-                            firstText: player.listenStatsFirstListen.map { recordText($0, unit: .year) },
-                            lastText: player.listenStatsLastListen.map { recordText($0, unit: .year) },
-                            gapDays: player.listenStatsLongestGap,
-                            streakDays: player.listenStatsLongestStreak)
+                            monthText: report.busiestMonth.map { recordText($0.monthStart, unit: .month) } ?? "",
+                            monthCount: report.busiestMonth?.count ?? 0,
+                            firstText: report.firstListen.map { recordText($0, unit: .year) },
+                            lastText: report.lastListen.map { recordText($0, unit: .year) },
+                            gapDays: report.longestGap,
+                            streakDays: report.longestStreak)
                     }
                     // feat 232 收听概览: 跨度/曲种/日均三格全景——跨度全
                     // 史不截断 (空洞不裁, 与 228 streakDays 的连续相对),
                     // 曲种走全史 play 计数, 日均=总次数÷跨度取整。
-                    if player.listenStatsListeningDays != nil || player.listenStatsUniqueTracks > 0 {
+                    if report.listeningDays != nil || report.uniqueTracks > 0 {
                         StatsOverviewCard(
-                            spanDays: player.listenStatsListeningDays,
-                            uniqueTracks: player.listenStatsUniqueTracks,
-                            dailyAverage: player.listenStatsDailyAverage)
+                            spanDays: report.listeningDays,
+                            uniqueTracks: report.uniqueTracks,
+                            dailyAverage: report.dailyAverage)
                     }
-                    let artists = player.listenStatsArtists
+                    let artists = report.artists
                     if !artists.isEmpty {
                         VStack(spacing: 0) {
                             ForEach(Array(artists.enumerated()), id: \.element.name) { rank, row in
@@ -246,7 +251,7 @@ struct LibraryStatsPage: View {
                     // feat 234 最常听专辑: 与艺人榜同门同契约的折叠榜——
                     // bvid→专辑名解析后每张专辑一个桶, 同专辑多首的播放
                     // 次数加总 (纯函数 ListenStats.topAlbums)。
-                    let albums = player.listenStatsAlbums
+                    let albums = report.albums
                     if !albums.isEmpty {
                         VStack(spacing: 0) {
                             ForEach(Array(albums.enumerated()), id: \.element.name) { rank, row in
@@ -262,17 +267,17 @@ struct LibraryStatsPage: View {
                     // feat 235 收听次数分布: 四桶深浅分布卡——恰 1 次 / 恰
                     // 2 次 / 3–5 次 / 6 次以上各几首曲子听过 (纯函数
                     // ListenStats.countBuckets), 与概览卡同族的格状卡。
-                    let buckets = player.listenStatsCountBuckets
+                    let buckets = report.countBuckets
                     if buckets.contains(where: { $0 > 0 }) {
                         StatsCountBucketsCard(buckets: buckets)
                     }
-                    let top = player.listenStatsAllRows
+                    let top = report.allRows
                     if top.isEmpty {
                         Text("还没有收听记录")
                             .foregroundStyle(PlayerStyle.muted)
                             .padding(.top, 32)
                     } else {
-                        VStack(spacing: 0) {
+                        LazyVStack(spacing: 0) {
                             ForEach(Array(top.enumerated()), id: \.element.bvid) { rank, row in
                                 RecapRow(rank: rank + 1, row: row)
                                 if rank < top.count - 1 {
@@ -290,11 +295,11 @@ struct LibraryStatsPage: View {
             .navigationTitle("统计")
             .navigationBarTitleDisplayMode(.inline)
             // feat 226 统计 CSV 导出: 文本经系统分享面板出去, 与艺人/
-            // 专辑分享卡同门; 内容真源 statsCSVText (listenStatsAllRows
+            // 专辑分享卡同门; 内容真源 listeningReport.csv (listenStatsAllRows
             // 同链), 空记录也有表头一行。
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: player.statsCSVText) {
+                    ShareLink(item: report.csv) {
                         Label("导出 CSV", systemImage: "square.and.arrow.up")
                     }
                 }
@@ -535,7 +540,7 @@ private struct StatsMonthTrendCard: View {
 
 /// feat 231 收听纪录卡: 全史最忙单日/单月两行, 无窗口截断。233 补首听
 /// 第三行, 236 补末听第四行 (firstListen 的镜像——起点之后回答终点)。
-/// 237 补最长空窗第五行 (streakDays 的负像——回答「最久断了几天」)。
+/// 237 补最长记录间隔第五行 (streakDays 的负像——回答「最久断了几天」)。
 /// 格式走 Calendar 组件反推 (无 DateFormatter), 与月份标签同门。
 private struct StatsRecordCard: View {
     let dayText: String
@@ -558,7 +563,7 @@ private struct StatsRecordCard: View {
                     .foregroundStyle(PlayerStyle.muted)
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("最忙一天")
+                    Text("记录最多的一天")
                         .font(.system(size: 12))
                         .foregroundStyle(PlayerStyle.muted)
                     Text(dayText)
@@ -579,7 +584,7 @@ private struct StatsRecordCard: View {
                     .foregroundStyle(PlayerStyle.muted)
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("最忙一月")
+                    Text("记录最多的一月")
                         .font(.system(size: 12))
                         .foregroundStyle(PlayerStyle.muted)
                     Text(monthText)
@@ -603,7 +608,7 @@ private struct StatsRecordCard: View {
                         .foregroundStyle(PlayerStyle.muted)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("首听于")
+                        Text("最早记录")
                             .font(.system(size: 12))
                             .foregroundStyle(PlayerStyle.muted)
                         Text(first)
@@ -625,7 +630,7 @@ private struct StatsRecordCard: View {
                         .foregroundStyle(PlayerStyle.muted)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("末听于")
+                        Text("最近记录")
                             .font(.system(size: 12))
                             .foregroundStyle(PlayerStyle.muted)
                         Text(last)
@@ -638,7 +643,7 @@ private struct StatsRecordCard: View {
                 }
             }
             if let gap = gapDays {
-                // feat 237 最长空窗行: 日期行同骨架, 值是「N 天」非日期——
+                // feat 237 最长记录间隔行: 日期行同骨架, 值是「N 天」非日期——
                 // 回答「最久连续断了几天」(streakDays 的负像)。
                 Divider()
                 HStack(spacing: 12) {
@@ -647,7 +652,7 @@ private struct StatsRecordCard: View {
                         .foregroundStyle(PlayerStyle.muted)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("最长空窗")
+                        Text("最长记录间隔")
                             .font(.system(size: 12))
                             .foregroundStyle(PlayerStyle.muted)
                         Text("\(gap) 天")
@@ -660,7 +665,7 @@ private struct StatsRecordCard: View {
                 }
             }
             if let streak = streakDays {
-                // feat 238 最长连听行: 日期行同骨架, 值是「N 天」非日期——
+                // feat 238 最长连续记录行: 日期行同骨架, 值是「N 天」非日期——
                 // 回答「最久连续听了几天」(237 空窗的负像, 全史极值不随
                 // today 衰减故无 today 注入)。
                 Divider()
@@ -670,7 +675,7 @@ private struct StatsRecordCard: View {
                         .foregroundStyle(PlayerStyle.muted)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("最长连听")
+                        Text("最长连续记录")
                             .font(.system(size: 12))
                             .foregroundStyle(PlayerStyle.muted)
                         Text("\(streak) 天")
@@ -713,9 +718,9 @@ private struct StatsOverviewCard: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            overviewCell(title: "收听跨度", value: spanDays.map { "\($0) 天" } ?? "暂无")
-            overviewCell(title: "听过曲种", value: "\(uniqueTracks) 种")
-            overviewCell(title: "日均播放", value: "\(dailyAverage) 次")
+            overviewCell(title: "记录跨度", value: spanDays.map { "\($0) 天" } ?? "暂无")
+            overviewCell(title: "听过的视频", value: "\(uniqueTracks) 个")
+            overviewCell(title: "日均估算", value: "\(dailyAverage) 次")
         }
         .padding(.vertical, 14)
         .background(PlayerStyle.surface)

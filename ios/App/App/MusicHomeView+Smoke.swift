@@ -1597,7 +1597,7 @@ extension MusicHomeView {
         LocalPlayHistory.saveTitle("历史快照样例", for: "BV1FT30Orphan0")
         LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
         player.harnessSeedHistoryPage(entries: entries)
-        let buckets = LocalPlayHistory.groups(from: player.historyTally())
+        let buckets = LocalPlayHistory.groups(from: player.lastPlayedTable)
         print("HARNESS historyPageProbe probe: seeded \(entries.count) entries buckets=\(buckets.map(\.label))"); fflush(stdout)
         player.isLibraryPresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -4811,7 +4811,7 @@ extension MusicHomeView {
             LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: bvid)
         }
         player.harnessSeedHistoryPage(entries: entries)
-        let dayBuckets = LocalPlayHistory.groups(from: player.historyTally())
+        let dayBuckets = LocalPlayHistory.groups(from: player.lastPlayedTable)
         print("HARNESS historyBucketProbe probe: seeded \(entries.count) entries day=\(dayBuckets.map(\.label))"); fflush(stdout)
         // 第一拍: 默认 day 粒度——五节各自独立。
         player.isLibraryPresented = true
@@ -4832,7 +4832,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         player.isHistoryPresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
-        let weekBuckets = LocalPlayHistory.groups(from: player.historyTally(), granularity: .week)
+        let weekBuckets = LocalPlayHistory.groups(from: player.lastPlayedTable, granularity: .week)
         print("HARNESS historyBucketProbe probe: week=\(weekBuckets.map(\.label))"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket-week")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -6409,8 +6409,8 @@ extension MusicHomeView {
         // 拍1: 统计页全貌——hero 三卡 + 艺人榜 (17/4) + 四行异 bvid 曲目榜。
         player.presentedSheet = .stats
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        let artists = player.listenStatsArtists
-        player.note("stats total=\(player.listenStatsTotal) artists=\(artists.map { "\($0.name):\($0.count)" }.joined(separator: "|")) top=\(player.listenStatsAllRows.count)")
+        let artists = player.listeningReport.artists
+        player.note("stats total=\(player.listenStatsTotal) artists=\(artists.map { "\($0.name):\($0.count)" }.joined(separator: "|")) top=\(player.listeningReport.allRows.count)")
         TestHarness.writeMarker(mode: "smoke", name: "164-library-stats")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("164-library-stats") { cont.resume() }
@@ -6423,7 +6423,7 @@ extension MusicHomeView {
                                    mirrorCounts: oldCounts, mirrorRecent: oldRecent)
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("stats probe restored artists=\(player.listenStatsArtists.count) top=\(player.listenStatsAllRows.count)")
+        player.note("stats probe restored artists=\(player.listeningReport.artists.count) top=\(player.listeningReport.allRows.count)")
         // 双门分离: restore 末尾写 -restored marker (族规=首拍名)。
         // done.txt 终局移交 165: finishSmoke 摘调用随链尾生长迁移。
         TestHarness.writeMarker(mode: "smoke", name: "164-library-stats-restored")
@@ -8660,7 +8660,7 @@ extension MusicHomeView {
         // 真曲行文不含 BV1FT30CSV 前缀, contains 判据污染免疫。
         player.harnessSeedCSV()
         try? await Task.sleep(nanoseconds: 500_000_000)
-        // 拍1: plain 火种——根层 onChange 对 statsCSVText 逐字 contains
+        // 拍1: plain 火种——根层 onChange 对 listeningReport.csv 逐字 contains
         // 写 Out=plain:1 (a1 行「BV1FT30CSVa1,,3,BV1FT30CSVa1」, 恰一行
         // 差分排除双留/零命/污染三态)。
         player.harnessCSVFire = "csvplain"
