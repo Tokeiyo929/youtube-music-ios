@@ -191,19 +191,21 @@
 
 - 216 单曲别名管理页——PlaybackState.AliasRow(bvid+alias+originalTitle)+aliasRows(别名 store 为真源×曲库标题补原名列,码点序,别名行无曲库条目照列 originalTitle 空)+aliasesTitle 空集藏徽章,钉测 aliasRowChecks 五面(空 store 零行/无曲库条目原名列空/混合键码点序 Aster|Bravo|晴天/同名并列按 bvid 决序/标题双态);PlayerSheet .aliases+LibraryView 菜单入口 Label(character.textbox)+AliasesPage(行点击改名 alert 走 setTrackAlias 真路径=队列行菜单改名 prompt 同门,trim 空或等于原名净零移除,swipe 恢复原名走 removeTrackAlias,空态 ContentUnavailableView);烟测尾窗 216-aliases 承接 215 restored marker:store 先清再种 "b1=Aster,b2=Bravo" 拍1 Out 码点序回显,拍2 fire "b2|Sunny" 真路径改名 Fired 回显+Out 收缩,还原三键清零+store 清空;215 从 finishSmoke 链尾移交 216
 
+- 217 歌单页拖动重排——PlaybackState.playlistPageDisplayOrder(names:pinned:order:)(未分组区自由行=置顶锁顶+存储序着装,死序项剔除/首槽胜出/重复项折叠)+playlistPageMovedOrder(基于 onMove 原空间目的地语义复用 moved 助手做插入位回算,置顶名永不入自由序),钉测 playlistPageReorderChecks 14 面(基础序保持/存储序着装/死项剔除/首槽胜出/重复折叠/置顶不进自由序/空页/尾部边界 from2to4/往返稳定/头边界 to1/置顶源惯性/落入锁顶区惯性/同槽惯性/源·目的地越界与负源惯性+空页惯性);MusicPlayerModel playlistPageOrder UserDefaults 持久块+reorderPlaylistPage(拒绝分支 refreshPlaylists 回弹 List 重 diff 行面回正+note)+persistPlaylistPageOrder+resetPlaylistPageOrder+deletePlaylist 清理+renamePlaylist 携带存储序;PlaylistViews isReordering 排序钮(editMode 注入+<2 行禁用)+未分组 Section ForEach(display)+onMove 走 reorderPlaylistPage 真路径;PlayerSheet .playlistsPage(#if DEBUG)+MusicHomeView sheetContent dispatch;harness 三键 harnessReorderFire/Out/Fired+harnessClearReorder;烟测尾窗 217-reorder 承接 216 restored marker:harnessClearReorder 归零页序落盘+探针歌单摘钉防跨 launch 残留,拍1 种 RzAlpha/RzBravo 开页面证 Out 相对序 Alpha 在 Bravo 前(页面既有歌单混入,判据走相对序不做全串等值),拍2 fire 下标由 Out 成员位次现算「iA|iB+1」证真路径翻转+Fired 回显+fireCleared,还原删探针歌单+页序归零+三键清零;216 从 finishSmoke 链尾移交 217
+
 - 早期补记(无 feat 编号) 队列另存为歌单(saveQueueAsPlaylist 住 MusicPlayerModel:空名/空队列双门,LocalPlaylistStore.create 后按 queuePlaybackOrder 落盘——乱序队列照播放序写入,返回 addTracksToPlaylist 去重后的实加计数;UI=QueueView 另存为歌单入口;commit fb8195c)
 - 早期补记(无 feat 编号) 睡眠定时淡出(PlaybackState.sleepFadeSpan=30s+fadeVolume(secondsRemaining:fadeSpan:) 线性 ramp 纯函数与 crossfade 同源,睡眠定时器 tick 剩余<=30s 起 players 音量按剩余时间线性压到静音;UI=队列曲目菜单末行「睡眠定时器」moon.zzz;钉测 CorePlaybackTests 跨度外恒 1/半程半响度/ramp 线性三面;commit c0891ef)
 
 - ①指令 喜欢列表与B站like拉齐·回删(LocalLikeStore 同步账本 syncedKey:markSynced 记 push .ok 回执与远端确认行,dropSynced 本地取消点赞同步摘账——孤儿账目会在下次回删误摘重新喜欢的行;回删纯函数 reconciling(remote:into:synced:)=账本在内而远端缺席才摘,待补推腿(未同步成功)不进账本永不误摘,空串条目照 merging 防御语义剔除;落盘口 reconcileRemote=mergeRemote 语义后按账本回删+账本收口(旧账∪远端行)∩保留行;截断门住 refreshLikedFromBilibili:total>0 且行数≥total 且非空才回删——分页被顶棚/风控截断降级纯合并,行数为 0 不回删(gaia 空成功教训:空数组合法 decode 恰是降级信号),每页 20 行最多 10 页(200 首)第一版顶棚;autoSmoke/autoTest 豁免后台回删砸种子断言;触发点=喜欢的歌曲页进场,未登录/凭据过期 needLogin 静默收场零打扰;钉测 likedReconcileChecks 十面:账本确认缺席摘/待补推不摘/账本行远端丢弃照摘/脏输入空串剔除+账本正常/落盘往返(idempotent 重跑 no-op)/dropSynced 未记账惰性+记账行摘除账本清空)
 
-- account B站 nav 解码三件套
-- fav 账号收藏夹 picker(导入收藏夹选 B 站文件夹)
-- history 播放历史日/周/月聚合粒度
+- ~~account B站 nav 解码三件套~~ 已实现(feat 112 账号页,x/web-interface/nav 账户域消费)
+- ~~fav 账号收藏夹 picker(导入收藏夹选 B 站文件夹)~~ 已实现(FavFolderPickerSheet,LibraryCollections.swift)
+- ~~history 播放历史日/周/月聚合粒度~~ 已实现(feat 110,LocalPlayHistory.groups granularity)
 - ~~home 继续播放行~~ 已整体移除(音乐类 app 不应记住播放位置;store/首页 shelf/烟测窗/钉测全链摘净,140 跳过片头同步改为一次性 start-position 政策)
-- queue 队列自动排序(标题/艺人/时长)
+- ~~queue 队列自动排序(标题/艺人/时长)~~ 已实现(feat 108,sortQueue(by:))
 ~~danmaku 弹幕高能条 / 发送行色板与滚动模式 / 抽屉发送行~~ 已随弹幕族整体移除(见拒绝清单)
-- bilibili 关注 UP主(relation/modify)
-- comments 发表评论+楼中楼回复 / 评论点赞
+- ~~bilibili 关注 UP主(relation/modify)~~ 已实现(feat 106,BiliDirect.relationModify+胶囊)
+- ~~comments 发表评论+楼中楼回复 / 评论点赞~~ 已实现(feat 103 发表评论与楼中楼回复 / feat 101 评论点赞)
 - ~~playlist 歌单详情开始电台~~ 已随电台族砍除(b3d91d5;102 面)
 - ~~player 播放菜单开始电台~~ 已随电台族砍除(b3d91d5;播放页电台入口+种子电台删,supermix 种子 related: radioBvids 保留)
 

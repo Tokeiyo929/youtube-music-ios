@@ -1480,6 +1480,51 @@ struct PlaybackState {
         }
     }
 
+    /// The playlists page's drag-reorder (feat 217): only the ungrouped
+    /// section participates. The stored order is that section's custom
+    /// arrangement; pinned lists stay locked to its head (the store
+    /// already leads them) and unnamed lists close in the base order.
+    /// Dead entries drop out and a first slot wins, so a stale order
+    /// never resurrects a deleted list or double-books one. Grouped
+    /// members keep feat 84's own block order — dragging here never
+    /// shuffles inside group blocks.
+    static func playlistPageDisplayOrder(
+        names: [String],
+        pinned: Set<String>,
+        order: [String]
+    ) -> [String] {
+        let locked = names.filter { pinned.contains($0) }
+        let free = names.filter { !pinned.contains($0) }
+        var seen = Set<String>()
+        let leading = order.filter { free.contains($0) && seen.insert($0).inserted }
+        let trailing = free.filter { !seen.contains($0) }
+        return locked + leading + trailing
+    }
+
+    /// One drag on the playlists page materialized to the order array to
+    /// store. `from`/`to` are row indices in the rendered (display) list,
+    /// `to` the same insertion coordinate SwiftUI's onMove reports and
+    /// the shared moved() reconciles. A source pinned row, a destination
+    /// inside the pinned head, a same-slot drop, and any out-of-range
+    /// index stay inert with nil — nil never rewrites the store.
+    static func playlistPageMovedOrder(
+        names: [String],
+        pinned: Set<String>,
+        order: [String],
+        from: Int,
+        to: Int
+    ) -> [String]? {
+        let display = playlistPageDisplayOrder(names: names, pinned: pinned, order: order)
+        guard from >= 0, from < display.count,
+              to >= 0, to <= display.count,
+              from != to else { return nil }
+        guard !pinned.contains(display[from]) else { return nil }
+        let lockedCount = display.filter { pinned.contains($0) }.count
+        guard to >= lockedCount else { return nil }
+        let moved = PlaybackState.moved(display, from: IndexSet([from]), to: to)
+        return moved == display ? nil : moved
+    }
+
     /// 组内播放's wanted-list (feat 81): one playlist group's members'
     /// tracks flattened in page order — the playlists array's own order,
     /// the same order the section renders — with each member keeping its

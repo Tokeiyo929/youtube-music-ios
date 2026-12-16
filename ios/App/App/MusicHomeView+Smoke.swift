@@ -1165,6 +1165,14 @@ extension MusicHomeView {
             // 不吃 215 的 ack)。
             print("HARNESS aliasesProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAliasesProbe() }
+        }, reorderProbe: {
+            // 217-reorder (feat 217 歌单页拖动重排) 尾窗: 216 移交链尾后的
+            // 免挂流列表窗——fire 消费走 reorderPlaylistPage 真路径 (页面
+            // onMove 同门); 拍1 种两探针歌单证 Out 相对序 Alpha 在 Bravo
+            // 前, 拍2 fire 现算下标证行面翻转。门走 216 restored marker
+            // (双门分离铁律, 不吃 216 的 ack)。
+            print("HARNESS reorderProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runReorderProbe() }
         })
     }
 
@@ -7882,7 +7890,80 @@ extension MusicHomeView {
         let allCleared = player.harnessAliasOut.isEmpty && player.harnessAliasFired.isEmpty && player.trackAliases.isEmpty
         player.note("alias probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "216-aliases-restored")
-        // Single finisher rule: chain tail moved here from 215.
+        // Single finisher rule: chain tail handed to 217-reorder (call
+        // removed here, not just commented out).
+    }
+
+    // 217-reorder: 歌单页拖动重排的净零探测——harnessClearReorder 归零
+    // 页序落盘后 store 级种两探针歌单 (ASCII 名防 Edit CJK 截断) +
+    // harnessRefreshPlaylists 重载 (65 同门), 开 .playlistsPage 让
+    // onAppear 写 Out。页面既有歌单会混进 Out, 判据走相对序 (Alpha 在
+    // Bravo 前) 不做全串等值; fire 的 from|to 由 Out 成员位次现算, 免
+    // 预设绝对下标。拍2 fire「iA|iB+1」证 fire 消费走 reorderPlaylistPage
+    // 真路径 (onMove 同门, 置顶锁顶/区间外惯性由 core 钉测守), Fired 回
+    // 显 + Out 相对序翻转。还原删两探针歌单 + 页序归零 + 三键清零。
+    func runReorderProbe() async {
+        print("HARNESS reorderProbe: waiting for 216 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("216-aliases-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 页序落盘先归空再开拍 (持久态种子教训);
+        // 探针歌单若携置顶残留会进锁顶区污染相对序, 先摘钉。
+        player.harnessClearReorder()
+        if PinnedPlaylistStore.isPinned("RzAlpha") { PinnedPlaylistStore.toggle("RzAlpha") }
+        if PinnedPlaylistStore.isPinned("RzBravo") { PinnedPlaylistStore.toggle("RzBravo") }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 种两探针歌单后开页面, onAppear 写 Out。
+        LocalPlaylistStore.create("RzAlpha")
+        LocalPlaylistStore.create("RzBravo")
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = .playlistsPage
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outA = player.harnessReorderOut
+        let rowsA = outA.split(separator: "|").map(String.init)
+        let idxA = rowsA.firstIndex(of: "RzAlpha")
+        let idxB = rowsA.firstIndex(of: "RzBravo")
+        let baseOK = outA.contains("RzAlpha") && outA.contains("RzBravo") && (idxA ?? -1) < (idxB ?? -1)
+        player.note("reorder page out=" + outA + " baseOK=" + String(baseOK) + " expected Alpha before Bravo")
+        TestHarness.writeMarker(mode: "smoke", name: "217-reorder")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("217-reorder") { cont.resume() }
+        }
+        // 拍2: fire「iA|iB+1」把 Alpha 拖到 Bravo 尾侧——SwiftUI onMove
+        // 目的地是原空间下标; 消费走 reorderPlaylistPage 真路径, Fired
+        // 回显后 Out 重写反映翻转后的行面。
+        let fire = (idxA != nil && idxB != nil) ? "\(idxA!)|\(idxB! + 1)" : ""
+        player.harnessReorderFire = fire
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessReorderOut
+        let firedB = player.harnessReorderFired
+        let fireClearedB = player.harnessReorderFire.isEmpty
+        let flippedOK = outB.contains("RzAlpha") && outB.contains("RzBravo")
+            && (outB.range(of: "RzBravo")?.lowerBound ?? outB.endIndex) < (outB.range(of: "RzAlpha")?.lowerBound ?? outB.endIndex)
+        player.note("reorder moved out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " flippedOK=" + String(flippedOK) + " expected Bravo before Alpha fired=" + fire)
+        TestHarness.writeMarker(mode: "smoke", name: "217-reorder-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("217-reorder-2") { cont.resume() }
+        }
+        // 还原: 关 sheet + 删两探针歌单 + 页序归零 + 三键清零 (链尾
+        // contract: 收笔时呈现栈排空)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        LocalPlaylistStore.delete("RzAlpha")
+        LocalPlaylistStore.delete("RzBravo")
+        player.harnessClearReorder()
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessReorderOut.isEmpty && player.harnessReorderFired.isEmpty && player.harnessReorderFire.isEmpty && !player.playlists.contains { $0.name == "RzAlpha" || $0.name == "RzBravo" }
+        player.note("reorder probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "217-reorder-restored")
+        // Single finisher rule: chain tail moved here from 216.
         TestHarness.finishSmoke()
     }
 

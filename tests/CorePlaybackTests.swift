@@ -144,6 +144,7 @@ struct CorePlaybackTests {
         hotChartChecks()
         artistGroupChecks()
         playlistGroupChecks()
+        playlistPageReorderChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -4367,6 +4368,47 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistOrder(catalogBvids: ["BV9", "BV1", "BV3"], wanted: overlap) == [0, 1, 2], "playlistOrder collapses the flattened duplicates in first-seen order")
         let offCatalog = PlaybackState.playlistOrder(catalogBvids: ["BV9"], wanted: overlap)
         precondition(offCatalog == [0], "playlistOrder folds the flatten's rows the catalog no longer carries")
+    }
+
+    /// 歌单页拖动重排 (feat 217): the ungrouped section's stored order
+    /// dresses the base list — pinned rows stay locked to the head, dead
+    /// stored entries drop out, a first slot wins over repeats, unnamed
+    /// rows close in the base order — and one drag reconciles SwiftUI's
+    /// original-space destination through the shared moved(). A pinned
+    /// source, a destination inside the pinned head, a same-slot drop
+    /// and any out-of-range index stay inert with nil; nil never
+    /// rewrites the store.
+    static func playlistPageReorderChecks() {
+        precondition(PlaybackState.playlistPageDisplayOrder(names: ["B", "A"], pinned: [], order: []) == ["B", "A"], "no stored order keeps the base order")
+        precondition(
+            PlaybackState.playlistPageDisplayOrder(names: ["Alpha", "夜跑", "Zebra"], pinned: [], order: ["夜跑", "Alpha"])
+                == ["夜跑", "Alpha", "Zebra"],
+            "the stored order dresses the free rows, the rest close in the base order"
+        )
+        precondition(
+            PlaybackState.playlistPageDisplayOrder(names: ["P", "A", "B"], pinned: ["P"], order: ["幽灵", "B", "A", "B"])
+                == ["P", "B", "A"],
+            "pinned lead, dead entries drop, a first slot wins, unnamed close in base order"
+        )
+        precondition(PlaybackState.playlistPageDisplayOrder(names: ["P", "A"], pinned: ["P"], order: ["P"]) == ["P", "A"], "a pinned name never enters the free order")
+        precondition(PlaybackState.playlistPageDisplayOrder(names: [], pinned: [], order: ["任意"]).isEmpty, "no live rows, no display")
+
+        let names = ["P", "A", "B", "C"]
+        let pinned: Set<String> = ["P"]
+        let tail = PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: 2, to: 4)
+        precondition(tail == ["P", "A", "C", "B"], "a drag to the tail lands through the shared moved()")
+        precondition(
+            PlaybackState.playlistPageDisplayOrder(names: names, pinned: pinned, order: tail ?? []) == tail,
+            "storing the moved display redresses it unchanged"
+        )
+        precondition(PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: 2, to: 1) == ["P", "B", "A", "C"], "a drag onto the head's edge lands after the pinned row, never inside")
+        precondition(PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: 0, to: 2) == nil, "dragging a pinned row stays inert")
+        precondition(PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: 2, to: 0) == nil, "a destination inside the pinned head stays inert")
+        precondition(PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: 1, to: 1) == nil, "a same-slot drop stays inert")
+        precondition(PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: 4, to: 1) == nil, "a source past the end stays inert")
+        precondition(PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: 1, to: 5) == nil, "a destination past the tail's edge stays inert")
+        precondition(PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: -1, to: 1) == nil, "a negative source stays inert")
+        precondition(PlaybackState.playlistPageMovedOrder(names: [], pinned: [], order: [], from: 0, to: 0) == nil, "an empty page never moves")
     }
 
     /// 歌单分组绑定 store (LocalPlaylistGroupStore, feat 80): blank

@@ -3,10 +3,27 @@ import SwiftUI
 struct PlaylistsView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var openedPlaylist: String?
+    // feat 217 拖动重排的显式模式 (QueueView reorder 同门): 分组区沿用
+    // 分组菜单的上移/下移,行拖动只开放给未分组区,按钮切 editMode。
+    @State private var isReordering = false
+
+    /// 未分组区当前渲染的行名清单 (置顶锁顶 + 自定义页序收尾),harness
+    /// Out 回写与重排按钮的禁用门共用同一投影。
+    private var pageRowNames: [String] {
+        let partition = PlaybackState.playlistGroupsPartition(
+            playlists: player.playlists,
+            groups: player.playlistGroups,
+            collapsed: player.collapsedPlaylistGroups,
+            order: player.playlistGroupOrder)
+        return PlaybackState.playlistPageDisplayOrder(
+            names: partition.ungrouped,
+            pinned: Set(PinnedPlaylistStore.pinnedNames()),
+            order: player.playlistPageOrder)
+    }
 
     var body: some View {
         List {
-            PlaylistsSection { openedPlaylist = $0 }
+            PlaylistsSection(isReordering: isReordering) { openedPlaylist = $0 }
         }
         .listStyle(.plain)
         .overlay {
@@ -24,6 +41,35 @@ struct PlaylistsView: View {
                 }
                 .labelStyle(.iconOnly)
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    isReordering.toggle()
+                } label: {
+                    Label(isReordering ? "完成" : "重新排序",
+                          systemImage: isReordering ? "checkmark" : "arrow.up.arrow.down")
+                }
+                .disabled(pageRowNames.count < 2)
+            }
+        }
+        .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
+        .onAppear {
+            // 214 同门:Out 只在空时 onAppear 首写,fire 后无条件重写,
+            // 重呈现不翻旧账。
+            if player.harnessReorderOut.isEmpty {
+                player.harnessReorderOut = pageRowNames.joined(separator: "|")
+            }
+        }
+        .onChange(of: player.harnessReorderFire) { _, fire in
+            // 211 火种同门:「from|to」行索引消费走 reorderPlaylistPage
+            // 真回调路径 (onMove 同门),回显 Fired=fire 串、Out 重写反映
+            // 拖动后的行面,同刻清空防重复。
+            guard !fire.isEmpty else { return }
+            let parts = fire.split(separator: "|").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            guard parts.count == 2 else { return }
+            player.reorderPlaylistPage(from: parts[0], to: parts[1])
+            player.harnessReorderFired = fire
+            player.harnessReorderOut = pageRowNames.joined(separator: "|")
+            player.harnessReorderFire = ""
         }
         .navigationDestination(item: $openedPlaylist) { name in
             PlaylistDetailView(name: name)
@@ -208,6 +254,10 @@ private struct PlaylistRow: View {
 
 private struct PlaylistsSection: View {
     @Environment(MusicPlayerModel.self) private var player
+    // feat 217: reorder mode rides editMode on the host List; only the
+    // ungrouped section's rows are draggable (groups keep their menu's
+    // up/down moves), so the gate lives on this one ForEach.
+    let isReordering: Bool
     let onOpen: (String) -> Void
     @State private var renamingGroup = ""
     @State private var renameDraft = ""
@@ -272,9 +322,20 @@ private struct PlaylistsSection: View {
             }
             if !partition.ungrouped.isEmpty {
                 Section("歌单") {
-                    ForEach(partition.ungrouped, id: \.self) { name in
+                    // feat 217 拖动重排的渲染序:纯函数把置顶行锁在段首、
+                    // 自定义页序收尾补齐 (delete/rename 由 model 侧清理),
+                    // 拖动回调也是 display 空间索引,与纯函数同门。
+                    let display = PlaybackState.playlistPageDisplayOrder(
+                        names: partition.ungrouped,
+                        pinned: Set(PinnedPlaylistStore.pinnedNames()),
+                        order: player.playlistPageOrder)
+                    ForEach(display, id: \.self) { name in
                         PlaylistRow(name: name) { onOpen(name) }
                     }
+                    .onMove(perform: isReordering ? { offsets, destination in
+                        guard let from = offsets.first else { return }
+                        player.reorderPlaylistPage(from: from, to: destination)
+                    } : nil)
                 }
             }
         }

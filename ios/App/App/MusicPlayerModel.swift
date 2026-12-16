@@ -21,6 +21,10 @@ enum PlayerSheet: Identifiable {
     case aliases
     #if DEBUG
     case fixturePlaylist
+    /// feat 217 歌单页拖动重排的烟测面：PlaylistsView 生产上只能从曲
+    /// 库菜单 push 进，烟窗把整页装进 sheet 取证（fixturePlaylist 同门
+    /// ——正常 push 页借 DEBUG case 呈现）。
+    case playlistsPage
     #endif
     case artist(String)
     case album(String)
@@ -56,6 +60,7 @@ enum PlayerSheet: Identifiable {
         case .aliases: "aliases"
         #if DEBUG
         case .fixturePlaylist: "fixturePlaylist"
+        case .playlistsPage: "playlistsPage"
         #endif
         case let .artist(name): "artist-\(name)"
         case let .album(name): "album-\(name)"
@@ -168,6 +173,11 @@ final class MusicPlayerModel {
     var isPlaylistDetailHarnessPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.fixturePlaylist.id }
         set { setSheet(.fixturePlaylist, isPresented: newValue) }
+    }
+    /// 217 同门：生产上只能 push 进的歌单页，烟窗借 DEBUG case 装 sheet。
+    var isPlaylistsPageHarnessPresented: Bool {
+        get { presentedSheet?.id == PlayerSheet.playlistsPage.id }
+        set { setSheet(.playlistsPage, isPresented: newValue) }
     }
     #endif
 
@@ -2693,6 +2703,10 @@ final class MusicPlayerModel {
 
     func deletePlaylist(_ name: String) {
         LocalPlaylistStore.delete(name)
+        if playlistPageOrder.contains(name) {
+            playlistPageOrder.removeAll { $0 == name }
+            persistPlaylistPageOrder()
+        }
         refreshPlaylists()
         note("playlist \(name) deleted")
     }
@@ -2705,6 +2719,10 @@ final class MusicPlayerModel {
         // 自定义封面的键跟着歌单名走：改名丢封面是真实回归点(feat 68)。
         LocalPlaylistCoverStore.renameCover(from: name, to: trimmed)
         playlistCovers = LocalPlaylistCoverStore.all()
+        if playlistPageOrder.contains(name) {
+            playlistPageOrder = playlistPageOrder.map { $0 == name ? trimmed : $0 }
+            persistPlaylistPageOrder()
+        }
         refreshPlaylists()
         note("playlist \(name) renamed to \(trimmed)")
     }
@@ -2927,6 +2945,52 @@ final class MusicPlayerModel {
         }
         refreshPlaylists()
         note("playlist group \(group) renamed to \(trimmed)")
+    }
+
+    /// Playlists page's drag-reorder (feat 217): the ungrouped section's
+    /// custom arrangement rides UserDefaults so rows keep their order
+    /// across launches — the pure function locks the pinned head and
+    /// closes the rest in the base order. Deleting a list drops its
+    /// entry, renaming one carries it (both above); an inert move (nil)
+    /// never rewrites the store.
+    private(set) var playlistPageOrder: [String] =
+        UserDefaults.standard.stringArray(forKey: "playlistPageOrder") ?? []
+
+    func reorderPlaylistPage(from: Int, to: Int) {
+        guard let moved = PlaybackState.playlistPageMovedOrder(
+            names: playlists.map(\.name),
+            pinned: Set(PinnedPlaylistStore.pinnedNames()),
+            order: playlistPageOrder,
+            from: from,
+            to: to
+        ) else {
+            // Inert move (pinned source / destination inside the locked
+            // head): the store stays untouched, but the List's visual
+            // arrangement from the just-finished drag would linger until
+            // the next re-render — refresh reassigns playlists so the
+            // rows snap back to data order immediately.
+            refreshPlaylists()
+            note("playlist page reorder rejected \(from)->\(to)")
+            return
+        }
+        playlistPageOrder = moved
+        persistPlaylistPageOrder()
+        refreshPlaylists()
+        note("playlist page reordered \(from)->\(to)")
+    }
+
+    private func persistPlaylistPageOrder() {
+        UserDefaults.standard.set(playlistPageOrder, forKey: "playlistPageOrder")
+    }
+
+    /// Harness probe's order cleanup (跨 launch 残留铁律): a crashed run
+    /// would leave the page order pointing at rows no longer on the page,
+    /// so the smoke window wipes it before its reorder leg.
+    func resetPlaylistPageOrder() {
+        guard !playlistPageOrder.isEmpty else { return }
+        playlistPageOrder = []
+        persistPlaylistPageOrder()
+        refreshPlaylists()
     }
 
     private func insertQueueRows(_ rows: [DemoTrack], next: Bool = false, selectInserted: Bool = false) {
@@ -4704,6 +4768,26 @@ final class MusicPlayerModel {
         harnessAliasOut = ""
         harnessAliasFired = ""
         print("HARNESS alias rows cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 217 歌单页拖动重排 harness 键
+    /// harnessReorderFire: 烟窗写入的「from|to」行索引，歌单页 onChange
+    /// 消费走真回调路径 (reorderPlaylistPage——onMove 同门) 并回报
+    /// Fired=fire 串；Out: 页面 onAppear 渲染面清单回写「name」竖线
+    /// 连接，fire 后重写反映拖动后的行面。fire 写入后同刻清空防重复
+    /// (211 火种同门)。
+    var harnessReorderFire = ""
+    var harnessReorderOut = ""
+    var harnessReorderFired = ""
+
+    /// 217 跨 launch 残留防御：页序落盘归空 (resetPlaylistGroupOrder
+    /// 同门) + 三键清零，烟窗用本门。
+    func harnessClearReorder() {
+        resetPlaylistPageOrder()
+        harnessReorderFire = ""
+        harnessReorderOut = ""
+        harnessReorderFired = ""
+        print("HARNESS playlist page order cleared"); fflush(stdout)
     }
 
     func seekToLyric(seconds: Double) {

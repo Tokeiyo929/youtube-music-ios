@@ -202,6 +202,10 @@ struct MusicHomeView: View {
             NavigationStack {
                 PlaylistDetailView(name: player.harnessPlaylistDetailName)
             }
+        case .playlistsPage:
+            NavigationStack {
+                PlaylistsView()
+            }
         #endif
         case let .artist(name): ArtistDetailView(name: name)
         case let .album(name): AlbumDetailView(name: name)
