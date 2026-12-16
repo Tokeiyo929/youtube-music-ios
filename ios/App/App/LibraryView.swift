@@ -269,6 +269,19 @@ struct LibraryView: View {
                 .frame(minHeight: 44)
             Spacer()
             Menu {
+                // feat 254: the multiselect's 播放选中 — YTM's batch Play,
+                // the first action in its multiselect menu. The checked rows
+                // take over the queue through the same playTracks entry the
+                // row taps use, so playback never forks into a derived
+                // queue; the display-order projection comes from
+                // selectedTracks (filter-hidden rows can't slip in).
+                Button {
+                    let tracks = selectedTracks(in: visibleIDs)
+                    Task { await player.playTracks(tracks) }
+                    exitSelection()
+                } label: {
+                    Label("播放选中", systemImage: "play.circle")
+                }
                 Button {
                     let tracks = selectedTracks(in: visibleIDs)
                     player.appendToQueue(tracks)

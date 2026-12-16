@@ -1463,6 +1463,17 @@ extension MusicHomeView {
             // marker, finishSmoke 单点兜底随本 probe 完成路径。
             print("HARNESS mixRefreshProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runMixRefreshProbe() }
+        }, playSelectedProbe: {
+            // 254-play-selected (feat 254 多选播放选中) 尾窗: 253 移交链尾后
+            // 的双面窗——62 真挂载种子法 (6 行共享 bilibiliSample 真 cid,
+            // mount 必成走 03-lyrics 已证路由), 拍1 曲库 drill 进多选冻结
+            // 勾圈+批量 pills (播放选中住菜单首位); ack 后按 61 同源契约
+            // 重算前两行 playTracks 接管队列判 count=2/index=0 (真挂载),
+            // 关曲库再走 31 歌单 drill 拍歌单面 (拍2); 还原净零 (歌单删、
+            // 双 drill 归 false、tab/队列回 253 快照)。门走 253 restored
+            // marker, finishSmoke 单点兜底随本 probe 完成路径。
+            print("HARNESS playSelectedProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaySelectedProbe() }
         })
     }
 
@@ -10323,7 +10334,80 @@ extension MusicHomeView {
         print("HARNESS mixRefreshProbe: restored rolls=\(player.mixReshuffles)/\(player.supermixRolls) tab=\(player.selectedTab) presented=\(player.isPlayerPresented)"); fflush(stdout)
         player.note("mix refresh probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "253-mixrefresh-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 252 移交入本 probe 自身完成路径。
+        // 链尾 finishSmoke 移交 254 (单点兜底铁律: 全链只留链尾一处)。
+    }
+
+    // 254-play-selected: 多选播放选中的净零探测——253 移交链尾后的双面窗,
+    // 种子走 62 真挂载法 (harnessSeedShuffleQueue 种 6 行共享
+    // bilibiliSample 真 cid, mount 必成, 走 03-lyrics 已证 resolve 路由):
+    // 拍1 曲库 harnessLibrarySelectDrill 进多选, isLibraryPresented 切
+    // library tab 冻结勾圈+批量 pills (播放选中住菜单首位); ack 后按 61
+    // 同源契约重算前两行 (visibleLibraryIndices 投影 → libraryTracks),
+    // playTracks 接管队列判 count=2/index=0/track=首行 (真挂载); 关曲库;
+    // 拍2 31 歌单 drill (saveQueueAsPlaylist 收当前 2 行队列) 冻结歌单
+    // 多选面同款菜单; 还原净零 (歌单删、双 drill 归 false、tab 回快照、
+    // 队列走 harnessRestoreQueue 回 253 形状)。门走 253 restored marker,
+    // finishSmoke 单点兜底随本 probe 自身完成路径。本体一次真挂载腿。
+    func runPlaySelectedProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("253-mixrefresh-restored", retries: 7200) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        let preTab = player.selectedTab
+        player.harnessSeedShuffleQueue()
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.harnessLibrarySelectDrill = true
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("play selected probe library drill queue=\(player.queue.count) tab=library")
+        print("HARNESS playSelectedProbe: library multiselect up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "254-play-selected")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("254-play-selected") { cont.resume() }
+        }
+        // 功能腿: 61 同源重算契约——与曲库菜单动作同一投影
+        // (visibleLibraryIndices 默认序), 前两行经 playTracks 接管队列
+        // (真 cid 挂载), 播放选中即接管非分叉。
+        let visible = player.visibleLibraryIndices()
+        let batch = visible.prefix(2).map { player.libraryTracks[$0] }
+        await player.playTracks(batch)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        player.note("play selected probe batch=\(batch.count) queue=\(player.queue.count)/\(player.queueIndex) track=\(player.track.title) expected=2/2/0/row0")
+        print("HARNESS playSelectedProbe: batch=\(batch.count) queue=\(player.queue.count) index=\(player.queueIndex) title=\(player.track.title)"); fflush(stdout)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // 拍2: 歌单面——当前队列 (2 行) 存为演练歌单, 31 drill 进歌单
+        // 多选, 冻结勾圈+批量 pills (播放选中同位住菜单首位)。
+        let seedName = "播放选中演练"
+        player.harnessPlaylistSelectDrill = true
+        player.harnessPlaylistDetailName = seedName
+        player.saveQueueAsPlaylist(named: seedName)
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.note("play selected probe playlist rows=\(player.playlistTracks(name: seedName).count) expected=2")
+        print("HARNESS playSelectedProbe: playlist multiselect rows=\(player.playlistTracks(name: seedName).count), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "254-play-selected-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("254-play-selected-2") { cont.resume() }
+        }
+        // 还原净零: 歌单删 (31 同构), 双 drill 归 false, tab 回 253 快照,
+        // 队列走 harnessRestoreQueue——播放态随之回免挂流形状。
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.deletePlaylist(seedName)
+        player.harnessPlaylistSelectDrill = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessLibrarySelectDrill = false
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        player.isLibraryPresented = preTab == .library
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS playSelectedProbe: restored queue=\(player.queue.count) index=\(player.queueIndex) tab=\(player.selectedTab)"); fflush(stdout)
+        player.note("play selected probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "254-play-selected-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 253 移交入本 probe 自身完成路径。
         TestHarness.finishSmoke()
     }
 

@@ -1007,6 +1007,19 @@ struct PlaylistDetailView: View {
             .disabled(visibleIDs.isEmpty)
             Spacer()
             Menu {
+                // feat 254: the multiselect's 播放选中 — YTM's batch Play,
+                // the first action in its multiselect menu. The checked rows
+                // take over the queue in the playlist's stored order through
+                // the same playTracks entry the row taps use, so playback
+                // never forks into a derived queue.
+                Button {
+                    let selected = selection.intersection(visibleIDs)
+                    let chosen = tracks.filter { selected.contains($0.mediaID) }
+                    Task { await player.playTracks(chosen) }
+                    exitSelection()
+                } label: {
+                    Label("播放选中", systemImage: "play.circle")
+                }
                 Button {
                     let selected = selection.intersection(visibleIDs)
                     let chosen = tracks.filter { selected.contains($0.mediaID) }
