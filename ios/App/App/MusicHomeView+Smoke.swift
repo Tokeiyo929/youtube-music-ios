@@ -1361,6 +1361,12 @@ extension MusicHomeView {
             // 拍3 证还原净零。门走 238 restored marker。
             print("HARNESS newPostTapProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runNewPostTapProbe() }
+        }, likedAlbumProbe: {
+            // 241-album (feat 241 专辑收藏) 尾窗: 240 移交链尾后的纯本
+            // 地存储窗——收/取消双拍走 toggleLikedAlbum 模型方法, 判据
+            // 走快照镜像。门走 240 restored marker。
+            print("HARNESS likedAlbumProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLikedAlbumProbe() }
         })
     }
 
@@ -9418,7 +9424,55 @@ extension MusicHomeView {
         let cleared = player.presentedSheet == nil
         player.note("tap probe restored cleared=" + String(cleared) + " expected cleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "240-tap-restored")
-        // Single finisher rule: chain tail moved here from 238.
+    }
+
+    // feat 241 专辑收藏 (liked albums) 净零探测——纯本地存储域零网络
+    // 零挂载 (LocalLikedAlbumStore 直存直读, 走模型方法 toggleLikedAlbum
+    // 带动镜像): 跨 launch 残留先逐名摘净 (判据隐含空集前提), 拍1 收
+    // SeedAlbum 判快照恰单行落位, 拍2 再翻取消判快照回空 (取消不残留),
+    // 还原镜像与存储读侧双空盖 al 三键。
+    func runLikedAlbumProbe() async {
+        // 链门: 240 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS likedAlbumProbe: waiting for 240 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("240-tap-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: store 逐名摘净再开拍 (覆盖语义非叠加)。
+        for stale in player.likedAlbumNames {
+            player.toggleLikedAlbum(stale)
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 收藏 SeedAlbum——判 favored=true 且快照恰单行 (ASCII 种
+        // 名防 CJK 截断; 返回真态与快照同证落位)。
+        let favored = player.toggleLikedAlbum("SeedAlbum")
+        let names1 = player.likedAlbumNames
+        let liked1 = favored && names1 == ["SeedAlbum"]
+        player.note("album like favored=" + String(favored) + " names=" + names1.joined(separator: ",") + " liked=" + String(liked1) + " expected names=SeedAlbum")
+        TestHarness.writeMarker(mode: "smoke", name: "241-album")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("241-album") { cont.resume() }
+        }
+        // 拍2: 再翻取消——判 refavored=false 且快照回空 (取消不残留,
+        // 无幽灵行)。
+        let refavored = player.toggleLikedAlbum("SeedAlbum")
+        let names2 = player.likedAlbumNames
+        let unliked2 = !refavored && names2.isEmpty
+        player.note("album unlike refavored=" + String(refavored) + " namesEmpty=" + String(names2.isEmpty) + " unliked=" + String(unliked2) + " expected empty=true")
+        TestHarness.writeMarker(mode: "smoke", name: "241-album-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("241-album-2") { cont.resume() }
+        }
+        // 还原净零: 快照与存储读侧双空盖 al 三键 allCleared。
+        let storeEmpty = LocalLikedAlbumStore.likedNames().isEmpty
+        let allCleared = player.likedAlbumNames.isEmpty && storeEmpty
+        player.note("album probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "241-album-restored")
+        // Single finisher rule: chain tail moved here from 240.
         TestHarness.finishSmoke()
     }
 

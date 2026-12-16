@@ -711,6 +711,61 @@ enum LocalLikeStore {
     }
 }
 
+/// feat 241 专辑收藏 (YTM 已点赞专辑): the same device-side persistence
+/// family as LocalLikeStore, keyed by album name instead of bvid — an
+/// album here is a derived grouping (PlaybackState.albumGroups over the
+/// library's album field), so the store holds bare names and stale
+/// entries (an album later removed from the library) stay listed with a
+/// zero count, mirroring the liked-songs orphan-row tolerance.
+enum LocalLikedAlbumStore {
+    static let storageKey = "local_liked_albums"
+
+    static func isLiked(_ name: String, defaults: UserDefaults = .standard) -> Bool {
+        likedNames(defaults: defaults).contains(name)
+    }
+
+    /// 收藏的纯函数：空白名不收（与 LocalLikeStore 的 add 同门），新名
+    /// 置顶（最新收藏在最上，与点赞页同序），重复收藏不挪位。
+    static func upserting(_ name: String, into names: [String]) -> [String] {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return names }
+        if names.first == trimmed { return names }
+        return [trimmed] + names.filter { $0 != trimmed }
+    }
+
+    /// 取消收藏的纯函数：缺席名原样返回，重放一次移出不炸不碰邻行。
+    static func removing(_ name: String, from names: [String]) -> [String] {
+        guard names.contains(name) else { return names }
+        var names = names
+        names.removeAll { $0 == name }
+        return names
+    }
+
+    /// 有序读：新收藏在前，防御外界写坏的空串条目不落行。
+    static func likedNames(defaults: UserDefaults = .standard) -> [String] {
+        (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty }
+    }
+
+    /// Flips the album's heart and reports the new state. No-op flips
+    /// (blank name) leave the store untouched and report "not liked".
+    @discardableResult
+    static func toggle(_ name: String, defaults: UserDefaults = .standard) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let names = likedNames(defaults: defaults)
+        let wasLiked = names.contains(trimmed)
+        let updated = wasLiked ? removing(trimmed, from: names) : upserting(trimmed, into: names)
+        guard updated != names else { return wasLiked }
+        defaults.set(updated, forKey: storageKey)
+        return !wasLiked
+    }
+
+    /// 清空(测试入口防御用)。
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// feat 186 识曲历史: every recognition attempt lands here — searchable
 /// matches AND failures, the point of the list is "what did I try to
 /// identify". Per-entry JSON blob storage with tolerant per-row decode

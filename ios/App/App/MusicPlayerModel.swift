@@ -503,6 +503,7 @@ final class MusicPlayerModel {
         blockedArtists = LocalBlockedArtistStore.blockedArtists()
         followedArtists = LocalFollowedArtistStore.followedArtists()
         favoriteComments = LocalFavoriteCommentStore.records()
+        likedAlbumNames = LocalLikedAlbumStore.likedNames()
         recentBvids = LocalPlayHistory.recentBvids()
         lastPlayedTable = LocalPlayHistory.all()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
@@ -4055,6 +4056,19 @@ final class MusicPlayerModel {
         return favored
     }
 
+    /// feat 241 专辑收藏: flips the album's heart and mirrors the store —
+    /// the album detail page's heart pill and the library albums page's
+    /// 已收藏 section both read this snapshot, same contract as the
+    /// comment-bookmark toggle above. Pure local persistence: no network
+    /// leg, albums live only on this device.
+    @discardableResult
+    func toggleLikedAlbum(_ name: String) -> Bool {
+        let favored = LocalLikedAlbumStore.toggle(name)
+        likedAlbumNames = LocalLikedAlbumStore.likedNames()
+        note("album like \(favored) \(name)")
+        return favored
+    }
+
     /// feat 193 举报评论: fire-and-forget 转接 BiliDirect.reportComment，
     /// 三态归一人话文案回给 CommentsView 的 sheet 级回执行。举报没有
     /// 本地状态镜像，拒单无回退面；note 链保持诊断一致性。
@@ -4276,6 +4290,10 @@ final class MusicPlayerModel {
     /// observes the bookmark toggle — the comments sheet's favorites tab
     /// reads this snapshot, same contract as the mirrors above.
     private(set) var favoriteComments: [FavoriteComment] = []
+    /// feat 241 专辑收藏: mirrors LocalLikedAlbumStore so SwiftUI observes
+    /// the album heart — the album detail pill and the library albums
+    /// page's 已收藏 section both read this, same contract as above.
+    private(set) var likedAlbumNames: [String] = []
     /// feat 49 画面比例: the fullscreen controls' gravity chip ("适应全屏" /
     /// "裁切填充"). Seeds sanitize whatever UserDefaults holds, so a
     /// mangled stored value opens at the fit default.

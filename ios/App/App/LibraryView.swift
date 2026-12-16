@@ -777,6 +777,23 @@ struct AlbumDetailView: View {
                             .background(.quaternary, in: Capsule())
                         }
                         .disabled(indices.isEmpty)
+                        // feat 241 专辑收藏: the album heart (YTM's album-page
+                        // like). Never disabled on an empty album — liking is a
+                        // durable preference that survives the album leaving
+                        // the library, so the pill stays live here.
+                        Button {
+                            player.toggleLikedAlbum(name)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: player.likedAlbumNames.contains(name) ? "heart.fill" : "heart")
+                                Text(player.likedAlbumNames.contains(name) ? "已收藏" : "收藏")
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(.quaternary, in: Capsule())
+                        }
                     }
                 }
                 ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
@@ -1211,18 +1228,37 @@ struct LibraryAlbumsPage: View {
         PlaybackState.albumGroups(albums: player.libraryTracks.map(\.album))
     }
 
+    /// feat 241 已收藏专辑的曲数速查：albumGroups 保证组名唯一，字典
+    /// 安全；收藏的专辑后来从曲库消失时计数落 0，行仍保留（孤儿容忍
+    /// 与点赞页同门）。
+    private var counts: [String: Int] {
+        Dictionary(uniqueKeysWithValues: groups.map { ($0.name, $0.count) })
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                ForEach(groups, id: \.name) { group in
-                    LibraryGroupRow(icon: "square.stack", name: group.name, count: group.count) {
-                        albumDetailName = group.name
-                        isAlbumDetailPresented = true
+                if !player.likedAlbumNames.isEmpty {
+                    Section("已收藏") {
+                        ForEach(player.likedAlbumNames, id: \.self) { liked in
+                            LibraryGroupRow(icon: "heart.fill", name: liked, count: counts[liked] ?? 0) {
+                                albumDetailName = liked
+                                isAlbumDetailPresented = true
+                            }
+                        }
+                    }
+                }
+                Section {
+                    ForEach(groups, id: \.name) { group in
+                        LibraryGroupRow(icon: "square.stack", name: group.name, count: group.count) {
+                            albumDetailName = group.name
+                            isAlbumDetailPresented = true
+                        }
                     }
                 }
             }
             .overlay {
-                if groups.isEmpty {
+                if groups.isEmpty && player.likedAlbumNames.isEmpty {
                     ContentUnavailableView("暂无专辑", systemImage: "square.stack",
                                            description: Text("播放中的曲目会按专辑归到这里"))
                 }

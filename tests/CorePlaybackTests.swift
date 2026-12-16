@@ -83,6 +83,7 @@ struct CorePlaybackTests {
         localPlayCounterChecks()
         playCountPullChecks()
         localLikeStoreChecks()
+        likedAlbumStoreChecks()
         likeUpsertingChecks()
         likeOrderChecks()
         localBiliFavStoreChecks()
@@ -392,6 +393,39 @@ struct CorePlaybackTests {
         LocalLikeStore.toggle("BV11113zgENH", defaults: defaults)
         precondition(LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "likes are per-track")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "other track's like stays independent")
+    }
+
+    /// feat 241 Liked-album store: the album-name twin of the like store —
+    /// toggling flips the heart and persists the name, blank/padded names
+    /// are inert or land trimmed, the newest like tops the order with a
+    /// re-like lifting the row, and a corrupted blank entry never lands
+    /// a row on read.
+    static func likedAlbumStoreChecks() {
+        let suite = "coretest.likedalbums.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!LocalLikedAlbumStore.isLiked("夜曲", defaults: defaults), "a fresh album starts unliked")
+        precondition(LocalLikedAlbumStore.toggle("夜曲", defaults: defaults), "the first toggle likes the album")
+        precondition(LocalLikedAlbumStore.isLiked("夜曲", defaults: defaults), "the like persists in the store")
+        precondition(!LocalLikedAlbumStore.toggle("夜曲", defaults: defaults), "a second toggle unlikes")
+        precondition(!LocalLikedAlbumStore.isLiked("夜曲", defaults: defaults))
+        precondition(!LocalLikedAlbumStore.toggle("", defaults: defaults), "a blank name is inert")
+        precondition(!LocalLikedAlbumStore.toggle("   ", defaults: defaults), "a whitespace name is inert")
+        precondition(LocalLikedAlbumStore.likedNames(defaults: defaults).isEmpty, "inert toggles leave no rows")
+        LocalLikedAlbumStore.toggle("七里香", defaults: defaults)
+        LocalLikedAlbumStore.toggle("范特西", defaults: defaults)
+        precondition(LocalLikedAlbumStore.likedNames(defaults: defaults) == ["范特西", "七里香"], "newest like sits first")
+        LocalLikedAlbumStore.toggle("七里香", defaults: defaults)
+        precondition(LocalLikedAlbumStore.likedNames(defaults: defaults) == ["七里香", "范特西"], "a re-like lifts the row to the top")
+        precondition(LocalLikedAlbumStore.upserting("", into: ["A", "B"]) == ["A", "B"], "upserting a blank name is inert")
+        precondition(LocalLikedAlbumStore.upserting("A", into: ["A", "B"]) == ["A", "B"], "re-upserting the top row is a no-op")
+        precondition(LocalLikedAlbumStore.removing("X", from: ["A", "B"]) == ["A", "B"], "removing an absent name is a no-op")
+        precondition(LocalLikedAlbumStore.toggle("  告白气球  ", defaults: defaults), "a padded name still toggles")
+        precondition(LocalLikedAlbumStore.isLiked("告白气球", defaults: defaults), "the padded input lands as its trimmed key")
+        defaults.set(["", "X"], forKey: LocalLikedAlbumStore.storageKey)
+        precondition(LocalLikedAlbumStore.likedNames(defaults: defaults) == ["X"], "a corrupted blank entry never lands a row")
     }
 
     /// Like-ingest pure function (upserting): blank keys pass through,
