@@ -9627,7 +9627,7 @@ extension MusicHomeView {
         }
         // 还原净零: 双臂全摘, deadline 归 nil, 指示行消失。
         player.setStopAfterTrack(false)
-        player.setSleepTimer(nil)
+        player.setSleepTimer(minutes: nil)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let allRestored = player.sleepDeadline == nil && player.isStopAfterTrackArmed == false && !player.isSleepTimerArmed && player.presentedSheet == nil
         player.note("sleeptimer probe restored allRestored=" + String(allRestored) + " expected allRestored=true")
