@@ -3985,7 +3985,7 @@ struct CorePlaybackTests {
     /// 组合层钉测: ListeningReport init 把 20 个统计面从 ListenStats 纯函数
     /// 组装进一个快照, 串位 bug (artist 填成 album、minutes 漏映射 duration、
     /// 组合常量写死) 只有组合层能抓。
-    func listeningReportChecks() {
+    static func listeningReportChecks() {
         // 三条收听: x 播 2 次 90s, y 播 1 次 30s, z 播 1 次 0s(零时长不进 minutes)
         let counts = ["x": 2, "y": 1, "z": 1]
         let dayA = Date(timeIntervalSince1970: 1_796_115_600) // 2026-12-01 09:00 UTC
@@ -4027,8 +4027,11 @@ struct CorePlaybackTests {
                      "duration 逐行落位: \(r.allRows.map(\.duration))")
         precondition(r.allRows[2].title == "" && r.allRows[2].artist == "CZ",
                      "空标题原样传递不走 fallback: \(r.allRows[2])")
-        precondition(r.artists == [("AR", 2), ("BY", 1), ("CZ", 1)], "艺人榜: \(r.artists)")
-        precondition(r.albums == [("AL", 2), ("AA", 1), ("BL", 1)], "专辑榜与艺人榜序不同(串位可检): \(r.albums)")
+        // 元组数组不 Equatable, 降级成 "name:count" 拼串逐项对齐
+        precondition(r.artists.map { "\($0.name):\($0.count)" } == ["AR:2", "BY:1", "CZ:1"],
+                     "艺人榜: \(r.artists)")
+        precondition(r.albums.map { "\($0.name):\($0.count)" } == ["AL:2", "AA:1", "BL:1"],
+                     "专辑榜与艺人榜序不同(串位可检): \(r.albums)")
         precondition(r.countBuckets == [2, 1, 0, 0], "播放数桶: \(r.countBuckets)")
         precondition(r.uniqueTracks == 3, "去重曲目 3: \(r.uniqueTracks)")
         precondition(r.csv.hasPrefix("title,artist,plays,bvid") && r.csv.contains("Tx,AR,2,x")
