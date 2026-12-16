@@ -120,6 +120,7 @@ struct CorePlaybackTests {
         storeDeduplicateChecks()
         localLikeRemoteMergeChecks()
         seedIfEmptyChecks()
+        likeAddChecks()
         playlistPinChecks()
         batchLikeChecks()
         likedMergeChecks()
@@ -4399,6 +4400,35 @@ struct CorePlaybackTests {
         precondition(BiliSessdataKey.seedIfEmpty(storageKey: "coretest.seed.b", baked: "", defaults: defaults) == false,
                      "a blank baked value is inert even before the argument gate")
         precondition(defaults.string(forKey: "coretest.seed.b") == nil, "the blank seeding wrote nothing")
+    }
+
+    /// LocalLikeStore.add is the batch like entry: additions land in
+    /// reversed row order (the last picked row leads), blank rows and
+    /// in-batch repeats drop before the write, and a nil title never
+    /// touches an existing snapshot because upgradeTitles blanks are
+    /// filtered. Re-adding stored keys is a no-op write.
+    static func likeAddChecks() {
+        let suite = "coretest.likeadd.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalLikeStore.ordered(defaults: defaults).isEmpty, "a fresh like store is empty")
+
+        LocalLikeStore.add([("C", "三"), ("B", "二")], defaults: defaults)
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["B", "C"], "the last picked row leads the batch")
+        let titles = defaults.object(forKey: LocalLikeStore.titlesKey) as? [String: String] ?? [:]
+        precondition(titles["B"] == "二" && titles["C"] == "三", "batch titles ride along with the write")
+
+        defaults.set(["X"], forKey: LocalLikeStore.storageKey)
+        LocalLikeStore.add([("", "空"), ("A", nil), ("A", "重")], defaults: defaults)
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["A", "X"], "a blank row drops and only one A survives the in-batch repeat")
+        let titles2 = defaults.object(forKey: LocalLikeStore.titlesKey) as? [String: String] ?? [:]
+        precondition(titles2["A"] == nil, "a nil title never plants a blank snapshot")
+
+        let before = LocalLikeStore.ordered(defaults: defaults)
+        LocalLikeStore.add([("A", "新"), ("X", "新")], defaults: defaults)
+        precondition(LocalLikeStore.ordered(defaults: defaults) == before, "re-adding stored keys changes nothing")
     }
 
     /// Playlist pinning (feat 70's 置顶): pinned lists lead the read with
