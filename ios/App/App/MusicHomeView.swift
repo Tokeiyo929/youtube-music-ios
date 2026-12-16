@@ -696,7 +696,9 @@ struct MusicHomeView: View {
                     .padding(.horizontal, PlayerStyle.sidePadding)
                     #if DEBUG
                     .onAppear { TestHarness.detailOwnerTrigger = { openOwnerSpace() } }
-                    .onDisappear { TestHarness.detailOwnerTrigger = nil }
+                        .onDisappear { TestHarness.detailOwnerTrigger = nil }
+                    #endif
+                    #if DEBUG
                     Text(player.diagnostics)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.45))
