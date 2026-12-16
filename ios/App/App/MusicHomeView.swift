@@ -1204,8 +1204,18 @@ struct MusicHomeView: View {
 
     private func playbackControls(compact: Bool) -> some View {
         VStack(spacing: 2) {
-            ScrubSlider(model: player)
-                .padding(.horizontal, PlayerStyle.sidePadding)
+            // feat 258 可见跳秒 (YTM 的 on-screen skip face): 夹持进度条
+            // 两侧, 接线既有 seekRelative——锁屏/耳机 skip command、视频
+            // 封面双击、iPad 键盘、滑杆 accessibility 四条不可见面同源。
+            // 无时长面置灰, seekRelative 内部 duration guard 同门。
+            HStack(spacing: 4) {
+                controlButton("gobackward.10", label: "快退 10 秒", active: player.duration > 0, iconSize: 18) { player.seekRelative(-10) }
+                    .disabled(player.duration == 0)
+                ScrubSlider(model: player)
+                controlButton("goforward.10", label: "快进 10 秒", active: player.duration > 0, iconSize: 18) { player.seekRelative(10) }
+                    .disabled(player.duration == 0)
+            }
+            .padding(.horizontal, PlayerStyle.sidePadding)
             HStack(spacing: 0) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                     .accessibilityValue(player.isShuffle ? "开启" : "关闭")
@@ -1226,13 +1236,13 @@ struct MusicHomeView: View {
         }
     }
 
-    private func controlButton(_ symbol: String, label: String, active: Bool = true, action: @escaping () -> Void) -> some View {
+    private func controlButton(_ symbol: String, label: String, active: Bool = true, iconSize: CGFloat = 22, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
             action()
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 22, weight: .medium))
+                .font(.system(size: iconSize, weight: .medium))
                 .foregroundStyle(active ? Color.white : Color.white.opacity(0.42))
                 .frame(width: 44, height: 44)
         }
