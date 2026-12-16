@@ -209,14 +209,15 @@ struct LibraryStatsPage: View {
                     }
                     // feat 231 收听纪录: 全史最高单日/单月双行, 无窗口截
                     // 断——与 trend 家族(只看今天往前)的差别就是这条。233
-                    // 补首听第三行 (YTM "Listening since" 对等面)。
+                    // 补首听第三行, 236 补末听第四行 (镜像面)。
                     if let record = player.listenStatsBusiestDay {
                         StatsRecordCard(
                             dayText: recordText(record.day, unit: .day),
                             dayCount: record.count,
                             monthText: player.listenStatsBusiestMonth.map { recordText($0.monthStart, unit: .month) } ?? "",
                             monthCount: player.listenStatsBusiestMonth?.count ?? 0,
-                            firstText: player.listenStatsFirstListen.map { recordText($0, unit: .year) })
+                            firstText: player.listenStatsFirstListen.map { recordText($0, unit: .year) },
+                            lastText: player.listenStatsLastListen.map { recordText($0, unit: .year) })
                     }
                     // feat 232 收听概览: 跨度/曲种/日均三格全景——跨度全
                     // 史不截断 (空洞不裁, 与 228 streakDays 的连续相对),
@@ -531,14 +532,15 @@ private struct StatsMonthTrendCard: View {
 }
 
 /// feat 231 收听纪录卡: 全史最忙单日/单月两行, 无窗口截断。233 补首听
-/// 第三行 (首听存在时才有)。格式走 Calendar 组件反推 (无 DateFormatter),
-/// 与月份标签同门。
+/// 第三行, 236 补末听第四行 (firstListen 的镜像——起点之后回答终点)。
+/// 格式走 Calendar 组件反推 (无 DateFormatter), 与月份标签同门。
 private struct StatsRecordCard: View {
     let dayText: String
     let dayCount: Int
     let monthText: String
     let monthCount: Int
     let firstText: String?
+    let lastText: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -608,6 +610,28 @@ private struct StatsRecordCard: View {
                     Spacer()
                 }
             }
+            if let last = lastText {
+                // feat 236 末听行: 首听行的镜像面——回答「最近哪天还听」,
+                // 同无计数徽章。
+                Divider()
+                HStack(spacing: 12) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 18))
+                        .foregroundStyle(PlayerStyle.muted)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("末听于")
+                            .font(.system(size: 12))
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text(last)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    Spacer()
+                }
+            }
         }
         .padding(16)
         .background(PlayerStyle.surface)
@@ -617,7 +641,7 @@ private struct StatsRecordCard: View {
 
 /// Record card date spellings from Calendar components: 「M月d日」 for the
 /// day row, 「yyyy年M月」 for the month row and 「yyyy年M月d日」 for the
-/// first-listen row (feat 233).
+/// first-listen (feat 233) and last-listen (feat 236) rows.
 private func recordText(_ date: Date, unit: Calendar.Component) -> String {
     let cal = Calendar.current
     if unit == .day {

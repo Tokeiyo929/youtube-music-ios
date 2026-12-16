@@ -453,6 +453,14 @@ enum ListenStats {
     static func firstListen(history: [String: Double], calendar: Calendar = .current) -> Date? {
         history.values.map({ calendar.startOfDay(for: Date(timeIntervalSince1970: $0)) }).min()
     }
+
+    /// feat 236 最近收听: 全史最新一条 history 条目的自然日, 空集 nil。
+    /// 与 233 firstListen 互为镜像——firstListen 取最小戳看起点,
+    /// lastListen 取最大戳看终点; 逐条 startOfDay 后再取 max, 并列同刻
+    /// 同格只回一个, 不重复数同日多枚。
+    static func lastListen(history: [String: Double], calendar: Calendar = .current) -> Date? {
+        history.values.map({ calendar.startOfDay(for: Date(timeIntervalSince1970: $0)) }).max()
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

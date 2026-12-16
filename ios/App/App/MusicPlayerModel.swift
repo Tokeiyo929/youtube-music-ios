@@ -2624,6 +2624,11 @@ final class MusicPlayerModel {
     var listenStatsFirstListen: Date? {
         ListenStats.firstListen(history: LocalPlayHistory.all())
     }
+    /// feat 236 最近收听: 全史最新一条播放的自然日, 与统计页同真源同链,
+    /// 序列化交纯函数 (firstListen 的镜像面)。
+    var listenStatsLastListen: Date? {
+        ListenStats.lastListen(history: LocalPlayHistory.all())
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5393,6 +5398,18 @@ final class MusicPlayerModel {
             forKey: LocalPlayHistory.storageKey)
     }
 
+    /// 236 拍2 前置: 摘今天那枚重种仅昨天 (233 SeedTrendOne 的镜像——
+    /// firstListen 判起点吃「仅今天」, lastListen 判终点要「仅昨天」才有
+    /// 差分; 同不触 capture 键, restore 仍走快照写回)。
+    func harnessSeedTrendYesterday() {
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: Date())
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: dayStart)!
+        UserDefaults.standard.set(
+            ["BV1FT30TRENb2": yesterday.addingTimeInterval(10 * 3600).timeIntervalSince1970],
+            forKey: LocalPlayHistory.storageKey)
+    }
+
     func harnessRestoreTrend() {
         let defaults = UserDefaults.standard
         if let data = defaults.data(forKey: "harness_trend_capture"),
@@ -5586,6 +5603,13 @@ final class MusicPlayerModel {
     var harnessAlbumsOut = ""
     var harnessAlbumsFired = ""
 
+    /// 236 火种三键: lastListen 尾窗同门 (211/226/…/233/234 同契约)——
+    /// 探针写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显
+    /// 供 ack 门核对。名字跨启动固定。
+    var harnessLastListenFire = ""
+    var harnessLastListenOut = ""
+    var harnessLastListenFired = ""
+
     /// 234 火种裁决: 合成库三行双专辑 (Alpha 桶 abv0:3+abv1:2 折 5,
     /// Beta 桶 bbv0:1) + playCounts 整库替换同 232 门——「abshot」判两
     /// 桶顶 5,「abone」判摘 Beta 缩单桶顶 2 (计数跟随非粘连)。
@@ -5596,6 +5620,25 @@ final class MusicPlayerModel {
             return (bins.count == 2 && bins.first?.count == 5) ? "ab:2:5" : "ab:\(bins.count):\(bins.first?.count ?? 0)"
         case "abone":
             return (bins.count == 1 && bins.first?.count == 2) ? "ab:1:2" : "ab:\(bins.count):\(bins.first?.count ?? 0)"
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 236 火种裁决: lastListen 与今天自然日的差 (天)——「llshot」判两枚
+    /// 种子 (今昨各一) 的最新一条=今天差 0,「llone」判摘今天重种仅昨天
+    /// 差 1 (跟随非粘连); 零命 ll:none (空集) 与真历史污染 ll:d2+ 之外的
+    /// 形状, 判值不判具体日期跨日界免疫。
+    func harnessLastListenOutcome(_ fire: String) -> String {
+        let today = Calendar.current.startOfDay(for: Date())
+        let diff = listenStatsLastListen.flatMap { last in
+            Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: last), to: today).day
+        }
+        switch fire {
+        case "llshot":
+            return diff == 0 ? "ll:0" : (diff.map { "ll:d\($0)" } ?? "ll:none")
+        case "llone":
+            return diff == 1 ? "ll:1" : (diff.map { "ll:d\($0)" } ?? "ll:none")
         default:
             return "unknown"
         }

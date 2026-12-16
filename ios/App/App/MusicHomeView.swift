@@ -170,148 +170,7 @@ struct MusicHomeView: View {
             CoverZoomViewer()
         }
         #if DEBUG
-        .onChange(of: player.isLyricsPresented) { _, up in
-            print("HARNESS onChange lyrics: \(up)"); fflush(stdout)
-        }
-        .onChange(of: player.harnessSmartFire) { _, fire in
-            // 221 火种同门:「like:bvid」消费走 toggleLike 真路径 (曲库行
-            // 点赞同门, 智能下载腿由 toggleLike 内部点亮→Out 回写计划行
-            // 数), 「toggle」消费走开关绑定同门 (didSet 持久化→Out 回写
-            // on/off)。挂根层——两腿真路径分属曲库行与设置开关, 探针不
-            // 开页也能命中。Fired 回显后同刻清空防重复。
-            guard !fire.isEmpty else { return }
-            player.harnessSmartFired = fire
-            if fire == "toggle" {
-                player.isSmartDownloadsOn.toggle()
-            } else if fire.hasPrefix("like:") {
-                player.toggleLike(bvid: String(fire.dropFirst("like:".count)))
-            }
-            player.harnessSmartFire = ""
-        }
-        .onChange(of: player.harnessNotifyFire) { _, fire in
-            // 222 火种同门:「finished:total[:title]」消费走 notifyDownload 真
-            // 路径 (批下载收尾同门: downloadNotifyBody 纯函数出文案→Out 回写
-            // posted:body→DownloadNotifier post)。挂根层——通知面无页可开,
-            // 探针不开页也能命中。Fired 回显后同刻清空。
-            guard !fire.isEmpty else { return }
-            player.harnessNotifyFired = fire
-            player.consumeHarnessNotifyFire(fire)
-            player.harnessNotifyFire = ""
-        }
-        .onChange(of: player.harnessOrphanFire) { _, fire in
-            // 224 火种同门:「orphans」→ refresh 后按 cacheOrphanBvids 计数
-            // 写 Out=orphans:N (检测真源),「clean」走 cleanOrphanCache 真路
-            // 径 (CacheView 菜单清理项同门) 写 Out=cleaned:N。挂根层——清理
-            // 面无页可开, 探针不开页也能命中。Fired 回显后同刻清空。
-            guard !fire.isEmpty else { return }
-            player.harnessOrphanFired = fire
-            player.refreshCacheStats()
-            if fire == "clean" {
-                player.harnessOrphanOut = "cleaned:\(player.cleanOrphanCache())"
-            } else {
-                player.harnessOrphanOut = "orphans:\(player.cacheOrphanBvids.count)"
-            }
-            player.harnessOrphanFire = ""
-        }
-        .onChange(of: player.harnessCSVFire) { _, fire in
-            // 226 火种同门:「csvplain」/「csvesc」对 statsCSVText 真源
-            // 逐字 contains 写 Out=plain:N/esc:N。挂根层——统计页导出面
-            // 无页可开, 探针不开页也能命中。Fired 回显后同刻清空防重复。
-            guard !fire.isEmpty else { return }
-            player.harnessCSVFired = fire
-            player.harnessCSVOut = player.harnessCSVOutcome(fire)
-            player.harnessCSVFire = ""
-        }
-        .onChange(of: player.harnessHeatmapFire) { _, fire in
-            // 227 火种同门:「heathot」/「heatone」对 listenStatsHourBins
-            // 真源判非零格数与计数, 写 Out=hh:格:枚。挂根层——统计页面
-            // 无页可开, 探针不开页也能命中 (226 同门)。Fired 回显后同刻
-            // 清空防重复 (211 火种同门)。
-            guard !fire.isEmpty else { return }
-            player.harnessHeatmapFired = fire
-            player.harnessHeatmapOut = player.harnessHeatmapOutcome(fire)
-            player.harnessHeatmapFire = ""
-        }
-        .onChange(of: player.harnessTrendFire) { _, fire in
-            // 228 火种同门:「trendhot」/「trendone」对 listenStatsDayTrend
-            // 与 listenStatsStreakDays 真源判形状, 写 Out=dd:格:枚:连。
-            // 挂根层——统计页面无页可开, 探针不开页也能命中 (226/227
-            // 同门)。Fired 回显后同刻清空防重复 (211 火种同门)。
-            guard !fire.isEmpty else { return }
-            player.harnessTrendFired = fire
-            player.harnessTrendOut = player.harnessTrendOutcome(fire)
-            player.harnessTrendFire = ""
-        }
-        .onChange(of: player.harnessWeekdayFire) { _, fire in
-            // 229 火种同门:「weekdayhot」/「weekdayone」对
-            // listenStatsWeekdayBins 真源判形状, 写 Out=wd:格:枚。
-            // 挂根层——统计页面无页可开, 探针不开页也能命中 (226/227/
-            // 228 同门)。Fired 回显后同刻清空防重复 (211 火种同门)。
-            guard !fire.isEmpty else { return }
-            player.harnessWeekdayFired = fire
-            player.harnessWeekdayOut = player.harnessWeekdayOutcome(fire)
-            player.harnessWeekdayFire = ""
-        }
-        .onChange(of: player.harnessMonthFire) { _, fire in
-            // 230 火种同门:「monthhot」/「monthone」对
-            // listenStatsMonthBins 真源判形状, 写 Out=mm:格:枚。
-            // 挂根层——统计页面无页可开, 探针不开页也能命中 (226/227/
-            // 228/229 同门)。Fired 回显后同刻清空防重复 (211 火种同门)。
-            guard !fire.isEmpty else { return }
-            player.harnessMonthFired = fire
-            player.harnessMonthOut = player.harnessMonthOutcome(fire)
-            player.harnessMonthFire = ""
-        }
-        .onChange(of: player.harnessRecordsFire) { _, fire in
-            // 231 火种同门:「recordshot」/「recordone」对
-            // listenStatsBusiestDay/BusiestMonth 双真源判形状, 写
-            // Out=rr:日枚:月枚。挂根层——探针不开页也能命中 (211/226/
-            // 227/228/229/230 同门)。Fired 回显后同刻清空防重复。
-            guard !fire.isEmpty else { return }
-            player.harnessRecordsFired = fire
-            player.harnessRecordsOut = player.harnessRecordsOutcome(fire)
-            player.harnessRecordsFire = ""
-        }
-        .onChange(of: player.harnessOverviewFire) { _, fire in
-            // 232 火种同门:「ovshot」/「ovone」对 listenStatsListeningDays/
-            // UniqueTracks/DailyAverage 三真源判形状, 写 Out=ov:跨:种:均。
-            // 挂根层——探针不开页也能命中 (211/226/227/228/229/230/231
-            // 同门)。Fired 回显后同刻清空防重复。
-            guard !fire.isEmpty else { return }
-            player.harnessOverviewFired = fire
-            player.harnessOverviewOut = player.harnessOverviewOutcome(fire)
-            player.harnessOverviewFire = ""
-        }
-        .onChange(of: player.harnessFirstListenFire) { _, fire in
-            // 233 火种同门:「flshot」/「flone」对 listenStatsFirstListen
-            // 真源判形状, 写 Out=fl:跨天数。挂根层——探针不开页也能命中
-            // (211/226/227/228/229/230/231/232 同门)。Fired 回显后同刻清
-            // 空防重复。
-            guard !fire.isEmpty else { return }
-            player.harnessFirstListenFired = fire
-            player.harnessFirstListenOut = player.harnessFirstListenOutcome(fire)
-            player.harnessFirstListenFire = ""
-        }
-        .onChange(of: player.harnessAlbumsFire) { _, fire in
-            // 234 火种同门:「abshot」/「abone」对 listenStatsAlbums 真源
-            // 判形状, 写 Out=ab:张:顶。挂根层——探针不开页也能命中
-            // (211/226/227/228/229/230/231/232/233 同门)。Fired 回显后同
-            // 刻清空防重复。
-            guard !fire.isEmpty else { return }
-            player.harnessAlbumsFired = fire
-            player.harnessAlbumsOut = player.harnessAlbumsOutcome(fire)
-            player.harnessAlbumsFire = ""
-        }
-        .onChange(of: player.harnessCountFire) { _, fire in
-            // 235 火种同门:「cbshot」/「cbone」对 listenStatsCountBuckets
-            // 真源判四格形状, 写 Out=cb:1次:2次:3-5:6+。挂根层——探针不开
-            // 页也能命中 (211/226/…/234 同门)。Fired 回显后同刻清空防重复。
-            guard !fire.isEmpty else { return }
-            player.harnessCountFired = fire
-            player.harnessCountOut = player.harnessCountOutcome(fire)
-            player.harnessCountFire = ""
-        }
-        .task { startSmokeHarness(model: player) }
+        .modifier(SmokeFireGates(player: player, onStart: { startSmokeHarness(model: player) }))
         #endif
     }
 
@@ -1472,3 +1331,169 @@ private struct SplitSidebarColumn: View {
         .frame(width: 220, alignment: .topLeading)
     }
 }
+
+/// Smoke 火种消费门 (211/221/222/224/226-236 同门): 根层 onChange
+/// 链抽进独立 modifier——root body 的 postfix 链到 236 已 15+ 级,
+/// 编译器整链联合类型检查超时 (a64bb0e 红链 97:25), 抽出后链长
+/// 归位、门语义不变。DEBUG 限定。
+#if DEBUG
+struct SmokeFireGates: ViewModifier {
+    let player: MusicPlayerModel
+    let onStart: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: player.isLyricsPresented) { _, up in
+                print("HARNESS onChange lyrics: \(up)"); fflush(stdout)
+            }
+            .onChange(of: player.harnessSmartFire) { _, fire in
+                // 221 火种同门:「like:bvid」消费走 toggleLike 真路径 (曲库行
+                // 点赞同门, 智能下载腿由 toggleLike 内部点亮→Out 回写计划行
+                // 数), 「toggle」消费走开关绑定同门 (didSet 持久化→Out 回写
+                // on/off)。挂根层——两腿真路径分属曲库行与设置开关, 探针不
+                // 开页也能命中。Fired 回显后同刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessSmartFired = fire
+                if fire == "toggle" {
+                    player.isSmartDownloadsOn.toggle()
+                } else if fire.hasPrefix("like:") {
+                    player.toggleLike(bvid: String(fire.dropFirst("like:".count)))
+                }
+                player.harnessSmartFire = ""
+            }
+            .onChange(of: player.harnessNotifyFire) { _, fire in
+                // 222 火种同门:「finished:total[:title]」消费走 notifyDownload 真
+                // 路径 (批下载收尾同门: downloadNotifyBody 纯函数出文案→Out 回写
+                // posted:body→DownloadNotifier post)。挂根层——通知面无页可开,
+                // 探针不开页也能命中。Fired 回显后同刻清空。
+                guard !fire.isEmpty else { return }
+                player.harnessNotifyFired = fire
+                player.consumeHarnessNotifyFire(fire)
+                player.harnessNotifyFire = ""
+            }
+            .onChange(of: player.harnessOrphanFire) { _, fire in
+                // 224 火种同门:「orphans」→ refresh 后按 cacheOrphanBvids 计数
+                // 写 Out=orphans:N (检测真源),「clean」走 cleanOrphanCache 真路
+                // 径 (CacheView 菜单清理项同门) 写 Out=cleaned:N。挂根层——清理
+                // 面无页可开, 探针不开页也能命中。Fired 回显后同刻清空。
+                guard !fire.isEmpty else { return }
+                player.harnessOrphanFired = fire
+                player.refreshCacheStats()
+                if fire == "clean" {
+                    player.harnessOrphanOut = "cleaned:\(player.cleanOrphanCache())"
+                } else {
+                    player.harnessOrphanOut = "orphans:\(player.cacheOrphanBvids.count)"
+                }
+                player.harnessOrphanFire = ""
+            }
+            .onChange(of: player.harnessCSVFire) { _, fire in
+                // 226 火种同门:「csvplain」/「csvesc」对 statsCSVText 真源
+                // 逐字 contains 写 Out=plain:N/esc:N。挂根层——统计页导出面
+                // 无页可开, 探针不开页也能命中。Fired 回显后同刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessCSVFired = fire
+                player.harnessCSVOut = player.harnessCSVOutcome(fire)
+                player.harnessCSVFire = ""
+            }
+            .onChange(of: player.harnessHeatmapFire) { _, fire in
+                // 227 火种同门:「heathot」/「heatone」对 listenStatsHourBins
+                // 真源判非零格数与计数, 写 Out=hh:格:枚。挂根层——统计页面
+                // 无页可开, 探针不开页也能命中 (226 同门)。Fired 回显后同刻
+                // 清空防重复 (211 火种同门)。
+                guard !fire.isEmpty else { return }
+                player.harnessHeatmapFired = fire
+                player.harnessHeatmapOut = player.harnessHeatmapOutcome(fire)
+                player.harnessHeatmapFire = ""
+            }
+            .onChange(of: player.harnessTrendFire) { _, fire in
+                // 228 火种同门:「trendhot」/「trendone」对 listenStatsDayTrend
+                // 与 listenStatsStreakDays 真源判形状, 写 Out=dd:格:枚:连。
+                // 挂根层——统计页面无页可开, 探针不开页也能命中 (226/227
+                // 同门)。Fired 回显后同刻清空防重复 (211 火种同门)。
+                guard !fire.isEmpty else { return }
+                player.harnessTrendFired = fire
+                player.harnessTrendOut = player.harnessTrendOutcome(fire)
+                player.harnessTrendFire = ""
+            }
+            .onChange(of: player.harnessWeekdayFire) { _, fire in
+                // 229 火种同门:「weekdayhot」/「weekdayone」对
+                // listenStatsWeekdayBins 真源判形状, 写 Out=wd:格:枚。
+                // 挂根层——统计页面无页可开, 探针不开页也能命中 (226/227/
+                // 228 同门)。Fired 回显后同刻清空防重复 (211 火种同门)。
+                guard !fire.isEmpty else { return }
+                player.harnessWeekdayFired = fire
+                player.harnessWeekdayOut = player.harnessWeekdayOutcome(fire)
+                player.harnessWeekdayFire = ""
+            }
+            .onChange(of: player.harnessMonthFire) { _, fire in
+                // 230 火种同门:「monthhot」/「monthone」对
+                // listenStatsMonthBins 真源判形状, 写 Out=mm:格:枚。
+                // 挂根层——统计页面无页可开, 探针不开页也能命中 (226/227/
+                // 228/229 同门)。Fired 回显后同刻清空防重复 (211 火种同门)。
+                guard !fire.isEmpty else { return }
+                player.harnessMonthFired = fire
+                player.harnessMonthOut = player.harnessMonthOutcome(fire)
+                player.harnessMonthFire = ""
+            }
+            .onChange(of: player.harnessRecordsFire) { _, fire in
+                // 231 火种同门:「recordshot」/「recordone」对
+                // listenStatsBusiestDay/BusiestMonth 双真源判形状, 写
+                // Out=rr:日枚:月枚。挂根层——探针不开页也能命中 (211/226/
+                // 227/228/229/230 同门)。Fired 回显后同刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessRecordsFired = fire
+                player.harnessRecordsOut = player.harnessRecordsOutcome(fire)
+                player.harnessRecordsFire = ""
+            }
+            .onChange(of: player.harnessOverviewFire) { _, fire in
+                // 232 火种同门:「ovshot」/「ovone」对 listenStatsListeningDays/
+                // UniqueTracks/DailyAverage 三真源判形状, 写 Out=ov:跨:种:均。
+                // 挂根层——探针不开页也能命中 (211/226/227/228/229/230/231
+                // 同门)。Fired 回显后同刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessOverviewFired = fire
+                player.harnessOverviewOut = player.harnessOverviewOutcome(fire)
+                player.harnessOverviewFire = ""
+            }
+            .onChange(of: player.harnessFirstListenFire) { _, fire in
+                // 233 火种同门:「flshot」/「flone」对 listenStatsFirstListen
+                // 真源判形状, 写 Out=fl:跨天数。挂根层——探针不开页也能命中
+                // (211/226/227/228/229/230/231/232 同门)。Fired 回显后同刻清
+                // 空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessFirstListenFired = fire
+                player.harnessFirstListenOut = player.harnessFirstListenOutcome(fire)
+                player.harnessFirstListenFire = ""
+            }
+            .onChange(of: player.harnessAlbumsFire) { _, fire in
+                // 234 火种同门:「abshot」/「abone」对 listenStatsAlbums 真源
+                // 判形状, 写 Out=ab:张:顶。挂根层——探针不开页也能命中
+                // (211/226/227/228/229/230/231/232/233 同门)。Fired 回显后同
+                // 刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessAlbumsFired = fire
+                player.harnessAlbumsOut = player.harnessAlbumsOutcome(fire)
+                player.harnessAlbumsFire = ""
+            }
+            .onChange(of: player.harnessCountFire) { _, fire in
+                // 235 火种同门:「cbshot」/「cbone」对 listenStatsCountBuckets
+                // 真源判四格形状, 写 Out=cb:1次:2次:3-5:6+。挂根层——探针不开
+                // 页也能命中 (211/226/…/234 同门)。Fired 回显后同刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessCountFired = fire
+                player.harnessCountOut = player.harnessCountOutcome(fire)
+                player.harnessCountFire = ""
+            }
+            .onChange(of: player.harnessLastListenFire) { _, fire in
+                // 236 火种同门:「llshot」/「llone」对 listenStatsLastListen
+                // 真源判跨天数, 写 Out=ll:跨天数。挂根层——探针不开页也能命中
+                // (211/226/…/235 同门)。Fired 回显后同刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessLastListenFired = fire
+                player.harnessLastListenOut = player.harnessLastListenOutcome(fire)
+                player.harnessLastListenFire = ""
+            }
+            .task { onStart() }
+    }
+}
+#endif

@@ -163,6 +163,7 @@ struct CorePlaybackTests {
         firstListenChecks()
         topAlbumsChecks()
         countBucketsChecks()
+        lastListenChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -3142,6 +3143,36 @@ struct CorePlaybackTests {
         // 日界: 16 日 0 时 vs 15 日 23 时取 15——startOfDay 钉死边界。
         precondition(ListenStats.firstListen(history: ["a": stamp(2026, 12, 16, 0), "b": stamp(2026, 12, 15, 23)], calendar: calendar) == day(2026, 12, 15),
                      "a stamp one hour before midnight wins the boundary day")
+    }
+
+    static func lastListenChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func stamp(_ y: Int, _ m: Int, _ d: Int, _ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: y, month: m, day: d, hour: hour))!.timeIntervalSince1970
+        }
+        func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
+            calendar.date(from: DateComponents(year: y, month: m, day: d))!
+        }
+        // 空集 nil / 单枚返回该自然日(深夜 23 时仍落当日)。
+        precondition(ListenStats.lastListen(history: [:], calendar: calendar) == nil,
+                     "an empty history names no last listen")
+        precondition(ListenStats.lastListen(history: ["a": stamp(2026, 12, 16, 23)], calendar: calendar) == day(2026, 12, 16),
+                     "a lone entry names its own calendar day")
+        // 多键取最晚戳 / 两键同日并列同格。
+        precondition(ListenStats.lastListen(history: ["a": stamp(2026, 12, 16, 9), "b": stamp(2026, 12, 12, 21)], calendar: calendar) == day(2026, 12, 16),
+                     "the latest entry across keys names the last listen")
+        precondition(ListenStats.lastListen(history: ["a": stamp(2026, 12, 14, 8), "b": stamp(2026, 12, 14, 22)], calendar: calendar) == day(2026, 12, 14),
+                     "two entries on one day collapse to that same day")
+        // 日界: 15 日 23 时 vs 16 日 0 时取 16——startOfDay 钉死边界
+        // (firstListen 的镜像, 同一历史方向相反)。
+        precondition(ListenStats.lastListen(history: ["a": stamp(2026, 12, 15, 23), "b": stamp(2026, 12, 16, 0)], calendar: calendar) == day(2026, 12, 16),
+                     "a stamp just after midnight wins the boundary day")
+        // 与 firstListen 同源不粘连: 三日历史里一个取最早一个取最晚。
+        let spread = ["a": stamp(2026, 12, 10, 9), "b": stamp(2026, 12, 12, 21), "c": stamp(2026, 12, 14, 8)]
+        precondition(ListenStats.lastListen(history: spread, calendar: calendar) == day(2026, 12, 14)
+                     && ListenStats.firstListen(history: spread, calendar: calendar) == day(2026, 12, 10),
+                     "first and last listen read opposite ends of one history")
     }
 
     static func cachedAudioCidsChecks() {
