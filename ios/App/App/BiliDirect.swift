@@ -1901,7 +1901,9 @@ final class BiliDirectClient {
     /// feat 210: 同时回传对照轨 URL(pickTranslationEntry 挑 ≠ 主轨 lan
     /// 的第一条)——拉不拉对照 JSON 由 Model 层的翻译开关决定, 这里只
     /// 供数据源, 单轨视频/清单空为 nil。
-    func subtitles(bvid: String, cid cidIn: UInt64) async throws -> (cues: [SubtitleCue], lans: [BiliSubtitleLanguage], translationURL: String?) {
+    typealias SubtitleEntry = (lan: String, lanDoc: String, subtitleURL: String)
+
+    func subtitleEntries(bvid: String, cid cidIn: UInt64) async throws -> [SubtitleEntry] {
         let cid = cidIn != 0 ? cidIn : try await firstCID(bvid: bvid)
         let cookie = subtitleCookie()
         let key = try? await wbiKeyWithRefresh()
@@ -1918,7 +1920,7 @@ final class BiliDirectClient {
                     // 让 UI 挂"需要登录"而不是静默"暂无歌词"。
                     throw BiliDirectError.needLogin
                 }
-                return (try await pickAndLoad(list.rows), Self.subtitleLangRows(list.rows), Self.pickTranslationEntry(list.rows, primaryLan: Self.pickSubtitleEntry(list.rows, preferredLan: LocalSubtitleLanguageStore.lan())?.lan)?.subtitleURL)
+                return list.rows
             }
             let challenge = BiliSearch.isChallenge(data)
             print("SUBTITLE signed decode fail challenge=\(challenge): \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1932,7 +1934,7 @@ final class BiliDirectClient {
         if list.rows.isEmpty, list.needLogin {
             throw BiliDirectError.needLogin
         }
-        return (try await pickAndLoad(list.rows), Self.subtitleLangRows(list.rows), Self.pickTranslationEntry(list.rows, primaryLan: Self.pickSubtitleEntry(list.rows, preferredLan: LocalSubtitleLanguageStore.lan())?.lan)?.subtitleURL)
+        return list.rows
     }
 
     /// feat 209: 语言菜单数据源——清单条目折叠成 (lan, lanDoc) 行,
@@ -1944,8 +1946,12 @@ final class BiliDirectClient {
         var id: String { lan }
     }
 
-    static func subtitleLangRows(_ list: [(lan: String, lanDoc: String, subtitleURL: String)]) -> [BiliSubtitleLanguage] {
-        list.map { BiliSubtitleLanguage(lan: $0.lan, lanDoc: $0.lanDoc) }
+    static func subtitleLangRows(_ list: [SubtitleEntry]) -> [BiliSubtitleLanguage] {
+        var seen = Set<String>()
+        return list.compactMap {
+            guard !$0.lan.isEmpty, seen.insert($0.lan).inserted else { return nil }
+            return BiliSubtitleLanguage(lan: $0.lan, lanDoc: $0.lanDoc)
+        }
     }
 
     /// feat 100: CC 字幕的登录墙腿 — 未登录 player/v2 回 need_login_subtitle
@@ -1959,7 +1965,7 @@ final class BiliDirectClient {
     /// feat 209: 字幕条目挑选纯函数。用户所选语言精确匹配优先, 其次
     /// zh 族(人工 zh-Hans 与 AI ai-zh 都算), 没有就第一条; 清单空=nil。
     /// core 测试 fixture 走同一入口。
-    static func pickSubtitleEntry(_ list: [(lan: String, lanDoc: String, subtitleURL: String)], preferredLan: String?) -> (lan: String, lanDoc: String, subtitleURL: String)? {
+    static func pickSubtitleEntry(_ list: [SubtitleEntry], preferredLan: String?) -> SubtitleEntry? {
         if let preferred = preferredLan, !preferred.isEmpty, let hit = list.first(where: { $0.lan == preferred }) {
             return hit
         }
@@ -1969,28 +1975,12 @@ final class BiliDirectClient {
     /// feat 210: 对照轨挑选纯函数——清单里 lan ≠ 主轨 lan 的第一条。
     /// 主轨 lan 为 nil(清单空/主轨未挑中)或只剩主轨一条(单轨视频,
     /// 双语无意义)= nil。core 测试 fixture 走同一入口。
-    static func pickTranslationEntry(_ list: [(lan: String, lanDoc: String, subtitleURL: String)], primaryLan: String?) -> (lan: String, lanDoc: String, subtitleURL: String)? {
+    static func pickTranslationEntry(_ list: [SubtitleEntry], primaryLan: String?) -> SubtitleEntry? {
         guard let primary = primaryLan else { return nil }
         return list.first(where: { $0.lan != primary })
     }
 
-    private func pickAndLoad(_ list: [(lan: String, lanDoc: String, subtitleURL: String)]) async throws -> [SubtitleCue] {
-        // 挑选策略见 pickSubtitleEntry; 结构对但清单空 = 该视频没有
-        // CC, 合法空。
-        guard let chosen = Self.pickSubtitleEntry(list, preferredLan: LocalSubtitleLanguageStore.lan()) else {
-            return []
-        }
-        return try await subtitleBody(urlString: chosen.subtitleURL)
-    }
-
-    /// feat 210: 对照轨 JSON 拉取——与主轨同一 subtitleBody 解码链,
-    /// MusicService 薄包装的落点。
-    func subtitleTranslationBody(urlString: String) async throws -> [SubtitleCue] {
-        try await subtitleBody(urlString: urlString)
-    }
-
-    private func subtitleBody(urlString: String) async throws -> [SubtitleCue] {
-        // aisubtitle 清单常回协议相对 URL("//aisubtitle.hdslb.com/...")。
+    func subtitleBody(urlString: String) async throws -> [SubtitleCue] {
         var standard = urlString
         if standard.hasPrefix("//") { standard = "https:\(standard)" }
         guard let url = URL(string: standard) else { throw BiliDirectError.badSubtitleResponse }

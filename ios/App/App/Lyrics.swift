@@ -72,10 +72,17 @@ struct LyricLine: Identifiable {
     /// line". Pure function, core-test fixture walks the same entry.
     static func alignTranslationLines(primary: [LyricLine], translation: [LyricLine]) -> [LyricLine] {
         guard !primary.isEmpty else { return [] }
-        return translation.compactMap { trans -> LyricLine? in
-            guard let nearest = primary.min(by: { abs($0.seconds - trans.seconds) < abs($1.seconds - trans.seconds) }),
-                  abs(nearest.seconds - trans.seconds) < 0.5 else { return nil }
-            return LyricLine(time: nearest.time, text: trans.text)
+        // Both cue arrays are in timestamp order. Keep the earlier line on ties.
+        var index = 0
+        return translation.compactMap { line in
+            while index + 1 < primary.count,
+                  primary[index + 1].seconds == primary[index].seconds ||
+                    abs(primary[index + 1].seconds - line.seconds) < abs(primary[index].seconds - line.seconds) {
+                index += 1
+            }
+            let nearest = primary[index]
+            guard abs(nearest.seconds - line.seconds) < 0.5 else { return nil }
+            return LyricLine(time: nearest.time, text: line.text)
         }
     }
 

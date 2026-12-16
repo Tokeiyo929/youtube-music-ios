@@ -145,9 +145,6 @@ struct LyricsView: View {
             let next = !translationOn
             LyricsTranslationPreference.set(next)
             translationOn = next
-            if next, player.subtitleDualAvailable {
-                Task { await player.loadSubtitleTranslationIfNeeded() }
-            }
         } label: {
             Label("翻译", systemImage: translationOn ? "character.book.closed.fill" : "character.book.closed")
                 .font(.caption.weight(.semibold))
@@ -180,7 +177,7 @@ struct LyricsView: View {
     /// Model 加载时吸附到主轨,同一张表直接命中。
     private var translationBySeconds: [Double: String] {
         if player.subtitleDualAvailable {
-            return player.subtitleTranslationBySeconds
+            return player.subtitles.translations
         }
         return Dictionary(player.track.lyricsTranslation.map { ($0.seconds, $0.text) },
                           uniquingKeysWith: { first, _ in first })
@@ -197,6 +194,10 @@ struct LyricsView: View {
             } else {
                 LyricsTimeline(lines: lines, translations: translations, immersive: immersive)
                     .id(player.trackSelection)
+                    .task(id: translationOn && player.subtitleDualAvailable ? player.subtitles.revision : nil) {
+                        guard translationOn, player.subtitleDualAvailable else { return }
+                        await player.loadSubtitleTranslationIfNeeded()
+                    }
             }
         }
         .foregroundStyle(.white)
@@ -215,11 +216,11 @@ struct LyricsView: View {
     @ViewBuilder
     private var lyricAvailability: some View {
         Group {
-            switch player.subtitleLoadState {
-            case .idle where player.track.cid != 0 && player.track.bvid != "0", .loading:
+            switch player.subtitles.state {
+            case .idle where player.shouldLoadSubtitles, .loading:
                 ProgressView("正在加载歌词")
             case .requiresLogin, .failed:
-                let needsLogin = player.subtitleLoadState == .requiresLogin
+                let needsLogin = player.subtitles.state == .requiresLogin
                 ContentUnavailableView {
                     if needsLogin {
                         Label("这首歌的字幕需要登录", systemImage: "person.crop.circle")

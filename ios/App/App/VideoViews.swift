@@ -85,7 +85,7 @@ private struct SubtitleOverlayView: View {
     let model: MusicPlayerModel
 
     var body: some View {
-        let timeline = model.subtitleTimeline
+        let timeline = model.subtitles.timeline
         if !timeline.isEmpty {
             VideoOverlayClock(model: model, fps: 15) { seconds in
                 if let text = timeline.text(at: seconds) {

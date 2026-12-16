@@ -507,13 +507,13 @@ struct PlayerPreferencesView: View {
             // feat 209: CC 字幕语言——清单 >1 行才露面(单语言视频没有
             // 选择可言); 空串 tag = 跟随默认(zh 族优先), 选择持久化进
             // LocalSubtitleLanguageStore 并强制重载清单重新挑选。
-            if player.subtitleLans.count > 1 {
+            if player.subtitles.languages.count > 1 {
                 Picker("字幕语言", selection: Binding(
-                    get: { player.subtitlePreferredLan },
+                    get: { player.subtitles.pickerLanguage },
                     set: { lan in Task { await player.setSubtitleLanguage(lan) } }
                 )) {
                     Text("跟随默认").tag("")
-                    ForEach(player.subtitleLans) { row in
+                    ForEach(player.subtitles.languages) { row in
                         Text(row.lanDoc.isEmpty ? row.lan : row.lanDoc).tag(row.lan)
                     }
                 }

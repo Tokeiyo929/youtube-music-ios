@@ -7617,27 +7617,27 @@ extension MusicHomeView {
         await player.setSubtitleLanguage("")
         try? await Task.sleep(nanoseconds: 300_000_000)
         // 拍1: 种两行语言菜单 → 偏好 sheet 打开 (菜单纯零面)。
-        player.harnessSeedSubtitleLans([
+        player.subtitles.harnessSeedSubtitleLans([
             BiliDirectClient.BiliSubtitleLanguage(lan: "zh-Hans", lanDoc: "Simplified Chinese"),
             BiliDirectClient.BiliSubtitleLanguage(lan: "en", lanDoc: "English"),
         ])
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.presentedSheet = .preferences
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        let live = player.subtitlePreferredLan
+        let live = player.subtitles.preferredLanguage
         let stored = LocalSubtitleLanguageStore.lan() ?? "nil"
-        player.note("subtitle lang baseline live=" + live + " stored=" + stored + " rows=" + String(player.subtitleLans.count) + " expected live= stored=nil rows=2")
+        player.note("subtitle lang baseline live=" + live + " stored=" + stored + " rows=" + String(player.subtitles.languages.count) + " expected live= stored=nil rows=2")
         TestHarness.writeMarker(mode: "smoke", name: "209-subtitle-lang")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("209-subtitle-lang") { cont.resume() }
         }
         // 拍2: UI 同款切换门 (Picker 绑定同一入口), 双读回执 + 状态钉。
-        let stateBefore = player.subtitleLoadState
+        let stateBefore = player.subtitles.state
         await player.setSubtitleLanguage("zh-Hans")
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let switched = player.subtitlePreferredLan
+        let switched = player.subtitles.preferredLanguage
         let storedSwitched = LocalSubtitleLanguageStore.lan() ?? "nil"
-        let stateAfter = player.subtitleLoadState
+        let stateAfter = player.subtitles.state
         player.note("subtitle lang switch live=" + switched + " stored=" + storedSwitched + " state " + String(describing: stateBefore) + "->" + String(describing: stateAfter) + " expected live=zh-Hans stored=zh-Hans state unchanged")
         TestHarness.writeMarker(mode: "smoke", name: "209-subtitle-lang-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -7645,7 +7645,7 @@ extension MusicHomeView {
         }
         // 还原净零: 行清空 (count>1 门收回 picker 行) → 偏好复位 (仍在
         // 合成轨上, 早退路径) → 队列快照回写 (播表+在播曲原样) → 收 sheet。
-        player.harnessSeedSubtitleLans([])
+        player.subtitles.harnessSeedSubtitleLans([])
         try? await Task.sleep(nanoseconds: 300_000_000)
         await player.setSubtitleLanguage("")
         try? await Task.sleep(nanoseconds: 300_000_000)
@@ -7653,7 +7653,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 800_000_000)
-        let finalLive = player.subtitlePreferredLan
+        let finalLive = player.subtitles.preferredLanguage
         let finalStored = LocalSubtitleLanguageStore.lan() ?? "nil"
         player.note("subtitle lang probe done restored live=" + finalLive + " stored=" + finalStored + " expected live= stored=nil")
         TestHarness.writeMarker(mode: "smoke", name: "209-subtitle-lang-restored")
@@ -7700,17 +7700,17 @@ extension MusicHomeView {
         player.harnessRestoreQueue(storedRows: [synthetic], storedIndex: 0, storedTrack: synthetic)
         try? await Task.sleep(nanoseconds: 500_000_000)
         // 拍1: 种主轨字幕行+两行语言清单 → 双语门三腿齐 (模态级钉门)。
-        player.harnessSeedSubtitleLyrics([
+        player.subtitles.harnessSeedSubtitleLyrics([
             LyricLine(time: "00:10.00", text: "p one"),
             LyricLine(time: "00:20.00", text: "p two"),
             LyricLine(time: "00:30.00", text: "p three"),
         ])
-        player.harnessSeedSubtitleLans([
+        player.subtitles.harnessSeedSubtitleLans([
             BiliDirectClient.BiliSubtitleLanguage(lan: "zh-Hans", lanDoc: "Simplified Chinese"),
             BiliDirectClient.BiliSubtitleLanguage(lan: "en", lanDoc: "English"),
         ])
         try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("subtitle dual baseline dual=" + String(player.subtitleDualAvailable) + " lans=" + String(player.subtitleLans.count) + " expected dual=true lans=2")
+        player.note("subtitle dual baseline dual=" + String(player.subtitleDualAvailable) + " lans=" + String(player.subtitles.languages.count) + " expected dual=true lans=2")
         TestHarness.writeMarker(mode: "smoke", name: "210-subtitle-dual")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("210-subtitle-dual") { cont.resume() }
@@ -7718,7 +7718,7 @@ extension MusicHomeView {
         // 拍2: 直注已吸附对照行 (time=主轨 time) → 开歌词 sheet 拍对照面
         // (开关默认开, sheet @State 初始化即真) + 钉查表命中与开关存储腿
         // (翻转在 sheet 开着时做, 视图 @State 不随模型翻转, 截图面不受扰)。
-        player.harnessSeedSubtitleTranslationLines([
+        player.subtitles.harnessSeedSubtitleTranslationLines([
             LyricLine(time: "00:10.00", text: "t one"),
             LyricLine(time: "00:20.00", text: "t two"),
             LyricLine(time: "00:30.00", text: "t three"),
@@ -7727,7 +7727,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.presentedSheet = .lyrics
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        let table = player.subtitleTranslationBySeconds
+        let table = player.subtitles.translations
         let hit1 = table[10.0] ?? "nil"
         let hit2 = table[20.0] ?? "nil"
         let toggleBefore = LyricsTranslationPreference.isOn()
@@ -7744,9 +7744,9 @@ extension MusicHomeView {
         // 队列快照回写 (播表+在播曲原样)。
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessSeedSubtitleTranslationLines([])
-        player.harnessSeedSubtitleLyrics([])
-        player.harnessSeedSubtitleLans([])
+        player.subtitles.harnessSeedSubtitleTranslationLines([])
+        player.subtitles.harnessSeedSubtitleLyrics([])
+        player.subtitles.harnessSeedSubtitleLans([])
         try? await Task.sleep(nanoseconds: 300_000_000)
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -9687,7 +9687,7 @@ extension MusicHomeView {
         // the next presentation), so stagger before arming.
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         if !player.isSubtitlesOn { player.setSubtitlesOn(true) }
-        player.harnessSeedSubtitles()
+        player.subtitles.harnessSeedSubtitles(duration: player.duration)
         // Same affordance presentFullscreen uses: the caption overlay only
         // mounts inside the fullscreen cover, so present it or the capture
         // lands on the artwork surface with nothing to show.
@@ -9702,7 +9702,7 @@ extension MusicHomeView {
         // contract: the last window must end with an empty stack).
         isVideoFullscreen = false
         try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessClearSubtitles()
+        player.subtitles.reset()
         try? await Task.sleep(nanoseconds: 800_000_000)
         print("HARNESS subtitleProbe probe: restored"); fflush(stdout)
         player.note("captions probe restored")
