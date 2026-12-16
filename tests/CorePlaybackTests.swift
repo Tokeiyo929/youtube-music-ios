@@ -165,6 +165,7 @@ struct CorePlaybackTests {
         countBucketsChecks()
         lastListenChecks()
         longestGapChecks()
+        longestStreakChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -3213,6 +3214,50 @@ struct CorePlaybackTests {
         // 日界: 15 日 23 时与 16 日 0 时两枚 startOfDay 相邻, 间隔-1=0。
         precondition(ListenStats.longestGapDays(history: ["a": stamp(2026, 12, 15, 23), "b": stamp(2026, 12, 16, 0)], today: today, calendar: calendar) == 0,
                      "stamps on adjacent calendar days leave no empty day between")
+    }
+
+    static func longestStreakChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func stamp(_ y: Int, _ m: Int, _ d: Int, _ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: y, month: m, day: d, hour: hour))!.timeIntervalSince1970
+        }
+        func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
+            calendar.date(from: DateComponents(year: y, month: m, day: d))!
+        }
+        let today = day(2026, 12, 16)
+        // 空集 nil / 单枚=连听 1 (无零日段可数, 有播放日即一段)。
+        precondition(ListenStats.longestStreakDays(history: [:], calendar: calendar) == nil,
+                     "an empty history names no streak")
+        precondition(ListenStats.longestStreakDays(history: ["a": stamp(2026, 12, 16, 9)], calendar: calendar) == 1,
+                     "a lone listen day is a one-day streak")
+        // 单枚 5 天前仍是 1——历史极值不吃 today (镜像 237 尾段空窗 5)。
+        precondition(ListenStats.longestStreakDays(history: ["a": stamp(2026, 12, 11, 21)], calendar: calendar) == 1,
+                     "an old lone entry keeps its one-day streak regardless of today")
+        // 相邻两天连听 = 2。
+        precondition(ListenStats.longestStreakDays(history: ["a": stamp(2026, 12, 11, 9), "b": stamp(2026, 12, 12, 21)], calendar: calendar) == 2,
+                     "two adjacent listen days join into one streak")
+        // 中段断档各孤立: 13 与 16 相隔两天零段, 两侧都只有 1。
+        precondition(ListenStats.longestStreakDays(history: ["a": stamp(2026, 12, 13, 9), "b": stamp(2026, 12, 16, 10)], calendar: calendar) == 1,
+                     "a hole between two listen days splits both streaks to one")
+        // 长连续段取最长: 8-12 五连 = 5, 16 孤立 1。
+        let long = ["a": stamp(2026, 12, 8, 9), "b": stamp(2026, 12, 9, 21), "c": stamp(2026, 12, 10, 8),
+                    "d": stamp(2026, 12, 11, 22), "e": stamp(2026, 12, 12, 9), "f": stamp(2026, 12, 16, 10)]
+        precondition(ListenStats.longestStreakDays(history: long, calendar: calendar) == 5,
+                     "the longest consecutive run wins")
+        // 同史与 longestGap 互为镜像不粘连: 6/7/9/12/16 的连听段 2,
+        // 空窗段 3, 各归各的。
+        let scattered = ["a": stamp(2026, 12, 16, 9), "b": stamp(2026, 12, 12, 21), "c": stamp(2026, 12, 9, 8),
+                         "d": stamp(2026, 12, 7, 22), "e": stamp(2026, 12, 6, 9)]
+        precondition(ListenStats.longestStreakDays(history: scattered, calendar: calendar) == 2
+                     && ListenStats.longestGapDays(history: scattered, today: today, calendar: calendar) == 3,
+                     "longest streak and longest gap read opposite runs of one history")
+        // 同日多枚 (不同 bvid) 去重成一天, 仍单日 1。
+        precondition(ListenStats.longestStreakDays(history: ["a": stamp(2026, 12, 15, 9), "b": stamp(2026, 12, 15, 22)], calendar: calendar) == 1,
+                     "multiple listens on one day collapse into a single day")
+        // 日界: 15 日 23 时与 16 日 0 时相邻两日 = 连听 2。
+        precondition(ListenStats.longestStreakDays(history: ["a": stamp(2026, 12, 15, 23), "b": stamp(2026, 12, 16, 0)], calendar: calendar) == 2,
+                     "stamps on adjacent calendar days join the streak")
     }
 
     static func cachedAudioCidsChecks() {

@@ -1347,6 +1347,13 @@ extension MusicHomeView {
             // 「gpone」证 gap:1。门走 236 restored marker。
             print("HARNESS gapProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runGapProbe() }
+        }, streakProbe: {
+            // 238-streak (feat 238 最长连听) 尾窗: 237 移交链尾后的免挂流种
+            // 子窗——复用 228 历史种子, 今昨相邻连听 2/摘今天仅昨天连听 1。
+            // fire 消费门挂 SmokeFireGates lateGates: 拍1「stshot」证
+            // streak:2, 拍2「stone」证 streak:1。门走 237 restored marker。
+            print("HARNESS streakProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runStreakProbe() }
         })
     }
 
@@ -9300,7 +9307,61 @@ extension MusicHomeView {
         let allCleared = player.harnessGapOut.isEmpty && player.harnessGapFired.isEmpty && player.harnessGapFire.isEmpty
         player.note("gap probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "237-gap-restored")
-        // Single finisher rule: chain tail moved here from 236.
+    }
+
+    // 238-streak (feat 238 最长连听) 的净零探测——237 移交链尾的免挂流种
+    // 子窗。复用 228 历史种子族 (harnessSeedTrend/harnessSeedTrendYesterday),
+    // 真历史快照 harness_trend_capture 键 restore 原样写回; fire 消费门挂
+    // SmokeFireGates lateGates, 双拍判形状不判具体日期 (跨日界免疫); 本体
+    // 无网络腿。
+    func runStreakProbe() async {
+        // 链门: 237 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS streakProbe: waiting for 237 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("237-gap-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御 + restore 幂等前置 (窗崩在 restore 前残留的
+        // 合成条目也被真历史写回洗回)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSeedTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: stshot 火种——判 Out=streak:2 (今昨相邻两枚种子两天都有收
+        // 听, 零命 streak:none/真历史污染 streak:dN 两态全排除)。
+        player.harnessStreakFire = "stshot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessStreakOut
+        let hotOK = outHot == "streak:2"
+        player.note("streak hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=streak:2")
+        TestHarness.writeMarker(mode: "smoke", name: "238-streak")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("238-streak") { cont.resume() }
+        }
+        // 拍2: 摘今天重种仅昨天——stone 判 Out=streak:1 (尾段跟随非粘连;
+        // fire 同门, Fired 回显后同刻清空)。
+        player.harnessSeedTrendYesterday()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessStreakFire = "stone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessStreakOut
+        let oneOK = outOne == "streak:1"
+        player.note("streak one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=streak:1")
+        TestHarness.writeMarker(mode: "smoke", name: "238-streak-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("238-streak-2") { cont.resume() }
+        }
+        // 还原净零: trend 写回真历史 + streak 三键清零 allCleared。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessStreakOut.isEmpty && player.harnessStreakFired.isEmpty && player.harnessStreakFire.isEmpty
+        player.note("streak probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "238-streak-restored")
+        // Single finisher rule: chain tail moved here from 237.
         TestHarness.finishSmoke()
     }
 

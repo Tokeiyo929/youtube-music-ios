@@ -1342,6 +1342,15 @@ struct SmokeFireGates: ViewModifier {
     let onStart: () -> Void
 
     func body(content: Content) -> some View {
+        lateGates(earlyGates(content))
+            .task { onStart() }
+    }
+
+    /// 前 8 门 (歌词显隐 + 221 智能下载/222 通知/224 孤儿/226 CSV/227
+    /// 热力/228 趋势/229 周几)——237 红链 49735600696: 16 门仍挤一个
+    /// body 整链联合检查超时 (a64bb0e 抽 modifier 只是挪悬崖, 门数照
+    /// 涨), 拆两函数让编译器逐函数各自出预算。
+    private func earlyGates(_ content: Content) -> some View {
         content
             .onChange(of: player.isLyricsPresented) { _, up in
                 print("HARNESS onChange lyrics: \(up)"); fflush(stdout)
@@ -1425,6 +1434,12 @@ struct SmokeFireGates: ViewModifier {
                 player.harnessWeekdayOut = player.harnessWeekdayOutcome(fire)
                 player.harnessWeekdayFire = ""
             }
+    }
+
+    /// 后 9 门 (230 月份 + 231-237 纪录/概览/首听/专辑/计数/末听/空窗
+    /// + 238 连听)——与 earlyGates 同拆同据 (237 红链整链超时)。
+    private func lateGates(_ content: Content) -> some View {
+        content
             .onChange(of: player.harnessMonthFire) { _, fire in
                 // 230 火种同门:「monthhot」/「monthone」对
                 // listenStatsMonthBins 真源判形状, 写 Out=mm:格:枚。
@@ -1503,7 +1518,16 @@ struct SmokeFireGates: ViewModifier {
                 player.harnessGapOut = player.harnessGapOutcome(fire)
                 player.harnessGapFire = ""
             }
-            .task { onStart() }
+            .onChange(of: player.harnessStreakFire) { _, fire in
+                // 238 火种同门:「stshot」/「stone」对 listenStatsLongestStreak
+                // 真源判连听天数, 写 Out=streak:N。挂 SmokeFireGates lateGates
+                // (89d819e 教训 + 49735600696: 门落 modifier 且拆半链)。
+                // Fired 回显后同刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessStreakFired = fire
+                player.harnessStreakOut = player.harnessStreakOutcome(fire)
+                player.harnessStreakFire = ""
+            }
     }
 }
 #endif

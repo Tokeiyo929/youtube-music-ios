@@ -218,7 +218,8 @@ struct LibraryStatsPage: View {
                             monthCount: player.listenStatsBusiestMonth?.count ?? 0,
                             firstText: player.listenStatsFirstListen.map { recordText($0, unit: .year) },
                             lastText: player.listenStatsLastListen.map { recordText($0, unit: .year) },
-                            gapDays: player.listenStatsLongestGap)
+                            gapDays: player.listenStatsLongestGap,
+                            streakDays: player.listenStatsLongestStreak)
                     }
                     // feat 232 收听概览: 跨度/曲种/日均三格全景——跨度全
                     // 史不截断 (空洞不裁, 与 228 streakDays 的连续相对),
@@ -544,6 +545,7 @@ private struct StatsRecordCard: View {
     let firstText: String?
     let lastText: String?
     let gapDays: Int?
+    let streakDays: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -649,6 +651,29 @@ private struct StatsRecordCard: View {
                             .font(.system(size: 12))
                             .foregroundStyle(PlayerStyle.muted)
                         Text("\(gap) 天")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    Spacer()
+                }
+            }
+            if let streak = streakDays {
+                // feat 238 最长连听行: 日期行同骨架, 值是「N 天」非日期——
+                // 回答「最久连续听了几天」(237 空窗的负像, 全史极值不随
+                // today 衰减故无 today 注入)。
+                Divider()
+                HStack(spacing: 12) {
+                    Image(systemName: "flame")
+                        .font(.system(size: 18))
+                        .foregroundStyle(PlayerStyle.muted)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("最长连听")
+                            .font(.system(size: 12))
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text("\(streak) 天")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)

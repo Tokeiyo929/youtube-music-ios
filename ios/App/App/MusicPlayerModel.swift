@@ -2634,6 +2634,12 @@ final class MusicPlayerModel {
     var listenStatsLongestGap: Int? {
         ListenStats.longestGapDays(history: LocalPlayHistory.all(), today: Date())
     }
+    /// feat 238 最长连听: 全史最长一段连续有收听的日历日数, 与统计页同
+    /// 真源同链, 序列化交纯函数 (237 longestGapDays 的镜像面, 不吃
+    /// today——历史极值不随今天衰减)。
+    var listenStatsLongestStreak: Int? {
+        ListenStats.longestStreakDays(history: LocalPlayHistory.all())
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5453,6 +5459,10 @@ final class MusicPlayerModel {
         harnessGapFire = ""
         harnessGapOut = ""
         harnessGapFired = ""
+        // feat 238 同吃 trend 种子的尾窗面, 净零面一并盖住第三组三键。
+        harnessStreakFire = ""
+        harnessStreakOut = ""
+        harnessStreakFired = ""
     }
 
     /// harnessWeekdayFire: 烟窗写入的火种,「weekdayhot」/「weekdayone」由
@@ -5665,6 +5675,13 @@ final class MusicPlayerModel {
     var harnessGapOut = ""
     var harnessGapFired = ""
 
+    /// 238 火种三键: longestStreak 尾窗同门 (211/226/…/237 同契约)——
+    /// 探针写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显
+    /// 供 ack 门核对。名字跨启动固定。
+    var harnessStreakFire = ""
+    var harnessStreakOut = ""
+    var harnessStreakFired = ""
+
     /// 237 火种裁决: listenStatsLongestGap 空窗天数——「gpshot」判今昨
     /// 相邻两枚种子空窗 0 (今天有收听),「gpone」判摘今天重种仅昨天空窗
     /// 1 (尾段跟随非粘连); 零命 gap:none (空集 nil) 与真历史污染 gap:d2+
@@ -5676,6 +5693,22 @@ final class MusicPlayerModel {
             return gap == 0 ? "gap:0" : (gap.map { "gap:d\($0)" } ?? "gap:none")
         case "gpone":
             return gap == 1 ? "gap:1" : (gap.map { "gap:d\($0)" } ?? "gap:none")
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 238 火种裁决: listenStatsLongestStreak 连听天数——「stshot」判
+    /// 今昨相邻两枚种子连听 2 (两天都有收听),「stone」判摘今天重种仅
+    /// 昨天连听 1 (尾段跟随非粘连); 零命 streak:none (空集 nil) 与真
+    /// 历史污染 streak:dN 两态排除, 判值不判具体日期跨日界免疫。
+    func harnessStreakOutcome(_ fire: String) -> String {
+        let streak = listenStatsLongestStreak
+        switch fire {
+        case "stshot":
+            return streak == 2 ? "streak:2" : (streak.map { "streak:d" + String($0) } ?? "streak:none")
+        case "stone":
+            return streak == 1 ? "streak:1" : (streak.map { "streak:d" + String($0) } ?? "streak:none")
         default:
             return "unknown"
         }

@@ -481,6 +481,29 @@ enum ListenStats {
         let trailing = calendar.dateComponents([.day], from: previous, to: todayStart).day ?? 0
         return max(longest, max(0, trailing))
     }
+
+    /// feat 238 最长连听: 全史最长一段连续有收听记录的日历日数, 空集
+    /// nil。与 237 longestGapDays 互为镜像——gap 数连续无播放日段(尾段
+    /// 吃 today), 本函数数连续有播放日段; 不吃 today——历史极值不随
+    /// 今天衰减(228 streakDays 数「从今天回溯的当前连听」, 本函数扫全
+    /// 史终局), 单枚旧历史 streak 恒 1 而 gap 随尾段增长。
+    static func longestStreakDays(history: [String: Double], calendar: Calendar = .current) -> Int? {
+        guard !history.isEmpty else { return nil }
+        let days = Set(history.values.map { calendar.startOfDay(for: Date(timeIntervalSince1970: $0)) }).sorted()
+        var longest = 1
+        var run = 1
+        var previous = days[0]
+        for day in days.dropFirst() {
+            if calendar.dateComponents([.day], from: previous, to: day).day == 1 {
+                run += 1
+            } else {
+                run = 1
+            }
+            if run > longest { longest = run }
+            previous = day
+        }
+        return longest
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across
