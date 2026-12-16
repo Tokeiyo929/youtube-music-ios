@@ -1350,7 +1350,7 @@ struct SmokeFireGates: ViewModifier {
     /// 热力/228 趋势/229 周几)——237 红链 49735600696: 16 门仍挤一个
     /// body 整链联合检查超时 (a64bb0e 抽 modifier 只是挪悬崖, 门数照
     /// 涨), 拆两函数让编译器逐函数各自出预算。
-    private func earlyGates(_ content: Content) -> some View {
+    private func earlyGates<V: View>(_ content: V) -> some View {
         content
             .onChange(of: player.isLyricsPresented) { _, up in
                 print("HARNESS onChange lyrics: \(up)"); fflush(stdout)
@@ -1436,9 +1436,11 @@ struct SmokeFireGates: ViewModifier {
             }
     }
 
-    /// 后 9 门 (230 月份 + 231-237 纪录/概览/首听/专辑/计数/末听/空窗
-    /// + 238 连听)——与 earlyGates 同拆同据 (237 红链整链超时)。
-    private func lateGates(_ content: Content) -> some View {
+    /// 后 9 门 (230 月份 + 231-238 纪录/概览/首听/专辑/计数/末听/空窗/
+    /// 连听)——与 earlyGates 同拆同据 (237 红链整链超时)。入参泛型
+    /// V: View 而非 Content: 二段链 lateGates(earlyGates(content)) 里
+    /// earlyGates 已返回 some View, Content 型只会拒收 (49738554807)。
+    private func lateGates<V: View>(_ content: V) -> some View {
         content
             .onChange(of: player.harnessMonthFire) { _, fire in
                 // 230 火种同门:「monthhot」/「monthone」对
