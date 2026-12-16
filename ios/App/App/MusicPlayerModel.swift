@@ -2337,7 +2337,9 @@ final class MusicPlayerModel {
         let onDevice: Set<String> = downloadedOnly
             ? Set(libraryTracks.filter { $0.isLocal || audioCache.contains($0) }.map(\.bvid))
             : []
-        PlaybackState.libraryVisibleIndices(
+        // let 声明在前, 末尾调用必须显式 return (c4d1fe1 同族: 普通方法
+        // 非单表达式体不走隐式 return)。
+        return PlaybackState.libraryVisibleIndices(
             rows: libraryTracks.enumerated().map { index, track in
                 (index: index, title: displayName(for: track), artist: track.artist, duration: track.duration)
             },
