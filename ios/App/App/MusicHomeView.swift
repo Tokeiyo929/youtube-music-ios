@@ -914,8 +914,17 @@ struct MusicHomeView: View {
                             .lineLimit(1)
                     }
                     if player.isSleepTimerArmed {
-                        Image(systemName: "moon.zzz")
-                            .accessibilityLabel("睡眠定时器已开启")
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            let caption = PlaybackState.sleepArmedCaption(
+                                deadline: player.sleepDeadline,
+                                stopAfterTrack: player.isStopAfterTrackArmed,
+                                now: context.date)
+                            HStack(spacing: 4) {
+                                Image(systemName: "moon.zzz")
+                                    .accessibilityLabel("睡眠定时器已开启" + (caption.map { " " + $0 } ?? ""))
+                                Text(caption ?? "")
+                            }
+                        }
                     }
                 }
                 .font(.footnote)

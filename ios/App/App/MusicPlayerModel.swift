@@ -6298,7 +6298,7 @@ final class MusicPlayerModel {
     private var lowPowerObserver: NSObjectProtocol?
     private func startLowPowerMonitor() {
         lowPowerObserver = NotificationCenter.default.addObserver(
-            forName: ProcessInfo.processInfoPowerStateDidChangeNotification, object: nil, queue: nil
+            forName: Notification.Name(NSProcessInfoPowerStateDidChange), object: nil, queue: nil
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }

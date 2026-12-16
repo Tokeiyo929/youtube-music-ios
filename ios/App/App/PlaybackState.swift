@@ -657,6 +657,23 @@ struct PlaybackState {
     /// seconds before the deadline.
     static let sleepFadeSpan: Double = 30
 
+    /// Sleep-timer armed caption (feat 244): the text the player bar shows
+    /// next to the moon while the timer runs. The minute-based timer rounds
+    /// the remaining time up so the caption stays stable for a whole
+    /// minute; a deadline that already passed but whose tick has not fired
+    /// yet (suspended app catching up) says 即将停止; the 播完本曲 arm has
+    /// its own wording; nothing armed shows nothing. Pure so the core test
+    /// layer pins the wording.
+    static func sleepArmedCaption(deadline: Date?, stopAfterTrack: Bool, now: Date) -> String? {
+        if let deadline {
+            let remaining = deadline.timeIntervalSince(now)
+            if remaining > 0 { return "剩余 \(Int(ceil(remaining / 60))) 分钟" }
+            return "即将停止"
+        }
+        if stopAfterTrack { return "播完本曲停止" }
+        return nil
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never

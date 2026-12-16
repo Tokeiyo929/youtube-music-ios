@@ -1551,6 +1551,21 @@ struct CorePlaybackTests {
         precondition(PlaybackState.fadeVolume(secondsRemaining: 0, fadeSpan: span) == 0, "the deadline itself is silent")
         precondition(PlaybackState.fadeVolume(secondsRemaining: -5, fadeSpan: span) == 0, "a past deadline stays silent")
         precondition(PlaybackState.fadeVolume(secondsRemaining: 5, fadeSpan: 0) == 1, "a zero span never fades")
+        // feat 244 armed caption: the wording rounds the remaining time up
+        // to a stable whole minute, a passed-but-unticked deadline says
+        // 即将停止, the 播完本曲 arm has its own wording, nothing armed
+        // shows nothing, and the minute timer's wording wins over the
+        // stop-after flag.
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        precondition(PlaybackState.sleepArmedCaption(deadline: nil, stopAfterTrack: false, now: now) == nil, "nothing armed shows no caption")
+        precondition(PlaybackState.sleepArmedCaption(deadline: nil, stopAfterTrack: true, now: now) == "播完本曲停止", "the stop-after arm shows its own wording")
+        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(1800), stopAfterTrack: false, now: now) == "剩余 30 分钟", "a 30-minute deadline reads 30 whole minutes")
+        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(1799.5), stopAfterTrack: false, now: now) == "剩余 30 分钟", "rounding keeps the caption stable inside the minute")
+        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(61), stopAfterTrack: false, now: now) == "剩余 2 分钟", "61 seconds rounds up to two minutes")
+        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(0.5), stopAfterTrack: false, now: now) == "剩余 1 分钟", "half a minute still reads one minute")
+        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(0), stopAfterTrack: false, now: now) == "即将停止", "a deadline already at now says the firing is imminent")
+        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(-90), stopAfterTrack: false, now: now) == "即将停止", "a passed deadline the tick has not caught up with says imminent")
+        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(600), stopAfterTrack: true, now: now) == "剩余 10 分钟", "the minute timer's caption wins over the stop-after flag")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary
