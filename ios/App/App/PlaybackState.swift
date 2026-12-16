@@ -751,6 +751,15 @@ struct PlaybackState {
         return "接续播放中 · \(trimmed)"
     }
 
+    /// feat 262: the queue-origin row's caption. A takeover without a
+    /// known source (nil or blank) hides the row instead of inventing
+    /// one; a named source reads 「来自 〈name〉」.
+    static func queueOriginCaption(origin: String?) -> String? {
+        let trimmed = (origin ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return "来自 \(trimmed)"
+    }
+
     /// Sleep-timer fade span: the loudness starts ramping down this many
     /// seconds before the deadline.
     static let sleepFadeSpan: Double = 30

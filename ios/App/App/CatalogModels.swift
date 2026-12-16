@@ -2699,6 +2699,23 @@ enum LocalQueueStore {
     static let tracksKey = "local_queue_tracks"
     static let indexKey = "local_queue_index"
 
+    /// feat 262: where the running queue came from (playlist name),
+    /// recorded at takeover so the player can name its source. Every
+    /// takeover overwrites it, so the key never outlives its queue.
+    static let originKey = "local_queue_origin"
+
+    static func origin(defaults: UserDefaults = .standard) -> String? {
+        defaults.string(forKey: originKey)
+    }
+
+    static func saveOrigin(_ origin: String?, defaults: UserDefaults = .standard) {
+        if let origin {
+            defaults.set(origin, forKey: originKey)
+        } else {
+            defaults.removeObject(forKey: originKey)
+        }
+    }
+
     static func load(defaults: UserDefaults = .standard) -> Snapshot? {
         if let record = defaults.dictionary(forKey: snapshotKey) {
             guard let id = record["id"] as? String, let tracks = decode(record["tracks"] as? Data) else { return nil }

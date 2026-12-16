@@ -162,6 +162,7 @@ struct CorePlaybackTests {
         playlistGroupChecks()
         appendOverlapChecks()
         radioSourceCaptionChecks()
+        queueOriginCaptionChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         similarArtistChecks()
@@ -5513,6 +5514,18 @@ struct CorePlaybackTests {
     /// feat 261's playing-from caption (PlaybackState.radioSourceCaption):
     /// the radio row names its seed once one was recorded; a nil/blank
     /// seed keeps the bare caption (nil). Each rule pins its own case.
+    /// 队列来源行 (PlaybackState.queueOriginCaption, feat 262): nil/空/
+    /// 纯空白整行隐藏 (不编造来源), 命名来源读「来自 〈name〉」, 两端
+    /// 空白 trim, 内部空白标点逐字。逐规则独立钉。
+    static func queueOriginCaptionChecks() {
+        precondition(PlaybackState.queueOriginCaption(origin: nil) == nil, "a missing origin hides the row")
+        precondition(PlaybackState.queueOriginCaption(origin: "") == nil, "an empty origin hides the row")
+        precondition(PlaybackState.queueOriginCaption(origin: "  \n ") == nil, "a blank origin hides the row")
+        precondition(PlaybackState.queueOriginCaption(origin: "深夜歌单") == "来自 深夜歌单", "a named origin reads as the playing-from caption")
+        precondition(PlaybackState.queueOriginCaption(origin: " 深夜歌单 ") == "来自 深夜歌单", "surrounding whitespace trims before the read")
+        precondition(PlaybackState.queueOriginCaption(origin: "深夜 A 面") == "来自 深夜 A 面", "inner whitespace stays verbatim")
+    }
+
     static func radioSourceCaptionChecks() {
         precondition(PlaybackState.radioSourceCaption(seedTitle: nil) == nil, "a missing seed keeps the bare caption")
         precondition(PlaybackState.radioSourceCaption(seedTitle: "") == nil, "an empty seed keeps the bare caption")

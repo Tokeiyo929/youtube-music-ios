@@ -334,6 +334,9 @@ final class MusicPlayerModel {
     /// the playing-from row names its source. nil keeps the bare caption
     /// (pre-261 installs, an empty-queue arm, or radio off).
     private(set) var radioSeedTitle: String?
+    // feat 262: where the queue came from, read back at launch so the
+    // origin row survives a restart the same way the queue does.
+    private(set) var queueOrigin: String?
     /// Bvids the radio tail appended, so the supermix pool can still count
     /// discovery-only tracks that have no local like/count/recency signal.
     private var radioBvids: Set<String> = []
@@ -519,6 +522,7 @@ final class MusicPlayerModel {
         preferredAudioQuality = LocalAudioQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
         radioSeedTitle = LocalRadioStore.seedTitle()
+        queueOrigin = LocalQueueStore.origin()
         repeatMode = LocalPlaybackModeStore.repeatMode()
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
         if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
@@ -1230,6 +1234,21 @@ final class MusicPlayerModel {
     /// feat 261 (接续播放来源行): 直写 radio 表面态不走真 arm——
     /// setRadio(on:) 会起 Task 发网络扩列 (免挂流契约禁), CI 窗改走
     /// 状态注入: seedTitle nil = 拍1 裸 caption, named = 拍2 来源行。
+    // feat 262 免挂流种子: 只写 model 内存态 (真 playTracks 路径会起
+    // 网络腿), LocalQueueStore.originKey 全程不碰——CI store 本来就是
+    // 空集, 还原零存储残留。
+    func harnessSeedQueueOrigin(origin: String?) {
+        queueOrigin = origin
+        let caption = PlaybackState.queueOriginCaption(origin: origin) ?? "none"
+        note("queue origin seed caption=\(caption)")
+        print("HARNESS queue origin seed: origin=\(origin ?? "nil") caption=\(caption)"); fflush(stdout)
+    }
+
+    func harnessRestoreQueueOrigin() {
+        queueOrigin = nil
+        note("queue origin restored")
+    }
+
     func harnessSeedRadioSource(seedTitle: String?) {
         isRadioOn = true
         radioSeedTitle = seedTitle
@@ -2453,7 +2472,8 @@ final class MusicPlayerModel {
     }
 
     func playTracks(_ rows: [DemoTrack], startingAt requested: Int? = nil,
-                    shuffle: Bool = false, keepCurrentItem: Bool = false) async {
+                    shuffle: Bool = false, keepCurrentItem: Bool = false,
+                    origin: String? = nil) async {
         guard !rows.isEmpty else { return }
         // Keep the list intact. Only its playback order is randomized, so
         // turning shuffle off restores the original position of every row.
@@ -2469,6 +2489,10 @@ final class MusicPlayerModel {
             LocalPlaybackModeStore.save(shuffle: shuffle)
         }
         replaceQueue(with: rows, at: index, shuffled: order)
+        // feat 262: every committed takeover overwrites the origin —
+        // nil clears it rather than keeping the previous source's label.
+        queueOrigin = origin
+        LocalQueueStore.saveOrigin(origin)
         if keepPlaying {
             if !isPlaying { togglePlayback() }
         } else {
@@ -3743,7 +3767,7 @@ final class MusicPlayerModel {
             note("shortcut playlist missing: \(name)")
             return
         }
-        await playTracks(playlistTracks(name: name))
+        await playTracks(playlistTracks(name: name), origin: name)
         note("shortcut playlist started: \(name)")
     }
 
@@ -6115,6 +6139,12 @@ final class MusicPlayerModel {
         // the next arm re-records fresh.
         radioSeedTitle = on ? queue.last.map { displayName(for: $0) } : nil
         LocalRadioStore.saveSeedTitle(radioSeedTitle)
+        // feat 262: the radio row owns the source line while radio is
+        // armed; a plain origin would fight it, so the arm drops it.
+        if on {
+            queueOrigin = nil
+            LocalQueueStore.saveOrigin(nil)
+        }
         LocalRadioStore.save(on)
         note("radio \(on ? "on" : "off")")
         if on {

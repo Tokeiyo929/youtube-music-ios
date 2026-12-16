@@ -684,6 +684,19 @@ struct MusicHomeView: View {
                     }
                 }
             }
+            // feat 262: 队列来源行——非电台态时点名队列来源 (YTM "Playing
+            // from" 的第二张脸); origin nil/空白整行不渲染, 不编造。
+            else if let caption = PlaybackState.queueOriginCaption(origin: player.queueOrigin) {
+                HStack(spacing: 4) {
+                    Image(systemName: "music.note.list")
+                        .font(.caption2)
+                        .foregroundStyle(PlayerStyle.muted)
+                    Text(caption)
+                        .font(.caption)
+                        .foregroundStyle(PlayerStyle.muted)
+                        .lineLimit(1)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlayerStyle.sidePadding)

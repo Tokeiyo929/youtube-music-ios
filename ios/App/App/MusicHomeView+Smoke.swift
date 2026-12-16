@@ -1523,6 +1523,12 @@ extension MusicHomeView {
             // 无停车分支, 单点兜底铁律)。
             print("HARNESS radioSourceProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runRadioSourceProbe() }
+        }, queueOriginProbe: {
+            // 262-queue-origin (feat 262 队列来源行) 尾窗: 261 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流种子窗, 单点兜底
+            // 铁律)。
+            print("HARNESS queueOriginProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueOriginProbe() }
         })
     }
 
@@ -10942,7 +10948,9 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.isPlayerPresented = true
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        player.harnessExpandTrackDetails(true)
+        // showsTrackDetails 是 View 侧 @State, harnessExpandTrackDetails
+        // 住在 MusicHomeView 本体 (261 首拍即败实证: player. 前缀错域)。
+        harnessExpandTrackDetails(true)
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         let cap1 = PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) ?? "nil"
         player.note("radio source probe caption1=\(cap1)")
@@ -10963,7 +10971,7 @@ extension MusicHomeView {
         }
         // Teardown: radio 态与队列各回各的快照; store 键全程未碰,
         // restored marker 是本窗唯一残留。
-        player.harnessExpandTrackDetails(false)
+        harnessExpandTrackDetails(false)
         player.isPlayerPresented = false
         player.harnessRestoreRadioSource()
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
@@ -10972,7 +10980,64 @@ extension MusicHomeView {
         player.note("radio source probe restored ok=\(restoredOK)")
         print("HARNESS radioSourceProbe: restored ok=\(restoredOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "261-radio-source-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 260 移交入本窗完成路径。
+        // 链尾移交 262: finishSmoke 单点兜底由 262-queue-origin 承接
+        // (摘调用不是写注释)。
+    }
+
+
+    // 262-queue-origin: 队列来源行的净零探测 (261 同构家族)。caption
+    // 拼装住在 PlaybackState.queueOriginCaption 纯函数, UI 侧队列头
+    // 读 player.queueOrigin; 本窗把两态拍进 player sheet 面: 拍1
+    // 种来源「深夜歌单」→「来自 深夜歌单」, 拍2 清回 nil → 行消失
+    // (262 前的旧形状)。种子走 harnessSeedQueueOrigin 免挂流 (只写
+    // model 内存, LocalQueueStore 持久键全程不碰——CI store 本来就
+    // 是空集, 还原零存储残留); 判据挂 note 链 caption 字符串 (200
+    // 先例: 内容不必像素可见)。门走 261 restored marker (双门分离);
+    // finishSmoke 单点兜底由本窗完成路径承接 (261 移交)。
+    func runQueueOriginProbe() async {
+        print("HARNESS queueOriginProbe: waiting for 261 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("261-radio-source-restored", retries: 7200) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        // 拍1: 种来源——caption 长出「来自 深夜歌单」。
+        player.harnessSeedQueueOrigin(origin: "深夜歌单")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessShowSampleHead()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.isPlayerPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let cap1 = PlaybackState.queueOriginCaption(origin: player.queueOrigin) ?? "nil"
+        player.note("queue origin probe caption1=\(cap1)")
+        print("HARNESS queueOriginProbe: caption1=\(cap1), marker 1"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "262-queue-origin")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("262-queue-origin") { cont.resume() }
+        }
+        // 拍2: 清回 nil——caption 行消失。
+        player.harnessSeedQueueOrigin(origin: nil)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let cap2 = PlaybackState.queueOriginCaption(origin: player.queueOrigin) ?? "nil"
+        player.note("queue origin probe caption2=\(cap2)")
+        print("HARNESS queueOriginProbe: caption2=\(cap2), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "262-queue-origin-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("262-queue-origin-2") { cont.resume() }
+        }
+        // Teardown: origin 与队列各回各的快照; store 键全程未碰,
+        // restored marker 是本窗唯一残留。
+        player.harnessRestoreQueueOrigin()
+        player.isPlayerPresented = false
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.queueOrigin == nil && player.queue.count == preRows.count
+        player.note("queue origin probe restored ok=\(restoredOK)")
+        print("HARNESS queueOriginProbe: restored ok=\(restoredOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "262-queue-origin-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 261 移交 262 (链尾单点兜底随
+        // 本窗完成路径)。
         TestHarness.finishSmoke()
     }
 

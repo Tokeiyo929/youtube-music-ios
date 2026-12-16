@@ -1113,7 +1113,7 @@ struct PlaylistDetailView: View {
             if isCurrent {
                 player.togglePlayback()
             } else if let start = tracks.firstIndex(where: { $0.mediaID == item.mediaID }) {
-                Task { await player.playTracks(tracks, startingAt: start) }
+                Task { await player.playTracks(tracks, startingAt: start, origin: name) }
             }
         } label: {
             HStack(spacing: 12) {
