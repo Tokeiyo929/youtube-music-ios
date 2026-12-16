@@ -740,6 +740,17 @@ struct PlaybackState {
         return overlap == count ? "\(base)(全部已在队列)" : "\(base)(\(overlap) 首已在队列)"
     }
 
+    /// feat 261's playing-from caption (YTM 的 "Playing from" 对应物):
+    /// the radio row grows the seed track's title — 接续播放中 · 〈title〉.
+    /// A nil/blank seed keeps nil so pre-261 persisted state (a bool-only
+    /// store) and a queue-less arm render the bare caption exactly as
+    /// before. Pure so the core test layer pins the wording.
+    static func radioSourceCaption(seedTitle: String?) -> String? {
+        let trimmed = (seedTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return "接续播放中 · \(trimmed)"
+    }
+
     /// Sleep-timer fade span: the loudness starts ramping down this many
     /// seconds before the deadline.
     static let sleepFadeSpan: Double = 30

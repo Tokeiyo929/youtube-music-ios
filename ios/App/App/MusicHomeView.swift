@@ -621,6 +621,14 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
+    /// feat 261 smoke 窗出入口：radio 行住在折叠态 DisclosureGroup 里，
+    /// 尾窗截图前要把详情面展开。showsTrackDetails 是本文件 @State，
+    /// smoke 扩展（另一文件）够不着 private——此 internal 方法是唯一
+    /// 出入口（同族先例：model 侧 harnessShowSampleHead）。
+    func harnessExpandTrackDetails(_ expanded: Bool) {
+        showsTrackDetails = expanded
+    }
+
     /// The player page's secondary link rows (album / 合集 / 分P /
     /// 相关推荐 / radio state). YTM's collapsed player keeps the title
     /// block down to title + artist only — every deeper link lives in the
@@ -656,7 +664,9 @@ struct MusicHomeView: View {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.caption2)
                         .foregroundStyle(PlayerStyle.muted)
-                    Text("接续播放中")
+                    // feat 261: the row names its source once a seed was
+                    // recorded; nil keeps the pre-261 bare caption.
+                    Text(PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) ?? "接续播放中")
                         .font(.caption)
                         .foregroundStyle(PlayerStyle.muted)
                         .lineLimit(1)

@@ -1513,10 +1513,16 @@ extension MusicHomeView {
             print("HARNESS groupResetProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runGroupResetProbe() }
         }, appendDupProbe: {
-            // 260-append-dup (feat 260 加歌重复反馈) 尾窗: 259 承接链尾,
-            // finishSmoke 单点兜底随本窗完成路径(停车分支同样收链)。
+            // 260-append-dup (feat 260 加歌重复反馈) 尾窗: 259 承接链尾;
+            // finishSmoke 单点兜底已移交 261 (摘调用不是写注释)。
             print("HARNESS appendDupProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAppendDupProbe() }
+        }, radioSourceProbe: {
+            // 261-radio-source (feat 261 接续播放来源行) 尾窗: 260 承接
+            // 链尾, finishSmoke 单点兜底随本窗完成路径(免挂流种子窗,
+            // 无停车分支, 单点兜底铁律)。
+            print("HARNESS radioSourceProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRadioSourceProbe() }
         })
     }
 
@@ -10866,13 +10872,13 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let dupRows = Array(player.queue.prefix(2))
         guard dupRows.count >= 2 else {
-            // Parking contract: restore, write the restored marker, and
-            // finish the chain (260 owns the single finalizer now).
+            // Parking contract: restore and write the restored marker only —
+            // finishSmoke ownership already moved to 261 (摘调用不是写注释);
+            // the marker still lands because 261's deep anchor gates on it.
             player.note("append dup probe seed short=" + String(dupRows.count))
             print("HARNESS appendDupProbe: seed short=" + String(dupRows.count) + ", parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
             TestHarness.writeMarker(mode: "smoke", name: "260-append-dup-restored")
-            TestHarness.finishSmoke()
             return
         }
         // 拍1: 普通追加——两行都已在队列, 计数面长出「全部已在队列」尾巴。
@@ -10906,7 +10912,67 @@ extension MusicHomeView {
         player.note("append dup probe restored ok=\(restoredOK)")
         print("HARNESS appendDupProbe: restored ok=\(restoredOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "260-append-dup-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 259 移交入本窗完成路径。
+        // 链尾移交 261: finishSmoke 单点兜底由 261-radio-source 承接,
+        // 本窗只负责把 restored marker 交出去 (摘调用不是写注释)。
+    }
+
+    // 261-radio-source: 接续播放来源行的净零探测。caption 拼装住在
+    // PlaybackState.radioSourceCaption 纯函数, UI 侧 radio 行读
+    // player.radioSeedTitle; 本窗把两态拍进 playerLinkRows 宿主面: 拍1
+    // 种来源标题「晴天」→「接续播放中 · 晴天」, 拍2 清回 nil → 裸
+    // 「接续播放中」(261 前的旧形状)。种子走 harnessSeedRadioSource
+    // 免挂流 (只写 model 内存, LocalRadioStore 两把持久键全程不碰——
+    // CI store 本来就是空集, 还原零存储残留); radio 行在折叠态
+    // DisclosureGroup 里, 判据挂 note 链 caption 字符串 (200 先例:
+    // 内容不必像素可见), harnessExpandTrackDetails(true) 展开面顺带给
+    // 截图腿。门走 260 restored marker (双门分离); finishSmoke 单点
+    // 兜底由本窗完成路径承接 (260 移交)。
+    func runRadioSourceProbe() async {
+        print("HARNESS radioSourceProbe: waiting for 260 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("260-append-dup-restored", retries: 7200) { cont.resume() }
+        }
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        // 拍1: 种来源标题——caption 长出「 · 晴天」尾巴。
+        player.harnessSeedRadioSource(seedTitle: "晴天")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessShowSampleHead()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.isPlayerPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        player.harnessExpandTrackDetails(true)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let cap1 = PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) ?? "nil"
+        player.note("radio source probe caption1=\(cap1)")
+        print("HARNESS radioSourceProbe: caption1=\(cap1), marker 1"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "261-radio-source")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("261-radio-source") { cont.resume() }
+        }
+        // 拍2: 清回 nil——caption 退回裸句。
+        player.harnessSeedRadioSource(seedTitle: nil)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let cap2 = PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) ?? "nil"
+        player.note("radio source probe caption2=\(cap2)")
+        print("HARNESS radioSourceProbe: caption2=\(cap2), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "261-radio-source-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("261-radio-source-2") { cont.resume() }
+        }
+        // Teardown: radio 态与队列各回各的快照; store 键全程未碰,
+        // restored marker 是本窗唯一残留。
+        player.harnessExpandTrackDetails(false)
+        player.isPlayerPresented = false
+        player.harnessRestoreRadioSource()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.isRadioOn == false && player.queue.count == preRows.count
+        player.note("radio source probe restored ok=\(restoredOK)")
+        print("HARNESS radioSourceProbe: restored ok=\(restoredOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "261-radio-source-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 260 移交入本窗完成路径。
         TestHarness.finishSmoke()
     }
 

@@ -3180,12 +3180,29 @@ enum LocalSearchHistory {
 enum LocalRadioStore {
     static let storageKey = "local_radio_on"
 
+    /// feat 261: the seed track's display title recorded at arm time, so
+    /// the playing-from row can name its source. A nil read (pre-261
+    /// installs, or an arm with an empty queue) renders the bare caption.
+    static let seedTitleKey = "local_radio_seed_title"
+
     static func isOn(defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: storageKey)
     }
 
     static func save(_ on: Bool, defaults: UserDefaults = .standard) {
         defaults.set(on, forKey: storageKey)
+    }
+
+    static func seedTitle(defaults: UserDefaults = .standard) -> String? {
+        defaults.string(forKey: seedTitleKey)
+    }
+
+    static func saveSeedTitle(_ title: String?, defaults: UserDefaults = .standard) {
+        if let title {
+            defaults.set(title, forKey: seedTitleKey)
+        } else {
+            defaults.removeObject(forKey: seedTitleKey)
+        }
     }
 }
 

@@ -330,6 +330,10 @@ final class MusicPlayerModel {
     /// 自动连播 (YouTube Music's Start radio): when repeat-off reaches the
     /// queue end, related videos extend the queue and playback rolls on.
     private(set) var isRadioOn = false
+    /// feat 261: the seed track's display title captured at arm time —
+    /// the playing-from row names its source. nil keeps the bare caption
+    /// (pre-261 installs, an empty-queue arm, or radio off).
+    private(set) var radioSeedTitle: String?
     /// Bvids the radio tail appended, so the supermix pool can still count
     /// discovery-only tracks that have no local like/count/recency signal.
     private var radioBvids: Set<String> = []
@@ -514,6 +518,7 @@ final class MusicPlayerModel {
         preferredVideoQuality = LocalQualityStore.quality()
         preferredAudioQuality = LocalAudioQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
+        radioSeedTitle = LocalRadioStore.seedTitle()
         repeatMode = LocalPlaybackModeStore.repeatMode()
         isShuffle = LocalPlaybackModeStore.isShuffleOn()
         if let savedVolume = LocalVolumeStore.volume() { volume = Float(savedVolume) }
@@ -1220,6 +1225,25 @@ final class MusicPlayerModel {
             resetTimeline(for: restored)
         }
         print("HARNESS queue restore: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// feat 261 (接续播放来源行): 直写 radio 表面态不走真 arm——
+    /// setRadio(on:) 会起 Task 发网络扩列 (免挂流契约禁), CI 窗改走
+    /// 状态注入: seedTitle nil = 拍1 裸 caption, named = 拍2 来源行。
+    func harnessSeedRadioSource(seedTitle: String?) {
+        isRadioOn = true
+        radioSeedTitle = seedTitle
+        let caption = PlaybackState.radioSourceCaption(seedTitle: seedTitle) ?? "接续播放中"
+        note("radio source seed caption=\(caption)")
+        print("HARNESS radio source seed: title=\(seedTitle ?? "nil") caption=\(caption)"); fflush(stdout)
+    }
+
+    /// feat 261 还原: 表面态归零; LocalRadioStore 的两个持久键由调用侧
+    /// 快照回写 (本方法只管 model 内存态, 不碰存储)。
+    func harnessRestoreRadioSource() {
+        isRadioOn = false
+        radioSeedTitle = nil
+        print("HARNESS radio source restore"); fflush(stdout)
     }
 
     /// Test-only seed for 66-liked-page: three rows sharing
@@ -6086,6 +6110,11 @@ final class MusicPlayerModel {
     func setRadio(on: Bool) {
         guard isRadioOn != on else { return }
         isRadioOn = on
+        // feat 261: arm records the seed track's display title (queue.tail
+        // is what the extension actually grows from); disarm drops it so
+        // the next arm re-records fresh.
+        radioSeedTitle = on ? queue.last.map { displayName(for: $0) } : nil
+        LocalRadioStore.saveSeedTitle(radioSeedTitle)
         LocalRadioStore.save(on)
         note("radio \(on ? "on" : "off")")
         if on {

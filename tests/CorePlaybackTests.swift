@@ -161,6 +161,7 @@ struct CorePlaybackTests {
         artistGroupChecks()
         playlistGroupChecks()
         appendOverlapChecks()
+        radioSourceCaptionChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         similarArtistChecks()
@@ -5507,6 +5508,18 @@ struct CorePlaybackTests {
         precondition(PlaybackState.appendToast(count: 2, overlap: 2, next: false) == "已把 2 首加入队列(全部已在队列)", "a full overlap says so")
         precondition(PlaybackState.appendToast(count: 2, overlap: 2, next: true) == "接下来播放 2 首(全部已在队列)", "a full overlap folds into the play-next line too")
         precondition(PlaybackState.appendToast(count: 2, overlap: 5, next: false) == "已把 2 首加入队列", "an out-of-range overlap keeps the plain line")
+    }
+
+    /// feat 261's playing-from caption (PlaybackState.radioSourceCaption):
+    /// the radio row names its seed once one was recorded; a nil/blank
+    /// seed keeps the bare caption (nil). Each rule pins its own case.
+    static func radioSourceCaptionChecks() {
+        precondition(PlaybackState.radioSourceCaption(seedTitle: nil) == nil, "a missing seed keeps the bare caption")
+        precondition(PlaybackState.radioSourceCaption(seedTitle: "") == nil, "an empty seed keeps the bare caption")
+        precondition(PlaybackState.radioSourceCaption(seedTitle: "   \n ") == nil, "a blank seed keeps the bare caption")
+        precondition(PlaybackState.radioSourceCaption(seedTitle: "晴天") == "接续播放中 · 晴天", "a named seed reads as the playing-from caption")
+        precondition(PlaybackState.radioSourceCaption(seedTitle: " 晴天 ") == "接续播放中 · 晴天", "surrounding whitespace trims before the read")
+        precondition(PlaybackState.radioSourceCaption(seedTitle: "晴天 (Live)") == "接续播放中 · 晴天 (Live)", "inner whitespace and punctuation stay verbatim")
     }
 
     /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):
