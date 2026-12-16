@@ -1096,17 +1096,9 @@ struct SeasonDetailView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(PlaybackState.LibrarySort.pillCandidates, id: \.self) { candidate in
-                    Button {
-                        player.setSeasonSongSort(candidate)
-                    } label: {
-                        Text(candidate.map { $0.label } ?? "默认")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(player.seasonSongSort == candidate ? Color.white : Color.primary)
-                            .padding(.horizontal, 12)
-                            .frame(height: 28)
-                            .background(player.seasonSongSort == candidate ? Color.accentColor : Color.quaternary,
-                                        in: Capsule())
-                    }
+                    LibrarySortPill(candidate: candidate,
+                                    isSelected: player.seasonSongSort == candidate,
+                                    action: { player.setSeasonSongSort(candidate) })
                 }
             }
         }

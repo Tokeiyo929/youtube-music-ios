@@ -897,19 +897,32 @@ struct AlbumDetailView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(PlaybackState.LibrarySort.pillCandidates, id: \.self) { candidate in
-                    Button {
-                        player.setAlbumSongSort(candidate)
-                    } label: {
-                        Text(candidate.map { $0.label } ?? "默认")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(player.albumSongSort == candidate ? Color.white : Color.primary)
-                            .padding(.horizontal, 12)
-                            .frame(height: 28)
-                            .background(player.albumSongSort == candidate ? Color.accentColor : Color.quaternary,
-                                        in: Capsule())
-                    }
+                    LibrarySortPill(candidate: candidate,
+                                    isSelected: player.albumSongSort == candidate,
+                                    action: { player.setAlbumSongSort(candidate) })
                 }
             }
+        }
+    }
+}
+
+/// 排序 pills 的单颗胶囊 (feat 248/249 两页同型): nil 候选显示「默认」,
+/// 选中态 accent 实底白字。抽 struct 把 label 修饰链整体移出使用点 body
+/// 的推断预算——49830373977 两处残崖 (拆 var+锚点常量仍超) 的终局解。
+struct LibrarySortPill: View {
+    let candidate: PlaybackState.LibrarySort?
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(candidate.map { $0.label } ?? "默认")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(isSelected ? Color.accentColor : Color.quaternary,
+                            in: Capsule())
         }
     }
 }
