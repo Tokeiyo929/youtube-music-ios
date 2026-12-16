@@ -2682,32 +2682,25 @@ enum LocalPlayHistory {
         defaults.removeObject(forKey: partsKey)
     }
 
-    /// Single-entry history removal (YouTube Music's per-row 删除 from the
-    /// History page): drops just this bvid's timestamp, leaving every other
-    /// entry's clock untouched so bucket boundaries stay put. Pure so the
-    /// core test layer pins the no-op contract on an absent key — the UI
-    /// replaying a removal for an already-gone entry must neither crash nor
-    /// touch unrelated entries. Unlike record, removal ignores the pause:
-    /// the pause freezes new plays in, it never blocks history edits.
-    static func removing(_ bvid: String, from entries: [String: Double]) -> [String: Double] {
-        guard entries[bvid] != nil else { return entries }
-        var entries = entries
-        entries[bvid] = nil
-        return entries
+    static func removing(_ bvids: Set<String>, from entries: [String: Double]) -> [String: Double] {
+        var remaining = entries
+        for id in bvids { remaining[id] = nil }
+        return remaining
     }
 
-    /// The store-backed single-entry removal: reads the whole map, drops
-    /// the one key, writes the rest back through the same channel record
-    /// and clearAll use. An absent key skips the write entirely. The title
-    /// snapshot rides along when the tally entry actually goes.
-    static func remove(bvid: String, defaults: UserDefaults = .standard) {
+    /// Read and write each history dictionary at most once, even for a large selection.
+    /// An absent history entry cannot authorize deleting unrelated metadata.
+    static func remove(bvids: Set<String>, defaults: UserDefaults = .standard) {
+        guard !bvids.isEmpty else { return }
         let entries = all(defaults: defaults)
-        let updated = removing(bvid, from: entries)
-        guard updated.count != entries.count else { return }
-        defaults.set(updated, forKey: storageKey)
+        let removed = bvids.filter { entries[$0] != nil }
+        guard !removed.isEmpty else { return }
+        defaults.set(removing(removed, from: entries), forKey: storageKey)
         for key in [titlesKey, picsKey, partsKey] {
-            guard var table = defaults.dictionary(forKey: key), table.removeValue(forKey: bvid) != nil else { continue }
-            defaults.set(table, forKey: key)
+            guard var table = defaults.dictionary(forKey: key) else { continue }
+            let count = table.count
+            for id in removed { table[id] = nil }
+            if table.count != count { defaults.set(table, forKey: key) }
         }
     }
 

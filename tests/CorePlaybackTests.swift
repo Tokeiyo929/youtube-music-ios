@@ -3381,9 +3381,9 @@ struct CorePlaybackTests {
     static func playHistoryRemoveChecks() {
         // Pure form: exact drop, absent-key no-op, and the surviving clock.
         let entries = ["BV1d6Et6WE8E": 300.0, "BV11113zgENH": 200.0, "BV1GtW7pLDs2": 100.0]
-        let dropped = LocalPlayHistory.removing("BV11113zgENH", from: entries)
+        let dropped = LocalPlayHistory.removing(["BV11113zgENH"], from: entries)
         precondition(dropped == ["BV1d6Et6WE8E": 300.0, "BV1GtW7pLDs2": 100.0], "the named entry leaves and the others keep their clock")
-        precondition(LocalPlayHistory.removing("BV1absent", from: entries) == entries, "an absent key returns the map unchanged")
+        precondition(LocalPlayHistory.removing(["BV1absent"], from: entries) == entries, "an absent key returns the map unchanged")
         precondition(dropped["BV11113zgENH"] == nil, "the dropped key is really gone")
         // Store form: remove one of three, order survives, absent key writes nothing.
         let suite = "coretest.historyremove.\(UUID().uuidString)"
@@ -3394,15 +3394,15 @@ struct CorePlaybackTests {
         LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 300), defaults: defaults)
         LocalPlayHistory.record(bvid: "BV11113zgENH", at: Date(timeIntervalSince1970: 200), defaults: defaults)
         LocalPlayHistory.record(bvid: "BV1GtW7pLDs2", at: Date(timeIntervalSince1970: 100), defaults: defaults)
-        LocalPlayHistory.remove(bvid: "BV11113zgENH", defaults: defaults)
+        LocalPlayHistory.remove(bvids: ["BV11113zgENH"], defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E", "BV1GtW7pLDs2"], "the store keeps most-recent-first after a single removal")
         // An absent key is a pure no-op at the store too — and the pause
         // never blocks removals the way it blocks records.
         LocalPlayHistory.setPaused(true, defaults: defaults)
-        LocalPlayHistory.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        LocalPlayHistory.remove(bvids: ["BV1d6Et6WE8E"], defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removal ignores the pause flag")
         LocalPlayHistory.setPaused(false, defaults: defaults)
-        LocalPlayHistory.remove(bvid: "BV1absent", defaults: defaults)
+        LocalPlayHistory.remove(bvids: ["BV1absent"], defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removing an absent key changes nothing")
     }
 
@@ -3546,10 +3546,10 @@ struct CorePlaybackTests {
         precondition(LocalPlayHistory.title(for: "BV1d6Et6WE8E", defaults: defaults) == "周深 大鱼", "record saves the snapshot beside the tally entry")
         LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 200), title: "重播", defaults: defaults)
         precondition(LocalPlayHistory.title(for: "BV1d6Et6WE8E", defaults: defaults) == "重播", "a replay overwrites the snapshot")
-        LocalPlayHistory.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        LocalPlayHistory.remove(bvids: ["BV1d6Et6WE8E"], defaults: defaults)
         precondition(LocalPlayHistory.title(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "the removal strips the snapshot with the tally entry")
         LocalPlayHistory.saveTitle("孤儿快照", for: "BV11113zgENH", defaults: defaults)
-        LocalPlayHistory.remove(bvid: "BV11113zgENH", defaults: defaults)
+        LocalPlayHistory.remove(bvids: ["BV11113zgENH"], defaults: defaults)
         precondition(LocalPlayHistory.title(for: "BV11113zgENH", defaults: defaults) == "孤儿快照", "removing an absent tally key skips the title strip")
         LocalPlayHistory.record(bvid: "BV1GtW7pLDs2", at: Date(timeIntervalSince1970: 300), defaults: defaults)
         precondition(LocalPlayHistory.title(for: "BV1GtW7pLDs2", defaults: defaults) == nil, "a record without a title saves no snapshot")
@@ -3575,15 +3575,15 @@ struct CorePlaybackTests {
         precondition(LocalPlayHistory.title(for: "BV1d6Et6WE8E", defaults: defaults) == "周深 大鱼", "the pic path leaves the title untouched")
         LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 200), title: "重播", pic: "https://i0.hdslb.com/bfs/archive/new.jpg", defaults: defaults)
         precondition(LocalPlayHistory.pic(for: "BV1d6Et6WE8E", defaults: defaults) == "https://i0.hdslb.com/bfs/archive/new.jpg", "a replay overwrites the pic")
-        LocalPlayHistory.remove(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        LocalPlayHistory.remove(bvids: ["BV1d6Et6WE8E"], defaults: defaults)
         precondition(LocalPlayHistory.pic(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "the removal strips the pic with the tally entry")
         LocalPlayHistory.record(bvid: "BV1xkAyfLwwv", at: Date(timeIntervalSince1970: 300), pic: "https://i0.hdslb.com/bfs/archive/orphan.jpg", defaults: defaults)
         precondition(LocalPlayHistory.pic(for: "BV1xkAyfLwwv", defaults: defaults) == "https://i0.hdslb.com/bfs/archive/orphan.jpg", "a pic-only record saves the snapshot")
         precondition(LocalPlayHistory.title(for: "BV1xkAyfLwwv", defaults: defaults) == nil, "a pic-only record saves no title")
-        LocalPlayHistory.remove(bvid: "BV1xkAyfLwwv", defaults: defaults)
+        LocalPlayHistory.remove(bvids: ["BV1xkAyfLwwv"], defaults: defaults)
         precondition(LocalPlayHistory.pic(for: "BV1xkAyfLwwv", defaults: defaults) == nil, "removing strips the pic even without a title")
         LocalPlayHistory.savePic("孤儿封面", for: "BV11113zgENH", defaults: defaults)
-        LocalPlayHistory.remove(bvid: "BV11113zgENH", defaults: defaults)
+        LocalPlayHistory.remove(bvids: ["BV11113zgENH"], defaults: defaults)
         precondition(LocalPlayHistory.pic(for: "BV11113zgENH", defaults: defaults) == "孤儿封面", "removing an absent tally key skips the pic strip")
         LocalPlayHistory.record(bvid: "BV1GtW7pLDs2", at: Date(timeIntervalSince1970: 400), defaults: defaults)
         precondition(LocalPlayHistory.pic(for: "BV1GtW7pLDs2", defaults: defaults) == nil, "a record without a pic saves no snapshot")

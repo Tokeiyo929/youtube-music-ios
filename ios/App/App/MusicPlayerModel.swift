@@ -2321,30 +2321,18 @@ final class MusicPlayerModel {
         note("history cleared")
     }
 
-    /// YouTube Music's per-row history 删除: drops one bvid from the
-    /// recent-play record without touching its neighbours' clocks, so the
-    /// bucket boundaries in the 最近播放 sections hold. Re-reads
-    /// recentBvids so the queue sheet re-derives its history groups.
     func removePlayHistory(bvid: String) {
-        LocalPlayHistory.remove(bvid: bvid)
-        recentBvids.removeAll { $0 == bvid }
-        lastPlayedTable[bvid] = nil
-        recentParts[bvid] = nil
-        note("history removed \(bvid)")
+        removePlayHistoryBatch([bvid])
     }
 
-    /// Feature 203's batch removal: sweeps a multi-selection out of the
-    /// play history in one pass — the same per-entry teardown the single
-    /// delete runs, but one note for the whole sweep so the smoke note
-    /// chain reads the batch as a single verdict.
     func removePlayHistoryBatch(_ bvids: [String]) {
-        for bvid in bvids {
-            LocalPlayHistory.remove(bvid: bvid)
-            recentBvids.removeAll { $0 == bvid }
-            lastPlayedTable[bvid] = nil
-            recentParts[bvid] = nil
-        }
-        note("history removed batch \(bvids.count)")
+        let ids = Set(bvids)
+        guard !ids.isEmpty else { return }
+        LocalPlayHistory.remove(bvids: ids)
+        recentBvids.removeAll { ids.contains($0) }
+        lastPlayedTable = LocalPlayHistory.removing(ids, from: lastPlayedTable)
+        recentParts = recentParts.filter { !ids.contains($0.key) }
+        note("history removed \(ids.count)")
     }
 
     /// Harness-only idempotency: writes a removed entry back at its original
