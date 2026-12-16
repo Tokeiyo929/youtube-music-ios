@@ -2993,9 +2993,9 @@ struct LyricsSearch {
         let lowered = line.lowercased()
         let hit = q.isEmpty ? nil : lowered.range(of: q)
         let hitStart = hit.map { lowered.distance(from: lowered.startIndex, to: $0.lowerBound) } ?? 0
-        let head = max(0, hitStart - max / 2)
+        let head = Swift.max(0, hitStart - max / 2)
         let tail = min(chars.count, head + max)
-        let start = max(0, tail - max)
+        let start = Swift.max(0, tail - max)
         var out = String(chars[start..<tail])
         if start > 0 { out = "…" + out }
         if tail < chars.count { out += "…" }
