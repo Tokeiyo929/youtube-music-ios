@@ -565,6 +565,16 @@ enum LocalLikeStore {
         (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty }
     }
 
+    /// Matches sequential likes (last selected first), with one write per key.
+    static func add(_ rows: [(bvid: String, title: String?)], defaults: UserDefaults = .standard) {
+        let entries = ordered(defaults: defaults)
+        var seen = Set(entries)
+        let additions = rows.filter { !$0.bvid.isEmpty && seen.insert($0.bvid).inserted }
+        guard !additions.isEmpty else { return }
+        defaults.set(additions.reversed().map(\.bvid) + entries, forKey: storageKey)
+        upgradeTitles(additions.map { ($0.bvid, $0.title ?? "") }, defaults: defaults)
+    }
+
     static func liked(defaults: UserDefaults = .standard) -> Set<String> {
         Set(ordered(defaults: defaults))
     }
@@ -668,12 +678,13 @@ enum LocalLikeStore {
     /// 只在有差异时落笔。返回被摘的键。调用方须先过截断门（远端拉取
     /// 覆盖完整列表）才进这里，见 refreshLikedFromBilibili。
     @discardableResult
-    static func reconcileRemote(_ remote: [String], defaults: UserDefaults = .standard) -> [String] {
+    static func reconcileRemote(_ remote: [String], protecting localChanges: Set<String> = [],
+                                defaults: UserDefaults = .standard) -> [String] {
         let entries = ordered(defaults: defaults)
         let merged = merging(remote: remote, into: entries)
         let currentSynced = synced(defaults: defaults)
-        let result = reconciling(remote: remote, into: merged, synced: currentSynced)
-        if result.rows != merged {
+        let result = reconciling(remote: remote, into: merged, synced: currentSynced.subtracting(localChanges))
+        if result.rows != entries {
             defaults.set(result.rows, forKey: storageKey)
         }
         let updatedSynced = currentSynced
@@ -696,6 +707,7 @@ enum LocalLikeStore {
     static func clearAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
         defaults.removeObject(forKey: titlesKey)
+        defaults.removeObject(forKey: syncedKey)
     }
 }
 

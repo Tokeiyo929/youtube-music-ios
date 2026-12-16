@@ -240,7 +240,7 @@ struct SavedTracksPage: View {
             .task {
                 // feat 185: 进喜欢的歌曲页时拉一次 B站点赞列表合入本地序
                 // (未登录/风控静默降级,本地列表照常显示)。
-                player.refreshLikedFromBilibili()
+                await player.refreshLikedFromBilibili()
             }
             .overlay {
                 if entries.isEmpty {

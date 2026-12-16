@@ -4343,6 +4343,7 @@ final class MusicPlayerModel {
     /// the source of truth across launches. The inline default keeps init's
     /// early self-calls (lock-screen wiring) legal before the load line.
     private(set) var likedBvids: Set<String> = []
+    private let likeSync = LikeSync()
     /// Blocked artists (YouTube Music's queue-row 屏蔽歌手): mirrors
     /// LocalBlockedArtistStore so SwiftUI observes changes. The auto-advance
     /// drops their queue rows; a manual skip is never intercepted.
@@ -4415,36 +4416,12 @@ final class MusicPlayerModel {
         note("like \(liked ? "on" : "off")")
         syncFeedbackActive()
         guard !LocalImportStore.isLocalBvid(bvid) else { return }
-        pushVideoLike(bvid: bvid, liked: liked)
+        likeSync.enqueue([bvid], liked: liked)
         if liked, let target { smartDownloadLiked([target]) }
         if !liked { smartQueue.removeAll { $0.bvid == bvid } }
     }
 
-    /// 喜欢歌曲↔B站点赞接线：本地翻转落定后把同语义顺带推给 B 站
-    /// （like=1 点亮 / like=2 取消）。单向不回拉——B 站拒单（风控/未登录/
-    /// 挑战）不回退本地状态，本地喜欢是 app 自己的域。①指令账目：
-    /// .ok 回执进同步账本（回删判据的记账侧），拒单不记账。
-    /// autoSmoke/autoTest 豁免：探针里这颗按钮会变真账号写操作（feat 170 教训）。
-    private func pushVideoLike(bvid: String, liked: Bool) {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
-        #endif
-        Task {
-            let outcome = (try? await BiliDirectClient.shared.likeVideo(bvid: bvid, like: liked)) ?? .rejected
-            if liked, outcome == .ok { LocalLikeStore.markSynced([bvid]) }
-            note("bilibili like \(outcome)")
-        }
-    }
-
-    /// 72's batch-like (the queue multiselect 点赞 pill): only-add through
-    /// the pinned plan — checked rows already liked drop out, so a batch
-    /// over liked rows is an empty plan that notes instead of mass-unliking.
-    /// One store refresh, one precache kick and one sync at the end
-    /// instead of one per row, and one note names the size. feat 185:
-    /// the batch no longer stays in the local domain — plan rows get a
-    /// serial push leg (pushVideoLikes), so 批量点赞 on B站 lands as
-    /// likes like the single-row path does.
+    /// Batch actions only add likes. Selecting liked rows must never toggle them off.
     func likeQueueBvids(indices: Set<Int>) {
         let plan = PlaybackState.batchLikePlan(bvids: queue.map(\.bvid),
                                                selected: indices, liked: likedBvids)
@@ -4473,10 +4450,9 @@ final class MusicPlayerModel {
             return
         }
         let selected = Dictionary(rows.map { ($0.bvid, $0) }, uniquingKeysWith: { first, _ in first })
-        for bvid in plan {
-            let title = selected[bvid]?.title ?? libraryTrack(bvid: bvid)?.title
-            LocalLikeStore.toggle(bvid, title: title)
-        }
+        LocalLikeStore.add(plan.map { bvid in
+            (bvid, selected[bvid]?.title ?? libraryTrack(bvid: bvid)?.title)
+        })
         likedBvids = LocalLikeStore.liked()
         let likeToast = PlaybackState.batchLikeToast(count: plan.count)
         note(likeToast)
@@ -4486,95 +4462,18 @@ final class MusicPlayerModel {
         guard !videos.isEmpty else { return }
         let newlyLiked = Set(videos)
         smartDownloadLiked(rows.filter { newlyLiked.contains($0.bvid) }, showReceipt: false)
-        pushVideoLikes(plan: videos)
+        likeSync.enqueue(videos, liked: true)
     }
 
-    /// feat 185 批量腿补推：批量点赞不再留在本地域——逐条串行推 B 站
-    /// (一次一发,间隔 250ms 温和节流;与单赞同一端点同一门禁,不并成
-    /// 风控单)。失败的行不回退本地态(同单赞:本地是 app 自己的域),
-    /// 汇总计数进 note。autoSmoke/autoTest 豁免同单赞(feat 170:探针
-    /// 会变真账号写操作),CI 上批量腿零网络。
-    private func pushVideoLikes(plan: [String]) {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
-        #endif
-        guard !plan.isEmpty else { return }
-        Task {
-            var ok = 0
-            var rejected = 0
-            for (index, bvid) in plan.enumerated() {
-                if index > 0 {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                }
-                let outcome = (try? await BiliDirectClient.shared.likeVideo(bvid: bvid, like: true)) ?? .rejected
-                if outcome == .ok {
-                    ok += 1
-                    LocalLikeStore.markSynced([bvid])
-                } else { rejected += 1 }
-            }
-            note("bilibili batch like ok=\(ok) rejected=\(rejected)")
+    func refreshLikedFromBilibili() async {
+        do {
+            guard let updated = try await likeSync.refresh() else { return }
+            likedBvids = updated
+        } catch {
+            if !Task.isCancelled { note("bilibili liked sync unavailable") }
         }
     }
 
-    /// feat 185 B站点赞列表读侧：拉自赞列表合入本地序——远端行是权威
-    /// 时间线(API 按点赞时间倒序),本地独有行(还没推上去的)垫在最前,
-    /// 标题快照随行升级。①指令回删:B 站曾有(同步账本在内)而本次
-    /// 拉取缺席的行摘除——B 站 web 端取消点赞,app 不残留;从未同步
-    /// 成功的待补推腿不进账本、不动。截断门:本次拉取须覆盖完整列表
-    /// (total > 0 且行数 ≥ total)才回删——分页被顶棚/风控截断时回删
-    /// 会误摘账本行,降级走纯合并;行数为 0 不回删(gaia 空成功教训:
-    /// 空数组是合法 decode,恰是降级信号)。触发点:喜欢的歌曲页进场
-    /// (SavedTracksPage.task)。未登录/凭据过期=needLogin 静默收场
-    /// (本地列表照常显示,零网络腿打不掉 CI);每页 20 行、最多 10 页
-    /// (200 首)——第一版顶棚,不整卷拉到风控脸前。autoSmoke/autoTest
-    /// 豁免:探针期间后台重排 likedBvids 会砸断种子断言(likesOK 钉
-    /// count==3)。
-    func refreshLikedFromBilibili() {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
-        #endif
-        Task {
-            do {
-                let mid = try await BiliDirectClient.shared.accountMid()
-                var all: [BiliLiked.Row] = []
-                var total = 0
-                for page in 1...10 {
-                    let pageResult = try await BiliDirectClient.shared.likedVideos(mid: mid, page: page)
-                    all.append(contentsOf: pageResult.rows)
-                    total = pageResult.total
-                    if PlaybackState.likedPageDone(accumulated: all.count, total: total, pageRows: pageResult.rows.count) { break }
-                }
-                let rows = all
-                // ①指令截断门：total 可用且拉满才回删;截断/空成功降级纯合并。
-                let canPrune = total > 0 && rows.count >= total && !rows.isEmpty
-                await MainActor.run {
-                    if canPrune {
-                        let removed = LocalLikeStore.reconcileRemote(rows.map(\.bvid))
-                        LocalLikeStore.upgradeTitles(rows.map { (bvid: $0.bvid, title: $0.title) })
-                        likedBvids = LocalLikeStore.liked()
-                        note("bilibili liked sync \(rows.count) rows" + (removed.isEmpty ? "" : ", pruned \(removed.count)"))
-                    } else {
-                        LocalLikeStore.mergeRemote(rows.map(\.bvid))
-                        LocalLikeStore.upgradeTitles(rows.map { (bvid: $0.bvid, title: $0.title) })
-                        likedBvids = LocalLikeStore.liked()
-                        note("bilibili liked sync \(rows.count) rows, no prune")
-                    }
-                }
-            } catch {
-                // needLogin(未登录/凭据过期)与风控拦截同路静默:本地列表
-                // 照常,不弹横幅不打扰;raw 形状已进 stdout。
-                note("bilibili liked sync unavailable")
-            }
-        }
-    }
-
-    /// feat 178 收进 B 站收藏夹：x/v3/fav/resource/deal add=1 把这首歌
-    /// 写进 B 站账号的默认收藏夹。ok 落地后进本地回显镜像（feat 179），
-    /// star chip 的亮态从镜像渲染——与 likedBvids 同构的"写即镜像"。
-    /// 拒单不回退不插镜像（pushVideoLike 单向同哲学）。autoSmoke/
-    /// autoTest 豁免同点赞：探针里这颗按钮会变真账号写操作（feat 170）。
     func favToBilibili(bvid: String) {
         pushVideoFav(bvid: bvid, add: true)
     }
