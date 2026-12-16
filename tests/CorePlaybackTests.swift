@@ -116,6 +116,7 @@ struct CorePlaybackTests {
         batchQueueIndicesChecks()
         localPlaylistStoreChecks()
         playlistMergeChecks()
+        playlistDeduplicationChecks()
         playlistPinChecks()
         batchLikeChecks()
         likedMergeChecks()
@@ -4275,6 +4276,39 @@ struct CorePlaybackTests {
         let final = LocalPlaylistStore.playlists(defaults: defaults)
         precondition(final.map { $0.name } == ["源", "目标"], "the dropped source is gone in the same write")
         precondition(final[1].bvids == ["Y", "Z", "X", "W", "V"], "the dropped source's order rides after the existing ones")
+    }
+
+    /// Playlist deduplication (feat 98's 歌单去重, store domain): the
+    /// wrapper returns the removed count, keeps the first occurrence of
+    /// every track in stored order, is inert for blank names, unknown
+    /// lists and duplicate-free lists (an empty plan writes nothing),
+    /// and the identity closure normalizes before the match. The seed
+    /// writes repeats straight into the storage key because append and
+    /// toggle dedupe on the way in.
+    static func playlistDeduplicationChecks() {
+        let suite = "coretest.playlistdedup.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "no playlists stored yet")
+
+        precondition(LocalPlaylistStore.deduplicate("", defaults: defaults) == 0, "a blank name is inert")
+        precondition(LocalPlaylistStore.deduplicate("不存在", defaults: defaults) == 0, "deduplicating an unknown list is inert")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "the inert dedups created nothing")
+
+        LocalPlaylistStore.create("独奏", defaults: defaults)
+        LocalPlaylistStore.append(bvids: ["A", "B"], name: "独奏", defaults: defaults)
+        precondition(LocalPlaylistStore.deduplicate("独奏", defaults: defaults) == 0, "a duplicate-free list reports zero")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["A", "B"], "the empty plan wrote nothing")
+
+        defaults.set(["混奏": ["A", "B", "A", "C", "B", "A"]], forKey: LocalPlaylistStore.storageKey)
+        precondition(LocalPlaylistStore.deduplicate("混奏", defaults: defaults) == 3, "the count is the removed repeats")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first(where: { $0.name == "混奏" })?.bvids == ["A", "B", "C"], "first occurrences survive in order")
+
+        defaults.set(["小写": ["A", "a", "A", "b"]], forKey: LocalPlaylistStore.storageKey)
+        precondition(LocalPlaylistStore.deduplicate("小写", identity: { $0.lowercased() }, defaults: defaults) == 2, "the identity closure drives the match")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first(where: { $0.name == "小写" })?.bvids == ["A", "b"], "the first stored spelling survives normalization")
     }
 
     /// Playlist pinning (feat 70's 置顶): pinned lists lead the read with
