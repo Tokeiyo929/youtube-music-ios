@@ -4394,10 +4394,10 @@ struct CorePlaybackTests {
             preconditionFailure("isolated defaults suite missing")
         }
         defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(BiliSessdataKey.seedIfEmpty(storageKey: "coretest.seed.a", baked: "real-baked-value", defaults: defaults) == false,
+        precondition(BiliBakedCredentials.seedIfEmpty(storageKey: "coretest.seed.a", baked: "real-baked-value", defaults: defaults) == false,
                      "the -autoTest process must never seed credentials")
         precondition(defaults.string(forKey: "coretest.seed.a") == nil, "the exempted seeding wrote nothing")
-        precondition(BiliSessdataKey.seedIfEmpty(storageKey: "coretest.seed.b", baked: "", defaults: defaults) == false,
+        precondition(BiliBakedCredentials.seedIfEmpty(storageKey: "coretest.seed.b", baked: "", defaults: defaults) == false,
                      "a blank baked value is inert even before the argument gate")
         precondition(defaults.string(forKey: "coretest.seed.b") == nil, "the blank seeding wrote nothing")
     }
