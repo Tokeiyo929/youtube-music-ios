@@ -427,6 +427,12 @@ struct QueueView: View {
                 } label: {
                     Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
                 }
+                Button {
+                    player.moveQueueIndicesToEnd(indices: selectedIndices(checked))
+                    exitSelection()
+                } label: {
+                    Label("移到底部", systemImage: "arrow.down.to.line")
+                }
                 Button(role: .destructive) {
                     player.removeQueueIndices(indices: selectedIndices(checked))
                     exitSelection()

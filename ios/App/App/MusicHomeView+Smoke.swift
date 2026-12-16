@@ -1425,6 +1425,14 @@ extension MusicHomeView {
             // 题, 还原净零。门走 248 restored marker。
             print("HARNESS seasonSortProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeasonSortProbe() }
+        }, queueMoveProbe: {
+            // 250-queue-move (feat 250 队列批量移到底部) 尾窗: 249 移交链尾
+            // 后的免挂流队列 sheet 窗——206 同构: harnessSeedIpadPane 种 5 行
+            // (playing=0), moveQueueIndicesToEnd{1,3} 相对序整段沉到队尾,
+            // 拍1 冻结换序面; ack 后 undoQueueChange 整段复原, 拍2 冻结复原
+            // 面; 还原走 harnessRestoreQueue 净零。门走 249 restored marker。
+            print("HARNESS queueMoveProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueMoveProbe() }
         })
     }
 
@@ -10021,7 +10029,66 @@ extension MusicHomeView {
         player.note("season sort probe restored restoredOK=" + String(restoredOK))
         print("HARNESS seasonSortProbe: restored sort=\(String(describing: player.seasonSongSort)) restoredOK=\(restoredOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "249-season-sort-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 248 移交入本 probe 自身完成路径。
+        // 链尾 finishSmoke 已移交 250-queue-move (摘调用不是写注释,
+        // fa90ceb 教训: 注释写了移交但代码没摘=抢跑杀链)。
+    }
+
+    /// 250-queue-move (feat 250) 尾窗: 249 承接链尾。队列批量移到底部
+    /// 净零双拍——206 批量同构走播放序空间: 快照 (harnessSnapshotQueue)
+    /// 后 harnessSeedIpadPane 种 5 行免挂流队列 (playing=0), 开队列 sheet,
+    /// moveQueueIndicesToEnd{1,3} 相对序整段沉到队尾 (count 仍 5, 行不删,
+    /// 撤销 pill 就地武装), 拍1 冻结换序面; ack 后 undoQueueChange 整段
+    /// 复原 (原序回位), 拍2 冻结复原面; 还原走 harnessRestoreQueue 净零
+    /// (52 契约, 不赌 undo 结果)。本体无网络腿 (31/32 免挂流契约)。
+    func runQueueMoveProbe() async {
+        // Serializes with 249's probe (two-gate handoff): the +3s dispatch
+        // fires while 249 still holds its ack, so this probe gates on 249's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS queueMoveProbe probe: waiting for 249 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("249-season-sort-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preState = player.harnessSnapshotQueue()
+        print("HARNESS queueMoveProbe probe: snapshot rows=\(player.queue.count) index=\(player.queueIndex), seeding 5-row pane queue"); fflush(stdout)
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 批量移到底部 {1,3}: 相对序整段沉尾, 行数不变。
+        player.moveQueueIndicesToEnd(indices: [1, 3])
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let order1 = player.queuePlaybackOrder
+        let ok1 = order1 == [0, 2, 4, 1, 3] && player.queue.count == 5 && player.queueIndex == 0 && player.queueUndoOffer != nil
+        print("HARNESS queueMoveProbe probe: moveEnd order=\(order1) expected=[0, 2, 4, 1, 3] count=\(player.queue.count) expected=5 index=\(player.queueIndex) expected=0 armed=\(player.queueUndoOffer != nil) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("queue move probe order=" + order1.map(String.init).joined(separator: ",") + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "250-queue-move")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("250-queue-move") { cont.resume() }
+        }
+        // 拍2: 撤销走与 pill 同一 undoQueueChange——换序整段复原。
+        let undone = player.undoQueueChange()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let order2 = player.queuePlaybackOrder
+        let ok2 = undone && order2 == [0, 1, 2, 3, 4] && player.queue.count == 5 && player.queueIndex == 0 && player.queueUndoOffer == nil
+        print("HARNESS queueMoveProbe probe: undo=\(undone) order=\(order2) expected=[0, 1, 2, 3, 4] count=\(player.queue.count) index=\(player.queueIndex) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("queue move probe undo order=" + order2.map(String.init).joined(separator: ",") + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "250-queue-move-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("250-queue-move-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet → harnessRestoreQueue 写回预态 (52 契约)。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS queueMoveProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index)"); fflush(stdout)
+        player.note("queue move probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "250-queue-move-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 249 移交入本 probe 自身完成路径。
         TestHarness.finishSmoke()
     }
 

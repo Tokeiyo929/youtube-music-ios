@@ -48,6 +48,7 @@ struct CorePlaybackTests {
         removalToastChecks()
         queueRemovalPlanChecks()
         queuePlayNextPlanChecks()
+        queueBatchMovePlanChecks()
         batchDownloadPlanChecks()
         blockedAdvanceChecks()
         localBlockedArtistStoreChecks()
@@ -1759,6 +1760,26 @@ struct CorePlaybackTests {
         precondition(PlaybackState.queuePlayNextPlan(order: [0, 1, 2, 3], playing: 1, selection: [2])! == ([0, 1, 2, 3], 1), "an adjacent batch folds to the same order (the model surfaces a no-op)")
         // Wording pin: the batch names the size like the 60 removal pill.
         precondition(PlaybackState.batchPlayNextToast(count: 2) == "已将 2 首移到下一首", "the batch toast counts the rows that moved")
+    }
+
+    /// 250's batch move-to-end plan (PlaybackState.queueBatchMovePlan):
+    /// the 206 play-next shape with the landing zone at the very end of
+    /// the queue instead of right after the playing row. Relative order
+    /// holds, the playing row can't move, refusals stay whole, and a
+    /// batch already sitting at the tail folds to the same order (the
+    /// model surfaces a no-op note).
+    static func queueBatchMovePlanChecks() {
+        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1, 2, 3, 4], playing: 0, selection: [1, 3])! == ([0, 2, 4, 1, 3], 2), "a scattered batch sinks to the end with its order intact")
+        // Shuffle space: the order is shuffledOrder, not queue indices.
+        precondition(PlaybackState.queueBatchMovePlan(order: [2, 0, 3, 1], playing: 0, selection: [2, 3])! == ([0, 1, 2, 3], 2), "a shuffle-space plan folds on the playback order")
+        // A selected playing row stays put; only the others move.
+        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1, 2], playing: 2, selection: [0, 2])! == ([1, 2, 0], 1), "a selected playing row is excluded from the move")
+        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1], playing: 0, selection: [0]) == nil, "a batch of only the playing row is refused")
+        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1, 2], playing: 1, selection: []) == nil, "an empty batch is refused")
+        precondition(PlaybackState.queueBatchMovePlan(order: [1, 2], playing: 0, selection: [1]) == nil, "a playing row missing from the order is refused")
+        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1, 2], playing: 0, selection: [1, 2])! == ([0, 1, 2], 2), "a tail batch folds to the same order (the model surfaces a no-op)")
+        // Wording pin: the batch names the size like the 206 play-next pill.
+        precondition(PlaybackState.batchMoveEndToast(count: 3) == "已将 3 首移到队列末尾", "the batch toast counts the rows that moved")
     }
 
     /// 61's batch download plan (PlaybackState.batchDownloadPlan): the

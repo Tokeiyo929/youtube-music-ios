@@ -338,6 +338,34 @@ struct PlaybackState {
         return (result, moving.count)
     }
 
+    /// feat 250's batch move-to-end wording (the queue multiselect 移到底
+    /// 部 pill): a batch names the size like the 206 play-next pill. Pure
+    /// so the core test layer pins it.
+    static func batchMoveEndToast(count: Int) -> String {
+        "已将 \(count) 首移到队列末尾"
+    }
+
+    /// feat 250's batch move-to-end plan (the queue multiselect 移到底部
+    /// pill): the selected rows keep their relative order and sink to the
+    /// very end of the queue, everything else holding their positions — the
+    /// one relocate primitive 206 didn't cover (its rows land right after
+    /// the playing row instead). The plan folds in playback-order space —
+    /// the 60/63/204/206 family — so a shuffle queue moves the same rows
+    /// while the model's applyQueueOrder remaps the cursor and
+    /// shuffledOrder. A selected playing row stays put (it can't move;
+    /// only the others go). nil when the moving selection is empty or the
+    /// playing row is missing from the order (refuse the whole batch, 31/60
+    /// mirror contract).
+    static func queueBatchMovePlan(order: [Int], playing: Int, selection: Set<Int>) -> (order: [Int], moved: Int)? {
+        guard order.contains(playing) else { return nil }
+        let moving = order.filter { selection.contains($0) && $0 != playing }
+        guard !moving.isEmpty else { return nil }
+        let movingSet = Set(moving)
+        var result = order.filter { !movingSet.contains($0) }
+        result.append(contentsOf: moving)
+        return (result, moving.count)
+    }
+
     /// feat 185: B站点赞列表逐页早停的纯判定。空页立停是唯一硬规则;
     /// total(信封 count)≤0 视作未知——只认空页,不按 0 行装整卷拉完;
     /// 攒够(或超过)声明的 total 立停。返回 true=翻页结束。
