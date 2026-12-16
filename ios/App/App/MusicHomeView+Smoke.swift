@@ -1417,6 +1417,14 @@ extension MusicHomeView {
             // note 首行标题, 还原净零。门走 247 restored marker。
             print("HARNESS albumSortProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAlbumSortProbe() }
+        }, seasonSortProbe: {
+            // 249-season-sort (feat 249 合集详情页歌曲排序) 尾窗: 248 移交链尾
+            // 后的免挂流合集 sheet 窗——合成 BiliSeason 六行 (bvid b0..b5,
+            // cid 0 零网络挂载门, 行数据走 entry.item 库零触碰), 点排序 pill
+            // 两拍 (默认→按标题) 各照歌曲 section, 判据走 note 首行/尾行标
+            // 题, 还原净零。门走 248 restored marker。
+            print("HARNESS seasonSortProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSeasonSortProbe() }
         })
     }
 
@@ -9943,7 +9951,77 @@ extension MusicHomeView {
         player.note("album sort probe restored restoredOK=" + String(restoredOK))
         print("HARNESS albumSortProbe: restored sort=\(String(describing: player.albumSongSort)) count=\(player.libraryTracks.count)/\(preLibraryCount) restoredOK=\(restoredOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "248-album-sort-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 247 移交入本 probe 自身完成路径。
+        // 链尾 finishSmoke 单点兜底已移交 249-season-sort (摘调用非注释,
+        // fa90ceb 教训; 本 probe 从此是中段链窗)。
+    }
+
+    /// 249-season-sort (feat 249) 尾窗: 248 承接链尾。合集详情页歌曲排序
+    /// 净零两拍——合成 BiliSeason 六行 (bvid b0..b5, cid 0 零网络挂载门,
+    /// 行数据走 entry.item 库零触碰; 计数/最近播放在合成 bvid 下恒零,
+    /// 其余两档语义由 artistSongRowsChecks 钉测覆盖, 本窗只钉标题序与
+    /// entry.item 映射), 直呈 .season sheet 后同真路径 setSeasonSongSort,
+    /// 两拍各 note 首行/尾行标题 (目录序 Zebra 开头; 标题序 Apple 开头
+    /// Zebra 收尾), 判据走截图面。还原= sort 归 nil+sheet 关。
+    func runSeasonSortProbe() async {
+        // 链门: 248 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS seasonSortProbe: waiting for 248 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("248-album-sort-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        let entries = (0..<6).map { slot -> BiliPlaylistEntry in
+            let titles = ["Zebra", "Mango", "Kiwi", "Lemon", "Apple", "Fig"]
+            let durations = [200, 300, 100, 400, 250, 150]
+            let item = BiliSearchItem(bvid: "b\(slot)", title: titles[slot],
+                                      author: "probe", durationSeconds: durations[slot], pic: nil)
+            return BiliPlaylistEntry(item: item, cid: 0)
+        }
+        let season = BiliSeason(id: 249, title: "probeSeasonSort", items: entries, sections: [
+            BiliSeasonSection(title: "S1", indices: 0..<3),
+            BiliSeasonSection(title: "S2", indices: 3..<6),
+        ])
+        player.setSeasonSongSort(nil)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = .season(season)
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        // 拍1: 目录序 (sort 缺省 nil)——首行应为种子第 1 行 Zebra。
+        let catalogItems = player.seasonSongItems(season)
+        let catalogFirst = catalogItems.first?.item.title ?? ""
+        let catalogOK = catalogFirst == "Zebra" && catalogItems.count == 6
+        player.note("season sort probe catalog first=" + catalogFirst + " ok=" + String(catalogOK))
+        print("HARNESS seasonSortProbe: catalog first=\(catalogFirst) ok=\(catalogOK), marker 1"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "249-season-sort")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("249-season-sort") { cont.resume() }
+        }
+        // 拍2: 点标题 pill (tap 与探针走同一 setSeasonSongSort 真路径)
+        // ——首行应为标题序顶 Apple, 尾行 Zebra 收尾。
+        player.setSeasonSongSort(.title)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let titleItems = player.seasonSongItems(season)
+        let titleFirst = titleItems.first?.item.title ?? ""
+        let titleLast = titleItems.last?.item.title ?? ""
+        let titleOK = titleFirst == "Apple" && titleLast == "Zebra" && titleItems.count == 6
+        player.note("season sort probe title first=" + titleFirst + " last=" + titleLast + " ok=" + String(titleOK))
+        print("HARNESS seasonSortProbe: title first=\(titleFirst) last=\(titleLast) ok=\(titleOK), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "249-season-sort-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("249-season-sort-2") { cont.resume() }
+        }
+        // 还原净零: sort 归 nil → sheet 关 (库/计数零触碰, 行数据走 entry.item)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.setSeasonSongSort(nil)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.seasonSongSort == nil && player.presentedSheet == nil
+        player.note("season sort probe restored restoredOK=" + String(restoredOK))
+        print("HARNESS seasonSortProbe: restored sort=\(String(describing: player.seasonSongSort)) restoredOK=\(restoredOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "249-season-sort-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 248 移交入本 probe 自身完成路径。
         TestHarness.finishSmoke()
     }
 

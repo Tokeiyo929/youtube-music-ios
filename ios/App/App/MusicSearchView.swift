@@ -1017,6 +1017,12 @@ struct SeasonDetailView: View {
 
     var body: some View {
         let tracks = player.playlistTracks(season.items, album: season.title)
+        // feat 249 排序视图: entries/tracks 同序切换 (行点击 playTracks 所
+        // 见即所得), 播放全部与存为歌单仍走未排序本体——与 247/248 家族
+        // 「重排不碰本体」同语义; sections 的 index ranges 对重排序失真,
+        // 排序激活即折平为单一平面 Section。
+        let orderedItems = player.seasonSongItems(season)
+        let orderedTracks = player.playlistTracks(orderedItems, album: season.title)
         NavigationStack {
         List {
             Section {
@@ -1033,8 +1039,29 @@ struct SeasonDetailView: View {
                 }
                 .disabled(tracks.isEmpty || savedAsPlaylist)
             }
-            RemotePlaylistRows(entries: season.items, tracks: tracks, album: season.title,
-                               sections: season.sections, showsPageNumbers: false)
+            // feat 249 合集页歌曲排序 pills: 与 247/248 同族 — nil=「默认」
+            // 原序, 选中态 accent 胶囊, 同真源 seasonSongItems。
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
+                            id: \.self) { candidate in
+                        Button {
+                            player.setSeasonSongSort(candidate)
+                        } label: {
+                            Text(candidate.map { $0.label } ?? "默认")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(player.seasonSongSort == candidate ? Color.white : Color.primary)
+                                .padding(.horizontal, 12)
+                                .frame(height: 28)
+                                .background(player.seasonSongSort == candidate ? Color.accentColor : Color.quaternary,
+                                            in: Capsule())
+                        }
+                    }
+                }
+            }
+            RemotePlaylistRows(entries: orderedItems, tracks: orderedTracks, album: season.title,
+                               sections: player.seasonSongSort == nil ? season.sections : [],
+                               showsPageNumbers: false)
         }
         .listStyle(.plain)
         .navigationTitle(season.title)

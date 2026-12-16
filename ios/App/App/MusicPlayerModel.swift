@@ -826,6 +826,13 @@ final class MusicPlayerModel {
         albumSongSort = sort
         note("album song sort=" + (sort?.rawValue ?? "nil"))
     }
+    /// feat 249 合集详情页歌曲排序: 与 247/248 同族 nil=原序, 会话态不持久。
+    var seasonSongSort: PlaybackState.LibrarySort?
+    func setSeasonSongSort(_ sort: PlaybackState.LibrarySort?) {
+        guard seasonSongSort != sort else { return }
+        seasonSongSort = sort
+        note("season song sort=" + (sort?.rawValue ?? "nil"))
+    }
     /// 203-history-batch-delete's test-only drill pair: HistoryPage's
     /// onAppear consumes the drill into 多选 preselecting the two newest
     /// rows and consumes the fire to run the batch delete (same
@@ -3449,6 +3456,25 @@ final class MusicPlayerModel {
         let ordered = PlaybackState.artistSongRows(
             rows: rows,
             bvids: base.map { libraryTracks[$0].bvid },
+            counts: playCounts,
+            recentBvids: recentBvids,
+            sort: sort)
+        return ordered.map { base[$0] }
+    }
+
+    /// feat 249 合集详情页歌曲排序: 与 artistSongIndices 同构 — season.items
+    /// 本体不碰, 行数据取 entry.item (网络合集无库行, 计数/最近播放仍取
+    /// 全库真源, bvid 对不上即零计数标题序)。
+    func seasonSongItems(_ season: BiliSeason) -> [BiliPlaylistEntry] {
+        let base = season.items
+        guard let sort = seasonSongSort, !base.isEmpty else { return base }
+        let rows = base.enumerated().map { slot, entry in
+            (index: slot, title: entry.item.title,
+             artist: entry.item.author, duration: Double(entry.item.durationSeconds))
+        }
+        let ordered = PlaybackState.artistSongRows(
+            rows: rows,
+            bvids: base.map { $0.item.bvid },
             counts: playCounts,
             recentBvids: recentBvids,
             sort: sort)
