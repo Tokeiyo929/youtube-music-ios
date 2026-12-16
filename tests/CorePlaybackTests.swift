@@ -110,6 +110,7 @@ struct CorePlaybackTests {
         lyricsTranslationChecks()
         bilibiliLinkChecks()
         listenStatsChecks()
+        listeningReportChecks()
         playlistOrderChecks()
         queueDurationSummaryChecks()
         batchQueueIndicesChecks()
@@ -3966,6 +3967,63 @@ struct CorePlaybackTests {
     /// bvid-ascending ties and honor the cap, totals sum the tally, and the
     /// activity window counts distinct calendar days inside the trailing
     /// window on an injectable UTC calendar.
+    /// 组合层钉测: ListeningReport init 把 20 个统计面从 ListenStats 纯函数
+    /// 组装进一个快照, 串位 bug (artist 填成 album、minutes 漏映射 duration、
+    /// 组合常量写死) 只有组合层能抓。
+    func listeningReportChecks() {
+        // 三条收听: x 播 2 次 90s, y 播 1 次 30s, z 播 1 次 0s(零时长不进 minutes)
+        let counts = ["x": 2, "y": 1, "z": 1]
+        let dayA = Date(timeIntervalSince1970: 1_796_115_600) // 2026-12-01 09:00 UTC
+        let dayB = Date(timeIntervalSince1970: 1_796_248_800) // 2026-12-02 22:00 UTC
+        let dayC = Date(timeIntervalSince1970: 1_796_284_800) // 2026-12-03 08:00 UTC
+        let history: [String: Double] = ["x": 1_796_115_600, "y": 1_796_248_800, "z": 1_796_284_800]
+        let base = DemoTrack.bilibiliSample
+        func track(_ title: String, _ artist: String, _ album: String, _ bvid: String, _ duration: Double) -> DemoTrack {
+            DemoTrack(title: title, artist: artist, album: album, artworkURL: base.artworkURL,
+                      lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: bvid, cid: base.cid,
+                      duration: duration, version: base.version, lyricsTranslation: base.lyricsTranslation)
+        }
+        let tracks = [
+            "x": track("Tx", "AR", "AL", "x", 90.0),
+            "y": track("Ty", "BY", "BL", "y", 30.0),
+            "z": track("", "CZ", "AA", "zB0000000000EXT", 0.0),
+        ]
+        let now = Date(timeIntervalSince1970: 1_796_299_200) // 2026-12-03 12:00 UTC
+        let r = ListeningReport(counts: counts, history: history, tracks: tracks, now: now)
+        precondition(r.total == 4, "组合层 total 应为 4: \(r.total)")
+        precondition(r.minutes == 3, "组合层 minutes 应为 210s/60=3: \(r.minutes)")
+        precondition(r.activeDays == 3, "7 天窗三条收听都在: \(r.activeDays)")
+        precondition(r.hourBins[8] == 1 && r.hourBins[9] == 1 && r.hourBins[22] == 1,
+                     "小时桶应各有 1: \(r.hourBins)")
+        precondition(r.weekdayBins.reduce(0, +) == 3, "星期桶总数 3: \(r.weekdayBins)")
+        precondition(r.dayTrend.count == 14 && r.dayTrend.reduce(0, +) == 3, "14 天趋势 3: \(r.dayTrend)")
+        precondition(r.monthBins.count == 12 && r.monthBins[11] == 3, "12 月趋势末格 3: \(r.monthBins)")
+        precondition(r.streakDays == 3 && r.longestStreak == 3, "连续 3 天: \(r.streakDays)/\(r.longestStreak)")
+        precondition(r.longestGap == 0, "收听日相邻无空档: \(String(describing: r.longestGap))")
+        precondition(r.listeningDays == 3 && r.dailyAverage == 1, "跨度 3 天日均 1: \(String(describing: r.listeningDays))/\(r.dailyAverage)")
+        precondition(r.firstListen == Date(timeIntervalSince1970: 1_796_083_200),
+                     "firstListen 取 startOfDay: \(String(describing: r.firstListen))")
+        precondition(r.lastListen == Date(timeIntervalSince1970: 1_796_256_000),
+                     "lastListen 取 startOfDay: \(String(describing: r.lastListen))")
+        precondition(r.allRows.map(\.bvid) == ["x", "y", "z"], "排行序 x>y>z: \(r.allRows.map(\.bvid))")
+        precondition(r.allRows[0].title == "Tx" && r.allRows[0].artist == "AR",
+                     "row0 映射不串位: \(r.allRows[0])")
+        precondition(r.allRows[0].duration == 90 && r.allRows[1].duration == 30,
+                     "duration 逐行落位: \(r.allRows.map(\.duration))")
+        precondition(r.allRows[2].title == "" && r.allRows[2].artist == "CZ",
+                     "空标题原样传递不走 fallback: \(r.allRows[2])")
+        precondition(r.artists == [("AR", 2), ("BY", 1), ("CZ", 1)], "艺人榜: \(r.artists)")
+        precondition(r.albums == [("AL", 2), ("AA", 1), ("BL", 1)], "专辑榜与艺人榜序不同(串位可检): \(r.albums)")
+        precondition(r.countBuckets == [2, 1, 0, 0], "播放数桶: \(r.countBuckets)")
+        precondition(r.uniqueTracks == 3, "去重曲目 3: \(r.uniqueTracks)")
+        precondition(r.csv.hasPrefix("title,artist,plays,bvid") && r.csv.contains("Tx,AR,2,x")
+                     && r.csv.contains("Ty,BY,1,y"), "CSV 导出面: \(r.csv.prefix(60))")
+        // fallback 钉: track 缺席时标题用 bvid 前 12 位, 艺人空串
+        let fb = ListeningReport.row(("wB0000000000XXXX", 1), track: nil)
+        precondition(fb.title == "wB0000000000" && fb.artist == "", "缺 track fallback: \(fb)")
+    }
+
+
     static func listenStatsChecks() {
         let tally = ["a": 1, "b": 3, "c": 3, "d": 1]
         precondition(ListenStats.topTracks(tally, limit: 3).map(\.bvid) == ["b", "c", "a"], "the cap keeps the heaviest with deterministic ties")
