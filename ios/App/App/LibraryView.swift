@@ -58,9 +58,10 @@ struct LibraryView: View {
                         )
                     }
                 } header: {
-                    if isSelecting {
-                        selectionControls(visibleIDs: visibleIDs, checked: checked)
-                    } else {
+                    // feat 256: multiselect controls left the section
+                    // header for the bottom action bar, so the normal
+                    // face keeps this header to itself.
+                    if !isSelecting {
                         songControls(visible: visible)
                     }
                 }
@@ -68,6 +69,13 @@ struct LibraryView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .searchable(text: $query, prompt: "搜索曲库")
+            // feat 256: the multiselect bottom action bar (HistoryPage's
+            // bar) — batch controls stay pinned while the list scrolls.
+            .safeAreaInset(edge: .bottom) {
+                if isSelecting {
+                    selectionBar(visibleIDs: visibleIDs, checked: checked)
+                }
+            }
             .navigationTitle(isSelecting ? "已选 \(checked.count) 首" : "曲库")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -271,13 +279,18 @@ struct LibraryView: View {
         .buttonStyle(.borderless)
     }
 
-    private func selectionControls(visibleIDs: Set<DemoTrack.MediaID>, checked: Set<DemoTrack.MediaID>) -> some View {
+    // feat 256: the multiselect actions ride a bottom action bar in the
+    // HistoryPage shape — count on the left, 全选 and the batch menu on
+    // the right, pinned over the tab bar while the list scrolls.
+    private func selectionBar(visibleIDs: Set<DemoTrack.MediaID>, checked: Set<DemoTrack.MediaID>) -> some View {
         let allSelected = !visibleIDs.isEmpty && checked == visibleIDs
         return HStack {
+            Text("已选 \(checked.count)")
+                .font(.subheadline.weight(.medium))
+                .monospacedDigit()
+            Spacer()
             Button(allSelected ? "取消全选" : "全选") { selection = allSelected ? [] : visibleIDs }
                 .disabled(visibleIDs.isEmpty)
-                .frame(minHeight: 44)
-            Spacer()
             Menu {
                 // feat 254: the multiselect's 播放选中 — YTM's batch Play,
                 // the first action in its multiselect menu. The checked rows
@@ -345,11 +358,13 @@ struct LibraryView: View {
                 }
             } label: {
                 Label("批量操作", systemImage: "ellipsis.circle")
-                    .frame(minHeight: 44)
             }
             .disabled(checked.isEmpty)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.bordered)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 
     private func selectedTracks(in visibleIDs: Set<DemoTrack.MediaID>) -> [DemoTrack] {

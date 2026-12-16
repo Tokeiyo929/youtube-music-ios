@@ -41,11 +41,9 @@ struct QueueView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                switch mode {
-                case .search: searchBar
-                case .select: selectionControls
-                case .browse, .reorder: EmptyView()
-                }
+                // feat 256: multiselect controls left the strip above the
+                // list for the bottom action bar (HistoryPage's bar).
+                if mode == .search { searchBar }
                 ScrollViewReader { proxy in
                     queueList
                         .overlay(alignment: .bottomTrailing) { queueJumpPill(proxy) }
@@ -93,7 +91,14 @@ struct QueueView: View {
         }
         .appColorScheme()
         .presentationDragIndicator(.visible)
-        .safeAreaInset(edge: .bottom, spacing: 0) { removalUndoPill }
+        // feat 256: the multiselect bottom action bar rides the same
+        // bottom inset as the undo pill — bar first, pill under it.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if mode == .select { selectionBar }
+                removalUndoPill
+            }
+        }
     }
 
     private func scrollToCurrent(_ proxy: ScrollViewProxy) {
@@ -388,15 +393,20 @@ struct QueueView: View {
         selection = []
     }
 
-    private var selectionControls: some View {
+    // feat 256: the multiselect actions ride a bottom action bar in the
+    // HistoryPage shape — count on the left, 全选 and the batch menu on
+    // the right, pinned over the undo pill while the queue scrolls.
+    private var selectionBar: some View {
         let selectable = Set(selectableIndices.map { player.queueRowIDs[$0] })
         let checked = selection.intersection(selectable)
         let allSelected = !selectable.isEmpty && checked == selectable
         return HStack {
-            Button(allSelected ? "取消全选" : "全选") { selection = allSelected ? [] : selectable }
-                .frame(minHeight: 44)
-                .disabled(selectable.isEmpty)
+            Text("已选 \(checked.count)")
+                .font(.subheadline.weight(.medium))
+                .monospacedDigit()
             Spacer()
+            Button(allSelected ? "取消全选" : "全选") { selection = allSelected ? [] : selectable }
+                .disabled(selectable.isEmpty)
             Menu {
                 Button {
                     player.likeQueueBvids(indices: selectedIndices(checked))
@@ -441,12 +451,13 @@ struct QueueView: View {
                 }
             } label: {
                 Label("批量操作", systemImage: "ellipsis.circle")
-                    .frame(minHeight: 44)
             }
             .disabled(checked.isEmpty)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.bordered)
         .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 
     private func selectedIndices(_ ids: Set<UUID>) -> Set<Int> {

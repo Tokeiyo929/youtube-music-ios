@@ -760,11 +760,9 @@ struct PlaylistDetailView: View {
                     trackRow(item, tracks: tracks, checked: checked)
                 }
                 .onMove(perform: isReordering ? moveTracks : nil)
-            } header: {
-                if isSelecting {
-                    selectionControls(tracks: storedTracks, visibleIDs: visibleIDs, checked: checked)
-                }
             }
+            // feat 256: multiselect controls left the section header for
+            // the bottom action bar (HistoryPage's bar).
             // feat 130 歌单推荐补全（YTM 的 "Suggest songs for this
             // playlist"）：详情尾部的猜你想加入 shelf。行点击逐条入单
             // 并从 shelf 消失，「全部加入」一次收完；漏斗已在 core 钉测
@@ -817,7 +815,16 @@ struct PlaylistDetailView: View {
         .toolbar { toolbar(hasTracks: !tracks.isEmpty) }
         .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
         .appColorScheme()
-        .safeAreaInset(edge: .bottom, spacing: 0) { playlistUndoPill }
+        // feat 256: the multiselect bottom action bar rides the same
+        // bottom inset as the undo pill — bar first, pill under it.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if isSelecting {
+                    selectionBar(tracks: storedTracks, visibleIDs: visibleIDs, checked: checked)
+                }
+                playlistUndoPill
+            }
+        }
         .task(id: name) {
             await player.loadPlaylistSuggestions(for: name)
         }
@@ -997,15 +1004,20 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private func selectionControls(tracks: [DemoTrack], visibleIDs: Set<DemoTrack.MediaID>, checked: Set<DemoTrack.MediaID>) -> some View {
+    // feat 256: the multiselect actions ride a bottom action bar in the
+    // HistoryPage shape — count on the left, 全选 and the batch menu on
+    // the right, pinned over the undo pill while the list scrolls.
+    private func selectionBar(tracks: [DemoTrack], visibleIDs: Set<DemoTrack.MediaID>, checked: Set<DemoTrack.MediaID>) -> some View {
         let allSelected = !visibleIDs.isEmpty && visibleIDs == checked
         return HStack {
+            Text("已选 \(checked.count)")
+                .font(.subheadline.weight(.medium))
+                .monospacedDigit()
+            Spacer()
             Button(allSelected ? "取消全选" : "全选") {
                 selection = allSelected ? [] : visibleIDs
             }
-            .frame(minHeight: 44)
             .disabled(visibleIDs.isEmpty)
-            Spacer()
             Menu {
                 // feat 254: the multiselect's 播放选中 — YTM's batch Play,
                 // the first action in its multiselect menu. The checked rows
@@ -1059,11 +1071,13 @@ struct PlaylistDetailView: View {
                 }
             } label: {
                 Label("批量操作", systemImage: "ellipsis.circle")
-                    .frame(minHeight: 44)
             }
             .disabled(checked.isEmpty)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.bordered)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 
     private func trackRow(_ item: DemoTrack, tracks: [DemoTrack], checked: Set<DemoTrack.MediaID>) -> some View {

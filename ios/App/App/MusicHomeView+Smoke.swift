@@ -1483,6 +1483,15 @@ extension MusicHomeView {
             // restored marker, finishSmoke 单点兜底随本窗完成路径。
             print("HARNESS libraryLikeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLibraryLikeProbe() }
+        }, selectionBarProbe: {
+            // 256-selection-bar (feat 256 多选底栏统一) 尾窗: 255 移交链尾。
+            // 三面同构 (曲库/歌单/队列) 已搬 .safeAreaInset 底栏, 拍面走 60
+            // drill 冻结曲库多选面拍底栏 (已选计数+全选+批量操作 Menu),
+            // 关曲库重开拍普通面 (songControls 回节头、底栏净零); 还原
+            // drill 归 false+tab 回快照, 零数据腿 (纯呈现改动)。门走 255
+            // restored marker, finishSmoke 单点兜底随本窗完成路径。
+            print("HARNESS selectionBarProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSelectionBarProbe() }
         })
     }
 
@@ -10446,7 +10455,8 @@ extension MusicHomeView {
             player.note("library like probe targets short=\(targetBvids.count)")
             print("HARNESS libraryLikeProbe: targets short=\(targetBvids.count), parking chain"); fflush(stdout)
             TestHarness.writeMarker(mode: "smoke", name: "255-library-like-restored")
-            TestHarness.finishSmoke()
+            // 链尾 finishSmoke 已移交 256-selection-bar (parking 仍还 restored
+            // marker, 由后窗补放行)。
             return
         }
         // 残留防御 (点赞 store 跨 launch, 72 同构): 目标行若已带旧赞先剥
@@ -10485,7 +10495,65 @@ extension MusicHomeView {
         print("HARNESS libraryLikeProbe: restored liked=\(LocalLikeStore.liked().count) old=\(oldLiked.count) tab=\(player.selectedTab)"); fflush(stdout)
         player.note("library like probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "255-library-like-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 254 移交入本 probe 完成路径。
+        // 链尾 finishSmoke: 单点兜底铁律, 255 移交 256-selection-bar。
+    }
+
+    // 256-selection-bar: 多选底栏统一的净零探测——UI 三面 (曲库/歌单/队列)
+    // 的已选操作从节头/长条搬到 .safeAreaInset(edge: .bottom) 底栏 (HistoryPage
+    // 形状: 左已选计数、右全选+批量操作 Menu), 纯呈现改动零数据腿。拍1 走
+    // 60 drill 冻结曲库多选面拍底栏; ack 后关曲库再重开 (drill 已归 false,
+    // onAppear 不再预选 → 普通面: songControls 回节头、底栏净零) 拍普通面
+    // (拍2)。还原 drill 归 false+tab 回快照。门走 255 restored marker,
+    // finishSmoke 单点兜底随本 probe 完成路径。本体抽离 body 同悬崖契约。
+    func runSelectionBarProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("255-library-like-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御 (drill 跨窗): 链上任何前窗都可能留过 true。
+        player.harnessLibrarySelectDrill = false
+        let preTab = player.selectedTab
+        let targets = player.visibleLibraryIndices().prefix(2).map { player.libraryTracks[$0] }
+        guard targets.count == 2 else {
+            // Parking contract (72 同构): a degenerate catalog still owes
+            // the restored marker (and, as chain tail, the finalizer).
+            player.harnessLibrarySelectDrill = false
+            player.isLibraryPresented = preTab == .library
+            player.note("selection bar probe targets short=\(targets.count)")
+            print("HARNESS selectionBarProbe: targets short=\(targets.count), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        player.harnessLibrarySelectDrill = true
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("selection bar probe multiselect targets=\(targets.map(\.bvid).joined(separator: ","))")
+        print("HARNESS selectionBarProbe: multiselect up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("256-selection-bar") { cont.resume() }
+        }
+        // 拍2 普通面: 关曲库销 sheet (isSelecting @State 随之重置), 重开时
+        // drill 已归 false, onAppear 不预选 → songControls 回节头、底栏净零。
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessLibrarySelectDrill = false
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("selection bar probe normal face restored, drill=false")
+        print("HARNESS selectionBarProbe: normal face up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("256-selection-bar-2") { cont.resume() }
+        }
+        // 还原净零: drill 归 false, tab 回快照。零数据腿——保持 255 还原
+        // 后的形状。
+        player.isLibraryPresented = preTab == .library
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS selectionBarProbe: restored tab=\(player.selectedTab)"); fflush(stdout)
+        player.note("selection bar probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 255 移交入本 probe 完成路径。
         TestHarness.finishSmoke()
     }
 
