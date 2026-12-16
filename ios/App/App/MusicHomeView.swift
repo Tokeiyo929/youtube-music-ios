@@ -232,6 +232,16 @@ struct MusicHomeView: View {
             player.harnessHeatmapOut = player.harnessHeatmapOutcome(fire)
             player.harnessHeatmapFire = ""
         }
+        .onChange(of: player.harnessTrendFire) { _, fire in
+            // 228 火种同门:「trendhot」/「trendone」对 listenStatsDayTrend
+            // 与 listenStatsStreakDays 真源判形状, 写 Out=dd:格:枚:连。
+            // 挂根层——统计页面无页可开, 探针不开页也能命中 (226/227
+            // 同门)。Fired 回显后同刻清空防重复 (211 火种同门)。
+            guard !fire.isEmpty else { return }
+            player.harnessTrendFired = fire
+            player.harnessTrendOut = player.harnessTrendOutcome(fire)
+            player.harnessTrendFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }

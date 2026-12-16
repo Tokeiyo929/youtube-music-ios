@@ -271,6 +271,36 @@ enum ListenStats {
         guard let best = bins.max(), best > 0 else { return nil }
         return bins.firstIndex(of: best)
     }
+
+    /// feat 228 收听趋势: 最近 `days` 个本地日历日的每日播放条目数, 旧→新
+    /// (索引 0 = days-1 天前, 末位 = 今天)。history 与 activeDays/
+    /// hourHistogram 同源同契约——bvid→最近一次播放时间戳; today 与
+    /// calendar 都注入让钉测钉死窗口边界, 不被当前时刻或时区漂移。窗口外
+    /// 的条目不计。
+    static func dayTrend(history: [String: Double], today: Date, days: Int, calendar: Calendar = .current) -> [Int] {
+        guard days > 0 else { return [] }
+        var bins = Array(repeating: 0, count: days)
+        let todayStart = calendar.startOfDay(for: today)
+        for stamp in history.values {
+            let dayStart = calendar.startOfDay(for: Date(timeIntervalSince1970: stamp))
+            let offset = calendar.dateComponents([.day], from: dayStart, to: todayStart).day ?? Int.max
+            if offset >= 0 && offset < days { bins[days - 1 - offset] += 1 }
+        }
+        return bins
+    }
+
+    /// feat 228 连听天数: 从今天往回数连续有播放的日历日数, 今天没有
+    /// 播放即 0 (严格含今天语义)。
+    static func streakDays(history: [String: Double], today: Date, calendar: Calendar = .current) -> Int {
+        let playedDays = Set(history.values.map { calendar.startOfDay(for: Date(timeIntervalSince1970: $0)) })
+        var day = calendar.startOfDay(for: today)
+        var streak = 0
+        while playedDays.contains(day) {
+            streak += 1
+            day = calendar.date(byAdding: .day, value: -1, to: day) ?? day.addingTimeInterval(-86400)
+        }
+        return streak
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

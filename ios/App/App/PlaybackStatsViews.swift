@@ -188,6 +188,12 @@ struct LibraryStatsPage: View {
                         // 头行, 数据与 activeDays 同源 (最近播放时间戳)。
                         StatsHourHeatCard(bins: hourBins, peak: player.listenStatsPeakHour ?? 0)
                     }
+                    let trendBins = player.listenStatsDayTrend
+                    if trendBins.contains(where: { $0 > 0 }) {
+                        // feat 228 收听趋势: 14 日竖条 + 连听徽章, 数据与
+                        // hourHistogram 同源 (最近播放时间戳)。
+                        StatsTrendCard(bins: trendBins, streak: player.listenStatsStreakDays)
+                    }
                     let artists = player.listenStatsArtists
                     if !artists.isEmpty {
                         VStack(spacing: 0) {
@@ -305,6 +311,65 @@ private struct StatsHourHeatCard: View {
         guard count > 0 else { return 4 }
         let maxCount = max(bins.max() ?? 1, 1)
         return 10 + 46 * CGFloat(count) / CGFloat(maxCount)
+    }
+}
+
+/// feat 228 收听趋势卡: 14 根日竖条 (旧→新) 加连听天数头行, 数据与
+/// 24 格小时热力图同真源——LocalPlayHistory 的最近播放时间戳。
+private struct StatsTrendCard: View {
+    let bins: [Int]
+    let streak: Int
+
+    private var dayLabels: [String] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        return (0..<(bins.count)).map { offset in
+            let day = cal.date(byAdding: .day, value: offset - (bins.count - 1), to: today) ?? today
+            return cal.component(.day, from: day)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Text("收听趋势")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Spacer()
+                if streak > 0 {
+                    Text("连续 \(streak) 天")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.yellow)
+                        .clipShape(Capsule())
+                }
+            }
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(Array(bins.enumerated()), id: \.offset) { index, count in
+                    VStack(spacing: 4) {
+                        Capsule()
+                            .fill(count > 0 ? Color.yellow : PlayerStyle.surface)
+                            .frame(width: 10, height: barHeight(index))
+                        Text("\(dayLabels[index])")
+                            .font(.system(size: 9).monospacedDigit())
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(16)
+        .background(PlayerStyle.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func barHeight(_ index: Int) -> CGFloat {
+        let count = bins.indices.contains(index) ? bins[index] : 0
+        guard count > 0 else { return 4 }
+        let maxCount = max(bins.max() ?? 1, 1)
+        return 10 + 40 * CGFloat(count) / CGFloat(maxCount)
     }
 }
 

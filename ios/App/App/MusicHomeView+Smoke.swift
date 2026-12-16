@@ -1266,6 +1266,17 @@ extension MusicHomeView {
             // 226 的 ack)。
             print("HARNESS heatmapProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHeatmapProbe() }
+        }, trendProbe: {
+            // 228-trend (feat 228 收听趋势连听) 尾窗: 227 移交链尾后的
+            // 免挂流种子窗——种子把 LocalPlayHistory 整库换成今天+昨天
+            // 两枚 (startOfDay+10h 锚日期格跨时区零漂移; 真历史快照进
+            // capture 键, restore 原样写回; 直写 storageKey 绕 record
+            // 的 isPaused 门)。fire 消费门挂根层 (统计页面无页可开):
+            // 拍1 fire「trendhot」证 Out=dd:2:2:2 (恰两日连听 2), 拍2 摘
+            // 昨日重种 fire「trendone」证 Out=dd:1:1:1 (连听断裂跟随)。
+            // 门走 227 restored marker (双门分离铁律, 不吃 227 的 ack)。
+            print("HARNESS trendProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runTrendProbe() }
         })
     }
 
@@ -8657,7 +8668,64 @@ extension MusicHomeView {
         let allCleared = player.harnessHeatmapOut.isEmpty && player.harnessHeatmapFired.isEmpty && player.harnessHeatmapFire.isEmpty
         player.note("heatmap probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "227-heatmap-restored")
-        // Single finisher rule: chain tail moved here from 226.
+        // Single finisher rule: chain tail moved to 228.
+    }
+
+    func runTrendProbe() async {
+        // 链门: 227 的 restored marker (双门分离契约)。
+        print("HARNESS trendProbe: waiting for 227 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("227-heatmap-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: restore 幂等 (capture 键缺失走单删兜底,
+        // 上次窗崩在 restore 前残留的合成库也被清回)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 种子: 整库换成今天+昨天各一枚 (startOfDay+10h 锚日期格, 跨时
+        // 区零漂移; 真历史先快照进 capture 键, restore 原样写回——trend
+        // 全库纯净判据不掺真历史行; 直写 storageKey 绕 record 的
+        // isPaused 门, 零旗子副作用)。
+        player.harnessSeedTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: hot 火种——根层 onChange 对 listenStatsDayTrend 与
+        // listenStatsStreakDays 真源判形状写 Out=dd:2:2:2 (恰两日两枚连
+        // 听 2; 零命 dd:0:0:0/单日 dd:1:1:1/断链连听 1 三态全排除; 判
+        // 值不判具体日期, 跨午夜边界免疫)。
+        player.harnessTrendFire = "trendhot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessTrendOut
+        let hotOK = outHot == "dd:2:2:2"
+        player.note("trend hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=dd:2:2:2")
+        TestHarness.writeMarker(mode: "smoke", name: "228-trend")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("228-trend") { cont.resume() }
+        }
+        // 拍2: 摘昨天那枚重种单枚——trendone 判 Out=dd:1:1:1 (连听断裂
+        // 跟随非粘连的反证面; fire 消费同门, Fired 回显后同刻清空)。
+        player.harnessSeedTrendOne()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessTrendFire = "trendone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessTrendOut
+        let oneOK = outOne == "dd:1:1:1"
+        player.note("trend one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=dd:1:1:1")
+        TestHarness.writeMarker(mode: "smoke", name: "228-trend-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("228-trend-2") { cont.resume() }
+        }
+        // 还原净零: capture 写回真历史 + 三键清零 allCleared (收笔时呈现
+        // 栈排空, 队列/播放全程零触碰)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessTrendOut.isEmpty && player.harnessTrendFired.isEmpty && player.harnessTrendFire.isEmpty
+        player.note("trend probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "228-trend-restored")
+        // Single finisher rule: chain tail moved here from 227.
         TestHarness.finishSmoke()
     }
 

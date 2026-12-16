@@ -155,6 +155,7 @@ struct CorePlaybackTests {
         lyricsSearchChecks()
         statsCSVChecks()
         hourHistogramChecks()
+        dayTrendChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -2917,6 +2918,40 @@ struct CorePlaybackTests {
         precondition(ListenStats.peakHour(empty) == nil, "an all-zero grid names no peak")
         let extremes = ListenStats.hourHistogram(history: ["a": at(0), "b": at(23)], calendar: calendar)
         precondition(extremes[0] == 1 && extremes[23] == 1, "midnight and 23:00 both land without spilling")
+    }
+
+    /// feat 228 收听趋势: 14 日竖条与连听天数。注入固定 UTC 日历与
+    /// today 钉死窗口边界 (与 hourHistogram 同样板, 不吃当前时刻漂移):
+    /// 恰好 7 天前的旧条目落在窗外, 今天 0 点恰好落在末位。
+    static func dayTrendChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func day(_ d: Int, _ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: d, hour: hour))!.timeIntervalSince1970
+        }
+        let today = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 12))!
+        let trend = ListenStats.dayTrend(
+            history: ["a": day(16, 10), "b": day(16, 21), "c": day(15, 9), "d": day(9, 7)],
+            today: today, days: 7, calendar: calendar)
+        precondition(trend.count == 7, "the trend is a full 7-day grid")
+        precondition(trend[5] == 1 && trend[6] == 2, "yesterday and today land in their own trailing bins")
+        precondition(trend[0] == 0 && trend[4] == 0, "untouched days stay zero")
+        precondition(ListenStats.dayTrend(history: [:], today: today, days: 7, calendar: calendar).allSatisfy({ $0 == 0 }),
+                     "an empty history is an all-zero grid")
+        precondition(ListenStats.dayTrend(history: ["a": day(16, 1)], today: today, days: 0, calendar: calendar).isEmpty,
+                     "a non-positive window is empty")
+        precondition(
+            ListenStats.dayTrend(history: ["a": day(9, 23), "b": day(16, 0)], today: today, days: 7, calendar: calendar) == [0, 0, 0, 0, 0, 0, 1],
+            "23:00 seven days back still falls outside; midnight today lands in the last bin")
+        // 连听: 严格含今天语义——今天缺播即 0, 断链停在最近缺口前。
+        precondition(ListenStats.streakDays(history: ["a": day(16, 10), "b": day(15, 10), "c": day(14, 10)], today: today, calendar: calendar) == 3,
+                     "today plus the two prior days is a three-day streak")
+        precondition(ListenStats.streakDays(history: ["a": day(16, 10), "b": day(15, 10)], today: today, calendar: calendar) == 2,
+                     "a gap ends the streak at yesterday")
+        precondition(ListenStats.streakDays(history: ["a": day(15, 10), "b": day(14, 10)], today: today, calendar: calendar) == 0,
+                     "no play today means a zero streak even if yesterday played")
+        precondition(ListenStats.streakDays(history: ["a": day(16, 0), "b": day(16, 23)], today: today, calendar: calendar) == 1,
+                     "two entries on the same day count once and streak exactly one day")
     }
 
     static func cachedAudioCidsChecks() {

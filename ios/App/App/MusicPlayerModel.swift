@@ -2575,6 +2575,14 @@ final class MusicPlayerModel {
     var listenStatsPeakHour: Int? {
         ListenStats.peakHour(listenStatsHourBins)
     }
+    /// feat 228 收听趋势与连听: 与 hourHistogram 同源 (LocalPlayHistory
+    /// 的 bvid→最近播放时间戳), 序列化交纯函数, 统计页与探针同读一面。
+    var listenStatsDayTrend: [Int] {
+        ListenStats.dayTrend(history: LocalPlayHistory.all(), today: Date(), days: 14)
+    }
+    var listenStatsStreakDays: Int {
+        ListenStats.streakDays(history: LocalPlayHistory.all(), today: Date())
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5271,6 +5279,82 @@ final class MusicPlayerModel {
         harnessHeatmapFire = ""
         harnessHeatmapOut = ""
         harnessHeatmapFired = ""
+    }
+
+    /// harnessTrendFire: 烟窗写入的火种,「trendhot」/「trendone」由根层
+    /// onChange 消费——对 listenStatsDayTrend 与 listenStatsStreakDays
+    /// 真源判形状, 写 Out=dd:格:枚:连 (dd:2:2:2 / dd:1:1:1)。判值不判
+    /// 具体日期——种子锚今天+昨天, 判据跨午夜边界免疫 (fire 与判据间
+    /// 1.5s 窗撞午夜的窗口归零)。消费门挂根层: 统计页面无页可开, 探针
+    /// 不开页也能命中 (211/226/227 同门)。
+    var harnessTrendFire = ""
+    var harnessTrendOut = ""
+    var harnessTrendFired = ""
+
+    /// 228 火种裁决: 种子把 LocalPlayHistory 整库换成今天+昨天各一枚——
+    /// trend 全库纯净, 「恰两日连听 2」判据不掺真历史行;「trendhot」判
+    /// 两日两枚连听 2,「trendone」判摘昨日后单日连听 1。
+    func harnessTrendOutcome(_ fire: String) -> String {
+        let liveDays = listenStatsDayTrend.filter { $0 > 0 }
+        let shape = "\(liveDays.count):\(liveDays.reduce(0, +)):\(listenStatsStreakDays)"
+        switch fire {
+        case "trendhot":
+            return shape == "2:2:2" ? "dd:2:2:2" : "dd:" + shape
+        case "trendone":
+            return shape == "1:1:1" ? "dd:1:1:1" : "dd:" + shape
+        default:
+            return "unknown"
+        }
+    }
+
+    // MARK: feat 228 收听趋势烟窗种还
+    /// 种子把 LocalPlayHistory 整库覆盖成今天 10:00 + 昨天 10:00 两枚
+    /// 合成行——startOfDay+10h 锚日期格, 跨时区零漂移 (无论 CI 在什么
+    /// 本地时区跑, 两枚恒落今天/昨天两格)。真历史先快照进 capture 键
+    /// (nil 才写, 跨 launch 幂等), restore 原样写回。直写 storageKey
+    /// 不走 record——record 有 isPaused 门, 探针绕开旗子副作用。
+    func harnessSeedTrend() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "harness_trend_capture") == nil {
+            if let data = try? JSONEncoder().encode(LocalPlayHistory.all()) {
+                defaults.set(data, forKey: "harness_trend_capture")
+            }
+        }
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: Date())
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: dayStart)!
+        defaults.set([
+            "BV1FT30TRENa1": dayStart.addingTimeInterval(10 * 3600).timeIntervalSince1970,
+            "BV1FT30TRENb2": yesterday.addingTimeInterval(10 * 3600).timeIntervalSince1970,
+        ], forKey: LocalPlayHistory.storageKey)
+    }
+
+    /// 拍2 前置: 摘昨天那枚重种单枚 (整库覆盖天然幂等; capture 键 nil
+    /// 才写, 不会重复快照)。
+    func harnessSeedTrendOne() {
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: Date())
+        UserDefaults.standard.set(
+            ["BV1FT30TRENa1": dayStart.addingTimeInterval(10 * 3600).timeIntervalSince1970],
+            forKey: LocalPlayHistory.storageKey)
+    }
+
+    func harnessRestoreTrend() {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: "harness_trend_capture"),
+           let snapshot = try? JSONDecoder().decode([String: Double].self, from: data) {
+            defaults.set(snapshot, forKey: LocalPlayHistory.storageKey)
+        } else {
+            // capture 缺失 (同 launch 正常路径外的兜底): 单删两枚合成键。
+            var tally = LocalPlayHistory.all()
+            tally.removeValue(forKey: "BV1FT30TRENa1")
+            tally.removeValue(forKey: "BV1FT30TRENb2")
+            defaults.set(tally, forKey: LocalPlayHistory.storageKey)
+        }
+        defaults.removeObject(forKey: "harness_trend_capture")
+        harnessTrendFire = ""
+        harnessTrendOut = ""
+        harnessTrendFired = ""
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键
