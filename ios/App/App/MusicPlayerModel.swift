@@ -527,7 +527,6 @@ final class MusicPlayerModel {
         favSyncAutoOn = (UserDefaults.standard.object(forKey: "favsync_auto_on") as? Bool) ?? true
         crossfadeSeconds = LocalCrossfadeStore.seconds()
         startNetworkMonitor()
-        startLowPowerMonitor()
         let savedLibrary = LocalLibraryStore.load()
         let loaded = savedLibrary ?? []
         let savedIDs = Set(loaded.map(\.mediaID))
@@ -6227,10 +6226,10 @@ final class MusicPlayerModel {
         }
     }
     /// feat 243 低电量模式: 系统低电量的镜像, 与数据节省开关并联武装同
-    /// 一挂载门 (dataSaverArmed)。初始值读系统真态, 之后由低电量通知驱
-    /// 动 (startLowPowerMonitor); didSet 镜像 :6217 的省流反应路径——门
-    /// 此刻压下且已在播视频时切音频重挂。关闭不回滚视频 (门只压不抬,
-    /// 同省流关闭语义)。
+    /// 一挂载门 (dataSaverArmed)。初始值读系统真态, 之后由前台化重读驱
+    /// 动 (refreshLowPowerMode, iOS 没有低电量通知可订); didSet 镜像
+    /// :6217 的省流反应路径——门此刻压下且已在播视频时切音频重挂。关闭
+    /// 不回滚视频 (门只压不抬, 同省流关闭语义)。
     var isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled {
         didSet {
             guard isLowPowerMode != oldValue else { return }
@@ -6293,19 +6292,13 @@ final class MusicPlayerModel {
     private var pathIsAvailable = false
     private let networkMonitor = NWPathMonitor()
 
-    /// feat 243 低电量通知镜像: processInfoPowerStateDidChange 落主 actor
-    /// 后只对真变化写位 (didSet 的 guard 再兜一层防重入)。
-    private var lowPowerObserver: NSObjectProtocol?
-    private func startLowPowerMonitor() {
-        lowPowerObserver = NotificationCenter.default.addObserver(
-            forName: Notification.Name(NSProcessInfoPowerStateDidChange), object: nil, queue: nil
-        ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let systemOn = ProcessInfo.processInfo.isLowPowerModeEnabled
-                if self.isLowPowerMode != systemOn { self.isLowPowerMode = systemOn }
-            }
-        }
+    /// feat 243 低电量镜像刷新: iOS 没有进程低电量变化通知可订
+    /// (NSProcessInfoPowerStateDidChange 是 macOS-only 符号, CI 两轮
+    /// 编译错实证), 正道是前台化 (scenePhase .active) 时重读一次系统真
+    /// 态——真变化走 didSet 的省流反应路径, 无变化写位被 guard 吃掉。
+    func refreshLowPowerMode() {
+        let systemOn = ProcessInfo.processInfo.isLowPowerModeEnabled
+        if isLowPowerMode != systemOn { isLowPowerMode = systemOn }
     }
 
     private func startNetworkMonitor() {

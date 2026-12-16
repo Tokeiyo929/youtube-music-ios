@@ -186,6 +186,9 @@ struct YouTubeMusicApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         player.schedulePlayCountSync()
+                        // feat 243: 低电量镜像无通知可订, 前台化重读系统
+                        // 真态 (macOS-only 符号编译错实证过)。
+                        player.refreshLowPowerMode()
                         // feat 119: 同一条 foreground 腿也刷曲库索引,
                         // 会话内新增的歌单/收藏/列表在下次前台入库。
                         player.refreshSpotlightCatalog()
