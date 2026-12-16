@@ -417,6 +417,7 @@ struct CorePlaybackTests {
         LocalLikedAlbumStore.toggle("七里香", defaults: defaults)
         LocalLikedAlbumStore.toggle("范特西", defaults: defaults)
         precondition(LocalLikedAlbumStore.likedNames(defaults: defaults) == ["范特西", "七里香"], "newest like sits first")
+        precondition(!LocalLikedAlbumStore.toggle("七里香", defaults: defaults), "the first flip unlikes the liked row")
         LocalLikedAlbumStore.toggle("七里香", defaults: defaults)
         precondition(LocalLikedAlbumStore.likedNames(defaults: defaults) == ["七里香", "范特西"], "a re-like lifts the row to the top")
         precondition(LocalLikedAlbumStore.upserting("", into: ["A", "B"]) == ["A", "B"], "upserting a blank name is inert")
