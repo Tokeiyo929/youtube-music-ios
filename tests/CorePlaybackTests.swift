@@ -117,6 +117,7 @@ struct CorePlaybackTests {
         localPlaylistStoreChecks()
         playlistMergeChecks()
         playlistDeduplicationChecks()
+        localLikeRemoteMergeChecks()
         playlistPinChecks()
         batchLikeChecks()
         likedMergeChecks()
@@ -4309,6 +4310,40 @@ struct CorePlaybackTests {
         defaults.set(["小写": ["A", "a", "A", "b"]], forKey: LocalPlaylistStore.storageKey)
         precondition(LocalPlaylistStore.deduplicate("小写", identity: { $0.lowercased() }, defaults: defaults) == 2, "the identity closure drives the match")
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first(where: { $0.name == "小写" })?.bvids == ["A", "b"], "the first stored spelling survives normalization")
+    }
+
+    /// feat 185's remote merge and title upgrade, store side: both write
+    /// only when the merged result actually differs (a no-op returns
+    /// false and touches nothing), local-only rows lead the merged order,
+    /// the remote timeline rides after with repeats and blanks dropped,
+    /// and a non-blank title overwrites the snapshot while blank titles
+    /// and blank bvids never land.
+    static func localLikeRemoteMergeChecks() {
+        let suite = "coretest.likeremote.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalLikeStore.mergeRemote([], defaults: defaults) == false, "merging nothing into an empty store changes nothing")
+        precondition(LocalLikeStore.ordered(defaults: defaults).isEmpty, "the no-op merge wrote nothing")
+
+        defaults.set(["B"], forKey: LocalLikeStore.storageKey)
+        precondition(LocalLikeStore.mergeRemote(["A", "C"], defaults: defaults) == true, "newcomers report a write")
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["B", "A", "C"], "local-only rows lead, the remote timeline rides after")
+        precondition(LocalLikeStore.mergeRemote(["A", "C"], defaults: defaults) == false, "re-merging the same rows is a no-op")
+
+        defaults.set(["B"], forKey: LocalLikeStore.storageKey)
+        precondition(LocalLikeStore.mergeRemote(["", "A", "", "A"], defaults: defaults) == true, "blank and repeated remote rows still leave something to write")
+        precondition(LocalLikeStore.ordered(defaults: defaults) == ["B", "A"], "blanks and repeats drop before the merge lands")
+        precondition(LocalLikeStore.mergeRemote(["B"], defaults: defaults) == false, "remote rows the store already holds are a no-op")
+
+        precondition(LocalLikeStore.upgradeTitles([], defaults: defaults) == false, "no rows means no write")
+        defaults.set(["A": ""], forKey: LocalLikeStore.titlesKey)
+        precondition(LocalLikeStore.upgradeTitles([("", "ignored"), ("A", "")], defaults: defaults) == false, "blank bvids and blank titles never land")
+        precondition(LocalLikeStore.upgradeTitles([("A", "标题"), ("A", "标题")], defaults: defaults) == true, "a non-blank title upgrades the snapshot")
+        precondition((defaults.object(forKey: LocalLikeStore.titlesKey) as? [String: String])?["A"] == "标题", "the snapshot landed under the bvid")
+        precondition(LocalLikeStore.upgradeTitles([("A", "标题二")], defaults: defaults) == true, "a non-blank title overwrites even a filled snapshot")
+        precondition((defaults.object(forKey: LocalLikeStore.titlesKey) as? [String: String])?["A"] == "标题二", "the overwrite replaced the old snapshot")
     }
 
     /// Playlist pinning (feat 70's 置顶): pinned lists lead the read with
