@@ -25,19 +25,8 @@ struct MusicHomeView: View {
     @GestureState(resetTransaction: Transaction(animation: .snappy))
     private var panelDrag: PanelDrag? = nil
 
-    /// Stage size for the video/cover square. Portrait keeps the Apple
-    /// Music capped square; landscape video (the rotation round's payoff)
-    /// widens to a full-width 16:9 stage bounded by the height left under
-    /// the chrome, so the sideways screen becomes the player instead of a
-    /// letterboxed square with dead space. iPad stays regular-sized in
-    /// both orientations and keeps the cap.
-    private func stageSize(_ proxy: GeometryProxy) -> CGSize {
-        guard verticalSizeClass == .compact else {
-            let side = max(1, min(proxy.size.width - 48, proxy.size.height - 278, 420))
-            return CGSize(width: side, height: side)
-        }
-        let width = max(1, min(proxy.size.width - 48, (proxy.size.height - 215) * 16 / 9))
-        return CGSize(width: width, height: width * 9 / 16)
+    private var usesSidebar: Bool {
+        horizontalSizeClass == .regular && verticalSizeClass != .compact
     }
 
     private var miniPlayer: some View {
@@ -97,7 +86,7 @@ struct MusicHomeView: View {
     var body: some View {
         @Bindable var player = player
         ZStack {
-            if horizontalSizeClass == .regular {
+            if usesSidebar {
                 // feat 117 iPad 分栏壳: regular 横向宽度把底部 tab 栏换成
                 // 左侧侧栏——行清单与底部 tab 栏同序同源 (SplitSidebar.items),
                 // 选中态走同一 selectedTab 绑定; 详情列就是原 tab 的内容
@@ -150,6 +139,26 @@ struct MusicHomeView: View {
                     }
                 }
                 .environment(player)
+        }
+        .alert("新建歌单", isPresented: $isPlaylistPromptPresented) {
+            TextField("歌单名称", text: $newPlaylistName)
+            Button("创建") {
+                let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let playlistTrack, !name.isEmpty {
+                    player.createPlaylist(named: name, item: playlistTrack)
+                }
+                newPlaylistName = ""
+                playlistTrack = nil
+            }
+            Button("取消", role: .cancel) {
+                newPlaylistName = ""
+                playlistTrack = nil
+            }
+        } message: {
+            Text("将当前曲目加入新歌单")
+        }
+        .sheet(isPresented: $player.isFavTargetPickerPresented) {
+            BiliFavTargetSheet()
         }
         .fullScreenCover(item: $playerCover, onDismiss: { isInlineVideoDetached = false }) { cover in
             switch cover {
@@ -247,7 +256,7 @@ struct MusicHomeView: View {
             let offset = panelOffset(height: proxy.size.height + proxy.safeAreaInsets.bottom)
             if expanded || offset < 0 {
                 Group {
-                    if horizontalSizeClass == .regular && proxy.size.width >= 720 {
+                    if usesSidebar && proxy.size.width >= 720 {
                         HStack(spacing: 0) {
                             GeometryReader { column in playerColumn(proxy: column, showsQueuePane: true) }
                             PlayerQueuePane()
@@ -418,7 +427,7 @@ struct MusicHomeView: View {
         .background(Color.black.opacity(0.12), in: Capsule())
     }
 
-    private func artwork(proxy: GeometryProxy) -> some View {
+    private func artwork(size: CGSize) -> some View {
         Group {
             if player.mode == .video {
                 RemoteVideoView(player: isInlineVideoDetached ? nil : player.videoPlayer)
@@ -445,10 +454,10 @@ struct MusicHomeView: View {
         .scaleEffect(player.mode == .video ? player.videoZoom : 1.0)
         // Apple Music keeps a ~24pt margin on each side and caps the square
         // on iPad instead of letting it swallow the whole screen.
-        .frame(width: stageSize(proxy).width, height: stageSize(proxy).height)
+        .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay {
-            ArtworkGestures(size: stageSize(proxy), mode: player.mode)
+            ArtworkGestures(size: size, mode: player.mode)
                 .id(player.trackSelection)
                 .id(player.mode)
         }
@@ -670,13 +679,13 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
-    private func playerColumn(proxy: GeometryProxy, showsQueuePane: Bool) -> some View {
-        let bvid = player.track.bvid
-        return VStack(spacing: 0) {
-            topBar
+    // Landscape keeps the media outside the scroll view, so its vertical
+    // brightness and volume gestures never compete with scrolling details.
+    private func playerControls(artworkSize: CGSize?) -> some View {
+        VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 14) {
-                    artwork(proxy: proxy)
+                    if let artworkSize { artwork(size: artworkSize) }
                     titleBlock
                     DisclosureGroup("曲目信息与播放设置", isExpanded: $showsTrackDetails) {
                         trackDetails
@@ -685,15 +694,9 @@ struct MusicHomeView: View {
                     .tint(PlayerStyle.muted)
                     .foregroundStyle(PlayerStyle.muted)
                     .padding(.horizontal, PlayerStyle.sidePadding)
-                    .onAppear {
-                        // feat 200 harness 武装:详情卡默认折叠,owner 按钮不
-                        // 常驻,触发器挂常驻的 DisclosureGroup 自身,闭包体
-                        // 直进与按钮同一真源 openOwnerSpace(),probe 触发即
-                        // 真按钮路径(147 同构)。
-                        TestHarness.detailOwnerTrigger = { openOwnerSpace() }
-                    }
-                    .onDisappear { TestHarness.detailOwnerTrigger = nil }
                     #if DEBUG
+                    .onAppear { TestHarness.detailOwnerTrigger = { openOwnerSpace() } }
+                    .onDisappear { TestHarness.detailOwnerTrigger = nil }
                     Text(player.diagnostics)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.45))
@@ -702,18 +705,46 @@ struct MusicHomeView: View {
                 }
                 .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.vertical, artworkSize == nil ? 6 : 12)
             }
             .scrollIndicators(.hidden)
-            .scrollDisabled(player.isBrightnessAdjusting || player.isVolumeAdjusting)
+            .scrollDisabled(artworkSize != nil && (player.isBrightnessAdjusting || player.isVolumeAdjusting))
             if player.isResolveFailed {
                 Text(player.track.isLocal ? "无法打开本地音频文件" : "无法连接播放源")
                     .font(.footnote)
                     .foregroundStyle(PlayerStyle.muted)
             }
             actionRow
-            playbackControls
-            playerBottomActions(showsQueuePeek: !showsQueuePane)
+                .fixedSize(horizontal: false, vertical: true)
+            playbackControls(compact: artworkSize == nil)
+        }
+    }
+
+    private func playerColumn(proxy: GeometryProxy, showsQueuePane: Bool) -> some View {
+        let bvid = player.track.bvid
+        return VStack(spacing: 0) {
+            topBar
+            if verticalSizeClass == .compact && proxy.size.width >= 560 {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        GeometryReader { stage in
+                            let ratio: CGFloat = player.mode == .video ? 16.0 / 9.0 : 1
+                            let width = min(stage.size.width, stage.size.height * ratio)
+                            artwork(size: CGSize(width: width, height: width / ratio))
+                                .position(x: stage.size.width / 2, y: stage.size.height / 2)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        playerBottomActions(showsQueuePeek: true)
+                    }
+                    .frame(width: proxy.size.width / 2)
+                    playerControls(artworkSize: nil)
+                }
+            } else {
+                let side = max(1, min(proxy.size.width - 48, proxy.size.height - 278, 420))
+                playerControls(artworkSize: CGSize(width: side, height: side))
+                playerBottomActions(showsQueuePeek: !showsQueuePane)
+            }
         }
         .task(id: player.isPlayerPresented ? bvid : nil) {
             guard player.isPlayerPresented else { return }
@@ -1068,15 +1099,7 @@ struct MusicHomeView: View {
     #endif
 
     private var actionRow: some View {
-        // This computed subview owns its own @Bindable for $player (run
-        // 49630047051, "cannot find '$player' in scope"). The local
-        // declaration needs an explicit return for opaque-type inference
-        // (volumeRow/playbackPreferences family pattern).
-        @Bindable var player = player
-        // Horizontally scrollable, YouTube Music's action chips row: the
-        // row grew past five chips (the share chip went icon-only for
-        // exactly this overflow), so scrolling replaces compression.
-        return ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 // Like chip, YouTube Music's thumb: toggles and persists
                 // locally.
@@ -1166,29 +1189,9 @@ struct MusicHomeView: View {
         .font(.callout.weight(.semibold))
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .alert("新建歌单", isPresented: $isPlaylistPromptPresented) {
-            TextField("歌单名称", text: $newPlaylistName)
-            Button("创建") {
-                let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let playlistTrack, !name.isEmpty {
-                    player.createPlaylist(named: name, item: playlistTrack)
-                }
-                newPlaylistName = ""
-                playlistTrack = nil
-            }
-            Button("取消", role: .cancel) {
-                newPlaylistName = ""
-                playlistTrack = nil
-            }
-        } message: {
-            Text("将当前曲目加入新歌单")
-        }
-        .sheet(isPresented: $player.isFavTargetPickerPresented) {
-            BiliFavTargetSheet()
-        }
     }
 
-    private var playbackControls: some View {
+    private func playbackControls(compact: Bool) -> some View {
         VStack(spacing: 2) {
             ScrubSlider(model: player)
                 .padding(.horizontal, PlayerStyle.sidePadding)
@@ -1197,7 +1200,7 @@ struct MusicHomeView: View {
                     .accessibilityValue(player.isShuffle ? "开启" : "关闭")
                 controlButton("backward.end.fill", label: "上一首") { Task { await player.skipBackward() } }
                 Spacer(minLength: 4)
-                PlaybackToggleButton(model: player, size: 76, iconSize: 32,
+                PlaybackToggleButton(model: player, size: compact ? 56 : 76, iconSize: compact ? 24 : 32,
                                      tint: PlayerStyle.background, background: .white)
                 Spacer(minLength: 4)
                 controlButton("forward.end.fill", label: "下一首", active: player.canSkipForward) {
