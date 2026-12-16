@@ -104,6 +104,20 @@ struct PlaybackState {
         return "共 \(count) 首 · 总时长 \(clockText(total)) · 剩余 \(clockText(remaining))"
     }
 
+    /// feat 246 进度条右标剩余形态: "-m:ss" (小时滚动沿 clockText)。
+    /// duration ≤ 0 或 elapsed 非 finite → nil (UI 回退总时长); elapsed
+    /// 越过 duration 钳 "-0:00"。语义由纯函数钉测背书, UI 只渲染。
+    static func remainingClockText(elapsed: Double, duration: Double) -> String? {
+        guard duration > 0, elapsed.isFinite else { return nil }
+        return "-" + clockText(max(duration - elapsed, 0))
+    }
+
+    /// feat 246 进度条右标总开关: 总时长形态 vs 剩余形态 (nil 回退总时长)。
+    static func scrubTailLabel(showsRemaining: Bool, elapsed: Double, duration: Double) -> String {
+        guard showsRemaining else { return clockText(duration) }
+        return remainingClockText(elapsed: elapsed, duration: duration) ?? clockText(duration)
+    }
+
     init(duration: Double, lyricTimes: [Double]) {
         self.duration = duration.isFinite ? max(duration, 0) : 0
         self.lyricTimes = lyricTimes.sorted()

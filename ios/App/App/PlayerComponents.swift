@@ -214,8 +214,9 @@ struct ScrubSlider: View {
                 Text(PlaybackState.clockText(fraction * model.duration))
                     .accessibilityHidden(true)
                 Spacer()
-                Text(PlaybackState.clockText(model.duration))
+                Text(PlaybackState.scrubTailLabel(showsRemaining: model.showsRemainingClock, elapsed: fraction * model.duration, duration: model.duration))
                     .accessibilityHidden(true)
+                    .onTapGesture { model.setRemainingClockShown(!model.showsRemainingClock) }
             }
             .font(showsPlaybackButton ? .caption.monospacedDigit() : .caption2.monospacedDigit())
             .foregroundStyle(PlayerStyle.muted)

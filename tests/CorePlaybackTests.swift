@@ -115,6 +115,7 @@ struct CorePlaybackTests {
         listeningReportChecks()
         playlistOrderChecks()
         queueDurationSummaryChecks()
+        remainingClockChecks()
         batchQueueIndicesChecks()
         localPlaylistStoreChecks()
         playlistMergeChecks()
@@ -4227,6 +4228,24 @@ struct CorePlaybackTests {
         precondition(PlaybackState.queueDurationLabel(count: 3, total: 255, remaining: 165) == "共 3 首 · 总时长 4:15 · 剩余 2:45", "the label speaks count, total and remaining through the app clock")
         precondition(PlaybackState.queueDurationLabel(count: 2, total: 3780, remaining: 120).contains("1:03:00"), "a total past an hour rolls into h:mm:ss")
         precondition(PlaybackState.queueDurationLabel(count: 0, total: 0, remaining: 0).isEmpty, "an empty count speaks nothing")
+    }
+
+    /// feat 246 进度条右标剩余/总时长切换: remainingClockText 的 "-m:ss"
+    /// 形态 (小时滚动沿 clockText, 向零取整), elapsed 越界钳 "-0:00",
+    /// duration ≤ 0 与非 finite elapsed 回退 nil; scrubTailLabel 钉总开关
+    /// 的 nil 回退总时长。
+    static func remainingClockChecks() {
+        precondition(PlaybackState.remainingClockText(elapsed: 0, duration: 200) == "-3:20", "no elapsed yet reads the whole duration as remaining")
+        precondition(PlaybackState.remainingClockText(elapsed: 83, duration: 200) == "-1:57", "a mid-song elapsed reads the leftover tail")
+        precondition(PlaybackState.remainingClockText(elapsed: 250, duration: 200) == "-0:00", "an elapsed past the end clamps to zero")
+        precondition(PlaybackState.remainingClockText(elapsed: 200, duration: 200) == "-0:00", "the exact-end boundary clamps to zero too")
+        precondition(PlaybackState.remainingClockText(elapsed: 0, duration: 3600) == "-1:00:00", "an hour of remaining rolls into h:mm:ss")
+        precondition(PlaybackState.remainingClockText(elapsed: 0, duration: 0) == nil, "a zero duration hides the remaining form")
+        precondition(PlaybackState.remainingClockText(elapsed: 0, duration: -5) == nil, "a negative duration hides the remaining form")
+        precondition(PlaybackState.remainingClockText(elapsed: .infinity, duration: 200) == nil, "a non-finite elapsed hides the remaining form")
+        precondition(PlaybackState.scrubTailLabel(showsRemaining: false, elapsed: 83, duration: 200) == "3:20", "the total form keeps the plain clock")
+        precondition(PlaybackState.scrubTailLabel(showsRemaining: true, elapsed: 83, duration: 200) == "-1:57", "the remaining form flips the tail to negative")
+        precondition(PlaybackState.scrubTailLabel(showsRemaining: true, elapsed: 0, duration: 0) == "0:00", "an unusable duration falls back to the plain clock")
     }
 
     /// Local playlist storage (LocalPlaylistStore): the CRUD round-trips

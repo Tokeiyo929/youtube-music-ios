@@ -1396,6 +1396,13 @@ extension MusicHomeView {
             // restored marker。
             print("HARNESS playlistBatchProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistBatchProbe() }
+        }, remainingClockProbe: {
+            // 246-remaining (feat 246 进度条右标剩余/总时长切换) 尾窗: 245
+            // 移交链尾后的免挂流指示行窗——展示态曲种成已知时长, 点右标两拍
+            // (总时长→剩余) 各照进度条区, 判据走 scrubTail 文案, 还原净零。
+            // 门走 245 restored marker。
+            print("HARNESS remainingClockProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRemainingClockProbe() }
         })
     }
 
@@ -9730,7 +9737,68 @@ extension MusicHomeView {
         print("HARNESS playlistBatchProbe: restored playlistExists=\(player.playlistTracks(name: seedName).count == 0) queue=\(player.queue.count) expected=\(preRows.count) liked=\(player.likedBvids.count) drill=\(player.harnessPlaylistSelectDrill)"); fflush(stdout)
         player.note("batch probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "245-playlist-batch-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 244 移交入本 probe 自身完成路径。
+        // 链尾 finishSmoke 已移交 246-remaining (摘调用不是写注释铁律,
+        // fa90ceb 教训: 注释写了移交但代码没摘=抢跑杀链)。
+    }
+
+    /// 246-remaining (feat 246) 尾窗: 245 承接链尾。进度条右标剩余/总
+    /// 时长切换净零双拍——免挂流 (harnessShowSampleHead 同步 track+
+    /// resetTimeline, 不挂流不赌 CDN 骰), 呈现 player sheet 后点右标
+    /// 翻旗, 两拍各 note scrubTailLabel 同算式文案 (截图面拍进度条区)。
+    /// 旗是会话态零持久化, 还原=旗归 false+sheet 关+队列回预态。
+    func runRemainingClockProbe() async {
+        // 链门: 245 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS remainingClockProbe: waiting for 245 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("245-playlist-batch-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 免挂流腿: 快照预态 → 样例头 (同步 track 侧) → 呈现 player
+        // sheet (playbackControls 里的 ScrubSlider 是右标宿主面)。
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessShowSampleHead()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let duration = player.track.duration
+        let elapsed = player.elapsedSeconds
+        player.isPlayerPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        // 拍1: 总时长形态 (旗缺省 false)——右标应显示无负号钟面。
+        let totalLabel = PlaybackState.scrubTailLabel(showsRemaining: player.showsRemainingClock, elapsed: elapsed, duration: duration)
+        player.note("remaining probe total label=" + totalLabel + " flag=" + String(player.showsRemainingClock))
+        print("HARNESS remainingClockProbe: total label=\(totalLabel) flag=\(player.showsRemainingClock), marker 1"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "246-remaining")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("246-remaining") { cont.resume() }
+        }
+        // 拍2: 点右标翻旗 (tap 与探针走同一 setRemainingClockShown 真
+        // 路径)——右标应显示 "-余量" 形态。
+        player.setRemainingClockShown(true)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let remainingLabel = PlaybackState.scrubTailLabel(showsRemaining: player.showsRemainingClock, elapsed: elapsed, duration: duration)
+        let flipOK = remainingLabel.hasPrefix("-")
+        player.note("remaining probe flipped label=" + remainingLabel + " ok=" + String(flipOK))
+        print("HARNESS remainingClockProbe: flipped label=\(remainingLabel) ok=\(flipOK), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "246-remaining-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("246-remaining-2") { cont.resume() }
+        }
+        // 还原净零: 旗归 false → sheet 关 → 队列回预态。
+        player.setRemainingClockShown(false)
+        player.isPlayerPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.showsRemainingClock == false && player.isPlayerPresented == false && player.queue.count == preRows.count
+        player.note("remaining probe restored restoredOK=" + String(restoredOK))
+        print("HARNESS remainingClockProbe: restored flag=\(player.showsRemainingClock) presented=\(player.isPlayerPresented) restoredOK=\(restoredOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "246-remaining-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 245 移交入本 probe 自身完成路径。
         TestHarness.finishSmoke()
     }
 

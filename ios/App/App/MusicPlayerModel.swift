@@ -803,6 +803,14 @@ final class MusicPlayerModel {
     /// probe can't reach the view-local selection or force the Menu open.
     var harnessPlaylistBatchNextFire = false
     var harnessPlaylistBatchLikeFire = false
+    /// feat 246 进度条右标形态 (false=总时长, true=剩余 "-m:ss"); 会话态
+    /// 不持久, tap 与探针走同一 setRemainingClockShown 真路径。
+    var showsRemainingClock = false
+    func setRemainingClockShown(_ shown: Bool) {
+        guard showsRemainingClock != shown else { return }
+        showsRemainingClock = shown
+        note("remaining clock shown=" + String(shown))
+    }
     /// 203-history-batch-delete's test-only drill pair: HistoryPage's
     /// onAppear consumes the drill into 多选 preselecting the two newest
     /// rows and consumes the fire to run the batch delete (same
