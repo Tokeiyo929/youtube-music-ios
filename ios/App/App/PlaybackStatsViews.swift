@@ -194,6 +194,13 @@ struct LibraryStatsPage: View {
                         // hourHistogram 同源 (最近播放时间戳)。
                         StatsTrendCard(bins: trendBins, streak: player.listenStatsStreakDays)
                     }
+                    let weekdayBins = player.listenStatsWeekdayBins
+                    if weekdayBins.contains(where: { $0 > 0 }) {
+                        // feat 229 收听星期分布: 7 格周一开头条 + 最常听星
+                        // 期几头行, 数据与 hourHistogram 同源 (最近播放时间
+                        // 戳)。
+                        StatsWeekdayCard(bins: weekdayBins, peak: player.listenStatsPeakWeekday ?? 0)
+                    }
                     let artists = player.listenStatsArtists
                     if !artists.isEmpty {
                         VStack(spacing: 0) {
@@ -325,7 +332,7 @@ private struct StatsTrendCard: View {
         let today = cal.startOfDay(for: Date())
         return (0..<(bins.count)).map { offset in
             let day = cal.date(byAdding: .day, value: offset - (bins.count - 1), to: today) ?? today
-            return cal.component(.day, from: day)
+            return String(cal.component(.day, from: day))
         }
     }
 
@@ -354,6 +361,51 @@ private struct StatsTrendCard: View {
                             .frame(width: 10, height: barHeight(index))
                         Text("\(dayLabels[index])")
                             .font(.system(size: 9).monospacedDigit())
+                            .foregroundStyle(PlayerStyle.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(16)
+        .background(PlayerStyle.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func barHeight(_ index: Int) -> CGFloat {
+        let count = bins.indices.contains(index) ? bins[index] : 0
+        guard count > 0 else { return 4 }
+        let maxCount = max(bins.max() ?? 1, 1)
+        return 10 + 40 * CGFloat(count) / CGFloat(maxCount)
+    }
+}
+
+/// feat 229 收听星期分布卡: 7 根星期竖条 (周一开头) 加最常听星期几头行,
+/// 数据与小时热力图同真源——LocalPlayHistory 的最近播放时间戳。
+private struct StatsWeekdayCard: View {
+    let bins: [Int]
+    let peak: Int
+
+    private static let labels = ["一", "二", "三", "四", "五", "六", "日"]
+
+    private var headline: String {
+        let name = Self.labels.indices.contains(peak) ? Self.labels[peak] : ""
+        return "最常听星期\(name)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(headline)
+                .font(.headline)
+                .foregroundStyle(.white)
+            HStack(alignment: .bottom, spacing: 6) {
+                ForEach(Array(bins.enumerated()), id: \.offset) { index, count in
+                    VStack(spacing: 4) {
+                        Capsule()
+                            .fill(index == peak && count > 0 ? Color.yellow : PlayerStyle.surface)
+                            .frame(width: 18, height: barHeight(index))
+                        Text(Self.labels.indices.contains(index) ? Self.labels[index] : "?")
+                            .font(.system(size: 10))
                             .foregroundStyle(PlayerStyle.muted)
                     }
                     .frame(maxWidth: .infinity)

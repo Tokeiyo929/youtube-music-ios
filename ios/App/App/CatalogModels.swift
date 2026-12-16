@@ -301,6 +301,26 @@ enum ListenStats {
         }
         return streak
     }
+
+    /// feat 229 收听星期分布: 7 格直方图, 每格数一条 history 条目落进星
+    /// 期几——索引 0 = 周一 … 6 = 周日 (YTM 周开头语义, Calendar.weekday
+    /// 的 1=周日 换算进周一开头的格序)。history 与 hourHistogram 同源同
+    /// 契约——bvid→最近一次播放时间戳, calendar 注入让钉测钉死星期边界。
+    static func weekdayHistogram(history: [String: Double], calendar: Calendar = .current) -> [Int] {
+        var bins = Array(repeating: 0, count: 7)
+        for stamp in history.values {
+            let weekday = calendar.component(.weekday, from: Date(timeIntervalSince1970: stamp))
+            bins[(weekday - 2 + 7) % 7] += 1
+        }
+        return bins
+    }
+
+    /// The weekday card's headline: the busiest weekday, earliest on ties;
+    /// an all-zero histogram names nothing.
+    static func peakWeekday(_ bins: [Int]) -> Int? {
+        guard let best = bins.max(), best > 0 else { return nil }
+        return bins.firstIndex(of: best)
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

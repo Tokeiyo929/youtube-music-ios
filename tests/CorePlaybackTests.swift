@@ -156,6 +156,7 @@ struct CorePlaybackTests {
         statsCSVChecks()
         hourHistogramChecks()
         dayTrendChecks()
+        weekdayHistogramChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -2952,6 +2953,33 @@ struct CorePlaybackTests {
                      "no play today means a zero streak even if yesterday played")
         precondition(ListenStats.streakDays(history: ["a": day(16, 0), "b": day(16, 23)], today: today, calendar: calendar) == 1,
                      "two entries on the same day count once and streak exactly one day")
+    }
+
+    static func weekdayHistogramChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func day(_ d: Int, _ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: d, hour: hour))!.timeIntervalSince1970
+        }
+        // 2026-12-16 is a Wednesday (weekday 4 → Monday-anchored bin 2),
+        // 12-15 Tuesday → 1, 12-14 Monday → 0, 12-13 Sunday → 6.
+        precondition(ListenStats.weekdayHistogram(history: [:], calendar: calendar).allSatisfy({ $0 == 0 }),
+                     "an empty history is an all-zero histogram")
+        var bins = ListenStats.weekdayHistogram(history: ["a": day(16, 10), "b": day(16, 23)], calendar: calendar)
+        precondition(bins[2] == 2 && bins.reduce(0, +) == 2, "both Wednesday entries aggregate into bin 2 regardless of hour")
+        bins = ListenStats.weekdayHistogram(
+            history: ["mon": day(14, 8), "tue": day(15, 9), "sun": day(13, 20)], calendar: calendar)
+        precondition(bins == [1, 1, 0, 0, 0, 0, 1], "Monday anchors bin 0 and Sunday wraps into bin 6")
+        precondition(ListenStats.peakWeekday([0, 0, 0, 0, 0, 0, 0]) == nil,
+                     "an all-zero histogram names no weekday")
+        precondition(ListenStats.peakWeekday(bins) == 0,
+                     "a tie between Monday and Sunday takes the earliest bin")
+        precondition(ListenStats.peakWeekday([0, 0, 3, 0, 0, 0, 2]) == 2,
+                     "the heaviest weekday wins the headline")
+        // hour independence: 23:59 与 00:01 同日同格——直方图按星期定格,
+        // 不按时钟; 两枚跨午夜晨昏仍聚同一格。
+        bins = ListenStats.weekdayHistogram(history: ["late": day(16, 23), "early": day(16, 0)], calendar: calendar)
+        precondition(bins[2] == 2 && bins.reduce(0, +) == 2, "midnight and midnight-near plays on one day share the same bin")
     }
 
     static func cachedAudioCidsChecks() {

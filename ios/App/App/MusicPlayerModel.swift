@@ -2583,6 +2583,14 @@ final class MusicPlayerModel {
     var listenStatsStreakDays: Int {
         ListenStats.streakDays(history: LocalPlayHistory.all(), today: Date())
     }
+    /// feat 229 收听星期分布: 与 hourHistogram 同源同契约, 7 格周一开头,
+    /// 序列化交纯函数, 统计页与探针同读一面。
+    var listenStatsWeekdayBins: [Int] {
+        ListenStats.weekdayHistogram(history: LocalPlayHistory.all())
+    }
+    var listenStatsPeakWeekday: Int? {
+        ListenStats.peakWeekday(listenStatsWeekdayBins)
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5355,6 +5363,37 @@ final class MusicPlayerModel {
         harnessTrendFire = ""
         harnessTrendOut = ""
         harnessTrendFired = ""
+        // feat 229 收听星期分布与 trend 同族同种子同 capture 键——
+        // restore 净零面一并盖住 weekday 三键, 两窗共用一面还原。
+        harnessWeekdayFire = ""
+        harnessWeekdayOut = ""
+        harnessWeekdayFired = ""
+    }
+
+    /// harnessWeekdayFire: 烟窗写入的火种,「weekdayhot」/「weekdayone」由
+    /// 根层 onChange 消费——对 listenStatsWeekdayBins 真源判形状, 写
+    /// Out=wd:格:枚 (wd:2:2 / wd:1:1)。判值不判具体星期——种子锚今天+
+    /// 昨天, 两枚恒落两个不同星期格, 判据对今天是周几全免疫 (fire 与判
+    /// 据间 1.5s 窗撞午夜也只换格不换形状)。消费门挂根层: 统计页面无页
+    /// 可开, 探针不开页也能命中 (211/226/227/228 同门)。
+    var harnessWeekdayFire = ""
+    var harnessWeekdayOut = ""
+    var harnessWeekdayFired = ""
+
+    /// 229 火种裁决: 复用 228 种子 (今天+昨天各一枚)——weekdayHistogram
+    /// 全库纯净, 「恰两格各一枚」判据不掺真历史行;「weekdayhot」判两格
+    /// 两枚,「weekdayone」判摘昨日后单格单枚。
+    func harnessWeekdayOutcome(_ fire: String) -> String {
+        let bins = listenStatsWeekdayBins
+        let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
+        switch fire {
+        case "weekdayhot":
+            return shape == "2:2" ? "wd:2:2" : "wd:" + shape
+        case "weekdayone":
+            return shape == "1:1" ? "wd:1:1" : "wd:" + shape
+        default:
+            return "unknown"
+        }
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键

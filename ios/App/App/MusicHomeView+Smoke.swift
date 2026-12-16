@@ -1277,6 +1277,16 @@ extension MusicHomeView {
             // 门走 227 restored marker (双门分离铁律, 不吃 227 的 ack)。
             print("HARNESS trendProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runTrendProbe() }
+        }, weekdayProbe: {
+            // 229-weekday (feat 229 收听星期分布) 尾窗: 228 移交链尾后的
+            // 免挂流种子窗——种子复用 228 的 harnessSeedTrend (今天+昨天
+            // 两枚, 恒落两个不同星期格, capture 键同源 restore 共面)。
+            // fire 消费门挂根层 (统计页面无页可开): 拍1 fire
+            // 「weekdayhot」证 Out=wd:2:2 (恰两格各一枚), 拍2 摘昨日重种
+            // fire「weekdayone」证 Out=wd:1:1 (单格跟随非粘连)。门走 228
+            // restored marker (双门分离铁律, 不吃 228 的 ack)。
+            print("HARNESS weekdayProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runWeekdayProbe() }
         })
     }
 
@@ -8725,7 +8735,65 @@ extension MusicHomeView {
         let allCleared = player.harnessTrendOut.isEmpty && player.harnessTrendFired.isEmpty && player.harnessTrendFire.isEmpty
         player.note("trend probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "228-trend-restored")
-        // Single finisher rule: chain tail moved here from 227.
+        // Single finisher rule: chain tail moved to 229.
+    }
+
+    func runWeekdayProbe() async {
+        // 链门: 228 的 restored marker (双门分离契约)。
+        print("HARNESS weekdayProbe: waiting for 228 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("228-trend-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: restore 幂等 (capture 键缺失走单删兜底,
+        // 上次窗崩在 restore 前残留的合成库也被清回; weekday 三键同面
+        // 清零)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 种子: 复用 228 整库两枚 (今天+昨天, 恒落两个不同星期格——判据
+        // 对今天是周几全免疫; 真历史快照进 capture 键, restore 原样写
+        // 回——weekdayHistogram 全库纯净判据不掺真历史行; 直写
+        // storageKey 绕 record 的 isPaused 门, 零旗子副作用)。
+        player.harnessSeedTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: hot 火种——根层 onChange 对 listenStatsWeekdayBins 真源判
+        // 形状写 Out=wd:2:2 (恰两格各一枚; 零命 wd:0:0/单格聚合 wd:1:2/
+        // 双格扩散 wd:2:>2 三态全排除; 判值不判具体星期, 对今天是周几免
+        // 疫)。
+        player.harnessWeekdayFire = "weekdayhot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessWeekdayOut
+        let hotOK = outHot == "wd:2:2"
+        player.note("weekday hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=wd:2:2")
+        TestHarness.writeMarker(mode: "smoke", name: "229-weekday")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("229-weekday") { cont.resume() }
+        }
+        // 拍2: 摘昨天那枚重种单枚——weekdayone 判 Out=wd:1:1 (单格跟随
+        // 非粘连的反证面; fire 消费同门, Fired 回显后同刻清空)。
+        player.harnessSeedTrendOne()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessWeekdayFire = "weekdayone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessWeekdayOut
+        let oneOK = outOne == "wd:1:1"
+        player.note("weekday one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=wd:1:1")
+        TestHarness.writeMarker(mode: "smoke", name: "229-weekday-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("229-weekday-2") { cont.resume() }
+        }
+        // 还原净零: capture 写回真历史 + weekday 三键清零 allCleared (收
+        // 笔时呈现栈排空, 队列/播放全程零触碰)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessWeekdayOut.isEmpty && player.harnessWeekdayFired.isEmpty && player.harnessWeekdayFire.isEmpty
+        player.note("weekday probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "229-weekday-restored")
+        // Single finisher rule: chain tail moved here from 228.
         TestHarness.finishSmoke()
     }
 
