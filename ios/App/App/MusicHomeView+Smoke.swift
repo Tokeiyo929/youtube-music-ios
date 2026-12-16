@@ -1374,6 +1374,13 @@ extension MusicHomeView {
             // saveIndex 重写光标掉秒数。门走 241 restored marker。
             print("HARNESS resumeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runResumePositionProbe() }
+        }, lowPowerProbe: {
+            // 243-lowpower (feat 243 低电量自动省流) 尾窗: 242 移交链尾后的
+            // 免挂流镜像位窗——harnessSetLowPower 直写模型低电量位, 判据走
+            // dataSaverArmed 活旗组合, 播放设置 sheet 截图照只读行。门走
+            // 242 restored marker。
+            print("HARNESS lowPowerProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLowPowerProbe() }
         })
     }
 
@@ -9528,6 +9535,52 @@ extension MusicHomeView {
         player.note("resume probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "242-resume-restored")
         // Single finisher rule: chain tail moved here from 241.
+        // (243 接管, 见 runLowPowerProbe。)
+    }
+
+    // 243-lowpower: 低电量自动省流的净零探测——系统低电量与省流开关并联
+    // 武装同一挂载门 (dataSaverArmed 的 OR 语义), 模拟器开不了真低电量,
+    // 探针经 harnessSetLowPower 直写模型镜像位 (didSet 照走省流反应路径,
+    // CI Wi-Fi 下门压不住视频=零网络); 判据走纯函数 dataSaverArmed 的活
+    // 旗组合 (toggle off + lowpower on ⇒ 门武装), 播放设置 sheet 截图照
+    // 只读 LabeledContent 行; 还原净零 (镜像位回 false + sheet 收起)。
+    func runLowPowerProbe() async {
+        // 链门: 242 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS lowPowerProbe: waiting for 242 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("242-resume-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 拍1: 种低电量镜像位 ON (用户省流开关保持 off——孤立变量), 播放
+        // 设置 sheet 就位——判门武装, 只读行照真态。
+        player.harnessSetLowPower(true)
+        player.presentedSheet = .preferences
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let armed1 = PlaybackState.dataSaverArmed(dataSaverOn: player.isDataSaverOn, isLowPower: player.isLowPowerMode)
+        player.note("lowpower armed=" + String(armed1) + " row=" + (player.isLowPowerMode ? "开" : "关") + " toggle=" + String(player.isDataSaverOn) + " expected armed=true row=开 toggle=false")
+        TestHarness.writeMarker(mode: "smoke", name: "243-lowpower")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("243-lowpower") { cont.resume() }
+        }
+        // 拍2: 还原——低电量镜像位回 false, 门解除, sheet 收起净零。
+        player.presentedSheet = nil
+        player.harnessSetLowPower(false)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let armed2 = PlaybackState.dataSaverArmed(dataSaverOn: player.isDataSaverOn, isLowPower: player.isLowPowerMode)
+        player.note("lowpower restored armed=" + String(armed2) + " toggle=" + String(player.isDataSaverOn) + " expected armed=false toggle=false")
+        TestHarness.writeMarker(mode: "smoke", name: "243-lowpower-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("243-lowpower-2") { cont.resume() }
+        }
+        // 还原净零: 镜像位回 false + 呈现栈收起。
+        let allRestored = player.isLowPowerMode == false && player.presentedSheet == nil
+        player.note("lowpower probe restored allRestored=" + String(allRestored) + " expected allRestored=true")
+        TestHarness.writeMarker(mode: "smoke", name: "243-lowpower-restored")
+        // Single finisher rule: chain tail moved here from 242.
         TestHarness.finishSmoke()
     }
 

@@ -1701,6 +1701,15 @@ struct PlaybackState {
         return dataSaverOn && isExpensive
     }
 
+    /// feat 243 低电量自动省流: the system low-power switch arms the same
+    /// mount gate as the user's 数据节省 toggle — either being true reads
+    /// as "saver armed", so both `videoSuppressed` and `dataSaverAudioID`
+    /// keep their existing precedence and only this fold is new. Pure so
+    /// the core test layer pins the OR without re-pinning the gates.
+    static func dataSaverArmed(dataSaverOn: Bool, isLowPower: Bool) -> Bool {
+        return dataSaverOn || isLowPower
+    }
+
     /// The 数据节省 audio pick: on an expensive path the request biases to
     /// the ladder's cheapest tier regardless of the user's remembered 音质
     /// choice (YTM forces low audio quality on mobile networks); Wi-Fi

@@ -527,6 +527,7 @@ final class MusicPlayerModel {
         favSyncAutoOn = (UserDefaults.standard.object(forKey: "favsync_auto_on") as? Bool) ?? true
         crossfadeSeconds = LocalCrossfadeStore.seconds()
         startNetworkMonitor()
+        startLowPowerMonitor()
         let savedLibrary = LocalLibraryStore.load()
         let loaded = savedLibrary ?? []
         let savedIDs = Set(loaded.map(\.mediaID))
@@ -1766,7 +1767,7 @@ final class MusicPlayerModel {
     }
 
     var canSelectVideo: Bool {
-        !track.isLocal && !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive)
+        !track.isLocal && !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: PlaybackState.dataSaverArmed(dataSaverOn: isDataSaverOn, isLowPower: isLowPowerMode), isExpensive: pathIsExpensive)
     }
 
     private var needsStream: Bool {
@@ -1786,7 +1787,7 @@ final class MusicPlayerModel {
         let requested = PlaybackState.resolvedStreamAudioID(requested: preferredAudioQuality,
                                                             cellular: preferredCellularQuality,
                                                             isExpensive: pathIsExpensive)
-        return PlaybackState.dataSaverAudioID(dataSaverOn: isDataSaverOn, isExpensive: pathIsExpensive,
+        return PlaybackState.dataSaverAudioID(dataSaverOn: PlaybackState.dataSaverArmed(dataSaverOn: isDataSaverOn, isLowPower: isLowPowerMode), isExpensive: pathIsExpensive,
                                               requested: requested, lowID: BilibiliStreamResolver.dataSaverLowAudioID)
     }
 
@@ -5214,6 +5215,14 @@ final class MusicPlayerModel {
         print("HARNESS resume restore: elapsed=\(elapsed)"); fflush(stdout)
     }
 
+    // MARK: feat 243 低电量自动省流烟窗种还
+    /// 种/还原系统低电量镜像位——模拟器开不了真低电量, 探针直写模型位
+    /// (didSet 照走省流反应路径; CI Wi-Fi 下门压不住视频, 零网络)。
+    func harnessSetLowPower(_ on: Bool) {
+        isLowPowerMode = on
+        print("HARNESS low power set: on=\(on)"); fflush(stdout)
+    }
+
     /// harnessWeekdayFire: 烟窗写入的火种,「weekdayhot」/「weekdayone」由
     /// 根层 onChange 消费——对 listeningReport.weekdayBins 真源判形状, 写
     /// Out=wd:格:枚 (wd:2:2 / wd:1:1)。判值不判具体星期——种子锚今天+
@@ -6217,6 +6226,18 @@ final class MusicPlayerModel {
             if suppressVideoIfNeeded() { requestStreams() }
         }
     }
+    /// feat 243 低电量模式: 系统低电量的镜像, 与数据节省开关并联武装同
+    /// 一挂载门 (dataSaverArmed)。初始值读系统真态, 之后由低电量通知驱
+    /// 动 (startLowPowerMonitor); didSet 镜像 :6217 的省流反应路径——门
+    /// 此刻压下且已在播视频时切音频重挂。关闭不回滚视频 (门只压不抬,
+    /// 同省流关闭语义)。
+    var isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled {
+        didSet {
+            guard isLowPowerMode != oldValue else { return }
+            note("low power → \(isLowPowerMode ? "on" : "off")")
+            if suppressVideoIfNeeded() { requestStreams() }
+        }
+    }
     private(set) var isVideoPlaybackOn = true {
         didSet {
             guard isVideoPlaybackOn != oldValue else { return }
@@ -6271,6 +6292,21 @@ final class MusicPlayerModel {
     private var pathIsConstrained = false
     private var pathIsAvailable = false
     private let networkMonitor = NWPathMonitor()
+
+    /// feat 243 低电量通知镜像: processInfoPowerStateDidChange 落主 actor
+    /// 后只对真变化写位 (didSet 的 guard 再兜一层防重入)。
+    private var lowPowerObserver: NSObjectProtocol?
+    private func startLowPowerMonitor() {
+        lowPowerObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.processInfoPowerStateDidChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let systemOn = ProcessInfo.processInfo.isLowPowerModeEnabled
+                if self.isLowPowerMode != systemOn { self.isLowPowerMode = systemOn }
+            }
+        }
+    }
 
     private func startNetworkMonitor() {
         networkMonitor.pathUpdateHandler = { [weak self] path in

@@ -1502,6 +1502,13 @@ struct CorePlaybackTests {
         precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: nil, lowID: 30216) == 30216, "the saver arms the low tier even with no remembered pick")
         precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: 30280, lowID: nil) == 30280, "an unknown ladder keeps the requested pick")
 
+        // feat 243 低电量自动省流: the armed predicate is an OR — 系统低电量
+        // 与省流开关任一亮起即武装同一挂载门, 不另设第三开关。
+        precondition(!PlaybackState.dataSaverArmed(dataSaverOn: false, isLowPower: false), "both idle leaves the gate unarmed")
+        precondition(PlaybackState.dataSaverArmed(dataSaverOn: true, isLowPower: false), "the user toggle alone arms the gate")
+        precondition(PlaybackState.dataSaverArmed(dataSaverOn: false, isLowPower: true), "low power alone arms the gate without touching the user's toggle")
+        precondition(PlaybackState.dataSaverArmed(dataSaverOn: true, isLowPower: true), "both lit is still one armed gate, not a veto")
+
         precondition(BilibiliStreamResolver.dataSaverLowAudioID == 30216, "the saver biases to the ladder's 64K tier")
         precondition(BilibiliStreamResolver.audioLabel(for: BilibiliStreamResolver.dataSaverLowAudioID) == "64K", "the low tier maps to the ladder's cheapest label")
     }

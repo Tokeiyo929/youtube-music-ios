@@ -491,6 +491,9 @@ struct PlayerPreferencesView: View {
                 set: { player.setVideoPlayback($0) }
             ))
             Toggle("蜂窝网络仅播音频", isOn: $player.isDataSaverOn)
+            // feat 243 低电量自动省流: 系统低电量与省流开关并联武装同一
+            // 挂载门——只读行照真态, 不是开关 (状态由系统驱动)。
+            LabeledContent("低电量自动省流", value: player.isLowPowerMode ? "开" : "关")
             Toggle("仅 Wi-Fi 预缓存", isOn: $player.isPrecacheWifiOnly)
             // feat 221 智能下载: 点赞把行排进离线暖身 (182 引擎), 关掉
             // 则点赞停在收藏域。
