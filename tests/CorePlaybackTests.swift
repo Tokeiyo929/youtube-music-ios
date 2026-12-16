@@ -147,6 +147,7 @@ struct CorePlaybackTests {
         playlistGroupChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
+        similarArtistChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -4473,6 +4474,87 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistGridColumns(width: Double.infinity) == 2, "an infinite sentinel never widens the grid")
         precondition(PlaybackState.playlistGridColumns(width: 0) == 2, "a zero width falls back to two columns")
         precondition(PlaybackState.playlistGridColumns(width: -40) == 2, "a negative width falls back to two columns")
+    }
+
+    /// 相似歌手 shelf (feat 220): the co-occurrence scorer's every face —
+    /// playlist co-membership scores +2 with the playlist name as the
+    /// evidence line, same-day co-listening scores +1 with 同日收听,
+    /// stacking keeps the stronger (playlist) evidence, the seed itself,
+    /// blocked artists and blank names never rank, ties fall to codepoint
+    /// order (latin before CJK on that boundary), and a non-positive limit
+    /// defensively returns an empty shelf.
+    static func similarArtistChecks() {
+        precondition(PlaybackState.similarArtistRows(
+            seed: "Aster", playlists: [], dayArtistSets: [], blocked: []
+        ).isEmpty, "no co-occurrence sources yields an empty shelf")
+        let playlistOnly = PlaybackState.similarArtistRows(
+            seed: "Aster",
+            playlists: [("Alpha", ["Aster", "Bravo", "Charlie"])],
+            dayArtistSets: [],
+            blocked: []
+        )
+        precondition(playlistOnly.count == 2
+            && playlistOnly[0].name == "Bravo" && playlistOnly[0].score == 2
+            && playlistOnly[0].viaText == "Alpha"
+            && playlistOnly[1].name == "Charlie" && playlistOnly[1].viaText == "Alpha",
+            "playlist co-membership scores +2 and cites the playlist name")
+        let dayOnly = PlaybackState.similarArtistRows(
+            seed: "Aster", playlists: [], dayArtistSets: [["Aster", "Bravo"]], blocked: []
+        )
+        precondition(dayOnly.count == 1 && dayOnly[0].name == "Bravo"
+            && dayOnly[0].score == 1 && dayOnly[0].viaText == "同日收听",
+            "same-day co-listening scores +1 and cites 同日收听")
+        let stacked = PlaybackState.similarArtistRows(
+            seed: "Aster",
+            playlists: [("Alpha", ["Aster", "Bravo"])],
+            dayArtistSets: [["Aster", "Bravo"]],
+            blocked: []
+        )
+        precondition(stacked.count == 1 && stacked[0].score == 3
+            && stacked[0].viaText == "Alpha",
+            "stacked evidence sums the score and keeps the stronger (playlist) line")
+        let caseless = PlaybackState.similarArtistRows(
+            seed: "aster",
+            playlists: [("Alpha", ["Aster", "BRAVO"])],
+            dayArtistSets: [],
+            blocked: ["charlie"]
+        )
+        precondition(caseless.count == 1 && caseless[0].name == "BRAVO",
+            "seed matching and blocked filtering both fold case")
+        let seedSelf = PlaybackState.similarArtistRows(
+            seed: "Aster", playlists: [("Alpha", ["Aster", "Aster"])], dayArtistSets: [], blocked: []
+        )
+        precondition(seedSelf.isEmpty, "the seed artist never ranks on its own page")
+        let ordered = PlaybackState.similarArtistRows(
+            seed: "Aster",
+            playlists: [("Alpha", ["Aster", "七海", "Bravo", "Charlie"])],
+            dayArtistSets: [],
+            blocked: []
+        )
+        precondition(ordered.map { $0.name } == ["Bravo", "Charlie", "七海"],
+            "equal scores fall to codepoint order, latin before CJK")
+        let truncated = PlaybackState.similarArtistRows(
+            seed: "Aster",
+            playlists: [("Alpha", ["Aster", "Bravo", "Charlie"])],
+            dayArtistSets: [["Aster", "Delta", "Echo"]],
+            blocked: [],
+            limit: 3
+        )
+        precondition(truncated.map { $0.name } == ["Bravo", "Charlie", "Delta"],
+            "the shelf truncates at the requested limit")
+        precondition(PlaybackState.similarArtistRows(
+            seed: "Aster", playlists: [("Alpha", ["Aster", "Bravo"])], dayArtistSets: [], blocked: [], limit: 0
+        ).isEmpty, "a non-positive limit defensively empties the shelf")
+        let deduped = PlaybackState.similarArtistRows(
+            seed: "Aster",
+            playlists: [("Alpha", ["Aster", "Bravo", "Bravo", "bravo", ""]), ("Beta", ["Aster", "bravo", "Charlie"])],
+            dayArtistSets: [],
+            blocked: []
+        )
+        precondition(deduped.count == 2
+            && deduped[0].name == "Bravo" && deduped[0].score == 4 && deduped[0].viaText == "Alpha"
+            && deduped[1].name == "Charlie" && deduped[1].viaText == "Beta",
+            "repeats inside and across playlists fold once, first-seen casing wins, blanks are skipped")
     }
 
     /// 歌单分组绑定 store (LocalPlaylistGroupStore, feat 80): blank

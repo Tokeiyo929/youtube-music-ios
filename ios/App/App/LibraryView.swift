@@ -370,10 +370,23 @@ struct ArtistDetailView: View {
     /// the album page as a sheet over this one.
     @State private var isAlbumDetailPresented = false
     @State private var albumDetailName = ""
+    /// 相似歌手 shelf's tap-through (YTM's "Fans might also like"): a row
+    /// opens that artist's page as a sheet over this one — the album
+    /// page's artist-link idiom, one host deeper.
+    @State private var isSimilarArtistPresented = false
+    @State private var similarArtistName = ""
     /// UP主投稿入口（B站空间页的对应物）：sheet 自解析 UP主 mid 并拉
     /// 投稿（同 CommentsView 自取分页）。四门禁客户端早已备好，失败
     /// 整页降级——详情是增强不是依赖。
     @State private var isSpaceVideosPresented = false
+
+    /// 220 烟窗观察面: 相似行清单「名字|证据|分」分号连接 (与 body 同
+    /// 一真源重算)。
+    private var similarRowsOut: String {
+        player.similarArtistRows(for: name)
+            .map { "\($0.name)|\($0.viaText)|\($0.score)" }
+            .joined(separator: ";")
+    }
 
     var body: some View {
         let indices = player.artistIndices(name)
@@ -381,6 +394,7 @@ struct ArtistDetailView: View {
         let popular = PlaybackState.popularTracks(indices.map { index in
             (index: index, plays: player.playCount(for: player.libraryTracks[index].bvid))
         }, limit: 5)
+        let similarArtistRows = player.similarArtistRows(for: name)
         List {
             Section {
                 HStack(spacing: 16) {
@@ -498,6 +512,41 @@ struct ArtistDetailView: View {
                     }
                 }
             }
+            if !similarArtistRows.isEmpty {
+                // 相似歌手 (YTM's "Fans might also like"): playlist
+                // co-membership and same-day co-listening around this
+                // artist, each row opening that artist's own page.
+                Section("相似歌手") {
+                    ForEach(similarArtistRows, id: \.name) { row in
+                        Button {
+                            similarArtistName = row.name
+                            isSimilarArtistPresented = true
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "person.2")
+                                    .foregroundStyle(Color.primary)
+                                    .frame(width: 40, height: 40)
+                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.name)
+                                        .font(.callout.weight(.semibold))
+                                        .foregroundStyle(Color.primary)
+                                        .lineLimit(1)
+                                    Text(row.viaIsPlaylist ? "歌单《\(row.viaText)》" : row.viaText)
+                                        .font(.caption)
+                                        .foregroundStyle(Color.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+            }
             // UP主投稿（B站空间页的对应物）：sheet 自解析 UP主 mid 再拉
             // 投稿列表（x/space/wbi/arc/search 四门禁客户端已备好）。
             // 失败整页降级文案——详情是增强不是依赖。
@@ -569,6 +618,28 @@ struct ArtistDetailView: View {
                         }
                     }
             }
+        }
+        .sheet(isPresented: $isSimilarArtistPresented) {
+            // The row's own page, one host deeper (ArtistDetailView brings
+            // its own NavigationStack, so a bare sheet still shows its bar).
+            ArtistDetailView(name: similarArtistName)
+        }
+        .onAppear {
+            // 220 Out 回写: 本页相似行清单进 note 链观察面——无条件写,
+            // 因为拍2 的 sheet 深页是全新实例, 它的 onAppear 是唯一
+            // 能把行面翻到深页歌手的机会 (isEmpty 守卫会让 Out 永远
+            // 停在宿主页)。
+            player.harnessSimilarOut = similarRowsOut
+        }
+        .onChange(of: player.harnessSimilarFire) { fire in
+            // 211/216 火种同门: 消费走真路径 (相似行点击的两行呈现态
+            // 赋值, sheet-over-sheet 打开该歌手页), Fired 回显后同刻
+            // 清空防重复。行面不在此改写——深页 onAppear 自己写。
+            guard !fire.isEmpty else { return }
+            similarArtistName = fire
+            isSimilarArtistPresented = true
+            player.harnessSimilarFired = fire
+            player.harnessSimilarFire = ""
         }
         .appColorScheme()
     }

@@ -1587,6 +1587,88 @@ struct PlaybackState {
         return 3
     }
 
+    /// 相似歌手 shelf (feat 220, YTM 艺人页「可能喜欢的歌手」):从本机
+    /// 已有数据给一位歌手排共现榜——歌单共现(与 seed 同一张歌单的每位
+    /// 歌手 +2,取先遇到的歌单名作证据文案)与同日共听(同一天也听过
+    /// 的每位歌手 +1,无歌单证据时文案「同日收听」)。零网络零外部
+    /// 数据源:这面 shelf 只是把用户已经在听的组合折出来。去重键与
+    /// 曲库 artistIndices 同门按大小写折叠;seed 自己、屏蔽歌手与空
+    /// 名一律不入榜;排序先按分降序再按名字码点升序(拉丁前 CJK,两种
+    /// 词典序在这条界上一致);limit 非正防御性返回空。Pure so the core
+    /// test layer pins every scoring and ordering face.
+    struct SimilarArtistRow: Equatable {
+        let name: String
+        let score: Int
+        let viaText: String
+        /// 真歌单名还是「同日收听」哨兵——UI 前缀靠它分流, 不做字符串比对
+        /// (歌单名撞哨兵名的歧义面)。
+        let viaIsPlaylist: Bool
+    }
+
+    static func similarArtistRows(
+        seed: String,
+        playlists: [(name: String, artists: [String])],
+        dayArtistSets: [[String]],
+        blocked: Set<String>,
+        limit: Int = 12
+    ) -> [SimilarArtistRow] {
+        let seedKey = seed.lowercased()
+        struct Candidate {
+            var name: String
+            var score: Int
+            var playlistName: String?
+        }
+        var byKey: [String: Candidate] = [:]
+        var order: [String] = []
+        func credit(_ raw: String, points: Int, playlistName: String?) {
+            let key = raw.lowercased()
+            guard !key.isEmpty, key != seedKey, !blocked.contains(key) else { return }
+            if var existing = byKey[key] {
+                existing.score += points
+                if existing.playlistName == nil { existing.playlistName = playlistName }
+                byKey[key] = existing
+            } else {
+                byKey[key] = Candidate(name: raw, score: points, playlistName: playlistName)
+                order.append(key)
+            }
+        }
+        for playlist in playlists {
+            let distinct = Set(playlist.artists.map { $0.lowercased() })
+            guard distinct.contains(seedKey) else { continue }
+            // 一张歌单是一份证据: 同名歌手在该歌单里重复只记一次, 首见拼写留名。
+            var seen = Set<String>()
+            for artist in playlist.artists where !artist.lowercased().isEmpty {
+                guard seen.insert(artist.lowercased()).inserted else { continue }
+                credit(artist, points: 2, playlistName: playlist.name)
+            }
+        }
+        for day in dayArtistSets {
+            let distinct = Set(day.map { $0.lowercased() })
+            guard distinct.contains(seedKey) else { continue }
+            // 一天同样是一份证据, 同日内重复收听不叠加。
+            var seen = Set<String>()
+            for artist in day where !artist.lowercased().isEmpty {
+                guard seen.insert(artist.lowercased()).inserted else { continue }
+                credit(artist, points: 1, playlistName: nil)
+            }
+        }
+        return order.compactMap { key -> SimilarArtistRow? in
+            guard let candidate = byKey[key] else { return nil }
+            return SimilarArtistRow(
+                name: candidate.name,
+                score: candidate.score,
+                viaText: candidate.playlistName ?? "同日收听",
+                viaIsPlaylist: candidate.playlistName != nil
+            )
+        }
+        .sorted {
+            if $0.score != $1.score { return $0.score > $1.score }
+            return $0.name < $1.name
+        }
+        .prefix(limit > 0 ? limit : 0)
+        .map { $0 }
+    }
+
     /// 组内播放's wanted-list (feat 81): one playlist group's members'
     /// tracks flattened in page order — the playlists array's own order,
     /// the same order the section renders — with each member keeping its

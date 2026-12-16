@@ -2507,6 +2507,35 @@ final class MusicPlayerModel {
         LocalPlayHistory.all()
     }
 
+    // MARK: feat 220 相似歌手 shelf (YTM 的 "Fans might also like")
+    /// The artist page's similar-artist rows: playlist co-membership and
+    /// same-day co-listening around this artist, folded once per evidence
+    /// unit. Names come from the library mirror (history-only tracks carry
+    /// no artist and stay out), and the blocked filter folds case — the
+    /// store keeps original spellings, so lowercasing happens here.
+    func similarArtistRows(for name: String) -> [PlaybackState.SimilarArtistRow] {
+        let artistByBvid = Dictionary(
+            libraryTracks.map { ($0.bvid, $0.artist) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let playlistArtists = playlists.map { playlist in
+            (name: playlist.name, artists: playlist.bvids.compactMap { artistByBvid[$0] })
+        }
+        var dayBuckets: [Date: [String]] = [:]
+        let calendar = Calendar.current
+        for (bvid, epoch) in historyTally() {
+            guard let artist = artistByBvid[bvid] else { continue }
+            let day = calendar.startOfDay(for: Date(timeIntervalSince1970: epoch))
+            dayBuckets[day, default: []].append(artist)
+        }
+        return PlaybackState.similarArtistRows(
+            seed: name,
+            playlists: playlistArtists,
+            dayArtistSets: Array(dayBuckets.values),
+            blocked: Set(blockedArtists.map { $0.lowercased() })
+        )
+    }
+
     /// Listening stats use this device's video counts, independent of history edits.
     var listenStatsTotal: Int { ListenStats.totalPlays(playCounts) }
     var listenStatsTop: [(bvid: String, count: Int)] { ListenStats.topTracks(playCounts, limit: 3) }
@@ -4785,6 +4814,65 @@ final class MusicPlayerModel {
         harnessAliasOut = ""
         harnessAliasFired = ""
         print("HARNESS alias rows cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 220 相似歌手 shelf harness 键
+    /// harnessSimilarFire: 烟窗写入的「歌手名」，艺人页 onChange 消费走
+    /// 真路径 (相似歌手行点击的两行呈现态赋值同门——sheet-over-sheet
+    /// 打开该歌手页) 并回报 Fired=fire 串；Out: 页面 onAppear 把相似行
+    /// 清单回写「名字|证据|分」分号连接，fire 后重写反映消费后的行面。
+    /// fire 写入后同刻清空 (211 火种同门)。
+    var harnessSimilarFire = ""
+    var harnessSimilarOut = ""
+    var harnessSimilarFired = ""
+
+    /// 220 烟窗种子：三歌手 (Aster/Bravo/Charlie, ASCII 名防 Edit 截断)
+    /// 各两首免挂流曲目 (cid 0 零网络门) 换库 + 一张探针歌单收
+    /// Aster+Bravo 各一 (Bravo 重复一次证一单一票，dedupe 钉测同门)，
+    /// Charlie 零证据应缺席。历史不种——共现腿足够出两行，同日腿留
+    /// 钉测面。快照捕获走 211 同门 (seed 前捕获，restore 时归还)。
+    private var similarLibraryBefore: [DemoTrack]?
+    func harnessSeedSimilarArtists() {
+        let base = DemoTrack.bilibiliSample
+        var rows: [DemoTrack] = []
+        for (artist, tag) in [("Aster", "A"), ("Bravo", "B"), ("Charlie", "C")] {
+            for j in 0..<2 {
+                rows.append(DemoTrack(
+                    title: "\(artist.lowercased())\(j)",
+                    artist: artist,
+                    album: base.album,
+                    artworkURL: base.artworkURL,
+                    lyrics: base.lyrics,
+                    bilibiliURL: base.bilibiliURL,
+                    bvid: "BV1FT30Sim\(tag)\(j)",
+                    cid: 0,
+                    duration: base.duration,
+                    version: base.version,
+                    lyricsTranslation: base.lyricsTranslation
+                ))
+            }
+        }
+        if similarLibraryBefore == nil { similarLibraryBefore = libraryTracks }
+        setLibrary(rows, persist: false)
+        LocalPlaylistStore.delete("RzSimilar")
+        LocalPlaylistStore.create("RzSimilar")
+        LocalPlaylistStore.append(bvids: ["BV1FT30SimA0", "BV1FT30SimB0", "BV1FT30SimB0"], name: "RzSimilar")
+        harnessRefreshPlaylists()
+        print("HARNESS similar artists seeded: rows=\(rows.count)"); fflush(stdout)
+    }
+
+    /// 220 跨 launch 残留防御：曲库快照归还 + 探针歌单删除 + 三键清零。
+    func harnessRestoreSimilarArtists() {
+        if let library = similarLibraryBefore {
+            setLibrary(library, persist: false)
+            similarLibraryBefore = nil
+        }
+        LocalPlaylistStore.delete("RzSimilar")
+        harnessRefreshPlaylists()
+        harnessSimilarFire = ""
+        harnessSimilarOut = ""
+        harnessSimilarFired = ""
+        print("HARNESS similar artists restored"); fflush(stdout)
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键

@@ -1189,6 +1189,14 @@ extension MusicHomeView {
             // marker (双门分离铁律, 不吃 218 的 ack)。
             print("HARNESS gridProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runGridProbe() }
+        }, similarArtistProbe: {
+            // 220-similar (feat 220 相似歌手 shelf) 尾窗: 219 移交链尾后
+            // 的免挂流种子窗——fire 消费走相似行点击真路径 (两行呈现态
+            // 赋值, sheet-over-sheet 打开该歌手页); 拍1 种三歌手+探针
+            // 歌单证 Out 行面, 拍2 fire 深页证行面随页翻新。门走 219
+            // restored marker (双门分离铁律, 不吃 219 的 ack)。
+            print("HARNESS similarArtistProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSimilarArtistProbe() }
         })
     }
 
@@ -8099,7 +8107,67 @@ extension MusicHomeView {
         let allCleared = player.harnessGridOut.isEmpty && player.harnessGridFired.isEmpty && player.harnessGridFire.isEmpty && !player.playlistViewModeIsGrid
         player.note("grid probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "219-grid-restored")
-        // Single finisher rule: chain tail moved here from 218.
+        // Single finisher rule: chain tail moved to 220 (similarArtistProbe).
+    }
+
+    // 220-similar: 相似歌手 shelf 的净零尾窗——种子态先归零 (restore 摘库
+    // 快照+删探针歌单), 种三歌手 Aster/Bravo/Charlie (Bravo 双行: 一单一
+    // 票 dedupe 面) + RzSimilar 探针歌单, 拍1 开 Aster 歌手页证 Out 首行
+    // 「Bravo|RzSimilar|2」(co-occurrence 计票, 同歌单重复行折叠), 拍2
+    // fire「Bravo」走相似行点击真路径 (sheet-over-sheet) 开深页, 深页
+    // onAppear 无条件重写 Out 为「Aster|RzSimilar|2」证行面随页翻新 +
+    // Fired 回显 + fireCleared; 还原排空呈现栈 + restore 库快照/删探针
+    // 歌单 + 三键清零 allCleared。门走 219 restored marker (双门分离铁
+    // 律, 不吃 219 的 ack)。免挂流种子窗。链尾 finishSmoke 由 219 移交。
+    func runSimilarArtistProbe() async {
+        print("HARNESS similarArtistProbe: waiting for 219 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("219-grid-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 库快照还原 + 探针歌单 + 三键先归零再开拍。
+        player.harnessRestoreSimilarArtists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 种子: 三歌手 ×2 曲 + RzSimilar (Aster+Bravo 各一行)。
+        player.harnessSeedSimilarArtists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 开 Aster 歌手页, onAppear 无条件写相似行基线。
+        player.presentedSheet = .artist("Aster")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outA = player.harnessSimilarOut
+        let baseOK = outA == "Bravo|RzSimilar|2"
+        player.note("similar rows out=" + outA + " baseOK=" + String(baseOK) + " expected Bravo|RzSimilar|2")
+        TestHarness.writeMarker(mode: "smoke", name: "220-similar")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("220-similar") { cont.resume() }
+        }
+        // 拍2: fire「Bravo」开深页——消费走相似行点击真路径 (isSimilarArtistPresented),
+        // Fired 回显后深页 onAppear 无条件重写 Out (同一真源换页重算)。
+        player.harnessSimilarFire = "Bravo"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessSimilarOut
+        let firedB = player.harnessSimilarFired
+        let fireClearedB = player.harnessSimilarFire.isEmpty
+        let deepOK = outB == "Aster|RzSimilar|2"
+        player.note("similar deep out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " deepOK=" + String(deepOK) + " expected Aster|RzSimilar|2")
+        TestHarness.writeMarker(mode: "smoke", name: "220-similar-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("220-similar-2") { cont.resume() }
+        }
+        // 还原: 排空 sheet-over-sheet 栈 + restore 库快照/删探针歌单 +
+        // 三键清零 (链尾 contract: 收笔时呈现栈排空)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreSimilarArtists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessSimilarOut.isEmpty && player.harnessSimilarFired.isEmpty && player.harnessSimilarFire.isEmpty && player.playlists.first(where: { $0.name == "RzSimilar" }) == nil
+        player.note("similar probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "220-similar-restored")
+        // Single finisher rule: chain tail moved here from 219.
         TestHarness.finishSmoke()
     }
 
