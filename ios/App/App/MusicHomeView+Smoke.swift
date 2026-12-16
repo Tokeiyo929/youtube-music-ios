@@ -1180,7 +1180,7 @@ extension MusicHomeView {
             // 证收缩。门走 217 restored marker (双门分离铁律, 不吃 217 的
             // ack)。
             print("HARNESS favSyncsProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runFavSyncProbe() }
+            Task<Void, Never> { await self.runFavSyncsProbe() }
         }, gridProbe: {
             // 219-grid (feat 219 歌单页网格视图切换) 尾窗: 218 移交链尾后的
             // 免挂流呈现态窗——fire 消费走 togglePlaylistViewMode 真路径
@@ -7997,7 +7997,7 @@ extension MusicHomeView {
     // fireCleared; 还原关 sheet + store 清空 + 删探针歌单 + 三键清零
     // allCleared。门走 217 restored marker (双门分离铁律, 不吃 217 的
     // ack)。免挂流列表窗。
-    func runFavSyncProbe() async {
+    func runFavSyncsProbe() async {
         print("HARNESS favSyncsProbe: waiting for 217 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("217-reorder-restored", retries: 3840) { cont.resume() }
