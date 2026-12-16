@@ -222,6 +222,16 @@ struct MusicHomeView: View {
             player.harnessCSVOut = player.harnessCSVOutcome(fire)
             player.harnessCSVFire = ""
         }
+        .onChange(of: player.harnessHeatmapFire) { _, fire in
+            // 227 火种同门:「heathot」/「heatone」对 listenStatsHourBins
+            // 真源判非零格数与计数, 写 Out=hh:格:枚。挂根层——统计页面
+            // 无页可开, 探针不开页也能命中 (226 同门)。Fired 回显后同刻
+            // 清空防重复 (211 火种同门)。
+            guard !fire.isEmpty else { return }
+            player.harnessHeatmapFired = fire
+            player.harnessHeatmapOut = player.harnessHeatmapOutcome(fire)
+            player.harnessHeatmapFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }

@@ -1255,6 +1255,17 @@ extension MusicHomeView {
             // restored marker (双门分离铁律, 不吃 225 的 ack)。
             print("HARNESS csvProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCSVProbe() }
+        }, heatmapProbe: {
+            // 227-heatmap (feat 227 收听时段热力图) 尾窗: 226 移交链尾后的
+            // 免挂流种子窗——种子把 LocalPlayHistory 整库换成同小时格合成
+            // 两枚 (真历史快照进 capture 键, restore 原样写回; 直写
+            // storageKey 绕 record 的 isPaused 门)。fire 消费门挂根层
+            // (统计页面无页可开): 拍1 fire「heathot」证 Out=hh:1:2 (恰一
+            // 格计数 2), 拍2 摘 b2 重种 fire「heatone」证 Out=hh:1:1 (计数
+            // 跟随非粘连)。门走 226 restored marker (双门分离铁律, 不吃
+            // 226 的 ack)。
+            print("HARNESS heatmapProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHeatmapProbe() }
         })
     }
 
@@ -8591,7 +8602,62 @@ extension MusicHomeView {
         let allCleared = player.harnessCSVOut.isEmpty && player.harnessCSVFired.isEmpty && player.harnessCSVFire.isEmpty
         player.note("csv probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "226-csv-restored")
-        // Single finisher rule: chain tail moved here from 225.
+        // Single finisher rule: chain tail moved to 227.
+    }
+
+    func runHeatmapProbe() async {
+        // 链门: 226 的 restored marker (双门分离契约)。
+        print("HARNESS heatmapProbe: waiting for 226 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("226-csv-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: restore 幂等 (capture 键缺失走单删兜底,
+        // 上次窗崩在 restore 前残留的合成库也被清回)。
+        player.harnessRestoreHeatmap()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 种子: 整库换成同小时格合成两枚 (真历史先快照进 capture 键,
+        // restore 原样写回——histogram 全库纯净, 判据不掺真历史行; 直写
+        // storageKey 绕 record 的 isPaused 门, 零旗子副作用)。
+        player.harnessSeedHeatmap()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: hot 火种——根层 onChange 对 listenStatsHourBins 真源判
+        // 非零格数与计数写 Out=hh:1:2 (零命 hh:0:0/单枚 hh:1:1/双格扩
+        // 散 hh:2:* 三态全排除; 判值不判具体小时, 跨小时边界免疫)。
+        player.harnessHeatmapFire = "heathot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessHeatmapOut
+        let hotOK = outHot == "hh:1:2"
+        player.note("heatmap hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=hh:1:2")
+        TestHarness.writeMarker(mode: "smoke", name: "227-heatmap")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("227-heatmap") { cont.resume() }
+        }
+        // 拍2: 摘 b2 重种单枚——heatone 判 Out=hh:1:1 (计数跟随非粘连的
+        // 反证面; fire 消费同门, Fired 回显后同刻清空)。
+        player.harnessSeedHeatmapOne()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessHeatmapFire = "heatone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessHeatmapOut
+        let oneOK = outOne == "hh:1:1"
+        player.note("heatmap one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=hh:1:1")
+        TestHarness.writeMarker(mode: "smoke", name: "227-heatmap-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("227-heatmap-2") { cont.resume() }
+        }
+        // 还原净零: capture 写回真历史 + 三键清零 allCleared (收笔时呈现
+        // 栈排空, 队列/播放全程零触碰)。
+        player.harnessRestoreHeatmap()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessHeatmapOut.isEmpty && player.harnessHeatmapFired.isEmpty && player.harnessHeatmapFire.isEmpty
+        player.note("heatmap probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "227-heatmap-restored")
+        // Single finisher rule: chain tail moved here from 226.
         TestHarness.finishSmoke()
     }
 

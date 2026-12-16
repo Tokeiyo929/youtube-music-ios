@@ -253,6 +253,24 @@ enum ListenStats {
         return sums.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
             .map { (name: $0.key, count: $0.value) }
     }
+
+    /// feat 227 收听时段热力图: 24 格直方图, 每格数一条 history 条目落进
+    /// 哪个本地小时 (history 与 activeDays 同源同契约——bvid→最近一次播放
+    /// 时间戳, calendar 注入让钉测钉死小时边界)。
+    static func hourHistogram(history: [String: Double], calendar: Calendar = .current) -> [Int] {
+        var bins = Array(repeating: 0, count: 24)
+        for stamp in history.values {
+            bins[calendar.component(.hour, from: Date(timeIntervalSince1970: stamp))] += 1
+        }
+        return bins
+    }
+
+    /// The heatmap's headline: the heaviest hour, earliest on ties;
+    /// an all-zero histogram names nothing.
+    static func peakHour(_ bins: [Int]) -> Int? {
+        guard let best = bins.max(), best > 0 else { return nil }
+        return bins.firstIndex(of: best)
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

@@ -2567,6 +2567,14 @@ final class MusicPlayerModel {
     func listenStatsActiveDays(window: Int) -> Int {
         ListenStats.activeDays(history: LocalPlayHistory.all(), now: Date(), window: window)
     }
+    /// feat 227 收听时段热力图: 与 activeDays 同源 (LocalPlayHistory 的
+    /// bvid→最近播放时间戳), 序列化交纯函数, 统计页与探针同读一面。
+    var listenStatsHourBins: [Int] {
+        ListenStats.hourHistogram(history: LocalPlayHistory.all())
+    }
+    var listenStatsPeakHour: Int? {
+        ListenStats.peakHour(listenStatsHourBins)
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5182,6 +5190,87 @@ final class MusicPlayerModel {
         default:
             return "unknown"
         }
+    }
+
+    // MARK: feat 227 收听时段热力图 harness 键
+    /// harnessHeatmapFire: 烟窗写入的火种,「heathot」/「heatone」由根层
+    /// onChange 消费——对 listenStatsHourBins 真源判非零格数与计数,写
+    /// Out=hh:格:枚 (hh:1:2 / hh:1:1;hh:0:0 / hh:1:1(拍1 单枚)/ hh:2:*
+    /// 双格扩散三态全排除)。判值不判具体小时——种子锚当前小时格,判据
+    /// 跨小时边界免疫 (fire 与判据间 1.5s 窗撞边界的概率归零)。
+    /// 消费门挂根层: 统计页面无页可开, 探针不开页也能命中 (211/226 同门)。
+    var harnessHeatmapFire = ""
+    var harnessHeatmapOut = ""
+    var harnessHeatmapFired = ""
+
+    /// 227 火种裁决: 种子把 LocalPlayHistory 整库换成只有合成两枚——
+    /// histogram 全库纯净, 「恰一个非零格且计数 N」判据不掺真历史行;
+    /// 「heathot」判 a1+b2 同格双枚 (2),「heatone」判摘 b2 后单枚 (1)。
+    func harnessHeatmapOutcome(_ fire: String) -> String {
+        let bins = listenStatsHourBins
+        let liveHours = bins.filter { $0 > 0 }
+        let shape = "\(liveHours.count):\(liveHours.reduce(0, +))"
+        switch fire {
+        case "heathot":
+            return shape == "1:2" ? "hh:1:2" : "hh:" + shape
+        case "heatone":
+            return shape == "1:1" ? "hh:1:1" : "hh:" + shape
+        default:
+            return "unknown"
+        }
+    }
+
+    // MARK: feat 227 热力图烟窗种还
+    /// 种子把 LocalPlayHistory 整库覆盖成只有合成行——histogram 全库
+    /// 纯净, 「恰一格计数 N」判据不掺真历史行。真历史先快照进 capture
+    /// 键 (nil 才写, 跨 launch 幂等), restore 原样写回。直写 storageKey
+    /// 不走 record——record 有 isPaused 门, 探针绕开旗子副作用。
+    /// 合成 bvid 12 字 BV 不在任何曲库, 题名回退不参与热力图判据。
+    func harnessSeedHeatmap() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "harness_heatmap_capture") == nil {
+            if let data = try? JSONEncoder().encode(LocalPlayHistory.all()) {
+                defaults.set(data, forKey: "harness_heatmap_capture")
+            }
+        }
+        let calendar = Calendar.current
+        let hourStart = calendar.date(
+            from: calendar.dateComponents([.year, .month, .day, .hour], from: Date()))!
+        let epoch = hourStart.timeIntervalSince1970
+        defaults.set([
+            "BV1FT30HEATa1": epoch + 10,
+            "BV1FT30HEATb2": epoch + 20,
+        ], forKey: LocalPlayHistory.storageKey)
+    }
+
+    /// 拍2 前置: 摘 b2 后重种单枚 (整库覆盖天然幂等; capture 键 nil 才
+    /// 写, 不会重复快照)。
+    func harnessSeedHeatmapOne() {
+        let calendar = Calendar.current
+        let hourStart = calendar.date(
+            from: calendar.dateComponents([.year, .month, .day, .hour], from: Date()))!
+        let epoch = hourStart.timeIntervalSince1970
+        UserDefaults.standard.set(
+            ["BV1FT30HEATa1": epoch + 10],
+            forKey: LocalPlayHistory.storageKey)
+    }
+
+    func harnessRestoreHeatmap() {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: "harness_heatmap_capture"),
+           let snapshot = try? JSONDecoder().decode([String: Double].self, from: data) {
+            defaults.set(snapshot, forKey: LocalPlayHistory.storageKey)
+        } else {
+            // capture 缺失 (同 launch 正常路径外的兜底): 单删两枚合成键。
+            var tally = LocalPlayHistory.all()
+            tally.removeValue(forKey: "BV1FT30HEATa1")
+            tally.removeValue(forKey: "BV1FT30HEATb2")
+            defaults.set(tally, forKey: LocalPlayHistory.storageKey)
+        }
+        defaults.removeObject(forKey: "harness_heatmap_capture")
+        harnessHeatmapFire = ""
+        harnessHeatmapOut = ""
+        harnessHeatmapFired = ""
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键

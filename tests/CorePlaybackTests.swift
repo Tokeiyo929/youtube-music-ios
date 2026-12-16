@@ -154,6 +154,7 @@ struct CorePlaybackTests {
         orphanCacheBvidsChecks()
         lyricsSearchChecks()
         statsCSVChecks()
+        hourHistogramChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -2891,7 +2892,31 @@ struct CorePlaybackTests {
         precondition(
             StatsCSV.document(rows: [StatsCSV.Row(title: "曲,名", artist: "", plays: 3, bvid: "BVID1")]) ==
                 "标题,艺人,播放次数,BV号\n\"曲,名\",,3,BVID1",
-            "an escaping title quotes itself while bare columns stay unquoted")
+                "an escaping title quotes itself while bare columns stay unquoted")
+    }
+
+    /// feat 227 收听时段热力图: 24 格小时直方图与最常听时段。注入固定
+    /// UTC 日历钉死小时边界(与 activeDays 钉测同样板), 空历史是全零网
+    /// 格且峰位缺席, 并列峰取最早小时。
+    static func hourHistogramChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func at(_ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: hour))!.timeIntervalSince1970
+        }
+        let bins = ListenStats.hourHistogram(history: ["a": at(9), "b": at(9), "c": at(23)], calendar: calendar)
+        precondition(bins.count == 24, "the histogram is always a full 24-bin grid")
+        precondition(bins[9] == 2 && bins[23] == 1, "entries land in their own hour and count together")
+        precondition(bins[0] == 0 && bins[8] == 0 && bins[10] == 0 && bins[22] == 0, "untouched hours stay zero")
+        precondition(ListenStats.peakHour(bins) == 9, "the heaviest hour is the peak")
+        let tied = ListenStats.hourHistogram(history: ["a": at(5), "b": at(15)], calendar: calendar)
+        precondition(tied[5] == 1 && tied[15] == 1, "both tied hours count once")
+        precondition(ListenStats.peakHour(tied) == 5, "equal peaks break to the earliest hour")
+        let empty = ListenStats.hourHistogram(history: [:], calendar: calendar)
+        precondition(empty.allSatisfy({ $0 == 0 }), "an empty history is an all-zero grid")
+        precondition(ListenStats.peakHour(empty) == nil, "an all-zero grid names no peak")
+        let extremes = ListenStats.hourHistogram(history: ["a": at(0), "b": at(23)], calendar: calendar)
+        precondition(extremes[0] == 1 && extremes[23] == 1, "midnight and 23:00 both land without spilling")
     }
 
     static func cachedAudioCidsChecks() {

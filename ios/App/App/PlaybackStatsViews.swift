@@ -182,6 +182,12 @@ struct LibraryStatsPage: View {
                         statsCard(value: player.listenStatsMinutes, label: "收听分钟")
                         statsCard(value: player.listenStatsActiveDays(window: 7), label: "7 天活跃")
                     }
+                    let hourBins = player.listenStatsHourBins
+                    if hourBins.contains(where: { $0 > 0 }) {
+                        // feat 227 收听时段热力图: 24 格小时条 + 最常听时段
+                        // 头行, 数据与 activeDays 同源 (最近播放时间戳)。
+                        StatsHourHeatCard(bins: hourBins, peak: player.listenStatsPeakHour ?? 0)
+                    }
                     let artists = player.listenStatsArtists
                     if !artists.isEmpty {
                         VStack(spacing: 0) {
@@ -247,6 +253,58 @@ struct LibraryStatsPage: View {
         .padding(.vertical, 16)
         .background(PlayerStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// feat 227 收听时段热力图卡片: 24 根小时条按计数占比铺高度(空小时留
+/// 4pt 底座, 峰值小时提亮), 头行「收听时段」+「最常听 N 点」。小时刻度
+/// 行用 Spacer 均布五档字标, 不走 minimumScaleFactor——CJK 压缩字形
+/// 会直接消失(CI 实证), 刻度行宽度充裕无需缩放。
+private struct StatsHourHeatCard: View {
+    let bins: [Int]
+    let peak: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("收听时段")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("最常听 \(peak) 点")
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0..<24, id: \.self) { hour in
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(hour == peak ? Color.white : Color.white.opacity(0.35))
+                        .frame(height: barHeight(hour))
+                }
+            }
+            .frame(height: 56, alignment: .bottom)
+            HStack(spacing: 0) {
+                Text("0点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+                Spacer()
+                Text("6点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+                Spacer()
+                Text("12点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+                Spacer()
+                Text("18点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+                Spacer()
+                Text("23点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+            }
+        }
+        .padding(14)
+        .background(PlayerStyle.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func barHeight(_ hour: Int) -> CGFloat {
+        let count = bins.indices.contains(hour) ? bins[hour] : 0
+        guard count > 0 else { return 4 }
+        let maxCount = max(bins.max() ?? 1, 1)
+        return 10 + 46 * CGFloat(count) / CGFloat(maxCount)
     }
 }
 
