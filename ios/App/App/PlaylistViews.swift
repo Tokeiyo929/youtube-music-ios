@@ -359,6 +359,16 @@ private struct PlaylistsSection: View {
                             } label: {
                                 Label("下移分组", systemImage: "arrow.down.to.line")
                             }
+                            // feat 259: 自定义序非空才浮现——默认排布下无序可还
+                            // 原, 与 84 的持久化键同门 (movePlaylistGroup 落盘,
+                            // resetPlaylistGroupOrder 清回空序)。
+                            if !player.playlistGroupOrder.isEmpty {
+                                Button {
+                                    player.resetPlaylistGroupOrder()
+                                } label: {
+                                    Label("恢复默认顺序", systemImage: "arrow.uturn.backward")
+                                }
+                            }
                             Divider()
                             Button(role: .destructive) {
                                 player.deletePlaylistGroup(block.group)

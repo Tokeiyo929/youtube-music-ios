@@ -2938,9 +2938,10 @@ final class MusicPlayerModel {
         UserDefaults.standard.set(playlistGroupOrder, forKey: "playlistGroupOrder")
     }
 
-    /// Harness probe's order cleanup (跨 launch 残留铁律): a crashed run
-    /// would leave the custom order pointing at names no longer assigned,
-    /// so the smoke windows wipe it before their reorder legs.
+    /// Group section menu's 恢复默认顺序 (feat 259) plus the harness probe's
+    /// order cleanup (跨 launch 残留铁律): a crashed run would leave the
+    /// custom order pointing at names no longer assigned, so the smoke
+    /// windows wipe it before their reorder legs.
     func resetPlaylistGroupOrder() {
         guard !playlistGroupOrder.isEmpty else { return }
         playlistGroupOrder = []

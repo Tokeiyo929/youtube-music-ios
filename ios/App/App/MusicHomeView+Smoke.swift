@@ -1502,6 +1502,17 @@ extension MusicHomeView {
             // 门走 256 restored marker, finishSmoke 单点兜底随本窗完成路径。
             print("HARNESS playlistSortProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistSortProbe() }
+        }, seekButtonsProbe: {
+            // 258-seek-buttons (feat 258 可见跳秒) 尾窗: 257 承接链尾。5d96cf8
+            // 落了分发与本体却漏接本闭包(参数走默认 {}),core 车道连红盖过烟道
+            // 从未暴露——车道失败顺序掩盖接线缺口的判例再添一枚。
+            print("HARNESS seekButtonsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSeekButtonsProbe() }
+        }, groupResetProbe: {
+            // 259-group-reset (feat 259 分组顺序恢复默认) 尾窗: 258 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(停车分支同样收链)。
+            print("HARNESS groupResetProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runGroupResetProbe() }
         })
     }
 
@@ -10715,7 +10726,119 @@ extension MusicHomeView {
         player.note("seek buttons probe restored ok=\(restoredOK)")
         print("HARNESS seekButtonsProbe: restored presented=\(player.isPlayerPresented) ok=\(restoredOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "258-seek-buttons-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 257 移交入本窗完成路径。
+        // finishSmoke 单点兜底已移交 259 (摘调用不是写注释)。
+    }
+
+    // 259-group-reset: 分组顺序恢复默认的净零探测 (84 模板)。84 的复原面
+    // 一直只有 resetPlaylistGroupOrder 的 harness 入口, 本特性把它长成
+    // contextMenu 的「恢复默认顺序」用户脸——probe 走 model 同一真路径
+    // (movePlaylistGroup 铺自定义序 → resetPlaylistGroupOrder 清回默认),
+    // 截图面呈现队列 sheet 底部歌单段分组块回默认排布。还原删两 probe
+    // 歌单+队列回快照; 门走 258 restored marker (双门分离), finishSmoke
+    // 单点兜底随本窗完成路径 (停车分支同样收链)。
+    func runGroupResetProbe() async {
+        print("HARNESS groupResetProbe: waiting for 258 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("258-seek-buttons-restored", retries: 7200) { cont.resume() }
+        }
+        // Residue defense (跨 launch 残留铁律): leftover probe lists would
+        // re-enter the legs with orphan bindings, and a crashed run's
+        // custom order would pre-arrange the blocks — sweep both.
+        let listA = "probe 259 gA"
+        let listB = "probe 259 gB"
+        for name in [listA, listB] {
+            LocalPlaylistStore.delete(name)
+            LocalPlaylistGroupStore.unassign(name)
+        }
+        player.resetPlaylistGroupOrder()
+        player.harnessRefreshPlaylists()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seedBvids = player.queue.map({ $0.bvid })
+        guard seedBvids.count >= 2 else {
+            // Parking contract: restore, write the restored marker, and
+            // finish the chain (259 owns the single finalizer now).
+            player.note("group reset probe seed short=" + String(seedBvids.count))
+            print("HARNESS groupResetProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "259-group-reset-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // One row each through the store the 歌单 section reads; the rows
+        // share the seeded queue's real cid even though no mount leg runs
+        // here (reset never touches playback, so 免挂流 holds).
+        LocalPlaylistStore.create(listA)
+        LocalPlaylistStore.append(bvids: [seedBvids[0]], name: listA)
+        LocalPlaylistStore.create(listB)
+        LocalPlaylistStore.append(bvids: [seedBvids[1]], name: listB)
+        let rockGroup = "probe 259 rock"
+        let jazzGroup = "probe 259 jazz"
+        player.assignPlaylist(listA, to: rockGroup)
+        player.assignPlaylist(listB, to: jazzGroup)
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Present the queue sheet and hard-scroll to the bottom: the 歌单
+        // section's group blocks are the visual anchor (84 的爬物化契约).
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // 拍1: 铺自定义序——rock 上移一位, playlistGroupOrder 落出全量数组
+        // (持久化键非空正是「恢复默认顺序」行出现的门)。
+        player.movePlaylistGroup(rockGroup, up: true)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let orderCustom = player.playlistGroupOrder
+        let customOK = !orderCustom.isEmpty
+        player.note("group reset probe custom order=\(orderCustom.joined(separator: ",")) ok=\(customOK)")
+        print("HARNESS groupResetProbe: custom order=\(orderCustom.joined(separator: ",")) ok=\(customOK), marker 1"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "259-group-reset")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("259-group-reset") { cont.resume() }
+        }
+        // 拍2: 恢复默认——同一 model 真路径清回空序, 分组块回码点默认排布。
+        player.resetPlaylistGroupOrder()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let resetOK = player.playlistGroupOrder.isEmpty
+        player.note("group reset probe reset ok=\(resetOK)")
+        print("HARNESS groupResetProbe: reset ok=\(resetOK), marker 2"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.scrollFirstListToBottom { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "259-group-reset-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("259-group-reset-2") { cont.resume() }
+        }
+        // Teardown: drop the sheet, remove the probe lists (their group
+        // bindings die with them), the order is already default, hand the
+        // queue back to exactly what 258's window left behind.
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        LocalPlaylistStore.delete(listA)
+        LocalPlaylistStore.delete(listB)
+        player.harnessRefreshPlaylists()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let listsClean = !player.playlists.contains(where: { $0.name == listA || $0.name == listB })
+        let bindingsClean = LocalPlaylistGroupStore.group(for: listA) == nil
+            && LocalPlaylistGroupStore.group(for: listB) == nil
+        let orderClean = player.playlistGroupOrder.isEmpty
+        player.note("group reset probe teardown lists=\(listsClean) bindings=\(bindingsClean) order=\(orderClean)")
+        print("HARNESS groupResetProbe: teardown lists=\(listsClean) bindings=\(bindingsClean) order=\(orderClean)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "259-group-reset-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 258 移交入本窗完成路径。
         TestHarness.finishSmoke()
     }
 
