@@ -198,6 +198,21 @@ struct MusicHomeView: View {
             player.consumeHarnessNotifyFire(fire)
             player.harnessNotifyFire = ""
         }
+        .onChange(of: player.harnessOrphanFire) { _, fire in
+            // 224 火种同门:「orphans」→ refresh 后按 cacheOrphanBvids 计数
+            // 写 Out=orphans:N (检测真源),「clean」走 cleanOrphanCache 真路
+            // 径 (CacheView 菜单清理项同门) 写 Out=cleaned:N。挂根层——清理
+            // 面无页可开, 探针不开页也能命中。Fired 回显后同刻清空。
+            guard !fire.isEmpty else { return }
+            player.harnessOrphanFired = fire
+            player.refreshCacheStats()
+            if fire == "clean" {
+                player.harnessOrphanOut = "cleaned:\(player.cleanOrphanCache())"
+            } else {
+                player.harnessOrphanOut = "orphans:\(player.cacheOrphanBvids.count)"
+            }
+            player.harnessOrphanFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }

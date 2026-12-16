@@ -7,6 +7,9 @@ struct CacheView: View {
     var body: some View {
         let summaries = player.cachedTracks
         let loudness = LocalLoudnessStore.lufs()
+        // feat 224 孤儿标记: 管理页一次性算孤儿集, 行级只做查集——
+        // 与菜单计数同一真源 (cacheOrphanBvids), 不逐行重算 keep 并。
+        let orphanBvids = Set(player.cacheOrphanBvids)
         NavigationStack {
             List {
                 if summaries.isEmpty {
@@ -18,7 +21,8 @@ struct CacheView: View {
                             let id = summary.id
                             let track = player.libraryTrack(bvid: id.bvid, cid: id.cid)
                             let measured = loudness[LocalLoudnessStore.key(bvid: id.bvid, cid: id.cid)]
-                            cacheRow(summary, track: track, loudness: measured)
+                            cacheRow(summary, track: track, loudness: measured,
+                                     isOrphan: orphanBvids.contains(id.bvid))
                         }
                     } header: {
                         HStack {
@@ -71,6 +75,17 @@ struct CacheView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        // feat 224 清理孤儿缓存: 只删不在任何保留集合的缓存
+                        // 组, 比整清温和。行消失即状态回执, toast 补计数;
+                        // 零孤儿也回话——按下零反馈比重复点击更迷惑。
+                        Button(role: .destructive) {
+                            let cleaned = player.cleanOrphanCache()
+                            player.showAppendToast(cleaned > 0
+                                ? "已清理 \(cleaned) 首孤儿缓存"
+                                : "没有可清理的孤儿缓存")
+                        } label: {
+                            Label("清理孤儿缓存", systemImage: "sparkles")
+                        }
                         Button(role: .destructive) {
                             player.clearStreamCache()
                         } label: {
@@ -91,7 +106,7 @@ struct CacheView: View {
         .appColorScheme()
     }
 
-    private func cacheRow(_ summary: StreamCache.TrackSummary, track: DemoTrack?, loudness: Double?) -> some View {
+    private func cacheRow(_ summary: StreamCache.TrackSummary, track: DemoTrack?, loudness: Double?, isOrphan: Bool) -> some View {
         let id = summary.id
         let title = track.map { player.displayName(for: $0) } ?? id.bvid
         let artist = track?.artist ?? ""
@@ -110,6 +125,13 @@ struct CacheView: View {
                 }
             }
             Spacer(minLength: 8)
+            // 孤儿标记: 该 bvid 不在任何播放面 (曲库/歌单/点赞/队列/历史),
+            // 与「清理孤儿缓存」菜单项同一判定真源。
+            if isOrphan {
+                Text("孤儿")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
             Text(StreamCache.formattedSize(summary.bytes))
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(.secondary)

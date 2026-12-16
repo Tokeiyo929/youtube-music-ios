@@ -5046,6 +5046,41 @@ final class MusicPlayerModel {
         print("HARNESS lib dl restored"); fflush(stdout)
     }
 
+    // MARK: feat 224 缓存孤儿清理 harness 键
+    /// harnessOrphanFire: 烟窗写入的火种,「orphans」/「clean」由根层
+    /// onChange 消费——orphans 写 Out=orphans:N (cacheOrphanBvids 计数
+    /// 真源), clean 走 cleanOrphanCache 真路径写 Out=cleaned:N。Fired 回
+    /// 显后同刻清空防重复 (211 火种同门)。消费门挂根层: 清理面无页可开,
+    /// 探针不开页也能命中 onChange。
+    var harnessOrphanFire = ""
+    var harnessOrphanOut = ""
+    var harnessOrphanFired = ""
+
+    /// 224 烟窗种子: 写一枚孤儿缓存文件 BV1FT30Orph0-0.audio (1 字节非空
+    /// ——directoryEntries 滤 0 字节空文件,空文件进不了 tracks), bvid 为
+    /// 合成 BV 不在任何播放面 (曲库/歌单/点赞/队列/历史) → keep 集必不
+    /// 含, 是全缓存里唯一孤儿。写完 audioCache.refresh() 让 tracks 读到
+    /// 新文件。不 snapshot 模型状态——种子不改动任何集合, restore 只需
+    /// 摘文件。
+    func harnessSeedOrphan() {
+        let url = StreamCache.fileURL(for: "BV1FT30Orph0", cid: 0, kind: "audio")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8))
+        }
+        audioCache.refresh()
+        print("HARNESS orphan seeded"); fflush(stdout)
+    }
+
+    /// 224 跨 launch 残留防御: 摘孤儿缓存文件 + refresh + 三键清零。
+    func harnessRestoreOrphan() {
+        StreamCache.remove("BV1FT30Orph0-0.audio")
+        audioCache.refresh()
+        harnessOrphanFire = ""
+        harnessOrphanOut = ""
+        harnessOrphanFired = ""
+        print("HARNESS orphan restored"); fflush(stdout)
+    }
+
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键
     /// harnessFavSyncFire: 烟窗写入的 fid,页面 onChange 消费走真回调路径
     /// (removeFavSubscription——歌单菜单取消订阅行同门) 并回报 Fired=fire
@@ -5601,6 +5636,36 @@ final class MusicPlayerModel {
         precacheTask = nil
         audioCache.clear()
         note("cache cleared")
+    }
+
+    // MARK: Cache orphans (feat 224)
+
+    /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——
+    /// 曲库 ∪ 歌单 ∪ 点赞 ∪ 队列 ∪ 历史。缓存文件不在其中即孤儿（被移出
+    /// 歌单的行、清过的历史、曲库外下载残留），按 bvid 级判定。
+    func cacheKeepBvids() -> Set<String> {
+        var kept = Set(libraryTracks.map(\.bvid))
+        kept.formUnion(likedBvids)
+        kept.formUnion(recentBvids)
+        for playlist in playlists { kept.formUnion(playlist.bvids) }
+        kept.formUnion(queue.map(\.bvid))
+        return kept
+    }
+
+    /// 孤儿 bvid 列表（保序），管理页菜单计数与行标记同一真源。
+    var cacheOrphanBvids: [String] {
+        StreamCache.orphanCacheBvids(cached: audioCache.tracks.map { $0.id.bvid },
+                                     kept: cacheKeepBvids())
+    }
+
+    /// 一键清理：快照孤儿组后逐组 remove（remove 内部 refresh 重写 tracks，
+    /// 必须先快照）。返回清掉的缓存组数；空批 = 没有孤儿，调用侧同文案。
+    func cleanOrphanCache() -> Int {
+        let kept = cacheKeepBvids()
+        let stale = audioCache.tracks.filter { !kept.contains($0.id.bvid) }
+        for summary in stale { audioCache.remove(summary.id) }
+        note("orphan cache cleaned \(stale.count)")
+        return stale.count
     }
 
     // MARK: Cache quota (feat 149)

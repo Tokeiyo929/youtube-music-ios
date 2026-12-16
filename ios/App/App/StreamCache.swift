@@ -128,6 +128,22 @@ enum StreamCache {
         return "\(finished) 首已下载，\(total - finished) 首失败"
     }
 
+    /// feat 224 缓存孤儿清理: 缓存里不在任何保留集合 (曲库/歌单/点赞/
+    /// 队列/历史) 的 bvid 就是孤儿——按 bvid 判定不按 cid, 一个 bvid 的
+    /// 所有缓存组同判 (清理侧按组逐删)。保序 + 重复保首现; 空保留集合
+    /// 把全部缓存判为孤儿 (管理页调用侧总传真实 keep 集, 空集面交给
+    /// 钉测钉语义)。Pure so the core test layer pins the gating and
+    /// ordering.
+    static func orphanCacheBvids(cached: [String], kept: Set<String>) -> [String] {
+        var seen = Set<String>()
+        var orphans: [String] = []
+        for bvid in cached where !seen.contains(bvid) {
+            seen.insert(bvid)
+            if !kept.contains(bvid) { orphans.append(bvid) }
+        }
+        return orphans
+    }
+
     /// Splits a cache filename into its identity parts, the inverse of
     /// fileURL(for:kind:): `<bvid>-<cid>.<kind>`. BV ids are alphanumeric,
     /// so the last dash separates them; anything the app didn't write

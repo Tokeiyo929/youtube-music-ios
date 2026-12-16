@@ -1226,6 +1226,16 @@ extension MusicHomeView {
             // 铁律, 不吃 222 的 ack)。
             print("HARNESS libDlProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLibDlProbe() }
+        }, orphanProbe: {
+            // 224-orphan (feat 224 缓存孤儿清理) 尾窗: 223 移交链尾后的
+            // 免挂流种子窗——种子一枚孤儿缓存文件 BV1FT30Orph0-0.audio
+            // (合成 BV 不在任何播放面 → keep 集必不含, 全缓存唯一孤儿;
+            // 网络窗污染行全在 keep 集), fire 消费挂根层 (清理面无页可
+            // 开, 不开页也命中)。拍1 fire「orphans」证 Out=orphans:1,
+            // 拍2 fire「clean」证 Out=cleaned:1 且种子被摘。门走 223
+            // restored marker (双门分离铁律, 不吃 223 的 ack)。
+            print("HARNESS orphanProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runOrphanProbe() }
         })
     }
 
@@ -8387,7 +8397,71 @@ extension MusicHomeView {
         let allCleared = player.harnessLibDlOut.isEmpty && player.harnessLibDlFired.isEmpty && player.harnessLibDlFire.isEmpty
         player.note("libdl probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "223-libdl-restored")
-        // Single finisher rule: chain tail moved here from 222.
+    }
+
+    /// 224-orphan 的 probe 本体 (feat 224 缓存孤儿清理): 223 移交链尾后
+    /// 的免挂流种子窗。种子一枚孤儿缓存文件 BV1FT30Orph0-0.audio——合
+    /// 成 BV 不在任何播放面 (曲库/歌单/点赞/队列/历史), keep 集必不含;
+    /// 前面网络窗遗留的缓存污染行全在 keep 集, 永不成孤儿 → 它是全缓存
+    /// 唯一孤儿。fire 消费门挂根层 (清理面无页可开, 不开页也命中)。
+    /// 拍1 fire「orphans」证 Out=orphans:1, 拍2 fire「clean」走
+    /// cleanOrphanCache 真路径证 Out=cleaned:1 且种子被摘——恰好一枚
+    /// 同时排除双删/零删两态。门走 223 restored marker (双门分离铁律,
+    /// 不吃 223 的 ack)。还原: 摘种子文件+refresh+三键清零 allCleared。
+    /// 链尾 finishSmoke 由 223 移交至此 (单点铁律)。
+    func runOrphanProbe() async {
+        print("HARNESS orphanProbe: waiting for 223 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("223-libdl-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 三键清零 + 摘可能残留的种子文件。
+        player.harnessOrphanFire = ""
+        player.harnessOrphanOut = ""
+        player.harnessOrphanFired = ""
+        StreamCache.remove("BV1FT30Orph0-0.audio")
+        player.refreshCacheStats()
+        // 种子: 一枚孤儿缓存文件 (合成 BV, 任何 keep 集都不含)。
+        player.harnessSeedOrphan()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: fire「orphans」——检测面: Out=orphans:1 (全缓存唯一孤儿)。
+        player.harnessOrphanFire = "orphans"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outDetect = player.harnessOrphanOut
+        let firedDetect = player.harnessOrphanFired
+        let fireClearedDetect = player.harnessOrphanFire.isEmpty
+        let detectOK = outDetect == "orphans:1"
+        player.note("orphan detect out=" + outDetect + " fired=" + firedDetect + " fireCleared=" + String(fireClearedDetect) + " detectOK=" + String(detectOK) + " expected out=orphans:1")
+        TestHarness.writeMarker(mode: "smoke", name: "224-orphan")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("224-orphan") { cont.resume() }
+        }
+        // 拍2: fire「clean」——清理面: 走 cleanOrphanCache 真路径 (管理
+        // 页菜单项同门), Out=cleaned:1 且种子文件被摘。
+        player.harnessOrphanFire = "clean"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outClean = player.harnessOrphanOut
+        let firedClean = player.harnessOrphanFired
+        let fireClearedClean = player.harnessOrphanFire.isEmpty
+        let goneClean = !StreamCache.has(StreamCache.fileURL(for: "BV1FT30Orph0", cid: 0, kind: "audio"))
+        let cleanOK = outClean == "cleaned:1"
+        player.note("orphan clean out=" + outClean + " fired=" + firedClean + " fireCleared=" + String(fireClearedClean) + " cleanOK=" + String(cleanOK) + " gone=" + String(goneClean) + " expected out=cleaned:1")
+        TestHarness.writeMarker(mode: "smoke", name: "224-orphan-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("224-orphan-2") { cont.resume() }
+        }
+        // 还原净零: 摘种子文件 (拍2 已删, 防御性再摘) + refresh + 三键
+        // 清零 allCleared (收笔时呈现栈排空, 队列零触碰)。
+        player.harnessRestoreOrphan()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessOrphanOut.isEmpty && player.harnessOrphanFired.isEmpty && player.harnessOrphanFire.isEmpty
+        player.note("orphan probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "224-orphan-restored")
+        // Single finisher rule: chain tail moved here from 223.
         TestHarness.finishSmoke()
     }
 

@@ -151,6 +151,7 @@ struct CorePlaybackTests {
         similarArtistChecks()
         smartDownloadPlanChecks()
         downloadNotifyBodyChecks()
+        orphanCacheBvidsChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -2715,6 +2716,35 @@ struct CorePlaybackTests {
         precondition(
             StreamCache.downloadNotifyBody(finished: 2, total: 3, title: "A") == "2 首已下载，1 首失败",
             "a partial batch ignores the title"
+        )
+    }
+
+    /// feat 224 缓存孤儿 plan 六面: 空缓存惰性/非空保留集救不了空缓存/
+    /// 空保留集=全孤儿/混合保序/重复保首现/保留超集出空。
+    static func orphanCacheBvidsChecks() {
+        precondition(
+            StreamCache.orphanCacheBvids(cached: [], kept: []) == [],
+            "an empty cache plans no orphans"
+        )
+        precondition(
+            StreamCache.orphanCacheBvids(cached: [], kept: ["B1"]) == [],
+            "a non-empty keep set does not rescue an empty cache"
+        )
+        precondition(
+            StreamCache.orphanCacheBvids(cached: ["B1", "B2"], kept: []) == ["B1", "B2"],
+            "an empty keep set marks every cached bvid an orphan"
+        )
+        precondition(
+            StreamCache.orphanCacheBvids(cached: ["B1", "B2", "B3"], kept: ["B2"]) == ["B1", "B3"],
+            "orphans keep cache order"
+        )
+        precondition(
+            StreamCache.orphanCacheBvids(cached: ["B1", "B1", "B2"], kept: ["B2"]) == ["B1"],
+            "duplicates keep their first mention"
+        )
+        precondition(
+            StreamCache.orphanCacheBvids(cached: ["B1", "B2"], kept: ["B1", "B2", "B3"]) == [],
+            "a keep-set superset orphanates nothing"
         )
     }
 
