@@ -4007,6 +4007,11 @@ final class MusicPlayerModel {
             guard let record else { continue }
             let rows = (try? await BiliDirectClient.shared
                 .spaceVideos(mid: record.mid, order: "pubdate")) ?? []
+            // 空行集不动水位：网络失败(try? 归空)/风控「空成功」/零投稿
+            // 频道三者同形状不可分，只有行数>0 才碰水位——否则一次瞬时
+            // 失败清空水位，下一轮真投稿被首拍登记语义静默吞掉(gaia 空
+            // 成功同门教训)。
+            guard !rows.isEmpty else { continue }
             let delta = ArtistNewPostPlan.delta(seen: Set(record.lastSeenBvids), rows: rows)
             if !delta.newPosts.isEmpty {
                 let titles = delta.newPosts.prefix(3).map(\.title).joined(separator: "、")
