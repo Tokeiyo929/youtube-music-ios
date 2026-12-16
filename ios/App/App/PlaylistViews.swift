@@ -842,6 +842,24 @@ struct PlaylistDetailView: View {
         .onChange(of: visibleIDs) { _, ids in
             if isSelecting { selection.formIntersection(ids) }
         }
+        // feat 245 fire pair: rides the 60 drill's preselection and runs
+        // the batch 下一首播放 / 批量点赞 through the same paths as the
+        // selectionControls menu buttons (the Menu itself can't be forced
+        // open from the probe).
+        .onChange(of: player.harnessPlaylistBatchNextFire) { _, fire in
+            if fire, isSelecting {
+                let chosen = tracks.filter { selection.contains($0.mediaID) }
+                player.appendToQueue(chosen, next: true)
+                player.harnessPlaylistBatchNextFire = false
+            }
+        }
+        .onChange(of: player.harnessPlaylistBatchLikeFire) { _, fire in
+            if fire, isSelecting {
+                let chosen = tracks.filter { selection.contains($0.mediaID) }
+                player.likeTrackRows(chosen)
+                player.harnessPlaylistBatchLikeFire = false
+            }
+        }
         .onAppear {
             if player.harnessPlaylistSelectDrill {
                 player.harnessPlaylistSelectDrill = false
@@ -995,6 +1013,24 @@ struct PlaylistDetailView: View {
                     exitSelection()
                 } label: {
                     Label("加入队列", systemImage: "text.badge.plus")
+                }
+                // feat 245: 批量下一首复用 206/207 同管线 (appendToQueue
+                // next: 选行插 playing 行之后), 批量点赞复用 72/205 同
+                // only-add 管线 (已赞剔出计划, 不会把已赞行点灭)。
+                Button {
+                    let selected = selection.intersection(visibleIDs)
+                    let chosen = tracks.filter { selected.contains($0.mediaID) }
+                    player.appendToQueue(chosen, next: true)
+                    exitSelection()
+                } label: {
+                    Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button {
+                    let selected = selection.intersection(visibleIDs)
+                    player.likeTrackRows(tracks.filter { selected.contains($0.mediaID) })
+                    exitSelection()
+                } label: {
+                    Label("点赞", systemImage: "hand.thumbsup")
                 }
                 Button {
                     isMoving = true

@@ -795,6 +795,14 @@ final class MusicPlayerModel {
     var harnessPlaylistCopyDrill = false
     var harnessPlaylistCopyTarget = ""
     var harnessPlaylistCopyFire = false
+    /// 245-playlist-batch's test-only fire pair: PlaylistDetailView's
+    /// onChange consumes each to run the batch 下一首播放 (appendToQueue
+    /// next:) and the batch 点赞 (likeTrackRows) — the same paths as the
+    /// selectionControls menu buttons. The drill reuses the 60
+    /// harnessPlaylistSelectDrill (same 前2行 preselection contract); the
+    /// probe can't reach the view-local selection or force the Menu open.
+    var harnessPlaylistBatchNextFire = false
+    var harnessPlaylistBatchLikeFire = false
     /// 203-history-batch-delete's test-only drill pair: HistoryPage's
     /// onAppear consumes the drill into 多选 preselecting the two newest
     /// rows and consumes the fire to run the batch delete (same
@@ -4394,12 +4402,21 @@ final class MusicPlayerModel {
         applyBatchLikePlan(plan, rows: plan.compactMap { historyTrack(bvid: $0) })
     }
 
-    /// The shared tail of the two batch-like entries (queue 72, history
-    /// 205): empty plan still answers, one store refresh, one toast, one
-    /// precache kick and one serial B站 push for the whole plan instead
-    /// of one per row. Title resolution follows the single-row toggle's
-    /// idiom (library first, queue fallback) so history-only rows still
-    /// carry a readable store title when the row lives in the library.
+    /// feat 245 歌单多选批量点赞: 调用侧按 mediaID 过滤出行后进同一
+    /// only-add 管线 (batchLikePlan 剔已赞+去重), 与 72/205 同尾段。
+    func likeTrackRows(_ rows: [DemoTrack]) {
+        let plan = PlaybackState.batchLikePlan(bvids: rows.map(\.bvid),
+                                               selected: Set(rows.indices), liked: likedBvids)
+        applyBatchLikePlan(plan, rows: plan.compactMap { bvid in rows.first { $0.bvid == bvid } })
+    }
+
+    /// The shared tail of the batch-like entries (queue 72, history 205,
+    /// playlist 245): empty plan still answers, one store refresh, one
+    /// toast, one precache kick and one serial B站 push for the whole
+    /// plan instead of one per row. Title resolution follows the
+    /// single-row toggle's idiom (library first, queue fallback) so
+    /// history-only rows still carry a readable store title when the row
+    /// lives in the library.
     private func applyBatchLikePlan(_ plan: [String], rows: [DemoTrack]) {
         guard !plan.isEmpty else {
             // feat 162 片4: 空计划(全部已藏)也回执——多选收藏按下零

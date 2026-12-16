@@ -1388,6 +1388,14 @@ extension MusicHomeView {
             // 臂全摘。门走 243 restored marker。
             print("HARNESS sleepTimerProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSleepTimerProbe() }
+        }, playlistBatchProbe: {
+            // 245-playlist-batch (feat 245 歌单多选批量下一首+批量点赞) 尾
+            // 窗: 244 移交链尾后的免挂流歌单窗——队列本尊种成演练歌单,
+            // drill 进多选勾前 2 行, 双 fire 消费走菜单钮同管路
+            // (appendToQueue next:/likeTrackRows), 还原净零。门走 244
+            // restored marker。
+            print("HARNESS playlistBatchProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistBatchProbe() }
         })
     }
 
@@ -9632,7 +9640,97 @@ extension MusicHomeView {
         let allRestored = player.sleepDeadline == nil && player.isStopAfterTrackArmed == false && !player.isSleepTimerArmed && player.presentedSheet == nil
         player.note("sleeptimer probe restored allRestored=" + String(allRestored) + " expected allRestored=true")
         TestHarness.writeMarker(mode: "smoke", name: "244-sleeptimer-restored")
-        // Single finisher rule: chain tail moved here from 243.
+        // 链尾 finishSmoke 已移交 245-playlist-batch (摘调用不是写注释
+        // 铁律, fa90ceb 教训: 注释写了移交但代码没摘=抢跑杀链)。
+    }
+
+    /// 245-playlist-batch (feat 245) 尾窗: 244 承接链尾。歌单多选批量
+    /// 下一首+批量点赞净零双拍——快照队列与 likes 键后 harnessSeedLikedQueue
+    /// 种 3 行真 cid 免挂流队列, saveQueueAsPlaylist 把队列本尊种成"批量
+    /// 演练"歌单 (行 bvid=队列免挂流契约), drill 复用 60 的 selectDrill
+    /// (详情 onAppear 进多选勾前 2 行), 呈现拍1 冻结多选面; ack 后
+    /// harnessPlaylistBatchNextFire 消费走与菜单钮同一 appendToQueue
+    /// next: (playing 后插 2 行 count 3→5), 拍2 冻结回执面; ack 后
+    /// harnessPlaylistBatchLikeFire 消费走同一 likeTrackRows (only-add
+    /// 计划, +2), 还原净零 (删除演练歌单+队列快照回写+likes 键回写+
+    /// 模型重读+双旗清零)。
+    func runPlaylistBatchProbe() async {
+        print("HARNESS playlistBatchProbe probe: waiting for 244 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("244-sleeptimer-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现与双旗先归零再开拍。
+        player.isPlaylistDetailHarnessPresented = false
+        player.harnessPlaylistBatchNextFire = false
+        player.harnessPlaylistBatchLikeFire = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let defaults = UserDefaults.standard
+        let oldLiked = defaults.object(forKey: LocalLikeStore.storageKey)
+        let oldLikeTitles = defaults.object(forKey: LocalLikeStore.titlesKey)
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        print("HARNESS playlistBatchProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), seeding"); fflush(stdout)
+        // 种子: 3 行真 cid 免挂流队列 → 队列本尊存成歌单 (60 的
+        // saveQueueAsPlaylist 种子法, 行 bvid 免挂流契约)。
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let seedName = "批量演练"
+        player.harnessPlaylistSelectDrill = true
+        player.harnessPlaylistDetailName = seedName
+        let saved = player.saveQueueAsPlaylist(named: seedName)
+        let before = player.likedBvids.count
+        player.note("batch probe seeded rows=" + String(player.playlistTracks(name: seedName).count) + " saved=" + String(saved) + " likedBefore=" + String(before))
+        print("HARNESS playlistBatchProbe: seeded playlist rows=\(player.playlistTracks(name: seedName).count) saved=\(saved) likedBefore=\(before), presenting detail"); fflush(stdout)
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS playlistBatchProbe: detail presented, writing marker 1"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "245-playlist-batch")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("245-playlist-batch") { cont.resume() }
+        }
+        // 拍2: 批量下一首 fire 消费走菜单钮同一 appendToQueue next:
+        // (前 2 行插到 playing 之后, count 3→5)。
+        player.harnessPlaylistBatchNextFire = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let afterNext = player.queue.count
+        let nextOK = afterNext == preRows.count + 2 && player.queueIndex == preIndex
+        player.note("batch probe next count=" + String(afterNext) + " expected=" + String(preRows.count + 2) + " ok=" + String(nextOK))
+        print("HARNESS playlistBatchProbe: next count=\(afterNext) expected=\(preRows.count + 2) ok=\(nextOK), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "245-playlist-batch-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("245-playlist-batch-2") { cont.resume() }
+        }
+        // 拍3: 批量点赞 fire 消费走菜单钮同一 likeTrackRows——only-add
+        // 计划全选行未赞, +2。
+        player.harnessPlaylistBatchLikeFire = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let afterLike = player.likedBvids.count
+        let likeOK = afterLike == before + 2
+        player.note("batch probe like after=" + String(afterLike) + " expected=" + String(before + 2) + " ok=" + String(likeOK))
+        print("HARNESS playlistBatchProbe: like after=\(afterLike) expected=\(before + 2) ok=\(likeOK), marker 3"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "245-playlist-batch-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("245-playlist-batch-3") { cont.resume() }
+        }
+        // 还原净零: 关呈现 → 双旗清零 → 删演练歌单 → 队列快照回写 →
+        // likes 键回写 → 模型重读。
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessPlaylistBatchNextFire = false
+        player.harnessPlaylistBatchLikeFire = false
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        player.deletePlaylist(seedName)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: nil)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        if let oldLiked { defaults.set(oldLiked, forKey: LocalLikeStore.storageKey) } else { defaults.removeObject(forKey: LocalLikeStore.storageKey) }
+        if let oldLikeTitles { defaults.set(oldLikeTitles, forKey: LocalLikeStore.titlesKey) } else { defaults.removeObject(forKey: LocalLikeStore.titlesKey) }
+        player.harnessReloadLikes()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        print("HARNESS playlistBatchProbe: restored playlistExists=\(player.playlistTracks(name: seedName).count == 0) queue=\(player.queue.count) expected=\(preRows.count) liked=\(player.likedBvids.count) drill=\(player.harnessPlaylistSelectDrill)"); fflush(stdout)
+        player.note("batch probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "245-playlist-batch-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 244 移交入本 probe 自身完成路径。
         TestHarness.finishSmoke()
     }
 
