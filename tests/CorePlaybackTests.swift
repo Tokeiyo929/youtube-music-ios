@@ -4039,7 +4039,7 @@ struct CorePlaybackTests {
                      "专辑榜与艺人榜序不同(串位可检): \(r.albums)")
         precondition(r.countBuckets == [2, 1, 0, 0], "播放数桶: \(r.countBuckets)")
         precondition(r.uniqueTracks == 3, "去重曲目 3: \(r.uniqueTracks)")
-        precondition(r.csv.hasPrefix("title,artist,plays,bvid") && r.csv.contains("Tx,AR,2,x")
+        precondition(r.csv.hasPrefix("标题,艺人,播放次数,BV号") && r.csv.contains("Tx,AR,2,x")
                      && r.csv.contains("Ty,BY,1,y"), "CSV 导出面: \(r.csv.prefix(60))")
         // fallback 钉: track 缺席时标题用 bvid 前 12 位, 艺人空串
         let fb = ListeningReport.row(("wB0000000000XXXX", 1), track: nil)
