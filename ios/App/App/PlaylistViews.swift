@@ -718,7 +718,6 @@ struct PlaylistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     let name: String
     @State private var isReordering = false
-    @State private var sortKey: PlaylistSortKey = .custom
     @State private var isSearching = false
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -912,6 +911,18 @@ struct PlaylistDetailView: View {
         }
     }
 
+    /// feat 257 排序键持久化: the key lives in the model's per-name dict
+    /// (LocalPlaylistSortStore mirror) instead of view-local @State, so the
+    /// menu choice survives leaving and reopening the page — YTM 的歌单
+    /// 「排序方式」记忆语义。缺席/写坏回落自定义。
+    private var sortKey: PlaylistSortKey { player.playlistSortKey(for: name) }
+    private var sortKeyBinding: Binding<PlaylistSortKey> {
+        Binding(
+            get: { player.playlistSortKey(for: name) },
+            set: { player.setPlaylistSort($0, for: name) }
+        )
+    }
+
     private func sortedTracks(_ tracks: [DemoTrack]) -> [DemoTrack] {
         guard sortKey != .custom else { return tracks }
         let rows = tracks.enumerated().map { index, item in
@@ -978,14 +989,14 @@ struct PlaylistDetailView: View {
                 .accessibilityLabel("搜索此歌单")
                 .disabled(!hasTracks)
                 Menu {
-                    Picker("排序方式", selection: $sortKey) {
+                    Picker("排序方式", selection: sortKeyBinding) {
                         Text("自定义顺序").tag(PlaylistSortKey.custom)
                         Text("标题").tag(PlaylistSortKey.title)
                         Text("艺人").tag(PlaylistSortKey.artist)
                         Text("时长").tag(PlaylistSortKey.duration)
                     }
                     Button("编辑顺序", systemImage: "line.3.horizontal") {
-                        sortKey = .custom
+                        sortKeyBinding.wrappedValue = .custom
                         isReordering = true
                     }
                     ShareLink(item: player.playlistShareText(name)) {

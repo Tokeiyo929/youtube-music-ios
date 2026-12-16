@@ -1003,6 +1003,53 @@ enum LocalPlaylistCoverStore {
     }
 }
 
+/// 歌单排序键的按歌单持久化（feat 257，YouTube Music 歌单页「排序方式」
+/// 菜单的记忆）：名字→PlaylistSortKey.rawValue 字典。同 CoverStore 的
+/// plist 原生形状，读侧把写坏/过期的值统一过滤成缺席（回落自定义），
+/// 这样历史脏值不会让排序面渲染崩溃。Kept here so the Foundation-only
+/// core test layer can exercise it with an isolated defaults suite.
+enum LocalPlaylistSortStore {
+    static let storageKey = "local_playlist_sort_keys"
+
+    /// 缺席条目读成 nil → 调用侧回落 .custom。未知 rawValue（旧版本残留
+    /// 或写坏）同缺席，不抛错。
+    static func sortKey(for name: String, defaults: UserDefaults = .standard) -> PlaylistSortKey? {
+        guard let raw = all(defaults: defaults)[name], !raw.isEmpty else { return nil }
+        return PlaylistSortKey(rawValue: raw)
+    }
+
+    /// 落盘：覆盖写入（custom 也是合法持久值——用户显式选了自定义）。
+    /// 返回生效后的 raw 串。
+    @discardableResult
+    static func set(_ key: PlaylistSortKey, for name: String, defaults: UserDefaults = .standard) -> String {
+        var entries = all(defaults: defaults)
+        entries[name] = key.rawValue
+        defaults.set(entries, forKey: storageKey)
+        return key.rawValue
+    }
+
+    /// 歌单改名的键迁移：旧名有键 → 搬到新名（覆盖新名已有），旧名没有
+    /// → 原样返回不落盘。renamePlaylist 每次都调用，缺席键保持 no-op。
+    static func renameSort(from oldName: String, to newName: String, defaults: UserDefaults = .standard) {
+        var entries = all(defaults: defaults)
+        guard let raw = entries[oldName], !raw.isEmpty, !newName.isEmpty, newName != oldName else { return }
+        entries[oldName] = nil
+        entries[newName] = raw
+        defaults.set(entries, forKey: storageKey)
+    }
+
+    /// 读侧统一过滤：空键/空值/未知 rawValue 都不算存在。
+    static func all(defaults: UserDefaults = .standard) -> [String: String] {
+        (defaults.object(forKey: storageKey) as? [String: String] ?? [:])
+            .filter { !$0.key.isEmpty && !$0.value.isEmpty && PlaylistSortKey(rawValue: $0.value) != nil }
+    }
+
+    /// 清空(测试入口防御用)。
+    static func clearAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// 屏蔽歌手（YouTube Music 的队列行长按 → 屏蔽歌手）：an artist-name
 /// set — 自动推进跳过他们的队列行（手动切歌不受影响）。Kept here so
 /// the Foundation-only core test layer can exercise it with an isolated

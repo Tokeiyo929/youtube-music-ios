@@ -15,7 +15,9 @@ enum SearchScope: String, CaseIterable { case all, title, artist }
 enum VersionFilter: String, CaseIterable { case all, mv, cover, live, remix }
 
 /// Playlist sort keys (YouTube Music's playlist page "Sort by" menu).
-enum PlaylistSortKey { case custom, title, artist, duration }
+/// feat 257: rawValue is the persisted wire spelling inside
+/// LocalPlaylistSortStore's name→key dict; decode drops unknown values.
+enum PlaylistSortKey: String { case custom, title, artist, duration }
 
 /// Track release form (YouTube Music's version badge): the catalog seed
 /// classifies each row server-side (tests/fetch_space_catalog.py) and the

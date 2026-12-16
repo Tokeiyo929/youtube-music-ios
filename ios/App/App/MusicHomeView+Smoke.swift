@@ -1489,9 +1489,19 @@ extension MusicHomeView {
             // drill 冻结曲库多选面拍底栏 (已选计数+全选+批量操作 Menu),
             // 关曲库重开拍普通面 (songControls 回节头、底栏净零); 还原
             // drill 归 false+tab 回快照, 零数据腿 (纯呈现改动)。门走 255
-            // restored marker, finishSmoke 单点兜底随本窗完成路径。
+            // restored marker; 链尾 finishSmoke 移交 257-playlist-sort。
             print("HARNESS selectionBarProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSelectionBarProbe() }
+        }, playlistSortProbe: {
+            // 257-playlist-sort (feat 257 歌单排序持久化) 尾窗: 256 移交链尾。
+            // 净零双拍——合成歌单 probeSortSet (三行标题插入序 zebra/mango/
+            // lemon, 标题序 lemon/mango/zebra 两两不同), 呈现 .playlist sheet
+            // 后经 setPlaylistSort (.title) 走菜单 Binding 同一真路径; 拍2 关
+            // sheet 重开 (模拟离开再回来), sortKey 仍 = title 即持久化证据。
+            // 还原 = harnessClearPlaylistSorts+删歌单+sheet 关, 零队列腿。
+            // 门走 256 restored marker, finishSmoke 单点兜底随本窗完成路径。
+            print("HARNESS playlistSortProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistSortProbe() }
         })
     }
 
@@ -10515,13 +10525,13 @@ extension MusicHomeView {
         let targets = player.visibleLibraryIndices().prefix(2).map { player.libraryTracks[$0] }
         guard targets.count == 2 else {
             // Parking contract (72 同构): a degenerate catalog still owes
-            // the restored marker (and, as chain tail, the finalizer).
+            // the restored marker. Chain-tail finalizer migrated to
+            // 257-playlist-sort (摘调用非注释, fa90ceb 教训)。
             player.harnessLibrarySelectDrill = false
             player.isLibraryPresented = preTab == .library
             player.note("selection bar probe targets short=\(targets.count)")
             print("HARNESS selectionBarProbe: targets short=\(targets.count), parking chain"); fflush(stdout)
             TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar-restored")
-            TestHarness.finishSmoke()
             return
         }
         player.harnessLibrarySelectDrill = true
@@ -10553,7 +10563,92 @@ extension MusicHomeView {
         print("HARNESS selectionBarProbe: restored tab=\(player.selectedTab)"); fflush(stdout)
         player.note("selection bar probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 255 移交入本 probe 完成路径。
+        // 链尾 finishSmoke 单点兜底已移交 257-playlist-sort (摘调用非注释,
+        // fa90ceb 教训; 本 probe 从此是中段链窗)。
+    }
+
+    // 257-playlist-sort (feat 257 歌单排序持久化) 尾窗: 256 移交链尾。净零
+    // 双拍——合成歌单 probeSortSet (三行标题插入序 zebra/mango/lemon, 标题
+    // 序 lemon/mango/zebra 两两不同), 呈现 .playlist sheet 后经
+    // setPlaylistSort (.title) 走菜单 Binding 同一真路径; 拍2 关 sheet 重
+    // 开 (模拟离开再回来), sortKey 仍 = title 即持久化证据。还原 =
+    // harnessClearPlaylistSorts+删歌单+sheet 关, 零队列腿。门走 256
+    // restored marker, finishSmoke 单点兜底随本窗完成路径。本体抽离 body
+    // 同悬崖契约。
+    func runPlaylistSortProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("256-selection-bar-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        player.harnessClearPlaylistSorts()
+        let preCount = player.playlists.count
+        player.deletePlaylist("probeSortSet")
+        let sortItems = [
+            BiliSearchItem(bvid: "BV1probeSortZ01", title: "ProbeZebra", author: "probe uploader",
+                           durationSeconds: 305, pic: nil, play: 12000),
+            BiliSearchItem(bvid: "BV1probeSortM01", title: "ProbeMango", author: "probe uploader",
+                           durationSeconds: 642, pic: nil, play: 8000),
+            BiliSearchItem(bvid: "BV1probeSortL01", title: "ProbeLemon", author: "probe uploader",
+                           durationSeconds: 198, pic: nil, play: 5000),
+        ]
+        let sortEntries = sortItems.enumerated().map { BiliPlaylistEntry(item: $0.element, cid: UInt64(9201 + $0.offset)) }
+        let sortTracks = player.playlistTracks(sortEntries, album: "probeSortSet")
+        let seeded = player.createPlaylist(named: "probeSortSet", tracks: sortTracks)
+        guard seeded == 3 else {
+            // Parking contract (72 同构): a degenerate seed still owes the
+            // restored marker and, as chain tail, the finalizer.
+            player.harnessClearPlaylistSorts()
+            player.deletePlaylist("probeSortSet")
+            player.note("playlist sort probe seed short rows=\(seeded)")
+            print("HARNESS playlistSortProbe: seed short=\(seeded), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "257-playlist-sort-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // 拍1: 排序面——setPlaylistSort 走菜单 Binding 同一真路径, 键
+        // custom→title 转折即勾选落盘。
+        player.presentedSheet = .playlist("probeSortSet")
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let before = player.playlistSortKey(for: "probeSortSet")
+        player.setPlaylistSort(.title, for: "probeSortSet")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let after = player.playlistSortKey(for: "probeSortSet")
+        let pickOK = before == .custom && after == .title
+        player.note("playlist sort probe pick before=\(before.rawValue) after=\(after.rawValue) ok=\(pickOK)")
+        print("HARNESS playlistSortProbe: pick before=\(before.rawValue) after=\(after.rawValue) ok=\(pickOK), marker 1"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "257-playlist-sort")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("257-playlist-sort") { cont.resume() }
+        }
+        // 拍2: 持久化证据——关 sheet (离开歌单页) 再重开, sortKey 仍 =
+        // title; 视图经 player.playlistSortKey 读侧重渲染, 行序随键走。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.presentedSheet = .playlist("probeSortSet")
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let reopened = player.playlistSortKey(for: "probeSortSet")
+        let persistedOK = reopened == .title
+        player.note("playlist sort probe reopened key=\(reopened.rawValue) ok=\(persistedOK)")
+        print("HARNESS playlistSortProbe: reopened key=\(reopened.rawValue) ok=\(persistedOK), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "257-playlist-sort-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("257-playlist-sort-2") { cont.resume() }
+        }
+        // 还原净零: 清排序键+删歌单+关 sheet。
+        player.harnessClearPlaylistSorts()
+        player.deletePlaylist("probeSortSet")
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredKey = player.playlistSortKey(for: "probeSortSet")
+        let restoredOK = restoredKey == .custom && player.presentedSheet == nil && player.playlists.count == preCount
+        player.note("playlist sort probe restored key=\(restoredKey.rawValue) ok=\(restoredOK)")
+        print("HARNESS playlistSortProbe: restored key=\(restoredKey.rawValue) lists=\(player.playlists.count)/\(preCount) ok=\(restoredOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "257-playlist-sort-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 256 移交入本窗完成路径。
         TestHarness.finishSmoke()
     }
 

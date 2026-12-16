@@ -92,6 +92,7 @@ struct CorePlaybackTests {
         localBiliFavStoreChecks()
         aliasStoreChecks()
         playlistCoverStoreChecks()
+        playlistSortStoreChecks()
         playHistoryChecks()
         playHistoryRemoveChecks()
         playHistoryGroupChecks()
@@ -570,6 +571,39 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistCoverStore.all(defaults: defaults).count == 2, "renaming a coverless playlist is a no-op")
         LocalPlaylistCoverStore.clearAll(defaults: defaults)
         precondition(LocalPlaylistCoverStore.all(defaults: defaults).isEmpty, "clearAll empties the table")
+    }
+
+    /// feat 257 LocalPlaylistSortStore: the per-playlist sort menu's memory
+    /// — fresh playlists read nil, the pick persists, custom is a legal
+    /// persisted value, unknown/empty raw values read as absent (defensive
+    /// all), rename migrates the key (absent/same-name are no-ops), and
+    /// clearAll empties the table.
+    static func playlistSortStoreChecks() {
+        let suite = "coretest.sorts.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaylistSortStore.sortKey(for: "夜间歌单", defaults: defaults) == nil, "a fresh playlist has no sort memory")
+        precondition(LocalPlaylistSortStore.set(.title, for: "夜间歌单", defaults: defaults) == "title", "set returns the raw spelling")
+        precondition(LocalPlaylistSortStore.sortKey(for: "夜间歌单", defaults: defaults) == .title, "the sort choice persists")
+        LocalPlaylistSortStore.set(.artist, for: "夜间歌单", defaults: defaults)
+        precondition(LocalPlaylistSortStore.sortKey(for: "夜间歌单", defaults: defaults) == .artist, "a new choice overwrites")
+        LocalPlaylistSortStore.set(.custom, for: "夜间歌单", defaults: defaults)
+        precondition(LocalPlaylistSortStore.sortKey(for: "夜间歌单", defaults: defaults) == .custom, "custom is a legal persisted value")
+        defaults.set(["幽灵歌单": "bogus", "空值歌单": ""], forKey: LocalPlaylistSortStore.storageKey)
+        precondition(LocalPlaylistSortStore.sortKey(for: "幽灵歌单", defaults: defaults) == nil, "an unknown raw value reads as absent")
+        precondition(LocalPlaylistSortStore.sortKey(for: "空值歌单", defaults: defaults) == nil, "an empty raw value reads as absent")
+        precondition(LocalPlaylistSortStore.sortKey(for: "夜间歌单", defaults: defaults) == .custom, "the defensive read keeps valid rows")
+        LocalPlaylistSortStore.set(.duration, for: "甲歌单", defaults: defaults)
+        LocalPlaylistSortStore.renameSort(from: "甲歌单", to: "丙歌单", defaults: defaults)
+        precondition(LocalPlaylistSortStore.sortKey(for: "甲歌单", defaults: defaults) == nil && LocalPlaylistSortStore.sortKey(for: "丙歌单", defaults: defaults) == .duration, "renaming migrates the sort key")
+        LocalPlaylistSortStore.renameSort(from: "缺席歌单", to: "丁歌单", defaults: defaults)
+        precondition(LocalPlaylistSortStore.all(defaults: defaults).count == 2, "renaming a keyless playlist is a no-op")
+        LocalPlaylistSortStore.renameSort(from: "丙歌单", to: "丙歌单", defaults: defaults)
+        precondition(LocalPlaylistSortStore.all(defaults: defaults).count == 2, "a same-name rename is a no-op")
+        LocalPlaylistSortStore.clearAll(defaults: defaults)
+        precondition(LocalPlaylistSortStore.all(defaults: defaults).isEmpty, "clearAll empties the table")
     }
 
     /// LocalQualityStore: nil until chosen, the pick persists, and clearing

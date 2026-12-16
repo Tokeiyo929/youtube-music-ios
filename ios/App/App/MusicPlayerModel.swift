@@ -503,6 +503,7 @@ final class MusicPlayerModel {
         bilibiliFavBvids = LocalBiliFavStore.favoured()
         trackAliases = LocalAliasStore.all()
         playlistCovers = LocalPlaylistCoverStore.all()
+        playlistSortKeys = LocalPlaylistSortStore.all()
         blockedArtists = LocalBlockedArtistStore.blockedArtists()
         followedArtists = LocalFollowedArtistStore.followedArtists()
         favoriteComments = LocalFavoriteCommentStore.records()
@@ -1463,6 +1464,28 @@ final class MusicPlayerModel {
         LocalPlaylistCoverStore.clearAll()
         playlistCovers = LocalPlaylistCoverStore.all()
         print("HARNESS playlist covers cleared: count=\(playlistCovers.count)"); fflush(stdout)
+    }
+
+    /// feat 257 歌单「排序方式」菜单选中项:落盘 + 刷镜像。custom 也是
+    /// 合法持久值(用户显式切回自定义时菜单勾选要留在那)。
+    func setPlaylistSort(_ key: PlaylistSortKey, for name: String) {
+        let raw = LocalPlaylistSortStore.set(key, for: name)
+        playlistSortKeys = LocalPlaylistSortStore.all()
+        note("playlist \(name) sort set \(raw)")
+    }
+
+    /// 歌单当前排序键(视图读侧):缺席/写坏回落自定义。
+    func playlistSortKey(for name: String) -> PlaylistSortKey {
+        guard let raw = playlistSortKeys[name] else { return .custom }
+        return PlaylistSortKey(rawValue: raw) ?? .custom
+    }
+
+    /// Test-only: clears playlist sort keys before seeding — cross-launch
+    /// residue must not shift the assertions.
+    func harnessClearPlaylistSorts() {
+        LocalPlaylistSortStore.clearAll()
+        playlistSortKeys = LocalPlaylistSortStore.all()
+        print("HARNESS playlist sorts cleared: count=\(playlistSortKeys.count)"); fflush(stdout)
     }
 
     /// Test-only entry for the smoke tour: opens the lyrics sheet from the
@@ -2725,6 +2748,9 @@ final class MusicPlayerModel {
         // 自定义封面的键跟着歌单名走：改名丢封面是真实回归点(feat 68)。
         LocalPlaylistCoverStore.renameCover(from: name, to: trimmed)
         playlistCovers = LocalPlaylistCoverStore.all()
+        // 排序键同走(feat 257)：改名丢排序记忆是同族回归点。
+        LocalPlaylistSortStore.renameSort(from: name, to: trimmed)
+        playlistSortKeys = LocalPlaylistSortStore.all()
         if playlistPageOrder.contains(name) {
             playlistPageOrder = playlistPageOrder.map { $0 == name ? trimmed : $0 }
             persistPlaylistPageOrder()
@@ -4575,6 +4601,10 @@ final class MusicPlayerModel {
     /// through playlistCoverURL(for:) which prefers the custom URL and
     /// falls back to the first-rows collage.
     private(set) var playlistCovers: [String: String] = [:]
+    /// feat 257 歌单排序持久化: mirrors LocalPlaylistSortStore so
+    /// SwiftUI observes changes; the detail page's sort menu reads the
+    /// per-name key and falls back to .custom when the name is absent.
+    private(set) var playlistSortKeys: [String: String] = [:]
     /// feat 54 Followed artists (YTM's subscribed channels → the library's
     /// 我的关注 filter): mirrors LocalFollowedArtistStore so SwiftUI
     /// observes changes; the artist-page chip and the library filter both
