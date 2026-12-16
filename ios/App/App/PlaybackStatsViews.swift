@@ -256,6 +256,13 @@ struct LibraryStatsPage: View {
                         .background(PlayerStyle.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
+                    // feat 235 收听次数分布: 四桶深浅分布卡——恰 1 次 / 恰
+                    // 2 次 / 3–5 次 / 6 次以上各几首曲子听过 (纯函数
+                    // ListenStats.countBuckets), 与概览卡同族的格状卡。
+                    let buckets = player.listenStatsCountBuckets
+                    if buckets.contains(where: { $0 > 0 }) {
+                        StatsCountBucketsCard(buckets: buckets)
+                    }
                     let top = player.listenStatsAllRows
                     if top.isEmpty {
                         Text("还没有收听记录")
@@ -685,6 +692,37 @@ private struct StatsAlbumRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+}
+
+/// feat 235 收听次数分布: 四桶并列卡——每格「曲种数」对应一个播放
+/// 次数区间 (恰 1 / 恰 2 / 3–5 / 6+), 与概览卡同族的格状卡。
+private struct StatsCountBucketsCard: View {
+    let buckets: [Int]
+
+    private static let titles = ["1 次", "2 次", "3–5 次", "6 次以上"]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(buckets.indices, id: \.self) { i in
+                bucketCell(title: Self.titles[i], value: "\(buckets[i])")
+            }
+        }
+        .padding(.vertical, 14)
+        .background(PlayerStyle.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func bucketCell(title: String, value: String) -> some View {
+        VStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(PlayerStyle.muted)
+            Text(value)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

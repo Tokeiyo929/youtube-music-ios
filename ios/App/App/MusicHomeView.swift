@@ -302,6 +302,15 @@ struct MusicHomeView: View {
             player.harnessAlbumsOut = player.harnessAlbumsOutcome(fire)
             player.harnessAlbumsFire = ""
         }
+        .onChange(of: player.harnessCountFire) { _, fire in
+            // 235 火种同门:「cbshot」/「cbone」对 listenStatsCountBuckets
+            // 真源判四格形状, 写 Out=cb:1次:2次:3-5:6+。挂根层——探针不开
+            // 页也能命中 (211/226/…/234 同门)。Fired 回显后同刻清空防重复。
+            guard !fire.isEmpty else { return }
+            player.harnessCountFired = fire
+            player.harnessCountOut = player.harnessCountOutcome(fire)
+            player.harnessCountFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }

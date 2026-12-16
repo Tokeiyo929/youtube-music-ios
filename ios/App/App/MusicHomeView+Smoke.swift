@@ -1326,6 +1326,13 @@ extension MusicHomeView {
             // 摘 Beta 重种「abone」证 ab:1:2。门走 233 restored marker。
             print("HARNESS albumsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAlbumsProbe() }
+        }, countBucketsProbe: {
+            // 235-count (feat 235 收听次数分布) 尾窗: 234 移交链尾后的免挂
+            // 流纯种子窗——playCounts 五键整库替换四桶各有其种。fire 消费
+            // 门挂根层: 拍1「cbshot」证 cb:1:1:2:1, 拍2 缩两键「cbone」证
+            // cb:1:1:0:0。门走 234 restored marker。
+            print("HARNESS countBucketsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCountBucketsProbe() }
         })
     }
 
@@ -9116,7 +9123,61 @@ extension MusicHomeView {
         let allCleared = player.harnessAlbumsOut.isEmpty && player.harnessAlbumsFired.isEmpty && player.harnessAlbumsFire.isEmpty
         player.note("albums probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "234-albums-restored")
-        // Single finisher rule: chain tail moved here from 233.
+    }
+
+    // feat 235 收听次数分布的净零探测——countBuckets 四桶纯种子态: 五键
+    // 计数整库替换 (232 同门内存代写, 免库 fixture 纯 tally 域零解析零
+    // 挂载), 拍1 判 cb:1:1:2:1 (四桶各有其种), 拍2 缩两键判 cb:1:1:0:0
+    // (3-5 与 6+ 清零跟随非粘连), 还原计数镜像净零盖 count 三键。
+    func runCountBucketsProbe() async {
+        // 链门: 234 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS countProbe: waiting for 234 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("234-albums-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // restore 幂等前置: 计数镜像此刻捕获, 窗崩在 restore 前残留的
+        // 种子计数也被镜像写回洗回 (纯 tally 域, 库不动无 fixture)。
+        let mirrorCounts = player.playCounts
+        player.harnessRestoreCountTally(mirrorCounts)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSeedCountTally()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: cbshot 火种——判 Out=cb:1:1:2:1 (五键 {a:1,b:2,c:3,d:3,
+        // e:6} 四桶各有其种; 零命 cb:0:0:0:0/单桶折叠/计数粘连三态排除)。
+        player.harnessCountFire = "cbshot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessCountOut
+        let hotOK = outHot == "cb:1:1:2:1"
+        player.note("count hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=cb:1:1:2:1")
+        TestHarness.writeMarker(mode: "smoke", name: "235-count")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("235-count") { cont.resume() }
+        }
+        // 拍2: 缩两键重种——cbone 判 Out=cb:1:1:0:0 (深两桶清零跟随;
+        // fire 同门, Fired 回显后同刻清空)。
+        player.harnessSeedCountOne()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessCountFire = "cbone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessCountOut
+        let oneOK = outOne == "cb:1:1:0:0"
+        player.note("count one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=cb:1:1:0:0")
+        TestHarness.writeMarker(mode: "smoke", name: "235-count-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("235-count-2") { cont.resume() }
+        }
+        // 还原净零: 计数镜像写回 + count 三键清零 allCleared。
+        player.harnessRestoreCountTally(mirrorCounts)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessCountOut.isEmpty && player.harnessCountFired.isEmpty && player.harnessCountFire.isEmpty
+        player.note("count probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "235-count-restored")
+        // Single finisher rule: chain tail moved here from 234.
         TestHarness.finishSmoke()
     }
 

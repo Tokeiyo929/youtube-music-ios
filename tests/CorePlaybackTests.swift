@@ -162,6 +162,7 @@ struct CorePlaybackTests {
         overviewChecks()
         firstListenChecks()
         topAlbumsChecks()
+        countBucketsChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -3896,6 +3897,20 @@ struct CorePlaybackTests {
         precondition(ListenStats.topAlbums(["x": 5], albums: [:]).isEmpty, "an unresolved bvid forms no unknown bucket")
         precondition(ListenStats.topAlbums(["x": 0], albums: ["x": "One"]).isEmpty, "a zero-count entry contributes nothing")
         precondition(ListenStats.topAlbums([:], albums: albumMap).isEmpty, "an empty tally lists no albums")
+    }
+
+    /// feat 235 收听次数分布: 四桶计数——恰 1 / 恰 2 / 3–5 / 6+ 各几首
+    /// 曲子 (0 计数键不算种, 边界 2 与 3、5 与 6 各归各桶)。
+    static func countBucketsChecks() {
+        let mixedTally = ["a": 1, "b": 2, "c": 3, "d": 3, "e": 6]
+        precondition(ListenStats.countBuckets(mixedTally) == [1, 1, 2, 1], "each bucket counts its own tracks, 3-5 folds c and d together")
+        precondition(ListenStats.countBuckets([:]) == [0, 0, 0, 0], "an empty tally fills every bucket with zero")
+        precondition(ListenStats.countBuckets(["x": 0]) == [0, 0, 0, 0], "a zero-count key is no seed at all")
+        precondition(ListenStats.countBuckets(["x": 2]) == [0, 1, 0, 0], "exactly 2 lands in its own bucket")
+        precondition(ListenStats.countBuckets(["x": 3]) == [0, 0, 1, 0], "exactly 3 crosses the 2/3 gate into 3-5")
+        precondition(ListenStats.countBuckets(["x": 5, "y": 6]) == [0, 0, 1, 1], "exactly 5 stays in 3-5 and 6 crosses into 6+")
+        precondition(ListenStats.countBuckets(["x": 6, "y": 7]) == [0, 0, 0, 2], "the high tail folds into one bucket")
+        precondition(ListenStats.countBuckets(["x": 999]) == [0, 0, 0, 1], "a huge count is still one track in 6+")
     }
 
     /// Loading a local playlist (PlaybackState.playlistOrder): catalog

@@ -267,6 +267,21 @@ enum ListenStats {
             .map { (name: $0.key, count: $0.value) }
     }
 
+    /// feat 235 收听次数分布: 把曲目按各自播放次数落进四个深度桶 (恰 1
+    /// 次 / 恰 2 次 / 3–5 次 / 6 次以上), 每格数「种」数——即落入该深度
+    /// 的不同 bvid 有几个。零计数条目不算种 (与 uniqueTracks 同契约),
+    /// 空表四格全零, 桶序固定从浅到深。
+    static func countBuckets(_ tally: [String: Int]) -> [Int] {
+        var bins = [0, 0, 0, 0]
+        for count in tally.values where count > 0 {
+            if count == 1 { bins[0] += 1 }
+            else if count == 2 { bins[1] += 1 }
+            else if count <= 5 { bins[2] += 1 }
+            else { bins[3] += 1 }
+        }
+        return bins
+    }
+
     /// feat 227 收听时段热力图: 24 格直方图, 每格数一条 history 条目落进
     /// 哪个本地小时 (history 与 activeDays 同源同契约——bvid→最近一次播放
     /// 时间戳, calendar 注入让钉测钉死小时边界)。

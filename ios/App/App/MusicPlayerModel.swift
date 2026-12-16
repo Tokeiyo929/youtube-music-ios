@@ -2661,6 +2661,12 @@ final class MusicPlayerModel {
         let map = Dictionary(libraryTracks.map { ($0.bvid, $0.album) }, uniquingKeysWith: { first, _ in first })
         return ListenStats.topAlbums(playCounts, albums: map)
     }
+    /// The library stats page's play-count depth distribution: four buckets
+    /// (exactly 1 / exactly 2 / 3–5 / 6+) counting distinct tracks per
+    /// bucket, straight off the tally with no library resolution needed.
+    var listenStatsCountBuckets: [Int] {
+        ListenStats.countBuckets(playCounts)
+    }
     /// Full top-tracks ranking for the stats page (recap shows only three):
     /// same resolution contract as listenStatsTopRows, no cap.
     var listenStatsAllRows: [(bvid: String, count: Int, title: String, artist: String, duration: Int?)] {
@@ -5639,6 +5645,52 @@ final class MusicPlayerModel {
         }
         playCounts = mirrorCounts
         print("HARNESS albums restored"); fflush(stdout)
+    }
+
+    // MARK: feat 235 收听次数分布 harness 键
+    /// harnessCountFire: 烟窗写入的火种,「cbshot」/「cbone」由根层
+    /// onChange 消费——对 listenStatsCountBuckets 真源判四格形状, 写
+    /// Out=cb:1次:2次:3-5:6+。纯 tally 域零日界风险, 232 计数镜像门
+    /// (private(set) 视图侧不可写由模型代写)。Fired 回显后同刻清空防
+    /// 重复 (211 火种同门)。
+    var harnessCountFire = ""
+    var harnessCountOut = ""
+    var harnessCountFired = ""
+
+    /// 235 判定: 四格「1次种数:2次种数:3-5次种数:6+次种数」合写。
+    /// 拍1 判 cb:1:1:2:1 (五键 {a:1,b:2,c:3,d:3,e:6}), 拍2 缩两键判
+    /// cb:1:1:0:0 (跟随非粘连); 兜底照抄真源形状, 命中门零歧义。
+    func harnessCountOutcome(_ fire: String) -> String {
+        let bins = listenStatsCountBuckets
+        switch fire {
+        case "cbshot":
+            return bins == [1, 1, 2, 1] ? "cb:1:1:2:1" : "cb:\(bins.map(String.init).joined(separator: ":"))"
+        case "cbone":
+            return bins == [1, 1, 0, 0] ? "cb:1:1:0:0" : "cb:\(bins.map(String.init).joined(separator: ":"))"
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 235 种子: playCounts 整库替换五键 (a:1/b:2/c:3/d:3/e:6)——四桶
+    /// 各有其种 [1,1,2,1]。只换内存不落盘, 免库 fixture (纯 tally 域零
+    /// 解析), 烟窗免挂流零真播放。
+    func harnessSeedCountTally() {
+        playCounts = ["BV1FT30CTa0": 1, "BV1FT30CTb0": 2, "BV1FT30CTc0": 3, "BV1FT30CTd0": 3, "BV1FT30CTe0": 6]
+        print("HARNESS count seed: rows=5"); fflush(stdout)
+    }
+
+    /// 235 拍2 种子: 缩两键 (a:1/b:2)——3-5 与 6+ 两桶清零, [1,1,0,0]
+    /// 跟随非粘连 (228 harnessSeedTrendOne 同门命名)。
+    func harnessSeedCountOne() {
+        playCounts = ["BV1FT30CTa0": 1, "BV1FT30CTb0": 2]
+        print("HARNESS count one: rows=2"); fflush(stdout)
+    }
+
+    /// 235 还原: 计数镜像写回 (库不动, 无 fixture 快照可还)。
+    func harnessRestoreCountTally(_ mirrorCounts: [String: Int]) {
+        playCounts = mirrorCounts
+        print("HARNESS count restored"); fflush(stdout)
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键
