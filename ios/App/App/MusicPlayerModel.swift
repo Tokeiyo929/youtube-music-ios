@@ -2327,8 +2327,16 @@ final class MusicPlayerModel {
         }
     }
 
+    /// feat 223: 已下载筛选的集合真源 = 本地导入(恒在设备) ∪ 音频缓存(已
+    /// 下载),与 221 智能下载的 on-device 判定同门(isLocal 行本就在设备,
+    /// 不存在「下载后才有」的动作)。默认 false 时传空集,纯函数单遍过滤
+    /// 不做多集合分支。
     func visibleLibraryIndices(query: String = "", likedOnly: Bool = false, followedOnly: Bool = false,
-                               sort: PlaybackState.LibrarySort = .title) -> [Int] {
+                               downloadedOnly: Bool = false, sort: PlaybackState.LibrarySort = .title) -> [Int] {
+        // 只在开关打开时读缓存面: 曲库列表每帧重建,关着时不碰 audioCache。
+        let onDevice: Set<String> = downloadedOnly
+            ? Set(libraryTracks.filter { $0.isLocal || audioCache.contains($0) }.map(\.bvid))
+            : []
         PlaybackState.libraryVisibleIndices(
             rows: libraryTracks.enumerated().map { index, track in
                 (index: index, title: displayName(for: track), artist: track.artist, duration: track.duration)
@@ -2341,7 +2349,9 @@ final class MusicPlayerModel {
             query: query,
             likedOnly: likedOnly,
             followedOnly: followedOnly,
-            sort: sort
+            sort: sort,
+            downloadedOnly: downloadedOnly,
+            downloadedBvids: onDevice
         )
     }
 
@@ -4972,6 +4982,68 @@ final class MusicPlayerModel {
         harnessNotifyOut = ""
         harnessNotifyFired = ""
         print("HARNESS notify cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 223 曲库已下载筛选 harness 键
+    /// harnessLibDlFire: 烟窗写入的火种,「on」/「off」由 LibraryView onChange
+    /// 消费——置 downloadedOnly 本地旗再按当前筛选写 Out=可见行数(筛选真路径
+    /// 同门: visibleLibraryIndices 带 downloadedOnly 参数),Fired 回显后同刻
+    /// 清空防重复 (211 火种同门)。种子写/删真实缓存文件 (BV1FT30LbD0-0.audio,
+    /// StreamCache parsed 同名约定),audioCache.refresh() 重建 contains 面。
+    var harnessLibDlFire = ""
+    var harnessLibDlOut = ""
+    var harnessLibDlFired = ""
+
+    /// 223 烟窗种子: 快照曲库 + 追加两条探针行 (ASCII 名防 Edit 截断, cid 0
+    /// 零网络门),第一条写真实音频缓存文件 (1 字节非空——directoryEntries
+    /// 滤掉 0 字节文件,空文件进不了 cachedAudioCids),
+    /// 第二条不写——筛选后的面就该是一有一无。写完 audioCache.refresh() 让
+    /// contains 读到新文件。
+    private var libDlLibraryBefore: [DemoTrack]?
+    func harnessSeedLibDl() {
+        let base = DemoTrack.bilibiliSample
+        func probeRow(_ bvid: String) -> DemoTrack {
+            DemoTrack(
+                title: "libdl\(bvid.suffix(2))",
+                artist: "LibDl",
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: bvid,
+                cid: 0,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        if libDlLibraryBefore == nil { libDlLibraryBefore = libraryTracks }
+        let rows = [probeRow("BV1FT30LbD0"), probeRow("BV1FT30LbD1")]
+        setLibrary(libDlLibraryBefore! + rows, persist: false)
+        let url = StreamCache.fileURL(for: "BV1FT30LbD0", cid: 0, kind: "audio")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            // 1 字节非空: directoryEntries 滤掉 0 字节文件 (size > 0),空文件
+            // 永远进不了 cachedAudioCids,contains 读不到。
+            FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8))
+        }
+        audioCache.refresh()
+        print("HARNESS lib dl seeded"); fflush(stdout)
+    }
+
+    /// 223 跨 launch 残留防御: 删探针缓存文件 + 曲库快照归还 + 三键清零。
+    func harnessRestoreLibDl() {
+        if let library = libDlLibraryBefore {
+            setLibrary(library, persist: false)
+            libDlLibraryBefore = nil
+        }
+        for bvid in ["BV1FT30LbD0", "BV1FT30LbD1"] {
+            StreamCache.remove("\(bvid)-0.audio")
+        }
+        audioCache.refresh()
+        harnessLibDlFire = ""
+        harnessLibDlOut = ""
+        harnessLibDlFired = ""
+        print("HARNESS lib dl restored"); fflush(stdout)
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键

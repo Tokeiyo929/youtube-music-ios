@@ -1215,6 +1215,17 @@ extension MusicHomeView {
             // 221 的 ack)。
             print("HARNESS notifyProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runNotifyDownloadProbe() }
+        }, libDlProbe: {
+            // 223-libdl (feat 223 曲库已下载筛选) 尾窗: 222 移交链尾后的
+            // 免挂流种子窗——fire 消费门挂 LibraryView (211 同门: 探针
+            // 必须先 isLibraryPresented 才有 onChange), Out=
+            // visibleLibraryIndices 计数。种子 libdl0(带 1 字节缓存文件,
+            // directoryEntries 滤 0 字节)+libdl1(裸行): 拍1 fire「off」
+            // 证基线全量 T, 拍2 fire「on」证 Out=T-1——恰 libdl1 被筛出
+            // 等价于 libdl0 命中缓存。门走 222 restored marker (双门分离
+            // 铁律, 不吃 222 的 ack)。
+            print("HARNESS libDlProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLibDlProbe() }
         })
     }
 
@@ -8263,7 +8274,7 @@ extension MusicHomeView {
     /// 「smooth」」+ Fired 回显 + fireCleared → 还原三键清零 allCleared →
     /// restored marker。净零: 文案面在纯函数钉测, 本窗只证观察面回写与
     /// 真路径消费; UNUserNotificationCenter add 无网络腿。
-    /// 链尾 finishSmoke 由 221 移交至此 (单点铁律)。
+    /// 链尾 finishSmoke 由 221 移交 222 再移交 223 (单点铁律)。
     func runNotifyDownloadProbe() async {
         print("HARNESS notifyDownloadProbe: waiting for 221 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -8309,7 +8320,74 @@ extension MusicHomeView {
         let allCleared = player.harnessNotifyOut.isEmpty && player.harnessNotifyFired.isEmpty && player.harnessNotifyFire.isEmpty
         player.note("notify probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "222-notify-restored")
-        // Single finisher rule: chain tail moved here from 221.
+    }
+
+    /// 223-libdl 的 probe 本体 (feat 223 曲库「已下载」筛选): 222 移交
+    /// 链尾后的免挂流种子窗——种子 libdl0/libdl1 两行 (libdl0 带 1 字节
+    /// 缓存文件入 audioCids, libdl1 裸行), fire 消费走 LibraryView
+    /// Toggle 真路径 (211 同门: 先 isLibraryPresented 再 fire), Out=
+    /// visibleLibraryIndices 计数。拍1 fire「off」证基线全量 T, 拍2
+    /// fire「on」证 Out=T-1——恰 libdl1 被筛出等价于 libdl0 命中缓存
+    /// (D1 无缓存文件不可能命中; 恰一行出列排除双留/双出/反向三态,
+    /// 差分对前面网络窗留下的缓存污染行免疫)。门走 222 restored
+    /// marker (双门分离铁律, 不吃 222 的 ack)。还原: 收曲库页+快照
+    /// 回写+摘缓存文件+refresh+三键清零 allCleared。链尾 finishSmoke
+    /// 由 222 移交至此 (单点铁律)。
+    func runLibDlProbe() async {
+        print("HARNESS libDlProbe: waiting for 222 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("222-notify-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 三键清零。
+        player.harnessLibDlFire = ""
+        player.harnessLibDlOut = ""
+        player.harnessLibDlFired = ""
+        // 种子: 两探针行 + libdl0 的 1 字节缓存文件 (0 字节过不了
+        // directoryEntries 的 size 门, 空文件永远进不了 audioCids)。
+        player.harnessSeedLibDl()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // fire 消费门挂 LibraryView: 先开曲库页再 fire (211 同门)。
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        // 拍1: fire「off」——基线全量 T (旗关闭=无第二道门, 纯计数面)。
+        player.harnessLibDlFire = "off"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outOff = player.harnessLibDlOut
+        let firedOff = player.harnessLibDlFired
+        let fireClearedOff = player.harnessLibDlFire.isEmpty
+        let offOK = (Int(outOff) ?? 0) > 0
+        player.note("libdl off out=" + outOff + " fired=" + firedOff + " fireCleared=" + String(fireClearedOff) + " offOK=" + String(offOK) + " expected out>0")
+        TestHarness.writeMarker(mode: "smoke", name: "223-libdl")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("223-libdl") { cont.resume() }
+        }
+        // 拍2: fire「on」——T-1 面: 恰 libdl1 被筛出 (libdl0 命中缓存)。
+        player.harnessLibDlFire = "on"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outOn = player.harnessLibDlOut
+        let firedOn = player.harnessLibDlFired
+        let fireClearedOn = player.harnessLibDlFire.isEmpty
+        let diffOK = (Int(outOn) ?? -1) + 1 == (Int(outOff) ?? -2)
+        player.note("libdl on out=" + outOn + " fired=" + firedOn + " fireCleared=" + String(fireClearedOn) + " diffOK=" + String(diffOK) + " expected out=" + String((Int(outOff) ?? 0) - 1))
+        TestHarness.writeMarker(mode: "smoke", name: "223-libdl-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("223-libdl-2") { cont.resume() }
+        }
+        // 还原净零: 收曲库页 + 快照回写曲库 + 摘两枚缓存文件 + refresh
+        // + 三键清零 (收笔时呈现栈排空, 队列零触碰)。
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreLibDl()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessLibDlOut.isEmpty && player.harnessLibDlFired.isEmpty && player.harnessLibDlFire.isEmpty
+        player.note("libdl probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "223-libdl-restored")
+        // Single finisher rule: chain tail moved here from 222.
         TestHarness.finishSmoke()
     }
 

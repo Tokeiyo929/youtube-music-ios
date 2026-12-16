@@ -20,6 +20,7 @@ struct CorePlaybackTests {
         playlistSearchChecks()
         libraryRowsChecks()
         libraryVisibleIndicesChecks()
+        libraryDownloadedChecks()
         libraryIndexChecks()
         followedArtistsChecks()
         blockedArtistChecks()
@@ -744,6 +745,44 @@ struct CorePlaybackTests {
         let rolled = PlaybackState.libraryShuffleOrder(indices: [2, 0, 1], seed: 99)
         precondition(rolled.sorted() == [0, 1, 2], "every roll is a permutation of the pool")
         precondition(PlaybackState.libraryShuffleOrder(indices: [], seed: 1) == [], "an empty pool rolls empty")
+    }
+
+    /// 223's 已下载筛选 (the downloadedBvids second gate on libraryRows):
+    /// set membership decides on-device, the flag gates the pass, the set
+    /// is an intersection with the other filters, and every sort keeps its
+    /// own order inside the surviving rows. Each rule gets its own keys
+    /// group — no shared fixture drift.
+    static func libraryDownloadedChecks() {
+        let rows: [(index: Int, title: String, artist: String, duration: Double)] = [
+            (index: 0, title: "晴天", artist: "周杰倫", duration: 269),
+            (index: 1, title: "七里香", artist: "周杰倫", duration: 300),
+            (index: 2, title: "Anaconda", artist: "nicki", duration: 260),
+            (index: 3, title: "Bridge Over Troubled Water", artist: "Simon & Garfunkel", duration: 296)
+        ]
+        let bvids = ["a", "b", "c", "d"]
+
+        // Flag off keeps every row even when a set is supplied — the gate
+        // is the flag, not set emptiness.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: [], followedArtists: [], query: "", likedOnly: false, followedOnly: false, sort: .title, downloadedOnly: false, downloadedBvids: ["c"]) == [2, 3, 1, 0], "a flag-off pass ignores the downloaded set")
+
+        // Flag on with one member keeps that member alone, in title order.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: [], followedArtists: [], query: "", likedOnly: false, followedOnly: false, sort: .title, downloadedOnly: true, downloadedBvids: ["c"]) == [2], "a downloaded member survives the pass")
+
+        // Two members keep their relative title order.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: [], followedArtists: [], query: "", likedOnly: false, followedOnly: false, sort: .title, downloadedOnly: true, downloadedBvids: ["a", "c"]) == [2, 0], "two downloaded members keep title order")
+
+        // Flag on with an empty set empties the bucket — inert means
+        // nothing survived, not that the flag was ignored.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: [], followedArtists: [], query: "", likedOnly: false, followedOnly: false, sort: .title, downloadedOnly: true, downloadedBvids: []) == [], "an empty downloaded set empties the bucket")
+
+        // Liked and downloaded compose as an intersection.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: ["c"], followedArtists: [], query: "", likedOnly: true, followedOnly: false, sort: .title, downloadedOnly: true, downloadedBvids: ["a", "c"]) == [2], "liked and downloaded intersect")
+
+        // The plays sort ranks inside the survivors by tally.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: ["a": 1, "c": 3], recentBvids: [], likedBvids: [], followedArtists: [], query: "", likedOnly: false, followedOnly: false, sort: .plays, downloadedOnly: true, downloadedBvids: ["a", "c"]) == [2, 0], "plays order holds inside the downloaded pass")
+
+        // The recent sort ranks inside the survivors by recency rank.
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: [:], recentBvids: ["d", "a"], likedBvids: [], followedArtists: [], query: "", likedOnly: false, followedOnly: false, sort: .recent, downloadedOnly: true, downloadedBvids: ["d", "a"]) == [3, 0], "recent order holds inside the downloaded pass")
     }
 
     /// 211's 曲库字母索引条 (PlaybackState.libraryLetterBucket and friends):

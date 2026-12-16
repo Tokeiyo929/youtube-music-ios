@@ -6,6 +6,7 @@ struct LibraryView: View {
     @State private var query = ""
     @State private var likedOnly = false
     @State private var followedOnly = false
+    @State private var downloadedOnly = false
     @State private var sort: PlaybackState.LibrarySort = .title
     @State private var isSelecting = false
     @State private var isImporting = false
@@ -13,7 +14,8 @@ struct LibraryView: View {
 
     var body: some View {
         let visible = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
-                                                   followedOnly: followedOnly, sort: sort)
+                                                   followedOnly: followedOnly,
+                                                   downloadedOnly: downloadedOnly, sort: sort)
         let tracks = visible.map { player.libraryTracks[$0] }
         let displayTitles = tracks.map { player.displayName(for: $0) }
         // feat 211 曲库字母索引条: only in the title sort with no filters
@@ -122,6 +124,19 @@ struct LibraryView: View {
             .onChange(of: letters) { _, current in
                 player.harnessLibraryIndexLettersOut = current.joined()
             }
+            .onChange(of: player.harnessLibDlFire) { _, fire in
+                // 223 火种同门: 「on」/「off」置 downloadedOnly 本地旗(曲库
+                // 菜单「已下载」Toggle 同一状态位),再按当前筛选重算可见行数
+                // 写 Out=行数。Fired 回显后同刻清空防重复。
+                guard fire == "on" || fire == "off" else { return }
+                downloadedOnly = fire == "on"
+                let count = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
+                                                         followedOnly: followedOnly,
+                                                         downloadedOnly: downloadedOnly, sort: sort).count
+                player.harnessLibDlOut = String(count)
+                player.harnessLibDlFired = fire
+                player.harnessLibDlFire = ""
+            }
             }
         }
     }
@@ -219,8 +234,9 @@ struct LibraryView: View {
                 }
                 Toggle("仅点赞", isOn: $likedOnly)
                 Toggle("我的关注", isOn: $followedOnly)
+                Toggle("已下载", isOn: $downloadedOnly)
             } label: {
-                Label(sort.label, systemImage: likedOnly || followedOnly
+                Label(sort.label, systemImage: likedOnly || followedOnly || downloadedOnly
                       ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                     .frame(minHeight: 44)
             }
