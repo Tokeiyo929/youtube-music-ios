@@ -921,7 +921,9 @@ struct LibrarySortPill: View {
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .background(isSelected ? Color.accentColor : Color.quaternary,
+                .background(isSelected
+                                ? AnyShapeStyle(Color.accentColor)
+                                : AnyShapeStyle(.quaternary),
                             in: Capsule())
         }
     }
