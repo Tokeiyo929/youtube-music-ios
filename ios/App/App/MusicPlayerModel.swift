@@ -6107,7 +6107,11 @@ final class MusicPlayerModel {
 
     func refreshCacheStats() { audioCache.refresh() }
     func isAudioCached(_ track: DemoTrack) -> Bool { audioCache.contains(track) }
-    func removeCachedTrack(_ id: StreamCache.TrackID) { audioCache.remove(id) }
+    func removeCachedTrack(_ id: StreamCache.TrackID) {
+        if audioCache.removeTracks(where: { $0 == id }) == 0 {
+            showAppendToast("缓存未能删除，请稍后重试")
+        }
+    }
 
     func clearStreamCache() {
         stopSmartDownloads()
@@ -6120,11 +6124,14 @@ final class MusicPlayerModel {
     /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——
     /// 曲库 ∪ 歌单 ∪ 点赞 ∪ 队列 ∪ 历史。缓存文件不在其中即孤儿（被移出
     /// 歌单的行、清过的历史、曲库外下载残留），按 bvid 级判定。
-    func cacheKeepBvids() -> Set<String> {
-        var kept = Set(libraryTracks.map(\.bvid))
+    private func cacheKeepBvids() -> Set<String> {
+        var kept = Set(libraryFirstIndex.keys)
         kept.formUnion(likedBvids)
         kept.formUnion(recentBvids)
-        for playlist in playlists { kept.formUnion(playlist.bvids) }
+        kept.formUnion(lastPlayedTable.keys)
+        for playlist in playlists {
+            kept.formUnion(playlist.bvids.lazy.map { PlaylistTrackReference($0)?.bvid ?? $0 })
+        }
         kept.formUnion(queue.map(\.bvid))
         return kept
     }
@@ -6135,14 +6142,12 @@ final class MusicPlayerModel {
                                      kept: cacheKeepBvids())
     }
 
-    /// 一键清理：快照孤儿组后逐组 remove（remove 内部 refresh 重写 tracks，
-    /// 必须先快照）。返回清掉的缓存组数；空批 = 没有孤儿，调用侧同文案。
     func cleanOrphanCache() -> Int {
-        let kept = cacheKeepBvids()
-        let stale = audioCache.tracks.filter { !kept.contains($0.id.bvid) }
-        for summary in stale { audioCache.remove(summary.id) }
-        note("orphan cache cleaned \(stale.count)")
-        return stale.count
+        let orphans = Set(cacheOrphanBvids)
+        guard !orphans.isEmpty else { return 0 }
+        let removed = audioCache.removeTracks { orphans.contains($0.bvid) }
+        note("orphan cache cleaned \(removed)")
+        return removed
     }
 
     // MARK: Cache quota (feat 149)

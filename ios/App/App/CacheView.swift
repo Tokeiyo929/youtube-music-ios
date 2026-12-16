@@ -75,17 +75,15 @@ struct CacheView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        // feat 224 清理孤儿缓存: 只删不在任何保留集合的缓存
-                        // 组, 比整清温和。行消失即状态回执, toast 补计数;
-                        // 零孤儿也回话——按下零反馈比重复点击更迷惑。
                         Button(role: .destructive) {
                             let cleaned = player.cleanOrphanCache()
                             player.showAppendToast(cleaned > 0
                                 ? "已清理 \(cleaned) 首孤儿缓存"
-                                : "没有可清理的孤儿缓存")
+                                : "未能清理缓存，请稍后重试")
                         } label: {
                             Label("清理孤儿缓存", systemImage: "sparkles")
                         }
+                        .disabled(orphanBvids.isEmpty)
                         Button(role: .destructive) {
                             player.clearStreamCache()
                         } label: {

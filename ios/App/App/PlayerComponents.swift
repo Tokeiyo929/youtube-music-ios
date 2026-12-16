@@ -431,7 +431,9 @@ struct PlayerPreferencesView: View {
             }
             .sheet(item: $destination) { destination in
                 switch destination {
-                case .cache: CacheView()
+                case .cache:
+                    CacheView()
+                        .overlay(alignment: .bottom) { PlayerToast().padding(.bottom, 12) }
                 case .recap: RecapSheet()
                 }
             }

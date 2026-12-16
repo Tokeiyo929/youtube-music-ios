@@ -48,10 +48,21 @@ final class AudioCache {
         audioCids = StreamCache.cachedAudioCids(from: entries)
     }
 
-    func remove(_ id: StreamCache.TrackID) {
-        guard let summary = tracks.first(where: { $0.id == id }) else { return }
-        for entry in summary.entries { removeFile(entry.name) }
-        refresh()
+    /// A group can include audio and video. Count it only when both are gone.
+    @discardableResult
+    func removeTracks(where shouldRemove: (StreamCache.TrackID) -> Bool) -> Int {
+        var attempted = false
+        var removed = 0
+        for track in tracks where shouldRemove(track.id) {
+            attempted = true
+            var complete = true
+            for entry in track.entries {
+                if !removeFile(entry.name) { complete = false }
+            }
+            if complete { removed += 1 }
+        }
+        if attempted { refresh() }
+        return removed
     }
 
     @discardableResult
