@@ -278,7 +278,8 @@ struct MusicSearchView: View {
     /// (UP 主子面挂歌词命中语义不通), 真源是 LocalLyricsStore 的已加载
     /// 歌词全文。
     private var lyricSearchMatches: [LyricsSearch.Match] {
-        guard let q = submittedQuery ?? query, kind == .videos, !q.isEmpty else { return [] }
+        let q = submittedQuery ?? query
+        guard kind == .videos, !q.isEmpty else { return [] }
         return LyricsSearch.matches(query: q, entries: LocalLyricsStore.entries())
     }
 
