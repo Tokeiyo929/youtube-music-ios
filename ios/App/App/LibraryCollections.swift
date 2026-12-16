@@ -25,39 +25,31 @@ struct HistoryPage: View {
             let title = track.map { player.displayName(for: $0) } ?? titles[bvid] ?? bvid
             return (title: title, artist: track?.artist ?? "")
         }
-        // 203's sweep list, newest-first like the history itself; entries
-        // order keeps the batch removal and the 已选 counter aligned.
-        let checked = entries.filter { selection.contains($0) }
+        let checked = matches.filter { selection.contains($0) }
 
         NavigationStack {
             List {
-                if isSelecting {
-                    // 203: selection flattens the whole history into one
-                    // tappable list — buckets and search are a browsing
-                    // aid, not a picking aid, so they step aside here.
-                    ForEach(entries, id: \.self) { bvid in
-                        selectRow(bvid, title: titles[bvid])
-                    }
-                } else {
-                    if player.isWatchHistoryPaused {
-                        Label("历史记录已暂停", systemImage: "pause.circle")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if term.isEmpty {
-                        ForEach(groups) { group in
-                            Section(group.label) {
-                                ForEach(group.bvids, id: \.self) { bvid in
-                                    historyRow(bvid, title: titles[bvid], cover: covers[bvid])
-                                }
+                if player.isWatchHistoryPaused {
+                    Label("历史记录已暂停", systemImage: "pause.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                if term.isEmpty {
+                    ForEach(groups) { group in
+                        Section(group.label) {
+                            ForEach(group.bvids, id: \.self) { bvid in
+                                historyRow(bvid, title: titles[bvid], cover: covers[bvid])
                             }
                         }
-                    } else {
-                        ForEach(matches, id: \.self) { bvid in
-                            historyRow(bvid, title: titles[bvid], cover: covers[bvid])
-                        }
+                    }
+                } else {
+                    ForEach(matches, id: \.self) { bvid in
+                        historyRow(bvid, title: titles[bvid], cover: covers[bvid])
                     }
                 }
+            }
+            .onChange(of: matches) { _, visible in
+                if isSelecting { selection.formIntersection(visible) }
             }
             .listStyle(.plain)
             .overlay {
@@ -88,7 +80,7 @@ struct HistoryPage: View {
                         }
                         .buttonStyle(.bordered)
                         .disabled(checked.isEmpty)
-                        Button {
+                        Button(role: .destructive) {
                             player.removePlayHistoryBatch(checked)
                             exitSelection()
                         } label: {
@@ -111,7 +103,7 @@ struct HistoryPage: View {
                         Button("取消") { exitSelection() }
                     } else {
                         Button("选择") { isSelecting = true }
-                            .disabled(entries.isEmpty)
+                            .disabled(matches.isEmpty)
                     }
                 }
                 if !isSelecting {
@@ -137,7 +129,7 @@ struct HistoryPage: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    if !isSelecting { Button("完成") { dismiss() } }
                 }
             }
             #if DEBUG
@@ -149,13 +141,13 @@ struct HistoryPage: View {
                 // drill-pair pattern as the 201/202 playlist sheets.
                 if player.harnessHistoryBatchDrill, selection.isEmpty {
                     isSelecting = true
-                    selection = Set(entries.prefix(2))
+                    selection = Set(matches.prefix(2))
                     player.harnessHistoryBatchDrill = false
                 }
             }
             .onChange(of: player.harnessHistoryBatchFire) { _, fire in
                 if fire, isSelecting {
-                    player.removePlayHistoryBatch(entries.filter { selection.contains($0) })
+                    player.removePlayHistoryBatch(checked)
                     player.harnessHistoryBatchFire = false
                 }
             }
@@ -163,7 +155,7 @@ struct HistoryPage: View {
             // batch like through the same likeHistoryBvids as the bar.
             .onChange(of: player.harnessHistoryLikeFire) { _, fire in
                 if fire, isSelecting {
-                    player.likeHistoryBvids(entries.filter { selection.contains($0) })
+                    player.likeHistoryBvids(checked)
                     player.harnessHistoryLikeFire = false
                 }
             }
@@ -174,47 +166,30 @@ struct HistoryPage: View {
     @ViewBuilder
     private func historyRow(_ bvid: String, title: String?, cover: String?) -> some View {
         let cid = player.recentParts[bvid]
+        let checked = Binding<Bool>(
+            get: { selection.contains(bvid) },
+            set: { value in
+                if value { selection.insert(bvid) } else { selection.remove(bvid) }
+            }
+        )
         if let index = player.libraryIndex(bvid: bvid, cid: cid) {
+            let interaction: QueueRow.Interaction = isSelecting
+                ? .select(checked: checked.wrappedValue, toggle: { checked.wrappedValue.toggle() })
+                : .collection
             QueueRow(index: index, icon: "clock.arrow.circlepath", highlightsPlaying: true,
-                     isLibraryTrack: true, interaction: .collection,
-                     removeFromHistory: { player.removePlayHistory(bvid: bvid) })
+                     isLibraryTrack: true, interaction: interaction,
+                     removeFromHistory: isSelecting ? nil : { player.removePlayHistory(bvid: bvid) })
         } else {
             let item = BiliSearchItem(bvid: bvid, title: title ?? bvid, author: "",
                                       durationSeconds: 0, pic: cover.flatMap(BiliSearch.httpsPic), play: 0)
             let current = player.track.bvid == bvid && (cid == nil || cid == player.track.cid)
-            CollectionTrackRow(item: item, isCurrent: current,
+            CollectionTrackRow(item: item, isCurrent: current, selection: isSelecting ? checked : nil,
                                removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
                 await player.playSearchResult(item, knownCID: cid, album: "播放历史")
             }, remove: {
                 player.removePlayHistory(bvid: bvid)
             })
         }
-    }
-
-    /// 203's selection row: tapping toggles the checkmark instead of
-    /// playing; the play affordances stay out of the way while picking.
-    private func selectRow(_ bvid: String, title: String?) -> some View {
-        let on = selection.contains(bvid)
-        return Button {
-            if on {
-                selection.remove(bvid)
-            } else {
-                selection.insert(bvid)
-            }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(on ? Color.accentColor : Color.secondary)
-                Text(title ?? bvid)
-                    .font(.body)
-                    .lineLimit(1)
-                Spacer()
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel((on ? "取消选择 " : "选择 ") + (title ?? bvid))
     }
 
     private func exitSelection() {
@@ -289,6 +264,7 @@ private struct CollectionTrackRow: View {
     @State private var pending = false
     let item: BiliSearchItem
     let isCurrent: Bool
+    var selection: Binding<Bool>? = nil
     let removeTitle: String
     let removeIcon: String
     let play: @MainActor () async -> Void
@@ -297,10 +273,12 @@ private struct CollectionTrackRow: View {
     var body: some View {
         let title = item.title
         let isActive = isCurrent && !player.queue.isEmpty
-        let isWaiting = pending && !isActive
+        let isWaiting = pending && !isActive && selection == nil
         HStack(spacing: 6) {
             Button {
-                if isActive {
+                if let selection {
+                    selection.wrappedValue.toggle()
+                } else if isActive {
                     player.togglePlayback()
                 } else {
                     pending = true
@@ -311,6 +289,10 @@ private struct CollectionTrackRow: View {
                 }
             } label: {
                 HStack(spacing: 12) {
+                    if let selection {
+                        Image(systemName: selection.wrappedValue ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(selection.wrappedValue ? Color.primary : Color.secondary)
+                    }
                     CachedArtwork(url: item.pic) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
@@ -336,7 +318,7 @@ private struct CollectionTrackRow: View {
                     Spacer(minLength: 0)
                     if isWaiting {
                         ProgressView()
-                    } else if isActive {
+                    } else if isActive && selection == nil {
                         CurrentTrackIndicator()
                     }
                 }
@@ -345,20 +327,23 @@ private struct CollectionTrackRow: View {
             }
             .buttonStyle(.plain)
             .disabled(isWaiting)
-            .accessibilityHint(isActive && player.isPlaying ? "暂停" : "播放")
+            .accessibilityHint(selection == nil ? (isActive && player.isPlaying ? "暂停" : "播放") : "切换选择")
+            .accessibilityAddTraits(selection?.wrappedValue == true ? .isSelected : [])
 
-            Menu {
-                removeAction
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if selection == nil {
+                Menu {
+                    removeAction
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("\(title)的更多操作")
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("\(title)的更多操作")
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            removeAction
+            if selection == nil { removeAction }
         }
     }
 

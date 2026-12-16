@@ -790,7 +790,7 @@ struct QueueRow: View {
         }
         .buttonStyle(.plain)
         .disabled(isReordering)
-        .accessibilityAddTraits(isCurrent || isChecked ? .isSelected : [])
+        .accessibilityAddTraits((isSelecting ? isChecked : isCurrent) ? .isSelected : [])
     }
 
     @ViewBuilder
