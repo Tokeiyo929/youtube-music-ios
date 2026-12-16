@@ -22,13 +22,20 @@ struct PlaylistsView: View {
     }
 
     var body: some View {
-        List {
-            PlaylistsSection(isReordering: isReordering) { openedPlaylist = $0 }
-        }
-        .listStyle(.plain)
-        .overlay {
-            if player.playlists.isEmpty {
-                ContentUnavailableView("暂无歌单", systemImage: "music.note.list")
+        // feat 219 网格列数要真实容器宽:GeometryReader 喂
+        // playlistGridColumns(width:) 纯函数,首帧零宽回落两列 (钉测
+        // nil/哨兵同门),第二帧摆到真实列数。
+        GeometryReader { proxy in
+            List {
+                PlaylistsSection(isReordering: isReordering,
+                                 isGrid: player.playlistViewModeIsGrid,
+                                 containerWidth: proxy.size.width) { openedPlaylist = $0 }
+            }
+            .listStyle(.plain)
+            .overlay {
+                if player.playlists.isEmpty {
+                    ContentUnavailableView("暂无歌单", systemImage: "music.note.list")
+                }
             }
         }
         .navigationTitle("歌单")
@@ -50,6 +57,18 @@ struct PlaylistsView: View {
                 }
                 .disabled(pageRowNames.count < 2)
             }
+            // feat 219 显示模式切换:网格里拖不动行,切模式时顺手退出
+            // 重排,免得 editMode 空转挂着。
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    if isReordering { isReordering = false }
+                    player.togglePlaylistViewMode()
+                } label: {
+                    Label(player.playlistViewModeIsGrid ? "列表视图" : "网格视图",
+                          systemImage: player.playlistViewModeIsGrid ? "list.bullet" : "square.grid.2x2")
+                }
+                .labelStyle(.iconOnly)
+            }
         }
         .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
         .onAppear {
@@ -58,6 +77,19 @@ struct PlaylistsView: View {
             if player.harnessReorderOut.isEmpty {
                 player.harnessReorderOut = pageRowNames.joined(separator: "|")
             }
+            if player.harnessGridOut.isEmpty {
+                player.harnessGridOut = player.playlistViewModeIsGrid ? "grid" : "list"
+            }
+        }
+        .onChange(of: player.harnessGridFire) { _, fire in
+            // 211 火种同门:「toggle」消费走 togglePlaylistViewMode 真路径
+            // (工具栏切换钮同门),回显 Fired=fire 串、Out 重写反映切换后
+            // 的模式,同刻清空防重复。
+            guard !fire.isEmpty else { return }
+            player.togglePlaylistViewMode()
+            player.harnessGridFired = fire
+            player.harnessGridOut = player.playlistViewModeIsGrid ? "grid" : "list"
+            player.harnessGridFire = ""
         }
         .onChange(of: player.harnessReorderFire) { _, fire in
             // 211 火种同门:「from|to」行索引消费走 reorderPlaylistPage
@@ -258,10 +290,20 @@ private struct PlaylistsSection: View {
     // ungrouped section's rows are draggable (groups keep their menu's
     // up/down moves), so the gate lives on this one ForEach.
     let isReordering: Bool
+    // feat 219: 网格模式下分组块与未分组区都换 tile 面,拖动 (onMove)
+    // 只挂在列表分支上,网格分支天然不可拖。
+    let isGrid: Bool
+    let containerWidth: Double?
     let onOpen: (String) -> Void
     @State private var renamingGroup = ""
     @State private var renameDraft = ""
     @State private var isRenamingGroup = false
+
+    /// 列数走 playlistGridColumns 纯函数,GeometryReader 首帧零宽
+    /// (非正) 回落两列,第二帧摆正。
+    private var gridColumns: Int {
+        PlaybackState.playlistGridColumns(width: containerWidth)
+    }
 
     var body: some View {
         let partition = PlaybackState.playlistGroupsPartition(
@@ -272,8 +314,12 @@ private struct PlaylistsSection: View {
         Group {
             ForEach(partition.grouped, id: \.group) { block in
                 Section {
-                    ForEach(block.names, id: \.self) { name in
-                        PlaylistRow(name: name) { onOpen(name) }
+                    if isGrid {
+                        PlaylistGridTiles(names: block.names, columns: gridColumns)
+                    } else {
+                        ForEach(block.names, id: \.self) { name in
+                            PlaylistRow(name: name) { onOpen(name) }
+                        }
                     }
                 } header: {
                     Text(block.group)
@@ -329,13 +375,17 @@ private struct PlaylistsSection: View {
                         names: partition.ungrouped,
                         pinned: Set(PinnedPlaylistStore.pinnedNames()),
                         order: player.playlistPageOrder)
-                    ForEach(display, id: \.self) { name in
-                        PlaylistRow(name: name) { onOpen(name) }
+                    if isGrid {
+                        PlaylistGridTiles(names: display, columns: gridColumns)
+                    } else {
+                        ForEach(display, id: \.self) { name in
+                            PlaylistRow(name: name) { onOpen(name) }
+                        }
+                        .onMove(perform: isReordering ? { offsets, destination in
+                            guard let from = offsets.first else { return }
+                            player.reorderPlaylistPage(from: from, to: destination)
+                        } : nil)
                     }
-                    .onMove(perform: isReordering ? { offsets, destination in
-                        guard let from = offsets.first else { return }
-                        player.reorderPlaylistPage(from: from, to: destination)
-                    } : nil)
                 }
             }
         }
@@ -569,9 +619,12 @@ private struct PlaylistCover: View {
     /// Rows wear the compact 34pt tile; the detail header scales the same
     /// collage up (YTM's playlist page hero).
     var size: CGFloat = 34
+    /// feat 219 网格 tile: 占满列宽的方形 (aspectRatio 撑) 而非定宽,
+    /// 圆角定死 12 (stretch 态没有 size 可乘);既有行调用默认不变。
+    var stretch = false
 
     var body: some View {
-        Group {
+        let base = Group {
             if covers.isEmpty {
                 Image(systemName: "music.note.list")
                     .font(size >= 64 ? .largeTitle : .body)
@@ -589,9 +642,73 @@ private struct PlaylistCover: View {
                 }
             }
         }
-        .frame(width: size, height: size)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: size * 0.18))
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.18))
+        if stretch {
+            base
+                .aspectRatio(1, contentMode: .fit)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+        } else {
+            base
+                .frame(width: size, height: size)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: size * 0.18))
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.18))
+        }
+    }
+}
+
+/// feat 219 歌单页网格 tile 面: 与行视图同门——PlaylistCover 拼贴 +
+/// 标题 + 首数,行点击 onOpen 打开详情;网格分支没有 onMove,重排钮在
+/// 网格态本就拖不动 (视图切回列表才可拖)。tile 伪装成列表行的翻版:
+/// cover 拉满列宽,标题两行封顶,首数 caption 小字。
+private struct PlaylistGridTiles: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let names: [String]
+    let columns: Int
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14),
+                                 count: max(columns, 1)),
+                  spacing: 18) {
+            ForEach(names, id: \.self) { name in
+                PlaylistGridTile(name: name)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+private struct PlaylistGridTile: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let name: String
+
+    var body: some View {
+        let tracks = player.playlistTracks(name: name)
+        let covers = player.playlistCoverURL(for: name).map { [$0] }
+            ?? tracks.prefix(4).map(\.artworkURL)
+        // 行点击走同一 openedPlaylist 通道,详情页复用;
+        // YTM 网格卡无菜单,长按面留给列表视图。
+        NavigationLink {
+            PlaylistDetailView(name: name)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                PlaylistCover(covers: covers, stretch: true)
+                HStack(spacing: 5) {
+                    Text(name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(2)
+                    if player.isPlaylistPinned(name) {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundStyle(Color.secondary)
+                    }
+                }
+                Text("\(tracks.count) 首")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 

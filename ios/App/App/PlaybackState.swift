@@ -1577,6 +1577,16 @@ struct PlaybackState {
         return moved == display ? nil : moved
     }
 
+    /// 歌单页网格视图 (feat 219) 的 tile 列数:宽容器 (iPad 分栏 pane、
+    /// 大横屏) 三列,其余两列。门语义是 >= 600 → 3——恰好 600 落宽侧,
+    /// 599 落窄侧。nil (宽度尚未测量)、非有限值 (NaN/∞,GeometryReader
+    /// 首帧的哨兵) 与非正值一律回落两列,和 CGFloat 转换铁律同门:core
+    /// 收 Double?,视图在调用点喂 proxy.size.width。
+    static func playlistGridColumns(width: Double?) -> Int {
+        guard let width, width.isFinite, width >= 600 else { return 2 }
+        return 3
+    }
+
     /// 组内播放's wanted-list (feat 81): one playlist group's members'
     /// tracks flattened in page order — the playlists array's own order,
     /// the same order the section renders — with each member keeping its

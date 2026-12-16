@@ -146,6 +146,7 @@ struct CorePlaybackTests {
         artistGroupChecks()
         playlistGroupChecks()
         playlistPageReorderChecks()
+        playlistGridColumnsChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -4457,6 +4458,21 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: 1, to: 5) == nil, "a destination past the tail's edge stays inert")
         precondition(PlaybackState.playlistPageMovedOrder(names: names, pinned: pinned, order: [], from: -1, to: 1) == nil, "a negative source stays inert")
         precondition(PlaybackState.playlistPageMovedOrder(names: [], pinned: [], order: [], from: 0, to: 0) == nil, "an empty page never moves")
+    }
+
+    /// 歌单页网格视图 (feat 219) 的列数分段:门语义 >= 600 → 3,门两侧
+    /// 各钉一侧 (600 恰落宽侧、599.5 落窄侧);nil / NaN / ∞ / 非正值
+    /// 全部回落两列,GeometryReader 首帧的哨兵永远拿不到三列。
+    static func playlistGridColumnsChecks() {
+        precondition(PlaybackState.playlistGridColumns(width: 390) == 2, "an iPhone-width pane stays two columns")
+        precondition(PlaybackState.playlistGridColumns(width: 768) == 3, "an iPad-width pane widens to three columns")
+        precondition(PlaybackState.playlistGridColumns(width: 599.5) == 2, "just under the gate stays two columns")
+        precondition(PlaybackState.playlistGridColumns(width: 600) == 3, "exactly at the gate lands on the wide side")
+        precondition(PlaybackState.playlistGridColumns(width: nil) == 2, "an unmeasured width falls back to two columns")
+        precondition(PlaybackState.playlistGridColumns(width: Double.nan) == 2, "a NaN sentinel never widens the grid")
+        precondition(PlaybackState.playlistGridColumns(width: Double.infinity) == 2, "an infinite sentinel never widens the grid")
+        precondition(PlaybackState.playlistGridColumns(width: 0) == 2, "a zero width falls back to two columns")
+        precondition(PlaybackState.playlistGridColumns(width: -40) == 2, "a negative width falls back to two columns")
     }
 
     /// 歌单分组绑定 store (LocalPlaylistGroupStore, feat 80): blank

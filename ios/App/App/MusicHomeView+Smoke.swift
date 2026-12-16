@@ -1181,6 +1181,14 @@ extension MusicHomeView {
             // ack)。
             print("HARNESS favSyncsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFavSyncProbe() }
+        }, gridProbe: {
+            // 219-grid (feat 219 歌单页网格视图切换) 尾窗: 218 移交链尾后的
+            // 免挂流呈现态窗——fire 消费走 togglePlaylistViewMode 真路径
+            // (工具栏切换钮同门); 拍1 开页面证列表态 gridOut=list, 拍2
+            // fire 切网格证 gridOut=grid2×2 并回显 Fired。门走 218 restored
+            // marker (双门分离铁律, 不吃 218 的 ack)。
+            print("HARNESS gridProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runGridProbe() }
         })
     }
 
@@ -8036,7 +8044,62 @@ extension MusicHomeView {
         let allCleared = player.harnessFavSyncOut.isEmpty && player.harnessFavSyncFired.isEmpty && player.harnessFavSyncFire.isEmpty && LocalFavSubStore.all().isEmpty && !player.playlists.contains { $0.name == "RzAlpha" || $0.name == "RzBravo" }
         player.note("favsyncs probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "218-favsyncs-restored")
-        // Single finisher rule: chain tail moved here from 217.
+        // Single finisher rule: chain tail moved to 219 (gridProbe).
+    }
+
+    // 219-grid: 歌单页网格视图切换的净零尾窗——呈现态先归零 + 显示模式
+    // 落盘先归列表 (harnessClearGrid 跨 launch 残留教训), 拍1 开页面证
+    // 列表态 Out=list (onAppear 首写), 拍2 fire「toggle」证真路径切网格
+    // (togglePlaylistViewMode 与工具栏切换钮同门) Out 翻转 grid + Fired
+    // 回显 + fireCleared; 还原关 sheet + harnessClearGrid 归列表 + 三键
+    // 清零 allCleared。门走 218 restored marker (双门分离铁律, 不吃 218
+    // 的 ack)。免挂流呈现态窗。
+    func runGridProbe() async {
+        print("HARNESS gridProbe: waiting for 218 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("218-favsyncs-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 显示模式与三键先归零再开拍 (持久态种子教训)。
+        player.harnessClearGrid()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 开歌单页, onAppear 首写列表态基线。
+        player.presentedSheet = .playlistsPage
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outA = player.harnessGridOut
+        let baseOK = outA == "list"
+        player.note("grid page out=" + outA + " baseOK=" + String(baseOK) + " expected list")
+        TestHarness.writeMarker(mode: "smoke", name: "219-grid")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("219-grid") { cont.resume() }
+        }
+        // 拍2: fire「toggle」切网格——消费走 togglePlaylistViewMode 真路径,
+        // Fired 回显后 Out 无条件重写翻转为 grid (当面切换)。
+        player.harnessGridFire = "toggle"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessGridOut
+        let firedB = player.harnessGridFired
+        let fireClearedB = player.harnessGridFire.isEmpty
+        let flipOK = outB == "grid"
+        player.note("grid toggled out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " flipOK=" + String(flipOK) + " expected grid")
+        TestHarness.writeMarker(mode: "smoke", name: "219-grid-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("219-grid-2") { cont.resume() }
+        }
+        // 还原: 关 sheet + 显示模式归列表 + 三键清零 (链尾 contract: 收笔
+        // 时呈现栈排空)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessClearGrid()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessGridOut.isEmpty && player.harnessGridFired.isEmpty && player.harnessGridFire.isEmpty && !player.playlistViewModeIsGrid
+        player.note("grid probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "219-grid-restored")
+        // Single finisher rule: chain tail moved here from 218.
         TestHarness.finishSmoke()
     }
 

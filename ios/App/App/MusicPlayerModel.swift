@@ -2997,6 +2997,19 @@ final class MusicPlayerModel {
         refreshPlaylists()
     }
 
+    // MARK: feat 219 歌单页显示模式
+    /// 歌单页的网格/列表切换 (feat 219): 一个布尔落 UserDefaults,重启
+    /// 后沿用上次的面。切换统一走 togglePlaylistViewMode,在那里记
+    /// note;列数由视图侧的 playlistGridColumns(width:) 分段。
+    private(set) var playlistViewModeIsGrid: Bool =
+        UserDefaults.standard.bool(forKey: "playlistViewModeIsGrid")
+
+    func togglePlaylistViewMode() {
+        playlistViewModeIsGrid.toggle()
+        UserDefaults.standard.set(playlistViewModeIsGrid, forKey: "playlistViewModeIsGrid")
+        note(playlistViewModeIsGrid ? "playlist page switched to grid" : "playlist page switched to list")
+    }
+
     private func insertQueueRows(_ rows: [DemoTrack], next: Bool = false, selectInserted: Bool = false) {
         guard !rows.isEmpty else { return }
         let index = next ? (PlaybackState.insertNextPosition(count: queue.count, playing: queueIndex) ?? queue.count)
@@ -4824,6 +4837,29 @@ final class MusicPlayerModel {
         harnessReorderOut = ""
         harnessReorderFired = ""
         print("HARNESS playlist page order cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 219 歌单页显示模式 harness 键
+    /// harnessGridFire: 烟窗写入的「toggle」火种,歌单页 onChange 消费
+    /// 走 togglePlaylistViewMode 真路径 (工具栏切换钮同门) 并回报
+    /// Fired=fire 串;Out: 当前模式回写「grid」/「list」,onAppear 空
+    /// 时首写、fire 后无条件重写,重呈现不翻旧账 (214 同门)。fire 写入
+    /// 后同刻清空防重复 (211 火种同门)。
+    var harnessGridFire = ""
+    var harnessGridOut = ""
+    var harnessGridFired = ""
+
+    /// 219 跨 launch 残留防御: 显示模式落盘归列表 (私有 setter 同体,
+    /// 不走 toggle 免得记一条还原 note) + 三键清零,烟窗还原用本门。
+    func harnessClearGrid() {
+        if playlistViewModeIsGrid {
+            playlistViewModeIsGrid = false
+            UserDefaults.standard.set(false, forKey: "playlistViewModeIsGrid")
+        }
+        harnessGridFire = ""
+        harnessGridOut = ""
+        harnessGridFired = ""
+        print("HARNESS playlist view mode cleared"); fflush(stdout)
     }
 
     func seekToLyric(seconds: Double) {
