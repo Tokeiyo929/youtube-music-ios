@@ -19,11 +19,12 @@ enum QuickActionRoute {
         NotificationCenter.default.post(name: notification, object: type)
     }
 
-    /// 把快捷动作 type 分流到 sheet (open 类目标只前台化, App 本体
-    /// 就是正在播放页, 无需额外动作)。
+    /// 把快捷动作 type 分流到 sheet (open 类目标只前台化: 主屏 tab 结构
+    /// 下正在播放页是 cover 呈现, isPlayerPresented 即前台化开关)。
     @MainActor
     static func route(_ type: String?, into player: MusicPlayerModel) {
         switch type?.lowercased() {
+        case "youtubemusic.open": player.isPlayerPresented = true
         case "youtubemusic.queue": player.presentedSheet = .queue
         case "youtubemusic.search": player.isSearchPresented = true
         default: break

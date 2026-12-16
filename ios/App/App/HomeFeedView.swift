@@ -39,6 +39,9 @@ struct HomeFeedView: View {
         let title: String
         let colors: [Color]
         let enabled: Bool
+        /// 换一批 affordance (feat 253): non-nil renders the reroll button
+        /// on the tile. Stored default keeps existing call sites compiling.
+        let shuffle: (() -> Void)? = nil
         let action: () -> Void
     }
 
@@ -93,12 +96,14 @@ struct HomeFeedView: View {
         let tiles = [
             RadioTile(id: "daily", title: "每日混合",
                       colors: [Color(red: 0.29, green: 0.36, blue: 0.85), Color(red: 0.55, green: 0.28, blue: 0.78)],
-                      enabled: true) {
+                      enabled: true,
+                      shuffle: { player.reshuffleDailyMix() }) {
                 Task { await player.playDailyMix() }
             },
             RadioTile(id: "supermix", title: "超级混合",
                       colors: [Color(red: 0.76, green: 0.22, blue: 0.35), Color(red: 0.86, green: 0.44, blue: 0.16)],
-                      enabled: true) {
+                      enabled: true,
+                      shuffle: { player.rerollSupermix() }) {
                 Task { await player.playSupermix() }
             },
             RadioTile(id: "hot", title: "热门歌曲",
@@ -127,6 +132,21 @@ struct HomeFeedView: View {
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
                             Spacer()
+                            if let shuffle = tile.shuffle {
+                                // 换一批 (feat 253, YTM tile 的 refresh): 内层
+                                // Button 命中区独占, 外层播卡不误触。重排走
+                                // model 计数器, 池内容即换。
+                                Button {
+                                    shuffle()
+                                } label: {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.85))
+                                        .padding(7)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("换一批 \(tile.title)")
+                            }
                             Image(systemName: "play.circle.fill")
                                 .font(.system(size: 20))
                                 .foregroundStyle(.white.opacity(0.9))

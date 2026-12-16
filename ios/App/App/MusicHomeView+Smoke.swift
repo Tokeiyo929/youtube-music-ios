@@ -1453,6 +1453,16 @@ extension MusicHomeView {
             // 单点兜底随本 probe 完成路径。
             print("HARNESS signOutProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSignOutProbe() }
+        }, mixRefreshProbe: {
+            // 253-mixrefresh (feat 253 换一批) 尾窗: 252 移交链尾后的免挂流
+            // 首页卡窗——25 窗 supermix 种子法 (点赞+计数两镜像+曲库 fixture),
+            // 拍1 关 player cover 回 home tab 冻结两张混播卡换一批按钮就位;
+            // ack 后重排两池+开 QuickActionRoute.route("youtubemusic.open")
+            // 前台化正在播放 cover 拍路由面 (拍2); 还原净零 (open 旗归 false、
+            // tally 回快照、镜像走 harnessRestoreSupermix)。门走 252 restored
+            // marker, finishSmoke 单点兜底随本 probe 完成路径。
+            print("HARNESS mixRefreshProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runMixRefreshProbe() }
         })
     }
 
@@ -10238,7 +10248,82 @@ extension MusicHomeView {
         print("HARNESS signOutProbe probe: restored hasCredential=\(BiliSessdataKey.value() != nil) signedOut=\(BiliCredentialsSignOut.isSignedOut()) expected=false/false"); fflush(stdout)
         player.note("sign out probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "252-signout-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 251 移交入本 probe 自身完成路径。
+        // 链尾 finishSmoke 移交: 单点兜底铁律, 252 移交入 253-mixrefresh
+        // probe 自身完成路径。
+    }
+
+
+    /// 253-mixrefresh (feat 253 换一批): 主屏两张混播卡 (每日混合/超级混合)
+    /// 的换一批按钮把两条死模型路径 reshuffleDailyMix/rerollSupermix 接上
+    /// UI, 附带 youtubemusic.open 快捷动作路由补面。等 252 的 restored
+    /// marker (双门深锚), 种子复用 25 窗 supermix 法 (点赞+计数两镜像,
+    /// 曲库 fixture 供 catalogBvids), 拍前/拍后双池计数与 roll 计数器
+    /// 1/1 bump——序变是数据依存概率面, note 只报事实不 precondition。
+    /// 拍1 关 player cover 回 home tab 冻结两卡换一批按钮就位; 拍2
+    /// QuickActionRoute.route("youtubemusic.open") 前台化正在播放 cover。
+    /// 还原净零: open 旗归 false、tally store 回快照、镜像走
+    /// harnessRestoreSupermix (双 roll 计数器归零, 内存态跨 launch 自灭)。
+    /// 链尾: finishSmoke 由 252 移交入本 probe。
+    func runMixRefreshProbe() async {
+        print("HARNESS mixRefreshProbe: waiting for 252 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("252-signout-restored", retries: 7200) { cont.resume() }
+        }
+        if player.isPlayerPresented {
+            player.isPlayerPresented = false
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        let preTab = player.selectedTab
+        let likedBvid = player.queue.first?.bvid ?? player.libraryTracks.first?.bvid ?? ""
+        guard !likedBvid.isEmpty else {
+            print("HARNESS mixRefreshProbe: no seed bvid in queue/library, aborting"); fflush(stdout)
+            return
+        }
+        let wasLiked = player.likedBvids.contains(likedBvid)
+        let oldTally = UserDefaults.standard.object(forKey: LocalPlayCounter.storageKey)
+        let oldCounts = player.playCounts
+        player.harnessSeedSupermix(likedBvid: likedBvid, tallyBvid: likedBvid, tallyCount: 7)
+        let preDaily = player.dailyMixBvids
+        let preSuper = player.supermixBvids
+        player.reshuffleDailyMix()
+        player.rerollSupermix()
+        let postDaily = player.dailyMixBvids
+        let postSuper = player.supermixBvids
+        player.note("mix refresh probe seeded daily=\(preDaily.count) super=\(preSuper.count) after=\(postDaily.count)/\(postSuper.count) rolls=\(player.mixReshuffles)/\(player.supermixRolls) dailyMoved=\(preDaily != postDaily) superMoved=\(preSuper != postSuper) expected=1/1 nonempty")
+        player.selectedTab = .home
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        print("HARNESS mixRefreshProbe: feed up tab=\(player.selectedTab), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "253-mixrefresh")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("253-mixrefresh") { cont.resume() }
+        }
+        // 拍2: 快捷动作 youtubemusic.open 正在播放 → 前台化 cover 呈现,
+        // 截图面 = home tab 上盖着正在播放页 (路由判据挂本地旗不赌呈现腿)。
+        QuickActionRoute.route("youtubemusic.open", into: player)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("mix refresh probe quickaction open presented=\(player.isPlayerPresented) expected=true")
+        print("HARNESS mixRefreshProbe: open routed presented=\(player.isPlayerPresented), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "253-mixrefresh-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("253-mixrefresh-2") { cont.resume() }
+        }
+        // 还原净零: open 旗归 false → tally store 先回快照 (store 层),
+        // 点赞/计数镜像走 model harness 方法 (双 roll 计数器归零), tab 回
+        // 拍前形状。
+        player.isPlayerPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        if let oldTally {
+            UserDefaults.standard.set(oldTally, forKey: LocalPlayCounter.storageKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: LocalPlayCounter.storageKey)
+        }
+        player.harnessRestoreSupermix(likedBvid: likedBvid, wasLiked: wasLiked, mirrorCounts: oldCounts)
+        player.selectedTab = preTab
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS mixRefreshProbe: restored rolls=\(player.mixReshuffles)/\(player.supermixRolls) tab=\(player.selectedTab) presented=\(player.isPlayerPresented)"); fflush(stdout)
+        player.note("mix refresh probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "253-mixrefresh-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 252 移交入本 probe 自身完成路径。
         TestHarness.finishSmoke()
     }
 

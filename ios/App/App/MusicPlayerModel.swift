@@ -1546,14 +1546,15 @@ final class MusicPlayerModel {
     /// error, the same class as 7ef11eb), so the model owns the revert.
     /// The caller passes the captured pre-state: the like un-toggles only
     /// if the seed added it (a like is its own inverse), both count
-    /// mirrors reinstate the saved snapshot, and the roll counter returns
-    /// to zero.
+    /// mirrors reinstate the saved snapshot, and both roll counters return
+    /// to zero (supermixRolls and 253's mixReshuffles are in-memory).
     func harnessRestoreSupermix(likedBvid: String, wasLiked: Bool,
                                 mirrorCounts: [String: Int]) {
         if !wasLiked && likedBvids.contains(likedBvid) { LocalLikeStore.toggle(likedBvid) }
         likedBvids = LocalLikeStore.liked()
         playCounts = mirrorCounts
         supermixRolls = 0
+        mixReshuffles = 0
     }
 
 
