@@ -1243,6 +1243,32 @@ final class MusicPlayerModel {
         print("HARNESS liked queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// feat 252 (退出登录): 凭据清场走 core BiliCredentialsSignOut.perform
+    /// (清 SESSDATA/bili_jct 两键 + 落旗), 账号页凭据行由 refresh() 重读翻面。
+    /// 退出后烘焙种子被旗门静默, 重新持有凭据只能走 save 非空路径。
+    func signOutBiliCredentials() {
+        let hadAny = BiliCredentialsSignOut.perform()
+        note("bili sign out cleared=" + String(hadAny))
+    }
+
+    /// smoke 尾窗回种凭据: 非空 save 自动清旗, 装机种子门随之解除。
+    /// 纯本地 UserDefaults 窗, 无网络腿。
+    func harnessSignInCredentials(sessdata: String, jct: String) {
+        BiliSessdataKey.save(sessdata)
+        BiliJctKey.save(jct)
+        note("bili credentials reseeded")
+    }
+
+    /// smoke 尾窗净零还原: 键归 absent + 旗清, 回 -autoSmoke 车道无凭据
+    /// 无旗的出厂形状。退出后旗已落, 空字符串 save 不会清旗 (只删键),
+    /// 所以还原必须直走 removeObject + clearFlag。
+    func harnessClearBiliCredentials() {
+        UserDefaults.standard.removeObject(forKey: BiliSessdataKey.storageKey)
+        UserDefaults.standard.removeObject(forKey: BiliJctKey.storageKey)
+        BiliCredentialsSignOut.clearFlag()
+        note("bili credentials cleared to unsigned shape")
+    }
+
     /// Test-only seed for 201-playlist-move: four rows with DISTINCT
     /// bvids — the playlist move is bvid-keyed, so shared-bvid rows would
     /// dedupe and break the A=3/B=1 seed shape (the liked queue's three

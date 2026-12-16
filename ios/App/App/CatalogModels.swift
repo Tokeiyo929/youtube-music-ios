@@ -1912,6 +1912,9 @@ enum BiliBakedCredentials {
         guard !raw.isEmpty, !raw.hasPrefix("__BILI_BAKED") else { return false }
         let arguments = ProcessInfo.processInfo.arguments
         guard !arguments.contains("-autoSmoke"), !arguments.contains("-autoTest") else { return false }
+        // feat 252 (退出登录): 旗真即烘焙种子永久静默——退出后装机即登录
+        // 不再复活, 重新持有凭据由两键 save 非空自动清旗。
+        guard !BiliCredentialsSignOut.isSignedOut(defaults: defaults) else { return false }
         guard defaults.string(forKey: storageKey) == nil else { return false }
         defaults.set(raw, forKey: storageKey)
         return true
@@ -1933,6 +1936,9 @@ enum BiliSessdataKey {
             defaults.removeObject(forKey: storageKey)
         } else {
             defaults.set(normalized, forKey: storageKey)
+            // feat 252: 非空保存=重新持有凭据, 解除种子封锁 (手贴/扫码/
+            // harness 回种三条路共用)。
+            BiliCredentialsSignOut.clearFlag(defaults: defaults)
         }
     }
 
@@ -1968,6 +1974,8 @@ enum BiliJctKey {
             defaults.removeObject(forKey: storageKey)
         } else {
             defaults.set(normalized, forKey: storageKey)
+            // feat 252: 同 BiliSessdataKey.save, 非空保存自动解除种子封锁。
+            BiliCredentialsSignOut.clearFlag(defaults: defaults)
         }
     }
 
@@ -1978,6 +1986,36 @@ enum BiliJctKey {
             s = String(s.dropFirst("bili_jct=".count)).trimmingCharacters(in: .whitespaces)
         }
         return s
+    }
+}
+
+/// feat 252 (退出登录): 凭据清场与装机种子旗。perform 清 SESSDATA/bili_jct
+/// 两键并落旗——旗真后 BiliBakedCredentials.seedIfEmpty 恒不回播, 退出后
+/// 烘焙种子不再复活。旗的唯一下行口是「重新持有凭据」: 两键 save 非空
+/// 自动清旗 (手贴/扫码/harness 回种三条路共用), 空保存不翻旗。旗本身是
+/// 普通 Bool 键, 无凭据时为惰性残留, 读侧零感知。
+enum BiliCredentialsSignOut {
+    static let flagKey = "bili_credentials_signed_out"
+
+    static func isSignedOut(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: flagKey)
+    }
+
+    /// 清两键 + 落旗。绕开 save (save 非空会清旗) 直接 removeObject,
+    /// 返回退出前是否持有过任一键。
+    @discardableResult
+    static func perform(defaults: UserDefaults = .standard) -> Bool {
+        let hadAny = defaults.string(forKey: BiliSessdataKey.storageKey) != nil
+            || defaults.string(forKey: BiliJctKey.storageKey) != nil
+        defaults.removeObject(forKey: BiliSessdataKey.storageKey)
+        defaults.removeObject(forKey: BiliJctKey.storageKey)
+        defaults.set(true, forKey: flagKey)
+        return hadAny
+    }
+
+    /// 重新持有凭据后解除种子封锁 (净零: 键归 absent, isSignedOut 回 false)。
+    static func clearFlag(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: flagKey)
     }
 }
 

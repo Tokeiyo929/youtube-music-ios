@@ -1443,6 +1443,16 @@ extension MusicHomeView {
             // 还原净零 (删演练歌单+队列回写)。门走 250 restored marker。
             print("HARNESS playlistUndoProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistUndoProbe() }
+        }, signOutProbe: {
+            // 252-signout (feat 252 退出登录) 尾窗: 251 移交链尾后的免挂流
+            // 账号页窗——harnessSignInCredentials 回种凭据 (非空 save 顺带
+            // 证清旗路径) → 开账号页拍凭据行+退出按钮 (拍1); ack 后
+            // signOutBiliCredentials 清两键+落旗, 收页再开页重读翻面拍
+            // 未登录形状 (拍2); 还原净零 (键归 absent+旗清, 回 smoke 车道
+            // 无凭据无旗的出厂形状)。门走 251 restored marker, finishSmoke
+            // 单点兜底随本 probe 完成路径。
+            print("HARNESS signOutProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSignOutProbe() }
         })
     }
 
@@ -10172,7 +10182,63 @@ extension MusicHomeView {
         print("HARNESS playlistUndoProbe probe: restored playlistExists=\(player.playlistTracks(name: seedName).count == 0) rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
         player.note("playlist undo probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "251-playlist-undo-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 250 移交入本 probe 自身完成路径。
+        // 链尾 finishSmoke 移交: 单点兜底铁律, 251 移交入 252-signout
+        // probe 自身完成路径 (105+ 次教训: 只摘调用不写注释)。
+    }
+
+    /// 252-signout: 退出登录净零双拍——251 移交链尾后的免挂流账号页窗。
+    /// harnessSignInCredentials 回种凭据 (非空 save 顺带证清旗路径) →
+    /// 开账号页拍凭据行+退出按钮 (拍1, 行可见性只挂本地 hasCredential
+    /// 读腿, 不赌 nav 网络腿); ack 后 signOutBiliCredentials 清两键+
+    /// 落旗, 收页再开页让 .task refresh 重读翻面拍未登录形状 (拍2, 退出
+    /// 按钮消失); 还原净零 (键归 absent+旗清, 回 -autoSmoke 车道无凭据
+    /// 无旗的出厂形状)。门走 251 restored marker, finishSmoke 单点兜底
+    /// 随本 probe 完成路径。
+    func runSignOutProbe() async {
+        // 链门: 251 的 restored marker (双门分离契约)。
+        print("HARNESS signOutProbe: waiting for 251 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("251-playlist-undo-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 账号页呈现旗跨 launch 不持久; 凭据/旗若跨 launch 残留,
+        // 拍1 回种本身幂等覆盖 (非空 save 同时清旗), 还原段收尾归净零。
+        if player.isAccountPresented {
+            player.isAccountPresented = false
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 拍1: 回种凭据 → 开账号页——refresh() 首读 hasCredential=true,
+        // 退出登录按钮就位。
+        player.harnessSignInCredentials(sessdata: "harness-signout-sessdata", jct: "harness-signout-jct")
+        player.isAccountPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("sign out probe seeded hasCredential=\(BiliSessdataKey.value() != nil) signedOut=\(BiliCredentialsSignOut.isSignedOut()) expected=true/false")
+        TestHarness.writeMarker(mode: "smoke", name: "252-signout")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("252-signout") { cont.resume() }
+        }
+        // 拍2: 退出登录走与 alert 确认同一 signOutBiliCredentials——清两键
+        // +落旗; 收页再开页, .task refresh 重读 hasCredential=false 翻面。
+        player.signOutBiliCredentials()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.isAccountPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.isAccountPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("sign out probe cleared hasCredential=\(BiliSessdataKey.value() != nil) signedOut=\(BiliCredentialsSignOut.isSignedOut()) expected=false/true")
+        TestHarness.writeMarker(mode: "smoke", name: "252-signout-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("252-signout-2") { cont.resume() }
+        }
+        // 还原净零: 收账号页 sheet → 键归 absent+旗清 (空 save 不清旗,
+        // 必须走 harnessClearBiliCredentials)。
+        player.isAccountPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessClearBiliCredentials()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS signOutProbe probe: restored hasCredential=\(BiliSessdataKey.value() != nil) signedOut=\(BiliCredentialsSignOut.isSignedOut()) expected=false/false"); fflush(stdout)
+        player.note("sign out probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "252-signout-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 251 移交入本 probe 自身完成路径。
         TestHarness.finishSmoke()
     }
 

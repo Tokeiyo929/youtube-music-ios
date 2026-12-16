@@ -125,6 +125,7 @@ struct CorePlaybackTests {
         storeDeduplicateChecks()
         localLikeRemoteMergeChecks()
         seedIfEmptyChecks()
+        signOutChecks()
         likeAddChecks()
         playlistPinChecks()
         batchLikeChecks()
@@ -4570,6 +4571,47 @@ struct CorePlaybackTests {
         precondition(BiliBakedCredentials.seedIfEmpty(storageKey: "coretest.seed.b", baked: "", defaults: defaults) == false,
                      "a blank baked value is inert even before the argument gate")
         precondition(defaults.string(forKey: "coretest.seed.b") == nil, "the blank seeding wrote nothing")
+    }
+
+    /// feat 252's sign-out round trip: perform clears both keys and sets
+    /// the flag in one shot (hadAny reports what existed), a non-blank
+    /// save on either key clears the flag again (re-holding credentials
+    /// unblocks the baked seed), and a blank save leaves the flag alone.
+    /// The seedIfEmpty flag-gate branch itself is unreachable in this
+    /// -autoTest process (the argument gate returns first), so the gate
+    /// is pinned through isSignedOut/save wiring instead.
+    static func signOutChecks() {
+        let suite = "coretest.signout.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!BiliCredentialsSignOut.isSignedOut(defaults: defaults), "a fresh store is not signed out")
+
+        precondition(BiliCredentialsSignOut.perform(defaults: defaults) == false, "signing out an empty store reports no held credentials")
+        precondition(BiliCredentialsSignOut.isSignedOut(defaults: defaults), "signing out plants the flag even from empty")
+        precondition(defaults.string(forKey: BiliSessdataKey.storageKey) == nil && defaults.string(forKey: BiliJctKey.storageKey) == nil, "signing out removed nothing but still reported clean")
+
+        defaults.set("sess-a", forKey: BiliSessdataKey.storageKey)
+        defaults.set("jct-b", forKey: BiliJctKey.storageKey)
+        precondition(BiliCredentialsSignOut.perform(defaults: defaults) == true, "signing out a populated store reports held credentials")
+        precondition(defaults.string(forKey: BiliSessdataKey.storageKey) == nil && defaults.string(forKey: BiliJctKey.storageKey) == nil, "signing out clears both credential keys")
+        precondition(BiliCredentialsSignOut.isSignedOut(defaults: defaults), "the flag survives the populated sign-out")
+
+        BiliSessdataKey.save("", defaults: defaults)
+        precondition(BiliCredentialsSignOut.isSignedOut(defaults: defaults), "a blank save keeps the flag planted")
+        BiliJctKey.save("", defaults: defaults)
+        precondition(BiliCredentialsSignOut.isSignedOut(defaults: defaults), "a blank jct save keeps the flag planted")
+
+        BiliJctKey.save("jct-c", defaults: defaults)
+        precondition(!BiliCredentialsSignOut.isSignedOut(defaults: defaults), "a non-blank jct save clears the flag")
+        precondition(defaults.string(forKey: BiliJctKey.storageKey) == "jct-c", "the non-blank save landed its value")
+        BiliSessdataKey.save("sessdata= d", defaults: defaults)
+        precondition(!BiliCredentialsSignOut.isSignedOut(defaults: defaults), "a non-blank sessdata save clears the flag again")
+        precondition(defaults.string(forKey: BiliSessdataKey.storageKey) == "d", "the prefixed paste normalizes before landing")
+
+        BiliCredentialsSignOut.clearFlag(defaults: defaults)
+        precondition(!BiliCredentialsSignOut.isSignedOut(defaults: defaults), "clearing the flag on a flagless store is a no-op")
     }
 
     /// LocalLikeStore.add is the batch like entry: additions land in

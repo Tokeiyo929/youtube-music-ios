@@ -618,6 +618,7 @@ struct AccountView: View {
     @State private var account: BiliNavAccount?
     @State private var loadFailed = false
     @State private var hasCredential = false
+    @State private var confirmSignOut = false
 
     var body: some View {
         NavigationStack {
@@ -692,6 +693,15 @@ struct AccountView: View {
                 } label: {
                     Label("扫码登录", systemImage: "qrcode")
                 }
+                // feat 252: 退出登录——清两键+落旗 (装机种子门), 账号行由
+                // refresh() 重读翻面。凭据不存在时按钮无意义, 不呈现。
+                if hasCredential {
+                    Button(role: .destructive) {
+                        confirmSignOut = true
+                    } label: {
+                        Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                }
             } footer: {
                 Text("SESSDATA 在浏览器登录 B 站后的 Cookie 里。未登录也能浏览，登录后解锁 CC 字幕与评论点赞。")
             }
@@ -717,6 +727,16 @@ struct AccountView: View {
         // 扫码登录确认后返回自动重读身份——不依赖用户记得点「刷新身份」。
         .onChange(of: player.isQRLoginPresented) { _, isPresented in
             if !isPresented { Task { await refresh() } }
+        }
+        // feat 252: 退出登录二次确认——清凭据不可逆, 走 destructive alert。
+        .alert("退出登录？", isPresented: $confirmSignOut) {
+            Button("退出登录", role: .destructive) {
+                player.signOutBiliCredentials()
+                Task { await refresh() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清除本机保存的 SESSDATA 与 bili_jct。登录后解锁的功能（CC 字幕、评论点赞、收藏）回到未登录形状。")
         }
     }
 
