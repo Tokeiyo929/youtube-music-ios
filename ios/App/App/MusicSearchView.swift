@@ -223,14 +223,10 @@ struct MusicSearchView: View {
         return MusicService.PlayingArchive(detail: nil, pages: pages).pages
     }
 
-    private func searchRow(_ item: BiliSearchItem, cid: UInt64? = nil, album: String = "搜索") -> some View {
-        let knownPages = pageLists[item.bvid] ?? (player.track.bvid == item.bvid ? player.playingArchive?.pages : nil)
-        return RemoteTrackRow(item: item, cid: knownPages?.first?.cid ?? cid, album: album,
-                              showsPlayCount: linkQuery == nil, showsMenu: true,
-                              partCount: knownPages?.count, onCurrentTap: {
-            fieldFocused = false
-            openingVideo = nil
-        }, videoAction: { action in
+    /// feat 225 提取: 搜索行与库内歌词命中行共用的远端动作链(打开/下
+    /// 一首/入队), 防抖守卫逐字同 searchRow 原闭包。
+    private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?, album: String) -> (SearchVideoAction) async -> Void {
+        { action in
             fieldFocused = false
             let generation = searchGeneration
             let selection = player.trackSelection
@@ -244,7 +240,46 @@ struct MusicSearchView: View {
                 openingVideo = nil
             }
             await handleVideo(item, pages: pages, fallbackCID: cid, album: album, action: action)
-        })
+        }
+    }
+
+    private func searchRow(_ item: BiliSearchItem, cid: UInt64? = nil, album: String = "搜索") -> some View {
+        let knownPages = pageLists[item.bvid] ?? (player.track.bvid == item.bvid ? player.playingArchive?.pages : nil)
+        return RemoteTrackRow(item: item, cid: knownPages?.first?.cid ?? cid, album: album,
+                              showsPlayCount: linkQuery == nil, showsMenu: true,
+                              partCount: knownPages?.count, onCurrentTap: {
+            fieldFocused = false
+            openingVideo = nil
+        }, videoAction: remoteVideoAction(item, cid: cid, album: album))
+    }
+
+    /// feat 225 库内歌词命中行: 命中行文本(快照窗)做主标题, 曲名/艺人/
+    /// 时长进副标题——YTM 歌词搜索「词在上、曲在下」同构。行复用
+    /// RemoteTrackRow, cid 传命中曲已知 cid, 点击/长按/入队与普通结果
+    /// 行同链, 播放路径零分叉。
+    private func lyricMatchRow(_ match: LyricsSearch.Match) -> some View {
+        let knownPages = pageLists[match.bvid] ?? (player.track.bvid == match.bvid ? player.playingArchive?.pages : nil)
+        let track = player.libraryTrack(bvid: match.bvid)
+        let item = BiliSearchItem(bvid: match.bvid, title: track?.title ?? match.bvid,
+                                  author: track?.artist ?? "",
+                                  durationSeconds: track.map { Int($0.duration.rounded()) } ?? 0,
+                                  pic: track?.artworkURL, play: 0)
+        let snippet = LyricsSearch.snippet(line: match.line, query: submittedQuery ?? query)
+        let cid = knownPages?.first?.cid ?? match.cid
+        return RemoteTrackRow(item: item, cid: cid, album: "库内歌词",
+                              displayTitle: snippet, showsPlayCount: false, showsMenu: true,
+                              partCount: knownPages?.count, onCurrentTap: {
+            fieldFocused = false
+            openingVideo = nil
+        }, videoAction: remoteVideoAction(item, cid: cid, album: "库内歌词"))
+    }
+
+    /// feat 225 库内歌词命中: 只在有词可查时算——查询非空+视频子面
+    /// (UP 主子面挂歌词命中语义不通), 真源是 LocalLyricsStore 的已加载
+    /// 歌词全文。
+    private var lyricSearchMatches: [LyricsSearch.Match] {
+        guard let q = submittedQuery ?? query, kind == .videos, !q.isEmpty else { return [] }
+        return LyricsSearch.matches(query: q, entries: LocalLyricsStore.entries())
     }
 
     private func handleVideo(_ item: BiliSearchItem, pages: [BiliPage], fallbackCID: UInt64?,
@@ -405,6 +440,16 @@ struct MusicSearchView: View {
                     player.harnessSearchDuration = nil
                 }
                 runSearch(seed)
+            }
+            // feat 225 库内歌词全文搜索: harness 单发查询 (onAppear 消费
+            // 即焚)。不走 runSearch——网络面保持空结果正是本地命中区的呈现
+            // 前提 (resultsList 的 else-if 分支), submittedQuery 是
+            // lyricSearchMatches 的读源, 回执写 Out=hits:N 供烟窗对账。
+            if let seed = player.harnessLyricsQuery {
+                player.harnessLyricsQuery = nil
+                submittedQuery = seed
+                kind = .videos
+                player.harnessLyricsOut = "hits:\(lyricSearchMatches.count)"
             }
             // feat 147 语音搜索：mic 钮入口注册给尾窗 probe（106-follow-up
             // 同构），probe 经此触发与真点麦克风完全同径的种子消费。
@@ -701,6 +746,22 @@ struct MusicSearchView: View {
                     searchRow(item)
                 }
                 moreFooter
+            }
+            .listStyle(.plain)
+        } else if !lyricSearchMatches.isEmpty {
+            // feat 225 库内歌词命中: B 站网络面零结果 (真无结果/风控降级)
+            // 时回本地已加载歌词——离线可查的兜底面。节头明示来源, 行
+            // 点击/长按/入队与普通结果行同链 (searchRow 同一动作闭包)。
+            List {
+                Section {
+                    ForEach(lyricSearchMatches) { match in
+                        lyricMatchRow(match)
+                    }
+                } header: {
+                    Text("库内歌词命中")
+                } footer: {
+                    Text("网络结果为空, 本地已加载歌词照样能查")
+                }
             }
             .listStyle(.plain)
         } else {

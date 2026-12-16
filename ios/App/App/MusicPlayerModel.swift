@@ -751,6 +751,14 @@ final class MusicPlayerModel {
     var harnessBestMatchRows: [BiliSearchItem]?
     var harnessBestMatchQuery: String?
 
+    /// Test-only: feat 225's in-library lyrics search seed (the
+    /// harnessSearchQuery contract — armed before the search tab presents,
+    /// consumed exactly once at the search view's onAppear). The probe
+    /// seeds the LocalLyricsStore itself via harnessSeedLyrics; the seed
+    /// here only lands the empty-network result face so the local-hits
+    /// section renders without any B站 search leg.
+    var harnessLyricsQuery: String?
+
     /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
     /// the live AVPlayer as always). The bar's fraction arithmetic is
     /// core-pinned via bufferedFraction, so the smoke capture only needs to
@@ -1762,6 +1770,11 @@ final class MusicPlayerModel {
                         observePlaybackClock()
                         if lockScreenLyricsOn { syncLiveActivity() }
                     }
+                    // feat 225: 落盘本次装载的歌词全文——CC 当歌词腿存字幕
+                    // 行, 曲自带腿存 track.lyrics; 幂等 save 使挂载路径重复
+                    // 播放不写盘。本地导入行歌词恒空, save 静默丢弃。
+                    let effectiveLyrics = track.lyrics.isEmpty ? subtitleLyrics : track.lyrics
+                    LocalLyricsStore.save(bvid: media.bvid, cid: media.cid, lines: effectiveLyrics.map(\.text))
                 }
                 await loadSubtitleTranslationIfNeeded()
                 subtitleLoadState = .loaded
@@ -5081,6 +5094,37 @@ final class MusicPlayerModel {
         harnessOrphanOut = ""
         harnessOrphanFired = ""
         print("HARNESS orphan restored"); fflush(stdout)
+    }
+
+    // MARK: feat 225 库内歌词全文搜索 harness 键
+    /// harnessLyricsOut: 搜索页 onAppear 消费 harnessLyricsQuery 后回写
+    /// 「hits:N」(lyricSearchMatches 计数真源, 225 烟窗双拍的判据)。
+    var harnessLyricsOut = ""
+
+    /// 225 烟窗种子: 两条 ASCII 歌词行落 LocalLyricsStore (bvid BV1FT30Ly2250
+    /// cid 7, 存储键 bvid-cid), 行文取自合成标题词族 (Quartz/Moonlight/Tide)
+    /// ——烟窗两拍分别以「quartz」(大小写折叠) 与「COLLIDES」(全大写) 检索,
+    /// 两条独立可命中且互不重叠, 每拍恰一条差分 (排除双留/双出/反向三态)。
+    /// 全 ASCII 防编辑链 CJK 截断; 合成 BV 不在任何播放面, 前面网络窗的
+    /// 真歌词条目行文不含这两个词根, 命中数不会被污染。种子只写 UserDefaults
+    /// 不碰 audioCache——歌词是纯文本侧车, 无需 refresh。
+    func harnessSeedLyrics() {
+        LocalLyricsStore.save(bvid: "BV1FT30Ly2250", cid: 7, lines: [
+            "Quartz Moonlight Over The Harbor",
+            "Evening Tide Collides Gently",
+        ])
+        print("HARNESS lyrics seeded"); fflush(stdout)
+    }
+
+    /// 225 跨 launch 残留防御: 摘歌词条目 + 查询/回执双键清零。曲库页的
+    /// 三键火种同刻清空在本窗无消费门 (225 不走 fire/Out/Fired 三键, 走
+    /// onAppear 单发查询), 但 restore 与种子/烟窗对账后仍清 Out 以防
+    /// 残留「hits:N」串污染后续窗的表面。
+    func harnessRestoreLyrics() {
+        LocalLyricsStore.remove(bvid: "BV1FT30Ly2250", cid: 7)
+        harnessLyricsQuery = nil
+        harnessLyricsOut = ""
+        print("HARNESS lyrics restored"); fflush(stdout)
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键

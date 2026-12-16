@@ -2906,6 +2906,119 @@ enum LocalSkipSilencePrefStore {
     }
 }
 
+/// feat 225 库内歌词全文搜索: 每曲已加载歌词的文本本地缓存, 键 `bvid-cid`
+/// 与 LocalLoudnessStore 同构; 值 = 行文本以 \n 连接 (存文本不存时间戳:
+/// 搜索只需要行级命中与快照)。写入侧是歌词加载路径的单点挂钩 (CC 字幕
+/// 腿存字幕行, 曲自带腿存 track.lyrics; 本地导入行歌词恒空被 save 静默
+/// 丢弃), 离线可查——B 站网络搜索面在风控降级时照样有本地命中可回。
+/// isolated-suite 可测同款模式。
+enum LocalLyricsStore {
+    static let storageKey = "local_lyrics_text"
+
+    static func key(bvid: String, cid: UInt64) -> String {
+        "\(bvid)-\(cid)"
+    }
+
+    /// 空串视同缺键——空文本对搜索面无意义。
+    static func text(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) -> String? {
+        let raw = defaults.dictionary(forKey: storageKey)?[key(bvid: bvid, cid: cid)]
+        guard let value = raw as? String, !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// 幂等: 内容未变不落盘 (挂载路径每次播放都会走到, 避免无谓写)。
+    /// 全空行集静默丢弃。
+    static func save(bvid: String, cid: UInt64, lines: [String], defaults: UserDefaults = .standard) {
+        let joined = lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !joined.isEmpty else { return }
+        if let existing = text(bvid: bvid, cid: cid, defaults: defaults), existing == joined { return }
+        var all = defaults.dictionary(forKey: storageKey) ?? [:]
+        all[key(bvid: bvid, cid: cid)] = joined
+        defaults.set(all, forKey: storageKey)
+    }
+
+    /// 缓存条目删除联动挂点 (与 LocalLoudnessStore.remove 同门)。
+    static func remove(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) {
+        var all = defaults.dictionary(forKey: storageKey) ?? [:]
+        guard all.removeValue(forKey: key(bvid: bvid, cid: cid)) != nil else { return }
+        defaults.set(all, forKey: storageKey)
+    }
+
+    /// 全清 (clearStreamCache 联动)。
+    static func removeAll(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+
+    /// 搜索面一次性读出全部条目 (以曲计, 体量小)。
+    static func entries(defaults: UserDefaults = .standard) -> [LyricsSearch.Entry] {
+        let raw = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        return raw.compactMap { (key, value) in
+            let parts = key.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, let cid = UInt64(parts[1]) else { return nil }
+            return LyricsSearch.Entry(bvid: String(parts[0]), cid: cid, text: value)
+        }
+    }
+}
+
+/// feat 225 歌词全文搜索纯函数: 大小写折叠 contains (CJK 折叠恒等不伤),
+/// 每曲只记首条命中行——一轨刷屏会淹没其它曲; 输出按 bvid/cid 排序,
+/// 字典读出序不稳定, 排序让结果可钉测。UI 侧再经 snippet 裁窗防长行撑爆。
+struct LyricsSearch {
+    struct Entry {
+        let bvid: String
+        let cid: UInt64
+        let text: String
+    }
+
+    struct Match: Identifiable, Equatable {
+        let bvid: String
+        let cid: UInt64
+        let line: String
+        var id: String { "\(bvid)-\(cid)" }
+    }
+
+    /// 大小写折叠命中; 空白查询恒不命中 (空 query 的搜索面另有分支)。
+    static func isHit(line: String, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return false }
+        return line.lowercased().contains(q)
+    }
+
+    /// 快照: 命中行 ≤ max 原样出; 长行以首个命中点为中心裁窗, 前后截断
+    /// 补 …。无命中的行 (不该出现) 折回原样截头。
+    static func snippet(line: String, query: String, max: Int = 36) -> String {
+        let chars = Array(line)
+        guard chars.count > max else { return line }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let lowered = line.lowercased()
+        let hit = q.isEmpty ? nil : lowered.range(of: q)
+        let hitStart = hit.map { lowered.distance(from: lowered.startIndex, to: $0.lowerBound) } ?? 0
+        let head = max(0, hitStart - max / 2)
+        let tail = min(chars.count, head + max)
+        let start = max(0, tail - max)
+        var out = String(chars[start..<tail])
+        if start > 0 { out = "…" + out }
+        if tail < chars.count { out += "…" }
+        return out
+    }
+
+    /// entries 按 (bvid, cid) 排序后保序遍历, 行序遍历取每曲首条命中行,
+    /// 截 limit。查询空白折叠后为空 → 零命中。
+    static func matches(query: String, entries: [Entry], limit: Int = 8) -> [Match] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        let sorted = entries.sorted { ($0.bvid, $0.cid) < ($1.bvid, $1.cid) }
+        var out: [Match] = []
+        for entry in sorted {
+            if out.count >= limit { break }
+            guard let hit = entry.text.split(separator: "\n", omittingEmptySubsequences: true)
+                .first(where: { $0.lowercased().contains(q) }) else { continue }
+            out.append(Match(bvid: entry.bvid, cid: entry.cid, line: String(hit)))
+        }
+        return out
+    }
+}
+
 /// feat 167 触感反馈开关 (settings Toggle 持久化)。默认开——feat 122 的
 /// 触觉动作本体已在, 这里只加控制面; Haptics 静态门与模型态读同一存储,
 /// 单一真源避免双状态漂移。

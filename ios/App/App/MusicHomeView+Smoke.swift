@@ -1236,6 +1236,15 @@ extension MusicHomeView {
             // restored marker (双门分离铁律, 不吃 223 的 ack)。
             print("HARNESS orphanProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runOrphanProbe() }
+        }, lyricsProbe: {
+            // 225-lyrics (feat 225 库内歌词全文搜索) 尾窗: 224 移交链尾后的
+            // 免挂流种子窗——种子两条 ASCII 歌词 (合成 BV1FT30Ly2250 不在
+            // 任何播放面; 词根 Quartz/Tide 独特, 其他烟窗真词目不会混入
+            // 命中数)。拍1 小写 quartz 证 Out=hits:1 (大小写折叠), 拍2 全
+            // 大写 COLLIDES 证 Out=hits:1 (命中第二行, 恰一行差分互斥)。
+            // 门走 224 restored marker (双门分离铁律, 不吃 224 的 ack)。
+            print("HARNESS lyricsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLyricsProbe() }
         })
     }
 
@@ -8461,7 +8470,66 @@ extension MusicHomeView {
         let allCleared = player.harnessOrphanOut.isEmpty && player.harnessOrphanFired.isEmpty && player.harnessOrphanFire.isEmpty
         player.note("orphan probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "224-orphan-restored")
-        // Single finisher rule: chain tail moved here from 223.
+        // Single finisher rule: chain tail moved to 225.
+    }
+
+    func runLyricsProbe() async {
+        // 链门: 224 的 restored marker (双门分离契约)。
+        print("HARNESS lyricsProbe: waiting for 224 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("224-orphan-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        player.isSearchPresented = false
+        // 跨 launch 残留防御: 种子/侧门/Out 全清。
+        player.harnessRestoreLyrics()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 种子: 两条 ASCII 歌词 (合成 BV 不在任何播放面, 词根 Quartz/Tide
+        // 独特, 其他烟窗真词目不会混入命中数)。
+        player.harnessSeedLyrics()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 小写查询——不走 runSearch, 网络面保持空结果正是本地命中区
+        // 的呈现前提; 检测面 Out=hits:1 (大小写折叠命中 Quartz 行, 恰一
+        // 行差分同时排除双留/零命/污染三态)。
+        player.harnessLyricsQuery = "quartz"
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        let outFold = player.harnessLyricsOut
+        let foldOK = outFold == "hits:1"
+        player.note("lyrics fold out=" + outFold + " foldOK=" + String(foldOK) + " expected out=hits:1")
+        TestHarness.writeMarker(mode: "smoke", name: "225-lyrics")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("225-lyrics") { cont.resume() }
+        }
+        // 拍2: 全大写查询——重呈现先关后开 (sheet-and-cover 铁律),
+        // COLLIDES 命中第二行 (大小写不敏感面反证, 恰一行差分证查询词
+        // 换词时命中跟随而非粘连)。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessLyricsQuery = "COLLIDES"
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        let outCaps = player.harnessLyricsOut
+        let capsOK = outCaps == "hits:1"
+        player.note("lyrics caps out=" + outCaps + " capsOK=" + String(capsOK) + " expected out=hits:1")
+        TestHarness.writeMarker(mode: "smoke", name: "225-lyrics-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("225-lyrics-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet + 摘种子 + 清查询/Out (收笔时呈现栈排空,
+        // 队列/播放全程零触碰)。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreLyrics()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessLyricsQuery == nil && player.harnessLyricsOut.isEmpty
+        player.note("lyrics probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "225-lyrics-restored")
+        // Single finisher rule: chain tail moved here from 224.
         TestHarness.finishSmoke()
     }
 

@@ -152,6 +152,7 @@ struct CorePlaybackTests {
         smartDownloadPlanChecks()
         downloadNotifyBodyChecks()
         orphanCacheBvidsChecks()
+        lyricsSearchChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -2746,6 +2747,109 @@ struct CorePlaybackTests {
             StreamCache.orphanCacheBvids(cached: ["B1", "B2"], kept: ["B1", "B2", "B3"]) == [],
             "a keep-set superset orphanates nothing"
         )
+    }
+
+    /// feat 225 歌词全文搜索: LocalLyricsStore 存取语义 (键形状/空行丢弃/
+    /// 幂等/删链) + LyricsSearch 纯函数面 (空白查询零命中/CJK 精确命中/
+    /// 拉丁大小写折叠+每曲首行/排序与 limit 截断/snippet 短行原样+长窗
+    /// 三向裁剪)。store 走隔离 suite 与 loudnessStoreChecks 同门。
+    static func lyricsSearchChecks() {
+        let suite = "coretest.lyrics.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalLyricsStore.key(bvid: "BV1", cid: 42) == "BV1-42",
+                     "key must mirror the StreamCache filename layout")
+        precondition(LocalLyricsStore.text(bvid: "BV1", cid: 42, defaults: defaults) == nil,
+                     "an unstored track reads nil")
+        precondition(LocalLyricsStore.entries(defaults: defaults).isEmpty,
+                     "an empty store yields no entries")
+        LocalLyricsStore.save(bvid: "BV1", cid: 42, lines: ["第一行", "", "第二行"], defaults: defaults)
+        precondition(LocalLyricsStore.text(bvid: "BV1", cid: 42, defaults: defaults) == "第一行\n第二行",
+                     "blank lines drop and the rest join with newlines")
+        LocalLyricsStore.save(bvid: "BV1", cid: 42, lines: ["第一行", "第二行"], defaults: defaults)
+        precondition(LocalLyricsStore.text(bvid: "BV1", cid: 42, defaults: defaults) == "第一行\n第二行",
+                     "an identical save stays idempotent")
+        LocalLyricsStore.save(bvid: "BV1", cid: 42, lines: ["", "  "], defaults: defaults)
+        precondition(LocalLyricsStore.text(bvid: "BV1", cid: 42, defaults: defaults) == "第一行\n第二行",
+                     "an all-blank save keeps the previous text")
+        LocalLyricsStore.save(bvid: "BV1", cid: 42, lines: ["换行文本"], defaults: defaults)
+        precondition(LocalLyricsStore.text(bvid: "BV1", cid: 42, defaults: defaults) == "换行文本",
+                     "a changed save overwrites")
+        LocalLyricsStore.save(bvid: "BV2", cid: 7, lines: ["别的曲目"], defaults: defaults)
+        let stored = LocalLyricsStore.entries(defaults: defaults)
+        precondition(stored.count == 2, "two stored tracks read back as two entries")
+        precondition(stored.contains { $0.bvid == "BV1" && $0.cid == 42 && $0.text == "换行文本" },
+                     "each entry keeps its bvid/cid/text")
+        LocalLyricsStore.remove(bvid: "BV1", cid: 42, defaults: defaults)
+        precondition(LocalLyricsStore.text(bvid: "BV1", cid: 42, defaults: defaults) == nil,
+                     "remove drops one key")
+        precondition(LocalLyricsStore.text(bvid: "BV2", cid: 7, defaults: defaults) == "别的曲目",
+                     "remove spares the other key")
+        LocalLyricsStore.removeAll(defaults: defaults)
+        precondition(LocalLyricsStore.entries(defaults: defaults).isEmpty,
+                     "removeAll empties the store")
+
+        func entry(_ bvid: String, _ cid: UInt64, _ text: String) -> LyricsSearch.Entry {
+            LyricsSearch.Entry(bvid: bvid, cid: cid, text: text)
+        }
+        let a = entry("BVA", 1, "skyline in the dark\nsecond line")
+        let b = entry("BVB", 2, "under the sky\nSKY again")
+        let c = entry("BVC", 3, "月光落在左手上\n另一行歌词")
+        let d = entry("BVD", 4, "nothing relevant here")
+        precondition(
+            LyricsSearch.matches(query: "  ", entries: [a, b, c, d], limit: 5).isEmpty,
+            "a blank query matches nothing"
+        )
+        precondition(
+            LyricsSearch.matches(query: "月光", entries: [a, c], limit: 5) ==
+                [LyricsSearch.Match(bvid: "BVC", cid: 3, line: "月光落在左手上")],
+            "a CJK query pins an exact hit row"
+        )
+        let sky = LyricsSearch.matches(query: "SKY", entries: [a, b], limit: 5)
+        precondition(sky.count == 2, "a latin query folds case across two entries")
+        precondition(sky[0].bvid == "BVA" && sky[0].line == "skyline in the dark",
+                     "the first matching line of an entry wins")
+        precondition(sky[1].bvid == "BVB" && sky[1].line == "under the sky",
+                     "case folding matches the second entry's first line")
+        let both = LyricsSearch.matches(query: "sky", entries: [b], limit: 5)
+        precondition(both.count == 1 && both[0].line == "under the sky",
+                     "an entry reports only its first matching line")
+        let ordered = LyricsSearch.matches(query: "sky", entries: [d, b, a], limit: 5)
+        precondition(ordered.map { $0.bvid } == ["BVA", "BVB"], "hits sort by bvid regardless of entry order")
+        precondition(
+            LyricsSearch.matches(query: "sky", entries: [a, b, c, d], limit: 1).map { $0.bvid } == ["BVA"],
+            "limit truncates in sorted order"
+        )
+        precondition(
+            LyricsSearch.matches(query: "sky", entries: [a, b, c, d], limit: 5) ==
+                LyricsSearch.matches(query: "sky", entries: [a, b, c, d], limit: 9),
+            "a limit above the hit count changes nothing"
+        )
+        precondition(!LyricsSearch.isHit(line: "skyline", query: "  "),
+                     "a blank query hits nothing even on a matching line")
+        precondition(LyricsSearch.isHit(line: "skyline", query: "SKY") && !LyricsSearch.isHit(line: "flatline", query: "SKY"),
+                     "isHit mirrors the folded rule")
+        precondition(
+            LyricsSearch.snippet(line: "月光落在左手上", query: "月光", max: 36) == "月光落在左手上",
+            "a short line passes through verbatim"
+        )
+        precondition(
+            LyricsSearch.snippet(line: "abcd", query: "b", max: 4) == "abcd",
+            "a line at exactly max stays verbatim"
+        )
+        // 长行三向: 头部命中只带尾省略/尾部命中只带头省略/中部命中双省略,
+        // 无命中行折回头部截断——同一条 16 字母线钉四面。
+        let line = "abcdefghijklmnop"
+        precondition(LyricsSearch.snippet(line: line, query: "cde", max: 4) == "abcd…",
+                     "a head hit keeps a trailing ellipsis only")
+        precondition(LyricsSearch.snippet(line: line, query: "nop", max: 6) == "…klmnop",
+                     "a tail hit keeps a leading ellipsis only")
+        precondition(LyricsSearch.snippet(line: line, query: "hij", max: 4) == "…fghi…",
+                     "a middle hit is ellipsized on both sides")
+        precondition(LyricsSearch.snippet(line: line, query: "zzz", max: 4) == "abcd…",
+                     "a miss trims from the head with a trailing ellipsis")
     }
 
     static func cachedAudioCidsChecks() {

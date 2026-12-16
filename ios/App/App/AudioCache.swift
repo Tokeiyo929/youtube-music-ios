@@ -59,6 +59,7 @@ final class AudioCache {
         if let entry = StreamCache.parsed(name), entry.kind == "audio" {
             LocalLoudnessStore.remove(bvid: entry.bvid, cid: entry.cid)
             LocalSilenceStore.remove(bvid: entry.bvid, cid: entry.cid)
+            LocalLyricsStore.remove(bvid: entry.bvid, cid: entry.cid)
             if silence?.id == DemoTrack.MediaID(bvid: entry.bvid, cid: entry.cid) { silence = nil }
         }
         return true
@@ -73,6 +74,7 @@ final class AudioCache {
         StreamCache.clearAll()
         LocalLoudnessStore.removeAll()
         LocalSilenceStore.removeAll()
+        LocalLyricsStore.removeAll()
         silence = nil
         refresh()
     }
