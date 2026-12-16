@@ -4635,11 +4635,21 @@ final class MusicPlayerModel {
         if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
         #endif
         Task {
-            let outcome = (try? await BiliDirectClient.shared.favVideo(bvid: bvid, add: add, folderFid: folderFid)) ?? .rejected
+            let outcome = (try? await BiliDirectClient.shared.favVideo(bvid: bvid, add: add, folderFid: folderFid))
+                          ?? .rejected(reason: "网络失败")
             note("bilibili fav \(outcome) fid=\(folderFid ?? "default")")
-            let toast = SongMatchPlan.favFolderToast(ok: outcome == .ok,
-                                                     needLogin: outcome == .notLoggedIn,
-                                                     folderTitle: folderTitle)
+            // feat 222 拒单带腿归属：三 case 全列穷尽（新 case 编译器逼改），
+            // rejected 的 toast 换成人话 reason（风控挑战/服务端 code=N/
+            // 夹解析失败/网络失败），不再并进 favFolderToast 的笼统括号。
+            let toast: String
+            switch outcome {
+            case .ok:
+                toast = SongMatchPlan.favFolderToast(ok: true, needLogin: false, folderTitle: folderTitle)
+            case .notLoggedIn:
+                toast = SongMatchPlan.favFolderToast(ok: false, needLogin: true, folderTitle: folderTitle)
+            case .rejected(let reason):
+                toast = "B 站收藏被拒：\(reason)"
+            }
             if outcome == .ok {
                 LocalBiliFavStore.insert(bvid)
                 bilibiliFavBvids = LocalBiliFavStore.favoured()

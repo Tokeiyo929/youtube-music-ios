@@ -1831,6 +1831,15 @@ final class BiliDirectClient {
         return "buvid3=\(b3); buvid4=\(b4)"
     }
 
+    /// feat 222 写腿统一 cookie：真 buvid 对优先。gaia 对伪造 buvid 在
+    /// 敏感端点直接挑战（space -352 实证同族），收藏/点赞/评论/关注全
+    /// 挂同一张伪造 buvid 上读账——swap 成 finger/spi 领的真对。领对失
+    /// 败不拦写：回退伪造继续走（与旧行为等价，诊断面负责报真腿）。
+    private func authedCookie(sessdata: String, jct: String) async -> String {
+        let buvid = (try? await realBuvidCookie()) ?? buvidCookie
+        return "\(buvid); SESSDATA=\(sessdata); bili_jct=\(jct)"
+    }
+
     /// signed 走 wbi/search/type（query 自带 w_rid），unsigned 走老接口。
     /// searchType 缺省 video；用户搜索传 bili_user。
     private func searchData(keyword: String, page: Int, signed: Bool, key: String?, searchType: String = "video", order: String = "", duration: Int = 0) async throws -> Data {
@@ -2243,7 +2252,8 @@ final class BiliDirectClient {
             throw BiliDirectError.badBvid
         }
         let url = URL(string: "https://api.bilibili.com/x/v2/reply/like")!
-        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        var r = request(url: url, referer: "https://www.bilibili.com/",
+                        cookie: await authedCookie(sessdata: sessdata, jct: jct))
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = "oid=\(aid)&type=1&rpid=\(rpid)&like=\(CommentLike.apiValue(isLiked: like))&csrf=\(jct)".data(using: .utf8)
@@ -2274,7 +2284,8 @@ final class BiliDirectClient {
             throw BiliDirectError.badBvid
         }
         let url = URL(string: "https://api.bilibili.com/x/v2/reply/report")!
-        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        var r = request(url: url, referer: "https://www.bilibili.com/",
+                        cookie: await authedCookie(sessdata: sessdata, jct: jct))
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = "oid=\(aid)&type=1&rpid=\(rpid)&platform=web&reason=\(reason.apiValue)&csrf=\(jct)".data(using: .utf8)
@@ -2303,7 +2314,8 @@ final class BiliDirectClient {
             return .notLoggedIn
         }
         let url = URL(string: "https://api.bilibili.com/x/web-interface/archive/like")!
-        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        var r = request(url: url, referer: "https://www.bilibili.com/",
+                        cookie: await authedCookie(sessdata: sessdata, jct: jct))
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = VideoLike.payload(bvid: bvid, isLiked: like, csrf: jct).data(using: .utf8)
@@ -2379,12 +2391,16 @@ final class BiliDirectClient {
             fid = resolved
         } else {
             print("VIDEO-FAV fid resolve fail"); fflush(stdout)
-            return .rejected
+            return .rejected(reason: "夹解析失败")
         }
         let url = URL(string: "https://api.bilibili.com/x/v3/fav/resource/deal")!
-        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        var r = request(url: url, referer: "https://www.bilibili.com/",
+                        cookie: await authedCookie(sessdata: sessdata, jct: jct))
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        // 浏览器 web 端 POST 同形：gaia 可能核 Origin 头（只加不删的
+        // 加固腿，效果无法离线证伪，与 Referer 同属低风险对齐）。
+        r.setValue("https://www.bilibili.com", forHTTPHeaderField: "Origin")
         r.httpBody = VideoFav.dealPayload(
             rid: aid, csrf: jct,
             addMediaIds: add ? [fid] : [],
@@ -2394,12 +2410,12 @@ final class BiliDirectClient {
         struct Envelope: Decodable { let code: Int? }
         guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
             print("VIDEO-FAV challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            return .rejected
+            return .rejected(reason: "风控挑战")
         }
         if code == 0 { return .ok }
         if code == -101 { return .notLoggedIn }
         print("VIDEO-FAV reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        return .rejected
+        return .rejected(reason: "服务端 code=\(code)")
     }
 
     /// feat 103 发表主楼评论：POST x/v2/reply/add。免 wbi 但必带 SESSDATA
@@ -2414,7 +2430,8 @@ final class BiliDirectClient {
             throw BiliDirectError.badBvid
         }
         let url = URL(string: "https://api.bilibili.com/x/v2/reply/add")!
-        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        var r = request(url: url, referer: "https://www.bilibili.com/",
+                        cookie: await authedCookie(sessdata: sessdata, jct: jct))
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = CommentPost.payload(aid: aid, text: text, csrf: jct).data(using: .utf8)
@@ -2443,7 +2460,8 @@ final class BiliDirectClient {
             throw BiliDirectError.badBvid
         }
         let url = URL(string: "https://api.bilibili.com/x/v2/reply/reply/add")!
-        var r = request(url: url, referer: "https://www.bilibili.com/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        var r = request(url: url, referer: "https://www.bilibili.com/",
+                        cookie: await authedCookie(sessdata: sessdata, jct: jct))
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = CommentPost.replyPayload(aid: aid, root: root, parent: parent, text: text, csrf: jct).data(using: .utf8)
@@ -2467,7 +2485,8 @@ final class BiliDirectClient {
             return .notLoggedIn
         }
         let url = URL(string: "https://api.bilibili.com/x/relation/modify")!
-        var r = request(url: url, referer: "https://space.bilibili.com/\(mid)/", cookie: "\(buvidCookie); SESSDATA=\(sessdata); bili_jct=\(jct)")
+        var r = request(url: url, referer: "https://space.bilibili.com/\(mid)/",
+                        cookie: await authedCookie(sessdata: sessdata, jct: jct))
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = RelationModify.payload(fid: mid, act: follow ? RelationModify.actFollow : RelationModify.actUnfollow, csrf: jct).data(using: .utf8)
@@ -2506,11 +2525,13 @@ enum BiliLikeOutcome: Equatable {
 
 /// feat 178 收藏写操作三态：与 BiliLikeOutcome 同构（成功/未登录/
 /// 风控或服务端拒绝）。独立 enum 不复用——点赞与收藏语义不同面，
-/// 消费侧 switch 各自穷尽不串味。
+/// 消费侧 switch 各自穷尽不串味。feat 222 拒单带腿归属（诊断面）：
+/// 真机侧「收藏还是被拒」无法区分挂在哪条腿，reason 把 fid 解析/
+/// gaia 挑战/服务端 code 三面拆开直达 toast，用户报告即精确诊断。
 enum BiliFavOutcome: Equatable {
     case ok
     case notLoggedIn
-    case rejected
+    case rejected(reason: String)
 }
 
 enum BiliDirectError: Error {
