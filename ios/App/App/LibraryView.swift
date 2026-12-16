@@ -95,11 +95,13 @@ struct LibraryView: View {
                 if isSelecting { selection.formIntersection(ids) }
             }
             .onAppear {
+                #if DEBUG
                 if player.harnessLibrarySelectDrill && !isSelecting {
                     selection = Set(tracks.prefix(2).map(\.mediaID))
                     isSelecting = true
                 }
                 player.harnessLibraryIndexLettersOut = letters.joined()
+                #endif
                 Task { _ = await player.syncFavSubscriptions() }
             }
             // feat 211: the trailing letter rail. Letters are ASCII-only
@@ -112,6 +114,7 @@ struct LibraryView: View {
                     }
                 }
             }
+            #if DEBUG
             // Smoke 211-library-index: the probe can't tap the rail, so it
             // fires a jump letter through the model (201 move-fire 同构);
             // the view consumes it through the same jump path a real tap
@@ -137,6 +140,7 @@ struct LibraryView: View {
                 player.harnessLibDlFired = fire
                 player.harnessLibDlFire = ""
             }
+            #endif
             }
         }
     }
@@ -148,7 +152,9 @@ struct LibraryView: View {
                           titles: [String], tracks: [DemoTrack]) {
         guard let anchor = PlaybackState.libraryIndexAnchor(for: letter, titles: titles),
               tracks.indices.contains(anchor) else { return }
+        #if DEBUG
         player.harnessLibraryIndexJumpedTo = titles[anchor]
+        #endif
         withAnimation { proxy.scrollTo(tracks[anchor].mediaID, anchor: .top) }
     }
 
@@ -934,6 +940,7 @@ struct FollowedArtistsPage: View {
             .sheet(isPresented: $isArtistDetailPresented) {
                 ArtistDetailView(name: artistDetailName)
             }
+            #if DEBUG
             .onAppear {
                 // 214 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
                 if player.harnessFollowingsOut.isEmpty {
@@ -948,6 +955,7 @@ struct FollowedArtistsPage: View {
                 player.harnessFollowingsOut = rowsOut
                 player.harnessFollowingsFire = ""
             }
+            #endif
             .appColorScheme()
         }
     }
@@ -1000,6 +1008,7 @@ struct BlockedArtistsPage: View {
             }
             .navigationTitle("屏蔽的歌手")
             .navigationBarTitleDisplayMode(.inline)
+            #if DEBUG
             .onAppear {
                 // 215 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
                 if player.harnessBlockedOut.isEmpty {
@@ -1014,6 +1023,7 @@ struct BlockedArtistsPage: View {
                 player.harnessBlockedOut = rowsOut
                 player.harnessBlockedFire = ""
             }
+            #endif
             .appColorScheme()
         }
     }
@@ -1090,6 +1100,7 @@ struct AliasesPage: View {
             }
             .navigationTitle("单曲别名")
             .navigationBarTitleDisplayMode(.inline)
+            #if DEBUG
             .onAppear {
                 // 216 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
                 if player.harnessAliasOut.isEmpty {
@@ -1108,6 +1119,7 @@ struct AliasesPage: View {
                 player.harnessAliasOut = rowsOut
                 player.harnessAliasFire = ""
             }
+            #endif
             .appColorScheme()
         }
     }
@@ -1164,6 +1176,7 @@ struct FavSyncsPage: View {
             }
             .navigationTitle("收藏夹订阅")
             .navigationBarTitleDisplayMode(.inline)
+            #if DEBUG
             .onAppear {
                 // 218 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
                 if player.harnessFavSyncOut.isEmpty {
@@ -1180,6 +1193,7 @@ struct FavSyncsPage: View {
                 player.harnessFavSyncOut = rowsOut
                 player.harnessFavSyncFire = ""
             }
+            #endif
             .appColorScheme()
         }
     }

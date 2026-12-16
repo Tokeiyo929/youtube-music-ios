@@ -71,6 +71,7 @@ struct PlaylistsView: View {
             }
         }
         .environment(\.editMode, .constant(isReordering ? EditMode.active : EditMode.inactive))
+        #if DEBUG
         .onAppear {
             // 214 同门:Out 只在空时 onAppear 首写,fire 后无条件重写,
             // 重呈现不翻旧账。
@@ -103,6 +104,7 @@ struct PlaylistsView: View {
             player.harnessReorderOut = pageRowNames.joined(separator: "|")
             player.harnessReorderFire = ""
         }
+        #endif
         .navigationDestination(item: $openedPlaylist) { name in
             PlaylistDetailView(name: name)
         }

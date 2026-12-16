@@ -588,6 +588,7 @@ struct BiliFavTargetSheet: View {
                         Button("取消") { player.isFavTargetPickerPresented = false }
                     }
                 }
+                #if DEBUG
                 .onAppear {
                     // 212 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
                     if player.favFolderPickerState == .loaded, player.harnessFavTargetOut.isEmpty {
@@ -609,6 +610,7 @@ struct BiliFavTargetSheet: View {
                     player.harnessFavTargetFired = "\(folder.id)|\(folder.title)|\(bvid)"
                     player.harnessFavTargetFire = ""
                 }
+                #endif
         }
     }
 

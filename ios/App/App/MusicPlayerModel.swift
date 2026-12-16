@@ -4538,6 +4538,7 @@ final class MusicPlayerModel {
         }
     }
 
+    #if DEBUG
     /// feat 179 harness 种子：免挂流窗里预置收藏镜像（探针里的按钮会
     /// 变真账号写操作，种子必须绕开网络腿）。
     func harnessSeedBiliFav(bvids: [String]) {
@@ -4705,6 +4706,7 @@ final class MusicPlayerModel {
         harnessAliasFired = ""
         print("HARNESS alias rows cleared"); fflush(stdout)
     }
+    #endif
 
     // MARK: feat 220 相似歌手 shelf harness 键
     /// harnessSimilarFire: 烟窗写入的「歌手名」，艺人页 onChange 消费走
@@ -4716,6 +4718,7 @@ final class MusicPlayerModel {
     var harnessSimilarOut = ""
     var harnessSimilarFired = ""
 
+    #if DEBUG
     /// 220 烟窗种子：三歌手 (Aster/Bravo/Charlie, ASCII 名防 Edit 截断)
     /// 各两首免挂流曲目 (cid 0 零网络门) 换库 + 一张探针歌单收
     /// Aster+Bravo 各一 (Bravo 重复一次证一单一票，dedupe 钉测同门)，
@@ -5641,6 +5644,7 @@ final class MusicPlayerModel {
         harnessGridFired = ""
         print("HARNESS playlist view mode cleared"); fflush(stdout)
     }
+    #endif
 
     func seekToLyric(seconds: Double) {
         seek(to: seconds + playbackState.lyricOffset)
@@ -6210,8 +6214,10 @@ final class MusicPlayerModel {
             LocalSmartDownloadsStore.save(enabled: isSmartDownloadsOn)
             if !isSmartDownloadsOn { stopSmartDownloads() }
             note("smart downloads → \(isSmartDownloadsOn ? "on" : "off")")
+            #if DEBUG
             // 221 观察面: 真路径回写, 烟窗拍2 判据 (on/off)。
             harnessSmartOut = isSmartDownloadsOn ? "on" : "off"
+            #endif
         }
     }
     /// The 数据节省 toggle (YTM's Data saver). Arming mid-playback does not

@@ -414,6 +414,7 @@ struct MusicSearchView: View {
             stopVoiceSearch()
             stopIdentification()
         }
+        #if DEBUG
         .onAppear {
             // feat 156 最佳匹配置顶卡: harness 侧门直注行集+query
             // (harnessSearchQuery 契约), 免网络腿直接落结果列表——CI gaia
@@ -456,6 +457,7 @@ struct MusicSearchView: View {
             // 同构），probe 经此触发与真点麦克风完全同径的种子消费。
             TestHarness.voiceSearchTrigger = { startVoiceSearch() }
         }
+        #endif
     }
 
     /// feat 147 聆听态条：实时转写或失败文案，单行不高亮，随结果列下移。
