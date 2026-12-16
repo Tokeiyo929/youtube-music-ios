@@ -321,6 +321,39 @@ enum ListenStats {
         guard let best = bins.max(), best > 0 else { return nil }
         return bins.firstIndex(of: best)
     }
+
+    /// feat 230 收听月度趋势: months 格逐月计数趋势数组, 每格数一条
+    /// history 条目落进哪个日历月——最后一格锚定今天所在月, 往前回推;
+    /// 空集全零填充, 窗口外的旧月直接截断。history 与 hourHistogram/
+    /// dayTrend/weekdayHistogram 同源同契约——bvid→最近一次播放时间戳,
+    /// calendar 注入让钉测钉死月界。逐条目先归到它自己的月初再沿锚点
+    /// 向回走对齐, 月界判定只认月初午夜, 不被当日时钟漂移干扰。
+    static func monthTrend(history: [String: Double], today: Date, months: Int = 12, calendar: Calendar = .current) -> [Int] {
+        guard months > 0 else { return [] }
+        let anchor = calendar.date(from: calendar.dateComponents([.year, .month], from: today))
+            ?? calendar.startOfDay(for: today)
+        var bins = Array(repeating: 0, count: months)
+        for stamp in history.values {
+            let date = Date(timeIntervalSince1970: stamp)
+            let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: date)) ?? date
+            var cursor = anchor
+            for o in stride(from: months - 1, through: 0, by: -1) {
+                if cursor == monthStart {
+                    bins[o] += 1
+                    break
+                }
+                cursor = calendar.date(byAdding: .month, value: -1, to: cursor) ?? cursor
+            }
+        }
+        return bins
+    }
+
+    /// The month card's headline: the busiest month, earliest on ties;
+    /// an all-zero trend names nothing.
+    static func peakMonth(_ bins: [Int]) -> Int? {
+        guard let best = bins.max(), best > 0 else { return nil }
+        return bins.firstIndex(of: best)
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

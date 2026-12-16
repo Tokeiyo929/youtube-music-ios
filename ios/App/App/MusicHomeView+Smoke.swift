@@ -1287,6 +1287,16 @@ extension MusicHomeView {
             // restored marker (双门分离铁律, 不吃 228 的 ack)。
             print("HARNESS weekdayProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runWeekdayProbe() }
+        }, monthProbe: {
+            // 230-month (feat 230 收听月度趋势) 尾窗: 229 移交链尾后的免
+            // 挂流种子窗——种子复用 228 的 harnessSeedTrend (今天+昨天两
+            // 枚, 同一自然月恒聚同格, capture 键同源 restore 共面)。fire
+            // 消费门挂根层 (统计页面无页可开): 拍1 fire「monthhot」证
+            // Out=mm:1:2 (恰一格计数 2), 拍2 摘昨日重种 fire「monthone」
+            // 证 Out=mm:1:1 (计数跟随非粘连)。门走 229 restored marker
+            // (双门分离铁律, 不吃 229 的 ack)。
+            print("HARNESS monthProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runMonthProbe() }
         })
     }
 
@@ -8793,7 +8803,64 @@ extension MusicHomeView {
         let allCleared = player.harnessWeekdayOut.isEmpty && player.harnessWeekdayFired.isEmpty && player.harnessWeekdayFire.isEmpty
         player.note("weekday probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "229-weekday-restored")
-        // Single finisher rule: chain tail moved here from 228.
+        // Single finisher rule: chain tail moved to 230.
+    }
+
+    func runMonthProbe() async {
+        // 链门: 229 的 restored marker (双门分离契约)。
+        print("HARNESS monthProbe: waiting for 229 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("229-weekday-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: restore 幂等 (capture 键缺失走单删兜底;
+        // month 三键同面清零)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 种子: 复用 228 整库两枚 (今天+昨天, 同一自然月——月度直方图按
+        // 月落格, 两枚恒聚同格; 真历史快照进 capture 键, restore 原样写
+        // 回——monthTrend 全库纯净判据不掺真历史行; 直写 storageKey 绕
+        // record 的 isPaused 门, 零旗子副作用)。
+        player.harnessSeedTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: hot 火种——根层 onChange 对 listenStatsMonthBins 真源判
+        // 形状写 Out=mm:1:2 (恰一格计数 2; 零命 mm:0:0/按日误分格
+        // mm:2:*/单枚 mm:1:1 三态全排除; 判值不判具体月份, 对今天是几
+        // 月全免疫)。
+        player.harnessMonthFire = "monthhot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessMonthOut
+        let hotOK = outHot == "mm:1:2"
+        player.note("month hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=mm:1:2")
+        TestHarness.writeMarker(mode: "smoke", name: "230-month")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("230-month") { cont.resume() }
+        }
+        // 拍2: 摘昨天那枚重种单枚——monthone 判 Out=mm:1:1 (计数跟随非
+        // 粘连的反证面; fire 消费同门, Fired 回显后同刻清空)。
+        player.harnessSeedTrendOne()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessMonthFire = "monthone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessMonthOut
+        let oneOK = outOne == "mm:1:1"
+        player.note("month one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=mm:1:1")
+        TestHarness.writeMarker(mode: "smoke", name: "230-month-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("230-month-2") { cont.resume() }
+        }
+        // 还原净零: capture 写回真历史 + month 三键清零 allCleared (收
+        // 笔时呈现栈排空, 队列/播放全程零触碰)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessMonthOut.isEmpty && player.harnessMonthFired.isEmpty && player.harnessMonthFire.isEmpty
+        player.note("month probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "230-month-restored")
+        // Single finisher rule: chain tail moved here from 229.
         TestHarness.finishSmoke()
     }
 

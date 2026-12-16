@@ -201,6 +201,12 @@ struct LibraryStatsPage: View {
                         // 戳)。
                         StatsWeekdayCard(bins: weekdayBins, peak: player.listenStatsPeakWeekday ?? 0)
                     }
+                    let monthBins = player.listenStatsMonthBins
+                    if monthBins.contains(where: { $0 > 0 }) {
+                        // feat 230 收听月度趋势: 12 月竖条 + 最常听月份头行,
+                        // 数据与 hourHistogram 同源 (最近播放时间戳)。
+                        StatsMonthTrendCard(bins: monthBins, peak: player.listenStatsPeakMonth ?? 0)
+                    }
                     let artists = player.listenStatsArtists
                     if !artists.isEmpty {
                         VStack(spacing: 0) {
@@ -407,6 +413,62 @@ private struct StatsWeekdayCard: View {
                         Text(Self.labels.indices.contains(index) ? Self.labels[index] : "?")
                             .font(.system(size: 10))
                             .foregroundStyle(PlayerStyle.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(16)
+        .background(PlayerStyle.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func barHeight(_ index: Int) -> CGFloat {
+        let count = bins.indices.contains(index) ? bins[index] : 0
+        guard count > 0 else { return 4 }
+        let maxCount = max(bins.max() ?? 1, 1)
+        return 10 + 40 * CGFloat(count) / CGFloat(maxCount)
+    }
+}
+
+/// feat 230 收听月度趋势: 12 根逐月竖条 + 最常听月份头行, 与
+/// StatsWeekdayCard 同视觉族; 月标签按日历回算槽位所属月份 (最后一格=
+/// 今天所在月), 与纯函数槽序同义。
+private struct StatsMonthTrendCard: View {
+    let bins: [Int]
+    let peak: Int
+
+    private var monthLabels: [String] {
+        let cal = Calendar.current
+        let anchor = cal.date(from: cal.dateComponents([.year, .month], from: Date()))
+            ?? Date()
+        return (0..<bins.count).map { offset in
+            let d = cal.date(byAdding: .month, value: offset - (bins.count - 1), to: anchor) ?? anchor
+            return "\(cal.component(.month, from: d))月"
+        }
+    }
+
+    private var headline: String {
+        let name = bins.indices.contains(peak) ? monthLabels[peak] : ""
+        return "最常听月份\(name)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(headline)
+                .font(.headline)
+                .foregroundStyle(.white)
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(Array(bins.enumerated()), id: \.offset) { index, count in
+                    VStack(spacing: 4) {
+                        Capsule()
+                            .fill(index == peak && count > 0 ? Color.yellow : PlayerStyle.surface)
+                            .frame(width: 16, height: barHeight(index))
+                        Text(bins.indices.contains(index) ? monthLabels[index] : "?")
+                            .font(.system(size: 10))
+                            .foregroundStyle(PlayerStyle.muted)
+                            .minimumScaleFactor(0.6)
+                            .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
                 }

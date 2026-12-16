@@ -2591,6 +2591,14 @@ final class MusicPlayerModel {
     var listenStatsPeakWeekday: Int? {
         ListenStats.peakWeekday(listenStatsWeekdayBins)
     }
+    /// feat 230 收听月度趋势: 与 weekdayHistogram 同源同契约, 12 格逐月
+    /// 计数, 序列化交纯函数, 统计页与探针同读一面。
+    var listenStatsMonthBins: [Int] {
+        ListenStats.monthTrend(history: LocalPlayHistory.all(), today: Date(), months: 12)
+    }
+    var listenStatsPeakMonth: Int? {
+        ListenStats.peakMonth(listenStatsMonthBins)
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5391,6 +5399,32 @@ final class MusicPlayerModel {
             return shape == "2:2" ? "wd:2:2" : "wd:" + shape
         case "weekdayone":
             return shape == "1:1" ? "wd:1:1" : "wd:" + shape
+        default:
+            return "unknown"
+        }
+    }
+
+    /// harnessMonthFire: 烟窗写入的火种,「monthhot」/「monthone」由根层
+    /// onChange 消费——对 listenStatsMonthBins 真源判形状, 写 Out=mm:格:枚
+    /// (mm:1:2 / mm:1:1)。判值不判具体月份——种子锚今天+昨天, 同一自然月
+    /// 两枚恒聚同格, 判据对今天是几月全免疫 (fire 与判据间 1.5s 窗跨月末
+    /// 也只换格不换形状)。消费门挂根层: 统计页面无页可开, 探针不开页也
+    /// 能命中 (211/226/227/228/229 同门)。
+    var harnessMonthFire = ""
+    var harnessMonthOut = ""
+    var harnessMonthFired = ""
+
+    /// 230 火种裁决: 复用 228 种子 (今天+昨天各一枚)——monthTrend 全库
+    /// 纯净,「恰一格计数 2」判据不掺真历史行;「monthhot」判一格两枚,
+    /// 「monthone」判摘昨日后单格单枚。
+    func harnessMonthOutcome(_ fire: String) -> String {
+        let bins = listenStatsMonthBins
+        let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
+        switch fire {
+        case "monthhot":
+            return shape == "1:2" ? "mm:1:2" : "mm:" + shape
+        case "monthone":
+            return shape == "1:1" ? "mm:1:1" : "mm:" + shape
         default:
             return "unknown"
         }

@@ -157,6 +157,7 @@ struct CorePlaybackTests {
         hourHistogramChecks()
         dayTrendChecks()
         weekdayHistogramChecks()
+        monthTrendChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -2980,6 +2981,47 @@ struct CorePlaybackTests {
         // 不按时钟; 两枚跨午夜晨昏仍聚同一格。
         bins = ListenStats.weekdayHistogram(history: ["late": day(16, 23), "early": day(16, 0)], calendar: calendar)
         precondition(bins[2] == 2 && bins.reduce(0, +) == 2, "midnight and midnight-near plays on one day share the same bin")
+    }
+
+    static func monthTrendChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func month(_ y: Int, _ m: Int, _ d: Int, _ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: y, month: m, day: d, hour: hour))!.timeIntervalSince1970
+        }
+        let today = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 12))!
+        // 12 格: 最后一格锚定 2026-12, 格 0 = 2026-01, 年界自然回卷。
+        var bins = ListenStats.monthTrend(history: [:], today: today, months: 12, calendar: calendar)
+        precondition(bins.count == 12 && bins.allSatisfy({ $0 == 0 }), "an empty history is an all-zero 12-month grid")
+        bins = ListenStats.monthTrend(
+            history: ["a": month(2026, 12, 16, 10), "b": month(2026, 12, 3, 23)], today: today, months: 12, calendar: calendar)
+        precondition(bins[11] == 2 && bins.reduce(0, +) == 2, "two December entries aggregate into the trailing bin regardless of hour")
+        bins = ListenStats.monthTrend(
+            history: ["a": month(2026, 12, 16, 9), "b": month(2026, 11, 10, 21)], today: today, months: 12, calendar: calendar)
+        precondition(bins[10] == 1 && bins[11] == 1 && bins.reduce(0, +) == 2, "November lands in bin 10 and December in bin 11")
+        precondition(
+            ListenStats.monthTrend(history: ["old": month(2026, 1, 5, 8)], today: today, months: 12, calendar: calendar)
+                == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            "January 2026 anchors the first bin")
+        precondition(
+            ListenStats.monthTrend(history: ["stale": month(2025, 12, 20, 8)], today: today, months: 12, calendar: calendar)
+                .allSatisfy({ $0 == 0 }),
+            "December 2025 sits one month before the window and is truncated")
+        // 月界: 11-30 23:59 与 12-01 00:01 各归各月, 不被时钟漂移拖走。
+        bins = ListenStats.monthTrend(
+            history: ["edge": month(2026, 11, 30, 23), "next": month(2026, 12, 1, 0)], today: today, months: 12, calendar: calendar)
+        precondition(bins[10] == 1 && bins[11] == 1, "November 30 and December 1 stay in their own months")
+        precondition(ListenStats.monthTrend(history: ["a": month(2026, 12, 1, 0)], today: today, months: 0, calendar: calendar).isEmpty,
+                     "a non-positive window is empty")
+        precondition(ListenStats.peakMonth([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == nil,
+                     "an all-zero trend names no month")
+        bins = ListenStats.monthTrend(
+            history: ["a": month(2026, 12, 2, 8), "b": month(2026, 7, 15, 9), "c": month(2026, 7, 20, 10)],
+            today: today, months: 12, calendar: calendar)
+        precondition(bins[6] == 2 && bins[11] == 1, "July outcounts December")
+        precondition(ListenStats.peakMonth(bins) == 6, "the heaviest month wins the headline")
+        precondition(ListenStats.peakMonth([0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]) == 1,
+                     "a tie takes the earliest bin")
     }
 
     static func cachedAudioCidsChecks() {
