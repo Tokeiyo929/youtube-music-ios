@@ -160,6 +160,7 @@ struct CorePlaybackTests {
         monthTrendChecks()
         recordsChecks()
         overviewChecks()
+        firstListenChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -3115,6 +3116,30 @@ struct CorePlaybackTests {
         precondition(span == 2 && ListenStats.uniqueTracks(["a": 2, "b": 1]) == 2
                      && ListenStats.dailyAverage(total: 3, days: span) == 1,
                      "two days, two kinds and three plays average to one play a day")
+    }
+
+    static func firstListenChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func stamp(_ y: Int, _ m: Int, _ d: Int, _ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: y, month: m, day: d, hour: hour))!.timeIntervalSince1970
+        }
+        func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
+            calendar.date(from: DateComponents(year: y, month: m, day: d))!
+        }
+        // 空集 nil / 单枚返回该自然日(深夜 23 时仍落当日)。
+        precondition(ListenStats.firstListen(history: [:], calendar: calendar) == nil,
+                     "an empty history names no first listen")
+        precondition(ListenStats.firstListen(history: ["a": stamp(2026, 12, 16, 23)], calendar: calendar) == day(2026, 12, 16),
+                     "a lone entry names its own calendar day")
+        // 多键取最早戳 / 两键同日并列同格。
+        precondition(ListenStats.firstListen(history: ["a": stamp(2026, 12, 16, 9), "b": stamp(2026, 12, 12, 21)], calendar: calendar) == day(2026, 12, 12),
+                     "the earliest entry across keys names the first listen")
+        precondition(ListenStats.firstListen(history: ["a": stamp(2026, 12, 14, 8), "b": stamp(2026, 12, 14, 22)], calendar: calendar) == day(2026, 12, 14),
+                     "two entries on one day collapse to that same day")
+        // 日界: 16 日 0 时 vs 15 日 23 时取 15——startOfDay 钉死边界。
+        precondition(ListenStats.firstListen(history: ["a": stamp(2026, 12, 16, 0), "b": stamp(2026, 12, 15, 23)], calendar: calendar) == day(2026, 12, 15),
+                     "a stamp one hour before midnight wins the boundary day")
     }
 
     static func cachedAudioCidsChecks() {

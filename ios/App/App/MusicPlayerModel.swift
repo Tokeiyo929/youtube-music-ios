@@ -2619,6 +2619,11 @@ final class MusicPlayerModel {
     var listenStatsDailyAverage: Int {
         ListenStats.dailyAverage(total: listenStatsTotal, days: listenStatsListeningDays ?? 0)
     }
+    /// feat 233 首听日期: 全史最早一条播放的自然日, 与统计页同真源同链,
+    /// 序列化交纯函数 (YTM "Listening since" 对等面)。
+    var listenStatsFirstListen: Date? {
+        ListenStats.firstListen(history: LocalPlayHistory.all())
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5482,6 +5487,11 @@ final class MusicPlayerModel {
             let d = listenStatsBusiestDay?.count ?? 0
             let m = listenStatsBusiestMonth?.count ?? 0
             return (d == 1 && m == 1) ? "rr:d1m1" : "rr:d\(d)m\(m)"
+        default:
+            return "unknown"
+        }
+    }
+
     // MARK: feat 232 收听概览烟窗火种
     /// harnessOverviewFire: 烟窗写入的火种,「ovshot」/「ovone」由根层
     /// onChange 消费——对 listenStatsListeningDays/UniqueTracks/
@@ -5521,6 +5531,36 @@ final class MusicPlayerModel {
 
     func harnessRestoreOverviewTally(_ mirrorCounts: [String: Int]) {
         playCounts = mirrorCounts
+    }
+
+    // MARK: feat 233 首听日期烟窗火种
+    /// harnessFirstListenFire: 烟窗写入的火种,「flshot」/「flone」由根层
+    /// onChange 消费——对 listenStatsFirstListen 真源判形状, 写
+    /// Out=fl:跨天数。判值不判具体日期——种子锚今天+昨天 (复用 228
+    /// harnessSeedTrend), 首听=最早一条=昨天, 跨度恒 1 天;「flone」摘
+    /// 昨日重种单枚, 首听=今天, 跨度恒 0 天。空集 nil→fl:none, 真历史
+    /// 污染 (capture/restore 失败残留更早行)→fl:d2+。消费门挂根层, 探
+    /// 针不开页也能命中 (211/226…232 同门)。
+    var harnessFirstListenFire = ""
+    var harnessFirstListenOut = ""
+    var harnessFirstListenFired = ""
+
+    /// 233 火种裁决: 复用 228 种子——「flshot」判首听=昨天 (今天起算
+    /// 差 1 天),「flone」判摘昨日重种后首听=今天 (差 0 天);计数跟随非
+    /// 粘连。日差走 calendar 纯差值, 跨日界/时区免疫。
+    func harnessFirstListenOutcome(_ fire: String) -> String {
+        let today = Calendar.current.startOfDay(for: Date())
+        let diff = listenStatsFirstListen.flatMap { first in
+            Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: first), to: today).day
+        }
+        switch fire {
+        case "flshot":
+            return diff == 1 ? "fl:1" : (diff.map { "fl:d\($0)" } ?? "fl:none")
+        case "flone":
+            return diff == 0 ? "fl:0" : (diff.map { "fl:d\($0)" } ?? "fl:none")
+        default:
+            return "unknown"
+        }
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键

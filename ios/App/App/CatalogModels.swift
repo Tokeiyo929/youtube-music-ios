@@ -417,6 +417,14 @@ enum ListenStats {
     static func dailyAverage(total: Int, days: Int) -> Int {
         days > 0 ? total / days : 0
     }
+
+    /// feat 233 首听日期: 全史最早一条 history 条目的自然日, 空集 nil。
+    /// YTM 统计页 "Listening since" 对等面; 与 231 busiestDay 同族——
+    /// 差别只在聚合: busiestDay 数落格频次取峰值, firstListen 取最小戳,
+    /// 并列同刻同格只回一个。
+    static func firstListen(history: [String: Double], calendar: Calendar = .current) -> Date? {
+        history.values.map({ calendar.startOfDay(for: Date(timeIntervalSince1970: $0)) }).min()
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

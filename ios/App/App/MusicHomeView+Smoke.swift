@@ -1312,6 +1312,13 @@ extension MusicHomeView {
             // marker。
             print("HARNESS overviewProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runOverviewProbe() }
+        }, firstListenProbe: {
+            // 233-firstlisten (feat 233 首听日期) 尾窗: 232 移交链尾后的免
+            // 挂流种子窗——复用 228 历史种子, listenStatsFirstListen 最早
+            // 一条=昨天。fire 消费门挂根层: 拍1「flshot」证 fl:1, 拍2
+            // 摘昨日重种「flone」证 fl:0。门走 232 restored marker。
+            print("HARNESS firstListenProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFirstListenProbe() }
         })
     }
 
@@ -8991,7 +8998,61 @@ extension MusicHomeView {
         let allCleared = player.harnessOverviewOut.isEmpty && player.harnessOverviewFired.isEmpty && player.harnessOverviewFire.isEmpty
         player.note("overview probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "232-overview-restored")
-        // Single finisher rule: chain tail moved here from 231.
+        // Single finisher rule: chain tail moved to 233.
+    }
+
+    // 233-firstlisten: 首听日期真源探测 (免挂流纯种子态零网络腿)——复用
+    // 228 历史种子 (今天+昨天各一枚), firstListen 最早一条=昨天。拍1 判
+    // fl:1, 拍2 摘昨日重种单枚判 fl:0, 还原 trend 净零面盖住 firstListen
+    // 三键。
+    func runFirstListenProbe() async {
+        // 链门: 232 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS firstListenProbe: waiting for 232 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("232-overview-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御 + restore 幂等前置 (窗崩在 restore 前残留的
+        // 合成库也被清回)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSeedTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: flshot 火种——判 Out=fl:1 (首听=最早一条=昨天, 今天起算
+        // 差 1 天; 零命 fl:none/真历史污染 fl:d2+ 两态全排除)。
+        player.harnessFirstListenFire = "flshot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessFirstListenOut
+        let hotOK = outHot == "fl:1"
+        player.note("firstlisten hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=fl:1")
+        TestHarness.writeMarker(mode: "smoke", name: "233-firstlisten")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("233-firstlisten") { cont.resume() }
+        }
+        // 拍2: 摘昨日重种单枚——flone 判 Out=fl:0 (首听=今天, 差 0 天
+        // 跟随; fire 同门, Fired 回显后同刻清空)。
+        player.harnessSeedTrendOne()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessFirstListenFire = "flone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessFirstListenOut
+        let oneOK = outOne == "fl:0"
+        player.note("firstlisten one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=fl:0")
+        TestHarness.writeMarker(mode: "smoke", name: "233-firstlisten-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("233-firstlisten-2") { cont.resume() }
+        }
+        // 还原净零: trend 写回真历史 + firstListen 三键清零 allCleared。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessFirstListenOut.isEmpty && player.harnessFirstListenFired.isEmpty && player.harnessFirstListenFire.isEmpty
+        player.note("firstlisten probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "233-firstlisten-restored")
+        // Single finisher rule: chain tail moved here from 232.
         TestHarness.finishSmoke()
     }
 
