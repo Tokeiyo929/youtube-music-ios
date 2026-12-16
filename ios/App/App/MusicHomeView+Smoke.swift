@@ -1410,6 +1410,13 @@ extension MusicHomeView {
             // note 首行标题, 还原净零。门走 246 restored marker。
             print("HARNESS artistSortProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runArtistSortProbe() }
+        }, albumSortProbe: {
+            // 248-album-sort (feat 248 专辑页歌曲排序) 尾窗: 247 移交链尾
+            // 后的免挂流专辑 sheet 窗——与 247 共用六行种子 (同 album),
+            // 点排序 pill 两拍 (默认→按播放次数) 各照歌曲 section, 判据走
+            // note 首行标题, 还原净零。门走 247 restored marker。
+            print("HARNESS albumSortProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runAlbumSortProbe() }
         })
     }
 
@@ -9870,7 +9877,73 @@ extension MusicHomeView {
         player.note("artist sort probe restored restoredOK=" + String(restoredOK))
         print("HARNESS artistSortProbe: restored sort=\(String(describing: player.artistSongSort)) count=\(player.libraryTracks.count)/\(preLibraryCount) restoredOK=\(restoredOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "247-artist-sort-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 246 移交入本 probe 自身完成路径。
+        // 链尾 finishSmoke 单点兜底已移交 248-album-sort (摘调用非注释,
+        // fa90ceb 教训; 本 probe 从此是中段链窗)。
+    }
+
+    /// 248-album-sort (feat 248) 尾窗: 247 承接链尾。专辑页歌曲排序净零
+    /// 双拍——与 247 共用六行种子 (六行同 album=bilibiliSample, cid 0 零
+    /// 网络挂载门), 呈现专辑 sheet 后点排序 pill 同真路径
+    /// (setAlbumSongSort), 两拍各 note 首行/尾行标题 (目录序 Zebra 开头;
+    /// 计数序 Mango 开头+Lemon 收尾), 判据走截图面。排序是会话态, 还原=
+    /// sort 归 nil+sheet 关+库写回+计数镜像。
+    func runAlbumSortProbe() async {
+        // 链门: 247 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS albumSortProbe: waiting for 247 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("247-artist-sort-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 免挂流腿: 快照计数镜像 → 共用六行库 → 呈现专辑 sheet (排序
+        // pill 宿主面)。
+        let preLibraryCount = player.libraryTracks.count
+        let mirrorCounts = player.playCounts
+        player.harnessSeedArtistSortFixture()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let albumName = player.libraryTracks.first?.album ?? ""
+        player.setAlbumSongSort(nil)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = .album(albumName)
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        // 拍1: 目录序 (sort 缺省 nil)——首行应为种子第 1 行 Zebra。
+        let catalogIndices = player.albumSongIndices(albumName)
+        let catalogFirst = catalogIndices.first.flatMap { player.libraryTracks[$0].title } ?? ""
+        let catalogOK = catalogFirst == "Zebra" && catalogIndices.count == 6
+        player.note("album sort probe catalog first=" + catalogFirst + " ok=" + String(catalogOK))
+        print("HARNESS albumSortProbe: catalog first=\(catalogFirst) ok=\(catalogOK), marker 1"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "248-album-sort")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("248-album-sort") { cont.resume() }
+        }
+        // 拍2: 点计数 pill (tap 与探针走同一 setAlbumSongSort 真路径)
+        // ——首行应为计数顶 Mango, 尾行 Lemon 在零计数标题序末。
+        player.setAlbumSongSort(.plays)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let playsIndices = player.albumSongIndices(albumName)
+        let playsFirst = playsIndices.first.flatMap { player.libraryTracks[$0].title } ?? ""
+        let playsLast = playsIndices.last.flatMap { player.libraryTracks[$0].title } ?? ""
+        let playsOK = playsFirst == "Mango" && playsLast == "Lemon" && playsIndices.count == 6
+        player.note("album sort probe plays first=" + playsFirst + " last=" + playsLast + " ok=" + String(playsOK))
+        print("HARNESS albumSortProbe: plays first=\(playsFirst) last=\(playsLast) ok=\(playsOK), marker 2"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "248-album-sort-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("248-album-sort-2") { cont.resume() }
+        }
+        // 还原净零: sort 归 nil → sheet 关 → 库写回+计数镜像。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.setAlbumSongSort(nil)
+        player.harnessRestoreArtistSortFixture(mirrorCounts: mirrorCounts)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.albumSongSort == nil && player.presentedSheet == nil && player.libraryTracks.count == preLibraryCount
+        player.note("album sort probe restored restoredOK=" + String(restoredOK))
+        print("HARNESS albumSortProbe: restored sort=\(String(describing: player.albumSongSort)) count=\(player.libraryTracks.count)/\(preLibraryCount) restoredOK=\(restoredOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "248-album-sort-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 247 移交入本 probe 自身完成路径。
         TestHarness.finishSmoke()
     }
 

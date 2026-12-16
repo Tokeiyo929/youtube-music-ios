@@ -710,7 +710,7 @@ struct AlbumDetailView: View {
     @State private var siblingAlbumName = ""
 
     var body: some View {
-        let indices = player.albumIndices(name)
+        let indices = player.albumSongIndices(name)
         let albumArtist = indices.first.map { player.libraryTracks[$0].artist }
         // feat 157 the page hosts its own NavigationStack (feat 148's
         // lesson: all three presentation sites present this page as a
@@ -817,6 +817,27 @@ struct AlbumDetailView: View {
                             .padding(.horizontal, 18)
                             .frame(height: 42)
                             .background(.quaternary, in: Capsule())
+                        }
+                    }
+                }
+                // feat 248 专辑页歌曲排序 pills: 与 247 艺人页同族 —
+                // nil=「默认」目录原序, 选中态 accent 胶囊, 同真源
+                // albumSongIndices。
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
+                                id: \.self) { candidate in
+                            Button {
+                                player.setAlbumSongSort(candidate)
+                            } label: {
+                                Text(candidate.map { $0.label } ?? "默认")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(player.albumSongSort == candidate ? Color.white : Color.primary)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 28)
+                                    .background(player.albumSongSort == candidate ? Color.accentColor : Color.quaternary,
+                                                in: Capsule())
+                            }
                         }
                     }
                 }

@@ -819,6 +819,13 @@ final class MusicPlayerModel {
         artistSongSort = sort
         note("artist song sort=" + (sort?.rawValue ?? "nil"))
     }
+    /// feat 248 专辑页歌曲排序: 与 247 同族 nil=目录原序, 会话态不持久。
+    var albumSongSort: PlaybackState.LibrarySort?
+    func setAlbumSongSort(_ sort: PlaybackState.LibrarySort?) {
+        guard albumSongSort != sort else { return }
+        albumSongSort = sort
+        note("album song sort=" + (sort?.rawValue ?? "nil"))
+    }
     /// 203-history-batch-delete's test-only drill pair: HistoryPage's
     /// onAppear consumes the drill into 多选 preselecting the two newest
     /// rows and consumes the fire to run the batch delete (same
@@ -3426,7 +3433,26 @@ final class MusicPlayerModel {
             counts: playCounts,
             recentBvids: recentBvids,
             sort: sort)
-        return ordered.map { base[$0.index] }
+        return ordered.map { base[$0] }
+    }
+
+    /// feat 248 专辑页歌曲排序: 与 artistSongIndices 同构 — albumIndices
+    /// 本体不碰, enumerated 折 slot 行后走同一 artistSongRows 纯函数
+    /// (艺人/专辑页同维度: 无收藏无搜索, 计数/最近播放取全库真源)。
+    func albumSongIndices(_ name: String) -> [Int] {
+        let base = albumIndices(name)
+        guard let sort = albumSongSort, !base.isEmpty else { return base }
+        let rows = base.enumerated().map { slot, index in
+            (index: slot, title: displayName(for: libraryTracks[index]),
+             artist: libraryTracks[index].artist, duration: libraryTracks[index].duration)
+        }
+        let ordered = PlaybackState.artistSongRows(
+            rows: rows,
+            bvids: base.map { libraryTracks[$0].bvid },
+            counts: playCounts,
+            recentBvids: recentBvids,
+            sort: sort)
+        return ordered.map { base[$0] }
     }
 
     /// The artist page's 播放全部: the same queue takeover as a playlist.
