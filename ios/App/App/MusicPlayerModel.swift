@@ -19,6 +19,9 @@ enum PlayerSheet: Identifiable {
     /// feat 216 单曲别名管理页：别名 store 唯一出口在队列行菜单，这里
     /// 给列举面（改名/恢复原名在此页发生）。
     case aliases
+    /// feat 218 收藏夹订阅同步管理页：绑定 store 唯一出口在歌单菜单
+    /// （取消订阅/手动同步行），这里给列举面（取消订阅在此页发生）。
+    case favSyncs
     #if DEBUG
     case fixturePlaylist
     /// feat 217 歌单页拖动重排的烟测面：PlaylistsView 生产上只能从曲
@@ -58,6 +61,7 @@ enum PlayerSheet: Identifiable {
         case .followings: "followings"
         case .blockedArtists: "blockedArtists"
         case .aliases: "aliases"
+        case .favSyncs: "favSyncs"
         #if DEBUG
         case .fixturePlaylist: "fixturePlaylist"
         case .playlistsPage: "playlistsPage"
@@ -4768,6 +4772,38 @@ final class MusicPlayerModel {
         harnessAliasOut = ""
         harnessAliasFired = ""
         print("HARNESS alias rows cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 218 收藏夹订阅同步管理页 harness 键
+    /// harnessFavSyncFire: 烟窗写入的 fid,页面 onChange 消费走真回调路径
+    /// (removeFavSubscription——歌单菜单取消订阅行同门) 并回报 Fired=fire
+    /// 串;Out: 页面 onAppear 行清单回写「name:syncedText:exists」竖线连
+    /// 接,fire 后重写反映解绑后的行面。fire 写入后同刻清空防重复
+    /// (211 火种同门)。
+    var harnessFavSyncFire = ""
+    var harnessFavSyncOut = ""
+    var harnessFavSyncFired = ""
+
+    /// 218 烟窗种子:「fid=歌单名」对直落 LocalFavSubStore.record(record
+    /// 打 stamp=now,行面即「刚刚」),不碰歌单——列表面按绑定 store 为真
+    /// 源,exists 由页面传入的歌单名集合现算。
+    func harnessSeedFavSyncs(_ csv: String) {
+        for pair in csv.split(separator: ",").map(String.init) where !pair.isEmpty {
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
+            LocalFavSubStore.record(fid: parts[0], playlistName: parts[1])
+        }
+        print("HARNESS fav syncs seeded: \(LocalFavSubStore.all().count)"); fflush(stdout)
+    }
+
+    /// 218 跨 launch 残留防御:store 落盘清空 + 三键清零(种子只写 store,
+    /// 无模型镜像,清 store 即全净)。
+    func harnessClearFavSyncs() {
+        UserDefaults.standard.set([:], forKey: LocalFavSubStore.storageKey)
+        harnessFavSyncFire = ""
+        harnessFavSyncOut = ""
+        harnessFavSyncFired = ""
+        print("HARNESS fav syncs cleared"); fflush(stdout)
     }
 
     // MARK: feat 217 歌单页拖动重排 harness 键

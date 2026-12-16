@@ -197,6 +197,14 @@ struct LibraryView: View {
                 Label(PlaybackState.aliasesTitle(count: player.trackAliases.count),
                       systemImage: "character.textbox")
             }
+            // feat 218 收藏夹订阅同步管理页: 绑定 store 的列举面,标题同
+            // 源。绑定无模型镜像(菜单行直读 store,行轻)。
+            Button {
+                player.presentedSheet = .favSyncs
+            } label: {
+                Label(PlaybackState.favSyncsTitle(count: LocalFavSubStore.all().count),
+                      systemImage: "arrow.triangle.2.circlepath")
+            }
         }
         .foregroundStyle(Color.primary)
     }
@@ -1012,6 +1020,78 @@ struct AliasesPage: View {
                 player.harnessAliasFired = fire
                 player.harnessAliasOut = rowsOut
                 player.harnessAliasFire = ""
+            }
+            .appColorScheme()
+        }
+    }
+}
+
+/// feat 218 收藏夹订阅同步管理页：绑定 store 的列举面。此前订阅绑定
+/// 唯一出口在歌单菜单（取消订阅行），绑定本身（哪个 fid、多久没同步）
+/// 没有列举面——本页把列举与取消订阅（行侧滑，走 removeFavSubscription
+/// 真路径）变成随时可及的动作。行面 = 歌单名 + 相对同步时间小字，消失
+/// 的歌单仍列出（flag 提示）。
+struct FavSyncsPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    private var rows: [PlaybackState.FavSyncRow] {
+        PlaybackState.favSyncRows(bindings: LocalFavSubStore.all().map { ($0.fid, $0.playlistName, $0.syncedAt) },
+                                  playlistNames: player.playlists.map(\.name),
+                                  now: Date())
+    }
+
+    private var rowsOut: String {
+        rows.map { "\($0.playlistName):\($0.syncedText):\($0.listExists ? 1 : 0)" }.joined(separator: "|")
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(rows, id: \.fid) { row in
+                    HStack {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading) {
+                            Text(row.playlistName)
+                            Text(row.listExists ? row.syncedText : "\(row.syncedText) · 歌单已消失")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            // 真路径: 歌单菜单取消订阅行同门。
+                            player.removeFavSubscription(fid: row.fid)
+                        } label: {
+                            Label("取消订阅", systemImage: "xmark.circle")
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if rows.isEmpty {
+                    ContentUnavailableView("没有订阅", systemImage: "arrow.triangle.2.circlepath",
+                                           description: Text("从收藏夹导入的歌单会自动出现在这里"))
+                }
+            }
+            .navigationTitle("收藏夹订阅")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                // 218 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
+                if player.harnessFavSyncOut.isEmpty {
+                    player.harnessFavSyncOut = rowsOut
+                }
+            }
+            .onChange(of: player.harnessFavSyncFire) { fire in
+                // 211/212 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
+                guard !fire.isEmpty else { return }
+                if let target = rows.first(where: { $0.fid == fire }) {
+                    player.removeFavSubscription(fid: target.fid)
+                }
+                player.harnessFavSyncFired = fire
+                player.harnessFavSyncOut = rowsOut
+                player.harnessFavSyncFire = ""
             }
             .appColorScheme()
         }

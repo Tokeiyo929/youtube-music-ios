@@ -1181,6 +1181,58 @@ struct PlaybackState {
         count == 0 ? "单曲别名" : "单曲别名 · \(count)"
     }
 
+    /// feat 218 收藏夹订阅同步管理页: fav-folder subscriptions were only
+    /// reachable as per-playlist menu rows (取消订阅/手动同步) — the binding
+    /// itself (which fid, how stale) had no listing, so the page exists to
+    /// list and unbind. The binding store is the source of truth; the
+    /// playlist-name set only supplies an existence flag — a binding whose
+    /// list vanished still lists (unbinding is the page's own action, not
+    /// a data loss). Code-point sort by playlist name keeps the
+    /// deterministic order the smoke assertions rely on (ties fall back to
+    /// the fid). The sync stamp renders relative to an injected now so the
+    /// core pins stay clock-free. Plain-value inputs (the tuples mirror
+    /// the store's Binding) keep this file standalone in the core test
+    /// lane. Pure so the core test layer pins the listing.
+    struct FavSyncRow: Equatable {
+        let fid: String
+        let playlistName: String
+        let syncedText: String
+        let listExists: Bool
+    }
+
+    static func favSyncRows(bindings: [(fid: String, playlistName: String, syncedAt: Date)], playlistNames: [String], now: Date) -> [FavSyncRow] {
+        let names = Set(playlistNames)
+        return bindings.sorted { ($0.playlistName, $0.fid) < ($1.playlistName, $1.fid) }.map { binding in
+            FavSyncRow(fid: binding.fid,
+                       playlistName: binding.playlistName,
+                       syncedText: favSyncRelativeText(now: now, syncedAt: binding.syncedAt),
+                       listExists: names.contains(binding.playlistName))
+        }
+    }
+
+    /// Relative sync-stamp text in fixed coarse buckets (a listing only
+    /// needs "how stale", not a timestamp): a never-synced binding reads
+    /// 从未同步, then 刚刚 / N 分钟前 / N 小时前 / N 天前, and anything
+    /// past a month degrades to 很久未同步 — each boundary sits on the
+    /// exclusive side, so exactly 60s reads "1 分钟前", not "刚刚". Pure so
+    /// the core test layer pins the buckets with an injected clock.
+    static func favSyncRelativeText(now: Date, syncedAt: Date) -> String {
+        guard syncedAt != .distantPast else { return "从未同步" }
+        let delta = max(0, now.timeIntervalSince(syncedAt))
+        if delta < 60 { return "刚刚" }
+        if delta < 3600 { return "\(Int(delta / 60)) 分钟前" }
+        if delta < 86400 { return "\(Int(delta / 3600)) 小时前" }
+        if delta < 86400 * 30 { return "\(Int(delta / 86400)) 天前" }
+        return "很久未同步"
+    }
+
+    /// The management entry's label mirrors 单曲别名: the bare title when
+    /// empty, the count badge once anything is bound. Pure so the entry
+    /// and the page header agree.
+    static func favSyncsTitle(count: Int) -> String {
+        count == 0 ? "收藏夹订阅" : "收藏夹订阅 · \(count)"
+    }
+
     /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows
     /// whose title or artist contains the query, case-insensitively, keeping
     /// the sort's order. Whitespace around the query is trimmed and an empty

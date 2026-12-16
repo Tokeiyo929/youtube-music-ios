@@ -1173,6 +1173,14 @@ extension MusicHomeView {
             // (双门分离铁律, 不吃 216 的 ack)。
             print("HARNESS reorderProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runReorderProbe() }
+        }, favSyncsProbe: {
+            // 218-favsyncs (feat 218 收藏夹订阅同步管理页) 尾窗: 217 移交链尾
+            // 后的免挂流列表窗——fire 消费走 removeFavSubscription 真路径
+            // (歌单菜单取消订阅同门); 拍1 种两绑定证 Out 行面, 拍2 fire 解绑
+            // 证收缩。门走 217 restored marker (双门分离铁律, 不吃 217 的
+            // ack)。
+            print("HARNESS favSyncsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFavSyncProbe() }
         })
     }
 
@@ -7963,7 +7971,72 @@ extension MusicHomeView {
         let allCleared = player.harnessReorderOut.isEmpty && player.harnessReorderFired.isEmpty && player.harnessReorderFire.isEmpty && !player.playlists.contains { $0.name == "RzAlpha" || $0.name == "RzBravo" }
         player.note("reorder probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "217-reorder-restored")
-        // Single finisher rule: chain tail moved here from 216.
+    }
+
+    // 218-favsyncs: 收藏夹订阅同步管理页的净零尾窗——呈现态先归零 +
+    // 订阅 store 落盘先 clear 再种 (跨 launch 残留教训), 拍1 种两绑定
+    // (fidA=RzAlpha/fidB=RzBravo) 开页面证 Out 行面 name:synced:exists
+    // 三元组全 :1, 拍2 fire fidA 证真路径解绑 (removeFavSubscription 与
+    // 歌单菜单取消订阅同门) Fired 回显 + Out 收缩为 RzBravo 行 +
+    // fireCleared; 还原关 sheet + store 清空 + 删探针歌单 + 三键清零
+    // allCleared。门走 217 restored marker (双门分离铁律, 不吃 217 的
+    // ack)。免挂流列表窗。
+    func runFavSyncProbe() async {
+        print("HARNESS favSyncsProbe: waiting for 217 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("217-reorder-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 订阅 store 与三键先归零再开拍 (持久态种子
+        // 教训); 探针歌单防重名残留。
+        player.harnessClearFavSyncs()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 种两绑定 + 两探针歌单后开页面, onAppear 写 Out。record()
+        // 打 now 戳 → 行面 synced 段是「刚刚」; 歌单同名存在 → 存在段 1。
+        player.harnessSeedFavSyncs("fidA=RzAlpha,fidB=RzBravo")
+        LocalPlaylistStore.create("RzAlpha")
+        LocalPlaylistStore.create("RzBravo")
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.presentedSheet = .favSyncs
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outA = player.harnessFavSyncOut
+        let baseOK = outA.contains("RzAlpha:刚刚:1") && outA.contains("RzBravo:刚刚:1") && !outA.contains("从未同步")
+        player.note("favsyncs page out=" + outA + " baseOK=" + String(baseOK) + " expected two rows name:刚刚:1")
+        TestHarness.writeMarker(mode: "smoke", name: "218-favsyncs")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("218-favsyncs") { cont.resume() }
+        }
+        // 拍2: fire fidA 解绑 RzAlpha——消费走 removeFavSubscription 真路径,
+        // Fired 回显后 Out 重写只剩 RzBravo 行 (解绑当面收缩)。
+        player.harnessFavSyncFire = "fidA"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessFavSyncOut
+        let firedB = player.harnessFavSyncFired
+        let fireClearedB = player.harnessFavSyncFire.isEmpty
+        let shrinkOK = outB.contains("RzBravo:刚刚:1") && !outB.contains("RzAlpha")
+        player.note("favsyncs unbound out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " shrinkOK=" + String(shrinkOK) + " expected RzBravo only")
+        TestHarness.writeMarker(mode: "smoke", name: "218-favsyncs-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("218-favsyncs-2") { cont.resume() }
+        }
+        // 还原: 关 sheet + 订阅 store 清空 + 删两探针歌单 + 三键清零 (链尾
+        // contract: 收笔时呈现栈排空)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessClearFavSyncs()
+        LocalPlaylistStore.delete("RzAlpha")
+        LocalPlaylistStore.delete("RzBravo")
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessFavSyncOut.isEmpty && player.harnessFavSyncFired.isEmpty && player.harnessFavSyncFire.isEmpty && LocalFavSubStore.all().isEmpty && !player.playlists.contains { $0.name == "RzAlpha" || $0.name == "RzBravo" }
+        player.note("favsyncs probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "218-favsyncs-restored")
+        // Single finisher rule: chain tail moved here from 217.
         TestHarness.finishSmoke()
     }
 

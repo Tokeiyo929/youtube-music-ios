@@ -24,6 +24,7 @@ struct CorePlaybackTests {
         followedArtistsChecks()
         blockedArtistChecks()
         aliasRowChecks()
+        favSyncChecks()
         queueDeduplicationChecks()
         biliFavChecks()
         favFolderPickerChecks()
@@ -865,6 +866,53 @@ struct CorePlaybackTests {
         // the same shape as the 关注 entry.
         precondition(PlaybackState.aliasesTitle(count: 0) == "单曲别名", "an empty page keeps the bare title")
         precondition(PlaybackState.aliasesTitle(count: 2) == "单曲别名 · 2", "the title carries the count badge")
+    }
+
+    /// 218's 收藏夹订阅管理页 (PlaybackState.favSyncRows): the binding
+    /// store lists every fid, the playlist-name set only flags existence,
+    /// and the sync stamp renders in coarse buckets against an injected
+    /// clock — so the pin covers the merge, the sort and the buckets.
+    static func favSyncChecks() {
+        // An empty binding store lists nothing, whatever the playlists hold.
+        precondition(PlaybackState.favSyncRows(bindings: [], playlistNames: ["a"], now: Date(timeIntervalSince1970: 1000)) == [], "an empty binding store lists nothing")
+
+        // A binding whose list vanished still lists — unbinding is the
+        // page's own action, not a data loss; the flag says so.
+        let rows = PlaybackState.favSyncRows(bindings: [("f1", "Gone", Date.distantPast)],
+                                             playlistNames: ["Here"], now: Date(timeIntervalSince1970: 1000))
+        precondition(rows == [PlaybackState.FavSyncRow(fid: "f1", playlistName: "Gone", syncedText: "从未同步", listExists: false)],
+                     "a vanished list keeps its row with the existence flag down")
+
+        // Mixed keys: code-point order by playlist name puts Latin before
+        // CJK; identical names break the tie on the fid.
+        let mixed = PlaybackState.favSyncRows(bindings: [("f3", "晴天", Date.distantPast), ("f1", "Aster", Date.distantPast), ("f9", "Echo", Date.distantPast), ("f4", "Echo", Date.distantPast)],
+                                              playlistNames: ["晴天", "Aster"], now: Date(timeIntervalSince1970: 1000))
+        precondition(mixed.map(\.playlistName) == ["Aster", "Echo", "Echo", "晴天"], "rows sort by name code point, Latin before CJK")
+        precondition(mixed.map(\.fid) == ["f1", "f4", "f9", "f3"], "a name tie falls back to the fid")
+        precondition(mixed[0].listExists && mixed[3].listExists && !mixed[1].listExists, "the existence flag reads the playlist set")
+
+        // The relative buckets against an injected now: never-synced, then
+        // 刚刚 / 分钟 / 小时 / 天, and the month door degrades. Each door is
+        // exclusive from the zero side, so exactly 60s already reads the
+        // next bucket up.
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        func text(_ synced: TimeInterval) -> String {
+            PlaybackState.favSyncRelativeText(now: now, syncedAt: now.addingTimeInterval(-synced))
+        }
+        precondition(PlaybackState.favSyncRelativeText(now: now, syncedAt: .distantPast) == "从未同步", "a never-synced binding reads its own bucket")
+        precondition(text(59.9) == "刚刚", "under a minute reads just now")
+        precondition(text(60) == "1 分钟前", "exactly a minute crosses the door")
+        precondition(text(3599.9) == "59 分钟前", "minutes run up to the hour door")
+        precondition(text(3600) == "1 小时前", "exactly an hour crosses the door")
+        precondition(text(86399.9) == "23 小时前", "hours run up to the day door")
+        precondition(text(86400) == "1 天前", "exactly a day crosses the door")
+        precondition(text(86400 * 29) == "29 天前", "days run up to the month door")
+        precondition(text(86400 * 30) == "很久未同步", "exactly a month degrades to the stale bucket")
+
+        // The entry label: bare when empty, count badge once populated —
+        // the same shape as the 别名 entry.
+        precondition(PlaybackState.favSyncsTitle(count: 0) == "收藏夹订阅", "an empty page keeps the bare title")
+        precondition(PlaybackState.favSyncsTitle(count: 2) == "收藏夹订阅 · 2", "the title carries the count badge")
     }
 
     /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key
