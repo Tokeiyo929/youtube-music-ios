@@ -6030,6 +6030,23 @@ struct CorePlaybackTests {
             "protocol-relative art gains https:"
         )
 
+        // Plain http on our CDN upgrades to https (ATS would otherwise
+        // blank every cover on device); foreign http stays untouched and
+        // non-URL text yields nil. Bare <em> tags (no keyword class) also
+        // strip, matching the search-side variant of the same markup.
+        precondition(
+            BiliSearch.httpsPic("http://i0.hdslb.com/bfs/archive/x.jpg")?.absoluteString
+                == "https://i0.hdslb.com/bfs/archive/x.jpg",
+            "plain http on hdslb upgrades to https"
+        )
+        precondition(
+            BiliSearch.httpsPic("http://example.com/pic.jpg")?.absoluteString
+                == "http://example.com/pic.jpg",
+            "foreign http stays untouched"
+        )
+        precondition(BiliSearch.httpsPic("not a url") == nil, "non-URL text yields nil")
+        precondition(BiliSearch.stripEmTags("<em>裸标签</em>") == "裸标签", "bare em tags strip too")
+
         // Search decode against the real response shape: paid videos and
         // items without a parsable duration drop, the rest survive.
         let searchJSON = """
