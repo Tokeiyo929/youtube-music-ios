@@ -521,8 +521,7 @@ struct ArtistDetailView: View {
                 // setArtistSongSort 真路径。
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
-                                id: \.self) { candidate in
+                        ForEach(PlaybackState.LibrarySort.pillCandidates, id: \.self) { candidate in
                             Button {
                                 player.setArtistSongSort(candidate)
                             } label: {
@@ -897,8 +896,7 @@ struct AlbumDetailView: View {
     private var albumSortPills: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
-                        id: \.self) { candidate in
+                ForEach(PlaybackState.LibrarySort.pillCandidates, id: \.self) { candidate in
                     Button {
                         player.setAlbumSongSort(candidate)
                     } label: {

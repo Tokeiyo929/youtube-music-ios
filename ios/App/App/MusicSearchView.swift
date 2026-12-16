@@ -1095,8 +1095,7 @@ struct SeasonDetailView: View {
     private var seasonSortPills: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
-                        id: \.self) { candidate in
+                ForEach(PlaybackState.LibrarySort.pillCandidates, id: \.self) { candidate in
                     Button {
                         player.setSeasonSongSort(candidate)
                     } label: {

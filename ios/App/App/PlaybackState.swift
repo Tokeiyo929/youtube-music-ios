@@ -1065,6 +1065,11 @@ struct PlaybackState {
     enum LibrarySort: String, CaseIterable {
         case title, recent, plays
 
+        /// 排序 pills 的循环源(nil=「默认」置首)。显式类型锚点收编
+        /// [nil]+allCases 内联并集——49828107483 两处 body 推断超预算的
+        /// 负荷源, 使用点只留单符号引用。
+        static let pillCandidates: [LibrarySort?] = [nil] + LibrarySort.allCases
+
         var label: String {
             switch self {
             case .title: return "按标题"
