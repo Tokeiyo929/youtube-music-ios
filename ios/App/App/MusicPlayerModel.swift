@@ -469,6 +469,8 @@ final class MusicPlayerModel {
     }
 
     @ObservationIgnored private var itemWatchers: [PlaybackMode: Set<AnyCancellable>] = [:]
+    // Only a user-initiated switch may return to the previously playable mode.
+    @ObservationIgnored private var modeFallback: PlaybackMode?
     @ObservationIgnored private var previousSources: [PlaybackMode: (asset: AVAsset, stream: MountedStream?)] = [:]
     private var mountedStreams: [PlaybackMode: MountedStream] = [:]
     private(set) var trackSelection = UUID()
@@ -1571,6 +1573,7 @@ final class MusicPlayerModel {
             if status == .readyToPlay {
                 self.previousSources[slot] = nil
                 guard player === self.activePlayer else { return }
+                self.modeFallback = nil
                 self.adoptMediaDuration()
                 self.updateBuffering()
             } else if status == .failed {
@@ -1633,7 +1636,9 @@ final class MusicPlayerModel {
             updateBuffering()
             return
         }
-        failPlayback(advance: isPlaying && (track.isLocal || pathIsAvailable))
+        if !restorePreviousMode() {
+            failPlayback(advance: isPlaying && (track.isLocal || pathIsAvailable))
+        }
     }
 
     private func recoverCachedAudio(_ item: AVPlayerItem) -> Bool {
@@ -1720,6 +1725,7 @@ final class MusicPlayerModel {
     private func prepareTrack(_ target: DemoTrack, fadeIn: Bool = false) {
         trackFade = fadeIn && crossfadeSeconds > 0 ? .rising : .steady
         trackSelection = UUID()
+        modeFallback = nil
         playbackLookup = nil
         cancelStreamLoad()
         seekRequest = nil
@@ -1793,7 +1799,7 @@ final class MusicPlayerModel {
         let changed = mountedStreams[mode].map { $0.intent != intent } ?? false
         guard force || needsStream || changed else { return nil }
         guard track.cid != 0 else {
-            if needsStream { failPlayback(advance: false) }
+            if needsStream && !restorePreviousMode() { failPlayback(advance: false) }
             return nil
         }
 
@@ -1825,8 +1831,11 @@ final class MusicPlayerModel {
         guard !Task.isCancelled, streamLoad?.id == id, trackSelection == intent.selection,
               mode == intent.mode else { return }
         guard let source else {
-            if needsStream { failPlayback(advance: false) }
-            else { showAppendToast("切换失败，继续使用当前播放源") }
+            if !needsStream {
+                showAppendToast("切换失败，继续使用当前播放源")
+            } else if !restorePreviousMode() {
+                failPlayback(advance: false)
+            }
             note("stream resolution failed")
             return
         }
@@ -5876,12 +5885,24 @@ final class MusicPlayerModel {
     func setPlaybackMode(_ target: PlaybackMode) {
         guard target != mode, target == .audio || canSelectVideo else { return }
         cancelStreamLoad()
-        switchMode(to: target)
+        switchMode(to: target, allowFallback: true)
         requestStreams()
     }
 
-    private func switchMode(to target: PlaybackMode) {
+    private func restorePreviousMode() -> Bool {
+        guard let fallback = modeFallback else { return false }
+        modeFallback = nil
+        let previous = fallback == .audio ? audioPlayer : videoPlayer
+        guard fallback != mode, fallback == .audio || canSelectVideo,
+              previous.currentItem?.status == .readyToPlay else { return false }
+        switchMode(to: fallback)
+        showAppendToast(fallback == .audio ? "视频加载失败，已切回音频" : "音频加载失败，已切回视频")
+        return true
+    }
+
+    private func switchMode(to target: PlaybackMode, allowFallback: Bool = false) {
         let outgoing = activePlayer
+        modeFallback = allowFallback && outgoing.currentItem?.status == .readyToPlay ? mode : nil
         playbackClock.stop()
         outgoing.pause()
         capturePlaybackPosition()
@@ -5889,6 +5910,7 @@ final class MusicPlayerModel {
         seekRequest = nil
         isHoldSpeedActive = false
         mode = target
+        if activePlayer.currentItem?.status == .readyToPlay { modeFallback = nil }
         adoptMediaDuration()
         if seekRequest == nil { seekActivePlayer() }
         startActivePlayerIfReady()
