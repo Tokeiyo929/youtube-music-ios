@@ -2927,9 +2927,9 @@ enum LocalLyricsStore {
     }
 
     /// 幂等: 内容未变不落盘 (挂载路径每次播放都会走到, 避免无谓写)。
-    /// 全空行集静默丢弃。
+    /// 全空行集静默丢弃——空行判据走空白折叠, 纯空白行与空串同判 (与搜索面 isHit/matches 的 trim 同门)。
     static func save(bvid: String, cid: UInt64, lines: [String], defaults: UserDefaults = .standard) {
-        let joined = lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        let joined = lines.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n")
         guard !joined.isEmpty else { return }
         if let existing = text(bvid: bvid, cid: cid, defaults: defaults), existing == joined { return }
         var all = defaults.dictionary(forKey: storageKey) ?? [:]
