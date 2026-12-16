@@ -2340,18 +2340,9 @@ final class MusicPlayerModel {
         }
     }
 
-    /// feat 223: 已下载筛选的集合真源 = 本地导入(恒在设备) ∪ 音频缓存(已
-    /// 下载),与 221 智能下载的 on-device 判定同门(isLocal 行本就在设备,
-    /// 不存在「下载后才有」的动作)。默认 false 时传空集,纯函数单遍过滤
-    /// 不做多集合分支。
+    /// Likes and play counts belong to a video. Downloads belong to one part.
     func visibleLibraryIndices(query: String = "", likedOnly: Bool = false, followedOnly: Bool = false,
                                downloadedOnly: Bool = false, sort: PlaybackState.LibrarySort = .title) -> [Int] {
-        // 只在开关打开时读缓存面: 曲库列表每帧重建,关着时不碰 audioCache。
-        let onDevice: Set<String> = downloadedOnly
-            ? Set(libraryTracks.filter { $0.isLocal || audioCache.contains($0) }.map(\.bvid))
-            : []
-        // let 声明在前, 末尾调用必须显式 return (c4d1fe1 同族: 普通方法
-        // 非单表达式体不走隐式 return)。
         return PlaybackState.libraryVisibleIndices(
             rows: libraryTracks.enumerated().map { index, track in
                 (index: index, title: displayName(for: track), artist: track.artist, duration: track.duration)
@@ -2366,7 +2357,10 @@ final class MusicPlayerModel {
             followedOnly: followedOnly,
             sort: sort,
             downloadedOnly: downloadedOnly,
-            downloadedBvids: onDevice
+            isDownloaded: { index in
+                let track = libraryTracks[index]
+                return track.isLocal || audioCache.contains(track)
+            }
         )
     }
 

@@ -1015,11 +1015,11 @@ struct PlaybackState {
                             likedOnly: Bool,
                             sort: LibrarySort,
                             followedArtists: Set<String>? = nil,
-                            downloadedBvids: Set<String>? = nil) -> [Int] {
+                            includeRow: (Int) -> Bool = { _ in true }) -> [Int] {
         let candidates = playlistFiltered(rows, query: query).compactMap { row -> Int? in
             if likedOnly && !likedBvids.contains(bvids[row.index]) { return nil }
             if let followedArtists, !followedArtists.contains(row.artist) { return nil }
-            if let downloadedBvids, !downloadedBvids.contains(bvids[row.index]) { return nil }
+            guard includeRow(row.index) else { return nil }
             return row.index
         }
         switch sort {
@@ -1054,11 +1054,11 @@ struct PlaybackState {
                                       followedOnly: Bool,
                                       sort: LibrarySort,
                                       downloadedOnly: Bool = false,
-                                      downloadedBvids: Set<String> = []) -> [Int] {
+                                      isDownloaded: (Int) -> Bool = { _ in false }) -> [Int] {
         libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recentBvids,
                     likedBvids: likedBvids, query: query, likedOnly: likedOnly, sort: sort,
                     followedArtists: followedOnly ? followedArtists : nil,
-                    downloadedBvids: downloadedOnly ? downloadedBvids : nil)
+                    includeRow: { !downloadedOnly || isDownloaded($0) })
     }
 
     // MARK: - feat 211 曲库字母索引条
