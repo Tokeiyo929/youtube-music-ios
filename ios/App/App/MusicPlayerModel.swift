@@ -2610,6 +2610,14 @@ final class MusicPlayerModel {
         }
     }
 
+    /// feat 226 统计 CSV 导出文本: listenStatsAllRows 同真源——计数、题名
+    /// 与艺人解析、行序 (计数降序) 与统计页逐行同链, 序列化交 StatsCSV。
+    var statsCSVText: String {
+        StatsCSV.document(rows: listenStatsAllRows.map { row in
+            StatsCSV.Row(title: row.title, artist: row.artist, plays: row.count, bvid: row.bvid)
+        })
+    }
+
     /// Local playlists (YouTube Music's Save to playlist): the observed
     /// mirror of LocalPlaylistStore, so the Save menu's ✓ marks and the
     /// queue sheet's 歌单 section follow every mutation.
@@ -5125,6 +5133,55 @@ final class MusicPlayerModel {
         harnessLyricsQuery = nil
         harnessLyricsOut = ""
         print("HARNESS lyrics restored"); fflush(stdout)
+    }
+
+    // MARK: feat 226 统计 CSV 导出 harness 键
+    /// harnessCSVFire: 烟窗写入的火种,「csvplain」/「csvesc」由根层
+    /// onChange 消费——对 statsCSVText 真源逐字 contains 写 Out=plain:1
+    /// /esc:1 (0 为反向三态)。Fired 回显后同刻清空防重复 (211 火种同门)。
+    /// 消费门挂根层: 导出面无页可开, 探针不开页也能命中 onChange。
+    var harnessCSVFire = ""
+    var harnessCSVOut = ""
+    var harnessCSVFired = ""
+
+    /// 226 烟窗种子: 两枚合成播放计数 (3/1 两档差分) 直入内存 playCounts
+    /// ——不落 LocalPlayCounter: UserDefaults 写入会进播放同步上报链,
+    /// 烘焙凭据下探针变真账号写操作 (170 安全门同因), 内存种子零持久化
+    /// 零上报。bvid 为合成 12 字 BV 不在任何曲库 → 题名走 listenStatsAllRows
+    /// 的回退 (bvid 前 12 字)、艺人空, CSV 行形状完全确定; 前面网络窗的
+    /// 真曲行文不含 BV1FT30CSV 前缀, contains 判据污染免疫。
+    func harnessSeedCSV() {
+        // 覆盖赋值非 +=: 窗崩在 restore 前复跑时叠加计数会让 CSV 判据
+        // (恰好 3/1) 恒空 → 红链; 覆盖天然幂等。
+        playCounts["BV1FT30CSVa1"] = 3
+        playCounts["BV1FT30CSVb2"] = 1
+        print("HARNESS csv seeded"); fflush(stdout)
+    }
+
+    /// 226 跨 launch 残留防御: 摘两枚合成计数 + 三键清零。内存种子天然
+    /// 无 UserDefaults 残留, 重复跑也幂等。
+    func harnessRestoreCSV() {
+        playCounts.removeValue(forKey: "BV1FT30CSVa1")
+        playCounts.removeValue(forKey: "BV1FT30CSVb2")
+        harnessCSVFire = ""
+        harnessCSVOut = ""
+        harnessCSVFired = ""
+        print("HARNESS csv restored"); fflush(stdout)
+    }
+
+    /// 226 火种裁决: 行形状「回退题名,,计数,bvid」由种子定死——
+    /// 「csvplain」查 a1 计数 3 行,「csvesc」查 b2 计数 1 行; 两行独立
+    /// 命中互不重叠, 每拍恰一条差分 (排除双留/双出/反向三态)。
+    func harnessCSVOutcome(_ fire: String) -> String {
+        let text = statsCSVText
+        switch fire {
+        case "csvplain":
+            return text.contains("BV1FT30CSVa1,,3,BV1FT30CSVa1") ? "plain:1" : "plain:0"
+        case "csvesc":
+            return text.contains("BV1FT30CSVb2,,1,BV1FT30CSVb2") ? "esc:1" : "esc:0"
+        default:
+            return "unknown"
+        }
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键

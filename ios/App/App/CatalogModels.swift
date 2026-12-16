@@ -3019,6 +3019,41 @@ struct LyricsSearch {
     }
 }
 
+/// feat 226 统计 CSV 导出: RFC4180 序列化器 (field 转义 + document 表头
+/// 拼装)。真源链与统计页逐行同构——listenStatsAllRows 的 (题名/艺人/
+/// 次数/bvid) 四元组即 CSV 行, 行序沿用 topTracks 计数降序, 此处不重排。
+/// 含逗号/引号/回车/换行的字段引号包裹且内部引号翻倍; 表头恒在, 空行集
+/// 仍是合法 CSV (只有表头一行)。
+enum StatsCSV {
+    struct Row: Hashable {
+        let title: String
+        let artist: String
+        let plays: Int
+        let bvid: String
+    }
+
+    static let header = "标题,艺人,播放次数,BV号"
+
+    /// 单字段转义: plain 原样直出; 特殊字段 (逗号/引号/回车/换行) 引号
+    /// 包裹并把内部引号翻倍。CJK 无需转义, 原样保留不 trim。
+    static func field(_ raw: String) -> String {
+        guard raw.contains(",") || raw.contains("\"") || raw.contains("\r") || raw.contains("\n") else {
+            return raw
+        }
+        return "\"" + raw.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    /// 首行表头 + 余行按入参序 (排序职责在 ListenStats.topTracks)。
+    /// 列序 固定: 标题, 艺人, 播放次数, BV号; plays 数字直出。
+    static func document(rows: [Row]) -> String {
+        let lines = [header] + rows.map { row in
+            [field(row.title), field(row.artist), String(row.plays), field(row.bvid)]
+                .joined(separator: ",")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// feat 167 触感反馈开关 (settings Toggle 持久化)。默认开——feat 122 的
 /// 触觉动作本体已在, 这里只加控制面; Haptics 静态门与模型态读同一存储,
 /// 单一真源避免双状态漂移。

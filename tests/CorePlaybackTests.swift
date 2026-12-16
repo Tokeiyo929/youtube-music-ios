@@ -153,6 +153,7 @@ struct CorePlaybackTests {
         downloadNotifyBodyChecks()
         orphanCacheBvidsChecks()
         lyricsSearchChecks()
+        statsCSVChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -2850,6 +2851,47 @@ struct CorePlaybackTests {
                      "a middle hit is ellipsized on both sides")
         precondition(LyricsSearch.snippet(line: line, query: "zzz", max: 4) == "abcd…",
                      "a miss trims from the head with a trailing ellipsis")
+    }
+
+    /// feat 226 统计 CSV 导出: StatsCSV 纯函数面 (field 转义四形态——
+    /// 逗号/引号翻倍/回车/换行, plain 与 CJK 与空串原样; document 表头
+    /// 恒在/行序沿入参不重排/整行等值/转义行拼装/plays 数字直出)。
+    static func statsCSVChecks() {
+        precondition(StatsCSV.field("plain") == "plain",
+                     "an ascii field passes through verbatim")
+        precondition(StatsCSV.field("晴天") == "晴天",
+                     "cjk needs no escaping and is not trimmed")
+        precondition(StatsCSV.field("") == "",
+                     "an empty field stays empty")
+        precondition(StatsCSV.field("A,B") == "\"A,B\"",
+                     "a comma wraps the field in quotes")
+        precondition(StatsCSV.field("A\"B") == "\"A\"\"B\"",
+                     "a quote wraps and doubles")
+        precondition(StatsCSV.field("A,\"B") == "\"A,\"\"B\"",
+                     "comma and quote compose in one pass")
+        precondition(StatsCSV.field("A\nB") == "\"A\nB\"",
+                     "a newline wraps and survives inside the quotes")
+        precondition(StatsCSV.field("A\rB") == "\"A\rB\"",
+                     "a carriage return wraps too")
+        precondition(StatsCSV.header == "标题,艺人,播放次数,BV号",
+                     "the header is the four-column contract")
+        precondition(StatsCSV.document(rows: []) == StatsCSV.header,
+                     "an empty row set still emits the header")
+        precondition(
+            StatsCSV.document(rows: [StatsCSV.Row(title: "T", artist: "A", plays: 2, bvid: "BV1")]) ==
+                "标题,艺人,播放次数,BV号\nT,A,2,BV1",
+            "one plain row joins all four columns in order")
+        let ordered = StatsCSV.document(rows: [
+            StatsCSV.Row(title: "T1", artist: "", plays: 27, bvid: "BV1"),
+            StatsCSV.Row(title: "T2", artist: "", plays: 0, bvid: "BV2"),
+            StatsCSV.Row(title: "T3", artist: "", plays: 1, bvid: "BV3"),
+        ])
+        precondition(ordered == "标题,艺人,播放次数,BV号\nT1,,27,BV1\nT2,,0,BV2\nT3,,1,BV3",
+                     "rows keep input order and zero/two-digit plays render raw")
+        precondition(
+            StatsCSV.document(rows: [StatsCSV.Row(title: "曲,名", artist: "", plays: 3, bvid: "BVID1")]) ==
+                "标题,艺人,播放次数,BV号\n\"曲,名\",,3,BVID1",
+            "an escaping title quotes itself while bare columns stay unquoted")
     }
 
     static func cachedAudioCidsChecks() {

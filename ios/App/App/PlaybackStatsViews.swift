@@ -218,6 +218,16 @@ struct LibraryStatsPage: View {
             .background(PlayerStyle.background.ignoresSafeArea())
             .navigationTitle("统计")
             .navigationBarTitleDisplayMode(.inline)
+            // feat 226 统计 CSV 导出: 文本经系统分享面板出去, 与艺人/
+            // 专辑分享卡同门; 内容真源 statsCSVText (listenStatsAllRows
+            // 同链), 空记录也有表头一行。
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink(item: player.statsCSVText) {
+                        Label("导出 CSV", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
         }
         .appColorScheme()
     }

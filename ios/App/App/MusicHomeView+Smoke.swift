@@ -1245,6 +1245,16 @@ extension MusicHomeView {
             // 门走 224 restored marker (双门分离铁律, 不吃 224 的 ack)。
             print("HARNESS lyricsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLyricsProbe() }
+        }, csvProbe: {
+            // 226-csv (feat 226 统计 CSV 导出) 尾窗: 225 移交链尾后的免挂流
+            // 种子窗——种子两枚合成播放计数 (3/1 两档差分, 内存直入不落
+            // LocalPlayCounter: 落盘会进播放同步上报链, 烘焙凭据下探针变
+            // 真账号写操作)。fire 消费门挂根层 (导出面无页可开): 拍1 fire
+            // 「csvplain」证 Out=plain:1 (a1 行 CSV 形状逐字 contains), 拍2
+            // fire「csvesc」证 Out=esc:1 (b2 行计数 1 差分)。门走 225
+            // restored marker (双门分离铁律, 不吃 225 的 ack)。
+            print("HARNESS csvProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCSVProbe() }
         })
     }
 
@@ -8529,7 +8539,59 @@ extension MusicHomeView {
         let allCleared = player.harnessLyricsQuery == nil && player.harnessLyricsOut.isEmpty
         player.note("lyrics probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "225-lyrics-restored")
-        // Single finisher rule: chain tail moved here from 224.
+        // Single finisher rule: chain tail moved to 226.
+    }
+
+    func runCSVProbe() async {
+        // 链门: 225 的 restored marker (双门分离契约)。
+        print("HARNESS csvProbe: waiting for 225 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("225-lyrics-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 种子/侧门/Out 全清 (内存种子幂等)。
+        player.harnessRestoreCSV()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 种子: 两枚合成计数 (3/1 两档差分) 直入内存 playCounts——合成
+        // BV 不在任何曲库, 题名走回退形状「bvid,,计数,bvid」, 前面网络窗
+        // 真曲行文不含 BV1FT30CSV 前缀, contains 判据污染免疫。
+        player.harnessSeedCSV()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: plain 火种——根层 onChange 对 statsCSVText 逐字 contains
+        // 写 Out=plain:1 (a1 行「BV1FT30CSVa1,,3,BV1FT30CSVa1」, 恰一行
+        // 差分排除双留/零命/污染三态)。
+        player.harnessCSVFire = "csvplain"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outPlain = player.harnessCSVOut
+        let plainOK = outPlain == "plain:1"
+        player.note("csv plain out=" + outPlain + " plainOK=" + String(plainOK) + " expected out=plain:1")
+        TestHarness.writeMarker(mode: "smoke", name: "226-csv")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("226-csv") { cont.resume() }
+        }
+        // 拍2: esc 火种——b2 行计数 1 (换词跟随非粘连的反证面, 恰一行
+        // 差分; fire 消费同门, Fired 回显后同刻清空)。
+        player.harnessCSVFire = "csvesc"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outEsc = player.harnessCSVOut
+        let escOK = outEsc == "esc:1"
+        player.note("csv esc out=" + outEsc + " escOK=" + String(escOK) + " expected out=esc:1")
+        TestHarness.writeMarker(mode: "smoke", name: "226-csv-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("226-csv-2") { cont.resume() }
+        }
+        // 还原净零: 摘两枚合成计数 + 三键清零 allCleared (收笔时呈现栈
+        // 排空, 队列/播放全程零触碰; 内存种子无 UserDefaults 残留)。
+        player.harnessRestoreCSV()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessCSVOut.isEmpty && player.harnessCSVFired.isEmpty && player.harnessCSVFire.isEmpty
+        player.note("csv probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "226-csv-restored")
+        // Single finisher rule: chain tail moved here from 225.
         TestHarness.finishSmoke()
     }
 

@@ -213,6 +213,15 @@ struct MusicHomeView: View {
             }
             player.harnessOrphanFire = ""
         }
+        .onChange(of: player.harnessCSVFire) { _, fire in
+            // 226 火种同门:「csvplain」/「csvesc」对 statsCSVText 真源
+            // 逐字 contains 写 Out=plain:N/esc:N。挂根层——统计页导出面
+            // 无页可开, 探针不开页也能命中。Fired 回显后同刻清空防重复。
+            guard !fire.isEmpty else { return }
+            player.harnessCSVFired = fire
+            player.harnessCSVOut = player.harnessCSVOutcome(fire)
+            player.harnessCSVFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }
