@@ -1897,7 +1897,7 @@ extension MusicHomeView {
         // runner's 900s loop, so degradation is unreachable within a run; a
         // true stall fails cleanly via done.txt-never-appeared forensics.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("57-captions-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("57-captions-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -1953,7 +1953,7 @@ extension MusicHomeView {
         // instant 60's restore leg starts — gate on 60's restored marker
         // instead so the seed below never races it.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("60-library-multiselect-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("60-library-multiselect-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2010,7 +2010,7 @@ extension MusicHomeView {
         // (see runLibrarySelectProbe).
         print("HARNESS shuffleAllProbe probe: waiting for 61 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("61-multiselect-download-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("61-multiselect-download-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2072,7 +2072,7 @@ extension MusicHomeView {
         // 960s (see runLibrarySelectProbe).
         print("HARNESS dedupeProbe probe: waiting for 62 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("62-shuffle-all-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("62-shuffle-all-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2123,7 +2123,7 @@ extension MusicHomeView {
     func runFavImportProbe() async {
         print("HARNESS favImportProbe probe: waiting for 63 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("63-dedupe-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("63-dedupe-restored", retries: 7200) { cont.resume() }
         }
         // Same stale-state defense as the queue seeds: a previous run's
         // probe playlist would break the exact-order assertion, and
@@ -2211,7 +2211,7 @@ extension MusicHomeView {
     func runLikedProbe() async {
         print("HARNESS likedProbe probe: waiting for 65 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("65-fav-import-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("65-fav-import-restored", retries: 7200) { cont.resume() }
         }
         // Same stale-state defense as the queue seeds: a previous run's
         // liked rows would break the newest-first assertion, and
@@ -2295,7 +2295,7 @@ extension MusicHomeView {
     func runAliasProbe() async {
         print("HARNESS aliasProbe probe: waiting for 66 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("66-liked-page-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("66-liked-page-restored", retries: 7200) { cont.resume() }
         }
         // Same stale-state defense as the queue seeds: a previous run's
         // aliases would break the mirror assertions, and UserDefaults
@@ -2375,7 +2375,7 @@ extension MusicHomeView {
         // marker before touching any model state.
         print("HARNESS coverProbe probe: waiting for 67 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("67-alias-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("67-alias-restored", retries: 7200) { cont.resume() }
         }
         // Same stale-state defense as the aliases/likes seeds: a previous
         // run's cover entries would break the mirror assertions, and
@@ -2475,7 +2475,7 @@ extension MusicHomeView {
         // marker before touching any model state.
         print("HARNESS mergeProbe probe: waiting for 68 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("68-cover-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("68-cover-restored", retries: 7200) { cont.resume() }
         }
         // Same stale-state defense as the covers probe: a previous run's
         // probe playlists would break the mirror assertions, and
@@ -2579,7 +2579,7 @@ extension MusicHomeView {
         // marker before touching any model state.
         print("HARNESS pinProbe probe: waiting for 69 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("69-merge-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("69-merge-restored", retries: 7200) { cont.resume() }
         }
         // Same stale-state defense as the merge probe: a previous run's
         // probe playlists would break the order assertions, and UserDefaults
@@ -2696,7 +2696,7 @@ extension MusicHomeView {
         // marker before touching any model state (two-gate contract).
         print("HARNESS queueSelectProbe probe: waiting for 70 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("70-pin-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("70-pin-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2800,7 +2800,7 @@ extension MusicHomeView {
     private func runDoubleTapProbe() async {
         print("HARNESS doubleTapProbe probe: waiting for 72 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("72-select-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("72-select-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2888,7 +2888,7 @@ extension MusicHomeView {
     private func runM3UProbe() async {
         print("HARNESS m3uProbe probe: waiting for 73 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("73-dtap-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("73-dtap-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2974,7 +2974,7 @@ extension MusicHomeView {
     private func runM3UImportProbe() async {
         print("HARNESS m3uImportProbe probe: waiting for 74 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("74-m3u-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("74-m3u-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -3075,7 +3075,7 @@ extension MusicHomeView {
     private func runFavSyncProbe() async {
         print("HARNESS favSyncProbe probe: waiting for 75 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("75-m3u-import-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("75-m3u-import-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense (跨 launch 残留铁律): both the playlist and the
         // binding persist across launches, so a prior run's leftovers
@@ -3163,7 +3163,7 @@ extension MusicHomeView {
     private func runLibraryBrowseProbe() async {
         print("HARNESS libraryBrowseProbe: waiting for 76 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("76-fav-sync-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("76-fav-sync-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -3225,7 +3225,7 @@ extension MusicHomeView {
     private func runMultiSaveProbe() async {
         print("HARNESS multiSaveProbe: waiting for 78 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("78-library-artists-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("78-library-artists-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -3309,7 +3309,7 @@ extension MusicHomeView {
     private func runPlaylistGroupsProbe() async {
         print("HARNESS playlistGroupsProbe: waiting for 79 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("79-multi-save-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("79-multi-save-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense (跨 launch 残留铁律): leftover probe lists would
         // break the group assertions and orphan bindings would poison the
@@ -3438,7 +3438,7 @@ extension MusicHomeView {
     private func runGroupPlaybackProbe() async {
         print("HARNESS groupPlaybackProbe: waiting for 80 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("80-playlist-groups-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("80-playlist-groups-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense (跨 launch 残留铁律): leftover probe lists would
         // re-flatten into the takeover and orphan bindings would poison
@@ -3555,7 +3555,7 @@ extension MusicHomeView {
     private func runGroupRenameProbe() async {
         print("HARNESS groupRenameProbe: waiting for 81 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("81-group-playback-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("81-group-playback-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense (跨 launch 残留铁律): leftover probe lists would
         // re-enter the rename legs with orphan bindings — the delete
@@ -3679,7 +3679,7 @@ extension MusicHomeView {
     private func runGroupCollapseProbe() async {
         print("HARNESS groupCollapseProbe: waiting for 82 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("82-group-rename-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("82-group-rename-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense (跨 launch 残留铁律): leftover probe lists would
         // re-enter the collapse legs with orphan bindings, and a collapsed
@@ -3803,7 +3803,7 @@ extension MusicHomeView {
     private func runGroupReorderProbe() async {
         print("HARNESS groupReorderProbe: waiting for 83 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("83-group-collapse-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("83-group-collapse-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense (跨 launch 残留铁律): leftover probe lists would
         // re-enter the reorder legs with orphan bindings, a crashed run's
@@ -3931,7 +3931,7 @@ extension MusicHomeView {
     private func runDescriptionProbe() async {
         print("HARNESS descriptionProbe: waiting for 84 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("84-group-reorder-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("84-group-reorder-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense (跨 launch 残留铁律): a leftover probe list would
         // re-enter the legs carrying a stale description (删单=描述随死,
@@ -4025,7 +4025,7 @@ extension MusicHomeView {
     private func runBrightnessProbe() async {
         print("HARNESS brightnessProbe: waiting for 85 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("85-description-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("85-description-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4086,7 +4086,7 @@ extension MusicHomeView {
     private func runVolumeProbe() async {
         print("HARNESS volumeProbe: waiting for 86 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("86-brightness-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("86-brightness-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4145,7 +4145,7 @@ extension MusicHomeView {
     private func runZoomProbe() async {
         print("HARNESS zoomProbe: waiting for 87 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("87-volume-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("87-volume-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4213,7 +4213,7 @@ extension MusicHomeView {
         // teardown started. Deep-drain budget 960s (see runLibrarySelectProbe).
         print("HARNESS scrubProbe: waiting for 88 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("88-zoom-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("88-zoom-restored", retries: 7200) { cont.resume() }
         }
         // 挂载腿 (62 真挂载先例): 快照预态→种 real-cid 队列→挂流→全屏。
         let preRows = player.queue
@@ -4273,7 +4273,7 @@ extension MusicHomeView {
         // of this window, see runLibrarySelectProbe for the 960s note).
         print("HARNESS widgetProbe: waiting for 92 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("92-scrub-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("92-scrub-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4327,7 +4327,7 @@ extension MusicHomeView {
         // of this window, see runLibrarySelectProbe for the 960s note).
         print("HARNESS linkProbe: waiting for 93 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("93-widget-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("93-widget-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4388,7 +4388,7 @@ extension MusicHomeView {
         // of this window, see runLibrarySelectProbe for the 960s note).
         print("HARNESS remainProbe: waiting for 94 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("94-link-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("94-link-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4452,7 +4452,7 @@ extension MusicHomeView {
         // of this window, see runLibrarySelectProbe for the 960s note).
         print("HARNESS tsProbe: waiting for 96 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("96-remain-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("96-remain-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4516,7 +4516,7 @@ extension MusicHomeView {
     func runDedupPlaylistProbe() async {
         print("HARNESS dedupPlaylistProbe: waiting for 97 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("97-ts-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("97-ts-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4598,7 +4598,7 @@ extension MusicHomeView {
     func runHomeFeedProbe() async {
         print("HARNESS homeFeedProbe: waiting for 98 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("98-dedup-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("98-dedup-restored", retries: 7200) { cont.resume() }
         }
         let preRecent = player.recentBvids.filter { bvid in
             player.queue.contains(where: { $0.bvid == bvid })
@@ -4649,7 +4649,7 @@ extension MusicHomeView {
     private func runCommentLikeProbe() async {
         print("HARNESS commentLikeProbe: waiting for 99 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("99-homefeed-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("99-homefeed-restored", retries: 7200) { cont.resume() }
         }
         TestHarness.harnessCommentsSeeded = true
         player.presentedSheet = .comments(player.track.bvid)
@@ -4692,7 +4692,7 @@ extension MusicHomeView {
     private func runCommentPostProbe() async {
         print("HARNESS commentPostProbe: waiting for 101 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("101-comment-like-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("101-comment-like-restored", retries: 7200) { cont.resume() }
         }
         TestHarness.harnessCommentsSeeded = true
         player.presentedSheet = .comments(player.track.bvid)
@@ -4735,7 +4735,7 @@ extension MusicHomeView {
     func runFollowUpProbe() async {
         print("HARNESS followUpProbe: waiting for 103 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("103-comment-post-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("103-comment-post-restored", retries: 7200) { cont.resume() }
         }
         print("HARNESS followUpProbe: presenting spaceVideos sheet"); fflush(stdout)
         player.presentedSheet = .spaceVideos("Seed Artist", 2)
@@ -4787,7 +4787,7 @@ extension MusicHomeView {
     func runQueueSortProbe() async {
         print("HARNESS queueSortProbe: waiting for 106 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("106-follow-up-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("106-follow-up-restored", retries: 7200) { cont.resume() }
         }
         print("HARNESS queueSortProbe: snapshotting pre-state, seeding 5-row queue"); fflush(stdout)
         let pre = player.harnessSnapshotQueue()
@@ -4830,7 +4830,7 @@ extension MusicHomeView {
         // restore 的放行凭证, 本窗等它落笔才开拍)。
         print("HARNESS historyBucketProbe: waiting for 108 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("108-queue-sort-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("108-queue-sort-restored", retries: 7200) { cont.resume() }
         }
         print("HARNESS historyBucketProbe probe: seeding history page (synthetic keys)"); fflush(stdout)
         let defaults = UserDefaults.standard
@@ -4913,7 +4913,7 @@ extension MusicHomeView {
         // 链门: 110 的 restored marker (双门分离契约)。
         print("HARNESS favFolderPickerProbe: waiting for 110 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("110-history-bucket-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("110-history-bucket-restored", retries: 7200) { cont.resume() }
         }
         // 第一拍: 曲库 → 绑定收藏夹 sheet, 冻结输入面 + 入口行。
         player.isLibraryPresented = true
@@ -4955,7 +4955,7 @@ extension MusicHomeView {
         // 链门: 111 的 restored marker (双门分离契约)。
         print("HARNESS accountProbe: waiting for 111 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("111-fav-folder-picker-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("111-fav-folder-picker-restored", retries: 7200) { cont.resume() }
         }
         // 呈现账号页 sheet, nav 腿自驱 (task 内 refresh)。
         player.isAccountPresented = true
@@ -4993,7 +4993,7 @@ extension MusicHomeView {
         // 链门: 112 的 restored marker (双门分离契约)。
         print("HARNESS shortcutSourceProbe: waiting for 112 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("112-account-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("112-account-restored", retries: 7200) { cont.resume() }
         }
         // 拍1: 无效 source raw → 消费端 note 降级面 (桥键即写即消)。
         UserDefaults.standard.set("source:vanished", forKey: "shortcutPendingQuery")
@@ -5029,7 +5029,7 @@ extension MusicHomeView {
         // 链门: 113 的 restored marker (双门分离契约)。
         print("HARNESS playlistSuggestionProbe: waiting for 113 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("113-shortcut-source-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("113-shortcut-source-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御 (跨 launch 残留铁律): 左残 probe 单先删单——建议目标
         // (playlistSuggestionTarget) 与 rows 只对该单名生效, 删单即净。
@@ -5125,7 +5125,7 @@ extension MusicHomeView {
         // 链门: 130 的 restored marker (双门分离契约)。
         print("HARNESS shareDeepLinkProbe: waiting for 130 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("130-playlist-suggestion-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("130-playlist-suggestion-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5189,7 +5189,7 @@ extension MusicHomeView {
         // 链门: 131 的 restored marker (双门分离契约)。
         print("HARNESS shareOutboundProbe: waiting for 131 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("131-share-deeplink-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("131-share-deeplink-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5256,7 +5256,7 @@ extension MusicHomeView {
         // 链门: 132 的 restored marker (双门分离契约)。
         print("HARNESS searchDurationProbe: waiting for 132 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("132-share-outbound-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("132-share-outbound-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5319,7 +5319,7 @@ extension MusicHomeView {
         // 链门: 133 的 restored marker (双门分离契约)。
         print("HARNESS searchRegionProbe: waiting for 133 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("133-search-duration-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("133-search-duration-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5365,7 +5365,7 @@ extension MusicHomeView {
         // 链门: 135 的 restored marker (双门分离契约)。
         print("HARNESS seasonSaveProbe: waiting for 135 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("135-search-region-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("135-search-region-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 与前次 run 撞名歌单先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5430,7 +5430,7 @@ extension MusicHomeView {
         // 链门: 136 的 restored marker (双门分离契约)。
         print("HARNESS seasonSectionProbe: waiting for 136 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("136-season-save-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("136-season-save-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5480,7 +5480,7 @@ extension MusicHomeView {
     func runSeasonShelfProbe() async {
         print("HARNESS seasonShelfProbe: waiting for 137 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("137-season-section-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("137-season-section-restored", retries: 7200) { cont.resume() }
         }
 
         // 拍1: 货架呈现——两行合成 summary, chip onAppear 即回报。
@@ -5576,7 +5576,7 @@ extension MusicHomeView {
         // 直取上一存留窗 restored)。
         print("HARNESS tagsProbe: waiting for 138 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("138-space-open-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("138-space-open-restored", retries: 7200) { cont.resume() }
         }
         let fixture = """
         {"code":0,"data":{"owner":{"name":"tags","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[{"tag_id":101,"tag_name":"guitar"},{"tag_id":102,"tag_name":"piano"},{"tag_id":"103","tag_name":"cover"}]}}
@@ -5610,7 +5610,7 @@ extension MusicHomeView {
         // 链门: 143 的 restored marker (双门分离契约)。
         print("HARNESS descProbe: waiting for 143 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("143-tags-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("143-tags-restored", retries: 7200) { cont.resume() }
         }
         let fixture = """
         {"code":0,"data":{"owner":{"name":"stamps","mid":7},"cid":9,"pages":[{"cid":9,"page":1,"part":"main","duration":213}],"tags":[],"desc":"开场 1:23:45\\n副歌 12:34\\n结尾 0:56"}}
@@ -5646,7 +5646,7 @@ extension MusicHomeView {
         // 链门: 145 的 restored marker (双门分离契约)。
         print("HARNESS voiceSearchProbe: waiting for 145 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("145-desc-stamps-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("145-desc-stamps-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律), 搜索侧门也清。
         player.presentedSheet = nil
@@ -5688,7 +5688,7 @@ extension MusicHomeView {
         // 链门: 147 的 restored marker (双门分离契约, 148 已砍除直连)。
         print("HARNESS cacheQuotaProbe: waiting for 147 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("147-voice-search-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("147-voice-search-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5738,7 +5738,7 @@ extension MusicHomeView {
         // 链门: 149 的 restored marker (双门分离契约, 深锚预算 3840)。
         print("HARNESS localImportProbe: waiting for 149 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("149-cache-quota-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("149-cache-quota-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5791,7 +5791,7 @@ extension MusicHomeView {
         // 链门: 150 的 restored marker (双门分离契约, 深锚预算 3840)。
         print("HARNESS offsiteBVProbe: waiting for 150 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("150-local-import-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("150-local-import-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5850,7 +5850,7 @@ extension MusicHomeView {
         // 链门: 151 的 restored marker (双门分离契约, 深锚预算 3840)。
         print("HARNESS shortCodeProbe: waiting for 151 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("151-offsite-bv-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("151-offsite-bv-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5909,7 +5909,7 @@ extension MusicHomeView {
         // 链门: 152 的 restored marker (双门分离契约, 深锚预算同 152)。
         print("HARNESS speedDialProbe: waiting for 152 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("152-short-code-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("152-short-code-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -5964,7 +5964,7 @@ extension MusicHomeView {
         // 链门: 153 的 restored marker (双门分离契约, 深锚预算同 152)。
         print("HARNESS downloadQualityProbe: waiting for 153 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("153-speed-dial-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("153-speed-dial-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6011,7 +6011,7 @@ extension MusicHomeView {
         // 链门: 154 的 restored marker (双门分离契约, 深锚预算同 154)。
         print("HARNESS skipSilenceProbe: waiting for 154 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("154-download-quality-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("154-download-quality-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律); 种前先清。
         player.presentedSheet = nil
@@ -6064,7 +6064,7 @@ extension MusicHomeView {
         // 链门: 155 的 restored marker (双门分离契约)。
         print("HARNESS bestMatchProbe: waiting for 155 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("155-skip-silence-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("155-skip-silence-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6131,7 +6131,7 @@ extension MusicHomeView {
         // 链门: 156 的 restored marker (双门分离契约)。
         print("HARNESS albumProbe: waiting for 156 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("156-best-match-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("156-best-match-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6194,7 +6194,7 @@ extension MusicHomeView {
         // 链门: 157 的 restored marker (双门分离契约)。
         print("HARNESS artistProbe: waiting for 157 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("157-album-detail-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("157-album-detail-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6258,7 +6258,7 @@ extension MusicHomeView {
         // 链门: 158 的 restored marker (双门分离契约)。
         print("HARNESS seasonProbe: waiting for 158 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("158-artist-detail-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("158-artist-detail-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6334,7 +6334,7 @@ extension MusicHomeView {
         // 链门: 159 的 restored marker (双门分离契约)。
         print("HARNESS polishProbe: waiting for 159 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("159-season-detail-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("159-season-detail-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6388,7 +6388,7 @@ extension MusicHomeView {
     func runAboutZoomProbe() async {
         print("HARNESS aboutZoomProbe: waiting for 161 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("161-polish-repeat-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("161-polish-repeat-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet/放大面先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6433,7 +6433,7 @@ extension MusicHomeView {
     func runStatsProbe() async {
         print("HARNESS statsProbe: waiting for 163 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("163-about-zoom-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("163-about-zoom-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6487,7 +6487,7 @@ extension MusicHomeView {
     func runQueueDurationProbe() async {
         print("HARNESS queueDurationProbe: waiting for 164 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("164-library-stats-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("164-library-stats-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6540,7 +6540,7 @@ extension MusicHomeView {
     func runQueueJumpProbe() async {
         print("HARNESS queueJumpProbe: waiting for 165 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("165-queue-duration-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("165-queue-duration-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6586,7 +6586,7 @@ extension MusicHomeView {
     func runHapticsToggleProbe() async {
         print("HARNESS hapticsToggleProbe: waiting for 166 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("166-queue-jump-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("166-queue-jump-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清; 开关面先显式回默认开 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6631,7 +6631,7 @@ extension MusicHomeView {
         // 链门: 167 的 restored marker (双门分离契约)。
         print("HARNESS audioCellularProbe: waiting for 167 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("167-haptics-toggle-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("167-haptics-toggle-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 蜂窝档跨 launch 回跟随 Wi-Fi (存储键持久化)。
         player.setCellularQuality(nil)
@@ -6674,7 +6674,7 @@ extension MusicHomeView {
         // 链门: 171 的 restored marker (双门分离契约)。
         print("HARNESS qrLoginProbe: waiting for 171 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("171-audio-cellular-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("171-audio-cellular-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 账号页与 QR 推进旗跨 launch 均不持久, 呈现态先归零再开拍。
         if player.isQRLoginPresented {
@@ -6722,7 +6722,7 @@ extension MusicHomeView {
         // 链门: 177 的 restored marker (双门分离契约)。
         print("HARNESS commentFavoriteProbe: waiting for 177 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("177-qr-login-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("177-qr-login-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -6786,7 +6786,7 @@ extension MusicHomeView {
         // 链门: 192 的 restored marker (双门分离契约)。
         print("HARNESS commentSpaceProbe: waiting for 192 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("192-comment-favorite-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("192-comment-favorite-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -6823,7 +6823,7 @@ extension MusicHomeView {
         // 链门: 195 的 settled marker (双门分离契约)。
         print("HARNESS commentMentionProbe: waiting for 195 settled marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("195-comment-space-settled", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("195-comment-space-settled", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -6860,7 +6860,7 @@ extension MusicHomeView {
         // 链门: 196 的 settled marker (双门分离契约)。
         print("HARNESS commentFavoriteSortProbe: waiting for 196 settled marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("196-comment-mention-settled", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("196-comment-mention-settled", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -6926,7 +6926,7 @@ extension MusicHomeView {
         // 收藏撤空还原腿, 等 restored 不等 settled)。
         print("HARNESS replyThreadPagingProbe: waiting for 197 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("197-comment-favorite-sort-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("197-comment-favorite-sort-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -6994,7 +6994,7 @@ extension MusicHomeView {
     func runDetailOwnerLinkProbe() async {
         print("HARNESS detailOwnerLinkProbe: waiting for 198 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("198-reply-thread-paging-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("198-reply-thread-paging-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -7046,7 +7046,7 @@ extension MusicHomeView {
     func runPlaylistMoveProbe() async {
         print("HARNESS playlistMoveProbe: waiting for 200 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("200-detail-owner-link-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("200-detail-owner-link-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 详情呈现与三旗先归零再开拍 (sheet 栈跨窗残留教训)。
         player.isPlaylistDetailHarnessPresented = false
@@ -7139,7 +7139,7 @@ extension MusicHomeView {
     func runPlaylistAddProbe() async {
         print("HARNESS playlistAddProbe: waiting for 201 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("201-playlist-move-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("201-playlist-move-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 详情呈现与三旗先归零再开拍 (sheet 栈跨窗残留教训)。
         player.isPlaylistDetailHarnessPresented = false
@@ -7234,7 +7234,7 @@ extension MusicHomeView {
     func runHistoryBatchDeleteProbe() async {
         print("HARNESS historyBatchProbe: waiting for 202 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("202-playlist-add-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("202-playlist-add-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 两层呈现与双旗先归零再开拍 (sheet 栈跨窗残留教训)。
         player.isHistoryPresented = false
@@ -7320,7 +7320,7 @@ extension MusicHomeView {
         // instant (57→60's cross-probe race, CI 47941000118).
         print("HARNESS queueBatchUndoProbe probe: waiting for 203 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("203-history-batch-delete-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("203-history-batch-delete-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
         player.isQueuePresented = false
@@ -7369,7 +7369,7 @@ extension MusicHomeView {
     func runHistoryBatchLikeProbe() async {
         print("HARNESS historyBatchLikeProbe probe: waiting for 204 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("204-queue-batch-undo-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("204-queue-batch-undo-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 两层呈现与三旗先归零再开拍。
         player.isHistoryPresented = false
@@ -7463,7 +7463,7 @@ extension MusicHomeView {
         // instant (57→60's cross-probe race, CI 47941000118).
         print("HARNESS queuePlayNextProbe probe: waiting for 205 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("205-history-batch-like-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("205-history-batch-like-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
         player.isQueuePresented = false
@@ -7518,7 +7518,7 @@ extension MusicHomeView {
         // instant (57→60's cross-probe race, CI 47941000118).
         print("HARNESS libraryPlayNextProbe probe: waiting for 206 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("206-queue-play-next-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("206-queue-play-next-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -7574,7 +7574,7 @@ extension MusicHomeView {
     func runStaffCreditsProbe() async {
         print("HARNESS staffCreditsProbe: waiting for 207 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("207-library-play-next-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("207-library-play-next-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -7636,7 +7636,7 @@ extension MusicHomeView {
     func runSubtitleLangProbe() async {
         print("HARNESS subtitleLangProbe: waiting for 208 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("208-staff-credits-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("208-staff-credits-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -7722,7 +7722,7 @@ extension MusicHomeView {
     func runSubtitleDualProbe() async {
         print("HARNESS subtitleDualProbe: waiting for 209 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("209-subtitle-lang-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("209-subtitle-lang-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -7813,7 +7813,7 @@ extension MusicHomeView {
     func runLibraryIndexProbe() async {
         print("HARNESS libraryIndexProbe: waiting for 210 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("210-subtitle-dual-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("210-subtitle-dual-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -7867,7 +7867,7 @@ extension MusicHomeView {
     func runFavTargetProbe() async {
         print("HARNESS favTargetProbe: waiting for 211 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("211-library-index-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("211-library-index-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense: drop any leftover presentation before seeding.
         if player.presentedSheet != nil {
@@ -7919,7 +7919,7 @@ extension MusicHomeView {
     func runSpeedMenuProbe() async {
         print("HARNESS speedMenuProbe: waiting for 212 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("212-fav-target-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("212-fav-target-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -7968,7 +7968,7 @@ extension MusicHomeView {
     func runFollowingsProbe() async {
         print("HARNESS followingsProbe: waiting for 213 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("213-speed-menu-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("213-speed-menu-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8022,7 +8022,7 @@ extension MusicHomeView {
     func runBlockedArtistsProbe() async {
         print("HARNESS blockedArtistsProbe: waiting for 214 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("214-followings-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("214-followings-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8078,7 +8078,7 @@ extension MusicHomeView {
     func runAliasesProbe() async {
         print("HARNESS aliasesProbe: waiting for 215 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("215-blocked-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("215-blocked-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8135,7 +8135,7 @@ extension MusicHomeView {
     func runReorderProbe() async {
         print("HARNESS reorderProbe: waiting for 216 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("216-aliases-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("216-aliases-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8206,7 +8206,7 @@ extension MusicHomeView {
     func runFavSyncsProbe() async {
         print("HARNESS favSyncsProbe: waiting for 217 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("217-reorder-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("217-reorder-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8271,7 +8271,7 @@ extension MusicHomeView {
     func runGridProbe() async {
         print("HARNESS gridProbe: waiting for 218 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("218-favsyncs-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("218-favsyncs-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8328,7 +8328,7 @@ extension MusicHomeView {
     func runSimilarArtistProbe() async {
         print("HARNESS similarArtistProbe: waiting for 219 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("219-grid-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("219-grid-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8391,7 +8391,7 @@ extension MusicHomeView {
     func runSmartDownloadsProbe() async {
         print("HARNESS smartDownloadsProbe: waiting for 220 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("220-similar-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("220-similar-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8455,7 +8455,7 @@ extension MusicHomeView {
     func runNotifyDownloadProbe() async {
         print("HARNESS notifyDownloadProbe: waiting for 221 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("221-smart-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("221-smart-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8513,7 +8513,7 @@ extension MusicHomeView {
     func runLibDlProbe() async {
         print("HARNESS libDlProbe: waiting for 222 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("222-notify-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("222-notify-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8579,7 +8579,7 @@ extension MusicHomeView {
     func runOrphanProbe() async {
         print("HARNESS orphanProbe: waiting for 223 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("223-libdl-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("223-libdl-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8635,7 +8635,7 @@ extension MusicHomeView {
         // 链门: 224 的 restored marker (双门分离契约)。
         print("HARNESS lyricsProbe: waiting for 224 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("224-orphan-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("224-orphan-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8694,7 +8694,7 @@ extension MusicHomeView {
         // 链门: 225 的 restored marker (双门分离契约)。
         print("HARNESS csvProbe: waiting for 225 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("225-lyrics-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("225-lyrics-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8746,7 +8746,7 @@ extension MusicHomeView {
         // 链门: 226 的 restored marker (双门分离契约)。
         print("HARNESS heatmapProbe: waiting for 226 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("226-csv-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("226-csv-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8801,7 +8801,7 @@ extension MusicHomeView {
         // 链门: 227 的 restored marker (双门分离契约)。
         print("HARNESS trendProbe: waiting for 227 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("227-heatmap-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("227-heatmap-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8858,7 +8858,7 @@ extension MusicHomeView {
         // 链门: 228 的 restored marker (双门分离契约)。
         print("HARNESS weekdayProbe: waiting for 228 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("228-trend-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("228-trend-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8916,7 +8916,7 @@ extension MusicHomeView {
         // 链门: 229 的 restored marker (双门分离契约)。
         print("HARNESS monthProbe: waiting for 229 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("229-weekday-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("229-weekday-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8976,7 +8976,7 @@ extension MusicHomeView {
         // 链门: 230 的 restored marker (双门分离契约)。
         print("HARNESS recordsProbe: waiting for 230 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("230-month-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("230-month-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9031,7 +9031,7 @@ extension MusicHomeView {
         // 链门: 231 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS overviewProbe: waiting for 231 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("231-records-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("231-records-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9093,7 +9093,7 @@ extension MusicHomeView {
         // 链门: 232 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS firstListenProbe: waiting for 232 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("232-overview-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("232-overview-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9148,7 +9148,7 @@ extension MusicHomeView {
         // 链门: 233 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS albumsProbe: waiting for 233 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("233-firstlisten-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("233-firstlisten-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9203,7 +9203,7 @@ extension MusicHomeView {
         // 链门: 234 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS countProbe: waiting for 234 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("234-albums-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("234-albums-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9259,7 +9259,7 @@ extension MusicHomeView {
         // 链门: 235 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS lastListenProbe: waiting for 235 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("235-count-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("235-count-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9312,7 +9312,7 @@ extension MusicHomeView {
         // 链门: 236 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS gapProbe: waiting for 236 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("236-lastlisten-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("236-lastlisten-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9367,7 +9367,7 @@ extension MusicHomeView {
         // 链门: 237 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS streakProbe: waiting for 237 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("237-gap-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("237-gap-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9422,7 +9422,7 @@ extension MusicHomeView {
         // 链门: 238 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS newPostTapProbe: waiting for 238 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("238-streak-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("238-streak-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9471,7 +9471,7 @@ extension MusicHomeView {
         // 链门: 240 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS likedAlbumProbe: waiting for 240 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("240-tap-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("240-tap-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9521,7 +9521,7 @@ extension MusicHomeView {
         // 链门: 241 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS resumeProbe: waiting for 241 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("241-album-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("241-album-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9570,7 +9570,7 @@ extension MusicHomeView {
         // 链门: 242 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS lowPowerProbe: waiting for 242 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("242-resume-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("242-resume-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9615,7 +9615,7 @@ extension MusicHomeView {
         // 链门: 243 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS sleepTimerProbe: waiting for 243 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("243-lowpower-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("243-lowpower-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -9664,7 +9664,7 @@ extension MusicHomeView {
     func runPlaylistBatchProbe() async {
         print("HARNESS playlistBatchProbe probe: waiting for 244 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("244-sleeptimer-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("244-sleeptimer-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现与双旗先归零再开拍。
         player.isPlaylistDetailHarnessPresented = false
@@ -9750,7 +9750,7 @@ extension MusicHomeView {
         // 链门: 245 的 restored marker (双门分离契约, 不吃前一窗 ack)。
         print("HARNESS remainingClockProbe: waiting for 245 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("245-playlist-batch-restored", retries: 3840) { cont.resume() }
+            TestHarness.waitForMarker("245-playlist-batch-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -10117,7 +10117,7 @@ extension MusicHomeView {
         // (~60s — razor-thin against the default 60s timeout in
         // CI 47933830335, one added middle window from expiring too).
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("56-nerdstats", retries: 3840) { cont.resume() }
+            TestHarness.waitForAck("56-nerdstats", retries: 7200) { cont.resume() }
         }
         // runNerdStatsProbe closes its sheet ~0.8s after this same ack
         // (47801218688: presenting into a live dismissal window swallows
