@@ -83,6 +83,7 @@ struct CorePlaybackTests {
         localPlayCounterChecks()
         playCountPullChecks()
         localLikeStoreChecks()
+        likeUpsertingChecks()
         likeOrderChecks()
         localBiliFavStoreChecks()
         aliasStoreChecks()
@@ -386,6 +387,16 @@ struct CorePlaybackTests {
         LocalLikeStore.toggle("BV11113zgENH", defaults: defaults)
         precondition(LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "likes are per-track")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "other track's like stays independent")
+    }
+
+    /// Like-ingest pure function (upserting): blank keys pass through,
+    /// a new key tops the list, and a re-like lifts the existing row to
+    /// the top instead of duplicating it.
+    static func likeUpsertingChecks() {
+        precondition(LocalLikeStore.upserting("", into: ["A", "B"]) == ["A", "B"], "a blank key is inert")
+        precondition(LocalLikeStore.upserting("C", into: []) == ["C"], "an empty store grows from the new key")
+        precondition(LocalLikeStore.upserting("A", into: ["B", "C"]) == ["A", "B", "C"], "a new key tops the order")
+        precondition(LocalLikeStore.upserting("B", into: ["A", "B", "C"]) == ["B", "A", "C"], "a re-like lifts the row to the top")
     }
 
     /// Local like order + title snapshot: liking keeps a newest-first
