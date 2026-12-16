@@ -93,6 +93,26 @@ enum StreamCache {
         return order
     }
 
+    /// feat 221's like-side Smart Downloads plan: the rows a freshly liked
+    /// batch names for the offline warmup. Rows already on the device
+    /// (cached audio or locally imported) drop out, duplicates keep their
+    /// first mention, the toggle gates the whole plan, and a non-positive
+    /// limit plans nothing. The warmup kick stays 182's engine — this plan
+    /// only names rows, so the receipt toast and the core pins observe the
+    /// same set the pass will warm. Pure so the core test layer pins the
+    /// gating, dedup and cap behavior.
+    static func smartDownloadPlan(liked: [String], cached: Set<String>, local: Set<String>, enabled: Bool, limit: Int) -> [String] {
+        guard enabled, limit > 0 else { return [] }
+        var seen = Set<String>()
+        var order: [String] = []
+        for bvid in liked where !seen.contains(bvid) && !cached.contains(bvid) && !local.contains(bvid) {
+            seen.insert(bvid)
+            order.append(bvid)
+            if order.count == limit { break }
+        }
+        return order
+    }
+
     /// Splits a cache filename into its identity parts, the inverse of
     /// fileURL(for:kind:): `<bvid>-<cid>.<kind>`. BV ids are alphanumeric,
     /// so the last dash separates them; anything the app didn't write

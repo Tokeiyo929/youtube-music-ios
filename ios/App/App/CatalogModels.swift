@@ -2044,6 +2044,23 @@ enum LocalPrecacheStore {
     }
 }
 
+/// feat 221's Smart Downloads toggle (YouTube Music's Smart Downloads
+/// preference): when on, a like enqueues the row in the offline warmup
+/// (182's precache pass); when off, the like parks. On by default — that
+/// is the behavior the pass has shipped since 182, so a fresh install
+/// cannot regress it, and an absent key reads as on.
+enum LocalSmartDownloadsStore {
+    static let storageKey = "local_smart_downloads_enabled"
+
+    static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: storageKey) == nil ? true : defaults.bool(forKey: storageKey)
+    }
+
+    static func save(enabled: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(enabled, forKey: storageKey)
+    }
+}
+
 /// 曲间过渡 (YTM's crossfade) span choice, persisted like the other
 /// playback preferences so a relaunch keeps the ramp armed. Zero means
 /// off; the key is absent until the user first picks a span, so a fresh

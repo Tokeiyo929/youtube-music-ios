@@ -173,6 +173,21 @@ struct MusicHomeView: View {
         .onChange(of: player.isLyricsPresented) { _, up in
             print("HARNESS onChange lyrics: \(up)"); fflush(stdout)
         }
+        .onChange(of: player.harnessSmartFire) { _, fire in
+            // 221 火种同门:「like:bvid」消费走 toggleLike 真路径 (曲库行
+            // 点赞同门, 智能下载腿由 toggleLike 内部点亮→Out 回写计划行
+            // 数), 「toggle」消费走开关绑定同门 (didSet 持久化→Out 回写
+            // on/off)。挂根层——两腿真路径分属曲库行与设置开关, 探针不
+            // 开页也能命中。Fired 回显后同刻清空防重复。
+            guard !fire.isEmpty else { return }
+            player.harnessSmartFired = fire
+            if fire == "toggle" {
+                player.isSmartDownloadsOn.toggle()
+            } else if fire.hasPrefix("like:") {
+                player.toggleLike(bvid: String(fire.dropFirst("like:".count)))
+            }
+            player.harnessSmartFire = ""
+        }
         .task { startSmokeHarness(model: player) }
         #endif
     }

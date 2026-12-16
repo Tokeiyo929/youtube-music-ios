@@ -490,6 +490,9 @@ struct PlayerPreferencesView: View {
             ))
             Toggle("蜂窝网络仅播音频", isOn: $player.isDataSaverOn)
             Toggle("仅 Wi-Fi 预缓存", isOn: $player.isPrecacheWifiOnly)
+            // feat 221 智能下载: 点赞把行排进离线暖身 (182 引擎), 关掉
+            // 则点赞停在收藏域。
+            Toggle("智能下载点赞歌曲", isOn: $player.isSmartDownloadsOn)
             LabeledContent("已缓存", value: StreamCache.formattedSize(player.cacheBytesUsed))
             Button("管理缓存") { destination = .cache }
         }

@@ -1197,6 +1197,15 @@ extension MusicHomeView {
             // restored marker (双门分离铁律, 不吃 219 的 ack)。
             print("HARNESS similarArtistProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSimilarArtistProbe() }
+        }, smartDownloadsProbe: {
+            // 221-smart (feat 221 智能下载) 尾窗: 220 移交链尾后的免挂流
+            // 种子窗——fire 消费双门挂根层 (两腿真路径分属曲库行点赞与
+            // 设置开关, 探针不开页): 拍1 fire「like:」走 toggleLike 真路径
+            // →smartDownloadLiked 计划门→Out=计划行数, 拍2 fire「toggle」
+            // 走开关 didSet 同门→Out=on/off。门走 220 restored marker
+            // (双门分离铁律, 不吃 220 的 ack)。
+            print("HARNESS smartDownloadsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSmartDownloadsProbe() }
         })
     }
 
@@ -8167,7 +8176,73 @@ extension MusicHomeView {
         let allCleared = player.harnessSimilarOut.isEmpty && player.harnessSimilarFired.isEmpty && player.harnessSimilarFire.isEmpty && player.playlists.first(where: { $0.name == "RzSimilar" }) == nil
         player.note("similar probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "220-similar-restored")
-        // Single finisher rule: chain tail moved here from 219.
+        // Single finisher rule: chain tail moved to 221 (smartDownloadsProbe).
+    }
+
+    /// 221-smart 的 probe 本体：等 220 restored marker (双门分离铁律) →
+    /// 呈现态归零 → restore (跨 launch 残留防御: 库快照+摘赞+开关回默认开
+    /// +三键先清零) → 种探针行 smarter0 (BV1FT30SmD0, ASCII 名防 Edit 截断,
+    /// cid 0 零网络门=73 惰性 false 前例, 本行未赞+开关默认开) →
+    /// 拍1 fire「like:BV1FT30SmD0」消费走 toggleLike 真路径 (曲库行点赞
+    /// 同门, 内部点亮→smartDownloadLiked→Out=计划行数「1」: 唯一候选行未
+    /// 缓存且开关开) → 自驱 marker → ack → 拍2 fire「toggle」消费走开关
+    /// didSet 同门 (设置页 Toggle 真路径) → Out=「off」+ Fired 回显 +
+    /// fireCleared → 还原 restore (快照归还+摘赞+开关回开+三键清零) →
+    /// allCleared → restored marker。净零: 计划面在纯函数钉测, 本窗只证
+    /// 观察面回写与真路径消费; kickPrecache 对 cid 0 行静默失败零网络。
+    /// 链尾 finishSmoke 由 220 移交至此 (8180 摘调用, 单点铁律)。
+    func runSmartDownloadsProbe() async {
+        print("HARNESS smartDownloadsProbe: waiting for 220 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("220-similar-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御: 库快照还原+摘赞+开关回开+三键清零。
+        player.harnessRestoreSmartDownloads()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 种子: 探针行 smarter0 (未赞+开关默认开)。
+        player.harnessSeedSmartDownloads()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: fire「like:」——消费走 toggleLike 真路径, smartDownloadLiked
+        // 把计划行数回写 Out (探针行未缓存且开关开→唯一入计划)。
+        player.harnessSmartFire = "like:BV1FT30SmD0"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outA = player.harnessSmartOut
+        let firedA = player.harnessSmartFired
+        let fireClearedA = player.harnessSmartFire.isEmpty
+        let planOK = outA == "1"
+        player.note("smart plan out=" + outA + " fired=" + firedA + " fireCleared=" + String(fireClearedA) + " planOK=" + String(planOK) + " expected out=1")
+        TestHarness.writeMarker(mode: "smoke", name: "221-smart")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("221-smart") { cont.resume() }
+        }
+        // 拍2: fire「toggle」——消费走开关绑定同门翻转, didSet 持久化后
+        // Out 回写 off (设置页 Toggle 同门)。
+        player.harnessSmartFire = "toggle"
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        let outB = player.harnessSmartOut
+        let firedB = player.harnessSmartFired
+        let fireClearedB = player.harnessSmartFire.isEmpty
+        let toggleOK = outB == "off"
+        player.note("smart toggle out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " toggleOK=" + String(toggleOK) + " expected out=off")
+        TestHarness.writeMarker(mode: "smoke", name: "221-smart-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("221-smart-2") { cont.resume() }
+        }
+        // 还原: restore 库快照/摘赞/开关回开 + 三键清零 (链尾 contract:
+        // 收笔时呈现栈排空)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessRestoreSmartDownloads()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessSmartOut.isEmpty && player.harnessSmartFired.isEmpty && player.harnessSmartFire.isEmpty && player.isSmartDownloadsOn && !player.likedBvids.contains("BV1FT30SmD0")
+        player.note("smart probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "221-smart-restored")
+        // Single finisher rule: chain tail moved here from 220.
         TestHarness.finishSmoke()
     }
 

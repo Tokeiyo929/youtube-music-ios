@@ -4444,7 +4444,7 @@ final class MusicPlayerModel {
         syncFeedbackActive()
         guard !LocalImportStore.isLocalBvid(bvid) else { return }
         pushVideoLike(bvid: bvid, liked: liked)
-        if liked { kickPrecache() }
+        if liked { smartDownloadLiked([bvid]) }
     }
 
     /// 喜欢歌曲↔B站点赞接线：本地翻转落定后把同语义顺带推给 B 站
@@ -4513,7 +4513,7 @@ final class MusicPlayerModel {
         syncFeedbackActive()
         let videos = plan.filter { !LocalImportStore.isLocalBvid($0) }
         guard !videos.isEmpty else { return }
-        kickPrecache()
+        smartDownloadLiked(videos)
         pushVideoLikes(plan: videos)
     }
 
@@ -4873,6 +4873,65 @@ final class MusicPlayerModel {
         harnessSimilarOut = ""
         harnessSimilarFired = ""
         print("HARNESS similar artists restored"); fflush(stdout)
+    }
+
+    // MARK: feat 221 智能下载 harness 键
+    /// harnessSmartFire: 烟窗写入的火种，「like:bvid」由根层 onChange 消费
+    /// 走 toggleLike 真路径 (曲库行点赞同门，智能下载腿由 toggleLike 内部
+    /// 点亮→smartDownloadLiked 把计划行数回写 Out)，「toggle」消费走开关
+    /// 绑定同门 (didSet 持久化→Out 回写 on/off)。Fired=fire 串回显，fire
+    /// 写入后同刻清空防重复 (211 火种同门)。
+    var harnessSmartFire = ""
+    var harnessSmartOut = ""
+    var harnessSmartFired = ""
+
+    /// 221 烟窗种子：追加一条探针行 (BV1FT30SmD0, ASCII 名防 Edit 截断,
+    /// cid 0 零网络门——下载漏斗惰性 false, 73 行先例)，并保证它未被点赞
+    /// (toggleLike 是翻转语义，种子态必须从「未赞」起，拍1 点赞后才唯一
+    /// 入计划) + 开关回默认开 (跨 launch 残留防御)。快照捕获走 211 同门
+    /// (seed 前捕获，restore 时归还)。
+    private var smartLibraryBefore: [DemoTrack]?
+    func harnessSeedSmartDownloads() {
+        if LocalLikeStore.liked().contains("BV1FT30SmD0") {
+            LocalLikeStore.toggle("BV1FT30SmD0", title: nil)
+            likedBvids = LocalLikeStore.liked()
+        }
+        let base = DemoTrack.bilibiliSample
+        let row = DemoTrack(
+            title: "smarter0",
+            artist: "Smarter",
+            album: base.album,
+            artworkURL: base.artworkURL,
+            lyrics: base.lyrics,
+            bilibiliURL: base.bilibiliURL,
+            bvid: "BV1FT30SmD0",
+            cid: 0,
+            duration: base.duration,
+            version: base.version,
+            lyricsTranslation: base.lyricsTranslation
+        )
+        if smartLibraryBefore == nil { smartLibraryBefore = libraryTracks }
+        setLibrary(smartLibraryBefore! + [row], persist: false)
+        if !isSmartDownloadsOn { isSmartDownloadsOn = true }
+        print("HARNESS smart downloads seeded"); fflush(stdout)
+    }
+
+    /// 221 跨 launch 残留防御：曲库快照归还 + 探针行摘赞 + 开关回默认开
+    /// + 三键清零。
+    func harnessRestoreSmartDownloads() {
+        if let library = smartLibraryBefore {
+            setLibrary(library, persist: false)
+            smartLibraryBefore = nil
+        }
+        if LocalLikeStore.liked().contains("BV1FT30SmD0") {
+            LocalLikeStore.toggle("BV1FT30SmD0", title: nil)
+            likedBvids = LocalLikeStore.liked()
+        }
+        if !isSmartDownloadsOn { isSmartDownloadsOn = true }
+        harnessSmartFire = ""
+        harnessSmartOut = ""
+        harnessSmartFired = ""
+        print("HARNESS smart downloads restored"); fflush(stdout)
     }
 
     // MARK: feat 218 收藏夹订阅同步管理页 harness 键
@@ -5462,6 +5521,19 @@ final class MusicPlayerModel {
             LocalPrecacheStore.save(wifiOnly: isPrecacheWifiOnly)
         }
     }
+    /// feat 221 智能下载总开关 (YouTube Music's Smart Downloads): 开着时
+    /// 点赞把行排进离线暖身 (182 的 kickPrecache 引擎不变)，关掉则点赞
+    /// 停在收藏域。默认开=182 以来已上线的隐性行为，缺读=on 不回归
+    /// 存量用户 (同 favSyncAutoOn 的缺读语义)。
+    var isSmartDownloadsOn = LocalSmartDownloadsStore.isEnabled() {
+        didSet {
+            guard isSmartDownloadsOn != oldValue else { return }
+            LocalSmartDownloadsStore.save(enabled: isSmartDownloadsOn)
+            note("smart downloads → \(isSmartDownloadsOn ? "on" : "off")")
+            // 221 观察面: 真路径回写, 烟窗拍2 判据 (on/off)。
+            harnessSmartOut = isSmartDownloadsOn ? "on" : "off"
+        }
+    }
     /// The 数据节省 toggle (YTM's Data saver). Arming mid-playback does not
     /// interrupt the current track — the plan re-applies at the next stream
     /// resolve, and the precache wifi-only gate already holds the warmup.
@@ -5562,6 +5634,36 @@ final class MusicPlayerModel {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
+    }
+
+    /// feat 221 点赞腿 Smart Downloads: 把本次点赞的行过计划门 (开关/
+    /// 已缓存/不在曲库的行剔除) 后交 182 的 kickPrecache 引擎——不与
+    /// 既有 kick 双跑，资格 guard 已防并发，这里只负责点名+回执。本地
+    /// 导入行不入计划 (toggleLike 对它们本就早退)，计划为空则静默
+    /// (点赞本就有自己的反馈面)。下载在 CI 上零网络: 种子行 cid=0 走
+    /// 下载漏斗的惰性 false (73 行先例)，回执 toast 是真证据面。
+    private func smartDownloadLiked(_ bvids: [String]) {
+        let resolvable = bvids.compactMap { bvid -> DemoTrack? in
+            guard let row = libraryTrack(bvid: bvid), !row.isLocal else { return nil }
+            return row
+        }
+        let plan = StreamCache.smartDownloadPlan(
+            liked: resolvable.map(\.bvid),
+            cached: Set(resolvable.filter { isAudioCached($0) }.map(\.bvid)),
+            local: [],
+            enabled: isSmartDownloadsOn,
+            limit: Self.precacheLimit)
+        guard !plan.isEmpty else { return }
+        kickPrecache()
+        let title = plan.count == 1 ? libraryTrack(bvid: plan[0])?.title : nil
+        if let title {
+            showAppendToast("已为「\(title)」开始离线下载")
+        } else {
+            showAppendToast("已开始离线下载 \(plan.count) 首")
+        }
+        note("smart downloads plan \(plan.count)")
+        // 221 观察面: 计划行数回写, 烟窗拍1 判据 (探针行唯一入计划=「1」)。
+        harnessSmartOut = String(plan.count)
     }
 
     /// Capture the generation at tap time, before the first task is scheduled.

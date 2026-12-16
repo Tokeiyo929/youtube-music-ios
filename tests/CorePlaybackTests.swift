@@ -148,6 +148,7 @@ struct CorePlaybackTests {
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         similarArtistChecks()
+        smartDownloadPlanChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -2584,6 +2585,62 @@ struct CorePlaybackTests {
         precondition(StreamCache.precacheOrder(liked: [], recent: [], limit: 5) == [], "an empty worklist is empty")
         precondition(StreamCache.precacheOrder(liked: ["B1"], recent: ["B2"], limit: 0) == [], "a zero limit is inert")
         precondition(StreamCache.precacheOrder(liked: ["B1"], recent: ["B2"], limit: -3) == [], "a negative limit is inert")
+    }
+
+    /// feat 221's like-side Smart Downloads plan (StreamCache.smartDownloadPlan):
+    /// the toggle gates the whole plan, rows already on the device drop out,
+    /// duplicates keep their first mention, the limit truncates in order,
+    /// and the guard rails are inert. Also pins the persisted toggle's
+    /// absent-key-reads-on semantics (182's shipped behavior must survive
+    /// a fresh install).
+    static func smartDownloadPlanChecks() {
+        precondition(
+            StreamCache.smartDownloadPlan(liked: ["B1"], cached: [], local: [], enabled: false, limit: 10) == [],
+            "the toggle gates the whole plan"
+        )
+        precondition(
+            StreamCache.smartDownloadPlan(liked: ["B1", "B2"], cached: [], local: [], enabled: true, limit: 10)
+                == ["B1", "B2"],
+            "an enabled plan names fresh rows"
+        )
+        precondition(
+            StreamCache.smartDownloadPlan(liked: ["B1", "B2", "B3"], cached: ["B2"], local: [], enabled: true, limit: 10)
+                == ["B1", "B3"],
+            "rows already on the device drop out"
+        )
+        precondition(
+            StreamCache.smartDownloadPlan(liked: ["B1", "B2"], cached: [], local: ["B1"], enabled: true, limit: 10)
+                == ["B2"],
+            "locally imported rows drop out"
+        )
+        precondition(
+            StreamCache.smartDownloadPlan(liked: ["B1", "B1", "B2"], cached: [], local: [], enabled: true, limit: 10)
+                == ["B1", "B2"],
+            "duplicates keep their first mention"
+        )
+        precondition(
+            StreamCache.smartDownloadPlan(liked: ["B1", "B2", "B3"], cached: [], local: [], enabled: true, limit: 2)
+                == ["B1", "B2"],
+            "the limit truncates in order"
+        )
+        precondition(
+            StreamCache.smartDownloadPlan(liked: ["B1"], cached: [], local: [], enabled: true, limit: 0) == [],
+            "a zero limit is inert"
+        )
+        precondition(
+            StreamCache.smartDownloadPlan(liked: ["B1", "B2"], cached: ["B1"], local: ["B2"], enabled: true, limit: 5)
+                == [],
+            "a fully-on-device batch plans nothing"
+        )
+        let suiteName = "ytm_smartdownload_checks"
+        let suite = UserDefaults(suiteName: suiteName)!
+        suite.removeObject(forKey: LocalSmartDownloadsStore.storageKey)
+        precondition(LocalSmartDownloadsStore.isEnabled(defaults: suite), "an absent key reads as on")
+        LocalSmartDownloadsStore.save(enabled: false, defaults: suite)
+        precondition(!LocalSmartDownloadsStore.isEnabled(defaults: suite), "the saved off state sticks")
+        suite.removeObject(forKey: LocalSmartDownloadsStore.storageKey)
+        precondition(LocalSmartDownloadsStore.isEnabled(defaults: suite), "re-reading an absent key reads as on again")
+        UserDefaults().removePersistentDomain(forName: suiteName)
     }
 
     static func cachedAudioCidsChecks() {
