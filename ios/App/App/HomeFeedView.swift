@@ -40,8 +40,11 @@ struct HomeFeedView: View {
         let colors: [Color]
         let enabled: Bool
         /// 换一批 affordance (feat 253): non-nil renders the reroll button
-        /// on the tile. Stored default keeps existing call sites compiling.
-        let shuffle: (() -> Void)? = nil
+        /// on the tile. `var` (not `let`) keeps it inside the memberwise
+        /// init as a defaulted parameter — a defaulted `let` is excluded
+        /// from the memberwise init entirely and every `shuffle:` call
+        /// site fails with "extra arguments".
+        var shuffle: (() -> Void)? = nil
         let action: () -> Void
     }
 
