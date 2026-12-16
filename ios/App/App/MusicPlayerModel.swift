@@ -2629,6 +2629,11 @@ final class MusicPlayerModel {
     var listenStatsLastListen: Date? {
         ListenStats.lastListen(history: LocalPlayHistory.all())
     }
+    /// feat 237 最长空窗: 首听到今天之间最长连续无收听的日历日数, 与统计
+    /// 页同真源同链, 序列化交纯函数 (streakDays 的负像面)。
+    var listenStatsLongestGap: Int? {
+        ListenStats.longestGapDays(history: LocalPlayHistory.all(), today: Date())
+    }
     /// The recap sheet's listening-minutes card: durations resolve from the
     /// queue (every track this device has queued this session), so only
     /// those plays contribute — an unknown-duration entry would be a guess.
@@ -5439,6 +5444,15 @@ final class MusicPlayerModel {
         harnessOverviewFire = ""
         harnessOverviewOut = ""
         harnessOverviewFired = ""
+        // feat 236/237 同吃 trend 种子的尾窗面, 净零面一并盖住两组三键
+        // (236 的提交口径写了清零但漏落实现, 此处补齐——Out/Fired 残留
+        // 会让各自窗尾 allCleared 断言恒 false)。
+        harnessLastListenFire = ""
+        harnessLastListenOut = ""
+        harnessLastListenFired = ""
+        harnessGapFire = ""
+        harnessGapOut = ""
+        harnessGapFired = ""
     }
 
     /// harnessWeekdayFire: 烟窗写入的火种,「weekdayhot」/「weekdayone」由
@@ -5639,6 +5653,29 @@ final class MusicPlayerModel {
             return diff == 0 ? "ll:0" : (diff.map { "ll:d\($0)" } ?? "ll:none")
         case "llone":
             return diff == 1 ? "ll:1" : (diff.map { "ll:d\($0)" } ?? "ll:none")
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 237 火种三键: longestGap 尾窗同门 (211/226/…/236 同契约)——探针
+    /// 写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显供 ack
+    /// 门核对。名字跨启动固定。
+    var harnessGapFire = ""
+    var harnessGapOut = ""
+    var harnessGapFired = ""
+
+    /// 237 火种裁决: listenStatsLongestGap 空窗天数——「gpshot」判今昨
+    /// 相邻两枚种子空窗 0 (今天有收听),「gpone」判摘今天重种仅昨天空窗
+    /// 1 (尾段跟随非粘连); 零命 gap:none (空集 nil) 与真历史污染 gap:d2+
+    /// 之外的形状, 判值不判具体日期跨日界免疫。
+    func harnessGapOutcome(_ fire: String) -> String {
+        let gap = listenStatsLongestGap
+        switch fire {
+        case "gpshot":
+            return gap == 0 ? "gap:0" : (gap.map { "gap:d\($0)" } ?? "gap:none")
+        case "gpone":
+            return gap == 1 ? "gap:1" : (gap.map { "gap:d\($0)" } ?? "gap:none")
         default:
             return "unknown"
         }

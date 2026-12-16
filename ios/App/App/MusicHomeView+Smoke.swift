@@ -1340,6 +1340,13 @@ extension MusicHomeView {
             // 重种仅昨天「llone」证 ll:1。门走 235 restored marker。
             print("HARNESS lastListenProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLastListenProbe() }
+        }, gapProbe: {
+            // 237-gap (feat 237 最长空窗) 尾窗: 236 移交链尾后的免挂流种子
+            // 窗——复用 228 历史种子, 今昨相邻空窗 0/摘今天仅昨天空窗 1。
+            // fire 消费门挂 SmokeFireGates: 拍1「gpshot」证 gap:0, 拍2
+            // 「gpone」证 gap:1。门走 236 restored marker。
+            print("HARNESS gapProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runGapProbe() }
         })
     }
 
@@ -9239,7 +9246,61 @@ extension MusicHomeView {
         let allCleared = player.harnessLastListenOut.isEmpty && player.harnessLastListenFired.isEmpty && player.harnessLastListenFire.isEmpty
         player.note("lastlisten probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "236-lastlisten-restored")
-        // Single finisher rule: chain tail moved here from 235.
+    }
+
+    // 237-gap (feat 237 最长空窗) 的净零探测——236 移交链尾的免挂流种子
+    // 窗。复用 228 历史种子族 (harnessSeedTrend/harnessSeedTrendYesterday),
+    // 真历史快照 harness_trend_capture 键 restore 原样写回; fire 消费门挂
+    // SmokeFireGates, 双拍判形状不判具体日期 (跨日界免疫); 本体无网络腿。
+    func runGapProbe() async {
+        // 链门: 236 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS gapProbe: waiting for 236 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("236-lastlisten-restored", retries: 3840) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 跨 launch 残留防御 + restore 幂等前置 (窗崩在 restore 前残留的
+        // 合成条目也被真历史写回洗回)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSeedTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: gpshot 火种——判 Out=gap:0 (今昨相邻两枚种子, 今天有收听,
+        // 零命 gap:none/真历史污染 gap:d1+ 两态全排除)。
+        player.harnessGapFire = "gpshot"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outHot = player.harnessGapOut
+        let hotOK = outHot == "gap:0"
+        player.note("gap hot out=" + outHot + " hotOK=" + String(hotOK) + " expected out=gap:0")
+        TestHarness.writeMarker(mode: "smoke", name: "237-gap")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("237-gap") { cont.resume() }
+        }
+        // 拍2: 摘今天重种仅昨天——gpone 判 Out=gap:1 (尾段空窗 1 天跟随,
+        // 非粘连; fire 同门, Fired 回显后同刻清空)。
+        player.harnessSeedTrendYesterday()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessGapFire = "gpone"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let outOne = player.harnessGapOut
+        let oneOK = outOne == "gap:1"
+        player.note("gap one out=" + outOne + " oneOK=" + String(oneOK) + " expected out=gap:1")
+        TestHarness.writeMarker(mode: "smoke", name: "237-gap-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("237-gap-2") { cont.resume() }
+        }
+        // 还原净零: trend 写回真历史 + lastListen/gap 两组三键清零
+        // allCleared (236 漏落的 lastListen 清零随 restore 补齐)。
+        player.harnessRestoreTrend()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = player.harnessGapOut.isEmpty && player.harnessGapFired.isEmpty && player.harnessGapFire.isEmpty
+        player.note("gap probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
+        TestHarness.writeMarker(mode: "smoke", name: "237-gap-restored")
+        // Single finisher rule: chain tail moved here from 236.
         TestHarness.finishSmoke()
     }
 

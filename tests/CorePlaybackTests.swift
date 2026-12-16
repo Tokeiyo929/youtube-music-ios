@@ -164,6 +164,7 @@ struct CorePlaybackTests {
         topAlbumsChecks()
         countBucketsChecks()
         lastListenChecks()
+        longestGapChecks()
         playlistGroupStoreChecks()
         playlistDescriptionStoreChecks()
         colorSchemeChecks()
@@ -3173,6 +3174,45 @@ struct CorePlaybackTests {
         precondition(ListenStats.lastListen(history: spread, calendar: calendar) == day(2026, 12, 14)
                      && ListenStats.firstListen(history: spread, calendar: calendar) == day(2026, 12, 10),
                      "first and last listen read opposite ends of one history")
+    }
+
+    static func longestGapChecks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func stamp(_ y: Int, _ m: Int, _ d: Int, _ hour: Int) -> Double {
+            calendar.date(from: DateComponents(year: y, month: m, day: d, hour: hour))!.timeIntervalSince1970
+        }
+        func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
+            calendar.date(from: DateComponents(year: y, month: m, day: d))!
+        }
+        let today = day(2026, 12, 16)
+        // 空集 nil / 单枚今天=零空窗(今天有收听, 无零日段)。
+        precondition(ListenStats.longestGapDays(history: [:], today: today, calendar: calendar) == nil,
+                     "an empty history names no gap")
+        precondition(ListenStats.longestGapDays(history: ["a": stamp(2026, 12, 16, 9)], today: today, calendar: calendar) == 0,
+                     "listening today closes every gap")
+        // 单枚 5 天前: 尾段吃满 5 天(11→16 的零日段)。
+        precondition(ListenStats.longestGapDays(history: ["a": stamp(2026, 12, 11, 21)], today: today, calendar: calendar) == 5,
+                     "a lone past entry leaves the whole trailing run to today")
+        // 中段断档: 13 与 16 之间隔 2 天零段(14/15), 今天有收听尾段 0。
+        precondition(ListenStats.longestGapDays(history: ["a": stamp(2026, 12, 13, 9), "b": stamp(2026, 12, 16, 10)], today: today, calendar: calendar) == 2,
+                     "an interior hole between two listen days counts its empty days")
+        // 尾段长于中段: 8 与 10 收听, 今天 16 无收听 → 尾段 6 压过中段 1。
+        precondition(ListenStats.longestGapDays(history: ["a": stamp(2026, 12, 8, 9), "b": stamp(2026, 12, 10, 21)], today: today, calendar: calendar) == 6,
+                     "the trailing run past the last listen outruns a shorter interior hole")
+        // 多段取最长: 6/7/9/12/16 的间隔零段 0/1/2/3 → 3。
+        let scattered = ["a": stamp(2026, 12, 16, 9), "b": stamp(2026, 12, 12, 21), "c": stamp(2026, 12, 9, 8),
+                         "d": stamp(2026, 12, 7, 22), "e": stamp(2026, 12, 6, 9)]
+        precondition(ListenStats.longestGapDays(history: scattered, today: today, calendar: calendar) == 3,
+                     "the longest of several holes wins")
+        // 与 streakDays 同源不粘连: 同一历史 streak 数连续有播放段(1),
+        // longestGap 数连续无播放段(3), 各归各的。
+        precondition(ListenStats.streakDays(history: scattered, today: today, calendar: calendar) == 1
+                     && ListenStats.longestGapDays(history: scattered, today: today, calendar: calendar) == 3,
+                     "streak and longest gap read opposite runs of one history")
+        // 日界: 15 日 23 时与 16 日 0 时两枚 startOfDay 相邻, 间隔-1=0。
+        precondition(ListenStats.longestGapDays(history: ["a": stamp(2026, 12, 15, 23), "b": stamp(2026, 12, 16, 0)], today: today, calendar: calendar) == 0,
+                     "stamps on adjacent calendar days leave no empty day between")
     }
 
     static func cachedAudioCidsChecks() {

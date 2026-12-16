@@ -461,6 +461,26 @@ enum ListenStats {
     static func lastListen(history: [String: Double], calendar: Calendar = .current) -> Date? {
         history.values.map({ calendar.startOfDay(for: Date(timeIntervalSince1970: $0)) }).max()
     }
+
+    /// feat 237 最长空窗: 首听日到今天之间最长一段连续无任何收听记录的
+    /// 日历日数, 空集 nil。与 228 streakDays 互为负像——streak 数连续有
+    /// 播放的日段, 本函数数连续无播放的日段: 相邻收听日之间零日段长
+    /// (间隔-1) 与尾段(最近收听日到今天, 不含收听日本身)取最大, 今天有
+    /// 收听且各间隔均 ≤1 天时回 0。
+    static func longestGapDays(history: [String: Double], today: Date, calendar: Calendar = .current) -> Int? {
+        guard !history.isEmpty else { return nil }
+        let days = Set(history.values.map { calendar.startOfDay(for: Date(timeIntervalSince1970: $0)) }).sorted()
+        let todayStart = calendar.startOfDay(for: today)
+        var longest = 0
+        var previous = days[0]
+        for day in days.dropFirst() {
+            let gap = (calendar.dateComponents([.day], from: previous, to: day).day ?? 0) - 1
+            if gap > longest { longest = gap }
+            previous = day
+        }
+        let trailing = calendar.dateComponents([.day], from: previous, to: todayStart).day ?? 0
+        return max(longest, max(0, trailing))
+    }
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across

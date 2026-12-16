@@ -217,7 +217,8 @@ struct LibraryStatsPage: View {
                             monthText: player.listenStatsBusiestMonth.map { recordText($0.monthStart, unit: .month) } ?? "",
                             monthCount: player.listenStatsBusiestMonth?.count ?? 0,
                             firstText: player.listenStatsFirstListen.map { recordText($0, unit: .year) },
-                            lastText: player.listenStatsLastListen.map { recordText($0, unit: .year) })
+                            lastText: player.listenStatsLastListen.map { recordText($0, unit: .year) },
+                            gapDays: player.listenStatsLongestGap)
                     }
                     // feat 232 收听概览: 跨度/曲种/日均三格全景——跨度全
                     // 史不截断 (空洞不裁, 与 228 streakDays 的连续相对),
@@ -533,6 +534,7 @@ private struct StatsMonthTrendCard: View {
 
 /// feat 231 收听纪录卡: 全史最忙单日/单月两行, 无窗口截断。233 补首听
 /// 第三行, 236 补末听第四行 (firstListen 的镜像——起点之后回答终点)。
+/// 237 补最长空窗第五行 (streakDays 的负像——回答「最久断了几天」)。
 /// 格式走 Calendar 组件反推 (无 DateFormatter), 与月份标签同门。
 private struct StatsRecordCard: View {
     let dayText: String
@@ -541,6 +543,7 @@ private struct StatsRecordCard: View {
     let monthCount: Int
     let firstText: String?
     let lastText: String?
+    let gapDays: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -624,6 +627,28 @@ private struct StatsRecordCard: View {
                             .font(.system(size: 12))
                             .foregroundStyle(PlayerStyle.muted)
                         Text(last)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    Spacer()
+                }
+            }
+            if let gap = gapDays {
+                // feat 237 最长空窗行: 日期行同骨架, 值是「N 天」非日期——
+                // 回答「最久连续断了几天」(streakDays 的负像)。
+                Divider()
+                HStack(spacing: 12) {
+                    Image(systemName: "hourglass")
+                        .font(.system(size: 18))
+                        .foregroundStyle(PlayerStyle.muted)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("最长空窗")
+                            .font(.system(size: 12))
+                            .foregroundStyle(PlayerStyle.muted)
+                        Text("\(gap) 天")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)

@@ -1493,6 +1493,16 @@ struct SmokeFireGates: ViewModifier {
                 player.harnessLastListenOut = player.harnessLastListenOutcome(fire)
                 player.harnessLastListenFire = ""
             }
+            .onChange(of: player.harnessGapFire) { _, fire in
+                // 237 火种同门:「gpshot」/「gpone」对 listenStatsLongestGap
+                // 真源判空窗天数, 写 Out=gap:天数。挂 SmokeFireGates (89d819e
+                // 教训: 新火种门一律落 modifier 不再挂 root body)。Fired 回
+                // 显后同刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessGapFired = fire
+                player.harnessGapOut = player.harnessGapOutcome(fire)
+                player.harnessGapFire = ""
+            }
             .task { onStart() }
     }
 }
