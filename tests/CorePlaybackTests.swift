@@ -117,7 +117,7 @@ struct CorePlaybackTests {
         batchQueueIndicesChecks()
         localPlaylistStoreChecks()
         playlistMergeChecks()
-        playlistDeduplicationChecks()
+        storeDeduplicateChecks()
         localLikeRemoteMergeChecks()
         playlistPinChecks()
         batchLikeChecks()
@@ -4296,8 +4296,9 @@ struct CorePlaybackTests {
     /// lists and duplicate-free lists (an empty plan writes nothing),
     /// and the identity closure normalizes before the match. The seed
     /// writes repeats straight into the storage key because append and
-    /// toggle dedupe on the way in.
-    static func playlistDeduplicationChecks() {
+    /// toggle dedupe on the way in. Store-wrapper domain — the plan pure
+    /// function itself is pinned by feat 98's playlistDeduplicationChecks.
+    static func storeDeduplicateChecks() {
         let suite = "coretest.playlistdedup.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             preconditionFailure("isolated defaults suite missing")
