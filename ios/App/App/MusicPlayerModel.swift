@@ -4250,6 +4250,32 @@ final class MusicPlayerModel {
         note(message)
     }
 
+    /// feat 263: the queue multiselect's 移到顶部 pill — 250's move-to-end
+    /// twin: the selected rows (relative order intact) rise to the very
+    /// front of the queue. Joins the 41/52 undo contract like 250: one
+    /// pre-state snapshot re-installed after the reorder, so undo restores
+    /// the whole move in one tap.
+    func moveQueueIndicesToTop(indices: Set<Int>) {
+        let order = queuePlaybackOrder
+        guard let plan = PlaybackState.queueBatchMoveToTopPlan(
+            order: order, playing: queueIndex, selection: indices) else {
+            note("没有可移到顶部的行")
+            return
+        }
+        // A selection already sitting at the head folds to the same
+        // order — surface it instead of re-arming an undo pill.
+        guard plan.order != order else {
+            note("选中行已在队列顶部")
+            return
+        }
+        let message = PlaybackState.batchMoveTopToast(count: plan.moved)
+        let snapshot = QueueUndo(message: message, rows: queue, ids: queueRowIDs, index: queueIndex,
+                                 shuffledOrder: shuffledOrder, selection: trackSelection)
+        applyQueueOrder(plan.order)
+        queueUndoSnapshot = snapshot
+        note(message)
+    }
+
     /// 63's dedupe (the queue sheet's 去重 button): the pure plan names the
     /// duplicate rows and the 60 removeQueueIndices funnel does the actual
     /// removal — cursor remap, playing-row guard, persistence and the 撤销

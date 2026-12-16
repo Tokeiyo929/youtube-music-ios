@@ -384,6 +384,32 @@ struct PlaybackState {
         return (result, moving.count)
     }
 
+    /// feat 263's batch move-to-top wording (the queue multiselect 移到顶
+    /// 部 pill): a batch names the size like 250's move-to-end twin.
+    static func batchMoveTopToast(count: Int) -> String {
+        "已将 \(count) 首移到队列顶部"
+    }
+
+    /// feat 263's batch move-to-top plan (the queue multiselect 移到顶部
+    /// pill): 250's move-to-end twin — the selected rows keep their
+    /// relative order and rise to the very front of the queue, everything
+    /// else holding their positions. Same playback-order fold and the same
+    /// contracts as 250: a selected playing row stays put (it can't move;
+    /// only the others go), and nil when the moving selection is empty or
+    /// the playing row is missing from the order (refuse the whole batch,
+    /// 31/60 mirror contract). A selection already sitting at the head
+    /// folds to the identity order — the model's reorder gate surfaces
+    /// that instead of re-arming an undo pill.
+    static func queueBatchMoveToTopPlan(order: [Int], playing: Int, selection: Set<Int>) -> (order: [Int], moved: Int)? {
+        guard order.contains(playing) else { return nil }
+        let moving = order.filter { selection.contains($0) && $0 != playing }
+        guard !moving.isEmpty else { return nil }
+        let movingSet = Set(moving)
+        var result = order.filter { !movingSet.contains($0) }
+        result.insert(contentsOf: moving, at: 0)
+        return (result, moving.count)
+    }
+
     /// feat 185: B站点赞列表逐页早停的纯判定。空页立停是唯一硬规则;
     /// total(信封 count)≤0 视作未知——只认空页,不按 0 行装整卷拉完;
     /// 攒够(或超过)声明的 total 立停。返回 true=翻页结束。

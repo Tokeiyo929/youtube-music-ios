@@ -50,6 +50,7 @@ struct CorePlaybackTests {
         playlistUndoEligibleChecks()
         queuePlayNextPlanChecks()
         queueBatchMovePlanChecks()
+        queueBatchMoveTopPlanChecks()
         batchDownloadPlanChecks()
         blockedAdvanceChecks()
         localBlockedArtistStoreChecks()
@@ -1857,6 +1858,30 @@ struct CorePlaybackTests {
         precondition(PlaybackState.queueBatchMovePlan(order: [0, 1, 2], playing: 0, selection: [1, 2])! == ([0, 1, 2], 2), "a tail batch folds to the same order (the model surfaces a no-op)")
         // Wording pin: the batch names the size like the 206 play-next pill.
         precondition(PlaybackState.batchMoveEndToast(count: 3) == "已将 3 首移到队列末尾", "the batch toast counts the rows that moved")
+    }
+
+    /// feat 263's batch move-to-top plan: 250's move-to-end twin — the
+    /// selected rows rise to the very front of the queue in their relative
+    /// order, everything else holding positions. Same rule set as 250: a
+    /// selected playing row stays put, and invalid batches are refused
+    /// whole (31/60 mirror contract).
+    static func queueBatchMoveTopPlanChecks() {
+        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [0, 1, 2, 3, 4], playing: 0, selection: [1, 3])! == ([1, 3, 0, 2, 4], 2), "a scattered batch rises to the top with its order intact")
+        // Shuffle space: the order is shuffledOrder, not queue indices.
+        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [2, 0, 3, 1], playing: 0, selection: [2, 3])! == ([2, 3, 0, 1], 2), "a shuffle-space plan folds on the playback order")
+        // A selected playing row stays put; only the others move. Picked
+        // so the result is NOT the identity order — the fold case is
+        // pinned separately below.
+        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [3, 0, 1, 2], playing: 1, selection: [0, 1])! == ([0, 3, 1, 2], 1), "a selected playing row is excluded from the move")
+        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [0, 1], playing: 0, selection: [0]) == nil, "a batch of only the playing row is refused")
+        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [0, 1, 2], playing: 1, selection: []) == nil, "an empty batch is refused")
+        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [1, 2], playing: 0, selection: [1]) == nil, "a playing row missing from the order is refused")
+        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [1, 3, 0, 2, 4], playing: 2, selection: [1, 3])! == ([1, 3, 0, 2, 4], 2), "a head batch folds to the same order (the model surfaces a no-op)")
+        // Movers keep their relative order even when scattered across the
+        // whole queue.
+        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [4, 2, 0, 3, 1], playing: 0, selection: [4, 2, 1])! == ([4, 2, 1, 0, 3], 3), "scattered movers rise together in relative order")
+        // Wording pin: the batch names the size like 250's move-to-end pill.
+        precondition(PlaybackState.batchMoveTopToast(count: 3) == "已将 3 首移到队列顶部", "the batch toast counts the rows that moved")
     }
 
     /// 61's batch download plan (PlaybackState.batchDownloadPlan): the
