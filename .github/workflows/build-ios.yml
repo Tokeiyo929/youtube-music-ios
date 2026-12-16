@@ -41,7 +41,7 @@ jobs:
         run: |
           mkdir -p build
           swiftc -DDEBUG tests/CorePlaybackTests.swift ios/App/App/PlaybackState.swift ios/App/App/BilibiliStream.swift ios/App/App/BiliDirect.swift ios/App/App/StreamProxy.swift ios/App/App/Lyrics.swift ios/App/App/CatalogModels.swift ios/App/App/StreamCache.swift -o build/core-playback-tests
-          ./build/core-playback-tests
+          ./build/core-playback-tests -autoTest
       - name: Build device app
         working-directory: ios/App
         run: xcodebuild -project App.xcodeproj -scheme YouTubeMusic -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=""
