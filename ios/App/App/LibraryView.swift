@@ -411,7 +411,7 @@ struct ArtistDetailView: View {
     }
 
     var body: some View {
-        let indices = player.artistIndices(name)
+        let indices = player.artistSongIndices(name)
         let albumGroups = PlaybackState.albumGroups(albums: indices.map { player.libraryTracks[$0].album })
         let popular = PlaybackState.popularTracks(indices.map { index in
             (index: index, plays: player.playCount(for: player.libraryTracks[index].bvid))
@@ -516,6 +516,30 @@ struct ArtistDetailView: View {
                 }
             }
             Section {
+                // feat 247 排序 pills (YTM's artist-page sort): 默认=目录
+                // 序, 三维与曲库页同真源 artistSongRows。会话态, 探针走同一
+                // setArtistSongSort 真路径。
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array([nil] + PlaybackState.LibrarySort.allCases as [PlaybackState.LibrarySort?]),
+                                id: \.self) { candidate in
+                            Button {
+                                player.setArtistSongSort(candidate)
+                            } label: {
+                                Text(candidate.map { $0.label } ?? "默认")
+                                    .font(.callout.weight(player.artistSongSort == candidate ? .semibold : .regular))
+                                    .foregroundStyle(Color.primary)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 34)
+                                    .background(
+                                        player.artistSongSort == candidate
+                                            ? AnyShapeStyle(Color.accentColor.opacity(0.22))
+                                            : AnyShapeStyle(.quaternary),
+                                        in: Capsule())
+                            }
+                        }
+                    }
+                }
                 ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
                     QueueRow(index: index, icon: "music.person", highlightsPlaying: true, isLibraryTrack: true)
                 }

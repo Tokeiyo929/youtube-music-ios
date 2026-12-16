@@ -811,6 +811,14 @@ final class MusicPlayerModel {
         showsRemainingClock = shown
         note("remaining clock shown=" + String(shown))
     }
+    /// feat 247 艺人页歌曲排序 (nil=库目录序 78 时代的原序); 会话态不持
+    /// 久, 排序 pill 与探针走同一 setArtistSongSort 真路径。
+    var artistSongSort: PlaybackState.LibrarySort?
+    func setArtistSongSort(_ sort: PlaybackState.LibrarySort?) {
+        guard artistSongSort != sort else { return }
+        artistSongSort = sort
+        note("artist song sort=" + (sort?.rawValue ?? "nil"))
+    }
     /// 203-history-batch-delete's test-only drill pair: HistoryPage's
     /// onAppear consumes the drill into 多选 preselecting the two newest
     /// rows and consumes the fire to run the batch delete (same
@@ -1100,6 +1108,55 @@ final class MusicPlayerModel {
         harnessLibraryIndexFire = ""
         harnessLibraryIndexJumpedTo = ""
         print("HARNESS library letters restored"); fflush(stdout)
+    }
+
+    /// Test-only library seed for 247-artist-sort: one synthetic artist
+    /// (bilibiliSample's own, shared with the 211 fixture family) with six
+    /// rows whose catalog / title / plays orders are pairwise distinct —
+    /// Zebra→Mango→Apple→Kiwi→Banana→Lemon by catalog, Apple first by
+    /// title, Mango(5)/Zebra(3)/Apple(1) first by plays. cid 0 keeps every
+    /// row on the zero-network mount gate; the capture/restore contract is
+    /// the seedFixtureLibrary ride.
+    func harnessSeedArtistSortFixture() {
+        let base = DemoTrack.bilibiliSample
+        let specs: [(String, String, Int)] = [
+            ("BV1FT30ZSort0", "Zebra", 3), ("BV1FT30ZSort1", "Mango", 5),
+            ("BV1FT30ZSort2", "Apple", 1), ("BV1FT30ZSort3", "Kiwi", 0),
+            ("BV1FT30ZSort4", "Banana", 0), ("BV1FT30ZSort5", "Lemon", 0),
+        ]
+        let rows = specs.map { spec in
+            DemoTrack(
+                title: spec.1,
+                artist: base.artist,
+                album: base.album,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: spec.0,
+                cid: 0,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
+        setLibrary(rows, persist: false)
+        playCounts = ["BV1FT30ZSort0": 3, "BV1FT30ZSort1": 5, "BV1FT30ZSort2": 1]
+        print("HARNESS artist sort seed: rows=\(rows.count)"); fflush(stdout)
+    }
+
+    /// Test-only restore for 247-artist-sort: library back through the
+    /// fixture snapshot, playCounts back to the caller's mirror (the seed
+    /// replaced them wholesale), and the sort flag back to nil through the
+    /// same setter the pills use.
+    func harnessRestoreArtistSortFixture(mirrorCounts: [String: Int]) {
+        if let libraryBeforeFixture {
+            setLibrary(libraryBeforeFixture, persist: false)
+            self.libraryBeforeFixture = nil
+        }
+        playCounts = mirrorCounts
+        if artistSongSort != nil { setArtistSongSort(nil) }
+        print("HARNESS artist sort restored"); fflush(stdout)
     }
 
     /// Test-only reload for 65-fav-import: the probe deletes its playlist
@@ -3352,6 +3409,24 @@ final class MusicPlayerModel {
     /// name case-insensitively, in catalog order.
     func artistIndices(_ name: String) -> [Int] {
         libraryTracks.indices.filter { libraryTracks[$0].artist.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    /// feat 247 艺人页歌曲排序: artistIndices 的排序视图——nil 保持库目
+    /// 录序, 非 nil 走 artistSongRows 三维 (计数/最近播放取全库真源)。
+    func artistSongIndices(_ name: String) -> [Int] {
+        let base = artistIndices(name)
+        guard let sort = artistSongSort, !base.isEmpty else { return base }
+        let rows = base.enumerated().map { slot, index in
+            (index: slot, title: displayName(for: libraryTracks[index]),
+             artist: libraryTracks[index].artist, duration: libraryTracks[index].duration)
+        }
+        let ordered = PlaybackState.artistSongRows(
+            rows: rows,
+            bvids: base.map { libraryTracks[$0].bvid },
+            counts: playCounts,
+            recentBvids: recentBvids,
+            sort: sort)
+        return ordered.map { base[$0.index] }
     }
 
     /// The artist page's 播放全部: the same queue takeover as a playlist.

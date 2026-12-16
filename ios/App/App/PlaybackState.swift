@@ -1092,6 +1092,20 @@ struct PlaybackState {
                     includeRow: { !downloadedOnly || isDownloaded($0) })
     }
 
+    /// feat 247 艺人页歌曲排序: libraryRows 的同族排序视图, 但 sort 可
+    /// 选——nil = 库目录序 (艺人页引入时的原序, 不重排)。行的 index 是
+    /// 传入序列的自序 (0..n), 调用方把结果映射回自己的原始下标。纯函数,
+    /// core 钉测三序全不同。
+    static func artistSongRows(rows: [(index: Int, title: String, artist: String, duration: Double)],
+                               bvids: [String],
+                               counts: [String: Int],
+                               recentBvids: [String],
+                               sort: LibrarySort?) -> [Int] {
+        guard let sort else { return rows.map { $0.index } }
+        return libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recentBvids,
+                           likedBvids: [], query: "", likedOnly: false, sort: sort)
+    }
+
     // MARK: - feat 211 曲库字母索引条
 
     /// The index-bar letter a library title belongs to: the first

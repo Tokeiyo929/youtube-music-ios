@@ -19,6 +19,7 @@ struct CorePlaybackTests {
         playlistSortChecks()
         playlistSearchChecks()
         libraryRowsChecks()
+        artistSongRowsChecks()
         libraryVisibleIndicesChecks()
         libraryDownloadedChecks()
         libraryIndexChecks()
@@ -764,6 +765,36 @@ struct CorePlaybackTests {
         // Empty tallies make every sort fall back to title order.
         let bare = PlaybackState.libraryRows(rows: rows, bvids: bvids, counts: [:], recentBvids: [], likedBvids: [], query: "", likedOnly: false, sort: .plays)
         precondition(bare == [2, 3, 1, 0], "empty tallies fall back to title order")
+    }
+
+    /// 247 艺人页歌曲排序 (PlaybackState.artistSongRows): libraryRows 的
+    /// 同族排序视图, 但 sort 可选——nil 短路成目录原序, 三维与曲库同真源。
+    /// 与 libraryRowsChecks 同一套 rows, 期望逐规则枚举可互证。
+    static func artistSongRowsChecks() {
+        let rows: [(index: Int, title: String, artist: String, duration: Double)] = [
+            (index: 0, title: "晴天", artist: "周杰倫", duration: 269),
+            (index: 1, title: "七里香", artist: "周杰倫", duration: 300),
+            (index: 2, title: "Anaconda", artist: "nicki", duration: 260),
+            (index: 3, title: "Bridge Over Troubled Water", artist: "Simon & Garfunkel", duration: 296)
+        ]
+        let bvids = ["a", "b", "c", "d"]
+        let counts = ["a": 1, "c": 3]
+        let recent = ["d", "a"]
+
+        // nil sort is the artist-page default: pure catalog order.
+        precondition(PlaybackState.artistSongRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, sort: nil) == [0, 1, 2, 3], "nil sort is catalog order")
+
+        // Title sort matches the library pass exactly.
+        precondition(PlaybackState.artistSongRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, sort: .title) == [2, 3, 1, 0], "title sort matches the library pass")
+
+        // Plays sort is count-descending, zero-count rows tie in title order.
+        precondition(PlaybackState.artistSongRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, sort: .plays) == [2, 0, 3, 1], "plays sort is count-descending with title ties")
+
+        // Recent sort leads with the newest play, never-played rows trail.
+        precondition(PlaybackState.artistSongRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, sort: .recent) == [3, 0, 2, 1], "recent sort leads with the newest play")
+
+        // nil sort never consults tallies — garbage counts stay untouched.
+        precondition(PlaybackState.artistSongRows(rows: rows, bvids: bvids, counts: ["a": 9], recentBvids: [], sort: nil) == [0, 1, 2, 3], "nil sort ignores tallies entirely")
     }
 
     /// 62's 全部随机播放 pool (PlaybackState.libraryVisibleIndices): the
