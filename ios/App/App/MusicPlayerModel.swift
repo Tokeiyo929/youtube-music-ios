@@ -849,6 +849,11 @@ final class MusicPlayerModel {
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).
     var harnessLibrarySelectDrill = false
+    /// 255-library-like's test-only fire gate: the probe arms it on the
+    /// 60 drill's frozen multiselect face (a Menu can't be force-opened
+    /// from the probe); LibraryView runs the batch like through the same
+    /// 点赞 path and clears it (205 同门).
+    var harnessLibraryLikeFire = false
     /// 211-library-index's test-only trio: the probe seeds a letter-spanning
     /// library, then fires a jump letter through the sheet (the rail itself
     /// can't be reached from the probe); LibraryView reports the letters it

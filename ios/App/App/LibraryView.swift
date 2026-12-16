@@ -127,6 +127,16 @@ struct LibraryView: View {
             .onChange(of: letters) { _, current in
                 player.harnessLibraryIndexLettersOut = current.joined()
             }
+            // feat 255 fire pair: the harness can't force a Menu open, so
+            // the probe arms the flag on the 60 drill's frozen selection
+            // and this consumer runs the batch like through the same
+            // only-add path the 点赞 button takes (245 同门).
+            .onChange(of: player.harnessLibraryLikeFire) { _, fire in
+                if fire, isSelecting {
+                    player.likeTrackRows(selectedTracks(in: visibleIDs))
+                    player.harnessLibraryLikeFire = false
+                }
+            }
             .onChange(of: player.harnessLibDlFire) { _, fire in
                 // 223 火种同门: 「on」/「off」置 downloadedOnly 本地旗(曲库
                 // 菜单「已下载」Toggle 同一状态位),再按当前筛选重算可见行数
@@ -299,6 +309,16 @@ struct LibraryView: View {
                     exitSelection()
                 } label: {
                     Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                // feat 255: the library multiselect joins the batch-like
+                // family (72 single / 205 history / 245 playlist) — the
+                // same only-add pipeline, already-liked rows are skipped.
+                Button {
+                    let tracks = selectedTracks(in: visibleIDs)
+                    player.likeTrackRows(tracks)
+                    exitSelection()
+                } label: {
+                    Label("点赞", systemImage: "hand.thumbsup")
                 }
                 Button {
                     player.downloadTracks(selectedTracks(in: visibleIDs))

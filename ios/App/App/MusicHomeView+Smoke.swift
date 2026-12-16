@@ -1474,6 +1474,15 @@ extension MusicHomeView {
             // marker, finishSmoke 单点兜底随本 probe 完成路径。
             print("HARNESS playSelectedProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaySelectedProbe() }
+        }, libraryLikeProbe: {
+            // 255-library-like (feat 255 曲库多选批量点赞) 尾窗: 254 移交
+            // 链尾。拍面走 60 drill 冻结曲库多选面 (点赞住菜单), fire 门经
+            // LibraryView 消费侧走 likeTrackRows 只加管道 (Menu 无法被 probe
+            // 强开, 205/245 同门); 断据走 72 同构 (liked 恰 = oldLiked ∪
+            // 目标 bvids); 还原 unlike+drill 归 false, 零队列腿。门走 254
+            // restored marker, finishSmoke 单点兜底随本窗完成路径。
+            print("HARNESS libraryLikeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLibraryLikeProbe() }
         })
     }
 
@@ -10407,7 +10416,76 @@ extension MusicHomeView {
         print("HARNESS playSelectedProbe: restored queue=\(player.queue.count) index=\(player.queueIndex) tab=\(player.selectedTab)"); fflush(stdout)
         player.note("play selected probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "254-play-selected-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 253 移交入本 probe 自身完成路径。
+        // finishSmoke 移交 255-library-like (链尾单点铁律)。
+    }
+
+    // 255-library-like: 曲库多选批量点赞的净零探测——254 移交链尾后的单面
+    // 窗, 门走 254-play-selected-restored 双门深锚 (retries 7200)。拍面走
+    // 60 drill 同源 (harnessLibrarySelectDrill 预选前两行 + isLibraryPresented
+    // 冻结多选面, 点赞住菜单), 断据走 72 同构 only-add 契约: 残留防御先剥
+    // 目标行旧赞 → oldLiked 快照 → fire 门 (Menu 无法被 probe 强开, 205/245
+    // 同门) 经 LibraryView 消费侧走 likeTrackRows 只加管道 → liked 集合恰 =
+    // oldLiked ∪ 目标 bvids; 还原 unlike 新增行+drill 归 false+tab 回快照。
+    // 本窗零队列腿 (点赞只写 LocalLikeStore), 队列保持 254 还原后的 253
+    // 形状。finishSmoke 单点兜底随本 probe 完成路径。
+    func runLibraryLikeProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("254-play-selected-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御 (火种跨窗): 链上任何前窗都可能留过 true。
+        player.harnessLibraryLikeFire = false
+        let preTab = player.selectedTab
+        // 61 同源投影: 与曲库 drill 预选的同一 visibleLibraryIndices 默认序。
+        let targets = player.visibleLibraryIndices().prefix(2).map { player.libraryTracks[$0] }
+        let targetBvids = targets.map(\.bvid)
+        guard targetBvids.count == 2, Set(targetBvids).count == 2 else {
+            // Parking contract (72 同构): a degenerate catalog still owes
+            // the restored marker (and, as chain tail, the finalizer).
+            player.harnessLibrarySelectDrill = false
+            player.isLibraryPresented = preTab == .library
+            player.note("library like probe targets short=\(targetBvids.count)")
+            print("HARNESS libraryLikeProbe: targets short=\(targetBvids.count), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "255-library-like-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // 残留防御 (点赞 store 跨 launch, 72 同构): 目标行若已带旧赞先剥
+        // 净, 只加断据的方向才确定。剥掉的就是还原态, teardown 不回种。
+        for bvid in targetBvids where LocalLikeStore.isLiked(bvid) {
+            player.toggleLike(bvid: bvid)
+        }
+        let oldLiked = Set(LocalLikeStore.liked())
+        player.harnessLibrarySelectDrill = true
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("library like probe drill targets=\(targetBvids.joined(separator: ","))")
+        print("HARNESS libraryLikeProbe: multiselect up, writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "255-library-like")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("255-library-like") { cont.resume() }
+        }
+        // 功能腿: fire 门经 LibraryView 消费侧走点赞按钮同一 only-add 管道
+        // (likeTrackRows), 恰加两行——liked 集合 = oldLiked ∪ 目标即证明。
+        player.harnessLibraryLikeFire = true
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let addedOnly = Set(LocalLikeStore.liked()) == oldLiked.union(targetBvids)
+            && LocalLikeStore.isLiked(targetBvids[0])
+            && LocalLikeStore.isLiked(targetBvids[1])
+        player.note("library like probe addedOnly=\(addedOnly) count=\(LocalLikeStore.liked().count) old=\(oldLiked.count)")
+        print("HARNESS libraryLikeProbe: addedOnly=\(addedOnly) count=\(LocalLikeStore.liked().count) old=\(oldLiked.count)"); fflush(stdout)
+        // 还原净零: unlike 两目标行 (每个 toggle 都刷新 likedBvids 镜像),
+        // drill 归 false, tab 回快照。队列零腿——保持 254 还原后的形状。
+        player.toggleLike(bvid: targetBvids[0])
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.toggleLike(bvid: targetBvids[1])
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.harnessLibrarySelectDrill = false
+        player.isLibraryPresented = preTab == .library
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS libraryLikeProbe: restored liked=\(LocalLikeStore.liked().count) old=\(oldLiked.count) tab=\(player.selectedTab)"); fflush(stdout)
+        player.note("library like probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "255-library-like-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 254 移交入本 probe 完成路径。
         TestHarness.finishSmoke()
     }
 
