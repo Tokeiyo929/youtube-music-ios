@@ -3700,6 +3700,11 @@ struct CorePlaybackTests {
         precondition(updated.map(\.mediaID) == existing.map(\.mediaID) + [secondPage.mediaID])
         precondition(updated.map(\.title) == ["Updated", other.title, "Updated", "Page two"])
         precondition(updated[0].lyricsTranslation.count == current.lyricsTranslation.count)
+        // false 分支: 只刷 mediaID 命中行的元数据, 不匹配的新行不得追加
+        let metaOnly = copy("MetaOnly", bvid: current.bvid, cid: current.cid)
+        let refreshed = DemoTrack.mergingCatalog([metaOnly, copy("Fresh", bvid: "BVnew", cid: 9)], into: existing, addingNewTracks: false)
+        precondition(refreshed.map(\.mediaID) == existing.map(\.mediaID), "refresh-only keeps the queue order and length")
+        precondition(refreshed.map(\.title) == ["MetaOnly", other.title, "MetaOnly"], "matched rows refresh, unmatched rows append nothing")
     }
 
     /// 自动连播 (BiliRelated + the radio/buvid stores): the related rail's
