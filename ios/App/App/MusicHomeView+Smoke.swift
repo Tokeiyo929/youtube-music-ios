@@ -1535,6 +1535,12 @@ extension MusicHomeView {
             // 种子窗, 单点兜底铁律)。
             print("HARNESS queueTopProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueTopProbe() }
+        }, queueShuffleProbe: {
+            // 264-queue-shuffle (feat 264 队列头随机播放切换) 尾窗: 263 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(播放页 shuffle 钮同族, 免挂流
+            // 种子窗, 单点兜底铁律)。
+            print("HARNESS queueShuffleProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueShuffleProbe() }
         })
     }
 
@@ -11046,6 +11052,93 @@ extension MusicHomeView {
         // (摘调用不是写注释)。
     }
 
+    /// 264-queue-shuffle (feat 264) 尾窗: 263 承接链尾。队列头随机播放
+    /// 切换净零双拍——播放页 shuffle 钮走同一 toggleShuffle 真路径, 队列
+    /// sheet 头长出图标钮+165 副行徽记尾缀「 · 随机播放中」。快照
+    /// (harnessSnapshotQueue) 后 harnessSeedIpadPane 种 5 行免挂流队列
+    /// (playing=0), 开队列 sheet; 残留防御: isShuffle 挂
+    /// LocalPlaybackModeStore 跨 launch 持久, 种子前条件拨关。拍1 开随机:
+    /// 不钉精确洗牌序 (1/24 与恒等序重合的反例陷阱), 钉 order[0]==0
+    /// (makeShuffleOrder 把在播行钉在队首)+行数 5+集合等于{0..4}+徽记
+    /// 尾缀在场; ack 后拍2 关随机: shuffledOrder 归 nil, 恒等序逐位复原
+    /// [0,1,2,3,4]+徽记消散; 还原净零: 强制 isShuffle=false (清残留而非
+    /// 造残留)+关 sheet+harnessRestoreQueue 写回预态 (52 契约)。本体无
+    /// 网络腿 (31/32 免挂流契约)。
+    func runQueueShuffleProbe() async {
+        // Serializes with 263's probe (two-gate handoff): the +3s dispatch
+        // fires while 263 still holds its ack, so this probe gates on 263's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS queueShuffleProbe probe: waiting for 263 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("263-queue-top-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 随机态跨 launch 持久 (LocalPlaybackModeStore), 先条件
+        // 拨关; 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.isShuffle { player.toggleShuffle() }
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preState = player.harnessSnapshotQueue()
+        print("HARNESS queueShuffleProbe probe: snapshot rows=\(player.queue.count) index=\(player.queueIndex) shuffle=\(player.isShuffle), seeding 5-row pane queue"); fflush(stdout)
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 拍1: 开随机——走与播放页按钮同一 toggleShuffle 真路径。
+        if !player.isShuffle { player.toggleShuffle() }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let order1 = player.queuePlaybackOrder
+        let summary1 = PlaybackState.queueDurationSummary(
+            order: order1,
+            durations: player.queue.map(\.duration),
+            currentIndex: player.queueIndex)
+        let label1 = PlaybackState.queueDurationLabel(
+            count: player.queue.count,
+            total: summary1.total,
+            remaining: summary1.remaining,
+            isShuffle: player.isShuffle)
+        let ok1 = player.isShuffle && order1.count == 5 && order1.first == 0 && Set(order1) == Set([0, 1, 2, 3, 4]) && label1.contains("随机播放中")
+        print("HARNESS queueShuffleProbe probe: on count=\(order1.count) first=\(order1.first ?? -1) set=\(Set(order1) == Set([0, 1, 2, 3, 4])) label=\(label1) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("queue shuffle probe on count=\(order1.count) first=\(order1.first ?? -1) label=\(label1) ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "264-queue-shuffle")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("264-queue-shuffle") { cont.resume() }
+        }
+        // 拍2: 关随机——shuffledOrder 归 nil, 恒等序逐位复原。
+        if player.isShuffle { player.toggleShuffle() }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let order2 = player.queuePlaybackOrder
+        let summary2 = PlaybackState.queueDurationSummary(
+            order: order2,
+            durations: player.queue.map(\.duration),
+            currentIndex: player.queueIndex)
+        let label2 = PlaybackState.queueDurationLabel(
+            count: player.queue.count,
+            total: summary2.total,
+            remaining: summary2.remaining,
+            isShuffle: player.isShuffle)
+        let ok2 = !player.isShuffle && order2 == [0, 1, 2, 3, 4] && !label2.contains("随机播放中")
+        print("HARNESS queueShuffleProbe probe: off order=\(order2) expected=[0, 1, 2, 3, 4] label=\(label2) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("queue shuffle probe off order=" + order2.map(String.init).joined(separator: ",") + " label=" + label2 + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "264-queue-shuffle-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("264-queue-shuffle-2") { cont.resume() }
+        }
+        // 还原净零: 强制随机关 (清残留而非造残留) → 关 sheet →
+        // harnessRestoreQueue 写回预态 (52 契约)。
+        if player.isShuffle { player.toggleShuffle() }
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS queueShuffleProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index) shuffle=\(player.isShuffle) expected=false"); fflush(stdout)
+        player.note("queue shuffle probe restored shuffle=" + String(player.isShuffle))
+        TestHarness.writeMarker(mode: "smoke", name: "264-queue-shuffle-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 263 移交 264 (链尾单点兜底随
+        // 本窗完成路径)。
+        TestHarness.finishSmoke()
+    }
+
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部
     /// 净零双拍——250 移到底部同构走播放序空间: 快照 (harnessSnapshotQueue)
     /// 后 harnessSeedIpadPane 种 5 行免挂流队列 (playing=0), 开队列 sheet,
@@ -11104,9 +11197,8 @@ extension MusicHomeView {
         print("HARNESS queueTopProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index)"); fflush(stdout)
         player.note("queue top probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "263-queue-top-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 262 移交 263 (链尾单点兜底随
-        // 本窗完成路径)。
-        TestHarness.finishSmoke()
+        // 链尾移交 264: finishSmoke 单点兜底由 264-queue-shuffle 承接
+        // (摘调用不是写注释)。
     }
 
     // 32-queue-undo: 队列移出撤销的净零探测——harnessSeedIpadPane 种 5 行

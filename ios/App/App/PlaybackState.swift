@@ -101,9 +101,12 @@ struct PlaybackState {
 
     /// feat 165 队列头副行文案: "共 N 首 · 总时长 m:ss · 剩余 m:ss"。
     /// count 为 0 返回空串(UI 侧空队列本就整行隐藏, 这里双保险)。
-    static func queueDurationLabel(count: Int, total: Double, remaining: Double) -> String {
+    /// feat 264 随机播放徽记: isShuffle 时尾缀 " · 随机播放中"; 空 count
+    /// 仍优先空串——空队列不发明徽记。
+    static func queueDurationLabel(count: Int, total: Double, remaining: Double, isShuffle: Bool = false) -> String {
         guard count > 0 else { return "" }
-        return "共 \(count) 首 · 总时长 \(clockText(total)) · 剩余 \(clockText(remaining))"
+        let base = "共 \(count) 首 · 总时长 \(clockText(total)) · 剩余 \(clockText(remaining))"
+        return isShuffle ? base + " · 随机播放中" : base
     }
 
     /// feat 246 进度条右标剩余形态: "-m:ss" (小时滚动沿 clockText)。

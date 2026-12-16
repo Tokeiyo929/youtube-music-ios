@@ -4382,6 +4382,9 @@ struct CorePlaybackTests {
         precondition(PlaybackState.queueDurationLabel(count: 3, total: 255, remaining: 165) == "共 3 首 · 总时长 4:15 · 剩余 2:45", "the label speaks count, total and remaining through the app clock")
         precondition(PlaybackState.queueDurationLabel(count: 2, total: 3780, remaining: 120).contains("1:03:00"), "a total past an hour rolls into h:mm:ss")
         precondition(PlaybackState.queueDurationLabel(count: 0, total: 0, remaining: 0).isEmpty, "an empty count speaks nothing")
+        precondition(PlaybackState.queueDurationLabel(count: 3, total: 255, remaining: 165, isShuffle: true) == "共 3 首 · 总时长 4:15 · 剩余 2:45 · 随机播放中", "a shuffled queue tags the label with the shuffle badge")
+        precondition(!PlaybackState.queueDurationLabel(count: 2, total: 3780, remaining: 120, isShuffle: false).contains("随机播放中"), "an unshuffled queue keeps the plain label")
+        precondition(PlaybackState.queueDurationLabel(count: 0, total: 0, remaining: 0, isShuffle: true).isEmpty, "an empty count still speaks nothing even when shuffling")
     }
 
     /// feat 246 进度条右标剩余/总时长切换: remainingClockText 的 "-m:ss"

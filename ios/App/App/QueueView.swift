@@ -62,6 +62,18 @@ struct QueueView: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if mode == .browse {
+                        // feat 264 队列头随机播放切换: 播放页 shuffle 钮的队列
+                        // sheet 对应物(YTM 队列头 shuffle toggle), 走同一
+                        // toggleShuffle 真路径; 图标态切换无色彩逻辑, 不落
+                        // tint 解析陷阱。
+                        Button {
+                            player.toggleShuffle()
+                        } label: {
+                            Image(systemName: player.isShuffle ? "shuffle.fill" : "shuffle")
+                        }
+                        .labelStyle(.iconOnly)
+                        .disabled(player.queue.count < 2)
+                        .accessibilityLabel("随机播放")
                         Button("搜索队列", systemImage: "magnifyingglass") { mode = .search }
                             .labelStyle(.iconOnly)
                             .disabled(player.queue.isEmpty)
@@ -177,7 +189,8 @@ struct QueueView: View {
                             Text(PlaybackState.queueDurationLabel(
                                 count: player.queue.count,
                                 total: summary.total,
-                                remaining: summary.remaining))
+                                remaining: summary.remaining,
+                                isShuffle: player.isShuffle))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
