@@ -861,7 +861,7 @@ struct QueueRow: View {
             Label("加入队列", systemImage: "text.badge.plus")
         }
         Button {
-            player.toggleLike(bvid: item.bvid)
+            player.toggleLike(bvid: item.bvid, item: item)
         } label: {
             Label(player.likedBvids.contains(item.bvid) ? "取消点赞" : "点赞",
                   systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")

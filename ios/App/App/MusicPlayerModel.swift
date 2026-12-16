@@ -4390,7 +4390,7 @@ final class MusicPlayerModel {
     private(set) var abLoopEnd: Double?
     var isLiked: Bool { likedBvids.contains(track.bvid) }
 
-    func toggleLike() { toggleLike(bvid: track.bvid) }
+    func toggleLike() { toggleLike(bvid: track.bvid, item: track) }
 
     /// 73's double-tap-cover like (音频封面双击): only-add — a tap over an
     /// already-liked cover keeps the like instead of flipping it off, the
@@ -4405,9 +4405,10 @@ final class MusicPlayerModel {
     /// Like toggle from the queue row's long-press menu: flips any queue
     /// track, not just the playing one (YouTube Music's Up Next row menu).
     /// Same store, same Smart Downloads bump as the playing-row button.
-    func toggleLike(bvid: String) {
-        let title = bvid == track.bvid ? track.title : libraryTrack(bvid: bvid)?.title ?? queue.first { $0.bvid == bvid }?.title
-        let liked = LocalLikeStore.toggle(bvid, title: title)
+    func toggleLike(bvid: String, item: DemoTrack? = nil) {
+        let target = item ?? (bvid == track.bvid ? track : historyTrack(bvid: bvid))
+            ?? libraryTrack(bvid: bvid) ?? queue.first { $0.bvid == bvid }
+        let liked = LocalLikeStore.toggle(bvid, title: target?.title)
         likedBvids = LocalLikeStore.liked()
         // 同单赞路径的①指令账目卫生：本地取消即摘账目。
         if !liked { LocalLikeStore.dropSynced(bvid) }
@@ -4415,7 +4416,8 @@ final class MusicPlayerModel {
         syncFeedbackActive()
         guard !LocalImportStore.isLocalBvid(bvid) else { return }
         pushVideoLike(bvid: bvid, liked: liked)
-        if liked { smartDownloadLiked([bvid]) }
+        if liked, let target { smartDownloadLiked([target]) }
+        if !liked { smartQueue.removeAll { $0.bvid == bvid } }
     }
 
     /// 喜欢歌曲↔B站点赞接线：本地翻转落定后把同语义顺带推给 B 站
@@ -4446,17 +4448,14 @@ final class MusicPlayerModel {
     func likeQueueBvids(indices: Set<Int>) {
         let plan = PlaybackState.batchLikePlan(bvids: queue.map(\.bvid),
                                                selected: indices, liked: likedBvids)
-        applyBatchLikePlan(plan)
+        let rows = indices.sorted().compactMap { queue.indices.contains($0) ? queue[$0] : nil }
+        applyBatchLikePlan(plan, rows: rows)
     }
 
-    /// feat 205's history-side batch entry: the history multiselect checks
-    /// bvid strings (not queue indices), so the plan is checked \ liked and
-    /// the shared tail below does the rest — the 72/185 only-add contract
-    /// and its B站 push leg apply verbatim.
     func likeHistoryBvids(_ bvids: [String]) {
         let plan = PlaybackState.batchLikePlan(bvids: bvids,
                                                selected: Set(bvids.indices), liked: likedBvids)
-        applyBatchLikePlan(plan)
+        applyBatchLikePlan(plan, rows: plan.compactMap { historyTrack(bvid: $0) })
     }
 
     /// The shared tail of the two batch-like entries (queue 72, history
@@ -4465,7 +4464,7 @@ final class MusicPlayerModel {
     /// of one per row. Title resolution follows the single-row toggle's
     /// idiom (library first, queue fallback) so history-only rows still
     /// carry a readable store title when the row lives in the library.
-    private func applyBatchLikePlan(_ plan: [String]) {
+    private func applyBatchLikePlan(_ plan: [String], rows: [DemoTrack]) {
         guard !plan.isEmpty else {
             // feat 162 片4: 空计划(全部已藏)也回执——多选收藏按下零
             // 反馈比重复收藏更迷惑。
@@ -4473,8 +4472,9 @@ final class MusicPlayerModel {
             showAppendToast("所选曲目都已点赞")
             return
         }
+        let selected = Dictionary(rows.map { ($0.bvid, $0) }, uniquingKeysWith: { first, _ in first })
         for bvid in plan {
-            let title = libraryTrack(bvid: bvid)?.title ?? queue.first { $0.bvid == bvid }?.title
+            let title = selected[bvid]?.title ?? libraryTrack(bvid: bvid)?.title
             LocalLikeStore.toggle(bvid, title: title)
         }
         likedBvids = LocalLikeStore.liked()
@@ -4484,7 +4484,8 @@ final class MusicPlayerModel {
         syncFeedbackActive()
         let videos = plan.filter { !LocalImportStore.isLocalBvid($0) }
         guard !videos.isEmpty else { return }
-        smartDownloadLiked(videos)
+        let newlyLiked = Set(videos)
+        smartDownloadLiked(rows.filter { newlyLiked.contains($0.bvid) }, showReceipt: false)
         pushVideoLikes(plan: videos)
     }
 
@@ -6198,19 +6199,19 @@ final class MusicPlayerModel {
 
     private let audioCache = AudioCache()
     private var precacheTask: Task<Void, Never>?
+    private var smartQueue: [DemoTrack] = []
 
     var cacheBytesUsed: Int { audioCache.bytes }
     var cachedTracks: [StreamCache.TrackSummary] { audioCache.tracks }
     var pendingDownloadCount: Int { audioCache.pendingCount }
-    var canClearCache: Bool { cacheBytesUsed > 0 || pendingDownloadCount > 0 || precacheTask != nil }
+    var canClearCache: Bool { cacheBytesUsed > 0 || pendingDownloadCount > 0 || !smartQueue.isEmpty }
 
     func refreshCacheStats() { audioCache.refresh() }
     func isAudioCached(_ track: DemoTrack) -> Bool { audioCache.contains(track) }
     func removeCachedTrack(_ id: StreamCache.TrackID) { audioCache.remove(id) }
 
     func clearStreamCache() {
-        precacheTask?.cancel()
-        precacheTask = nil
+        stopSmartDownloads()
         audioCache.clear()
         note("cache cleared")
     }
@@ -6273,16 +6274,14 @@ final class MusicPlayerModel {
         didSet {
             guard isPrecacheWifiOnly != oldValue else { return }
             LocalPrecacheStore.save(wifiOnly: isPrecacheWifiOnly)
+            startSmartDownloadsIfAllowed()
         }
     }
-    /// feat 221 智能下载总开关 (YouTube Music's Smart Downloads): 开着时
-    /// 点赞把行排进离线暖身 (182 的 kickPrecache 引擎不变)，关掉则点赞
-    /// 停在收藏域。默认开=182 以来已上线的隐性行为，缺读=on 不回归
-    /// 存量用户 (同 favSyncAutoOn 的缺读语义)。
     var isSmartDownloadsOn = LocalSmartDownloadsStore.isEnabled() {
         didSet {
             guard isSmartDownloadsOn != oldValue else { return }
             LocalSmartDownloadsStore.save(enabled: isSmartDownloadsOn)
+            if !isSmartDownloadsOn { stopSmartDownloads() }
             note("smart downloads → \(isSmartDownloadsOn ? "on" : "off")")
             // 221 观察面: 真路径回写, 烟窗拍2 判据 (on/off)。
             harnessSmartOut = isSmartDownloadsOn ? "on" : "off"
@@ -6362,62 +6361,63 @@ final class MusicPlayerModel {
                 self.pathIsExpensive = path.isExpensive
                 self.pathIsConstrained = path.isConstrained
                 self.pathIsAvailable = path.status == .satisfied
+                self.startSmartDownloadsIfAllowed()
                 if previouslyAllowedVideo && self.suppressVideoIfNeeded() { self.requestStreams() }
             }
         }
         networkMonitor.start(queue: .global(qos: .utility))
     }
-    /// Upper bound on background warmups per pass; a cold start shouldn't
-    /// fire twenty playurl resolves back to back at the CDN.
-    static let precacheLimit = 20
 
-    private func kickPrecache() {
-        guard precacheTask == nil else { return }
+    private var smartDownloadsAllowed: Bool {
+        isSmartDownloadsOn && StreamCache.precacheAllowed(
+            isExpensive: pathIsExpensive, isConstrained: pathIsConstrained,
+            isAvailable: pathIsAvailable, wifiOnly: isPrecacheWifiOnly)
+    }
+
+    private func stopSmartDownloads() {
+        precacheTask?.cancel()
+        precacheTask = nil
+        smartQueue.removeAll()
+    }
+
+    private func startSmartDownloadsIfAllowed() {
+        guard precacheTask == nil, !smartQueue.isEmpty, smartDownloadsAllowed else { return }
         precacheTask = Task {
             defer { if !Task.isCancelled { precacheTask = nil } }
-            let order = StreamCache.precacheOrder(liked: likedBvids.sorted(), recent: recentBvids,
-                                                  limit: Self.precacheLimit)
-            for bvid in order {
-                guard !Task.isCancelled, StreamCache.precacheAllowed(
-                    isExpensive: pathIsExpensive, isConstrained: pathIsConstrained,
-                    isAvailable: pathIsAvailable, wifiOnly: isPrecacheWifiOnly
-                ) else { return }
-                if isPlaying, bvid == track.bvid { continue }
-                guard let target = libraryTrack(bvid: bvid), !target.isLocal, !isAudioCached(target) else { continue }
-                _ = await downloadAudio(for: target)
-                try? await Task.sleep(for: .seconds(2))
+            while !Task.isCancelled, !smartQueue.isEmpty, smartDownloadsAllowed {
+                let item = smartQueue.removeFirst()
+                guard likedBvids.contains(item.bvid), !audioCache.contains(item) else { continue }
+                _ = await downloadAudio(for: item)
+                if !smartQueue.isEmpty { try? await Task.sleep(for: .seconds(2)) }
             }
         }
     }
 
-    /// feat 221 点赞腿 Smart Downloads: 把本次点赞的行过计划门 (开关/
-    /// 已缓存/不在曲库的行剔除) 后交 182 的 kickPrecache 引擎——不与
-    /// 既有 kick 双跑，资格 guard 已防并发，这里只负责点名+回执。本地
-    /// 导入行不入计划 (toggleLike 对它们本就早退)，计划为空则静默
-    /// (点赞本就有自己的反馈面)。下载在 CI 上零网络: 种子行 cid=0 走
-    /// 下载漏斗的惰性 false (73 行先例)，回执 toast 是真证据面。
-    private func smartDownloadLiked(_ bvids: [String]) {
-        let resolvable = bvids.compactMap { bvid -> DemoTrack? in
-            guard let row = libraryTrack(bvid: bvid), !row.isLocal else { return nil }
-            return row
+    private func smartDownloadLiked(_ rows: [DemoTrack], showReceipt: Bool = true) {
+        guard isSmartDownloadsOn else { return }
+        let targets = Dictionary(rows.map { ($0.mediaID, $0) }, uniquingKeysWith: { first, _ in first })
+        var unavailable = Set(smartQueue.map(\.mediaID))
+        for row in rows where audioCache.contains(row) || audioCache.isDownloading(row) {
+            unavailable.insert(row.mediaID)
         }
         let plan = StreamCache.smartDownloadPlan(
-            liked: resolvable.map(\.bvid),
-            cached: Set(resolvable.filter { isAudioCached($0) }.map(\.bvid)),
-            local: [],
-            enabled: isSmartDownloadsOn,
-            limit: Self.precacheLimit)
+            liked: rows.map(\.mediaID), cached: unavailable,
+            local: Set(rows.filter(\.isLocal).map(\.mediaID)), enabled: isSmartDownloadsOn,
+            limit: 20 - smartQueue.count)
         guard !plan.isEmpty else { return }
-        kickPrecache()
-        let title = plan.count == 1 ? libraryTrack(bvid: plan[0])?.title : nil
-        if let title {
-            showAppendToast("已为「\(title)」开始离线下载")
-        } else {
-            showAppendToast("已开始离线下载 \(plan.count) 首")
-        }
-        note("smart downloads plan \(plan.count)")
-        // 221 观察面: 计划行数回写, 烟窗拍1 判据 (探针行唯一入计划=「1」)。
+        #if DEBUG
         harnessSmartOut = String(plan.count)
+        if ProcessInfo.processInfo.arguments.contains("-autoSmoke") { return }
+        #endif
+        let queued = plan.compactMap { targets[$0] }.filter { $0.cid != 0 }
+        guard let first = queued.first else { return }
+        smartQueue.append(contentsOf: queued)
+        startSmartDownloadsIfAllowed()
+        if showReceipt {
+            let label = queued.count == 1 ? "「\(displayName(for: first))」" : "\(queued.count) 首歌曲"
+            let status = smartDownloadsAllowed ? "已加入下载队列" : (pathIsAvailable ? "等待 Wi-Fi 下载" : "等待网络连接")
+            showAppendToast("\(label)\(status)")
+        }
     }
 
     /// Capture the generation at tap time, before the first task is scheduled.

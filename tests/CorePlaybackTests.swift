@@ -78,7 +78,6 @@ struct CorePlaybackTests {
         subtitleLyricLinesChecks()
         lyricCardChecks()
         streamCacheChecks()
-        precacheOrderChecks()
         cachedAudioCidsChecks()
         trackVersionChecks()
         localPlayCounterChecks()
@@ -2652,42 +2651,13 @@ struct CorePlaybackTests {
         for name in suites { UserDefaults().removePersistentDomain(forName: name) }
     }
 
-    /// Smart Downloads worklist (StreamCache.precacheOrder): likes lead,
-    /// recent history fills in the tail, duplicates keep their first
-    /// mention, the list caps, and the guard rails are inert.
-    static func precacheOrderChecks() {
-        precondition(
-            StreamCache.precacheOrder(liked: ["B2", "B1"], recent: ["B3", "B4"], limit: 10)
-                == ["B2", "B1", "B3", "B4"],
-            "likes lead, recent history follows"
-        )
-        precondition(
-            StreamCache.precacheOrder(liked: ["B1"], recent: ["B1", "B2", "B1"], limit: 10)
-                == ["B1", "B2"],
-            "duplicates keep their first mention"
-        )
-        precondition(
-            StreamCache.precacheOrder(liked: ["B1", "B2", "B3"], recent: ["B4", "B5"], limit: 3)
-                == ["B1", "B2", "B3"],
-            "the limit truncates, favoring likes"
-        )
-        precondition(
-            StreamCache.precacheOrder(liked: [], recent: ["B7", "B6"], limit: 5) == ["B7", "B6"],
-            "no likes means recent history leads"
-        )
-        precondition(StreamCache.precacheOrder(liked: ["B1"], recent: [], limit: 5) == ["B1"], "a lone like survives")
-        precondition(StreamCache.precacheOrder(liked: [], recent: [], limit: 5) == [], "an empty worklist is empty")
-        precondition(StreamCache.precacheOrder(liked: ["B1"], recent: ["B2"], limit: 0) == [], "a zero limit is inert")
-        precondition(StreamCache.precacheOrder(liked: ["B1"], recent: ["B2"], limit: -3) == [], "a negative limit is inert")
-    }
-
-    /// feat 221's like-side Smart Downloads plan (StreamCache.smartDownloadPlan):
-    /// the toggle gates the whole plan, rows already on the device drop out,
-    /// duplicates keep their first mention, the limit truncates in order,
-    /// and the guard rails are inert. Also pins the persisted toggle's
-    /// absent-key-reads-on semantics (182's shipped behavior must survive
-    /// a fresh install).
     static func smartDownloadPlanChecks() {
+        let first = DemoTrack.MediaID(bvid: "B1", cid: 1)
+        let second = DemoTrack.MediaID(bvid: "B1", cid: 2)
+        precondition(StreamCache.smartDownloadPlan(liked: [first, second, second], cached: [first], local: [],
+                                                   enabled: true, limit: 10) == [second],
+                     "a cached part must not suppress a different selected part")
+
         precondition(
             StreamCache.smartDownloadPlan(liked: ["B1"], cached: [], local: [], enabled: false, limit: 10) == [],
             "the toggle gates the whole plan"

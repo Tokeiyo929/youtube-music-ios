@@ -77,37 +77,14 @@ enum StreamCache {
         return file
     }
 
-    /// Smart Downloads worklist: liked tracks lead, recent history fills in,
-    /// duplicates keep their first mention, and the list caps so a cold start
-    /// can't hammer the CDN with a hundred resolves. Pure so the core test
-    /// layer can pin the ordering, dedup and limit behavior.
-    static func precacheOrder(liked: [String], recent: [String], limit: Int) -> [String] {
-        guard limit > 0 else { return [] }
-        var seen = Set<String>()
-        var order: [String] = []
-        for bvid in liked + recent where !seen.contains(bvid) {
-            seen.insert(bvid)
-            order.append(bvid)
-            if order.count == limit { break }
-        }
-        return order
-    }
-
-    /// feat 221's like-side Smart Downloads plan: the rows a freshly liked
-    /// batch names for the offline warmup. Rows already on the device
-    /// (cached audio or locally imported) drop out, duplicates keep their
-    /// first mention, the toggle gates the whole plan, and a non-positive
-    /// limit plans nothing. The warmup kick stays 182's engine — this plan
-    /// only names rows, so the receipt toast and the core pins observe the
-    /// same set the pass will warm. Pure so the core test layer pins the
-    /// gating, dedup and cap behavior.
-    static func smartDownloadPlan(liked: [String], cached: Set<String>, local: Set<String>, enabled: Bool, limit: Int) -> [String] {
+    /// Match the exact selected media, preserving queue order and the per-pass limit.
+    static func smartDownloadPlan<ID: Hashable>(liked: [ID], cached: Set<ID>, local: Set<ID>,
+                                                enabled: Bool, limit: Int) -> [ID] {
         guard enabled, limit > 0 else { return [] }
-        var seen = Set<String>()
-        var order: [String] = []
-        for bvid in liked where !seen.contains(bvid) && !cached.contains(bvid) && !local.contains(bvid) {
-            seen.insert(bvid)
-            order.append(bvid)
+        var seen = cached.union(local)
+        var order: [ID] = []
+        for id in liked where seen.insert(id).inserted {
+            order.append(id)
             if order.count == limit { break }
         }
         return order

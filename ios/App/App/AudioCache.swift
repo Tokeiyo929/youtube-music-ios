@@ -28,6 +28,10 @@ final class AudioCache {
 
     var pendingCount: Int { downloads.count }
 
+    func isDownloading(_ track: DemoTrack) -> Bool {
+        downloads[StreamCache.fileURL(for: track.bvid, cid: track.cid, kind: "audio")] != nil
+    }
+
     func contains(_ track: DemoTrack) -> Bool {
         audioCids[track.bvid]?.contains(track.cid) == true
     }

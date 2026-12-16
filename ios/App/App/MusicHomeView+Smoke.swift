@@ -8337,7 +8337,7 @@ extension MusicHomeView {
     /// didSet 同门 (设置页 Toggle 真路径) → Out=「off」+ Fired 回显 +
     /// fireCleared → 还原 restore (快照归还+摘赞+开关回开+三键清零) →
     /// allCleared → restored marker。净零: 计划面在纯函数钉测, 本窗只证
-    /// 观察面回写与真路径消费; kickPrecache 对 cid 0 行静默失败零网络。
+    /// 记录计划数量后退出，避免在巡检时下载。
     /// 链尾 finishSmoke 由 220 移交至此 (8180 摘调用, 单点铁律)。
     func runSmartDownloadsProbe() async {
         print("HARNESS smartDownloadsProbe: waiting for 220 restored marker"); fflush(stdout)
