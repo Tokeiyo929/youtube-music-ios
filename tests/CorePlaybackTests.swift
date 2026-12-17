@@ -213,7 +213,6 @@ struct CorePlaybackTests {
         playbackInfoSnapshotChecks()
         favSyncScheduleChecks()
         songMatchPlanChecks()
-        playbackSpeedChecks()
         karaokeSweepChecks()
         print("CORE PLAYBACK PASS")
     }
@@ -260,29 +259,6 @@ struct CorePlaybackTests {
         precondition(SongMatchPlan.verdictText(failure) == "识别失败：网络中断", "失败带说明")
         precondition(SongMatchPlan.verdictText(noMatch) == "没听出这是什么歌", "无 match 落未识别")
         precondition(SongMatchPlan.verdictText(SongMatchPlan.parseSeed("err|  ")) == "识别失败：服务不可用", "err 空说明落兜底文案")
-    }
-
-    /// feat 213 播放速度：档位恰等语义(sanitize 只收 0.5/1/1.5/2，脏值
-    /// NaN/越界/近似一律回 1.0 不就近钳)；倍率折算 hold 压倒优先落 2、
-    /// 非 hold 落用户档；文案整值不带小数(1x 非 1.0x)、半值带(0.5x)。
-    static func playbackSpeedChecks() {
-        precondition(PlaybackSpeedPlan.tiers == [0.5, 1.0, 1.5, 2.0], "档位清单=YTM 四档")
-        precondition(PlaybackSpeedPlan.sanitizeTier(0.5) == 0.5, "恰等档位透传 0.5")
-        precondition(PlaybackSpeedPlan.sanitizeTier(1.0) == 1.0, "恰等档位透传 1")
-        precondition(PlaybackSpeedPlan.sanitizeTier(1.5) == 1.5, "恰等档位透传 1.5")
-        precondition(PlaybackSpeedPlan.sanitizeTier(2.0) == 2.0, "恰等档位透传 2")
-        precondition(PlaybackSpeedPlan.sanitizeTier(1.3) == 1.0, "近似档不就近钳回 1")
-        precondition(PlaybackSpeedPlan.sanitizeTier(0) == 1.0, "零回 1")
-        precondition(PlaybackSpeedPlan.sanitizeTier(-1) == 1.0, "负回 1")
-        precondition(PlaybackSpeedPlan.sanitizeTier(3) == 1.0, "越界回 1")
-        precondition(PlaybackSpeedPlan.sanitizeTier(Double.nan) == 1.0, "NaN 回 1")
-        precondition(PlaybackSpeedPlan.effectiveRate(isHoldActive: true, tier: 0.5) == 2.0, "hold 压倒用户档=2")
-        precondition(PlaybackSpeedPlan.effectiveRate(isHoldActive: false, tier: 1.5) == 1.5, "非 hold 落用户档")
-        precondition(PlaybackSpeedPlan.effectiveRate(isHoldActive: false, tier: 0.5) == 0.5, "半值档 Float 保形")
-        precondition(PlaybackSpeedPlan.tierLabel(1.0) == "1x", "整值不带小数")
-        precondition(PlaybackSpeedPlan.tierLabel(2.0) == "2x", "整值 2x")
-        precondition(PlaybackSpeedPlan.tierLabel(0.5) == "0.5x", "半值带小数")
-        precondition(PlaybackSpeedPlan.tierLabel(1.5) == "1.5x", "1.5x")
     }
 
     /// feat 184 逐字歌词卡拉OK扫光：行窗=下一行起点(LRC 语义)，尾行
@@ -6939,26 +6915,6 @@ struct CorePlaybackTests {
         precondition(BiliShortCodeProbe.detect("b23.tv/x。") == nil, "a CJK-punct-truncated body yields nil")
         precondition(BiliShortCodeProbe.detect("b23.tv/") == nil, "an empty body yields nil")
         precondition(BiliShortCodeProbe.detect("晴天周杰伦") == nil, "plain search text yields nil")
-
-        // feat 153 speed dial tiles: the home strip is a pure projection of
-        // the resolved playlist list — only pinned lists render, an empty
-        // pinned list has nothing to start so it never renders, tile order
-        // follows the caller's (pinned leading, name-ascending), and the
-        // strip caps at eight.
-        let dialLists: [(name: String, bvids: [String])] = [
-            ("甲", ["B1", "B2"]), ("乙", []), ("丙", ["B3"]), ("丁", ["B4"]),
-        ]
-        let dialPinned = Set(["甲", "乙", "丁"])
-        precondition(SpeedDialPlan.tiles(playlists: [], isPinned: dialPinned.contains).isEmpty, "empty input yields no tiles")
-        precondition(
-            SpeedDialPlan.tiles(playlists: dialLists, isPinned: dialPinned.contains)
-                == [SpeedDialTile(name: "甲", trackCount: 2), SpeedDialTile(name: "丁", trackCount: 1)],
-            "only pinned nonempty lists render in caller order")
-        precondition(SpeedDialPlan.tiles(playlists: dialLists, isPinned: { _ in false }).isEmpty, "nothing pinned renders nothing")
-        let rackLists: [(name: String, bvids: [String])] = (0..<10).map { ("歌单\($0)", ["B"]) }
-        precondition(SpeedDialPlan.tiles(playlists: rackLists, isPinned: { _ in true }).count == SpeedDialPlan.tileLimit, "the strip caps at eight tiles")
-        precondition(SpeedDialPlan.tiles(playlists: rackLists, isPinned: { _ in true }).first?.name == "歌单0", "the cap keeps the caller's head")
-        precondition(SpeedDialPlan.tiles(playlists: Array(dialLists.prefix(2)), isPinned: dialPinned.contains).count == 1, "under the cap nothing is invented")
 
         // Forgotten favorites: a liked track whose last play is older than
         // the threshold surfaces stale-first. Each rule gets its own

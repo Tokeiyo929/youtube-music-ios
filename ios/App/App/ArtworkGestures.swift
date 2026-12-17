@@ -6,7 +6,6 @@ struct ArtworkGestures: View {
     let size: CGSize
     let mode: MusicPlayerModel.PlaybackMode
 
-    @GestureState private var holding = false
     @GestureState private var dragging = false
     @GestureState private var pinching = false
     @State private var horizontal: Bool?
@@ -15,18 +14,13 @@ struct ArtworkGestures: View {
         Color.clear
             .contentShape(RoundedRectangle(cornerRadius: 14))
             .gesture(taps)
-            .simultaneousGesture(hold.exclusively(before: drag))
             .highPriorityGesture(pinch, including: mode == .video ? .all : .subviews)
-            .onChange(of: holding) { _, active in
-                player.setHoldSpeed(on: active && !pinching)
-            }
             .onChange(of: dragging) { _, active in
                 if !active { endDrag() }
             }
             .onChange(of: pinching) { _, active in
                 if active {
                     endDrag()
-                    player.setHoldSpeed(on: false)
                 } else {
                     player.endVideoZoom()
                 }
@@ -34,7 +28,6 @@ struct ArtworkGestures: View {
             .onDisappear {
                 endDrag()
                 player.endVideoZoom()
-                player.setHoldSpeed(on: false)
             }
     }
 
@@ -59,13 +52,6 @@ struct ArtworkGestures: View {
             }
     }
 
-    private var hold: some Gesture {
-        LongPressGesture(minimumDuration: 0.35, maximumDistance: 20)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .updating($holding) { phase, active, _ in
-                if case .second(true, _) = phase { active = true }
-            }
-    }
 
     private var pinch: some Gesture {
         MagnifyGesture()

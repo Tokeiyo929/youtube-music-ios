@@ -121,7 +121,7 @@
 - 150 本地音乐导入
 - 151 站外 BV 直达
 - 152 b23.tv 短码直达
-- 153 Speed dial 快捷瓦片
+- ~~153 Speed dial 快捷瓦片~~ 已随播放速度族整体移除(见拒绝清单)
 - 154 下载音质五档
 - 155 跳过静音
 - 156 搜索最佳匹配置顶卡
@@ -183,7 +183,7 @@
 - 210 CC 字幕双语对照——BiliDirect.subtitles() 三值出口补 translationURL(CC 清单 companion 翻译轨),MusicService.loadSubtitles 透传;LyricLine.alignTranslationLines 纯函数把翻译行绑到 |delta|<0.5 严格窗内最近主轨行并重写 time 使秒键直查命中(恰等值与未匹配行丢弃,钉测走同条目);Model subtitleDualAvailable 门(主轨行就绪+翻译轨非空)+subtitleTranslationBySeconds 查表+填表走 alignTranslationLines,状态切换清时间线;LyricsView 行内双语渲染+translationToggle;烟测尾窗 210-subtitle-dual 承接 209 finishSmoke 移交,免挂流合成种子双拍(拍1 净零基线 dual=true+查表 note,拍2 关闭还原 dual=false),三 marker 进 runner 白名单(209 承接 208)
 - 211 曲库字母索引条——PlaybackState 三纯函数:libraryIndexLetters(首现去重按行序,非 A-Z 字符归 # 桶)、libraryIndexAnchor(字母首行锚)、libraryIndexLetter(atY:height:)(分段命中+上下钳制+零高度/空表 nil,钉测 libraryIndexChecks 三函数 13 面);LibraryView 右缘竖排索引条(ScrollViewReader 滚动跳锚+拖拽映射 hit),Model harnessLibraryIndex 三键(lettersOut/fire/jumpedTo)视图回写;烟测尾窗 211-library-index:210 restored marker 承接,isLibraryPresented 挂面板(harnessSeedLibraryLetters 种 A-H 净零免挂流),拍1 fire "D" 证 jump+fireCleared,拍2 fire "H" 证尾锚,还原三键清零+面板归位;210 承接 finishSmoke 链尾(211 承接 210)
 - 212 选夹收进——BiliDirect.favVideo 增显式 folderFid 过桥（选夹行 fid 逐字过桥，缺省仍走默认夹解析）； favToBilibili(bvid:folderID:folderTitle:) 新重载，pushVideoFav 消费 toast（SongMatchPlan.favFolderToast 纯函数六面：成功带夹名/默认面/空白 trim 归默认/未登录/拒单/ok 优先，钉测 favFolderToastChecks）； LibraryCollections BiliFavTargetSheet 选夹列表 sheet（取消+fire onChange 走真回调报「fid|title|bvid」）， Model pendingFavTargetBvid 呈现前钉 bvid+isFavTargetPickerPresented+harnessFavTarget 三键（Out/Fire/Fired）+harnessSeedFavTargetFolders/harnessClearFavTarget； 烟测尾窗 212-fav-target 承接 211 restored marker：拍1 种两夹（ASCII 名）证 Out 回显+pending 在位， 拍2 fire "1" 证真回调回执+Fire/pending 清零， 还原关 sheet+三键清零； 三 marker 进 runner 白名单； 211 从 finishSmoke 链尾移交 212
-- 213 播放速度——PlaybackSpeedPlan 纯函数(tiers 0.5/1/1.5/2 清单+sanitizeTier 严格档位清单脏值一律回 1.0 不就近钳制+effectiveRate hold 压倒 2x+tierLabel 整档 Int/半档小数,钉测 playbackSpeedChecks);Model userSpeedTier 跨启动持久(启动 sanitize 回 1.0)+setUserSpeedTier 持久化腿+activePlaybackRate 折算与 hold 通道合一(菜单是持久档唯一写入者,hold 只压倒不改变),播放页 ⋯ 菜单 YTM 四档 Menu;烟测尾窗 213-speed-menu 免挂流:fire didSet 消费走 setUserSpeedTier 真路径(菜单本体探测摸不到,211 同门),拍1 合法 1.5 落地 Out tier/rate 回显,拍2 脏值 1.3 打回 1.0,还原持久档归 1.0+三键清零;212 从 finishSmoke 链尾移交 213
+- ~~213 播放速度~~ 已随播放速度族整体移除(见拒绝清单)
 
 - 214 我的关注列表页——PlaybackState.followedArtistRows 纯函数(followed 码点序 × libraryArtists 聚合曲数,关注但无曲照列 count 0)+followedArtistsTitle 计数徽章标题(0 藏徽章),钉测 followedArtistsChecks 五面(空集/无曲 0/重复行聚合/拉丁-CJK 混排/徽章);PlayerSheet .followings + LibraryView 菜单入口 Label(person.badge.checkmark)+FollowedArtistsPage 列表页(行=关注名+曲数,swipe 取消关注走 toggleFollowedArtist 真路径=艺人页 chip 同门,行点击进 ArtistDetailView,空态 ContentUnavailableView,标题走 followedArtistsTitle);烟测尾窗 214-followings 免挂流:种 A-C 加超集行,拍1 Out 码点序回显+fire "B" 取消关注走真回调(关注集合与 Out 同步缩),拍2 restore 走 LocalFollowedArtistStore.toggle 真路径(非 UserDefaults 裸写),还原三键清零+关注集合清空;213 从 finishSmoke 链尾移交 214
 
@@ -277,7 +277,7 @@
 - 播放失败自动跳过(备用 CDN 用尽续队列+三首熔断)、清除接下来播放
 - 歌单备份 JSON、歌单云备份(worker 单槽)
 - 暂停观看历史
-- 锁屏点赞 MPFeedbackCommand、进度条拖动预览、封面左右滑切歌、封面长按倍速
+- 锁屏点赞 MPFeedbackCommand、进度条拖动预览、封面左右滑切歌
 - 音质选择 320K/192K/64K、视频屏幕常亮、耳机拔出自动暂停、视频横屏旋转+横屏舞台
 - Spotlight 系统搜索续播、快捷指令入口 PlayMusicIntent
 - WidgetKit 快捷入口、锁屏/灵动岛 Live Activity、氛围背景、主屏快捷动作、歌曲分享卡片
@@ -303,6 +303,7 @@
 | 全屏锁定(feat 89) | 曾实现→整体移除 | 用户裁定砍除;isLocked 会话态+解锁钮+TapPolicy 吞面全链摘净 | commit 本批 |
 | 屏蔽歌手(feat 42 跳过屏蔽+215 管理页) | 曾实现→整体移除 | 用户裁定砍除;blockedArtist store+skip 纯函数+toggle 真路径+队列行菜单屏蔽项+管理页(PlayingSheet/LibraryView 双入口)+钉测 blockedArtistChecks+smoke 33/215 两尾窗+runner 白名单 skip 条件全链摘净;相似歌手 220 折叠 blocked 参数随行;历史搜索 artist 臂与屏蔽无关保留 | commit 本批 |
 | 专辑概念(78 专辑页+157 专辑详情+234 最常听专辑+241 专辑收藏+248 专辑排序) | 曾实现→整体移除 | 用户裁定砍除;DemoTrack.album 字段+bvid→album 解析+ListenStats.topAlbums/albumGroups/otherAlbumGroups+LocalLikedAlbumStore+albumSongSort/albumSongIndices+WidgetCommand.openAlbum/AppDeepLink.album/SpotlightRoute album 前缀+AlbumDetailView/LibraryAlbumsPage/StatsAlbumRow+钉测 topAlbumsChecks/likedAlbumChecks/albumShareTextChecks+smoke 78-library-albums/157/234/241/248 窗+runner 白名单 skip 条件全链摘净;235/242/249 尾窗锚点改骑前前窗 restored marker,249 同族折第二成员 | commit 本批 |
+| 播放速度族(213 播放速度四档菜单+153 首页 Speed dial 快捷瓦片) | 曾实现→整体移除 | 用户裁定砍除;PlaybackSpeedPlan 纯函数(tiers 清单+sanitizeTier 严格档位脏值回 1.0+effectiveRate hold 压倒 2x+tierLabel 文案)+Model userSpeedTier 跨启动持久档+setHoldSpeed/isHoldSpeedActive/activePlaybackRate(播放页 nowPlayingRate 唯一消费者,恢复恒 1.0)+SpeedDialPlan/SpeedDialTile 首页瓦片架+播放页菜单四档项+钉测 playbackSpeedChecks 注册与函数+SpeedDialPlan 钉块+smoke 尾窗 153-speed-dial/213-speed-menu 三窗+TestHarness speedDialProbe/speedMenuProbe 与签名参数+runner 白名单 skip 条件全链摘净;154 链门改骑 152-short-code-restored、214 链门改骑 212-fav-target-restored(双门分离铁律) | commit 本批 |
 | 视频画面截图(feat 95) | 曾实现→整体移除 | 用户裁定砍除;captureVideoFrame/capturedFrame/FrameShareOverlay/FrameCapture 命名器/VideoFrameCapture.swift 全链摘净 | commit 本批 |
 | 画面调节三档滤镜(feat 91) | 曾实现→整体移除 | 用户裁定砍除;PictureFilter 预设+三 modifier+循环 chip 全链摘净,49 画面比例(fit/fill)保留 | commit 本批 |
 | 点踩(无编号:歌曲卡 sheet/播放页菜单/评论 三面 thumbsdown) | 曾实现→整体移除 | 用户裁定砍除;三面剔除删净+点赞保留,点赞面钉测重写全链摘净 | commit 61ab5fa |
@@ -379,7 +380,7 @@
 - 播放失败自动跳过(备用 CDN 用尽续队列+三首熔断)、清除接下来播放
 - 歌单备份 JSON、歌单云备份(worker 单槽)
 - 暂停观看历史
-- 锁屏点赞 MPFeedbackCommand、进度条拖动预览、封面左右滑切歌、封面长按倍速
+- 锁屏点赞 MPFeedbackCommand、进度条拖动预览、封面左右滑切歌
 - 音质选择 320K/192K/64K、视频屏幕常亮、耳机拔出自动暂停、视频横屏旋转+横屏舞台
 - Spotlight 系统搜索续播、快捷指令入口 PlayMusicIntent
 - WidgetKit 快捷入口、锁屏/灵动岛 Live Activity、氛围背景、主屏快捷动作、歌曲分享卡片

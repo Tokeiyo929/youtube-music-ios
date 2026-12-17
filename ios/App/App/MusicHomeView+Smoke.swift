@@ -867,12 +867,6 @@ extension MusicHomeView {
             // 免网络腿, 真实 bvid+cid 挂载必成; done.txt 单点终局承接。
             print("HARNESS offsiteBVProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runOffsiteBVProbe() }
-        }, speedDialProbe: {
-            // 153-speed-dial (feat 153 Speed dial) 尾窗: 152 移交链尾后
-            // 走单拍——种两个置顶歌单, home 顶部瓦片带照 SpeedDialPlan
-            // 规则成表 (免挂流契约, 零网络腿); done.txt 单点终局承接。
-            print("HARNESS speedDialProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSpeedDialProbe() }
         }, shortCodeProbe: {
             // 152-short-code (feat 152 b23.tv 短码直达) 尾窗: 151 移交链
             // 尾后走单拍——零视图改动, 短码种子 "https://b23.tv/fZcXWbF"
@@ -1117,14 +1111,6 @@ extension MusicHomeView {
             // echo + fire real-callback path, restore to zero.
             print("HARNESS favTargetProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFavTargetProbe() }
-        }, speedMenuProbe: {
-            // 213-speed-menu (feat 213 播放速度) 尾窗: 212 移交链尾后的
-            // 免挂流档位窗——fire 消费走 didSet→setUserSpeedTier 真路径
-            // (菜单 Button 同门, 菜单本体探测摸不到); 拍1 合法 1.5 落地,
-            // 拍2 脏值打回 1.0。门走 212 restored marker (双门分离铁律,
-            // 不吃 212 的 ack)。
-            print("HARNESS speedMenuProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSpeedMenuProbe() }
         }, followingsProbe: {
             // 214-followings (feat 214 我的关注列表页) 尾窗: 213 移交链尾
             // 后的免挂流列表窗——fire 消费走 toggleFollowedArtist 真路径
@@ -6011,64 +5997,9 @@ extension MusicHomeView {
         player.showTab(.home)
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("short code probe done restored")
-        // 移交 153: 本窗恢复腿只落 restored marker 供 153 的链门消费,
-        // done.txt 单点终局随链移接 (95/96 教训: 移交=摘调用不是写注释)。
-        TestHarness.writeMarker(mode: "smoke", name: "152-short-code-restored")
-    }
-    // 153-speed-dial (feat 153 Speed dial 首页快捷瓦片) 的净零单拍——
-    // 152 移交链尾后走单拍: 种两个置顶歌单 (全 ASCII 合成名, 2 首/1 首
-    // 各一) → home 顶部瓦片带照 SpeedDialPlan 规则成表 (pin 组 name 升
-    // 序, trackCount 区分), 截图面即证据; tap 入口与 113 快捷链路同构
-    // (playShortcutPlaylist), 本体不真挂流免网络腿; teardown 删歌单净
-    // 零; done.txt 终局承接 152。
-    func runSpeedDialProbe() async {
-        // 链门: 152 的 restored marker (双门分离契约, 深锚预算同 152)。
-        print("HARNESS speedDialProbe: waiting for 152 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("152-short-code-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
-        player.presentedSheet = nil
-
-        // 种子态快照——若同名残留先拆 (跨 launch 残留铁律, 种前先清)。
-        LocalPlaylistStore.delete("probe speed dial")
-        LocalPlaylistStore.delete("probe speed dial b")
-        PinnedPlaylistStore.toggle("probe speed dial b", defaults: .standard)
-        PinnedPlaylistStore.toggle("probe speed dial", defaults: .standard)
-
-        // 两个置顶歌单: pin 组 name 升序 → "probe speed dial"(2 首)
-        // 在 "probe speed dial b"(1 首) 之前。歌单行纯静态展示, 合成
-        // bvid 安全 (无队列派生消费, 本体不点播放)。
-        LocalPlaylistStore.create("probe speed dial")
-        LocalPlaylistStore.append(bvids: ["probeSD-alpha", "probeSD-beta"], name: "probe speed dial")
-        LocalPlaylistStore.create("probe speed dial b")
-        LocalPlaylistStore.append(bvids: ["probeSD-gamma"], name: "probe speed dial b")
-        PinnedPlaylistStore.toggle("probe speed dial", defaults: .standard)
-        PinnedPlaylistStore.toggle("probe speed dial b", defaults: .standard)
-        player.harnessRefreshPlaylists()
-        player.showTab(.home)
-        try? await Task.sleep(nanoseconds: 7_000_000_000)
-
-        let names = SpeedDialPlan.tiles(
-            playlists: LocalPlaylistStore.playlists(),
-            isPinned: { PinnedPlaylistStore.isPinned($0) }).map(\.name)
-        player.note("speed dial tiles=\(names.count) head=\(names.first ?? "nil") second=\(names.count > 1 ? names[1] : "nil")")
-        TestHarness.writeMarker(mode: "smoke", name: "153-speed-dial")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("153-speed-dial") { cont.resume() }
-        }
-
-        // teardown: 拆 pin+删歌单, home 净零。
-        PinnedPlaylistStore.toggle("probe speed dial", defaults: .standard)
-        PinnedPlaylistStore.toggle("probe speed dial b", defaults: .standard)
-        LocalPlaylistStore.delete("probe speed dial")
-        LocalPlaylistStore.delete("probe speed dial b")
-        player.harnessRefreshPlaylists()
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.note("speed dial probe done restored")
         // 移交 154: 本窗恢复腿只落 restored marker 供 154 的链门消费,
         // done.txt 单点终局随链移接 (95/96 教训: 移交=摘调用不是写注释)。
-        TestHarness.writeMarker(mode: "smoke", name: "153-speed-dial-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "152-short-code-restored")
     }
     // 154-download-quality (feat 154 下载音质) 的净零双拍——149 配额
     // Picker 同面同构 (isCacheManagerPresented 呈现 CacheView, 免挂流
@@ -6077,10 +6008,10 @@ extension MusicHomeView {
     // store), 还原回 nil+关 sheet 净零; done.txt 单点终局从 153 移接
     // (链尾铁律)。
     func runDownloadQualityProbe() async {
-        // 链门: 153 的 restored marker (双门分离契约, 深锚预算同 152)。
-        print("HARNESS downloadQualityProbe: waiting for 153 restored marker"); fflush(stdout)
+        // 链门: 152 的 restored marker (双门分离契约, 深锚预算同 152)。
+        print("HARNESS downloadQualityProbe: waiting for 152 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("153-speed-dial-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("152-short-code-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -7957,57 +7888,7 @@ extension MusicHomeView {
         let allCleared = player.harnessFavTargetOut.isEmpty && player.harnessFavTargetFired.isEmpty && player.pendingFavTargetBvid == nil
         player.note("fav target probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "212-fav-target-restored")
-        // 链尾 finishSmoke 已移交 213-speed-menu (摘调用不是写注释)。
-    }
-
-    // 213-speed-menu: 播放速度档位尾窗——didSet 消费走 setUserSpeedTier
-    // 真路径 (菜单 Button 同门, 菜单本体探测摸不到: 211 索引条注同门)。
-    // 拍1 合法档 1.5 落地 (Out tier/rate 回显 + Fired 标签 + 持久腿),
-    // 拍2 脏值 "1.3" 被 sanitize 打回 1.0 (严格档位清单, 不做就近钳制,
-    // 用户没点过的档位不从坏存储长出来); 免挂流零网络腿, 判据全走
-    // Out/Fired/note 链。门走 212 restored marker (双门分离铁律, 不吃
-    // 212 的 ack)。
-    func runSpeedMenuProbe() async {
-        print("HARNESS speedMenuProbe: waiting for 212 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("212-fav-target-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        // 跨 launch 残留防御: 档位持久键先归 1.0 再开拍 (持久态种子教训)。
-        player.harnessClearSpeedTier()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        // 拍1: 合法档 1.5。
-        player.harnessSpeedTierFire = "1.5"
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        let outA = player.harnessSpeedTierOut
-        let firedA = player.harnessSpeedTierFired
-        let fireClearedA = player.harnessSpeedTierFire.isEmpty
-        player.note("speed tier 1.5 landed out=" + outA + " fired=" + firedA + " fireCleared=" + String(fireClearedA) + " expected out=tier=1.5x rate=1.50 fired=1.5x fireCleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "213-speed-menu")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("213-speed-menu") { cont.resume() }
-        }
-        // 拍2: 脏档 1.3 → 严格清单回 1.0 (不就近钳制)。
-        player.harnessSpeedTierFire = "1.3"
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        let outB = player.harnessSpeedTierOut
-        let firedB = player.harnessSpeedTierFired
-        player.note("speed tier dirty 1.3 landed out=" + outB + " fired=" + firedB + " expected out=tier=1x rate=1.00 fired=1x")
-        TestHarness.writeMarker(mode: "smoke", name: "213-speed-menu-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("213-speed-menu-2") { cont.resume() }
-        }
-        // 还原: 持久档归 1.0 + 三键清零。
-        player.harnessClearSpeedTier()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let allCleared = player.harnessSpeedTierOut.isEmpty && player.harnessSpeedTierFired.isEmpty && player.userSpeedTier == 1.0
-        player.note("speed tier probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "213-speed-menu-restored")
-        // 链尾 finishSmoke 已移交 214-followings (摘调用不是写注释)。
+        // 链尾 finishSmoke 不在本窗 (历史叙述已随 213 摘除)。
     }
 
     // 214-followings: 我的关注列表页尾窗——54 的本地关注集合第一次有列
@@ -8015,11 +7896,11 @@ extension MusicHomeView {
     // (码点序 Aster|Bravo, 各带缓存计数 0——关注为真源不碰曲库); 拍2
     // fire "Bravo" 走 toggleFollowedArtist 真路径 (艺人页 chip 同门) 证
     // 行面收紧成单行。免挂流零网络腿, 判据全走 Out/Fired/note 链; 门走
-    // 213 restored marker (双门分离铁律, 不吃 213 的 ack)。
+    // 212 restored marker (双门分离铁律, 不吃 212 的 ack)。
     func runFollowingsProbe() async {
-        print("HARNESS followingsProbe: waiting for 213 restored marker"); fflush(stdout)
+        print("HARNESS followingsProbe: waiting for 212 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("213-speed-menu-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("212-fav-target-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {

@@ -2490,28 +2490,6 @@ enum SongMatchPlan {
     }
 }
 
-/// feat 213 播放速度：YTM 四档 0.5/1/1.5/2。菜单是持久档位的唯一写入者，
-/// 所以持久值只接受恰在清单的档位——脏输入（NaN、越界、近似值）一律
-/// 回 1.0，不做就近钳制：用户没点过的档位不该从坏存储里长出来。
-enum PlaybackSpeedPlan {
-    static let tiers: [Double] = [0.5, 1.0, 1.5, 2.0]
-
-    static func sanitizeTier(_ raw: Double) -> Double {
-        tiers.contains(raw) ? raw : 1.0
-    }
-
-    /// hold-2x 优先于用户档位（setHoldSpeed 的临时压倒语义）；松开落回
-    /// 用户档。倍率只在这里折算，调用侧不重复写三目。
-    static func effectiveRate(isHoldActive: Bool, tier: Double) -> Float {
-        isHoldActive ? 2.0 : Float(tier)
-    }
-
-    /// 菜单行文案：整值档位不带小数（1x 而非 1.0x）。只吃 sanitize 过
-    /// 的档位——NaN 的形状不在此契约内。
-    static func tierLabel(_ tier: Double) -> String {
-        tier == tier.rounded() ? "\(Int(tier))x" : "\(tier)x"
-    }
-}
 /// feat 239 订阅 UP主新投稿的增量计算：上次见底集对照本轮 pubdate 行，
 /// 不在 seen 的 bvid 即新增。首拍（seen 空）只登记不通知——检查轮第一
 /// 次跑不该把历史投稿全当新鲜（未读水位语义）。updatedSeen 取本轮行的

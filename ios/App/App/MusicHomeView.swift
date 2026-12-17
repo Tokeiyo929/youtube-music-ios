@@ -329,21 +329,6 @@ struct MusicHomeView: View {
                 } label: {
                     Label("睡眠定时器", systemImage: player.isSleepTimerArmed ? "moon.zzz.fill" : "moon.zzz")
                 }
-                Menu {
-                    ForEach(PlaybackSpeedPlan.tiers, id: \.self) { tier in
-                        Button {
-                            player.setUserSpeedTier(tier)
-                        } label: {
-                            if tier == player.userSpeedTier {
-                                Label(PlaybackSpeedPlan.tierLabel(tier), systemImage: "checkmark")
-                            } else {
-                                Text(PlaybackSpeedPlan.tierLabel(tier))
-                            }
-                        }
-                    }
-                } label: {
-                    Label("播放速度", systemImage: "speedometer")
-                }
             }
             Section {
                 Button("播放设置", systemImage: "gearshape") { player.presentedSheet = .preferences }
