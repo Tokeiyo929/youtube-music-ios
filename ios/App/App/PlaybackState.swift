@@ -984,6 +984,33 @@ struct PlaybackState {
         }
     }
 
+    /// feat 269 队列页搜索加歌的站外搜索面 (YTM queue search's add-from-search
+    /// face): the Bilibili hits fetched for the queue-sheet query, admitted to
+    /// the "从搜索添加" tail section. Two gates, both keyed on bvid rather than
+    /// mediaID: a hit has no cid until it is resolved at add time, so
+    /// mediaID(bvid, cid) can never match a queue row — and re-adding the same
+    /// bvid adds nothing no matter which part the queue row carries. Rows
+    /// already in the queue fold out (the add surface never offers duplicates),
+    /// duplicate bvids inside one batch collapse (the endpoint can repeat a hit
+    /// across pages), and empty-bvid decode fallbacks never surface as broken
+    /// rows. The query gate lives on the fetch side (an empty term fires no
+    /// request); admission only rules on the relation between hits and the
+    /// queue. Capped so a long tail can't flood the sheet. Pure so the core
+    /// test layer pins the fold-outs, the collapse and the cap.
+    static func queueCatalogAddAdmissions(hits: [BiliSearchItem], queue: [DemoTrack], limit: Int = 20) -> [BiliSearchItem] {
+        let held = Set(queue.map(\.bvid))
+        var seen = Set<String>()
+        var out: [BiliSearchItem] = []
+        out.reserveCapacity(min(hits.count, limit))
+        for hit in hits where !hit.bvid.isEmpty && !held.contains(hit.bvid) {
+            if seen.insert(hit.bvid).inserted {
+                guard out.count < limit else { break }
+                out.append(hit)
+            }
+        }
+        return out
+    }
+
     /// 每日混合 (YTM's Daily Mix): a personal mix over the catalog built
     /// from local signals only — play counts (capped so one replayed
     /// track can't dominate), likes and listening recency — ranked by

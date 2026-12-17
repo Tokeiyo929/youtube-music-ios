@@ -168,6 +168,7 @@ struct CorePlaybackTests {
         volumeGlyphChecks()
         queueRowPlayedChecks()
         queueLibraryAddCandidatesChecks()
+        queueCatalogAddAdmissionsChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         similarArtistChecks()
@@ -5656,6 +5657,44 @@ struct CorePlaybackTests {
             library: library, queue: queue, query: "find",
             title: { $0.title.hasPrefix("Skip") ? "FindAlias" : $0.title }) == [0, 1, 3, 4],
             "the title closure rides display aliases, and the dedupe still folds the queued twin")
+    }
+
+    /// 队列页搜索加歌的站外搜索面 (PlaybackState.queueCatalogAddAdmissions,
+    /// feat 269): each rule pins its own key set — the bvid fold-out against
+    /// the live queue (bvid, not mediaID: a hit carries no cid), the
+    /// batch-internal collapse, the empty-bvid guard and the cap.
+    static func queueCatalogAddAdmissionsChecks() {
+        let base = DemoTrack.bilibiliSample
+        func row(_ bvid: String, _ cid: UInt64) -> DemoTrack {
+            DemoTrack(title: "t\(bvid)", artist: base.artist, album: base.album,
+                      artworkURL: base.artworkURL, lyrics: base.lyrics,
+                      bilibiliURL: base.bilibiliURL, bvid: bvid, cid: cid,
+                      duration: base.duration, version: "",
+                      lyricsTranslation: base.lyricsTranslation)
+        }
+        func hit(_ bvid: String, title: String = "ht") -> BiliSearchItem {
+            BiliSearchItem(bvid: bvid, title: title, author: base.artist,
+                           durationSeconds: 120, pic: nil, play: 0)
+        }
+        let a = hit("BV1FT30QSrhA", title: "HitA")
+        let b = hit("BV1FT30QSrhB", title: "HitB")
+        let c = hit("BV1FT30QSrhC", title: "HitC")
+        precondition(PlaybackState.queueCatalogAddAdmissions(hits: [a, b, c], queue: []) == [a, b, c],
+                     "an empty queue admits every hit in endpoint order")
+        precondition(PlaybackState.queueCatalogAddAdmissions(hits: [a, b, c], queue: [row("BV1FT30QSrhB", 5)]) == [a, c],
+                     "a hit whose bvid the queue already carries folds out — the add face never offers a duplicate")
+        precondition(PlaybackState.queueCatalogAddAdmissions(hits: [a, b, a], queue: []) == [a, b],
+                     "a repeated bvid inside one batch collapses to its first position")
+        precondition(PlaybackState.queueCatalogAddAdmissions(hits: [a, hit("")], queue: []) == [a],
+                     "an empty-bvid decode fallback never surfaces as a broken row")
+        precondition(PlaybackState.queueCatalogAddAdmissions(hits: [hit("BV1FT30QSrhX")], queue: [row("BV1FT30QSrhX", 9)]) == [],
+                     "the fold keys on bvid alone — a queued row with any cid already owns that video, and a hit has no cid to match mediaID by")
+        let many = (0..<25).map { hit("BV1FT30QSrh\($0)") }
+        let capped = PlaybackState.queueCatalogAddAdmissions(hits: many, queue: [])
+        precondition(capped.count == 20 && capped[0].bvid == "BV1FT30QSrh0" && capped[19].bvid == "BV1FT30QSrh19",
+                     "a long tail caps at 20 rows, keeping endpoint order")
+        precondition(PlaybackState.queueCatalogAddAdmissions(hits: [], queue: [row("BV1FT30QSrhA", 0)]) == [],
+                     "no hits, no admissions")
     }
 
     /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):

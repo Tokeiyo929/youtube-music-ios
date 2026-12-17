@@ -1563,6 +1563,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流注入窗, 单点兜底铁律)。
             print("HARNESS queueAddProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueAddProbe() }
+        }, queueSearchAddProbe: {
+            // 269-queue-search-add (feat 269 队列页搜索加歌) 尾窗: 268 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流注入窗, 单点兜底铁律)。
+            print("HARNESS queueSearchAddProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueSearchAddProbe() }
         })
     }
 
@@ -11411,8 +11416,71 @@ extension MusicHomeView {
         print("HARNESS queueAddProbe probe: restored queue=\(player.queue.count) expected=5"); fflush(stdout)
         player.note("queue add probe restored queue=" + String(player.queue.count))
         TestHarness.writeMarker(mode: "smoke", name: "268-queue-add-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 267 移交 268 (链尾单点兜底随
-        // 本窗完成路径)。
+        // 链尾移交 269: finishSmoke 单点兜底由 269-queue-search-add 承接
+        // (摘调用不是写注释)。
+    }
+
+    /// 269-queue-search-add (feat 269 队列页搜索加歌·站外搜索面) 尾窗:
+    /// 268 承接链尾, finishSmoke 单点兜底随本窗完成路径。免挂流注入窗
+    /// (31/32 契约): harnessSetQueueSearchHits 直注两命中行 (队列共享
+    /// bvid 的折叠行 + 独立新鲜行), harnessOpenAddQueue(query:) 复用
+    /// 开队列 sheet 进搜索态。拍1 走真源纯函数判准入恰剩新鲜一行 (队列
+    /// bvid 被 mediaID 剔, 注入面即折叠面证据) → 269-queue-search-add;
+    /// waitForAck 后拍2 knownCID 短路网络腿, addQueueSearchHit 同真
+    /// 路径接行, 判 count 6 + 候选清空 → 269-queue-search-add-2; 还原
+    /// 净零 = 关 sheet + 拆注入旗 + add 旗/查询归默认 + 快照回写 (52
+    /// 契约) → 269-queue-search-add-restored, finishSmoke 单点兜底
+    /// (268 移交, 摘调用不是写注释)。
+    func runQueueSearchAddProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("268-queue-add-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 268 已还原关 sheet, 呈现前条件归零。
+        if player.presentedSheet != nil { player.presentedSheet = nil }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let preState = player.harnessSnapshotQueue()
+        player.harnessSeedQueueAddFixture()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        // 注入面: 命中行 bvid 钉队列共享 bvid (5 行同源) + 独立新鲜行。
+        let hitDup = BiliSearchItem(bvid: "BV1d6Et6WE8E", title: "search dup", author: "probe", durationSeconds: 60, pic: nil, play: 0)
+        let hitFresh = BiliSearchItem(bvid: "BV1FT30QSrhA", title: "search fresh", author: "probe", durationSeconds: 60, pic: nil, play: 0)
+        player.harnessSetQueueSearchHits([hitDup, hitFresh])
+        player.harnessOpenAddQueue(query: "fixture")
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        // 拍1: 准入纯函数真路径收窄到新鲜行, 队列原样 5 行。
+        let hits = [hitDup, hitFresh]
+        let admitted1 = PlaybackState.queueCatalogAddAdmissions(hits: hits, queue: player.queue)
+        let ok1 = admitted1 == [hitFresh] && player.queue.count == 5
+        print("HARNESS queueSearchAddProbe probe: admitted=\(admitted1.count) queue=\(player.queue.count) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("queue search add probe admitted=" + String(admitted1.count) + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "269-queue-search-add")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("269-queue-search-add") { cont.resume() }
+        }
+        // 拍2: addQueueSearchHit 同真路径接行——knownCID 走种子 cid 豁免
+        // (免挂流契约), appendToQueue 落点使准入面清空 (mediaID 去重面)。
+        await player.addQueueSearchHit(hitFresh, knownCID: 38935396652)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let admitted2 = PlaybackState.queueCatalogAddAdmissions(hits: hits, queue: player.queue)
+        let ok2 = player.queue.count == 6 && admitted2.isEmpty
+        print("HARNESS queueSearchAddProbe probe: queue=\(player.queue.count) admitted=\(admitted2.count) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("queue search add probe queue=" + String(player.queue.count) + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "269-queue-search-add-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("269-queue-search-add-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet → 拆注入旗 + add 旗/查询归默认 → 快照回写。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessResetQueueSearchHits()
+        player.harnessQueueAdd = false
+        player.harnessQueueAddQuery = nil
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS queueSearchAddProbe probe: restored queue=\(player.queue.count) expected=5"); fflush(stdout)
+        player.note("queue search add probe restored queue=" + String(player.queue.count))
+        TestHarness.writeMarker(mode: "smoke", name: "269-queue-search-add-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 268 移交 269。
         TestHarness.finishSmoke()
     }
 
