@@ -2830,7 +2830,8 @@ final class MusicPlayerModel {
     /// 不重拉）；种子为空（无在播曲/行缺 bvid）静默不出面。加载中换曲
     /// 的结果按 target 复核丢弃，旧曲的迟到推荐不串台。
     func loadPlayerRelated() async {
-        guard let seed = track.bvid, !seed.isEmpty else { return }
+        let seed = track.bvid
+        guard !seed.isEmpty else { return }
         guard playerRelatedTarget != seed else { return }
         playerRelatedTarget = seed
         playerRelatedRows = []
