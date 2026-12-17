@@ -204,7 +204,7 @@ struct HistoryPage: View {
             let current = player.track.bvid == bvid && (cid == nil || cid == player.track.cid)
             CollectionTrackRow(item: item, isCurrent: current, selection: isSelecting ? checked : nil,
                                removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
-                await player.playSearchResult(item, knownCID: cid, album: "播放历史")
+                await player.playSearchResult(item, knownCID: cid)
             }, remove: {
                 player.removePlayHistory(bvid: bvid)
             })
@@ -270,7 +270,7 @@ struct SavedTracksPage: View {
             if let start = tracks.firstIndex(where: { $0.bvid == bvid }) {
                 await player.playTracks(tracks, startingAt: start)
             } else {
-                await player.playSearchResult(item, album: "喜欢的歌曲")
+                await player.playSearchResult(item)
             }
         }, remove: {
             if player.likedBvids.contains(bvid) { player.toggleLike(bvid: bvid) }
@@ -721,8 +721,8 @@ struct HotChartRow: View {
     }
 }
 
-/// One row of the 艺人/专辑 sections (YTM's library artists and albums
-/// tabs): the icon hero, the group's name and its catalog count; the tap
+/// One row of the 艺人 section (YTM's library artists tab): the icon
+/// hero, the group's name and its catalog count; the tap
 /// callback opens the matching page. Standalone view, same
 /// type-check-cliff rule as PlaylistRow.
 struct LibraryGroupRow: View {

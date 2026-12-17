@@ -60,7 +60,6 @@ enum SpotlightIndexer {
         let attributes = CSSearchableItemAttributeSet(contentType: UTType.audio)
         attributes.title = track.title
         attributes.creator = track.artist
-        attributes.contentDescription = track.album
         let item = CSSearchableItem(
             uniqueIdentifier: track.bvid,
             domainIdentifier: "youtube-music-ios",
@@ -70,7 +69,7 @@ enum SpotlightIndexer {
     }
 
     /// feat 119 曲库全库索引: the library snapshot (tracks + playlists +
-    /// liked + listen later + albums + artists) rides the same donation
+    /// liked + listen later + artists) rides the same donation
     /// domain as the per-play items; catalog rows carry the kind prefixes
     /// SpotlightRoute routes back. Failures stay silent like donate's —
     /// Spotlight is an affordance, not a surface.
@@ -92,7 +91,6 @@ enum SpotlightIndexer {
     private static func contentType(for kind: String) -> UTType {
         switch kind {
         case "playlist": .playlist
-        case "album": .audio
         default: .audio
         }
     }
@@ -173,7 +171,7 @@ struct YouTubeMusicApp: App {
                 // Spotlight 续播 (YTM's search-entry continuity): tapping
                 // an indexed item in system search routes back by its
                 // identifier — plain bvids replay a track (feat 94), the
-                // 曲库 catalog's kind prefixes open playlist/album/artist
+                // 曲库 catalog's kind prefixes open playlist/artist
                 // pages (feat 119).
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }

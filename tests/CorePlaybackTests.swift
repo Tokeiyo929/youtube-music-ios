@@ -84,7 +84,6 @@ struct CorePlaybackTests {
         localPlayCounterChecks()
         playCountPullChecks()
         localLikeStoreChecks()
-        likedAlbumStoreChecks()
         likeUpsertingChecks()
         likeOrderChecks()
         localBiliFavStoreChecks()
@@ -148,7 +147,6 @@ struct CorePlaybackTests {
         dailyMixChecks()
         supermixChecks()
         shareTextChecks()
-        albumShareTextChecks()
         artistShareTextChecks()
         seasonShareTextChecks()
         m3uChecks()
@@ -183,7 +181,6 @@ struct CorePlaybackTests {
         recordsChecks()
         overviewChecks()
         firstListenChecks()
-        topAlbumsChecks()
         countBucketsChecks()
         lastListenChecks()
         longestGapChecks()
@@ -407,40 +404,6 @@ struct CorePlaybackTests {
         LocalLikeStore.toggle("BV11113zgENH", defaults: defaults)
         precondition(LocalLikeStore.isLiked("BV11113zgENH", defaults: defaults), "likes are per-track")
         precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "other track's like stays independent")
-    }
-
-    /// feat 241 Liked-album store: the album-name twin of the like store —
-    /// toggling flips the heart and persists the name, blank/padded names
-    /// are inert or land trimmed, the newest like tops the order with a
-    /// re-like lifting the row, and a corrupted blank entry never lands
-    /// a row on read.
-    static func likedAlbumStoreChecks() {
-        let suite = "coretest.likedalbums.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(!LocalLikedAlbumStore.isLiked("夜曲", defaults: defaults), "a fresh album starts unliked")
-        precondition(LocalLikedAlbumStore.toggle("夜曲", defaults: defaults), "the first toggle likes the album")
-        precondition(LocalLikedAlbumStore.isLiked("夜曲", defaults: defaults), "the like persists in the store")
-        precondition(!LocalLikedAlbumStore.toggle("夜曲", defaults: defaults), "a second toggle unlikes")
-        precondition(!LocalLikedAlbumStore.isLiked("夜曲", defaults: defaults))
-        precondition(!LocalLikedAlbumStore.toggle("", defaults: defaults), "a blank name is inert")
-        precondition(!LocalLikedAlbumStore.toggle("   ", defaults: defaults), "a whitespace name is inert")
-        precondition(LocalLikedAlbumStore.likedNames(defaults: defaults).isEmpty, "inert toggles leave no rows")
-        LocalLikedAlbumStore.toggle("七里香", defaults: defaults)
-        LocalLikedAlbumStore.toggle("范特西", defaults: defaults)
-        precondition(LocalLikedAlbumStore.likedNames(defaults: defaults) == ["范特西", "七里香"], "newest like sits first")
-        precondition(!LocalLikedAlbumStore.toggle("七里香", defaults: defaults), "the first flip unlikes the liked row")
-        LocalLikedAlbumStore.toggle("七里香", defaults: defaults)
-        precondition(LocalLikedAlbumStore.likedNames(defaults: defaults) == ["七里香", "范特西"], "a re-like lifts the row to the top")
-        precondition(LocalLikedAlbumStore.upserting("", into: ["A", "B"]) == ["A", "B"], "upserting a blank name is inert")
-        precondition(LocalLikedAlbumStore.upserting("A", into: ["A", "B"]) == ["A", "B"], "re-upserting the top row is a no-op")
-        precondition(LocalLikedAlbumStore.removing("X", from: ["A", "B"]) == ["A", "B"], "removing an absent name is a no-op")
-        precondition(LocalLikedAlbumStore.toggle("  告白气球  ", defaults: defaults), "a padded name still toggles")
-        precondition(LocalLikedAlbumStore.isLiked("告白气球", defaults: defaults), "the padded input lands as its trimmed key")
-        defaults.set(["", "X"], forKey: LocalLikedAlbumStore.storageKey)
-        precondition(LocalLikedAlbumStore.likedNames(defaults: defaults) == ["X"], "a corrupted blank entry never lands a row")
     }
 
     /// Like-ingest pure function (upserting): blank keys pass through,
@@ -2326,7 +2289,7 @@ struct CorePlaybackTests {
     static func queueSortChecks() {
         let base = DemoTrack.bilibiliSample
         func row(_ title: String, _ artist: String, _ duration: Double) -> DemoTrack {
-            DemoTrack(title: title, artist: artist, album: base.album, artworkURL: base.artworkURL,
+            DemoTrack(title: title, artist: artist, artworkURL: base.artworkURL,
                       lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: base.bvid, cid: base.cid,
                       duration: duration, version: base.version, lyricsTranslation: base.lyricsTranslation)
         }
@@ -3821,7 +3784,7 @@ struct CorePlaybackTests {
     static func catalogRefreshChecks() {
         let current = DemoTrack.bilibiliSample
         func copy(_ title: String, bvid: String, cid: UInt64) -> DemoTrack {
-            DemoTrack(title: title, artist: current.artist, album: current.album, artworkURL: current.artworkURL,
+            DemoTrack(title: title, artist: current.artist, artworkURL: current.artworkURL,
                       lyrics: current.lyrics, bilibiliURL: current.bilibiliURL, bvid: bvid, cid: cid,
                       duration: current.duration, version: current.version, lyricsTranslation: current.lyricsTranslation)
         }
@@ -4074,7 +4037,7 @@ struct CorePlaybackTests {
 
         // A queue snapshot written before this feature lacks the key; the
         // decode must yield an empty translation, not a fallback.
-        let legacyJSON = #"{"title":"T","artist":"A","album":"B","artworkURL":"https://example.com/a.jpg","lyrics":[{"time":"0:05","text":"嗨"}],"bilibiliURL":"https://www.bilibili.com/video/BV1x","bvid":"BV1x","cid":1,"duration":100,"playCount":0,"version":""}"#
+        let legacyJSON = #"{"title":"T","artist":"A","artworkURL":"https://example.com/a.jpg","lyrics":[{"time":"0:05","text":"嗨"}],"bilibiliURL":"https://www.bilibili.com/video/BV1x","bvid":"BV1x","cid":1,"duration":100,"playCount":0,"version":""}"#
         let legacy = try! JSONDecoder().decode(DemoTrack.self, from: Data(legacyJSON.utf8))
         precondition(legacy.lyricsTranslation.isEmpty, "a pre-translation snapshot decodes without the key")
         let roundTrip = try! JSONDecoder().decode(DemoTrack.self, from: try! JSONEncoder().encode(sample))
@@ -4120,8 +4083,8 @@ struct CorePlaybackTests {
     /// bvid-ascending ties and honor the cap, totals sum the tally, and the
     /// activity window counts distinct calendar days inside the trailing
     /// window on an injectable UTC calendar.
-    /// 组合层钉测: ListeningReport init 把 20 个统计面从 ListenStats 纯函数
-    /// 组装进一个快照, 串位 bug (artist 填成 album、minutes 漏映射 duration、
+    /// 组合层钉测: ListeningReport init 把 19 个统计面从 ListenStats 纯函数
+    /// 组装进一个快照, 串位 bug (title/artist 串位、minutes 漏映射 duration、
     /// 组合常量写死) 只有组合层能抓。
     static func listeningReportChecks() {
         // 三条收听: x 播 2 次 90s, y 播 1 次 30s, z 播 1 次 0s(零时长不进 minutes)
@@ -4131,15 +4094,15 @@ struct CorePlaybackTests {
         let dayC = Date(timeIntervalSince1970: 1_796_284_800) // 2026-12-03 08:00 UTC
         let history: [String: Double] = ["x": 1_796_115_600, "y": 1_796_248_800, "z": 1_796_284_800]
         let base = DemoTrack.bilibiliSample
-        func track(_ title: String, _ artist: String, _ album: String, _ bvid: String, _ duration: Double) -> DemoTrack {
-            DemoTrack(title: title, artist: artist, album: album, artworkURL: base.artworkURL,
+        func track(_ title: String, _ artist: String, _ bvid: String, _ duration: Double) -> DemoTrack {
+            DemoTrack(title: title, artist: artist, artworkURL: base.artworkURL,
                       lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: bvid, cid: base.cid,
                       duration: duration, version: base.version, lyricsTranslation: base.lyricsTranslation)
         }
         let tracks = [
-            "x": track("Tx", "AR", "AL", "x", 90.0),
-            "y": track("Ty", "BY", "BL", "y", 30.0),
-            "z": track("", "CZ", "AA", "zB0000000000EXT", 0.0),
+            "x": track("Tx", "AR", "x", 90.0),
+            "y": track("Ty", "BY", "y", 30.0),
+            "z": track("", "CZ", "zB0000000000EXT", 0.0),
         ]
         let now = Date(timeIntervalSince1970: 1_796_299_200) // 2026-12-03 12:00 UTC
         let r = ListeningReport(counts: counts, history: history, tracks: tracks, now: now)
@@ -4168,8 +4131,6 @@ struct CorePlaybackTests {
         // 元组数组不 Equatable, 降级成 "name:count" 拼串逐项对齐
         precondition(r.artists.map { "\($0.name):\($0.count)" } == ["AR:2", "BY:1", "CZ:1"],
                      "艺人榜: \(r.artists)")
-        precondition(r.albums.map { "\($0.name):\($0.count)" } == ["AL:2", "AA:1", "BL:1"],
-                     "专辑榜与艺人榜序不同(串位可检): \(r.albums)")
         precondition(r.countBuckets == [2, 1, 0, 0], "播放数桶: \(r.countBuckets)")
         precondition(r.uniqueTracks == 3, "去重曲目 3: \(r.uniqueTracks)")
         precondition(r.csv.hasPrefix("标题,艺人,播放次数,BV号") && r.csv.contains("Tx,AR,2,x")
@@ -4222,20 +4183,6 @@ struct CorePlaybackTests {
         precondition(ListenStats.topArtists(["x": 5], artists: [:]).isEmpty, "an unresolved bvid forms no unknown bucket")
         precondition(ListenStats.topArtists(["x": 0], artists: ["x": "One"]).isEmpty, "a zero-count entry contributes nothing")
         precondition(ListenStats.topArtists([:], artists: artistMap).isEmpty, "an empty tally lists no artists")
-    }
-
-    /// feat 234 最常听专辑: bvid→album 解析后按专辑折叠计数, 同一专辑的
-    /// 多首歌加总进一个桶 (与 topArtists 同契约——未解析 bvid 不进桶, 零
-    /// 计数不算, 并列按专辑名排序)。
-    static func topAlbumsChecks() {
-        let albumTally = ["a": 3, "b": 2, "c": 3, "d": 1]
-        let albumMap = ["a": "One", "b": "One", "c": "Two", "d": "Three"]
-        precondition(ListenStats.topAlbums(albumTally, albums: albumMap).map(\.name) == ["One", "Two", "Three"], "tally weights fold per resolved album, heaviest first")
-        precondition(ListenStats.topAlbums(albumTally, albums: albumMap).map(\.count) == [5, 3, 1], "the album sums fold every track of one album")
-        precondition(ListenStats.topAlbums(["x": 2, "y": 2], albums: ["x": "Alpha", "y": "Beta"]).map(\.name) == ["Alpha", "Beta"], "equal counts break ties by name ascending")
-        precondition(ListenStats.topAlbums(["x": 5], albums: [:]).isEmpty, "an unresolved bvid forms no unknown bucket")
-        precondition(ListenStats.topAlbums(["x": 0], albums: ["x": "One"]).isEmpty, "a zero-count entry contributes nothing")
-        precondition(ListenStats.topAlbums([:], albums: albumMap).isEmpty, "an empty tally lists no albums")
     }
 
     /// feat 235 收听次数分布: 四桶计数——恰 1 / 恰 2 / 3–5 / 6+ 各几首
@@ -5212,23 +5159,13 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistShareText(name: "空", rows: []) == "歌单「空」", "an empty list shares the header alone")
     }
 
-    /// Album share text (feat 157, PlaybackState.albumShareText): the
-    /// playlist share's sibling — the same numbered rows under a header
-    /// that reads 专辑 instead of 歌单; an empty album shares the header
-    /// alone.
-    static func albumShareTextChecks() {
-        let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
-        precondition(PlaybackState.albumShareText(name: "范特西", rows: rows) == "专辑「范特西」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the album share text keeps the playlist row layout under an 专辑 header")
-        precondition(PlaybackState.albumShareText(name: "空", rows: []) == "专辑「空」", "an empty album shares the header alone")
-    }
-
     /// Artist share text (feat 158, PlaybackState.artistShareText): the
-    /// album share's sibling — the same numbered rows under a header
-    /// that reads 艺人 instead of 专辑; an empty artist shares the header
+    /// playlist share's sibling — the same numbered rows under a header
+    /// that reads 艺人 instead of 歌单; an empty artist shares the header
     /// alone.
     static func artistShareTextChecks() {
         let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
-        precondition(PlaybackState.artistShareText(name: "周杰倫", rows: rows) == "艺人「周杰倫」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the artist share text keeps the album row layout under an 艺人 header")
+        precondition(PlaybackState.artistShareText(name: "周杰倫", rows: rows) == "艺人「周杰倫」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the artist share text keeps the numbered-row layout under an 艺人 header")
         precondition(PlaybackState.artistShareText(name: "空", rows: []) == "艺人「空」", "an empty artist shares the header alone")
     }
 
@@ -5406,18 +5343,9 @@ struct CorePlaybackTests {
         let blanked = PlaybackState.artistGroups(artists: ["周杰倫", "", "周杰倫"])
         precondition(blanked.count == 1 && blanked[0].name == "周杰倫" && blanked[0].count == 2, "a blank name never groups")
         precondition(PlaybackState.artistGroups(artists: []).isEmpty, "no rows, no groups")
-        let albumGroups = PlaybackState.albumGroups(albums: ["国风大慢摇", "夜跑", "国风大慢摇"])
-        precondition(albumGroups.count == 2 && albumGroups[0].name == "国风大慢摇" && albumGroups[0].count == 2, "the album grouping mirrors the artist one")
-        precondition(albumGroups[1].name == "夜跑" && albumGroups[1].count == 1, "each album group counts its rows")
-        precondition(PlaybackState.albumGroups(albums: ["", ""]).isEmpty, "blank album names never group")
         precondition(PlaybackState.appendedToast(count: 0) == nil, "an empty append stays silent")
         precondition(PlaybackState.appendedToast(count: 1) == "已把 1 首加入队列", "the toast counts its one row")
         precondition(PlaybackState.appendedToast(count: 12) == "已把 12 首加入队列", "the toast counts its rows")
-        let others = PlaybackState.otherAlbumGroups(albums: ["国风大慢摇", "夜跑", "国风大慢摇"], excluding: "国风大慢摇")
-        precondition(others.count == 1 && others[0].name == "夜跑" && others[0].count == 1, "the siblings fold the page's own album out")
-        precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑").isEmpty, "a lone album has no siblings")
-        precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "夜跑  ").count == 1, "only exact case-insensitive twins fold out")
-        precondition(PlaybackState.otherAlbumGroups(albums: ["夜跑"], excluding: "YE PAO").count == 1, "a different name never folds out")
     }
 
     /// feat 260's append duplicate feedback (PlaybackState.appendOverlapCount
@@ -5520,7 +5448,7 @@ struct CorePlaybackTests {
         let base = DemoTrack.bilibiliSample
         func row(_ title: String, _ bvid: String, _ cid: UInt64,
                  artist: String = base.artist, version: String = "") -> DemoTrack {
-            DemoTrack(title: title, artist: artist, album: base.album,
+            DemoTrack(title: title, artist: artist,
                       artworkURL: base.artworkURL, lyrics: base.lyrics,
                       bilibiliURL: base.bilibiliURL, bvid: bvid, cid: cid,
                       duration: base.duration, version: version,
@@ -5564,7 +5492,7 @@ struct CorePlaybackTests {
     static func queueCatalogAddAdmissionsChecks() {
         let base = DemoTrack.bilibiliSample
         func row(_ bvid: String, _ cid: UInt64) -> DemoTrack {
-            DemoTrack(title: "t\(bvid)", artist: base.artist, album: base.album,
+            DemoTrack(title: "t\(bvid)", artist: base.artist,
                       artworkURL: base.artworkURL, lyrics: base.lyrics,
                       bilibiliURL: base.bilibiliURL, bvid: bvid, cid: cid,
                       duration: base.duration, version: "",
@@ -5602,7 +5530,7 @@ struct CorePlaybackTests {
     static func historyPlaybackTracksChecks() {
         let base = DemoTrack.bilibiliSample
         func lib(_ bvid: String) -> DemoTrack {
-            DemoTrack(title: "t-\(bvid)", artist: base.artist, album: base.album,
+            DemoTrack(title: "t-\(bvid)", artist: base.artist,
                       artworkURL: base.artworkURL, lyrics: base.lyrics,
                       bilibiliURL: base.bilibiliURL, bvid: bvid, cid: 0,
                       duration: base.duration, version: "",
@@ -7667,21 +7595,7 @@ struct CorePlaybackTests {
                      "an empty name parses nil, like track")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?foo=MyList")!) == nil,
                      "a stray query is not the name")
-        // feat 157 的专辑深链: the playlist pins' sibling — the same
-        // non-empty-only contract one host over.
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album?name=%E8%8C%83%E7%89%B9%E8%A5%BF")!)
-                     == .openAlbum(name: "范特西"),
-                     "a percent-encoded CJK album name decodes to the library key")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album?name=%20Album%20")!)
-                     == .openAlbum(name: "Album"),
-                     "album name whitespace trims before the command lands")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album")!) == nil,
-                     "a queryless album host is not a command")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album?name=")!) == nil,
-                     "an empty album name parses nil, like playlist")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://album?foo=Album")!) == nil,
-                     "a stray album query is not the name")
-        // feat 158 的艺人深链: the album pins' sibling — the same
+        // feat 158 的艺人深链: the playlist pins' sibling — the same
         // non-empty-only contract one host over.
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?name=%E5%91%A8%E6%9D%B0%E4%BC%A6")!)
                      == .openArtist(name: "周杰伦"),
@@ -7692,7 +7606,7 @@ struct CorePlaybackTests {
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist")!) == nil,
                      "a queryless artist host is not a command")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?name=")!) == nil,
-                     "an empty artist name parses nil, like album")
+                     "an empty artist name parses nil, like playlist")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?foo=Artist")!) == nil,
                      "a stray artist query is not the name")
         // feat 159 的合集深链: the artist pins' sibling — the bvid host
@@ -7746,17 +7660,8 @@ struct CorePlaybackTests {
                      "the generator does not pre-filter — the parse side keeps the empty-name refusal")
         precondition(WidgetCommand.parse(AppDeepLink.source(.libraryShuffle)) == .openSource(.libraryShuffle),
                      "a source link round-trips through its raw value")
-        // feat 157 的专辑出站面: the album link round-trips like its
-        // playlist sibling — wire-encoded out, decoded back in.
-        let albumURL = AppDeepLink.album("范特西")
-        precondition(WidgetCommand.parse(albumURL) == .openAlbum(name: "范特西"),
-                     "a CJK album link percent-encodes out and decodes to the library key")
-        precondition(albumURL.absoluteString.contains("%E8%8C%83"),
-                     "the outbound album URL is wire-encoded, not raw CJK")
-        precondition(WidgetCommand.parse(AppDeepLink.album("")) == nil,
-                     "the generator does not pre-filter — the parse side keeps the empty-name refusal")
         // feat 158 的艺人出站面: the artist link round-trips like its
-        // album sibling — wire-encoded out, decoded back in.
+        // playlist sibling — wire-encoded out, decoded back in.
         let artistURL = AppDeepLink.artist("周杰伦")
         precondition(WidgetCommand.parse(artistURL) == .openArtist(name: "周杰伦"),
                      "a CJK artist link percent-encodes out and decodes to the library key")
@@ -7939,61 +7844,53 @@ struct CorePlaybackTests {
                      "surrounding blanks trim before the track falls through")
         precondition(SpotlightRoute.route("playlist:深夜电台") == .playlist("深夜电台"),
                      "the playlist prefix names its list")
-        precondition(SpotlightRoute.route("album:Rush!") == .album("Rush!"),
-                     "the album prefix names its album")
         precondition(SpotlightRoute.route("artist:ヨルシカ") == .artist("ヨルシカ"),
                      "the artist prefix names its artist")
-        precondition(SpotlightRoute.route("album: Rush! ") == .album("Rush!"),
+        precondition(SpotlightRoute.route("artist: ヨルシカ ") == .artist("ヨルシカ"),
                      "prefix blanks strip off the name too")
         precondition(SpotlightRoute.route("") == nil,
                      "an empty identifier routes to nothing")
         precondition(SpotlightRoute.route("playlist:") == nil,
                      "an empty playlist name routes to nothing")
-        precondition(SpotlightRoute.route("album:  ") == nil,
-                     "a blank album name routes to nothing")
         precondition(SpotlightRoute.route("junk:whatever") == nil,
                      "an unknown prefix rejects instead of starting a garbage search")
     }
 
     /// feat 119 Spotlight 曲库索引: the catalog builder's order (tracks,
-    /// playlists, liked, albums, artists), its dedupe
-    /// (repeated bvids and repeated album/artist names keep first), its
+    /// playlists, liked, artists), its dedupe
+    /// (repeated bvids and repeated artist names keep first), its
     /// blank filters, and the cap.
     static func spotlightCatalogChecks() {
         let base = DemoTrack.bilibiliSample
         func row(_ title: String, _ bvid: String) -> DemoTrack {
-            DemoTrack(title: title, artist: base.artist, album: base.album, artworkURL: base.artworkURL,
+            DemoTrack(title: title, artist: base.artist, artworkURL: base.artworkURL,
                       lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: bvid, cid: base.cid,
                       duration: base.duration, version: base.version, lyricsTranslation: base.lyricsTranslation)
         }
-        let noAlbum = DemoTrack(title: "裸曲", artist: "浪人", album: "", artworkURL: base.artworkURL,
-                                lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: "BVnoalbum000",
+        let bareTrack = DemoTrack(title: "裸曲", artist: "浪人", artworkURL: base.artworkURL,
+                                lyrics: base.lyrics, bilibiliURL: base.bilibiliURL, bvid: "BVbare0000001",
                                 cid: base.cid, duration: base.duration, version: base.version,
                                 lyricsTranslation: base.lyricsTranslation)
         let snapshot = SpotlightCatalog.Snapshot(
-            tracks: [row("甲", "BVoNE000001"), row("甲", "BVoNE000001"), row("乙", "BVoNE000002"), noAlbum],
+            tracks: [row("甲", "BVoNE000001"), row("甲", "BVoNE000001"), row("乙", "BVoNE000002"), bareTrack],
             playlists: [("深夜电台", 7), ("", 3), ("拉丁选集", 2)],
             likedCount: 12,
-            albums: ["国风大慢摇", "国风大慢摇", ""],
             artists: ["守家老锤石", "守家老锤石"]
         )
         let entries = SpotlightCatalog.entries(snapshot)
-        precondition(entries.count == 8, "dupes and blanks drop before the order is fixed")
+        precondition(entries.count == 7, "dupes and blanks drop before the order is fixed")
         precondition(entries[0].identifier == "BVoNE000001" && entries[0].kind == "audio",
                      "the first track wins the bvid dedupe")
-        precondition(entries[0].subtitle == "\(base.artist) · \(base.album)",
-                     "a track with an album reads artist · album")
-        precondition(entries[2].identifier == "BVnoalbum000" && entries[2].subtitle == "浪人",
-                     "an album-less track falls back to the artist alone")
+        precondition(entries[0].subtitle == base.artist,
+                     "a track's subtitle is its artist alone")
+        precondition(entries[2].identifier == "BVbare0000001" && entries[2].subtitle == "浪人",
+                     "a bare track's subtitle is the artist alone")
         precondition(entries[3] == SpotlightCatalog.Entry(identifier: "playlist:深夜电台", title: "深夜电台",
                                                           subtitle: "7 首", kind: "playlist"),
                      "playlists follow the tracks with their count line")
         precondition(entries[5].identifier == "playlist:喜欢的歌曲" && entries[5].subtitle == "12 首",
                      "the liked row indexes only when it holds songs")
-        precondition(entries[6] == SpotlightCatalog.Entry(identifier: "album:国风大慢摇", title: "国风大慢摇",
-                                                          subtitle: "专辑", kind: "album"),
-                     "albums dedupe to one row each")
-        precondition(entries[7] == SpotlightCatalog.Entry(identifier: "artist:守家老锤石", title: "守家老锤石",
+        precondition(entries[6] == SpotlightCatalog.Entry(identifier: "artist:守家老锤石", title: "守家老锤石",
                                                           subtitle: "艺人", kind: "artist"),
                      "artists close the catalog")
         // The cap: 600 unique tracks yield exactly maxEntries rows, all of

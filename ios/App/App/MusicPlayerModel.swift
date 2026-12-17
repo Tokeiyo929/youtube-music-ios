@@ -13,7 +13,7 @@ enum PlayerSheet: Identifiable {
     /// feat 267 播放页相关歌曲：now-playing 的 related 面（歌词钮旁的
     /// 「相关」钮是唯一入口）。
     case related
-    case history, liked, favoritesImport, artists, albums, stats
+    case history, liked, favoritesImport, artists, stats
     /// feat 214 我的关注列表页：54 的本地关注集合第一次有了列举面。
     case followings
     /// feat 216 单曲别名管理页：别名 store 唯一出口在队列行菜单，这里
@@ -30,7 +30,6 @@ enum PlayerSheet: Identifiable {
     case playlistsPage
     #endif
     case artist(String)
-    case album(String)
     /// feat 119 Spotlight 曲库索引: a system-search hit on an indexed
     /// playlist row opens its detail page here — the same host
     /// playerDetailSheet gives the queue-family page sheets.
@@ -57,7 +56,6 @@ enum PlayerSheet: Identifiable {
         case .liked: "liked"
         case .favoritesImport: "favoritesImport"
         case .artists: "artists"
-        case .albums: "albums"
         case .stats: "stats"
         case .followings: "followings"
         case .aliases: "aliases"
@@ -67,7 +65,6 @@ enum PlayerSheet: Identifiable {
         case .playlistsPage: "playlistsPage"
         #endif
         case let .artist(name): "artist-\(name)"
-        case let .album(name): "album-\(name)"
         case let .playlist(name): "playlist-\(name)"
         case let .spaceVideos(name, mid): "spaceVideos-\(name)-\(mid ?? 0)"
         case .season: "season"
@@ -542,7 +539,6 @@ final class MusicPlayerModel {
         playlistSortKeys = LocalPlaylistSortStore.all()
         followedArtists = LocalFollowedArtistStore.followedArtists()
         favoriteComments = LocalFavoriteCommentStore.records()
-        likedAlbumNames = LocalLikedAlbumStore.likedNames()
         recentBvids = LocalPlayHistory.recentBvids()
         lastPlayedTable = LocalPlayHistory.all()
         isWatchHistoryPaused = LocalPlayHistory.isPaused()
@@ -736,7 +732,6 @@ final class MusicPlayerModel {
         let fixture = DemoTrack(
             title: "fixture track",
             artist: base.artist,
-            album: base.album,
             artworkURL: base.artworkURL,
             lyrics: base.lyrics,
             bilibiliURL: base.bilibiliURL,
@@ -911,13 +906,6 @@ final class MusicPlayerModel {
         artistSongSort = sort
         note("artist song sort=" + (sort?.rawValue ?? "nil"))
     }
-    /// feat 248 专辑页歌曲排序: 与 247 同族 nil=目录原序, 会话态不持久。
-    var albumSongSort: PlaybackState.LibrarySort?
-    func setAlbumSongSort(_ sort: PlaybackState.LibrarySort?) {
-        guard albumSongSort != sort else { return }
-        albumSongSort = sort
-        note("album song sort=" + (sort?.rawValue ?? "nil"))
-    }
     /// feat 249 合集详情页歌曲排序: 与 247/248 同族 nil=原序, 会话态不持久。
     var seasonSongSort: PlaybackState.LibrarySort?
     func setSeasonSongSort(_ sort: PlaybackState.LibrarySort?) {
@@ -1037,7 +1025,6 @@ final class MusicPlayerModel {
             return DemoTrack(
                 title: "样例接续 \(i)",
                 artist: base.artist,
-                album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1077,7 +1064,6 @@ final class MusicPlayerModel {
             DemoTrack(
                 title: "row\(i)",
                 artist: base.artist,
-                album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1105,7 +1091,6 @@ final class MusicPlayerModel {
             DemoTrack(
                 title: "row\(i)",
                 artist: base.artist,
-                album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1133,7 +1118,6 @@ final class MusicPlayerModel {
             DemoTrack(
                 title: "row\(i)",
                 artist: base.artist,
-                album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1160,7 +1144,6 @@ final class MusicPlayerModel {
             DemoTrack(
                 title: "fav\(i)",
                 artist: base.artist,
-                album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1191,7 +1174,6 @@ final class MusicPlayerModel {
                 rows.append(DemoTrack(
                     title: "\(letter.lowercased())\(j)",
                     artist: base.artist,
-                    album: base.album,
                     artworkURL: base.artworkURL,
                     lyrics: base.lyrics,
                     bilibiliURL: base.bilibiliURL,
@@ -1240,7 +1222,6 @@ final class MusicPlayerModel {
             DemoTrack(
                 title: spec.1,
                 artist: base.artist,
-                album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1359,7 +1340,6 @@ final class MusicPlayerModel {
             DemoTrack(
                 title: "like\(i)",
                 artist: base.artist,
-                album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1413,7 +1393,6 @@ final class MusicPlayerModel {
             DemoTrack(
                 title: "move\(i)",
                 artist: base.artist,
-                album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1429,10 +1408,10 @@ final class MusicPlayerModel {
         print("HARNESS move queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
-    /// Test-only seed for 78-library browse: 4 rows in 2 artists x 2
-    /// albums so both LibraryArtistsPage and LibraryAlbumsPage show two
-    /// grouped rows. No play() is ever called in the probe, so the cids
-    /// need no mount leg — they are offset per row for distinctness.
+    /// Test-only seed for 78-library browse: 4 rows in 2 artists so
+    /// LibraryArtistsPage shows two grouped rows. No play() is ever called
+    /// in the probe, so the cids need no mount leg — they are offset per
+    /// row for distinctness.
     func harnessSeedBrowseQueue() {
         let base = DemoTrack.bilibiliSample
         let rows = (0..<4).map { i -> DemoTrack in
@@ -1440,11 +1419,9 @@ final class MusicPlayerModel {
             // ...) 与 map 重载组合把类型检查拖进指数爆炸 (CI 868:9 超时),
             // 括号分治救不了,声明式分治才是铁招。
             let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
-            let album: String = (i % 2 == 0 ? "Seed Album One" : "Seed Album Two")
             return DemoTrack(
                 title: "browse\(i)",
                 artist: artist,
-                album: album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -1464,18 +1441,16 @@ final class MusicPlayerModel {
     /// synthetic bvids (BVstat0-3, same contract as harnessSeedLikedQueue)
     /// so the stats page's top-tracks ranking has four separate keys — the
     /// browse seed shares one bvid, which would collapse the ranking to a
-    /// single row. Two artists x two albums keep the top-artists
-    /// aggregation meaningful; no play() is ever called in the probe, so
-    /// the cids need no mount leg.
+    /// single row. Two artists keep the top-artists aggregation
+    /// meaningful; no play() is ever called in the probe, so the cids need
+    /// no mount leg.
     func harnessSeedStatsQueue() {
         let base = DemoTrack.bilibiliSample
         let rows = (0..<4).map { i -> DemoTrack in
             let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
-            let album: String = (i % 2 == 0 ? "Seed Album One" : "Seed Album Two")
             return DemoTrack(
                 title: "stat\(i)",
                 artist: artist,
-                album: album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -2264,10 +2239,6 @@ final class MusicPlayerModel {
             // 路由的 playlist 分支——歌单详情 sheet 由 store 域按名解析,
             // 匹配不到是既有呈现语义, URL 层不加防。
             presentedSheet = .playlist(name)
-        case .openAlbum(let name):
-            // feat 157 专辑深链: 落点同播放页标题行的 .album sheet——
-            // 匹配不到的专辑是既有呈现语义, URL 层不加防。
-            presentedSheet = .album(name)
         case .openArtist(let name):
             // feat 158 艺人深链: 落点同艺人行的 .artist sheet——匹配不到
             // 的艺人是既有呈现语义, URL 层不加防。
@@ -2838,7 +2809,7 @@ final class MusicPlayerModel {
     /// （rememberTracks/复合 key/镜像刷新全在其中），入成功才从 shelf
     /// 消失——失败行留在原位可重试。
     func addSuggestionToPlaylist(_ name: String, row: BiliRelatedRow) {
-        let added = addTracksToPlaylist(name, tracks: [Self.searchTrack(row.item, cid: row.cid, album: "推荐")])
+        let added = addTracksToPlaylist(name, tracks: [Self.searchTrack(row.item, cid: row.cid)])
         if added > 0 {
             playlistSuggestions.removeAll { $0.item.bvid == row.item.bvid }
         }
@@ -2849,7 +2820,7 @@ final class MusicPlayerModel {
     func addAllSuggestionsToPlaylist(_ name: String) {
         let existing = Set(playlistTracks(name: name).map(\.bvid))
         let tracks = playlistSuggestions.filter { !existing.contains($0.item.bvid) }
-            .map { Self.searchTrack($0.item, cid: $0.cid, album: "推荐") }
+            .map { Self.searchTrack($0.item, cid: $0.cid) }
         guard !tracks.isEmpty else {
             playlistSuggestions = []
             return
@@ -2899,9 +2870,9 @@ final class MusicPlayerModel {
     }
 
     /// 相关行点播：与搜索行同一条 playSearchResult 真路径（换曲即接管
-    /// 播放，YTM related 行为对应物），album 标「相关」。
+    /// 播放，YTM related 行为对应物）。
     func playRelatedRow(_ row: BiliRelatedRow) async {
-        await playSearchResult(row.item, knownCID: row.cid, album: "相关")
+        await playSearchResult(row.item, knownCID: row.cid)
     }
 
     #if DEBUG
@@ -3289,7 +3260,7 @@ final class MusicPlayerModel {
         guard id.cid != 0 else { return nil }
         let item = BiliSearchItem(bvid: id.bvid, title: "\(id.bvid) · \(id.cid)", author: "",
                                   durationSeconds: 0, pic: nil, play: 0)
-        return Self.searchTrack(item, cid: id.cid, album: "歌单")
+        return Self.searchTrack(item, cid: id.cid)
     }
 
     private func playlistEntries(_ keys: [String]) -> [(key: String, track: DemoTrack)] {
@@ -3300,8 +3271,8 @@ final class MusicPlayerModel {
         }
     }
 
-    func playlistTracks(_ entries: [BiliPlaylistEntry], album: String) -> [DemoTrack] {
-        entries.map { searchTrack($0.item, cid: $0.cid, album: album, page: $0.page) }
+    func playlistTracks(_ entries: [BiliPlaylistEntry]) -> [DemoTrack] {
+        entries.map { searchTrack($0.item, cid: $0.cid, page: $0.page) }
     }
 
     func playlistTracks(name: String) -> [DemoTrack] {
@@ -3315,35 +3286,16 @@ final class MusicPlayerModel {
         return PlaybackState.playlistShareText(name: name, rows: rows)
     }
 
-    /// The album's plain-text export for the detail page's ShareLink
-    /// (feat 157): the album's catalog rows in catalog order under the
-    /// playlist share's layout — only the header's kind word differs.
-    func albumShareText(_ name: String) -> String {
-        let rows = albumIndices(name).map { (title: libraryTracks[$0].title, artist: libraryTracks[$0].artist) }
-        return PlaybackState.albumShareText(name: name, rows: rows)
-    }
-
-    /// The album page's 复制链接 (feat 157): the outbound deep link
-    /// straight to the pasteboard with the copy toast — the track row's
-    /// 复制链接 by another door, minus the timestamp gate a track has to
-    /// re-derive.
-    func copyAlbumLink(_ name: String) {
-        let link = AppDeepLink.album(name)
-        UIPasteboard.general.string = link.absoluteString
-        note("album link copied: \(link)")
-        showAppendToast("链接已复制")
-    }
-
     /// The artist page's plain-text export (feat 158): the artist's own
     /// rows in catalog order under the playlist share's layout — the
-    /// album share's sibling, only the header's kind word differs.
+    /// playlist share's sibling, only the header's kind word differs.
     func artistShareText(_ name: String) -> String {
         let rows = artistIndices(name).map { (title: libraryTracks[$0].title, artist: libraryTracks[$0].artist) }
         return PlaybackState.artistShareText(name: name, rows: rows)
     }
 
     /// The artist page's 复制链接 (feat 158): the outbound deep link
-    /// straight to the pasteboard with the copy toast — the album
+    /// straight to the pasteboard with the copy toast — the playlist
     /// copy's sibling one host over.
     func copyArtistLink(_ name: String) {
         let link = AppDeepLink.artist(name)
@@ -3515,7 +3467,7 @@ final class MusicPlayerModel {
             if let existing = libraryTrack(bvid: item.bvid), existing.cid != 0 {
                 resolved.append(existing)
             } else if let cid = await resolveCID(item, knownCID: nil), !Task.isCancelled {
-                resolved.append(Self.searchTrack(item, cid: cid, album: "收藏夹"))
+                resolved.append(Self.searchTrack(item, cid: cid))
             }
         }
         guard !Task.isCancelled else { return 0 }
@@ -3695,25 +3647,6 @@ final class MusicPlayerModel {
         return ordered.map { base[$0] }
     }
 
-    /// feat 248 专辑页歌曲排序: 与 artistSongIndices 同构 — albumIndices
-    /// 本体不碰, enumerated 折 slot 行后走同一 artistSongRows 纯函数
-    /// (艺人/专辑页同维度: 无收藏无搜索, 计数/最近播放取全库真源)。
-    func albumSongIndices(_ name: String) -> [Int] {
-        let base = albumIndices(name)
-        guard let sort = albumSongSort, !base.isEmpty else { return base }
-        let rows = base.enumerated().map { slot, index in
-            (index: slot, title: displayName(for: libraryTracks[index]),
-             artist: libraryTracks[index].artist, duration: libraryTracks[index].duration)
-        }
-        let ordered = PlaybackState.artistSongRows(
-            rows: rows,
-            bvids: base.map { libraryTracks[$0].bvid },
-            counts: playCounts,
-            recentBvids: recentBvids,
-            sort: sort)
-        return ordered.map { base[$0] }
-    }
-
     /// feat 249 合集详情页歌曲排序: 与 artistSongIndices 同构 — season.items
     /// 本体不碰, 行数据取 entry.item (网络合集无库行, 计数/最近播放仍取
     /// 全库真源, bvid 对不上即零计数标题序)。
@@ -3762,41 +3695,6 @@ final class MusicPlayerModel {
         appendToQueue(rows)
     }
 
-    /// The album page's rows: catalog indices whose album matches the
-    /// name case-insensitively, in catalog order.
-    func albumIndices(_ name: String) -> [Int] {
-        libraryTracks.indices.filter { libraryTracks[$0].album.localizedCaseInsensitiveCompare(name) == .orderedSame }
-    }
-
-    /// The album page's 播放全部: the same queue takeover as a playlist.
-    func playAlbum(_ name: String) async {
-        let indices = albumIndices(name)
-        guard !indices.isEmpty else {
-            note("album \(name) empty in catalog")
-            return
-        }
-        await playLibrary(indices: indices)
-    }
-
-    /// The album page's 随机播放: identical takeover with shuffle armed.
-    func playAlbumShuffled(_ name: String) async {
-        if !isShuffle { toggleShuffle() }
-        await playAlbum(name)
-    }
-
-    /// The album page's 加入队列: the album's own rows line up at the
-    /// queue's tail without touching playback, so the current song keeps
-    /// playing while the album waits its turn. The indices snapshot into
-    /// track values first — they name positions in the pre-append queue.
-    func appendAlbum(_ name: String) async {
-        let rows = albumIndices(name).map { libraryTracks[$0] }
-        guard !rows.isEmpty else {
-            note("album \(name) empty in catalog")
-            return
-        }
-        appendToQueue(rows)
-    }
-
     /// The search page's enqueue: a hit carries only bvid, so pagelist
     /// supplies the missing cid before the row can play (the same gap the
     /// related-radio lane fills with the view API).
@@ -3824,15 +3722,14 @@ final class MusicPlayerModel {
                 pic: nil,
                 play: 0
             ),
-            album: "Spotlight",
             startAt: seekSeconds.map(Double.init)
         )
     }
 
     /// feat 119 曲库全库索引: builds the whole-library snapshot and hands
     /// it to the indexer — the persisted library as tracks, every playlist
-    /// row with its count, the liked list when non-empty, and the same
-    /// album/artist aggregates the browse tabs show. The core cap keeps a
+    /// row with its count, the liked list when non-empty, and the artist
+    /// aggregates the browse tabs show. The core cap keeps a
     /// flood from stalling the index write.
     func refreshSpotlightCatalog() {
         let tracks = libraryTracks
@@ -3840,7 +3737,6 @@ final class MusicPlayerModel {
             tracks: tracks,
             playlists: playlists.map { ($0.name, $0.bvids.count) },
             likedCount: likedBvids.count,
-            albums: PlaybackState.albumGroups(albums: tracks.map(\.album)).map(\.name),
             artists: PlaybackState.artistGroups(artists: tracks.map(\.artist)).map(\.name)
         )
         SpotlightIndexer.indexCatalog(SpotlightCatalog.entries(snapshot))
@@ -3848,7 +3744,7 @@ final class MusicPlayerModel {
 
     /// feat 119 曲库全库索引的续播路由: a system-search hit routes by the
     /// kind prefix (SpotlightRoute) — plain bvids keep feat 94's
-    /// continuation semantics, while playlist/album/artist rows land on
+    /// continuation semantics, while playlist/artist rows land on
     /// the same detail pages the library rows open. Unknown prefixes
     /// reject silently: Spotlight is an affordance, not a surface.
     func acceptSpotlightIdentifier(_ identifier: String, fallbackTitle: String) async {
@@ -3858,8 +3754,6 @@ final class MusicPlayerModel {
             await acceptSpotlight(bvid: bvid, title: fallbackTitle)
         case let .playlist(name):
             presentedSheet = .playlist(name)
-        case let .album(name):
-            presentedSheet = .album(name)
         case let .artist(name):
             presentedSheet = .artist(name)
         }
@@ -3884,7 +3778,7 @@ final class MusicPlayerModel {
                 note("shortcut search empty: \(text)")
                 return
             }
-            await playSearchResult(row, album: "快捷指令")
+            await playSearchResult(row)
         case .playlist(let name):
             await playShortcutPlaylist(name)
         case .source(let source):
@@ -3919,7 +3813,7 @@ final class MusicPlayerModel {
         }
     }
 
-    func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索", page: Int? = nil) async {
+    func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, page: Int? = nil) async {
         guard searchResultIndex(item, cid: knownCID) == nil else {
             note("already queued \(item.bvid)")
             return
@@ -3931,7 +3825,7 @@ final class MusicPlayerModel {
             return
         }
         guard searchResultIndex(item, cid: cid) == nil else { return }
-        let target = searchTrack(item, cid: cid, album: album, page: page)
+        let target = searchTrack(item, cid: cid, page: page)
         rememberTracks([target])
         appendToQueue([target])
     }
@@ -3942,7 +3836,7 @@ final class MusicPlayerModel {
     /// resolves its missing cid then slots in without disturbing playback.
     /// An empty queue falls back to the plain append — there is no "next"
     /// to speak of yet.
-    func playSearchResultNext(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索") async {
+    func playSearchResultNext(_ item: BiliSearchItem, knownCID: UInt64? = nil) async {
         let existing = searchResultIndex(item, cid: knownCID)
         let title: String
         if let existing {
@@ -3959,7 +3853,7 @@ final class MusicPlayerModel {
                 title = queue[resolved].title
                 playNext(at: resolved)
             } else {
-                let track = Self.searchTrack(item, cid: cid, album: album)
+                let track = Self.searchTrack(item, cid: cid)
                 rememberTracks([track])
                 if queue.isEmpty {
                     appendToQueue([track])
@@ -3976,7 +3870,7 @@ final class MusicPlayerModel {
     /// only queues): resolve the missing cid, reuse the queue entry when
     /// the hit is already there, then start playback through the same
     /// play(at:) path a queue row tap uses.
-    func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, album: String = "搜索", startAt: Double? = nil) async {
+    func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, startAt: Double? = nil) async {
         let request = UUID()
         playbackLookup = request
         defer { if playbackLookup == request { playbackLookup = nil } }
@@ -3994,7 +3888,7 @@ final class MusicPlayerModel {
         if let existing = searchResultIndex(item, cid: cid) {
             await play(at: existing, startAt: startAt)
         } else {
-            insertQueueRows([Self.searchTrack(item, cid: cid, album: album)], selectInserted: true)
+            insertQueueRows([Self.searchTrack(item, cid: cid)], selectInserted: true)
             await play(at: queue.count - 1, startAt: startAt)
         }
     }
@@ -4013,12 +3907,11 @@ final class MusicPlayerModel {
     /// The track shape shared by both search-page actions (row tap plays,
     /// plus-button queues). Search hits come from bilibili, not the
     /// classified catalog — no badge until a real one exists.
-    static func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String = "搜索") -> DemoTrack {
+    static func searchTrack(_ item: BiliSearchItem, cid: UInt64) -> DemoTrack {
         let sample = DemoTrack.bilibiliSample
         return DemoTrack(
             title: item.title,
             artist: item.author,
-            album: album,
             artworkURL: item.pic ?? sample.artworkURL,
             lyrics: [],
             bilibiliURL: TrackLink.url(for: item.bvid),
@@ -4030,8 +3923,8 @@ final class MusicPlayerModel {
         )
     }
 
-    func searchTrack(_ item: BiliSearchItem, cid: UInt64, album: String, page: Int?) -> DemoTrack {
-        var track = libraryTrack(bvid: item.bvid, cid: cid) ?? Self.searchTrack(item, cid: cid, album: album)
+    func searchTrack(_ item: BiliSearchItem, cid: UInt64, page: Int?) -> DemoTrack {
+        var track = libraryTrack(bvid: item.bvid, cid: cid) ?? Self.searchTrack(item, cid: cid)
         if let page, page > 0 { track.bilibiliURL = TrackLink.url(for: item.bvid, page: page) }
         return track
     }
@@ -4076,7 +3969,7 @@ final class MusicPlayerModel {
             note("no cid for queue search add \(hit.bvid)")
             return
         }
-        let track = Self.searchTrack(hit, cid: cid, album: "搜索")
+        let track = Self.searchTrack(hit, cid: cid)
         appendToQueue([track])
         showAppendToast("已添加「\(hit.title)」")
     }
@@ -4140,17 +4033,7 @@ final class MusicPlayerModel {
     }
     #endif
 
-    /// The album page's siblings (YTM's "more from the artist"): the hero
-    /// artist's other albums in first-seen order, the page's own album
-    /// folded out by otherAlbumGroups.
-    func albumSiblings(_ name: String, artist: String) -> [(name: String, count: Int)] {
-        PlaybackState.otherAlbumGroups(
-            albums: artistIndices(artist).map { libraryTracks[$0].album },
-            excluding: name
-        )
-    }
-
-    /// The artist/album pages' hero line (YTM's aggregate runtime): the
+    /// The artist page's hero line (YTM's aggregate runtime): the
     /// group's own "N 首 · X 分钟" spelled by queueSummary, which those
     /// pages share with the queue title.
     func runtimeSummary(_ indices: [Int]) -> String {
@@ -4631,19 +4514,6 @@ final class MusicPlayerModel {
         return favored
     }
 
-    /// feat 241 专辑收藏: flips the album's heart and mirrors the store —
-    /// the album detail page's heart pill and the library albums page's
-    /// 已收藏 section both read this snapshot, same contract as the
-    /// comment-bookmark toggle above. Pure local persistence: no network
-    /// leg, albums live only on this device.
-    @discardableResult
-    func toggleLikedAlbum(_ name: String) -> Bool {
-        let favored = LocalLikedAlbumStore.toggle(name)
-        likedAlbumNames = LocalLikedAlbumStore.likedNames()
-        note("album like \(favored) \(name)")
-        return favored
-    }
-
     /// feat 193 举报评论: fire-and-forget 转接 BiliDirect.reportComment，
     /// 三态归一人话文案回给 CommentsView 的 sheet 级回执行。举报没有
     /// 本地状态镜像，拒单无回退面；note 链保持诊断一致性。
@@ -4912,10 +4782,6 @@ final class MusicPlayerModel {
     /// observes the bookmark toggle — the comments sheet's favorites tab
     /// reads this snapshot, same contract as the mirrors above.
     private(set) var favoriteComments: [FavoriteComment] = []
-    /// feat 241 专辑收藏: mirrors LocalLikedAlbumStore so SwiftUI observes
-    /// the album heart — the album detail pill and the library albums
-    /// page's 已收藏 section both read this, same contract as above.
-    private(set) var likedAlbumNames: [String] = []
     /// feat 49 画面比例: the fullscreen controls' gravity chip ("适应全屏" /
     /// "裁切填充"). Seeds sanitize whatever UserDefaults holds, so a
     /// mangled stored value opens at the fit default.
@@ -5249,7 +5115,6 @@ final class MusicPlayerModel {
                 rows.append(DemoTrack(
                     title: "\(artist.lowercased())\(j)",
                     artist: artist,
-                    album: base.album,
                     artworkURL: base.artworkURL,
                     lyrics: base.lyrics,
                     bilibiliURL: base.bilibiliURL,
@@ -5309,7 +5174,6 @@ final class MusicPlayerModel {
         let row = DemoTrack(
             title: "smarter0",
             artist: "Smarter",
-            album: base.album,
             artworkURL: base.artworkURL,
             lyrics: base.lyrics,
             bilibiliURL: base.bilibiliURL,
@@ -5395,7 +5259,6 @@ final class MusicPlayerModel {
             DemoTrack(
                 title: "libdl\(bvid.suffix(2))",
                 artist: "LibDl",
-                album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
@@ -5940,37 +5803,12 @@ final class MusicPlayerModel {
         }
     }
 
-    // MARK: feat 234 最常听专辑烟窗火种
-    /// harnessAlbumsFire: 烟窗写入的火种,「abshot」/「abone」由根层
-    /// onChange 消费——对 listeningReport.albums 真源判形状, 写 Out=ab:张:顶
-    /// (非零专辑桶数:顶桶计数)。判值不判具体专辑名——种子锚合成双专辑,
-    /// 名字跨启动固定。消费门挂根层, 探针不开页也能命中 (211/226/…/233
-    /// 同门)。
-    var harnessAlbumsFire = ""
-    var harnessAlbumsOut = ""
-    var harnessAlbumsFired = ""
-
     /// 236 火种三键: lastListen 尾窗同门 (211/226/…/233/234 同契约)——
     /// 探针写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显
     /// 供 ack 门核对。名字跨启动固定。
     var harnessLastListenFire = ""
     var harnessLastListenOut = ""
     var harnessLastListenFired = ""
-
-    /// 234 火种裁决: 合成库三行双专辑 (Alpha 桶 abv0:3+abv1:2 折 5,
-    /// Beta 桶 bbv0:1) + playCounts 整库替换同 232 门——「abshot」判两
-    /// 桶顶 5,「abone」判摘 Beta 缩单桶顶 2 (计数跟随非粘连)。
-    func harnessAlbumsOutcome(_ fire: String) -> String {
-        let bins = listeningReport.albums
-        switch fire {
-        case "abshot":
-            return (bins.count == 2 && bins.first?.count == 5) ? "ab:2:5" : "ab:\(bins.count):\(bins.first?.count ?? 0)"
-        case "abone":
-            return (bins.count == 1 && bins.first?.count == 2) ? "ab:1:2" : "ab:\(bins.count):\(bins.first?.count ?? 0)"
-        default:
-            return "unknown"
-        }
-    }
 
     /// 236 火种裁决: lastListen 与今天自然日的差 (天)——「llshot」判两枚
     /// 种子 (今昨各一) 的最新一条=今天差 0,「llone」判摘今天重种仅昨天
@@ -6035,52 +5873,6 @@ final class MusicPlayerModel {
         default:
             return "unknown"
         }
-    }
-
-    /// 234 专辑种子: 合成库三行双专辑走 letters 同门 fixture 快照
-    /// (setLibrary persist:false 不落盘, libraryBeforeFixture 幂等捕
-    /// 获——窗崩在 restore 前残留的合成库也被还原写回), playCounts 整
-    /// 库替换走 232 门 (镜像视图侧不可写由模型代写)。只换内存不落盘——
-    /// 烟窗免挂流零真播放。
-    func harnessSeedAlbumsFixture() {
-        let base = DemoTrack.bilibiliSample
-        var rows: [DemoTrack] = []
-        for spec in [("BV1FT30ABa0", "Alpha", "al0"), ("BV1FT30ABa1", "Alpha", "al1"), ("BV1FT30ABb0", "Beta", "be0")] {
-            rows.append(DemoTrack(
-                title: spec.2,
-                artist: base.artist,
-                album: spec.1,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: spec.0,
-                cid: 0,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            ))
-        }
-        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
-        setLibrary(rows, persist: false)
-        playCounts = ["BV1FT30ABa0": 3, "BV1FT30ABa1": 2, "BV1FT30ABb0": 1]
-        print("HARNESS albums seed: rows=3"); fflush(stdout)
-    }
-
-    /// 234 拍2 种子: 摘 Beta 缩单桶——playCounts 只留 Alpha 顶键, 库
-    /// 不动 (合成库已在场)。计数跟随非粘连 (228 harnessSeedTrendOne 同
-    /// 门命名)。
-    func harnessSeedAlbumsOne() {
-        playCounts = ["BV1FT30ABa0": 2]
-        print("HARNESS albums one: rows=1"); fflush(stdout)
-    }
-
-    func harnessRestoreAlbumsFixture(_ mirrorCounts: [String: Int]) {
-        if let libraryBeforeFixture {
-            setLibrary(libraryBeforeFixture, persist: false)
-            self.libraryBeforeFixture = nil
-        }
-        playCounts = mirrorCounts
-        print("HARNESS albums restored"); fflush(stdout)
     }
 
     // MARK: feat 235 收听次数分布 harness 键
@@ -6438,7 +6230,7 @@ final class MusicPlayerModel {
         for (archive, item) in candidates.prefix(5) {
             guard !Task.isCancelled, queueRevision == revision else { return }
             if let cid = await client.radioCID(for: archive) {
-                fresh.append(Self.searchTrack(item, cid: cid, album: "自动连播"))
+                fresh.append(Self.searchTrack(item, cid: cid))
             }
         }
         guard !Task.isCancelled, isRadioOn, queueRevision == revision else { return }
@@ -6625,8 +6417,8 @@ final class MusicPlayerModel {
     private(set) var isBuffering = false
 
     /// The player's thematic background: the artwork's average color darkened
-    /// into the brand red (YouTube Music paints the player from the album
-    /// art). nil keeps the fixed brand background when the art never loads.
+    /// into the brand red (YouTube Music paints the player from the
+    /// artwork). nil keeps the fixed brand background when the art never loads.
     private(set) var themeColor: Color?
 
     /// Ambient backdrop source: the artwork downsampled for the blurred
@@ -7219,7 +7011,6 @@ extension MusicPlayerModel {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: displayName(for: track),
             MPMediaItemPropertyArtist: track.artist,
-            MPMediaItemPropertyAlbumTitle: track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
             MPNowPlayingInfoPropertyPlaybackRate: rate,
@@ -7473,7 +7264,7 @@ extension MusicPlayerModel {
         }
 
         let fixture = (1...3).map { part in
-            DemoTrack(title: "Fixture \(part)", artist: "", album: "", artworkURL: url,
+            DemoTrack(title: "Fixture \(part)", artist: "", artworkURL: url,
                       lyrics: [], bilibiliURL: url, bvid: "\(id)-\(part)", cid: 0,
                       duration: 0, version: "", lyricsTranslation: [])
         }
@@ -7578,11 +7369,6 @@ extension MusicPlayerModel {
     var isLibraryArtistsPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.artists.id }
         set { setSheet(.artists, isPresented: newValue) }
-    }
-
-    var isLibraryAlbumsPresented: Bool {
-        get { presentedSheet?.id == PlayerSheet.albums.id }
-        set { setSheet(.albums, isPresented: newValue) }
     }
 
     var isLibraryStatsPresented: Bool {

@@ -200,7 +200,7 @@ struct MusicSearchView: View {
                                           durationSeconds: pages.reduce(0) { $0 + $1.seconds }, pic: nil, play: 0)
                 results = [item]
                 isSearching = false
-                await handleVideo(item, pages: pages, fallbackCID: nil, album: "站外直开",
+                await handleVideo(item, pages: pages, fallbackCID: nil,
                                   action: .open, link: link)
             } catch {
                 guard !Task.isCancelled, searchGeneration == generation else { return }
@@ -225,7 +225,7 @@ struct MusicSearchView: View {
 
     /// feat 225 提取: 搜索行与库内歌词命中行共用的远端动作链(打开/下
     /// 一首/入队), 防抖守卫逐字同 searchRow 原闭包。
-    private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?, album: String) -> (SearchVideoAction) async -> Void {
+    private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?) -> (SearchVideoAction) async -> Void {
         { action in
             fieldFocused = false
             let generation = searchGeneration
@@ -239,18 +239,18 @@ struct MusicSearchView: View {
                       !player.isPlayerPresented, player.presentedSheet == nil else { return }
                 openingVideo = nil
             }
-            await handleVideo(item, pages: pages, fallbackCID: cid, album: album, action: action)
+            await handleVideo(item, pages: pages, fallbackCID: cid, action: action)
         }
     }
 
-    private func searchRow(_ item: BiliSearchItem, cid: UInt64? = nil, album: String = "搜索") -> some View {
+    private func searchRow(_ item: BiliSearchItem, cid: UInt64? = nil) -> some View {
         let knownPages = pageLists[item.bvid] ?? (player.track.bvid == item.bvid ? player.playingArchive?.pages : nil)
-        return RemoteTrackRow(item: item, cid: knownPages?.first?.cid ?? cid, album: album,
+        return RemoteTrackRow(item: item, cid: knownPages?.first?.cid ?? cid,
                               showsPlayCount: linkQuery == nil, showsMenu: true,
                               partCount: knownPages?.count, onCurrentTap: {
             fieldFocused = false
             openingVideo = nil
-        }, videoAction: remoteVideoAction(item, cid: cid, album: album))
+        }, videoAction: remoteVideoAction(item, cid: cid))
     }
 
     /// feat 225 库内歌词命中行: 命中行文本(快照窗)做主标题, 曲名/艺人/
@@ -266,12 +266,12 @@ struct MusicSearchView: View {
                                   pic: track?.artworkURL, play: 0)
         let snippet = LyricsSearch.snippet(line: match.line, query: submittedQuery ?? query)
         let cid = knownPages?.first?.cid ?? match.cid
-        return RemoteTrackRow(item: item, cid: cid, album: "库内歌词",
+        return RemoteTrackRow(item: item, cid: cid,
                               displayTitle: snippet, showsPlayCount: false, showsMenu: true,
                               partCount: knownPages?.count, onCurrentTap: {
             fieldFocused = false
             openingVideo = nil
-        }, videoAction: remoteVideoAction(item, cid: cid, album: "库内歌词"))
+        }, videoAction: remoteVideoAction(item, cid: cid))
     }
 
     /// feat 225 库内歌词命中: 只在有词可查时算——查询非空+视频子面
@@ -284,7 +284,7 @@ struct MusicSearchView: View {
     }
 
     private func handleVideo(_ item: BiliSearchItem, pages: [BiliPage], fallbackCID: UInt64?,
-                             album: String, action: SearchVideoAction, link: SearchVideoLink? = nil) async {
+                             action: SearchVideoAction, link: SearchVideoLink? = nil) async {
         if !pages.isEmpty, pageLists[item.bvid] == nil { pageLists[item.bvid] = pages }
         if pages.count > 1 {
             let sheet = PagesSheetData(bvid: item.bvid, title: item.title, author: item.author,
@@ -315,12 +315,12 @@ struct MusicSearchView: View {
             if link == nil, !player.queue.isEmpty, player.track.bvid == item.bvid, player.track.cid == cid {
                 player.togglePlayback()
             } else {
-                await player.playSearchResult(item, knownCID: cid, album: album)
+                await player.playSearchResult(item, knownCID: cid)
             }
         case .next:
-            await player.playSearchResultNext(item, knownCID: cid, album: album)
+            await player.playSearchResultNext(item, knownCID: cid)
         case .append:
-            await player.appendSearchResult(item, knownCID: cid, album: album)
+            await player.appendSearchResult(item, knownCID: cid)
         }
     }
 
@@ -720,7 +720,7 @@ struct MusicSearchView: View {
         } else if query.isEmpty {
             historyList
         } else if linkQuery != nil, let item = results.first {
-            List { searchRow(item, album: "站外直开") }
+            List { searchRow(item) }
                 .listStyle(.plain)
         } else if submittedQuery == nil {
             ContentUnavailableView("输入关键词后搜索", systemImage: "magnifyingglass")
@@ -881,7 +881,7 @@ struct MusicSearchView: View {
                         Text("\(chart.rawValue)暂无内容").foregroundStyle(.secondary)
                     }
                     ForEach(rows, id: \.item.bvid) { row in
-                        searchRow(row.item, cid: row.cid, album: chart.rawValue)
+                        searchRow(row.item, cid: row.cid)
                     }
                 } else if failedChart == chart {
                     Button("重试加载\(chart.rawValue)") { failedChart = nil }
@@ -1057,13 +1057,13 @@ struct SeasonDetailView: View {
         // feat 249 type-check cliff: 排序 pills 加入后 body 单表达式推断
         // 预算炸裂 (49823946066), let 显式注解断开联合推断 + 排序 pills
         // 抽独立 var 拆片。
-        let tracks: [DemoTrack] = player.playlistTracks(season.items, album: season.title)
+        let tracks: [DemoTrack] = player.playlistTracks(season.items)
         // feat 249 排序视图: entries/tracks 同序切换 (行点击 playTracks 所
         // 见即所得), 播放全部与存为歌单仍走未排序本体——与 247/248 家族
         // 「重排不碰本体」同语义; sections 的 index ranges 对重排序失真,
         // 排序激活即折平为单一平面 Section。
         let orderedItems: [BiliPlaylistEntry] = player.seasonSongItems(season)
-        let orderedTracks: [DemoTrack] = player.playlistTracks(orderedItems, album: season.title)
+        let orderedTracks: [DemoTrack] = player.playlistTracks(orderedItems)
         NavigationStack {
         List {
             Section {
@@ -1081,7 +1081,7 @@ struct SeasonDetailView: View {
                 .disabled(tracks.isEmpty || savedAsPlaylist)
             }
             seasonSortPills
-            RemotePlaylistRows(entries: orderedItems, tracks: orderedTracks, album: season.title,
+            RemotePlaylistRows(entries: orderedItems, tracks: orderedTracks,
                                sections: player.seasonSongSort == nil ? season.sections : [],
                                showsPageNumbers: false)
         }
@@ -1160,7 +1160,7 @@ struct PagesSheetData {
     }
 
     @MainActor func tracks(using player: MusicPlayerModel) -> [DemoTrack] {
-        player.playlistTracks(entries, album: title)
+        player.playlistTracks(entries)
     }
 }
 
@@ -1171,12 +1171,12 @@ struct PagesDetailView: View {
 
     var body: some View {
         let entries = sheet.entries
-        let tracks = player.playlistTracks(entries, album: sheet.title)
+        let tracks = player.playlistTracks(entries)
         return List {
             Section {
                 PlaylistPlaybackActions(tracks: tracks) { dismiss() }
             }
-            RemotePlaylistRows(entries: entries, tracks: tracks, album: sheet.title,
+            RemotePlaylistRows(entries: entries, tracks: tracks,
                                sections: [], showsPageNumbers: true)
         }
         .listStyle(.plain)
@@ -1196,7 +1196,6 @@ private struct RemotePlaylistRows: View {
     @Environment(\.dismiss) private var dismiss
     let entries: [BiliPlaylistEntry]
     let tracks: [DemoTrack]
-    let album: String
     let sections: [BiliSeasonSection]
     let showsPageNumbers: Bool
 
@@ -1228,7 +1227,7 @@ private struct RemotePlaylistRows: View {
                 let label = "P\(page)"
                 return showsPageNumbers && name != label ? "\(label)  \(name)" : name
             } ?? name
-            RemoteTrackRow(item: entry.item, cid: entry.cid, album: album, page: entry.page,
+            RemoteTrackRow(item: entry.item, cid: entry.cid, page: entry.page,
                            displayTitle: title,
                            showsPlayCount: false,
                            playlistRow: (isCurrent: current == index, isQueued: queued.contains(tracks[index].mediaID), play: {
@@ -1308,7 +1307,7 @@ struct SpaceVideosView: View {
                     } else {
                         List {
                             ForEach(rows, id: \.bvid) { item in
-                                RemoteTrackRow(item: item, album: artistName, showsAuthor: knownMID != nil,
+                                RemoteTrackRow(item: item, showsAuthor: knownMID != nil,
                                                showsMenu: knownMID != nil,
                                                afterPlay: dismissAfterPlay ? { dismiss() } : nil)
                             }
@@ -1663,7 +1662,6 @@ private struct RemoteTrackRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let item: BiliSearchItem
     var cid: UInt64? = nil
-    var album = "搜索"
     var page: Int? = nil
     var displayTitle: String? = nil
     var showsAuthor = true
@@ -1710,7 +1708,7 @@ private struct RemoteTrackRow: View {
                     perform { await videoAction(.open) }
                 } else {
                     perform {
-                        await player.playSearchResult(item, knownCID: cid, album: album)
+                        await player.playSearchResult(item, knownCID: cid)
                         if matches(player.track) { afterPlay?() }
                     }
                 }
@@ -1751,7 +1749,7 @@ private struct RemoteTrackRow: View {
                     Button {
                         perform {
                             if let videoAction { await videoAction(.next) }
-                            else { await player.playSearchResultNext(item, knownCID: cid, album: album) }
+                            else { await player.playSearchResultNext(item, knownCID: cid) }
                         }
                     } label: {
                         Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
@@ -1786,7 +1784,7 @@ private struct RemoteTrackRow: View {
     private func enqueue() {
         perform {
             if let videoAction { await videoAction(.append) }
-            else { await player.appendSearchResult(item, knownCID: cid, album: album, page: page) }
+            else { await player.appendSearchResult(item, knownCID: cid, page: page) }
         }
     }
 

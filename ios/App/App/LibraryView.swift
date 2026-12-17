@@ -181,8 +181,6 @@ struct LibraryView: View {
             HStack {
                 Button { player.presentedSheet = .cache } label: { Label("缓存", systemImage: "arrow.down.circle") }
                 Spacer()
-                Button { player.presentedSheet = .albums } label: { Label("专辑", systemImage: "square.stack") }
-                Spacer()
                 Button { player.presentedSheet = .artists } label: { Label("艺人", systemImage: "person.3") }
                 Spacer()
                 Button { player.presentedSheet = .stats } label: { Label("统计", systemImage: "chart.bar") }
@@ -428,13 +426,8 @@ struct ArtistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     let name: String
-    /// 专辑 section's tap-through (YTM's artist-page albums): a row opens
-    /// the album page as a sheet over this one.
-    @State private var isAlbumDetailPresented = false
-    @State private var albumDetailName = ""
     /// 相似歌手 shelf's tap-through (YTM's "Fans might also like"): a row
-    /// opens that artist's page as a sheet over this one — the album
-    /// page's artist-link idiom, one host deeper.
+    /// opens that artist's page as a sheet over this one, one host deeper.
     @State private var isSimilarArtistPresented = false
     @State private var similarArtistName = ""
     /// UP主投稿入口（B站空间页的对应物）：sheet 自解析 UP主 mid 并拉
@@ -452,7 +445,6 @@ struct ArtistDetailView: View {
 
     var body: some View {
         let indices = player.artistSongIndices(name)
-        let albumGroups = PlaybackState.albumGroups(albums: indices.map { player.libraryTracks[$0].album })
         let popular = PlaybackState.popularTracks(indices.map { index in
             (index: index, plays: player.playCount(for: player.libraryTracks[index].bvid))
         }, limit: 5)
@@ -585,18 +577,6 @@ struct ArtistDetailView: View {
             } header: {
                 Text("\(indices.count) 首")
             }
-            if albumGroups.count > 1 {
-                // 专辑 (YTM's artist-page albums): this artist's own
-                // releases, same group rows as the library's 专辑 section.
-                Section("专辑") {
-                    ForEach(albumGroups, id: \.name) { group in
-                        LibraryGroupRow(icon: "music.note.list", name: group.name, count: group.count) {
-                            albumDetailName = group.name
-                            isAlbumDetailPresented = true
-                        }
-                    }
-                }
-            }
             if !similarArtistRows.isEmpty {
                 // 相似歌手 (YTM's "Fans might also like"): playlist
                 // co-membership and same-day co-listening around this
@@ -663,12 +643,11 @@ struct ArtistDetailView: View {
             ToolbarItem(placement: .cancellationAction) {
                 // The page-owned stack's one way out: every presentation
                 // site is a sheet, so the environment dismiss closes it
-                // from inside — the album page's 完成 by another door.
+                // from inside — the playlist page's 完成 by another door.
                 Button("完成") { dismiss() }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                // feat 158 the artist page's action menu, the album
-                // page's overflow menu one host over: the plain-text
+                // feat 158 the artist page's action menu: the plain-text
                 // export under an 艺人 header, then the app's own deep
                 // link (youtubemusic://artist?name=) for recipients who
                 // have the app installed.
@@ -690,9 +669,6 @@ struct ArtistDetailView: View {
                 .accessibilityLabel("分享艺人")
                 .disabled(indices.isEmpty)
             }
-        }
-        .sheet(isPresented: $isAlbumDetailPresented) {
-            AlbumDetailView(name: albumDetailName)
         }
         .sheet(isPresented: $isSpaceVideosPresented) {
             NavigationStack {
@@ -730,222 +706,6 @@ struct ArtistDetailView: View {
     }
 }
 
-/// The album page (YTM's album page): the same shape as the artist page —
-/// a big icon hero beside the name and track count, the 播放全部/随机播放/
-/// 加入队列 pills, then every catalog track from that album in catalog order,
-/// and the hero artist's other albums as sibling rows. QueueRow keeps the
-/// generic row menu.
-struct AlbumDetailView: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
-    let name: String
-    /// Artist-link tap-through (YTM's album page): the artist line under
-    /// the runtime opens the artist page as a sheet over this one.
-    @State private var isArtistDetailPresented = false
-    @State private var artistDetailName = ""
-    /// Sibling tap-through (YTM's "more from the artist"): a row opens
-    /// that album's page as a sheet over this one.
-    @State private var isSiblingAlbumPresented = false
-    @State private var siblingAlbumName = ""
-
-    var body: some View {
-        // feat 248 type-check cliff: 248 排序 pills 加入后 body 单表达
-        // 式推断预算炸裂, let 显式注解断开 RHS 与视图树的联合推断
-        // (49823316320), 再配 albumSortPills 抽片。
-        let indices: [Int] = player.albumSongIndices(name)
-        let albumArtist: String? = indices.first.map { player.libraryTracks[$0].artist }
-        // feat 157 the page hosts its own NavigationStack (feat 148's
-        // lesson: all three presentation sites present this page as a
-        // bare sheet, so a page-owned stack is the only host that keeps
-        // the toolbar's overflow menu alive at every call site with zero
-        // call-site changes).
-        NavigationStack {
-        List {
-            Section {
-                HStack(spacing: 16) {
-                    Image(systemName: "music.note.list")
-                        .font(.system(size: 40))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: 92, height: 92)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("专辑")
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
-                        Text(name)
-                            .font(.title3.bold())
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(3)
-                        Text(player.runtimeSummary(indices))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Color.secondary)
-                        if let artist = albumArtist {
-                            // YTM's album-page artist link: the page's one
-                            // way out to the artist side.
-                            Button {
-                                artistDetailName = artist
-                                isArtistDetailPresented = true
-                            } label: {
-                                Text(artist)
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(Color.secondary)
-                            }
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(.vertical, 4)
-            }
-            Section {
-                // Same sideways pills as the artist page; the takeover
-                // plays this album's rows only.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        Button {
-                            Task { await player.playAlbum(name) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "play.fill")
-                                Text("播放全部")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(indices.isEmpty)
-                        Button {
-                            Task { await player.playAlbumShuffled(name) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "shuffle")
-                                Text("随机播放")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(indices.isEmpty)
-                        Button {
-                            Task { await player.appendAlbum(name) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "text.badge.plus")
-                                Text("加入队列")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(indices.isEmpty)
-                        // feat 241 专辑收藏: the album heart (YTM's album-page
-                        // like). Never disabled on an empty album — liking is a
-                        // durable preference that survives the album leaving
-                        // the library, so the pill stays live here.
-                        Button {
-                            player.toggleLikedAlbum(name)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: player.likedAlbumNames.contains(name) ? "heart.fill" : "heart")
-                                Text(player.likedAlbumNames.contains(name) ? "已收藏" : "收藏")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                    }
-                }
-                albumSortPills
-                ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
-                    QueueRow(index: index, icon: "music.note.list", highlightsPlaying: true, isLibraryTrack: true)
-                }
-            } header: {
-                Text("\(indices.count) 首")
-            }
-            // 更多来自 the artist (YTM's album-page siblings): the hero
-            // artist's other releases, each opening its own album page.
-            if let artist = albumArtist {
-                let siblings = player.albumSiblings(name, artist: artist)
-                if !siblings.isEmpty {
-                    Section("更多来自 \(artist)") {
-                        ForEach(siblings, id: \.name) { group in
-                            LibraryGroupRow(icon: "music.note.list", name: group.name, count: group.count) {
-                                siblingAlbumName = group.name
-                                isSiblingAlbumPresented = true
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle(name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                // The page-owned stack's one way out: every presentation
-                // site is a sheet, so the environment dismiss closes it
-                // from inside — the playlist detail's 完成 by another door.
-                Button("完成") { dismiss() }
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                // feat 157 the album page's action menu, the playlist
-                // detail's overflow menu reaching this page: the plain-text
-                // export under an 专辑 header, then the app's own deep link
-                // (youtubemusic://album?name=) for recipients who have the
-                // app installed.
-                Menu {
-                    ShareLink(item: player.albumShareText(name)) {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                    }
-                    ShareLink(item: AppDeepLink.album(name)) {
-                        Label("App 内链接", systemImage: "app")
-                    }
-                    Button {
-                        player.copyAlbumLink(name)
-                    } label: {
-                        Label("复制链接", systemImage: "link")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("分享专辑")
-                .disabled(indices.isEmpty)
-            }
-        }
-        .sheet(isPresented: $isArtistDetailPresented) {
-            ArtistDetailView(name: artistDetailName)
-        }
-        .sheet(isPresented: $isSiblingAlbumPresented) {
-            AlbumDetailView(name: siblingAlbumName)
-        }
-        .appColorScheme()
-        }
-    }
-
-    /// feat 248 专辑页歌曲排序 pills: 与 247 艺人页同族 — nil=「默认」
-    /// 目录原序, 选中态 accent 胶囊, 同真源 albumSongIndices。独立
-    /// var 拆片防 body 单表达式推断超预算。
-    @ViewBuilder
-    private var albumSortPills: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(PlaybackState.LibrarySort.pillCandidates, id: \.self) { candidate in
-                    LibrarySortPill(candidate: candidate,
-                                    isSelected: player.albumSongSort == candidate,
-                                    action: { player.setAlbumSongSort(candidate) })
-                }
-            }
-        }
-    }
-}
-
 /// 排序 pills 的单颗胶囊 (feat 248/249 两页同型): nil 候选显示「默认」,
 /// 选中态 accent 实底白字。抽 struct 把 label 修饰链整体移出使用点 body
 /// 的推断预算——49830373977 两处残崖 (拆 var+锚点常量仍超) 的终局解。
@@ -971,7 +731,7 @@ struct LibrarySortPill: View {
 
 /// One row of the 歌单 detail: tap plays that track, long-press folds it
 /// out of the list (YTM's remove from playlist).
-// MARK: - feat 78 library browse (YTM's Library → Artists/Albums tabs)
+// MARK: - feat 78 library browse (YTM's Library → Artists tab)
 
 /// The library artists browse page (YTM's Library → Artists tab): the
 /// artistGroups rows over the queue in first-seen catalog order, each
@@ -1249,63 +1009,6 @@ struct FavSyncsPage: View {
                 player.harnessFavSyncFire = ""
             }
             #endif
-            .appColorScheme()
-        }
-    }
-}
-
-/// The library albums browse page (YTM's Library → Albums tab): the
-/// albums sibling of the 艺人 page above, tapping through to the album
-/// page with its pills and 更多来自 siblings.
-struct LibraryAlbumsPage: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @State private var albumDetailName = ""
-    @State private var isAlbumDetailPresented = false
-
-    private var groups: [(name: String, count: Int)] {
-        PlaybackState.albumGroups(albums: player.libraryTracks.map(\.album))
-    }
-
-    /// feat 241 已收藏专辑的曲数速查：albumGroups 保证组名唯一，字典
-    /// 安全；收藏的专辑后来从曲库消失时计数落 0，行仍保留（孤儿容忍
-    /// 与点赞页同门）。
-    private var counts: [String: Int] {
-        Dictionary(uniqueKeysWithValues: groups.map { ($0.name, $0.count) })
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if !player.likedAlbumNames.isEmpty {
-                    Section("已收藏") {
-                        ForEach(player.likedAlbumNames, id: \.self) { liked in
-                            LibraryGroupRow(icon: "heart.fill", name: liked, count: counts[liked] ?? 0) {
-                                albumDetailName = liked
-                                isAlbumDetailPresented = true
-                            }
-                        }
-                    }
-                }
-                Section {
-                    ForEach(groups, id: \.name) { group in
-                        LibraryGroupRow(icon: "square.stack", name: group.name, count: group.count) {
-                            albumDetailName = group.name
-                            isAlbumDetailPresented = true
-                        }
-                    }
-                }
-            }
-            .overlay {
-                if groups.isEmpty && player.likedAlbumNames.isEmpty {
-                    ContentUnavailableView("暂无专辑", systemImage: "square.stack",
-                                           description: Text("播放中的曲目会按专辑归到这里"))
-                }
-            }
-            .navigationTitle("专辑")
-            .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $isAlbumDetailPresented) {
-                AlbumDetailView(name: albumDetailName)
-            }
             .appColorScheme()
         }
     }

@@ -166,7 +166,7 @@ private struct RecapRow: View {
 
 /// The library stats page (the account-level statistics surface YTM keeps
 /// behind its account sheet, this app keeps beside the library's cache/
-/// albums/artists row): the same three recap hero cards, then the
+/// artists row): the same three recap hero cards, then the
 /// top-artists ranking and the uncapped top-tracks list. All numbers come
 /// from the pure `ListenStats` layer; rows reuse RecapRow so the rank
 /// chip and count badge stay one visual family with the recap sheet.
@@ -248,22 +248,6 @@ struct LibraryStatsPage: View {
                         .background(PlayerStyle.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
-                    // feat 234 最常听专辑: 与艺人榜同门同契约的折叠榜——
-                    // bvid→专辑名解析后每张专辑一个桶, 同专辑多首的播放
-                    // 次数加总 (纯函数 ListenStats.topAlbums)。
-                    let albums = report.albums
-                    if !albums.isEmpty {
-                        VStack(spacing: 0) {
-                            ForEach(Array(albums.enumerated()), id: \.element.name) { rank, row in
-                                StatsAlbumRow(rank: rank + 1, row: row)
-                                if rank < albums.count - 1 {
-                                    Divider().padding(.leading, 44)
-                                }
-                            }
-                        }
-                        .background(PlayerStyle.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                    }
                     // feat 235 收听次数分布: 四桶深浅分布卡——恰 1 次 / 恰
                     // 2 次 / 3–5 次 / 6 次以上各几首曲子听过 (纯函数
                     // ListenStats.countBuckets), 与概览卡同族的格状卡。
@@ -294,8 +278,8 @@ struct LibraryStatsPage: View {
             .background(PlayerStyle.background.ignoresSafeArea())
             .navigationTitle("统计")
             .navigationBarTitleDisplayMode(.inline)
-            // feat 226 统计 CSV 导出: 文本经系统分享面板出去, 与艺人/
-            // 专辑分享卡同门; 内容真源 listeningReport.csv (listenStatsAllRows
+            // feat 226 统计 CSV 导出: 文本经系统分享面板出去, 与艺人
+            // 分享卡同门; 内容真源 listeningReport.csv (listenStatsAllRows
             // 同链), 空记录也有表头一行。
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -739,38 +723,6 @@ private struct StatsOverviewCard: View {
                 .minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity)
-    }
-}
-
-/// One stats rank row for an artist: the rank chip, the name, and the
-/// aggregated play-count badge — the artists sibling of RecapRow.
-/// feat 234 最常听专辑的行: 与艺人榜行同骨架——名次片 + 专辑名 + 计数
-/// 胶囊, 视觉上与艺人榜同族。
-private struct StatsAlbumRow: View {
-    let rank: Int
-    let row: (name: String, count: Int)
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text("\(rank)")
-                .font(.headline.monospacedDigit())
-                .foregroundStyle(rank <= 3 ? .white : PlayerStyle.muted)
-                .frame(width: 24)
-            Text(row.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Text("\(row.count) 次")
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(PlayerStyle.surface)
-                .clipShape(Capsule())
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
     }
 }
 

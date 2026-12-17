@@ -199,7 +199,6 @@ struct MusicHomeView: View {
         case .liked: SavedTracksPage()
         case .favoritesImport: FavImportPage()
         case .artists: LibraryArtistsPage()
-        case .albums: LibraryAlbumsPage()
         case .stats: LibraryStatsPage()
         case .followings: FollowedArtistsPage()
         case .aliases: AliasesPage()
@@ -215,7 +214,6 @@ struct MusicHomeView: View {
             }
         #endif
         case let .artist(name): ArtistDetailView(name: name)
-        case let .album(name): AlbumDetailView(name: name)
         case let .playlist(name): playerDetailSheet { PlaylistDetailView(name: name) }
         case let .spaceVideos(name, mid): playerDetailSheet {
             // feat 200 详情卡 UP 主直达路由(feat 106 smoke 面共用):
@@ -389,7 +387,7 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
-    /// The tier chip above the album line. With several DASH tiers offered
+    /// The tier chip above the track info line. With several DASH tiers offered
     /// it opens the quality menu (YouTube Music's quality selector) with a
     /// checkmark on the loaded tier and a default escape hatch; otherwise it
     /// is display-only.
@@ -580,26 +578,10 @@ struct MusicHomeView: View {
     private var titleBlock: some View {
         let track = player.track
         return VStack(alignment: .leading, spacing: 4) {
-            // Title row carries YouTube Music's navigable chevron: the
-            // arrow marks the song's album page one tap away.
-            Button {
-                player.presentedSheet = .album(player.track.album)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(player.displayName(for: player.track))
-                        .font(.title2.bold())
-                        .lineLimit(2)
-                    if !player.track.album.isEmpty {
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.bold))
-                            .foregroundStyle(PlayerStyle.muted)
-                    }
-                }
+            Text(player.displayName(for: player.track))
+                .font(.title2.bold())
+                .lineLimit(2)
                 .foregroundStyle(.white)
-            }
-            .buttonStyle(.plain)
-            .disabled(player.track.album.isEmpty)
-            .accessibilityHint(player.track.album.isEmpty ? "" : "打开专辑")
             // The artist name is a tappable link (YTM's artist page): one
             // tap opens the artist's own page.
             Button {
@@ -643,7 +625,7 @@ struct MusicHomeView: View {
         showsTrackDetails = expanded
     }
 
-    /// The player page's secondary link rows (album / 合集 / 分P /
+    /// The player page's secondary link rows (合集 / 分P /
     /// 相关推荐 / radio state). YTM's collapsed player keeps the title
     /// block down to title + artist only — every deeper link lives in the
     /// song menu or below the fold — so these rows moved out of
@@ -1554,16 +1536,6 @@ struct SmokeFireGates: ViewModifier {
                 player.harnessFirstListenFired = fire
                 player.harnessFirstListenOut = player.harnessFirstListenOutcome(fire)
                 player.harnessFirstListenFire = ""
-            }
-            .onChange(of: player.harnessAlbumsFire) { _, fire in
-                // 234 火种同门:「abshot」/「abone」对 listenStatsAlbums 真源
-                // 判形状, 写 Out=ab:张:顶。挂根层——探针不开页也能命中
-                // (211/226/227/228/229/230/231/232/233 同门)。Fired 回显后同
-                // 刻清空防重复。
-                guard !fire.isEmpty else { return }
-                player.harnessAlbumsFired = fire
-                player.harnessAlbumsOut = player.harnessAlbumsOutcome(fire)
-                player.harnessAlbumsFire = ""
             }
             .onChange(of: player.harnessCountFire) { _, fire in
                 // 235 火种同门:「cbshot」/「cbone」对 listenStatsCountBuckets

@@ -1510,25 +1510,12 @@ struct PlaybackState {
         return body.isEmpty ? "歌单「\(name)」" : "歌单「\(name)」\n" + body
     }
 
-    /// Album share text (feat 157, the album page's sibling of the
+    /// Artist share text (feat 158, the artist page's sibling of the
     /// playlist share): the same numbered "title - artist" export with a
     /// 「name」 header — only the header's kind word differs, so a
-    /// receiving friend reads 专辑 instead of 歌单. An empty album
+    /// receiving friend reads 艺人 instead of 歌单. An empty artist
     /// shares the header alone. Pure so the core test layer pins the
     /// layout next to its playlist sibling.
-    static func albumShareText(name: String, rows: [(title: String, artist: String)]) -> String {
-        let body = rows.enumerated().map { index, row in
-            "\(index + 1). \(row.title) - \(row.artist)"
-        }.joined(separator: "\n")
-        return body.isEmpty ? "专辑「\(name)」" : "专辑「\(name)」\n" + body
-    }
-
-    /// Artist share text (feat 158, the artist page's sibling of the
-    /// album share): the same numbered "title - artist" export with a
-    /// 「name」 header — only the header's kind word differs, so a
-    /// receiving friend reads 艺人 instead of 专辑. An empty artist
-    /// shares the header alone. Pure so the core test layer pins the
-    /// layout next to its album sibling.
     static func artistShareText(name: String, rows: [(title: String, artist: String)]) -> String {
         let body = rows.enumerated().map { index, row in
             "\(index + 1). \(row.title) - \(row.artist)"
@@ -1695,22 +1682,6 @@ struct PlaybackState {
             counts[name, default: 0] += 1
         }
         return order.map { (name: $0, count: counts[$0] ?? 0) }
-    }
-
-    /// 库的专辑 rows (YTM's library albums tab): the same grouping over
-    /// album names. Pure so the core test layer pins the grouping.
-    static func albumGroups(albums: [String]) -> [(name: String, count: Int)] {
-        artistGroups(artists: albums)
-    }
-
-    /// The album page's sibling rows (YTM's "more from the artist"): the
-    /// same grouping with the page's own album folded out, matched
-    /// case-insensitively like albumIndices so a differently cased twin
-    /// still disappears. Pure so the core test layer pins the exclusion.
-    static func otherAlbumGroups(albums: [String], excluding name: String) -> [(name: String, count: Int)] {
-        albumGroups(albums: albums).filter {
-            $0.name.localizedCaseInsensitiveCompare(name) != .orderedSame
-        }
     }
 
     /// The playlists page's grouping partition (YTM's playlist folders):

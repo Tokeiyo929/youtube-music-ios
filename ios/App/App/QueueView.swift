@@ -776,11 +776,10 @@ struct QueueRow: View {
     @State private var isRowPlaylistPromptPresented = false
     @State private var rowPlaylistName = ""
     @State private var playlistItem: DemoTrack?
-    // The track menu's navigation (YTM's 查看艺人/查看专辑): the sheets
-    // present from the row itself, so every host (queue, library,
-    // playlist, artist and album pages) gets the entries for free.
+    // The track menu's navigation (YTM's 查看艺人): the sheet presents
+    // from the row itself, so every host (queue, library, playlist and
+    // artist pages) gets the entry for free.
     @State private var isRowArtistPresented = false
-    @State private var isRowAlbumPresented = false
     // feat 67 行级重命名 prompt (歌单重命名的 row-local 同款): the alias
     // edit lives on the row itself, so every host page gets it for free.
     @State private var isRowRenamePresented = false
@@ -855,9 +854,6 @@ struct QueueRow: View {
         }
         .sheet(isPresented: $isRowArtistPresented) {
             ArtistDetailView(name: item.artist)
-        }
-        .sheet(isPresented: $isRowAlbumPresented) {
-            AlbumDetailView(name: item.album)
         }
     }
 
@@ -1049,13 +1045,6 @@ struct QueueRow: View {
                       systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
             }
             .disabled(cached || downloading)
-        }
-        if !item.album.isEmpty {
-            Button {
-                isRowAlbumPresented = true
-            } label: {
-                Label("查看专辑", systemImage: "music.note.list")
-            }
         }
         Button {
             isRowArtistPresented = true

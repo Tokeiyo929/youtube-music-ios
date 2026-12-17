@@ -36,7 +36,6 @@ enum SplitSidebar {
 struct DemoTrack {
     let title: String
     let artist: String
-    let album: String
     let artworkURL: URL
     let lyrics: [LyricLine]
     var bilibiliURL: URL
@@ -53,7 +52,6 @@ struct DemoTrack {
     static let bilibiliSample = DemoTrack(
         title: "金玉良缘 DJ 降调版",
         artist: "守家老锤石",
-        album: "国风大慢摇",
         artworkURL: URL(string: "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80")!,
         lyrics: [
             LyricLine(time: "0:00", text: "就算是天定的良缘"),
@@ -107,13 +105,12 @@ struct DemoTrack {
 /// Old queue snapshots can still carry the prototype's media URLs. Codable
 /// ignores those keys because streams now resolve from bvid and cid.
 extension DemoTrack: Codable {
-    private enum CodingKeys: String, CodingKey { case title, artist, album, artworkURL, lyrics, lyricsTranslation, bilibiliURL, bvid, cid, duration, version }
+    private enum CodingKeys: String, CodingKey { case title, artist, artworkURL, lyrics, lyricsTranslation, bilibiliURL, bvid, cid, duration, version }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         title = try c.decode(String.self, forKey: .title)
         artist = try c.decode(String.self, forKey: .artist)
-        album = try c.decode(String.self, forKey: .album)
         // 历史 worker/缓存快照可能存 http:// 或 //i0.hdslb.com 形状; 统一升
         // https——ATS 拦明文 http, 不归一真机封面永远空, URLCache 也救不了。
         let picText = try c.decode(String.self, forKey: .artworkURL)
@@ -249,19 +246,6 @@ enum ListenStats {
         var sums: [String: Int] = [:]
         for (bvid, count) in tally where count > 0 {
             if let artist = artists[bvid] { sums[artist, default: 0] += count }
-        }
-        return sums.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
-            .map { (name: $0.key, count: $0.value) }
-    }
-
-    /// feat 234 最常听专辑: bvid→专辑名解析后按专辑聚合播放计数, 同一张
-    /// 专辑里的多首歌的播放次数折叠进一个桶。解析走 bvid→album 映射, 所
-    /// 以曲库已经不认识的 bvid 不落位也不进「未知专辑」桶 (与 topArtists
-    /// 同契约)。最重在前; 并列按专辑名排序保证跨启动确定序。
-    static func topAlbums(_ tally: [String: Int], albums: [String: String]) -> [(name: String, count: Int)] {
-        var sums: [String: Int] = [:]
-        for (bvid, count) in tally where count > 0 {
-            if let album = albums[bvid] { sums[album, default: 0] += count }
         }
         return sums.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
             .map { (name: $0.key, count: $0.value) }
@@ -708,61 +692,6 @@ enum LocalLikeStore {
         defaults.removeObject(forKey: storageKey)
         defaults.removeObject(forKey: titlesKey)
         defaults.removeObject(forKey: syncedKey)
-    }
-}
-
-/// feat 241 专辑收藏 (YTM 已点赞专辑): the same device-side persistence
-/// family as LocalLikeStore, keyed by album name instead of bvid — an
-/// album here is a derived grouping (PlaybackState.albumGroups over the
-/// library's album field), so the store holds bare names and stale
-/// entries (an album later removed from the library) stay listed with a
-/// zero count, mirroring the liked-songs orphan-row tolerance.
-enum LocalLikedAlbumStore {
-    static let storageKey = "local_liked_albums"
-
-    static func isLiked(_ name: String, defaults: UserDefaults = .standard) -> Bool {
-        likedNames(defaults: defaults).contains(name)
-    }
-
-    /// 收藏的纯函数：空白名不收（与 LocalLikeStore 的 add 同门），新名
-    /// 置顶（最新收藏在最上，与点赞页同序），重复收藏不挪位。
-    static func upserting(_ name: String, into names: [String]) -> [String] {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return names }
-        if names.first == trimmed { return names }
-        return [trimmed] + names.filter { $0 != trimmed }
-    }
-
-    /// 取消收藏的纯函数：缺席名原样返回，重放一次移出不炸不碰邻行。
-    static func removing(_ name: String, from names: [String]) -> [String] {
-        guard names.contains(name) else { return names }
-        var names = names
-        names.removeAll { $0 == name }
-        return names
-    }
-
-    /// 有序读：新收藏在前，防御外界写坏的空串条目不落行。
-    static func likedNames(defaults: UserDefaults = .standard) -> [String] {
-        (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty }
-    }
-
-    /// Flips the album's heart and reports the new state. No-op flips
-    /// (blank name) leave the store untouched and report "not liked".
-    @discardableResult
-    static func toggle(_ name: String, defaults: UserDefaults = .standard) -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        let names = likedNames(defaults: defaults)
-        let wasLiked = names.contains(trimmed)
-        let updated = wasLiked ? removing(trimmed, from: names) : upserting(trimmed, into: names)
-        guard updated != names else { return wasLiked }
-        defaults.set(updated, forKey: storageKey)
-        return !wasLiked
-    }
-
-    /// 清空(测试入口防御用)。
-    static func clearAll(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: storageKey)
     }
 }
 
@@ -2285,7 +2214,6 @@ enum LocalImportPlan {
         DemoTrack(
             title: row.title,
             artist: row.artist,
-            album: "",
             artworkURL: blankArtwork,
             lyrics: [],
             bilibiliURL: blankLink,
@@ -3567,7 +3495,6 @@ struct ListeningReport {
     let listeningDays: Int?
     let uniqueTracks: Int
     let artists: [(name: String, count: Int)]
-    let albums: [(name: String, count: Int)]
     let countBuckets: [Int]
     let allRows: [Row]
 
@@ -3599,7 +3526,6 @@ struct ListeningReport {
         listeningDays = ListenStats.listeningDays(history: history, today: now)
         uniqueTracks = ListenStats.uniqueTracks(counts)
         artists = ListenStats.topArtists(counts, artists: tracks.mapValues(\.artist))
-        albums = ListenStats.topAlbums(counts, albums: tracks.mapValues(\.album))
         countBuckets = ListenStats.countBuckets(counts)
         allRows = ListenStats.topTracks(counts, limit: counts.count).map {
             Self.row($0, track: tracks[$0.bvid])
@@ -3653,14 +3579,9 @@ enum WidgetCommand: Equatable {
     /// 契约）；匹配不到的歌单是 presentedSheet 的既有语义，不
     /// 在 URL 层另设防。
     case openPlaylist(name: String)
-    /// feat 157 专辑深链: youtubemusic://album?name=X 落专辑详情
-    /// sheet（presentedSheet 的 .album 面，播放页标题行已是同一落点）。
-    /// name 只守非空（同 playlist 契约）；匹配不到的专辑是
-    /// presentedSheet 的既有语义，不在 URL 层另设防。
-    case openAlbum(name: String)
     /// feat 158 艺人深链: youtubemusic://artist?name=X 落艺人详情
-    /// sheet（presentedSheet 的 .artist 面，专辑页/播放页艺人行同落点）。
-    /// name 只守非空（同 album 契约）；匹配不到的艺人是
+    /// sheet（presentedSheet 的 .artist 面，播放页艺人行同落点）。
+    /// name 只守非空（同 playlist 契约）；匹配不到的艺人是
     /// presentedSheet 的既有语义，不在 URL 层另设防。
     case openArtist(name: String)
     /// feat 159 合集深链: youtubemusic://season?bvid=BV 落合集详情
@@ -3678,7 +3599,6 @@ enum WidgetCommand: Equatable {
     static let commandHost = "command"
     static let trackHost = "track"
     static let playlistHost = "playlist"
-    static let albumHost = "album"
     static let artistHost = "artist"
     static let seasonHost = "season"
     static let sourceHost = "source"
@@ -3737,21 +3657,9 @@ enum WidgetCommand: Equatable {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let name, !name.isEmpty else { return nil }
             return .openPlaylist(name: name)
-        case albumHost:
-            // feat 157 专辑深链: the name query value is the whole
-            // command — the same non-empty-only contract as playlist. A
-            // missing or empty value parses nil = front-only; resolving
-            // the name against the library stays the model layer's job.
-            let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?
-                .first { $0.name.lowercased() == "name" }?
-                .value?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let name, !name.isEmpty else { return nil }
-            return .openAlbum(name: name)
         case artistHost:
             // feat 158 艺人深链: the name query value is the whole
-            // command — the same non-empty-only contract as album. A
+            // command — the same non-empty-only contract as playlist. A
             // missing or empty value parses nil = front-only; resolving
             // the name against the library stays the model layer's job.
             let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -3862,19 +3770,8 @@ enum AppDeepLink {
         return components.url!
     }
 
-    /// youtubemusic://album?name=<名>——feat 157 的专辑详情出站面，
-    /// 与 playlist 构造器同形：CJK 由 URLComponents 自动 percent 编码，
-    /// parse 侧解码+trim，往返净效果一致。
-    static func album(_ name: String) -> URL {
-        var components = URLComponents()
-        components.scheme = WidgetCommand.scheme
-        components.host = WidgetCommand.albumHost
-        components.queryItems = [URLQueryItem(name: "name", value: name)]
-        return components.url!
-    }
-
     /// youtubemusic://artist?name=<名>——feat 158 的艺人详情出站面，
-    /// 与 album 构造器同形：CJK 由 URLComponents 自动 percent 编码，
+    /// 与 playlist 构造器同形：CJK 由 URLComponents 自动 percent 编码，
     /// parse 侧解码+trim，往返净效果一致。
         static func artist(_ name: String) -> URL {
             var components = URLComponents()
@@ -3926,14 +3823,13 @@ enum KeyboardRoute {
 
 /// feat 119 Spotlight 曲库索引: how a system-search hit maps back into
 /// the app. feat 94's donation keys items by plain bvid, so an unprefixed
-/// identifier stays a track; the catalog extensions (playlists, albums,
+/// identifier stays a track; the catalog extensions (playlists,
 /// artists) carry a kind prefix. Pure string work so the core pins can
 /// hold the scheme without CoreSpotlight in the core compile.
 enum SpotlightRoute {
     enum Target: Equatable {
         case track(bvid: String)
         case playlist(String)
-        case album(String)
         case artist(String)
     }
 
@@ -3942,7 +3838,7 @@ enum SpotlightRoute {
     static func route(_ identifier: String) -> Target? {
         let trimmed = identifier.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
-        for (prefix, make) in [("playlist:", Target.playlist), ("album:", Target.album), ("artist:", Target.artist)] {
+        for (prefix, make) in [("playlist:", Target.playlist), ("artist:", Target.artist)] {
             if trimmed.hasPrefix(prefix) {
                 let name = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { return nil }
@@ -4001,7 +3897,6 @@ enum SpotlightCatalog {
         var tracks: [DemoTrack] = []
         var playlists: [(name: String, count: Int)] = []
         var likedCount = 0
-        var albums: [String] = []
         var artists: [String] = []
     }
 
@@ -4015,7 +3910,7 @@ enum SpotlightCatalog {
         for track in snapshot.tracks {
             guard !track.bvid.isEmpty, !seenBvids.contains(track.bvid) else { continue }
             seenBvids.insert(track.bvid)
-            let subtitle = track.album.isEmpty ? track.artist : "\(track.artist) · \(track.album)"
+            let subtitle = track.artist
             out.append(Entry(identifier: track.bvid, title: track.title, subtitle: subtitle, kind: "audio"))
         }
         for playlist in snapshot.playlists where !playlist.name.isEmpty {
@@ -4025,11 +3920,6 @@ enum SpotlightCatalog {
         if snapshot.likedCount > 0 {
             out.append(Entry(identifier: "playlist:喜欢的歌曲", title: "喜欢的歌曲",
                              subtitle: "\(snapshot.likedCount) 首", kind: "playlist"))
-        }
-        var seenAlbums = Set<String>()
-        for album in snapshot.albums where !album.isEmpty && !seenAlbums.contains(album) {
-            seenAlbums.insert(album)
-            out.append(Entry(identifier: "album:\(album)", title: album, subtitle: "专辑", kind: "album"))
         }
         var seenArtists = Set<String>()
         for artist in snapshot.artists where !artist.isEmpty && !seenArtists.contains(artist) {
