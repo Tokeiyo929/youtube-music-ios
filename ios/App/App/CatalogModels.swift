@@ -3771,20 +3771,21 @@ enum AppDeepLink {
 /// to the very playback entries the buttons, remote commands and
 /// shortcuts already drive; no keyboard-specific queue is derived.
 enum KeyboardAction: Equatable {
-    case playPause, seekBack, seekForward, skipPrevious, skipNext
+    case playPause, skipPrevious, skipNext
     case toggleRepeat, toggleShuffle, toggleQueue
 }
 
 enum KeyboardRoute {
     /// YTM web's shortcut map, minus mute (the app has no mute surface).
     /// Letters lower-case before matching: SwiftUI delivers the shifted
-    /// glyphs as "J"/"L" with the shift flag set, and the flag — not the
-    /// glyph case — is what separates seek from skip.
+    /// glyphs as "J"/"L" with the shift flag set. The flag gates skip —
+    /// unshifted j/l resolve to nothing now the ±10s seek arms are gone
+    /// (feat 258 family removal).
     static func action(forKey key: String, shift: Bool) -> KeyboardAction? {
         switch key.lowercased() {
         case " ", "k": return .playPause
-        case "j": return shift ? .skipPrevious : .seekBack
-        case "l": return shift ? .skipNext : .seekForward
+        case "j": return shift ? .skipPrevious : nil
+        case "l": return shift ? .skipNext : nil
         case "r": return .toggleRepeat
         case "s": return .toggleShuffle
         case "q": return .toggleQueue

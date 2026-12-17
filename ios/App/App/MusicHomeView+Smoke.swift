@@ -1444,12 +1444,6 @@ extension MusicHomeView {
             // 门走 256 restored marker, finishSmoke 单点兜底随本窗完成路径。
             print("HARNESS playlistSortProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistSortProbe() }
-        }, seekButtonsProbe: {
-            // 258-seek-buttons (feat 258 可见跳秒) 尾窗: 257 承接链尾。5d96cf8
-            // 落了分发与本体却漏接本闭包(参数走默认 {}),core 车道连红盖过烟道
-            // 从未暴露——车道失败顺序掩盖接线缺口的判例再添一枚。
-            print("HARNESS seekButtonsProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSeekButtonsProbe() }
         }, groupResetProbe: {
             // 259-group-reset (feat 259 分组顺序恢复默认) 尾窗: 258 承接链尾。
             print("HARNESS groupResetProbe fired"); fflush(stdout)
@@ -10212,8 +10206,8 @@ extension MusicHomeView {
             player.note("playlist sort probe seed short rows=\(seeded)")
             print("HARNESS playlistSortProbe: seed short=\(seeded), parking chain"); fflush(stdout)
             TestHarness.writeMarker(mode: "smoke", name: "257-playlist-sort-restored")
-            // 链尾 finishSmoke 已移交 258-seek-buttons: parking 分支不再
-            // 兜底 (摘调用不是写注释, fa90ceb 教训)。
+            // 链尾 finishSmoke 已移交后续尾窗: parking 分支不再兜底
+            // (摘调用不是写注释, fa90ceb 教训)。
             return
         }
         // 拍1: 排序面——setPlaylistSort 走菜单 Binding 同一真路径, 键
@@ -10255,73 +10249,8 @@ extension MusicHomeView {
         player.note("playlist sort probe restored key=\(restoredKey.rawValue) ok=\(restoredOK)")
         print("HARNESS playlistSortProbe: restored key=\(restoredKey.rawValue) lists=\(player.playlists.count)/\(preCount) ok=\(restoredOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "257-playlist-sort-restored")
-        // 链尾 finishSmoke 已移交 258-seek-buttons (摘调用不是写注释,
-        // fa90ceb 教训: 注释写了移交但代码没摘=抢跑杀链)。
-    }
-
-    /// 258-seek-buttons (feat 258 可见跳秒) 尾窗: 257 承接链尾。播放页
-    /// 进度条两侧 ±10s 跳秒按钮净零双拍——免挂流 (harnessShowSampleHead
-    /// 同步 track+resetTimeline, 不挂流不赌 CDN 骰), 呈现 player sheet 后
-    /// 走按钮接线同一 seekRelative 真路径: 拍1 快进 10s (位置前移 ~10s),
-    /// 拍2 快退 10s (0 点快退被 seekRelative 的 abs>0.001 门静默吞, 倒序
-    /// 拍必须骑在 +10 之后), 位置判据 note 走截图面。位置是会话态, 还原
-    /// =queue 回预态+sheet 关。门走 257 restored marker, finishSmoke
-    /// 单点兜底随本窗完成路径。
-    func runSeekButtonsProbe() async {
-        // 链门: 257 的 restored marker (双门分离契约, 不吃前一窗 ack)。
-        print("HARNESS seekButtonsProbe: waiting for 257 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("257-playlist-sort-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        // 免挂流腿: 快照预态 → 样例头 (同步 track 侧) → 呈现 player sheet
-        // (playbackControls 的 ±10s 跳秒按钮是本窗宿主面)。
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        let preTrack = player.track
-        player.harnessShowSampleHead()
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.isPlayerPresented = true
-        try? await Task.sleep(nanoseconds: 2_500_000_000)
-        // 拍1: 快进 10s——按钮接线 player.seekRelative(10), 位置应前移 ~10s。
-        let before1 = player.livePlaybackSeconds
-        player.seekRelative(10)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let after1 = player.livePlaybackSeconds
-        let fwdOK = after1 - before1 > 5
-        player.note("seek buttons probe fwd before=\(before1) after=\(after1) ok=\(fwdOK)")
-        print("HARNESS seekButtonsProbe: fwd before=\(before1) after=\(after1) ok=\(fwdOK), marker 1"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "258-seek-buttons")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("258-seek-buttons") { cont.resume() }
-        }
-        // 拍2: 快退 10s——0 点快退被 seekRelative 的 abs 门静默吞, 倒序拍
-        // 必须骑在 +10 之后 (当前位 ~10s+, -10 有真实位移可证)。
-        let before2 = player.livePlaybackSeconds
-        player.seekRelative(-10)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let after2 = player.livePlaybackSeconds
-        let rewOK = after2 - before2 < -5
-        player.note("seek buttons probe rew before=\(before2) after=\(after2) ok=\(rewOK)")
-        print("HARNESS seekButtonsProbe: rew before=\(before2) after=\(after2) ok=\(rewOK), marker 2"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "258-seek-buttons-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("258-seek-buttons-2") { cont.resume() }
-        }
-        // 还原净零: sheet 关 → 队列回预态。
-        player.isPlayerPresented = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let restoredOK = player.isPlayerPresented == false && player.queue.count == preRows.count
-        player.note("seek buttons probe restored ok=\(restoredOK)")
-        print("HARNESS seekButtonsProbe: restored presented=\(player.isPlayerPresented) ok=\(restoredOK)"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "258-seek-buttons-restored")
-        // finishSmoke 单点兜底已移交 259 (摘调用不是写注释)。
+        // 链尾 finishSmoke 已移交后续尾窗 (摘调用不是写注释, fa90ceb
+        // 教训: 注释写了移交但代码没摘=抢跑杀链)。
     }
 
     // 259-group-reset: 分组顺序恢复默认的净零探测 (84 模板)。84 的复原面
@@ -10329,12 +10258,12 @@ extension MusicHomeView {
     // contextMenu 的「恢复默认顺序」用户脸——probe 走 model 同一真路径
     // (movePlaylistGroup 铺自定义序 → resetPlaylistGroupOrder 清回默认),
     // 截图面呈现队列 sheet 底部歌单段分组块回默认排布。还原删两 probe
-    // 歌单+队列回快照; 门走 258 restored marker (双门分离), finishSmoke
+    // 歌单+队列回快照; 门走 257 restored marker (双门分离), finishSmoke
     // 单点兜底随本窗完成路径 (停车分支同样收链)。
     func runGroupResetProbe() async {
-        print("HARNESS groupResetProbe: waiting for 258 restored"); fflush(stdout)
+        print("HARNESS groupResetProbe: waiting for 257 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("258-seek-buttons-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("257-playlist-sort-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense (跨 launch 残留铁律): leftover probe lists would
         // re-enter the legs with orphan bindings, and a crashed run's

@@ -132,7 +132,6 @@ struct CorePlaybackTests {
         likedPageChecks()
         songMatchHistoryChecks()
         historyRewriteChecks()
-        doubleTapCoverChecks()
         brightnessDragChecks()
         volumeDragChecks()
         videoZoomChecks()
@@ -4760,17 +4759,6 @@ struct CorePlaybackTests {
         precondition(SongMatchHistoryStore.ordered(defaults: defaults).isEmpty, "clearAll empties the table")
     }
 
-    /// Double-tap artwork (PlaybackState.doubleTapCoverAction): the mode
-    /// gate owns the routing — the audio cover likes from either half
-    /// (position-blind), video mode keeps the seek split, left back and
-    /// right forward.
-    static func doubleTapCoverChecks() {
-        precondition(PlaybackState.doubleTapCoverAction(isAudio: true, inLeftHalf: true) == .like, "the audio cover likes from the left half")
-        precondition(PlaybackState.doubleTapCoverAction(isAudio: true, inLeftHalf: false) == .like, "the audio cover likes from the right half too — like is position-blind")
-        precondition(PlaybackState.doubleTapCoverAction(isAudio: false, inLeftHalf: true) == .seekBack, "the video surface keeps the left-half rewind")
-        precondition(PlaybackState.doubleTapCoverAction(isAudio: false, inLeftHalf: false) == .seekForward, "the video surface keeps the right-half forward jump")
-    }
-
     /// 86's brightness drag (Bilibili's 左半纵向滑动): the gate needs the
     /// stage's left half with vertical dominance — the right half belongs
     /// to seek taps, a horizontal-dominant stroke belongs to the skip
@@ -7760,10 +7748,10 @@ struct CorePlaybackTests {
                      "space toggles playback")
         precondition(KeyboardRoute.action(forKey: "k", shift: false) == .playPause,
                      "k is YTM's second toggle key")
-        precondition(KeyboardRoute.action(forKey: "j", shift: false) == .seekBack,
-                     "j seeks back 10s")
-        precondition(KeyboardRoute.action(forKey: "l", shift: false) == .seekForward,
-                     "l seeks forward 10s")
+        precondition(KeyboardRoute.action(forKey: "j", shift: false) == nil,
+                     "unshifted j resolves to nothing — the seek arm is gone")
+        precondition(KeyboardRoute.action(forKey: "l", shift: false) == nil,
+                     "unshifted l resolves to nothing — the seek arm is gone")
         precondition(KeyboardRoute.action(forKey: "j", shift: true) == .skipPrevious,
                      "shift+j skips to the previous track")
         precondition(KeyboardRoute.action(forKey: "l", shift: true) == .skipNext,
@@ -7780,8 +7768,8 @@ struct CorePlaybackTests {
                      "an upper-case J still routes by the shift flag")
         precondition(KeyboardRoute.action(forKey: "L", shift: true) == .skipNext,
                      "an upper-case L still routes by the shift flag")
-        // Shift is irrelevant on the non-j/l keys: the flag only means
-        // something where seek and skip share one letter.
+        // Unshifted j/l resolve to nil (the ±10s seek arms died with feat
+        // 258); the shift flag now only gates skip on the shared letters.
         precondition(KeyboardRoute.action(forKey: "r", shift: true) == .toggleRepeat,
                      "shift+r keeps the repeat cycle")
         precondition(KeyboardRoute.action(forKey: "x", shift: false) == nil,

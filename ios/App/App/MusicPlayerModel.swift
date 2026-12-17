@@ -2437,8 +2437,6 @@ final class MusicPlayerModel {
     func handleKeyboard(_ action: KeyboardAction) {
         switch action {
         case .playPause: togglePlayback()
-        case .seekBack: seekRelative(-10)
-        case .seekForward: seekRelative(10)
         case .skipPrevious: Task { await skipBackward() }
         case .skipNext: Task { await skipForward() }
         case .toggleRepeat: cycleRepeatMode()
@@ -6278,18 +6276,6 @@ final class MusicPlayerModel {
         if !isPlaying { togglePlayback() }
     }
 
-    /// Double-tap artwork seek (YouTube Music's video gesture): taps on the
-    /// left half rewind 10 seconds, right half jump 10 seconds forward.
-    /// Clamped at both ends; paused playback just moves the playhead.
-    func seekRelative(_ seconds: Double) {
-        guard duration > 0, seconds.isFinite else { return }
-        let origin = livePlaybackSeconds
-        let next = PlaybackState.scrubTarget(elapsed: origin, offset: seconds, duration: duration)
-        guard abs(next - origin) > 0.001 else { return }
-        seek(to: next)
-        note("seek \(seconds > 0 ? "+" : "")\(Int(seconds))s")
-    }
-
     /// Lyrics calibration readout: an uncalibrated track shows the neutral
     /// word, a calibrated one the signed seconds. ASCII digits only.
     var lyricOffsetLabel: String {
@@ -7008,18 +6994,6 @@ extension MusicPlayerModel {
             return .success
         }
         syncNextTrackCommand()
-        // Lock-screen and headphone ±10s: the same clip the double-tap
-        // artwork gesture drives, so headphone wearers get the nudge too.
-        center.skipForwardCommand.preferredIntervals = [10]
-        center.skipForwardCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.seekRelative(10) }
-            return .success
-        }
-        center.skipBackwardCommand.preferredIntervals = [10]
-        center.skipBackwardCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.seekRelative(-10) }
-            return .success
-        }
         // Lock-screen and headphone thumb (Apple Music's feedback row):
         // like toggles the playing track.
         center.likeCommand.addTarget { [weak self] _ in

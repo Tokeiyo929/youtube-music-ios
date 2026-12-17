@@ -1220,18 +1220,8 @@ struct MusicHomeView: View {
 
     private func playbackControls(compact: Bool) -> some View {
         VStack(spacing: 2) {
-            // feat 258 可见跳秒 (YTM 的 on-screen skip face): 夹持进度条
-            // 两侧, 接线既有 seekRelative——锁屏/耳机 skip command、视频
-            // 封面双击、iPad 键盘、滑杆 accessibility 四条不可见面同源。
-            // 无时长面置灰, seekRelative 内部 duration guard 同门。
-            HStack(spacing: 4) {
-                controlButton("gobackward.10", label: "快退 10 秒", active: player.duration > 0, iconSize: 18) { player.seekRelative(-10) }
-                    .disabled(player.duration == 0)
-                ScrubSlider(model: player)
-                controlButton("goforward.10", label: "快进 10 秒", active: player.duration > 0, iconSize: 18) { player.seekRelative(10) }
-                    .disabled(player.duration == 0)
-            }
-            .padding(.horizontal, PlayerStyle.sidePadding)
+            ScrubSlider(model: player)
+                .padding(.horizontal, PlayerStyle.sidePadding)
             HStack(spacing: 0) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                     .accessibilityValue(player.isShuffle ? "开启" : "关闭")
@@ -1310,8 +1300,6 @@ private struct KeyboardProxy: View {
         Group {
             proxy(" ", action: .playPause)
             proxy("k", action: .playPause)
-            proxy("j", action: .seekBack)
-            proxy("l", action: .seekForward)
             proxy("j", modifiers: .shift, action: .skipPrevious)
             proxy("l", modifiers: .shift, action: .skipNext)
             proxy("r", action: .toggleRepeat)

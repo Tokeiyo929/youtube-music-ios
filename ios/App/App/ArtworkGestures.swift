@@ -36,15 +36,14 @@ struct ArtworkGestures: View {
             .exclusively(before: TapGesture())
             .onEnded { gesture in
                 switch gesture {
-                case .first(let tap):
-                    switch PlaybackState.doubleTapCoverAction(isAudio: mode == .audio,
-                                                              inLeftHalf: tap.location.x < size.width / 2) {
-                    case .like:
+                case .first:
+                    // 73's double-tap: audio mode likes the playing track
+                    // position-blind; video mode resolves to nothing now the
+                    // ±10s seek arms are gone (feat 258 family removal).
+                    if mode == .audio {
                         let wasLiked = player.isLiked
                         player.doubleTapLike()
                         if wasLiked { Haptics.tap() } else { Haptics.success() }
-                    case .seekBack: player.seekRelative(-10)
-                    case .seekForward: player.seekRelative(10)
                     }
                 case .second:
                     if mode == .audio { player.isCoverZoomPresented = true }

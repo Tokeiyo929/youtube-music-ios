@@ -1139,22 +1139,6 @@ struct PlaybackState {
         return plan
     }
 
-    /// 73's double-tap on the now-playing artwork: audio mode likes the
-    /// playing track no matter which half was tapped, while video mode
-    /// keeps YouTube Music's double-tap seek, the left half rewinding 10
-    /// seconds and the right jumping 10 forward. The mode gate is what
-    /// lets both gestures share the artwork without colliding. Pure so
-    /// the core test layer pins the routing.
-    enum DoubleTapCoverAction: Equatable {
-        case like
-        case seekBack
-        case seekForward
-    }
-
-    static func doubleTapCoverAction(isAudio: Bool, inLeftHalf: Bool) -> DoubleTapCoverAction {
-        isAudio ? .like : (inLeftHalf ? .seekBack : .seekForward)
-    }
-
     /// 86's brightness drag (Bilibili's 视频封面左半纵向滑动): a drag
     /// qualifies only from the stage's left half with vertical dominance,
     /// so 73's horizontal skip (which guards dx > dy at its own end) and

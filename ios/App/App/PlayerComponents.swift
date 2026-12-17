@@ -263,13 +263,6 @@ struct ScrubSlider: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("播放进度")
             .accessibilityValue(PlaybackState.clockText(fraction * model.duration))
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: model.seekRelative(10)
-                case .decrement: model.seekRelative(-10)
-                @unknown default: break
-                }
-            }
         }
         .frame(height: touchHeight)
     }
