@@ -109,6 +109,25 @@ struct HistoryPage: View {
                 if !isSelecting {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
+                            // 270: YTM history play-all — the page's whole
+                            // recency list (orphans folded by the pure plan)
+                            // becomes the queue, in newest-first order or
+                            // seeded-shuffled. Closed on fire so the takeover
+                            // surfaces the player immediately.
+                            Button {
+                                Task { await player.playHistoryAll(shuffle: false) }
+                                dismiss()
+                            } label: {
+                                Label("播放全部", systemImage: "play.circle")
+                            }
+                            .disabled(entries.isEmpty)
+                            Button {
+                                Task { await player.playHistoryAll(shuffle: true) }
+                                dismiss()
+                            } label: {
+                                Label("随机播放全部", systemImage: "shuffle")
+                            }
+                            .disabled(entries.isEmpty)
                             Toggle("暂停记录最近播放", isOn: Binding(
                                 get: { player.isWatchHistoryPaused },
                                 set: { player.setWatchHistoryPaused($0) }

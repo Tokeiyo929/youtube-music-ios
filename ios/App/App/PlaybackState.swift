@@ -1011,6 +1011,18 @@ struct PlaybackState {
         return out
     }
 
+    /// 历史页「播放全部」(YTM history play-all, feat 270): 历史 bvid 键按
+    /// 最近播放优先 (时间戳降序, 同刻并列 bvid 升序保确定性) 解析回曲库行
+    /// ——库外孤儿键 (历史快照残行) 折出, 空历史/空库恒空。纯函数使 core
+    /// 测试钉折叠与 recency 排序; Model 的 playHistoryAll 以此为真源。
+    static func historyPlaybackTracks(historyKeys: [String: Double], library: [DemoTrack]) -> [DemoTrack] {
+        let byBvid = Dictionary(library.map { ($0.bvid, $0) }, uniquingKeysWith: { a, _ in a })
+        return historyKeys
+            .filter { byBvid[$0.key] != nil }
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .compactMap { byBvid[$0.key] }
+    }
+
     /// 每日混合 (YTM's Daily Mix): a personal mix over the catalog built
     /// from local signals only — play counts (capped so one replayed
     /// track can't dominate), likes and listening recency — ranked by

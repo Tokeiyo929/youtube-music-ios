@@ -1568,6 +1568,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流注入窗, 单点兜底铁律)。
             print("HARNESS queueSearchAddProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueSearchAddProbe() }
+        }, historyPlayAllProbe: {
+            // 270-history-play-all (feat 270 最近页播放全部) 尾窗: 269 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(半免挂流窗, 单点兜底铁律)。
+            print("HARNESS historyPlayAllProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistoryPlayAllProbe() }
         })
     }
 
@@ -11480,7 +11485,92 @@ extension MusicHomeView {
         print("HARNESS queueSearchAddProbe probe: restored queue=\(player.queue.count) expected=5"); fflush(stdout)
         player.note("queue search add probe restored queue=" + String(player.queue.count))
         TestHarness.writeMarker(mode: "smoke", name: "269-queue-search-add-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 268 移交 269。
+        // finishSmoke 已移交 270-history-play-all (摘调用不是写注释)。
+    }
+
+    /// 270-history-play-all (feat 270 最近页播放全部) 尾窗: 269 承接链尾,
+    /// finishSmoke 单点兜底随本窗完成路径。半免挂流窗: 拍1 纯函数真源
+    /// 判准入面 (孤儿折出), 拍2 走 playHistoryAll 真挂载腿 (种子 cid
+    /// 豁免, 261/262 契约)。种子历史 = 三行队列 bvid (now/-1h/-2h) +
+    /// 孤儿 bvid (-30min, 快照题图), 队列行题解自活队列。拍1 判
+    /// historyPlaybackTracks 恰三行 newest-first 且孤儿不入 + 队列原样
+    /// 5 行注入面 → 270-history-play-all; waitForAck 后拍2 真路径接管
+    /// 判 count 3 + 序 + index 0 + 非随机 → 270-history-play-all-2;
+    /// 还原净零 = 关双层 sheet + 历史库回写 + shuffle 守卫 + 队列快照
+    /// 回写 (52 契约) → 270-history-play-all-restored, finishSmoke 单
+    /// 点兜底 (269 移交, 摘调用不是写注释)。
+    func runHistoryPlayAllProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("269-queue-search-add-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 269 已还原关 sheet, 呈现前条件归零。
+        if player.presentedSheet != nil { player.presentedSheet = nil }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldRecent = player.recentBvids
+        let preShuffle = player.isShuffle
+        let preState = player.harnessSnapshotQueue()
+        player.harnessSeedQueueAddFixture()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        // 历史种子: 队列末三行 (题解自活队列) newest-first + 孤儿条目
+        // 夹在 -30min (库中无行 → 折出面)。快照题图钉孤儿行。
+        let now = Date()
+        let queueBvids = player.queue.map(\.bvid)
+        let histBvids = Array(queueBvids.suffix(3))
+        let entries: [String: Double] = [
+            histBvids[0]: now.addingTimeInterval(-7200).timeIntervalSince1970,
+            histBvids[1]: now.addingTimeInterval(-3600).timeIntervalSince1970,
+            histBvids[2]: now.timeIntervalSince1970,
+            "BV1FT30Orphan0": now.addingTimeInterval(-1800).timeIntervalSince1970,
+        ]
+        LocalPlayHistory.saveTitle("历史播放全部孤儿样例", for: "BV1FT30Orphan0")
+        LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
+        player.harnessSeedHistoryPage(entries: entries)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // 拍1: 纯函数真源准入面——孤儿折出, 三行队列历史 newest-first。
+        let plan = PlaybackState.historyPlaybackTracks(historyKeys: player.lastPlayedTable, library: player.libraryTracks)
+        let planBvids = plan.map(\.bvid)
+        let ok1 = planBvids == [histBvids[2], histBvids[1], histBvids[0]] && player.queue.count == 5
+        print("HARNESS historyPlayAllProbe probe: plan=\(planBvids.count) queue=\(player.queue.count) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("history play all probe plan=" + String(planBvids.count) + " ok=" + String(ok1))
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "270-history-play-all")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("270-history-play-all") { cont.resume() }
+        }
+        // 拍2: playHistoryAll 同真路径真挂载腿——种子 cid 豁免 (免挂流
+        // 契约), 接管判 count 3 + 序 + 游标 0 + 非随机。
+        await player.playHistoryAll(shuffle: false)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let took = player.queue.map(\.bvid)
+        let ok2 = player.queue.count == 3
+            && took == [histBvids[2], histBvids[1], histBvids[0]]
+            && player.queueIndex == 0
+            && player.isShuffle == false
+        print("HARNESS historyPlayAllProbe probe: took=\(took.count) index=\(player.queueIndex) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("history play all probe took=" + String(player.queue.count) + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "270-history-play-all-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("270-history-play-all-2") { cont.resume() }
+        }
+        // 还原净零: 呈现序关双层 sheet → 历史库回写 → shuffle 守卫 →
+        // 队列快照回写 (52 契约)。
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        if player.isShuffle != preShuffle { player.toggleShuffle() }
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS historyPlayAllProbe probe: restored queue=\(player.queue.count) expected=5 history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
+        player.note("history play all probe restored queue=" + String(player.queue.count))
+        TestHarness.writeMarker(mode: "smoke", name: "270-history-play-all-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 269 移交 270。
         TestHarness.finishSmoke()
     }
 
