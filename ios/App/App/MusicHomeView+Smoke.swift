@@ -11495,12 +11495,14 @@ extension MusicHomeView {
 
     /// 270-history-play-all (feat 270 最近页播放全部) 尾窗: 269 承接链尾,
     /// finishSmoke 单点兜底随本窗完成路径。半免挂流窗: 拍1 纯函数真源
-    /// 判准入面 (孤儿折出), 拍2 走 playHistoryAll 真挂载腿 (种子 cid
-    /// 豁免, 261/262 契约)。种子历史 = 三行队列 bvid (now/-1h/-2h) +
-    /// 孤儿 bvid (-30min, 快照题图), 队列行题解自活队列。拍1 判
-    /// historyPlaybackTracks 恰三行 newest-first 且孤儿不入 + 队列原样
-    /// 5 行注入面 → 270-history-play-all; waitForAck 后拍2 真路径接管
-    /// 判 count 3 + 序 + index 0 + 非随机 → 270-history-play-all-2;
+    /// 判准入面 (孤儿折出), 拍2 走 playHistoryAll 真挂载腿 (挂载成败与
+    /// 判据无关——判据只读队列状态面, replaceQueue 同步先行)。种子历史
+    /// = 两键 + 孤儿: base.bvid (-2h, 共享行族 5 行全同键 268/269 契约,
+    /// suffix(3) 三同键字典字面量撞键 Fatal 首拍实证) + QFix0 (now, 库尾
+    /// 独立行) + 孤儿 bvid (-30min, 快照题图)。折叠面按 bvid 去重保首行,
+    /// 拍1 判 historyPlaybackTracks 恰两行 newest-first 且孤儿不入 +
+    /// 队列原样 5 行注入面 → 270-history-play-all; waitForAck 后拍2 真
+    /// 路径接管判 count 2 + 序 + index 0 + 非随机 → 270-history-play-all-2;
     /// 还原净零 = 关双层 sheet + 历史库回写 + shuffle 守卫 + 队列快照
     /// 回写 (52 契约) → 270-history-play-all-restored, finishSmoke 单
     /// 点兜底 (269 移交, 摘调用不是写注释)。
@@ -11519,25 +11521,27 @@ extension MusicHomeView {
         let preState = player.harnessSnapshotQueue()
         player.harnessSeedQueueAddFixture()
         try? await Task.sleep(nanoseconds: 600_000_000)
-        // 历史种子: 队列末三行 (题解自活队列) newest-first + 孤儿条目
-        // 夹在 -30min (库中无行 → 折出面)。快照题图钉孤儿行。
+        // 历史种子: 键只取两个不同 bvid——队列共享行族 5 行全 bvid=
+        // base.bvid (268/269 契约, 三键取 suffix(3) 会三同键撞字典字面
+        // 量 Fatal), QFix0 是库尾独立行。base.bvid (-2h) + QFix0 (now)
+        // + 孤儿条目夹在 -30min (库中无行 → 折出面)。快照题图钉孤儿行。
         let now = Date()
-        let queueBvids = player.queue.map(\.bvid)
-        let histBvids = Array(queueBvids.suffix(3))
+        let baseBvid = player.queue.first?.bvid ?? DemoTrack.bilibiliSample.bvid
+        let fixtureBvid = "BV1FT30QFix0"
         let entries: [String: Double] = [
-            histBvids[0]: now.addingTimeInterval(-7200).timeIntervalSince1970,
-            histBvids[1]: now.addingTimeInterval(-3600).timeIntervalSince1970,
-            histBvids[2]: now.timeIntervalSince1970,
+            baseBvid: now.addingTimeInterval(-7200).timeIntervalSince1970,
+            fixtureBvid: now.timeIntervalSince1970,
             "BV1FT30Orphan0": now.addingTimeInterval(-1800).timeIntervalSince1970,
         ]
         LocalPlayHistory.saveTitle("历史播放全部孤儿样例", for: "BV1FT30Orphan0")
         LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
         player.harnessSeedHistoryPage(entries: entries)
         try? await Task.sleep(nanoseconds: 800_000_000)
-        // 拍1: 纯函数真源准入面——孤儿折出, 三行队列历史 newest-first。
+        // 拍1: 纯函数真源准入面——孤儿折出, 双 bvid 折叠面 newest-first
+        // (QFix0 now 在前, base.bvid -2h 在后)。
         let plan = PlaybackState.historyPlaybackTracks(historyKeys: player.lastPlayedTable, library: player.libraryTracks)
         let planBvids = plan.map(\.bvid)
-        let ok1 = planBvids == [histBvids[2], histBvids[1], histBvids[0]] && player.queue.count == 5
+        let ok1 = planBvids == [fixtureBvid, baseBvid] && player.queue.count == 5
         print("HARNESS historyPlayAllProbe probe: plan=\(planBvids.count) queue=\(player.queue.count) ok=\(ok1), writing marker"); fflush(stdout)
         player.note("history play all probe plan=" + String(planBvids.count) + " ok=" + String(ok1))
         player.isLibraryPresented = true
@@ -11548,13 +11552,13 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("270-history-play-all") { cont.resume() }
         }
-        // 拍2: playHistoryAll 同真路径真挂载腿——种子 cid 豁免 (免挂流
-        // 契约), 接管判 count 3 + 序 + 游标 0 + 非随机。
+        // 拍2: playHistoryAll 同真路径接管——判据只读队列状态面 (QFix0
+        // 非真 cid, 挂载腿成败不影响状态面; replaceQueue 同步先行)。
         await player.playHistoryAll(shuffle: false)
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         let took = player.queue.map(\.bvid)
-        let ok2 = player.queue.count == 3
-            && took == [histBvids[2], histBvids[1], histBvids[0]]
+        let ok2 = player.queue.count == 2
+            && took == [fixtureBvid, baseBvid]
             && player.queueIndex == 0
             && player.isShuffle == false
         print("HARNESS historyPlayAllProbe probe: took=\(took.count) index=\(player.queueIndex) ok=\(ok2), writing marker"); fflush(stdout)
