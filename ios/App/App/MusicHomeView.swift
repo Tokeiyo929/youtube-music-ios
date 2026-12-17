@@ -202,7 +202,6 @@ struct MusicHomeView: View {
         case .albums: LibraryAlbumsPage()
         case .stats: LibraryStatsPage()
         case .followings: FollowedArtistsPage()
-        case .blockedArtists: BlockedArtistsPage()
         case .aliases: AliasesPage()
         case .favSyncs: FavSyncsPage()
         #if DEBUG

@@ -936,13 +936,6 @@ struct QueueRow: View {
                         .foregroundStyle(Color.secondary)
                 }
                 Spacer()
-                if player.blockedArtists.contains(item.artist) {
-                    // Blocked artist badge (YTM's 屏蔽歌手): the auto-advance
-                    // skips this row; the icon states the queue-wide mute.
-                    Image(systemName: "person.slash")
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                }
                 if player.isAudioCached(item) {
                     // Smart Downloads badge: this row plays
                     // from disk even with no network.
@@ -1068,14 +1061,6 @@ struct QueueRow: View {
             isRowArtistPresented = true
         } label: {
             Label("查看艺人", systemImage: "music.person")
-        }
-        // 屏蔽歌手 (YTM's track menu block): the auto-advance skips
-        // every row of this artist; a manual skip is never intercepted.
-        Button {
-            player.toggleBlockedArtist(item.artist)
-        } label: {
-            Label(player.blockedArtists.contains(item.artist) ? "取消屏蔽歌手" : "屏蔽歌手",
-                  systemImage: player.blockedArtists.contains(item.artist) ? "person.slash.fill" : "person.slash")
         }
         // feat 54 关注歌手 (YTM's subscribed channels): the row menu's
         // follow toggle, the block toggle's sibling — following keeps

@@ -16,9 +16,6 @@ enum PlayerSheet: Identifiable {
     case history, liked, favoritesImport, artists, albums, stats
     /// feat 214 我的关注列表页：54 的本地关注集合第一次有了列举面。
     case followings
-    /// feat 215 屏蔽歌手管理页：屏蔽集唯一出口在队列行菜单，这里给
-    /// 反悔面（解除屏蔽只能在此页发生）。
-    case blockedArtists
     /// feat 216 单曲别名管理页：别名 store 唯一出口在队列行菜单，这里
     /// 给列举面（改名/恢复原名在此页发生）。
     case aliases
@@ -63,7 +60,6 @@ enum PlayerSheet: Identifiable {
         case .albums: "albums"
         case .stats: "stats"
         case .followings: "followings"
-        case .blockedArtists: "blockedArtists"
         case .aliases: "aliases"
         case .favSyncs: "favSyncs"
         #if DEBUG
@@ -544,7 +540,6 @@ final class MusicPlayerModel {
         trackAliases = LocalAliasStore.all()
         playlistCovers = LocalPlaylistCoverStore.all()
         playlistSortKeys = LocalPlaylistSortStore.all()
-        blockedArtists = LocalBlockedArtistStore.blockedArtists()
         followedArtists = LocalFollowedArtistStore.followedArtists()
         favoriteComments = LocalFavoriteCommentStore.records()
         likedAlbumNames = LocalLikedAlbumStore.likedNames()
@@ -1041,9 +1036,7 @@ final class MusicPlayerModel {
             guard i > 0 else { return base }
             return DemoTrack(
                 title: "样例接续 \(i)",
-                // 33-block-artist needs two distinct artist names to skip;
-                // every other harness probe only pins titles and counts.
-                artist: i == 1 ? "接续歌手甲" : (i == 2 ? "接续歌手乙" : base.artist),
+                artist: base.artist,
                 album: base.album,
                 artworkURL: base.artworkURL,
                 lyrics: base.lyrics,
@@ -1947,9 +1940,8 @@ final class MusicPlayerModel {
             let order = queuePlaybackOrder
             guard trackSelection == selection, isResolveFailed, !isPlaying, streamLoad == nil,
                   let position = order.firstIndex(of: queueIndex),
-                  let first = PlaybackState.failureAdvance(index: position, count: order.count,
-                                                           consecutiveFailures: consecutiveResolveFailures),
-                  let next = nextUnblocked(in: order, from: first, wraps: false) else { return }
+                  let next = PlaybackState.failureAdvance(index: position, count: order.count,
+                                                          consecutiveFailures: consecutiveResolveFailures) else { return }
             await play(at: next)
         }
     }
@@ -2618,13 +2610,7 @@ final class MusicPlayerModel {
             return nil
         }
         if mode == .one { return queueIndex }
-        return nextUnblocked(in: order, from: start, wraps: mode == .all)
-    }
-
-    private func nextUnblocked(in order: [Int], from start: Int, wraps: Bool) -> Int? {
-        let available: (Int) -> Bool = { !self.blockedArtists.contains(self.queue[$0].artist) }
-        return order[start...].first(where: available)
-            ?? (wraps ? order[..<start].first(where: available) : nil)
+        return order[start]
     }
 
     /// YouTube Music's history management: wipes the local recent-play
@@ -2729,8 +2715,7 @@ final class MusicPlayerModel {
         return PlaybackState.similarArtistRows(
             seed: name,
             playlists: playlistArtists,
-            dayArtistSets: Array(dayBuckets.values),
-            blocked: Set(blockedArtists.map { $0.lowercased() })
+            dayArtistSets: Array(dayBuckets.values)
         )
     }
 
@@ -4558,19 +4543,6 @@ final class MusicPlayerModel {
         downloadTracks(plan.map { queue[$0] })
     }
 
-    /// YouTube Music's blocked artist (the queue row's long-press menu):
-    /// flips an artist's block and reports the new state. Mirrors
-    /// LocalBlockedArtistStore so SwiftUI observes changes; the auto-advance
-    /// consults `blockedArtists` through blockedAdvance, while a manual
-    /// skip is never intercepted.
-    @discardableResult
-    func toggleBlockedArtist(_ name: String) -> Bool {
-        let blocked = LocalBlockedArtistStore.toggle(name)
-        blockedArtists = LocalBlockedArtistStore.blockedArtists()
-        note("blocked \(blocked ? "on" : "off") \(name)")
-        return blocked
-    }
-
     /// YouTube Music's subscribed channel (feat 54 关注歌手): flips an
     /// artist's follow and reports the new state. Mirrors
     /// LocalFollowedArtistStore so SwiftUI observes changes; the library's
@@ -4913,10 +4885,6 @@ final class MusicPlayerModel {
     /// early self-calls (lock-screen wiring) legal before the load line.
     private(set) var likedBvids: Set<String> = []
     private let likeSync = LikeSync()
-    /// Blocked artists (YouTube Music's queue-row 屏蔽歌手): mirrors
-    /// LocalBlockedArtistStore so SwiftUI observes changes. The auto-advance
-    /// drops their queue rows; a manual skip is never intercepted.
-    private(set) var blockedArtists: Set<String> = []
     /// 本地歌曲别名 (feat 67): mirrors LocalAliasStore so SwiftUI observes
     /// changes; every title render site funnels through displayName(for:)
     /// which prefers the alias and falls back to the original title.
@@ -5220,35 +5188,6 @@ final class MusicPlayerModel {
         harnessFollowingsOut = ""
         harnessFollowingsFired = ""
         print("HARNESS followed artists cleared"); fflush(stdout)
-    }
-
-    // MARK: feat 215 屏蔽歌手管理页 harness 键
-    /// harnessBlockedFire: 烟窗写入的艺人名，页面 onChange 消费走真
-    /// 回调路径 (toggleBlockedArtist——队列行菜单屏蔽同门) 并回报
-    /// Fired=名字；Out: 页面 onAppear 行清单回写「name:count」竖线连接，
-    /// fire 后重写反映解除屏蔽后的行面。fire 写入后同刻清空防重复。
-    var harnessBlockedFire = ""
-    var harnessBlockedOut = ""
-    var harnessBlockedFired = ""
-
-    /// 215 烟窗种子：逗号名单直落 LocalBlockedArtistStore 并刷新模型
-    /// 集合，不碰曲库——列表面按屏蔽集为真源。
-    func harnessSeedBlockedArtists(_ csv: String) {
-        for name in csv.split(separator: ",").map(String.init) where !name.isEmpty {
-            if !LocalBlockedArtistStore.isBlocked(name) { LocalBlockedArtistStore.toggle(name) }
-        }
-        blockedArtists = LocalBlockedArtistStore.blockedArtists()
-        print("HARNESS blocked artists seeded: \(blockedArtists.count)"); fflush(stdout)
-    }
-
-    /// 215 跨 launch 残留防御：store 落盘清空 + 模型集合归空 + 三键清零。
-    func harnessClearBlockedArtists() {
-        UserDefaults.standard.set([], forKey: LocalBlockedArtistStore.storageKey)
-        blockedArtists = []
-        harnessBlockedFire = ""
-        harnessBlockedOut = ""
-        harnessBlockedFired = ""
-        print("HARNESS blocked artists cleared"); fflush(stdout)
     }
 
     // MARK: feat 216 单曲别名管理页 harness 键
@@ -6492,7 +6431,7 @@ final class MusicPlayerModel {
         var seen: Set<String> = []
         let candidates = archives.compactMap { archive -> (BiliRelated.Archive, BiliSearchItem)? in
             guard let item = archive.item, admitted.contains(item.bvid),
-                  !blockedArtists.contains(item.author), seen.insert(item.bvid).inserted else { return nil }
+                  seen.insert(item.bvid).inserted else { return nil }
             return (archive, item)
         }
         var fresh: [DemoTrack] = []
@@ -6503,7 +6442,6 @@ final class MusicPlayerModel {
             }
         }
         guard !Task.isCancelled, isRadioOn, queueRevision == revision else { return }
-        fresh.removeAll { blockedArtists.contains($0.artist) }
         guard !fresh.isEmpty else {
             note("radio found nothing new")
             return

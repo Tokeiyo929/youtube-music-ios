@@ -24,7 +24,6 @@ struct CorePlaybackTests {
         libraryDownloadedChecks()
         libraryIndexChecks()
         followedArtistsChecks()
-        blockedArtistChecks()
         aliasRowChecks()
         favSyncChecks()
         queueDeduplicationChecks()
@@ -52,8 +51,6 @@ struct CorePlaybackTests {
         queueBatchMovePlanChecks()
         queueBatchMoveTopPlanChecks()
         batchDownloadPlanChecks()
-        blockedAdvanceChecks()
-        localBlockedArtistStoreChecks()
         followedIndicesChecks()
         localFollowedArtistStoreChecks()
         favoriteCommentStoreChecks()
@@ -1001,27 +998,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.followedArtistsTitle(count: 2) == "我的关注 · 2", "the title carries the count badge")
     }
 
-    static func blockedArtistChecks() {
-        // An empty blocklist lists nothing, whatever the library holds.
-        precondition(PlaybackState.blockedArtistRows(blocked: [], libraryArtists: ["a"]) == [], "an empty blocklist lists nothing")
-
-        // A blocked artist with no library tracks still lists — unblock is
-        // the page's own action, not a data loss.
-        precondition(PlaybackState.blockedArtistRows(blocked: ["Aster"], libraryArtists: []) == [PlaybackState.FollowedArtistRow(name: "Aster", trackCount: 0)], "a blocked artist without library rows lists with count 0")
-
-        // Mixed keys: the same merge as the 关注 page — code-point order
-        // puts Latin before CJK, counts read from library rows only.
-        let mixed = PlaybackState.blockedArtistRows(blocked: ["晴天", "Aster", "Bravo"], libraryArtists: ["晴天", "Aster", "Aster"])
-        precondition(mixed.map(\.name) == ["Aster", "Bravo", "晴天"], "rows sort by code point, Latin before CJK")
-        precondition(mixed[0].trackCount == 2, "the count comes from duplicate library rows")
-        precondition(mixed[1].trackCount == 0, "a blocked artist absent from the library reads 0")
-
-        // The entry label: bare when empty, count badge once populated —
-        // the same shape as the 关注 entry.
-        precondition(PlaybackState.blockedArtistsTitle(count: 0) == "屏蔽的歌手", "an empty page keeps the bare title")
-        precondition(PlaybackState.blockedArtistsTitle(count: 2) == "屏蔽的歌手 · 2", "the title carries the count badge")
-    }
-
     static func aliasRowChecks() {
         // An empty alias store lists nothing, whatever the library holds.
         precondition(PlaybackState.aliasRows(aliases: [:], libraryTitles: ["b1": "t"]) == [], "an empty alias store lists nothing")
@@ -1913,85 +1889,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.batchDownloadToast(count: 2) == "已加入 2 首下载", "the batch toast counts the requested rows")
     }
 
-    /// Blocked artists (PlaybackState.blockedAdvance): the auto-advance
-    /// skips blocked rows, an unblocked candidate passes untouched, the
-    /// scan wraps once for .all, a fully blocked queue hands nil back, and
-    /// the guard rails (nil candidate, zero count, negative start, a short
-    /// artists table, exact-name matching) all stay inert.
-    static func blockedAdvanceChecks() {
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: 2, count: 5, artists: ["a", "b", "c", "d", "e"], blocked: [])
-                == 2,
-            "an empty block set keeps the candidate"
-        )
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: 0, count: 5, artists: ["y", "z", "x", "q", "a"], blocked: ["y"])
-                == 1,
-            "a blocked first candidate skips to the next row"
-        )
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: 0, count: 5, artists: ["y", "y", "y", "z", "q"], blocked: ["y"])
-                == 3,
-            "consecutive blocked rows are all skipped"
-        )
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: 4, count: 5, artists: ["a", "b", "c", "d", "y"], blocked: ["y"])
-                == 0,
-            "a blocked tail wraps once to the unblocked head (.all)"
-        )
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: 4, count: 5, artists: ["y", "y", "y", "y", "y"], blocked: ["y"])
-                == nil,
-            "a fully blocked queue hands nil to the stop logic"
-        )
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: nil, count: 5, artists: ["a"], blocked: ["a"]) == nil,
-            "a nil candidate stays nil"
-        )
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: 0, count: 0, artists: [], blocked: ["y"]) == nil,
-            "an empty queue has nothing to advance to"
-        )
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: -1, count: 5, artists: ["a", "b", "c", "d", "e"], blocked: [])
-                == 4,
-            "a negative start normalizes into range"
-        )
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: 0, count: 3, artists: ["y"], blocked: ["y"]) == 1,
-            "rows beyond the artists table are treated as unblocked"
-        )
-        precondition(
-            PlaybackState.blockedAdvance(startingAt: 0, count: 4, artists: ["y", "y2", "y", "z"], blocked: ["y"])
-                == 1,
-            "the block matches the artist name exactly"
-        )
-        precondition(PlaybackState.blockedAdvance(startingAt: 2, count: 3, artists: ["a", "b", "c"], blocked: ["c"], wraps: false) == nil,
-                     "repeat off stops at a blocked tail")
-        precondition(PlaybackState.blockedAdvance(startingAt: 2, count: 3, artists: ["a", "b", "c"], blocked: ["c"]) == 0,
-                     "repeat all can wrap past a blocked tail")
-    }
-
-    /// Blocked artist store (LocalBlockedArtistStore): a fresh artist
-    /// starts unblocked, the toggle blocks and persists in the injected
-    /// defaults suite, a second toggle un-blocks, and the other stores'
-    /// keys stay untouched.
-    static func localBlockedArtistStoreChecks() {
-        let suite = "coretest.blockedart.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults), "a fresh artist starts unblocked")
-        precondition(LocalBlockedArtistStore.toggle("歌手甲", defaults: defaults), "the first toggle blocks the artist")
-        precondition(LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults), "the block persists in the store")
-        precondition(!LocalBlockedArtistStore.toggle("歌手甲", defaults: defaults), "a second toggle un-blocks")
-        precondition(!LocalBlockedArtistStore.isBlocked("歌手甲", defaults: defaults))
-        LocalBlockedArtistStore.toggle("歌手乙", defaults: defaults)
-        precondition(LocalBlockedArtistStore.isBlocked("歌手乙", defaults: defaults), "blocks are per-artist")
-        precondition(!LocalLikeStore.isLiked("BV1d6Et6WE8E", defaults: defaults), "the like store stays untouched")
-    }
-
     /// feat 54 followed artists (PlaybackState.followedIndices): the
     /// library's 我的关注 bucket keeps the incoming row order, rows from
     /// any followed artist land together, an empty follow set empties the
@@ -2041,7 +1938,6 @@ struct CorePlaybackTests {
         precondition(!LocalFollowedArtistStore.isFollowing("歌手甲", defaults: defaults))
         LocalFollowedArtistStore.toggle("歌手乙", defaults: defaults)
         precondition(LocalFollowedArtistStore.isFollowing("歌手乙", defaults: defaults), "follows are per-artist")
-        precondition(!LocalBlockedArtistStore.isBlocked("歌手乙", defaults: defaults), "the block store stays untouched")
     }
 
     /// feat 192 favorite-comment store (LocalFavoriteCommentStore): a
@@ -5936,19 +5832,18 @@ struct CorePlaybackTests {
     /// 相似歌手 shelf (feat 220): the co-occurrence scorer's every face —
     /// playlist co-membership scores +2 with the playlist name as the
     /// evidence line, same-day co-listening scores +1 with 同日收听,
-    /// stacking keeps the stronger (playlist) evidence, the seed itself,
-    /// blocked artists and blank names never rank, ties fall to codepoint
+    /// stacking keeps the stronger (playlist) evidence, the seed itself
+    /// and blank names never rank, ties fall to codepoint
     /// order (latin before CJK on that boundary), and a non-positive limit
     /// defensively returns an empty shelf.
     static func similarArtistChecks() {
         precondition(PlaybackState.similarArtistRows(
-            seed: "Aster", playlists: [], dayArtistSets: [], blocked: []
+            seed: "Aster", playlists: [], dayArtistSets: []
         ).isEmpty, "no co-occurrence sources yields an empty shelf")
         let playlistOnly = PlaybackState.similarArtistRows(
             seed: "Aster",
             playlists: [("Alpha", ["Aster", "Bravo", "Charlie"])],
-            dayArtistSets: [],
-            blocked: []
+            dayArtistSets: []
         )
         precondition(playlistOnly.count == 2
             && playlistOnly[0].name == "Bravo" && playlistOnly[0].score == 2
@@ -5956,7 +5851,7 @@ struct CorePlaybackTests {
             && playlistOnly[1].name == "Charlie" && playlistOnly[1].viaText == "Alpha",
             "playlist co-membership scores +2 and cites the playlist name")
         let dayOnly = PlaybackState.similarArtistRows(
-            seed: "Aster", playlists: [], dayArtistSets: [["Aster", "Bravo"]], blocked: []
+            seed: "Aster", playlists: [], dayArtistSets: [["Aster", "Bravo"]]
         )
         precondition(dayOnly.count == 1 && dayOnly[0].name == "Bravo"
             && dayOnly[0].score == 1 && dayOnly[0].viaText == "同日收听",
@@ -5964,8 +5859,7 @@ struct CorePlaybackTests {
         let stacked = PlaybackState.similarArtistRows(
             seed: "Aster",
             playlists: [("Alpha", ["Aster", "Bravo"])],
-            dayArtistSets: [["Aster", "Bravo"]],
-            blocked: []
+            dayArtistSets: [["Aster", "Bravo"]]
         )
         precondition(stacked.count == 1 && stacked[0].score == 3
             && stacked[0].viaText == "Alpha",
@@ -5973,20 +5867,18 @@ struct CorePlaybackTests {
         let caseless = PlaybackState.similarArtistRows(
             seed: "aster",
             playlists: [("Alpha", ["Aster", "BRAVO"])],
-            dayArtistSets: [],
-            blocked: ["charlie"]
+            dayArtistSets: []
         )
         precondition(caseless.count == 1 && caseless[0].name == "BRAVO",
-            "seed matching and blocked filtering both fold case")
+            "seed matching folds case")
         let seedSelf = PlaybackState.similarArtistRows(
-            seed: "Aster", playlists: [("Alpha", ["Aster", "Aster"])], dayArtistSets: [], blocked: []
+            seed: "Aster", playlists: [("Alpha", ["Aster", "Aster"])], dayArtistSets: []
         )
         precondition(seedSelf.isEmpty, "the seed artist never ranks on its own page")
         let ordered = PlaybackState.similarArtistRows(
             seed: "Aster",
             playlists: [("Alpha", ["Aster", "七海", "Bravo", "Charlie"])],
-            dayArtistSets: [],
-            blocked: []
+            dayArtistSets: []
         )
         precondition(ordered.map { $0.name } == ["Bravo", "Charlie", "七海"],
             "equal scores fall to codepoint order, latin before CJK")
@@ -5994,19 +5886,17 @@ struct CorePlaybackTests {
             seed: "Aster",
             playlists: [("Alpha", ["Aster", "Bravo", "Charlie"])],
             dayArtistSets: [["Aster", "Delta", "Echo"]],
-            blocked: [],
             limit: 3
         )
         precondition(truncated.map { $0.name } == ["Bravo", "Charlie", "Delta"],
             "the shelf truncates at the requested limit")
         precondition(PlaybackState.similarArtistRows(
-            seed: "Aster", playlists: [("Alpha", ["Aster", "Bravo"])], dayArtistSets: [], blocked: [], limit: 0
+            seed: "Aster", playlists: [("Alpha", ["Aster", "Bravo"])], dayArtistSets: [], limit: 0
         ).isEmpty, "a non-positive limit defensively empties the shelf")
         let deduped = PlaybackState.similarArtistRows(
             seed: "Aster",
             playlists: [("Alpha", ["Aster", "Bravo", "Bravo", "bravo", ""]), ("Beta", ["Aster", "bravo", "Charlie"])],
-            dayArtistSets: [],
-            blocked: []
+            dayArtistSets: []
         )
         precondition(deduped.count == 2
             && deduped[0].name == "Bravo" && deduped[0].score == 4 && deduped[0].viaText == "Alpha"

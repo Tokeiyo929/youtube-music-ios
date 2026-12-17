@@ -166,8 +166,8 @@ extension MusicHomeView {
         }, historyArtistProbe: {
             // 29-history-artist: 历史搜索按歌手匹配的净零探测——种子
             // 同 28（队列行 + 孤儿快照行），但 onAppear 预置的 query
-            // 是队列内一行的歌手名（feature 33 的 artist 臂）：扁平
-            // 结果 只剩那行（孤儿行的快照没有歌手，保持只匹配标题）
+            // 是队列内一行的歌手名（搜歌手名也能翻出听过的歌的 artist
+            // 臂）：扁平结果 只剩那行（孤儿行的快照没有歌手，保持只匹配标题）
             // → probe 内自驱 marker，ack 后按呈现顺序关两层 + 存储
             // 净零还原 + query 清位；本体在 runHistoryArtistProbe()
             // （同悬崖契约，无网络腿，20s 外窗足够）。
@@ -198,16 +198,8 @@ extension MusicHomeView {
             // 覆盖 marker→截图→ack→撤销整段）。
             print("HARNESS queueUndoProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueUndoProbe() }
-        }, blockedProbe: {
-            // 33-block-artist: 屏蔽歌手的净零探测——ipadPaneSeed 种
-            // 5 行免挂流队列（1/2 行是两个独立歌手）+ toggleBlockedArtist
-            // ×2 + 队列 sheet 带 person.slash 徽标 + blockedAdvance 纯函数
-            // 报点，ack 后双取消还原空集（本体在 runBlockArtistProbe()，
-            // 同悬崖契约，无网络腿，20s 外窗覆盖整段）。
-            print("HARNESS blockedProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runBlockArtistProbe() }
         }, lyricCardProbe: {
-            // 38-lyric-card: 歌词分享卡片的净零探测——先等 33 的 ack
+            // 38-lyric-card: 歌词分享卡片的净零探测——先等 32 的 ack
             // 串行化，样例曲头同步 + 歌词 sheet 呈现，卡片 sheet 在其
             // 上离屏渲染分享卡（截图冻结渲好的卡面），ack 后双层收起
             // 还原（本体在 runLyricCardProbe()，同悬崖契约，无网络腿）。
@@ -1149,20 +1141,12 @@ extension MusicHomeView {
             // 分离铁律, 不吃 213 的 ack)。
             print("HARNESS followingsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFollowingsProbe() }
-        }, blockedArtistsProbe: {
-            // 215-blocked (feat 215 屏蔽歌手管理页) 尾窗: 214 移交链尾后的
-            // 免挂流列表窗——fire 消费走 toggleBlockedArtist 真路径 (队列
-            // 行菜单同门); 拍1 种两艺人证 Out 行清单落地, 拍2 fire 解除
-            // 屏蔽证行面收紧。门走 214 restored marker (双门分离铁律,
-            // 不吃 214 的 ack)。
-            print("HARNESS blockedArtistsProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runBlockedArtistsProbe() }
         }, aliasesProbe: {
-            // 216-aliases (feat 216 单曲别名管理页) 尾窗: 215 移交链尾后的
+            // 216-aliases (feat 216 单曲别名管理页) 尾窗: 214 移交链尾后的
             // 免挂流列表窗——fire 消费走 setTrackAlias 真路径 (队列行菜单
             // 改名 prompt 同门); 拍1 种两别名证 Out 行清单落地, 拍2 fire
-            // 改名证行面更新。门走 215 restored marker (双门分离铁律,
-            // 不吃 215 的 ack)。
+            // 改名证行面更新。门走 214 restored marker (双门分离铁律,
+            // 不吃 214 的 ack)。
             print("HARNESS aliasesProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runAliasesProbe() }
         }, reorderProbe: {
@@ -8185,75 +8169,19 @@ extension MusicHomeView {
         let allCleared = player.harnessFollowingsOut.isEmpty && player.harnessFollowingsFired.isEmpty && player.followedArtists.isEmpty
         player.note("followings probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "214-followings-restored")
-        // Single finisher rule: chain tail moves to 215-blocked.
     }
 
-    // 215-blocked: 屏蔽歌手管理页尾窗——屏蔽集第一次有了列举+反悔面。
-    // 拍1 种两艺人 (ASCII 名防 Edit 截断) 开页面证 Out 行清单 (码点序
-    // Aster|Bravo, 各带缓存计数 0——屏蔽为真源不碰曲库); 拍2 fire
-    // "Bravo" 走 toggleBlockedArtist 真路径 (队列行菜单同门) 证行面收
-    // 紧成单行。免挂流零网络腿, 判据全走 Out/Fired/note 链; 门走
-    // 214 restored marker (双门分离铁律, 不吃 214 的 ack)。
-    func runBlockedArtistsProbe() async {
-        print("HARNESS blockedArtistsProbe: waiting for 214 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("214-followings-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        // 跨 launch 残留防御: 屏蔽 store 落盘先清空再开拍 (持久态种子教训)。
-        player.harnessClearBlockedArtists()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        // 拍1: 种两艺人后开页面, onAppear 写 Out。
-        player.harnessSeedBlockedArtists("Aster,Bravo")
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.presentedSheet = .blockedArtists
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        let outA = player.harnessBlockedOut
-        player.note("blocked page out=" + outA + " expected out=Aster:0|Bravo:0")
-        TestHarness.writeMarker(mode: "smoke", name: "215-blocked")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("215-blocked") { cont.resume() }
-        }
-        // 拍2: fire 解除屏蔽 Bravo——消费走 toggleBlockedArtist 真路径,
-        // Fired 回显后 Out 重写反映收紧后的行面。
-        player.harnessBlockedFire = "Bravo"
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        let outB = player.harnessBlockedOut
-        let firedB = player.harnessBlockedFired
-        let fireClearedB = player.harnessBlockedFire.isEmpty
-        player.note("blocked unfired out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " expected out=Aster:0 fired=Bravo fireCleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "215-blocked-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("215-blocked-2") { cont.resume() }
-        }
-        // 还原: 关 sheet + store 落盘清空 + 三键清零 (链尾 contract: 收笔
-        // 时呈现栈排空)。
-        player.presentedSheet = nil
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessClearBlockedArtists()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let allCleared = player.harnessBlockedOut.isEmpty && player.harnessBlockedFired.isEmpty && player.blockedArtists.isEmpty
-        player.note("blocked probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "215-blocked-restored")
-        // Single finisher rule: chain tail handed to 216-aliases (call
-        // removed here, not just commented out).
-    }
-
-    /// 216-aliases (feat 216 单曲别名管理页) 的 probe 本体：215 移交链尾
-    /// 后的免挂流列表窗。门走 215 restored marker (双门分离铁律, 不吃
-    /// 215 的 ack)——呈现态先归零 + 别名 store 落盘先清再种防跨 launch
+    /// 216-aliases (feat 216 单曲别名管理页) 的 probe 本体：214 移交链尾
+    /// 后的免挂流列表窗。门走 214 restored marker (双门分离铁律, 不吃
+    /// 214 的 ack)——呈现态先归零 + 别名 store 落盘先清再种防跨 launch
     /// 残留。拍1 种「bvid=别名」两对 (ASCII 防 Edit CJK 截断) 开页面证
     /// Out 行清单 (码点序 Aster|Bravo)；拍2 fire「b2|Sunny」证 fire 消费
     /// 走 setTrackAlias 真路径 (队列行菜单改名 prompt 同门) + Out 重写。
     /// 还原关 sheet + store 清空 + 三键清零, allCleared 进 note 链。
     func runAliasesProbe() async {
-        print("HARNESS aliasesProbe: waiting for 215 restored marker"); fflush(stdout)
+        print("HARNESS aliasesProbe: waiting for 214 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("215-blocked-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("214-followings-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -11757,50 +11685,6 @@ extension MusicHomeView {
         player.note("undo probe restored")
     }
 
-    /// 33-block-artist (feat 42 屏蔽歌手): the harness seeds the same 5-row
-    /// free-stream queue, blocks rows 1 and 2's two distinct artists, and
-    /// captures the queue sheet with both rows wearing the person.slash
-    /// badge. The probe then runs the pure blockedAdvance from row 1 (the
-    /// auto-advance's first candidate) and reports the landing row through
-    /// the note chain, un-blocks both artists, and reports the restored
-    /// empty set. 本体无网络腿 (31/32 的免挂流契约)。
-    func runBlockArtistProbe() async {
-        // Same serialization contract as 32: the +3s dispatch fires while 32
-        // still holds its ack, so the probe waits for 32's ack before any
-        // seed or block toggle touches the model.
-        print("HARNESS blockArtistProbe probe: waiting for 32 ack"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("32-queue-undo") { cont.resume() }
-        }
-        print("HARNESS blockArtistProbe probe: seeding 5-row queue"); fflush(stdout)
-        player.harnessSeedIpadPane()
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        let blockedNames = [player.queue[1].artist, player.queue[2].artist]
-        for name in blockedNames where !player.blockedArtists.contains(name) {
-            player.toggleBlockedArtist(name)
-        }
-        print("HARNESS blockArtistProbe probe: blocked count=\(player.blockedArtists.count) expected=2, presenting sheet"); fflush(stdout)
-        player.isQueuePresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        let advance = PlaybackState.blockedAdvance(
-            startingAt: 1,
-            count: player.queue.count,
-            artists: player.queue.map(\.artist),
-            blocked: player.blockedArtists
-        )
-        print("HARNESS blockArtistProbe probe: advance from 1 = \(advance ?? -1) expected=3, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "33-block-artist")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("33-block-artist") { cont.resume() }
-        }
-        for name in blockedNames { player.toggleBlockedArtist(name) }
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS blockArtistProbe probe: restored blocked=\(player.blockedArtists.count) expected=0"); fflush(stdout)
-        player.isQueuePresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.note("block artist probe restored")
-    }
-
     /// 38-lyric-card: the lyric share card, probed with the same net-zero
     /// contract as 22/24. The sample head re-syncs (its built-in LRC keeps
     /// the lyrics sheet meaningful — 47603161461 proved search/radio tracks
@@ -11809,10 +11693,10 @@ extension MusicHomeView {
     /// the rendered card. Restore closes both sheets; no stores are
     /// touched, so nothing else can leak.
     func runLyricCardProbe() async {
-        // Serialization contract: waits for 33's ack before presenting.
-        print("HARNESS lyricCardProbe probe: waiting for 33 ack"); fflush(stdout)
+        // Serialization contract: waits for 32's ack before presenting.
+        print("HARNESS lyricCardProbe probe: waiting for 32 ack"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("33-block-artist") { cont.resume() }
+            TestHarness.waitForAck("32-queue-undo") { cont.resume() }
         }
         print("HARNESS lyricCardProbe probe: sample head + lyrics sheet"); fflush(stdout)
         player.harnessShowSampleHead()

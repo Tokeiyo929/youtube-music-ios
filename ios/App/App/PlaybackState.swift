@@ -704,24 +704,6 @@ struct PlaybackState {
         return out
     }
 
-    /// YTM 的屏蔽歌手（队列行长按 → 屏蔽歌手）：自动推进跳过被屏蔽歌
-    /// 手的行。以 repeatAdvance 的首候选为起点向后扫一整圈（.all 的绕回
-    /// 由取模归位，不引入二次 wrap），第一个未屏蔽行胜出；整队全屏蔽
-    /// 返回 nil，交给原有的队尾停住逻辑。手动切歌不走这里——用户显式
-    /// 的下一首不该被拦截。行号超出 artists 的行按未屏蔽处理，旧目录
-    /// 的短歌手表不误杀。Pure so the core test layer pins it.
-    static func blockedAdvance(startingAt: Int?, count: Int, artists: [String], blocked: Set<String>, wraps: Bool = true) -> Int? {
-        guard let first = startingAt, count > 0 else { return nil }
-        let lower = ((first % count) + count) % count
-        for step in 0..<(wraps ? count : count - lower) {
-            let raw = lower + step
-            let index = raw >= count ? raw - count : raw
-            let artist = index < artists.count ? artists[index] : ""
-            if !blocked.contains(artist) { return index }
-        }
-        return nil
-    }
-
     /// feat 54 关注歌手（YTM 的订阅频道 → 曲库"我的关注"筛选）：queue
     /// 行里 artist 被关注的下标，保持入参行序（曲库自身已有排序，桶只
     /// 过滤不重排）。关注集为空或行 artist 为空串时该行不入选——空串
@@ -1424,25 +1406,6 @@ struct PlaybackState {
         count == 0 ? "我的关注" : "我的关注 · \(count)"
     }
 
-    /// feat 215 屏蔽歌手管理页: the blocklist was previously reachable only
-    /// through the queue row's menu toggle — a blocked artist with no queued
-    /// track had no way back, so the page exists to list and unblock. The
-    /// blocked set is the source of truth; rows reuse the 关注 page's merge
-    /// so each row shows how many library tracks the block touches.
-    /// Code-point sort (same comparator family) keeps the deterministic
-    /// order the smoke assertions rely on. Pure so the core test layer pins
-    /// the listing.
-    static func blockedArtistRows(blocked: Set<String>, libraryArtists: [String]) -> [FollowedArtistRow] {
-        followedArtistRows(followed: blocked, libraryArtists: libraryArtists)
-    }
-
-    /// The management entry's label mirrors 我的关注: the bare title when
-    /// empty, the count badge once anything is blocked. Pure so the entry
-    /// and the page header agree.
-    static func blockedArtistsTitle(count: Int) -> String {
-        count == 0 ? "屏蔽的歌手" : "屏蔽的歌手 · \(count)"
-    }
-
     /// feat 216 单曲别名管理页 (YTM's library "Local tracks" family): the
     /// alias store has always been editable only through the queue row's
     /// menu — once set, an alias with no queued track had no listing and
@@ -1901,7 +1864,6 @@ struct PlaybackState {
         seed: String,
         playlists: [(name: String, artists: [String])],
         dayArtistSets: [[String]],
-        blocked: Set<String>,
         limit: Int = 12
     ) -> [SimilarArtistRow] {
         let seedKey = seed.lowercased()
@@ -1914,7 +1876,7 @@ struct PlaybackState {
         var order: [String] = []
         func credit(_ raw: String, points: Int, playlistName: String?) {
             let key = raw.lowercased()
-            guard !key.isEmpty, key != seedKey, !blocked.contains(key) else { return }
+            guard !key.isEmpty, key != seedKey else { return }
             if var existing = byKey[key] {
                 existing.score += points
                 if existing.playlistName == nil { existing.playlistName = playlistName }
