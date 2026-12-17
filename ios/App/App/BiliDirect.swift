@@ -2391,40 +2391,20 @@ final class BiliDirectClient {
         return .rejected
     }
 
-    /// 新收藏契约的目标收藏夹：不再按「默认收藏夹 fid == mid」的未经
-    /// 验证猜测直发 deal（实测被服务端拒绝）。先拉 created/list-all
-    /// 真实自建收藏夹列表，首行即默认收藏夹；列表为空/解码失败才回退
-    /// mid 推断。nil = 凭据缺失/两路全败，调用侧归 rejected。
+    /// 新收藏契约的目标收藏夹：created/list-all 真实自建收藏夹首行。
+    /// 曾以「默认收藏夹 fid == mid」猜测兜底直发 deal——新账号默认夹
+    /// fid ≠ mid，回退路径恰好只在 list-all 被风控拦下时触发，deal 必
+    /// 回 -404「你访问的内容不存在」（收藏修不好"还是"报错的真凶）。
+    /// 回退已废：列表空/解码失败一律 nil，调用侧诚实拒单，不再拿猜
+    /// 测 fid 赌服务端。
     func defaultFavFolderFid() async -> String? {
         let folders = (try? await fetchFavFolders()) ?? []
         if let first = folders.first {
             print("FAV default fid resolved: \(first.id) (\(first.title), \(first.mediaCount))"); fflush(stdout)
             return first.id
         }
-        guard let sessdata = BiliSessdataKey.value() else { return nil }
-        let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
-        let navURL = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
-        guard let (data, response) = try? await session.data(
-            for: request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie)
-        ), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        struct NavData: Decodable {
-            let mid: Int?
-            enum CodingKeys: String, CodingKey { case mid }
-            init(from decoder: Decoder) throws {
-                let c = try decoder.container(keyedBy: CodingKeys.self)
-                mid = BiliVideoDetail.flexibleInt(c, .mid)
-            }
-        }
-        struct NavPayload: Decodable {
-            let code: Int
-            let data: NavData?
-        }
-        guard let nav = try? JSONDecoder().decode(NavPayload.self, from: data),
-              nav.code == 0, let mid = nav.data?.mid, mid > 0 else {
-            print("FAV default fid fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            return nil
-        }
-        return String(mid)
+        print("FAV default fid fail: list-all empty/undecodable, no fallback"); fflush(stdout)
+        return nil
     }
 
     /// feat 178 收进 B 站默认收藏夹：POST x/v3/fav/resource/deal。rid
@@ -2453,7 +2433,7 @@ final class BiliDirectClient {
             fid = resolved
         } else {
             print("VIDEO-FAV fid resolve fail"); fflush(stdout)
-            return .rejected(reason: "夹解析失败")
+            return .rejected(reason: "收藏夹获取失败，请检查登录后重试")
         }
         let url = URL(string: "https://api.bilibili.com/x/v3/fav/resource/deal")!
         var r = request(url: url, referer: "https://www.bilibili.com/",
