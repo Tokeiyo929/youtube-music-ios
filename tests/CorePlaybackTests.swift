@@ -5646,8 +5646,10 @@ struct CorePlaybackTests {
                      "an empty query offers nothing — browsing never spills the catalog into the sheet")
         precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "other", scope: .artist) == [3],
                      "the artist scope rides the same chip the match list uses")
-        precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "find", versionFilter: .mv) == [4],
-                     "the version chip narrows the add tail with the match list's rule")
+        precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "find", versionFilter: .remix) == [4],
+                     "the version chip keeps only rows of its own release form in the add tail")
+        precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "find", versionFilter: .mv) == [],
+                     "a different form's chip folds every other row out — the add tail rides the match list's narrowing, not a versioned-only loosening")
         precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "zzz") == [],
                      "a miss over both fields offers nothing")
         precondition(PlaybackState.queueLibraryAddCandidates(
