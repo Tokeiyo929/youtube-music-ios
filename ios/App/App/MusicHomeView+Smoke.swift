@@ -1558,6 +1558,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流注入窗, 单点兜底铁律)。
             print("HARNESS relatedShelfProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runRelatedShelfProbe() }
+        }, queueAddProbe: {
+            // 268-queue-add (feat 268 曲库加歌到队列) 尾窗: 267 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流注入窗, 单点兜底铁律)。
+            print("HARNESS queueAddProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueAddProbe() }
         })
     }
 
@@ -11348,7 +11353,65 @@ extension MusicHomeView {
         print("HARNESS relatedShelfProbe probe: restored rows=\(player.playerRelatedRows.count) expected=0"); fflush(stdout)
         player.note("related shelf probe restored rows=" + String(player.playerRelatedRows.count))
         TestHarness.writeMarker(mode: "smoke", name: "267-related-shelf-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 266 移交 267 (链尾单点兜底随
+    }
+
+    /// 268-queue-add (feat 268 曲库加歌到队列) 尾窗: 267 承接链尾。
+    /// 免挂流注入窗 (31/32 契约): harnessSeedQueueAddFixture 种 5 行队列
+    /// (游标 0) + 曲库尾挂 fixture 行 (title "fixture track", bvid/cid
+    /// 独立于队列行), harnessOpenAddQueue(query: "fixture") 把队列 sheet
+    /// 开进搜索态。拍1 走钉测真路径判候选恰 fixture 一行 (队列 5 拷贝被
+    /// mediaID 剔) → 268-queue-add; waitForAck 后拍2 addRow 同真路径
+    /// appendToQueue 接行, 判 count 6 + 候选清空 → 268-queue-add-2; 还原
+    /// 净零=关 sheet+filter 旗归默认+harnessRestoreQueue 回写快照 (52 契
+    /// 约) → 268-queue-add-restored, finishSmoke 单点兜底随本窗 (267 移交)。
+    func runQueueAddProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("267-related-shelf-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 267 已还原关 sheet, 呈现前条件归零。
+        if player.presentedSheet != nil { player.presentedSheet = nil }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let preState = player.harnessSnapshotQueue()
+        player.harnessSeedQueueAddFixture()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessOpenAddQueue(query: "fixture")
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        // 拍1: 注入面成立——候选恰 fixture 一行 (钉测真路径)。
+        let cands1 = PlaybackState.queueLibraryAddCandidates(
+            library: player.libraryTracks, queue: player.queue, query: "fixture")
+        let ok1 = cands1 == [5] && player.queue.count == 5
+            && player.libraryTracks[5].bvid == "BV1FT30QFix0"
+        print("HARNESS queueAddProbe probe: cands=\(cands1) queue=\(player.queue.count) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("queue add probe cands=" + String(cands1.count) + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "268-queue-add")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("268-queue-add") { cont.resume() }
+        }
+        // 拍2: addRow 同真路径 appendToQueue 接行 (bounds guard 防越界)。
+        if let idx = cands1.first, idx < player.libraryTracks.count {
+            player.appendToQueue([player.libraryTracks[idx]])
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cands2 = PlaybackState.queueLibraryAddCandidates(
+            library: player.libraryTracks, queue: player.queue, query: "fixture")
+        let ok2 = player.queue.count == 6 && cands2.isEmpty
+        print("HARNESS queueAddProbe probe: queue=\(player.queue.count) cands=\(cands2.count) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("queue add probe queue=" + String(player.queue.count) + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "268-queue-add-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("268-queue-add-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet → filter 旗/查询归默认 → 快照回写 (52 契约)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessQueueAdd = false
+        player.harnessQueueAddQuery = nil
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS queueAddProbe probe: restored queue=\(player.queue.count) expected=5"); fflush(stdout)
+        player.note("queue add probe restored queue=" + String(player.queue.count))
+        TestHarness.writeMarker(mode: "smoke", name: "268-queue-add-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 267 移交 268 (链尾单点兜底随
         // 本窗完成路径)。
         TestHarness.finishSmoke()
     }

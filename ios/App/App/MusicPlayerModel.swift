@@ -705,6 +705,56 @@ final class MusicPlayerModel {
         harnessOpenQueue()
     }
 
+    /// Test-only: feat 268's queue-sheet library add seed (the
+    /// harnessQueueFilter contract — state exists before the sheet
+    /// presents, consumed at the queue view's onAppear). The flag parks
+    /// the queue sheet in its search mode with the companion query; the
+    /// 从曲库添加 tail renders from the real library through the pinned
+    /// queueLibraryAddCandidates, so the capture needs no network leg.
+    var harnessQueueAdd = false
+
+    /// The query the queue sheet opens with (kept beside the flag so the
+    /// flag alone stays the mode switch).
+    var harnessQueueAddQuery: String?
+
+    /// Test-only entry for the queue-add capture: seeds the query, flags
+    /// the mode, closes the queue sheet if it is still up (a stale
+    /// presentation would swallow the re-present as a no-op and onAppear
+    /// would never fire), then reuses the queue presentation flow.
+    func harnessOpenAddQueue(query: String) {
+        harnessQueueAddQuery = query
+        harnessQueueAdd = true
+        if presentedSheet?.id == PlayerSheet.queue.id { presentedSheet = nil }
+        harnessOpenQueue()
+    }
+
+    /// Test-only seed for feat 268's queue-add tail window: harnessSeedIpadPane
+    /// plants the five-row no-stream queue AND copies it into the library
+    /// (seedFixtureLibrary), so the add-from-library tail would match zero
+    /// candidates for any query. This parks one standalone fixture row at the
+    /// library tail — title "fixture track" with a bvid/cid outside the queue
+    /// rows — so the seeded query hits exactly one non-queued row. Pure state,
+    /// no network leg (the 31/32 contract).
+    func harnessSeedQueueAddFixture() {
+        harnessSeedIpadPane(playingIndex: 0)
+        let base = DemoTrack.bilibiliSample
+        let fixture = DemoTrack(
+            title: "fixture track",
+            artist: base.artist,
+            album: base.album,
+            artworkURL: base.artworkURL,
+            lyrics: base.lyrics,
+            bilibiliURL: base.bilibiliURL,
+            bvid: "BV1FT30QFix0",
+            cid: base.cid + 900,
+            duration: base.duration,
+            version: base.version,
+            lyricsTranslation: base.lyricsTranslation
+        )
+        setLibrary(libraryTracks + [fixture], persist: false)
+        print("HARNESS queue add seed: library=\(libraryTracks.count) fixture=\(fixture.bvid)"); fflush(stdout)
+    }
+
     /// 搜索页 presenting flag（YTM top bar 的放大镜）— 现在是根 搜索 tab，
     /// 桥到 selectedTab；harness 注入闭包依旧驱动同一个旗。
     var isSearchPresented: Bool {

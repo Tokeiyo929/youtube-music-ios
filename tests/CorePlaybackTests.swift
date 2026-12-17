@@ -167,6 +167,7 @@ struct CorePlaybackTests {
         volumeMuteToggleChecks()
         volumeGlyphChecks()
         queueRowPlayedChecks()
+        queueLibraryAddCandidatesChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         similarArtistChecks()
@@ -5610,6 +5611,49 @@ struct CorePlaybackTests {
         precondition(!PlaybackState.queueRowPlayed(3, playingIndex: 2), "the row just past the cursor reads upcoming")
         precondition(!PlaybackState.queueRowPlayed(0, playingIndex: 0), "cursor zero (head playing or no handoff) has no played rows")
         precondition(!PlaybackState.queueRowPlayed(4, playingIndex: 2), "the tail row never leaks into the played set")
+    }
+
+    /// 队列页搜索加歌 (PlaybackState.queueLibraryAddCandidates, feat 268):
+    /// each rule pins its own key set — the shared queue-search predicate,
+    /// the mediaID dedupe against the live queue, the empty-query gate and
+    /// the scope/version chip ride.
+    static func queueLibraryAddCandidatesChecks() {
+        let base = DemoTrack.bilibiliSample
+        func row(_ title: String, _ bvid: String, _ cid: UInt64,
+                 artist: String = base.artist, version: String = "") -> DemoTrack {
+            DemoTrack(title: title, artist: artist, album: base.album,
+                      artworkURL: base.artworkURL, lyrics: base.lyrics,
+                      bilibiliURL: base.bilibiliURL, bvid: bvid, cid: cid,
+                      duration: base.duration, version: version,
+                      lyricsTranslation: base.lyricsTranslation)
+        }
+        let library = [
+            row("FindA", "BV1FT30QAddA", 0),
+            row("FindB", "BV1FT30QAddB", 0),
+            row("FindQ", "BV1FT30QAddQ", 7),
+            row("SkipC", "BV1FT30QAddC", 0, artist: "OtherSinger"),
+            row("FindMv", "BV1FT30QAddM", 0, version: "remix"),
+        ]
+        let queue = [
+            row("Q0", "BV1FT30QAdd0", 0),
+            row("Q1", "BV1FT30QAddQ", 7),
+        ]
+        precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "find") == [0, 1, 4],
+                     "a query keeps library rows passing the same predicate the match list uses, all-chip wide")
+        precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: [], query: "find") == [0, 1, 2, 4],
+                     "an empty queue lets every matching library row ride, including the queue row's catalog twin")
+        precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "") == [],
+                     "an empty query offers nothing — browsing never spills the catalog into the sheet")
+        precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "other", scope: .artist) == [3],
+                     "the artist scope rides the same chip the match list uses")
+        precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "find", versionFilter: .mv) == [4],
+                     "the version chip narrows the add tail with the match list's rule")
+        precondition(PlaybackState.queueLibraryAddCandidates(library: library, queue: queue, query: "zzz") == [],
+                     "a miss over both fields offers nothing")
+        precondition(PlaybackState.queueLibraryAddCandidates(
+            library: library, queue: queue, query: "find",
+            title: { $0.title.hasPrefix("Skip") ? "FindAlias" : $0.title }) == [0, 1, 3, 4],
+            "the title closure rides display aliases, and the dedupe still folds the queued twin")
     }
 
     /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):

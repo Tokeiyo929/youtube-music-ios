@@ -958,6 +958,32 @@ struct PlaybackState {
         return TrackVersion(raw: version) == TrackVersion(rawValue: filter.rawValue)
     }
 
+    /// feat 268 队列页搜索加歌 (YTM queue search's add-from-library tail):
+    /// library rows passing the same queue-search predicate the match list
+    /// uses, minus every row already in the queue (matched by mediaID — the
+    /// add surface never offers duplicates). Returns library indices; an
+    /// empty/whitespace query returns nothing so browsing never spills the
+    /// whole catalog into the sheet. The title closure rides alias display
+    /// names, mirroring queueSortOrder. Pure so the core test layer pins
+    /// the exclusion and the query gate.
+    static func queueLibraryAddCandidates(
+        library: [DemoTrack],
+        queue: [DemoTrack],
+        query: String,
+        scope: SearchScope = .all,
+        versionFilter: VersionFilter = .all,
+        title: (DemoTrack) -> String = { $0.title }
+    ) -> [Int] {
+        guard !query.isEmpty else { return [] }
+        let queued = Set(queue.map(\.mediaID))
+        return library.indices.filter { index in
+            let item = library[index]
+            guard !queued.contains(item.mediaID) else { return false }
+            return searchPasses(scope: scope, title: title(item), artist: item.artist, query: query)
+                && versionPasses(version: item.version, filter: versionFilter)
+        }
+    }
+
     /// 每日混合 (YTM's Daily Mix): a personal mix over the catalog built
     /// from local signals only — play counts (capped so one replayed
     /// track can't dominate), likes and listening recency — ranked by

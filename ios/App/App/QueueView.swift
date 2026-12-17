@@ -38,6 +38,55 @@ struct QueueView: View {
         return source.filter { $0 != player.queueIndex }
     }
 
+    /// feat 268 队列页搜索加歌: the add tail under the queue search —
+    /// library rows passing the same trimmed query + scope/version chips
+    /// the match list rides, minus rows the queue already holds (the
+    /// mediaID dedupe lives inside the pinned pure function). nil keeps
+    /// the section out, so an empty query never spills the catalog in.
+    private var addCandidates: [Int]? {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return nil }
+        return PlaybackState.queueLibraryAddCandidates(
+            library: player.libraryTracks,
+            queue: player.queue,
+            query: term,
+            scope: searchScope,
+            versionFilter: versionFilter,
+            title: { player.displayName(for: $0) })
+    }
+
+    private func addRow(_ index: Int) -> some View {
+        let item = player.libraryTracks[index]
+        return Button {
+            player.appendToQueue([item])
+            player.showAppendToast("已添加「\(item.title)」")
+        } label: {
+            HStack(spacing: 12) {
+                CachedArtwork(url: item.artworkURL) { image in
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } placeholder: {
+                    Color(uiColor: .systemGray5)
+                }
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.body)
+                        .lineLimit(1)
+                    Text(item.artist)
+                        .font(.caption)
+                        .foregroundStyle(Color(uiColor: .secondaryLabel))
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "plus.circle")
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("添加 \(item.title)")
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -152,6 +201,17 @@ struct QueueView: View {
                     ContentUnavailableView("没有匹配的曲目", systemImage: "magnifyingglass")
                 } else {
                     queueRows(matches, upcomingIndex: next)
+                }
+                // feat 268 队列页搜索加歌: the search tail offers the catalog
+                // under the same query the match list rides, minus rows the
+                // queue already holds — the pinned pure function drives it,
+                // so a row added from the tail folds out on the next render.
+                if let adds = addCandidates {
+                    Section("从曲库添加") {
+                        ForEach(adds, id: \.self) { index in
+                            addRow(index)
+                        }
+                    }
                 }
             case .select:
                 queueRows(selectableIndices)
@@ -293,7 +353,7 @@ struct QueueView: View {
         .padding(.vertical, 8)
         .onAppear {
             #if DEBUG
-            if player.harnessQueueFilter { return }
+            if player.harnessQueueFilter || player.harnessQueueAdd { return }
             #endif
             searchFocused = true
         }
@@ -387,6 +447,13 @@ struct QueueView: View {
             mode = .search
             query = "Đ"
             versionFilter = .mv
+        } else if player.harnessQueueAdd {
+            // feat 268 队列页搜索加歌: search mode with the companion
+            // query; the add tail renders from the real library through
+            // the pinned pure function, so the flag only switches the
+            // mode (same consume contract as harnessQueueFilter).
+            mode = .search
+            query = player.harnessQueueAddQuery ?? ""
         } else if player.harnessQueueSelectDrill {
             mode = .select
             selection = Set(player.queueRowIDs.lazy.filter { $0 != player.currentQueueRowID }.prefix(2))
