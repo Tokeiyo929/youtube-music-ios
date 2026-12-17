@@ -18,7 +18,7 @@
 		AACC02000000000000000008 /* MusicSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000008 /* MusicSearchView.swift */; };
 		AACC02000000000000000007 /* CommentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000007 /* CommentsView.swift */; };
 		AACC02000000000000000006 /* PlaybackStatsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000006 /* PlaybackStatsViews.swift */; };
-		AACC02000000000000000008 /* RelatedSongsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000008 /* RelatedSongsView.swift */; };
+		AACC0400000000000000000A /* RelatedSongsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0300000000000000000A /* RelatedSongsView.swift */; };
 		AACC02000000000000000005 /* LyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000005 /* LyricsView.swift */; };
 		AACC02000000000000000004 /* PlayerComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000004 /* PlayerComponents.swift */; };
 		AACC02000000000000000003 /* MusicHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000003 /* MusicHomeView.swift */; };
@@ -92,7 +92,7 @@
 		AACC01000000000000000008 /* MusicSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSearchView.swift; sourceTree = "<group>"; };
 		AACC01000000000000000007 /* CommentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsView.swift; sourceTree = "<group>"; };
 		AACC01000000000000000006 /* PlaybackStatsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackStatsViews.swift; sourceTree = "<group>"; };
-		AACC01000000000000000008 /* RelatedSongsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelatedSongsView.swift; sourceTree = "<group>"; };
+		AACC0300000000000000000A /* RelatedSongsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelatedSongsView.swift; sourceTree = "<group>"; };
 		AACC01000000000000000005 /* LyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsView.swift; sourceTree = "<group>"; };
 		AACC01000000000000000004 /* PlayerComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerComponents.swift; sourceTree = "<group>"; };
 		AACC01000000000000000003 /* MusicHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicHomeView.swift; sourceTree = "<group>"; };
@@ -183,7 +183,7 @@
 				AACC01000000000000000008 /* MusicSearchView.swift */,
 				AACC01000000000000000007 /* CommentsView.swift */,
 				AACC01000000000000000006 /* PlaybackStatsViews.swift */,
-				AACC01000000000000000008 /* RelatedSongsView.swift */,
+				AACC0300000000000000000A /* RelatedSongsView.swift */,
 				AACC01000000000000000005 /* LyricsView.swift */,
 				AACC01000000000000000004 /* PlayerComponents.swift */,
 				AACC01000000000000000003 /* MusicHomeView.swift */,
@@ -331,7 +331,7 @@
 				AACC02000000000000000008 /* MusicSearchView.swift in Sources */,
 				AACC02000000000000000007 /* CommentsView.swift in Sources */,
 				AACC02000000000000000006 /* PlaybackStatsViews.swift in Sources */,
-				AACC02000000000000000008 /* RelatedSongsView.swift in Sources */,
+				AACC0400000000000000000A /* RelatedSongsView.swift in Sources */,
 				AACC02000000000000000005 /* LyricsView.swift in Sources */,
 				AACC02000000000000000004 /* PlayerComponents.swift in Sources */,
 				AACC02000000000000000003 /* MusicHomeView.swift in Sources */,
