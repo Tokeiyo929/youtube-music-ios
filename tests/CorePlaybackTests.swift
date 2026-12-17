@@ -5724,9 +5724,9 @@ struct CorePlaybackTests {
             historyKeys: ["BV1HistAA": 100, "BV1OrphanZZ": 999],
             library: shelf).map(\.bvid) == ["BV1HistAA"],
             "an orphan key with no library row folds out of the playback plan")
-        precondition(PlaybackState.historyPlaybackTracks(historyKeys: ["BV1HistAA": 1], library: []) == [],
+        precondition(PlaybackState.historyPlaybackTracks(historyKeys: ["BV1HistAA": 1], library: []).map(\.bvid) == [],
                      "an empty library resolves nothing")
-        precondition(PlaybackState.historyPlaybackTracks(historyKeys: [:], library: shelf) == [],
+        precondition(PlaybackState.historyPlaybackTracks(historyKeys: [:], library: shelf).map(\.bvid) == [],
                      "an empty history page has no play-all face")
     }
 
