@@ -10,6 +10,9 @@ import BackgroundTasks
 
 enum PlayerSheet: Identifiable {
     case queue, lyrics, cache, recap, diagnostics, preferences, account, about
+    /// feat 267 播放页相关歌曲：now-playing 的 related 面（歌词钮旁的
+    /// 「相关」钮是唯一入口）。
+    case related
     case history, liked, favoritesImport, artists, albums, stats
     /// feat 214 我的关注列表页：54 的本地关注集合第一次有了列举面。
     case followings
@@ -52,6 +55,7 @@ enum PlayerSheet: Identifiable {
         case .preferences: "preferences"
         case .account: "account"
         case .about: "about"
+        case .related: "related"
         case .history: "history"
         case .liked: "liked"
         case .favoritesImport: "favoritesImport"
@@ -2811,6 +2815,50 @@ final class MusicPlayerModel {
     func harnessSetPlaylistSuggestions(_ rows: [BiliRelatedRow], for name: String) {
         playlistSuggestionTarget = name
         playlistSuggestions = rows
+    }
+    #endif
+
+    // MARK: - feat 267 播放页相关歌曲（YTM now-playing 的 related 面）
+
+    private(set) var playerRelatedRows: [BiliRelatedRow] = []
+    private var playerRelatedTarget = ""
+
+    /// 以在播曲的 bvid 拉 relatedVideos 当推荐源，经
+    /// playlistSuggestionAdmissions（130 已钉测的准入漏斗原样复用）进
+    /// shelf。existing 只含在播曲自身——曲库里它不该被"推荐"回来；队列
+    /// 在播行同理从 queued 剔除。target 命中即短路（同曲重复呈现/重入
+    /// 不重拉）；种子为空（无在播曲/行缺 bvid）静默不出面。加载中换曲
+    /// 的结果按 target 复核丢弃，旧曲的迟到推荐不串台。
+    func loadPlayerRelated() async {
+        guard let seed = track.bvid, !seed.isEmpty else { return }
+        guard playerRelatedTarget != seed else { return }
+        playerRelatedTarget = seed
+        playerRelatedRows = []
+        guard let rows = try? await BiliDirectClient.shared.relatedVideos(bvid: seed) else {
+            note("related songs unavailable")
+            return
+        }
+        guard playerRelatedTarget == seed else { return }
+        let admitted = Set(PlaybackState.playlistSuggestionAdmissions(
+            bvids: rows.map(\.item.bvid),
+            existing: [seed],
+            queued: Set(queue.map(\.bvid))))
+        var seen: Set<String> = []
+        playerRelatedRows = rows.filter { admitted.contains($0.item.bvid) && seen.insert($0.item.bvid).inserted }
+    }
+
+    /// 相关行点播：与搜索行同一条 playSearchResult 真路径（换曲即接管
+    /// 播放，YTM related 行为对应物），album 标「相关」。
+    func playRelatedRow(_ row: BiliRelatedRow) async {
+        await playSearchResult(row.item, knownCID: row.cid, album: "相关")
+    }
+
+    #if DEBUG
+    /// 267-related-shelf 的注入面：probe 先置 rows+target 再呈现 sheet
+    /// ——loadPlayerRelated 撞 target 命中即短路，取证零网络腿。
+    func harnessSetPlayerRelated(_ rows: [BiliRelatedRow], for bvid: String) {
+        playerRelatedTarget = bvid
+        playerRelatedRows = rows
     }
     #endif
 

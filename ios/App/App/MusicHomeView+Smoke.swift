@@ -1553,6 +1553,11 @@ extension MusicHomeView {
             // 种子窗, 单点兜底铁律)。
             print("HARNESS queuePlayedDimProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueuePlayedDimProbe() }
+        }, relatedProbe: {
+            // 267-related-shelf (feat 267 播放页相关歌曲) 尾窗: 266 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流注入窗, 单点兜底铁律)。
+            print("HARNESS relatedShelfProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRelatedShelfProbe() }
         })
     }
 
@@ -11278,7 +11283,72 @@ extension MusicHomeView {
         print("HARNESS queuePlayedDimProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) index=\(player.queueIndex) expected=\(preState.index)"); fflush(stdout)
         player.note("queue played dim probe restored rows=" + String(player.queue.count) + " index=" + String(player.queueIndex))
         TestHarness.writeMarker(mode: "smoke", name: "266-queue-played-dim-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 265 移交 266 (链尾单点兜底随
+        // 链尾移交 267: finishSmoke 单点兜底由 267-related-shelf 承接
+        // (摘调用不是写注释)。
+    }
+
+    /// 267-related-shelf (feat 267 播放页相关歌曲) 尾窗: 266 承接链尾。
+    /// 免挂流注入窗 (31/32 契约): harnessSetPlayerRelated 直注 rows+target
+    /// —— sheet 的 .task(id:) 触发 loadPlayerRelated, target 命中
+    /// (== 在播曲 bvid) 即短路, 注入面不被撕; 曲无 bvid 时首门早退同理
+    /// 安全。拍1 判注入面 3 行, 拍2 清注入判空态兜底面
+    /// (ContentUnavailableView)。还原净零: 关 sheet+注入归默认
+    /// (rows=[] target="", 52 契约)。本体无网络腿。
+    func runRelatedShelfProbe() async {
+        // Serializes with 266's probe (two-gate handoff): the +3s dispatch
+        // fires while 266 still holds its ack, so this probe gates on 266's
+        // restored marker — ack would resume both windows at the same
+        // instant (cross-probe race, CI 47941000118).
+        print("HARNESS relatedShelfProbe probe: waiting for 266 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("266-queue-played-dim-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: sheet 栈跨窗残留先归零再开拍。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 注入面: target 钉在播曲 bvid——loadPlayerRelated 撞 target 命中即
+        // 短路才不撕注入 (网络腿禁令); 曲无 bvid 时首门早退。
+        let seedBvid = player.track.bvid ?? "smoke-related-seed"
+        let injected: [BiliRelatedRow] = [
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel0", title: "rel0", author: "probe",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 0),
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel1", title: "rel1", author: "probe",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 0),
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel2", title: "rel2", author: "probe",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 0),
+        ]
+        player.harnessSetPlayerRelated(injected, for: seedBvid)
+        player.presentedSheet = .related
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 拍1: 注入面成立——3 行进 shelf, 注入没被 loadPlayerRelated 撕掉
+        // (短路面即 .task 消费注入的真实接线证据)。
+        let bvids1 = player.playerRelatedRows.map { $0.item.bvid }
+        let ok1 = bvids1 == ["BVrel0", "BVrel1", "BVrel2"]
+        print("HARNESS relatedShelfProbe probe: shelf rows=\(bvids1) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("related shelf probe rows=" + String(player.playerRelatedRows.count) + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "267-related-shelf")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("267-related-shelf") { cont.resume() }
+        }
+        // 拍2: 清注入判空态兜底面——rows 空 UI 落 ContentUnavailableView。
+        player.harnessSetPlayerRelated([], for: seedBvid)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let ok2 = player.playerRelatedRows.isEmpty
+        print("HARNESS relatedShelfProbe probe: empty rows=\(player.playerRelatedRows.count) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("related shelf probe empty rows=" + String(player.playerRelatedRows.count) + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "267-related-shelf-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("267-related-shelf-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet → 注入归默认 (rows=[] target="", 52 契约)。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessSetPlayerRelated([], for: "")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS relatedShelfProbe probe: restored rows=\(player.playerRelatedRows.count) expected=0"); fflush(stdout)
+        player.note("related shelf probe restored rows=" + String(player.playerRelatedRows.count))
+        TestHarness.writeMarker(mode: "smoke", name: "267-related-shelf-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 266 移交 267 (链尾单点兜底随
         // 本窗完成路径)。
         TestHarness.finishSmoke()
     }

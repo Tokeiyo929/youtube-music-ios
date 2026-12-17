@@ -188,6 +188,7 @@ struct MusicHomeView: View {
         switch sheet {
         case .queue: QueueView()
         case .lyrics: LyricsView()
+        case .related: RelatedSongsView()
         case .cache: CacheView()
         case .recap: RecapSheet()
         case .diagnostics: NerdStatsSheet()
@@ -928,6 +929,18 @@ struct MusicHomeView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            Button {
+                player.presentedSheet = .related
+            } label: {
+                Label("相关", systemImage: "sparkles.rectangle.stack")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .frame(minWidth: 70, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("相关歌曲")
             if !showsQueuePeek { Spacer(minLength: 0) }
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
