@@ -29,11 +29,6 @@ struct HistoryPage: View {
 
         NavigationStack {
             List {
-                if player.isWatchHistoryPaused {
-                    Label("历史记录已暂停", systemImage: "pause.circle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
                 if term.isEmpty {
                     ForEach(groups) { group in
                         Section(group.label) {
@@ -53,7 +48,7 @@ struct HistoryPage: View {
             }
             .listStyle(.plain)
             .overlay {
-                if entries.isEmpty && !player.isWatchHistoryPaused {
+                if entries.isEmpty {
                     ContentUnavailableView("还没有播放记录", systemImage: "clock")
                 } else if !term.isEmpty && matches.isEmpty {
                     ContentUnavailableView.search(text: term)
@@ -128,10 +123,6 @@ struct HistoryPage: View {
                                 Label("随机播放全部", systemImage: "shuffle")
                             }
                             .disabled(entries.isEmpty)
-                            Toggle("暂停记录最近播放", isOn: Binding(
-                                get: { player.isWatchHistoryPaused },
-                                set: { player.setWatchHistoryPaused($0) }
-                            ))
                             Picker("聚合粒度", selection: $bucket) {
                                 ForEach(LocalPlayHistory.HistoryBucket.allCases, id: \.self) { mode in
                                     Text(mode == .day ? "按天" : mode == .week ? "按周" : "按月")

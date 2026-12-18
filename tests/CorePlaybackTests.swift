@@ -95,7 +95,6 @@ struct CorePlaybackTests {
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
-        watchHistoryPauseChecks()
         failureAdvanceChecks()
         searchHistoryChecks()
         playSearchHistoryRemoveChecks()
@@ -3467,12 +3466,8 @@ struct CorePlaybackTests {
         LocalPlayHistory.record(bvid: "BV1GtW7pLDs2", at: Date(timeIntervalSince1970: 100), defaults: defaults)
         LocalPlayHistory.remove(bvids: ["BV11113zgENH"], defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E", "BV1GtW7pLDs2"], "the store keeps most-recent-first after a single removal")
-        // An absent key is a pure no-op at the store too — and the pause
-        // never blocks removals the way it blocks records.
-        LocalPlayHistory.setPaused(true, defaults: defaults)
         LocalPlayHistory.remove(bvids: ["BV1d6Et6WE8E"], defaults: defaults)
-        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removal ignores the pause flag")
-        LocalPlayHistory.setPaused(false, defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removing the first entry keeps the remaining history")
         LocalPlayHistory.remove(bvids: ["BV1absent"], defaults: defaults)
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "removing an absent key changes nothing")
         // Batch form: two ids drop in one pass and the survivor keeps its clock.
@@ -3492,10 +3487,6 @@ struct CorePlaybackTests {
         precondition(titles == ["BV1GtW7pLDs2": "Tz", "BV1absent": "Torphan"], "the absent companion cannot authorize unrelated metadata drops: \(titles)")
     }
 
-    /// The pause switch (YouTube Music's pause watch history): while armed,
-    /// record() is a no-op and older entries stay untouched; lifting the
-    /// pause lets recording resume, and clearing history leaves the flag
-    /// alone since it rides its own key.
     /// 播放失败的自动跳过（YTM's auto-skip on playback failure）：失败曲
     /// 不重播直接下一首，到队尾停；连续失败达熔断线不再跳——横幅接管。
     /// 熔断线本身也是被钉住的契约，改数值必须有意为之。
@@ -3508,25 +3499,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.failureAdvance(index: 4, count: 5, consecutiveFailures: 0) == nil, "the queue tail stops instead of wrapping")
         precondition(PlaybackState.failureAdvance(index: 0, count: 1, consecutiveFailures: 0) == nil, "a one-row queue has nowhere to skip")
         precondition(PlaybackState.failureAdvance(index: 0, count: 0, consecutiveFailures: 0) == nil, "an empty queue never advances")
-    }
-
-    static func watchHistoryPauseChecks() {
-        let suite = "coretest.historypause.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(!LocalPlayHistory.isPaused(defaults: defaults), "the pause starts off")
-        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", at: Date(timeIntervalSince1970: 100), defaults: defaults)
-        LocalPlayHistory.setPaused(true, defaults: defaults)
-        precondition(LocalPlayHistory.isPaused(defaults: defaults), "the pause arms")
-        LocalPlayHistory.record(bvid: "BV11113zgENH", at: Date(timeIntervalSince1970: 200), defaults: defaults)
-        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E"], "paused plays never enter the timeline")
-        LocalPlayHistory.setPaused(false, defaults: defaults)
-        LocalPlayHistory.record(bvid: "BV11113zgENH", at: Date(timeIntervalSince1970: 300), defaults: defaults)
-        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV11113zgENH", "BV1d6Et6WE8E"], "lifting the pause resumes recording")
-        LocalPlayHistory.clearAll(defaults: defaults)
-        precondition(!LocalPlayHistory.isPaused(defaults: defaults), "clearing history leaves the pause flag alone")
     }
 
     /// The History page's bucketing (YouTube Music's 今天/昨天/weekday/

@@ -2669,21 +2669,6 @@ struct PlayHistoryGroup: Identifiable, Hashable {
 
 enum LocalPlayHistory {
     static let storageKey = "local_play_history"
-    // YouTube Music's pause-watch-history flag: its own key so arming or
-    // lifting the pause never touches the timeline, and clearAll leaves
-    // the setting alone.
-    static let pausedKey = "local_play_history_paused"
-
-    /// While paused, new plays stop entering the store — existing entries
-    /// stay put and the 最近播放 timeline freezes; lifting the pause
-    /// resumes recording where it left off.
-    static func isPaused(defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: pausedKey)
-    }
-
-    static func setPaused(_ paused: Bool, defaults: UserDefaults = .standard) {
-        defaults.set(paused, forKey: pausedKey)
-    }
 
     // One history row per video. Preserve the exact last-played part alongside
     // its title and artwork. The playback tally remains keyed by video ID.
@@ -2696,10 +2681,8 @@ enum LocalPlayHistory {
         }
     }
 
-    @discardableResult
     static func record(bvid: String, cid: UInt64? = nil, at date: Date = Date(),
-                       title: String? = nil, pic: String? = nil, defaults: UserDefaults = .standard) -> Bool {
-        guard !isPaused(defaults: defaults) else { return false }
+                       title: String? = nil, pic: String? = nil, defaults: UserDefaults = .standard) {
         var tally = all(defaults: defaults)
         tally[bvid] = date.timeIntervalSince1970
         defaults.set(tally, forKey: storageKey)
@@ -2712,7 +2695,6 @@ enum LocalPlayHistory {
         }
         if let title { saveTitle(title, for: bvid, defaults: defaults) }
         if let pic { savePic(pic, for: bvid, defaults: defaults) }
-        return true
     }
 
     /// Title snapshots (标题落存储 pattern): the bvid's
@@ -2766,7 +2748,7 @@ enum LocalPlayHistory {
 
     /// History management (YouTube Music's 清除观看记录): empties the whole
     /// store so the 最近播放 section folds away. Title and cover snapshots
-    /// are part of the rows' data and go with it; the pause flag stays.
+    /// are part of the rows' data and go with it.
     static func clearAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
         defaults.removeObject(forKey: titlesKey)

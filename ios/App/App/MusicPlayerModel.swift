@@ -508,7 +508,6 @@ final class MusicPlayerModel {
         favoriteComments = LocalFavoriteCommentStore.records()
         recentBvids = LocalPlayHistory.recentBvids()
         lastPlayedTable = LocalPlayHistory.all()
-        isWatchHistoryPaused = LocalPlayHistory.isPaused()
         preferredVideoQuality = LocalQualityStore.quality()
         preferredAudioQuality = LocalAudioQualityStore.quality()
         isRadioOn = LocalRadioStore.isOn()
@@ -2542,7 +2541,7 @@ final class MusicPlayerModel {
     /// title and cover snapshots ride along — remove strips both, so
     /// restore must reinstate them for the net-zero contract to hold.
     func restorePlayHistory(bvid: String, cid: UInt64? = nil, at date: Date, title: String? = nil, pic: String? = nil) {
-        guard LocalPlayHistory.record(bvid: bvid, cid: cid, at: date, title: title, pic: pic) else { return }
+        LocalPlayHistory.record(bvid: bvid, cid: cid, at: date, title: title, pic: pic)
         recentParts[bvid] = cid
         recentBvids = LocalPlayHistory.recentBvids()
         lastPlayedTable = LocalPlayHistory.all()
@@ -2573,20 +2572,6 @@ final class MusicPlayerModel {
         }
         await playTracks(tracks, shuffle: shuffle,
                          origin: shuffle ? "历史随机播放" : "历史播放")
-    }
-
-    /// Mirrors LocalPlayHistory's pause flag so the settings toggle and the
-    /// queue-sheet banner observe it — SwiftUI re-renders on this property,
-    /// not on the UserDefaults write behind it.
-    private(set) var isWatchHistoryPaused = false
-
-    /// YouTube Music's pause watch history: arms or lifts the store-level
-    /// pause. Existing entries survive both ways; arming only freezes new
-    /// plays out of the timeline.
-    func setWatchHistoryPaused(_ paused: Bool) {
-        LocalPlayHistory.setPaused(paused)
-        isWatchHistoryPaused = paused
-        note(paused ? "watch history paused" : "watch history resumed")
     }
 
     // MARK: feat 220 相似歌手 shelf (YTM 的 "Fans might also like")
@@ -5837,14 +5822,12 @@ final class MusicPlayerModel {
         let bvid = track.bvid
         playCounts[bvid] = LocalPlayCounter.increment(bvid: bvid)
         let playedAt = Date()
-        if LocalPlayHistory.record(bvid: bvid, cid: track.cid, at: playedAt, title: track.title, pic: track.artworkURL.absoluteString) {
-            // 末次播放时间戳镜像走同一条 record 成功门,不重读全表。
-            lastPlayedTable[bvid] = playedAt.timeIntervalSince1970
-            if track.cid > 0 { recentParts[bvid] = track.cid }
-            if recentBvids.first != bvid {
-                recentBvids.removeAll { $0 == bvid }
-                recentBvids.insert(bvid, at: 0)
-            }
+        LocalPlayHistory.record(bvid: bvid, cid: track.cid, at: playedAt, title: track.title, pic: track.artworkURL.absoluteString)
+        lastPlayedTable[bvid] = playedAt.timeIntervalSince1970
+        if track.cid > 0 { recentParts[bvid] = track.cid }
+        if recentBvids.first != bvid {
+            recentBvids.removeAll { $0 == bvid }
+            recentBvids.insert(bvid, at: 0)
         }
         schedulePlayCountSync()
     }
