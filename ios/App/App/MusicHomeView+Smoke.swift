@@ -46,9 +46,6 @@ extension MusicHomeView {
         }, reopenSearch: {
             print("HARNESS reopenSearch fired"); fflush(stdout)
             model.harnessOpenSearch()
-        }, presentShare: {
-            print("HARNESS presentShare fired"); fflush(stdout)
-            model.harnessPresentShare()
         }, presentComments: {
             print("HARNESS presentComments fired"); fflush(stdout)
             model.presentedSheet = .comments(model.track.bvid)
@@ -120,9 +117,6 @@ extension MusicHomeView {
             // runRecapProbe()（同悬崖契约）。
             print("HARNESS recapProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runRecapProbe() }
-        }, recapShareProbe: {
-            print("HARNESS recapShareProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runRecapShareProbe() }
         }, supermixProbe: {
             // 25-supermix: 超级混音的净零探测——like + 播放计数种入
             // (bvid 从活队列解析) → search sheet 呈现 (空 query 头部
@@ -188,13 +182,6 @@ extension MusicHomeView {
             // 覆盖 marker→截图→ack→撤销整段）。
             print("HARNESS queueUndoProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueUndoProbe() }
-        }, lyricCardProbe: {
-            // 38-lyric-card: 歌词分享卡片的净零探测——先等 32 的 ack
-            // 串行化，样例曲头同步 + 歌词 sheet 呈现，卡片 sheet 在其
-            // 上离屏渲染分享卡（截图冻结渲好的卡面），ack 后双层收起
-            // 还原（本体在 runLyricCardProbe()，同悬崖契约，无网络腿）。
-            print("HARNESS lyricCardProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runLyricCardProbe() }
         }, gravityProbe: {
             // 49-video-gravity: 画面比例的净零探测——先等 38 的 ack
             // 串行化，走 model 的持久化 setter（本特性本体）把 fill
@@ -749,23 +736,11 @@ extension MusicHomeView {
             // 走 store 追加零网络, 净零还原 (probe 单随拍随删)。
             print("HARNESS playlistSuggestionProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistSuggestionProbe() }
-        }, shareDeepLinkProbe: {
-            // 131-share-deeplink (feat 131 分享面浏览深链) 尾窗: 正拍
-            // playlist 深链落歌单详情 sheet + 负拍空名/未知 raw 双 nil
-            // (不弹单不起播), applyWidgetCommand 直注 (免挂流), 净零还原。
-            print("HARNESS shareDeepLinkProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runShareDeepLinkProbe() }
-        }, shareOutboundProbe: {
-            // 132-share-outbound (feat 132 出站深链生成器) 尾窗: 生成→
-            // parse→路由闭环拍 (AppDeepLink 产 URL 原路消费落详情 sheet)
-            // + 空名负拍, 免挂流, 净零还原。
-            print("HARNESS shareOutboundProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runShareOutboundProbe() }
         }, searchDurationProbe: {
             // 133-search-duration (feat 133 搜索时长筛选) 尾窗: harness
             // 种子自驱双拍 (06-queue-filter 模式) — 全部时长缺省拍 +
             // 10分钟内带参拍, chips 激活态+行数经 harnessSearchResults
-            // 侧门走 note 链, 净零还原; finishSmoke 终局自 132 移交。
+            // 侧门走 note 链, 净零还原; finishSmoke 终局自 130 移交。
             print("HARNESS searchDurationProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchDurationProbe() }
         }, searchRegionProbe: {
@@ -1539,60 +1514,6 @@ extension MusicHomeView {
                                    mirrorCounts: oldCounts, mirrorRecent: oldRecent)
         print("HARNESS recapProbe probe: restored tally exists=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
         player.note("recap probe restored")
-    }
-
-    /// 24-recap-share: probe self-driven — re-seeds the same recap data,
-    /// presents the recap sheet, then flips the share-card flag so the
-    /// RecapSheet's own share entry presents the rendered card over it,
-    /// writes the now- marker itself (the capture freezes the share-card
-    /// surface), polls the ack, then dismisses the share sheet, the recap
-    /// sheet, and restores both stores net-zero. The seed reuses
-    /// runRecapProbe's queue-resolved ids so titles/durations resolve; no
-    /// network legs run here (rendering reads local mirrors only), so 20s
-    /// is the outer deadline before the result write.
-    func runRecapShareProbe() async {
-        print("HARNESS recapShareProbe probe: seeding tally + history from queue"); fflush(stdout)
-        let defaults = UserDefaults.standard
-        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
-        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
-        let oldCounts = player.playCounts
-        let oldRecent = player.recentBvids
-        let seedBvids = Array(Dictionary(player.queue.map { ($0.bvid, true) }, uniquingKeysWith: { first, _ in first }).keys).sorted().prefix(3)
-        guard !seedBvids.isEmpty else {
-            print("HARNESS recapShareProbe probe: empty queue, aborting seed"); fflush(stdout)
-            return
-        }
-        let seedCounts: [Int] = [12, 5, 2]
-        var tally: [String: Int] = [:]
-        for (index, bvid) in seedBvids.enumerated() {
-            tally[bvid] = seedCounts[index]
-        }
-        let now = Date()
-        var history: [String: Double] = [:]
-        for (index, bvid) in seedBvids.enumerated() {
-            history[bvid] = now.addingTimeInterval(Double(index) * -86400).timeIntervalSince1970
-        }
-        player.harnessSeedRecap(tally: tally, history: history)
-        print("HARNESS recapShareProbe probe: seeded \(tally.count) tracks total=\(player.listenStatsTotal) minutes=\(player.listenStatsMinutes) top=\(player.listenStatsTopRows.count)"); fflush(stdout)
-        // Present the recap sheet first, then its own share entry over it
-        // — the user path the toolbar button drives (isRecapSharePresented).
-        player.isRecapPresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        player.isRecapSharePresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS recapShareProbe probe: share sheet settle elapsed, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "24-recap-share")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("24-recap-share") { cont.resume() }
-        }
-        // Dismiss in presentation order (share over recap) before the
-        // restore, so the seeded sheet is never up while its data reverts.
-        player.isRecapSharePresented = false
-        player.isRecapPresented = false
-        player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
-                                   mirrorCounts: oldCounts, mirrorRecent: oldRecent)
-        print("HARNESS recapShareProbe probe: restored tally exists=\(defaults.object(forKey: LocalPlayCounter.storageKey) != nil) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
-        player.note("recap share probe restored")
     }
 
     /// 25-supermix: probe self-driven — seeds a like and a play tally
@@ -5031,149 +4952,19 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "130-playlist-suggestion-restored")
     }
 
-    // 131-share-deeplink (feat 131 分享面浏览深链) 的净零三拍——
-    // 拍1 正 playlist 深链落歌单详情 sheet (applyWidgetCommand 直注,
-    // 同 UI 点行一条路), 拍2 负面双 nil (空名/未知 raw 解析 nil 不弹单
-    // 不起播), 拍3 还原删单。source 正拍起播面是挂流腿, smoke 免挂流
-    // 契约下不起播——正拍路由由 deepLinkBrowseParseChecks 钉测盖,
-    // 起播终点 playShortcutSource 已有 shortcutSourceProbe 车道。
-    // finishSmoke 单点终局从 130 移交到此 (fa90ceb 契约: 移交=摘调用)。
-    private func runShareDeepLinkProbe() async {
-        // 链门: 130 的 restored marker (双门分离契约)。
-        print("HARNESS shareDeepLinkProbe: waiting for 130 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("130-playlist-suggestion-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
-        player.presentedSheet = nil
-        let listName = "probe 131"
-        LocalPlaylistStore.delete(listName)
-        LocalPlaylistStore.create(listName)
-        // 合成 bvid 行: sheet 呈现走 store 域, 不挂流不起播, 行数判据
-        // 在 playlistTracks (model 层) 不赌详情行标题渲染。
-        LocalPlaylistStore.append(bvids: ["BVdl0", "BVdl1"], name: listName)
-        player.harnessRefreshPlaylists()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let preTracks = player.playlistTracks(name: listName).count
-        print("HARNESS shareDeepLinkProbe: seeded tracks=\(preTracks)"); fflush(stdout)
-
-        // 拍1: 正 playlist 深链——详情 sheet 落在 .playlist(name) (与
-        // Spotlight 曲库路由/歌单行点击同一落点)。
-        player.applyWidgetCommand(.openPlaylist(name: listName))
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        let sheet1 = player.presentedSheet
-        print("HARNESS shareDeepLinkProbe: sheet=\(String(describing: sheet1))"); fflush(stdout)
-        player.note("deeplink sheet=\(String(describing: sheet1))")
-        TestHarness.writeMarker(mode: "smoke", name: "131-share-deeplink")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("131-share-deeplink") { cont.resume() }
-        }
-
-        // 拍2: 负面双 nil——空名与未知 raw 都解析 nil (钉测已盖, 这里
-        // 是运行态旁证), 不弹单不起播: sheet 保持关。
-        let negEmpty = WidgetCommand.parse(URL(string: "youtubemusic://playlist?name=")!) == nil
-        let negRaw = WidgetCommand.parse(URL(string: "youtubemusic://source?raw=LIKE")!) == nil
-        let sheetStillNil = player.presentedSheet == nil
-        print("HARNESS shareDeepLinkProbe: neg empty=\(negEmpty) raw=\(negRaw) sheetNil=\(sheetStillNil)"); fflush(stdout)
-        player.note("neg empty=\(negEmpty) raw=\(negRaw) sheetNil=\(sheetStillNil)")
-        TestHarness.writeMarker(mode: "smoke", name: "131-share-deeplink-negative")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("131-share-deeplink-negative") { cont.resume() }
-        }
-
-        // 还原: 关 sheet + 删单 (合成行随死) + 刷新, 净零。队列/播放
-        // 本 probe 全程未碰。
-        player.presentedSheet = nil
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        LocalPlaylistStore.delete(listName)
-        player.harnessRefreshPlaylists()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("deeplink probe done restored")
-        // done.txt 单点终局已移交 132 (fa90ceb 契约: 移交=摘调用)。
-        TestHarness.writeMarker(mode: "smoke", name: "131-share-deeplink-restored")
-    }
-
-    // 132-share-outbound (feat 132 出站深链生成器) 的净零双拍——
-    // 拍1 正 playlist 出站链接闭环: AppDeepLink.playlist 生成 →
-    // WidgetCommand.parse 原路折回命令 → applyWidgetCommand 落详情
-    // sheet (生成/解析/路由一条龙, share 面递出去的 URL 收件人 open
-    // 即复刻), 拍2 负面旁证: 空名走生成器不过滤, parse 原路拒 (守门
-    // 归 parse 的分工), sheet 保持关。track/source 出站正拍落起播面
-    // 是挂流腿, smoke 免挂流契约下不起播——往返契约由
-    // roundTripDeepLinkChecks 钉测盖。finishSmoke 单点终局从 131
-    // 移交到此 (fa90ceb 契约: 移交=摘调用)。
-    private func runShareOutboundProbe() async {
-        // 链门: 131 的 restored marker (双门分离契约)。
-        print("HARNESS shareOutboundProbe: waiting for 131 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("131-share-deeplink-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
-        player.presentedSheet = nil
-        let listName = "probe 132"
-        LocalPlaylistStore.delete(listName)
-        LocalPlaylistStore.create(listName)
-        // 合成 bvid 行: sheet 呈现走 store 域, 不挂流不起播, 行数判据
-        // 在 playlistTracks (model 层) 不赌详情行标题渲染。
-        LocalPlaylistStore.append(bvids: ["BVdl0", "BVdl1"], name: listName)
-        player.harnessRefreshPlaylists()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let preTracks = player.playlistTracks(name: listName).count
-        print("HARNESS shareOutboundProbe: seeded tracks=\(preTracks)"); fflush(stdout)
-
-        // 拍1: 出站链接闭环——生成器产 URL, parse 原路折回命令, 直注
-        // 路由落详情 sheet (与 Spotlight 曲库路由/歌单行点击同一落点)。
-        let outbound = AppDeepLink.playlist(listName)
-        let roundTrip = WidgetCommand.parse(outbound)
-        print("HARNESS shareOutboundProbe: url=\(outbound.absoluteString) roundTrip=\(String(describing: roundTrip))"); fflush(stdout)
-        if let command = roundTrip {
-            player.applyWidgetCommand(command)
-        }
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        let sheet1 = player.presentedSheet
-        print("HARNESS shareOutboundProbe: sheet=\(String(describing: sheet1))"); fflush(stdout)
-        player.note("outbound sheet=\(String(describing: sheet1))")
-        TestHarness.writeMarker(mode: "smoke", name: "132-share-outbound")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("132-share-outbound") { cont.resume() }
-        }
-
-        // 拍2: 负面旁证——空名过生成器不过滤, parse 原路拒 (钉测已盖,
-        // 这里是运行态旁证), 不弹单: sheet 保持关。
-        let negNil = WidgetCommand.parse(AppDeepLink.playlist("")) == nil
-        let sheetStillNil = player.presentedSheet == nil
-        print("HARNESS shareOutboundProbe: neg nil=\(negNil) sheetNil=\(sheetStillNil)"); fflush(stdout)
-        player.note("neg nil=\(negNil) sheetNil=\(sheetStillNil)")
-        TestHarness.writeMarker(mode: "smoke", name: "132-share-outbound-negative")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("132-share-outbound-negative") { cont.resume() }
-        }
-
-        // 还原: 关 sheet + 删单 (合成行随死) + 刷新, 净零。队列/播放
-        // 本 probe 全程未碰。
-        player.presentedSheet = nil
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        LocalPlaylistStore.delete(listName)
-        player.harnessRefreshPlaylists()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("outbound probe done restored")
-        // done.txt 终局移交 133 (fa90ceb 契约: 移交=摘调用)。
-        TestHarness.writeMarker(mode: "smoke", name: "132-share-outbound-restored")
-    }
-
     // 133-search-duration (feat 133 搜索时长筛选) 的净零双拍——06-queue
     // -filter 自驱种子模式 (probe 打不进 MusicSearchView 的内部 @State):
     // 拍1 全部时长 (rawValue 0, 不带 duration 参数) 起搜, 拍2 10分钟内
     // (rawValue 1, search/type 带 duration=1) 重呈现重搜; chips 激活态
     // 与结果行数经 harnessSearchResults 侧门走 note 链判据, 截图冻结
     // 两拍的 chips 行+结果列表。还原=清种子+清侧门+关 sheet, 队列/播放
-    // 全程未碰。finishSmoke 单点终局从 132 移交到此 (fa90ceb 契约:
+    // 全程未碰。finishSmoke 单点终局从 130 移交到此 (fa90ceb 契约:
     // 移交=摘调用)。
     private func runSearchDurationProbe() async {
-        // 链门: 132 的 restored marker (双门分离契约)。
-        print("HARNESS searchDurationProbe: waiting for 132 restored marker"); fflush(stdout)
+        // 链门: 130 的 restored marker (双门分离契约)。
+        print("HARNESS searchDurationProbe: waiting for 130 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("132-share-outbound-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("130-playlist-suggestion-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -10544,44 +10335,12 @@ extension MusicHomeView {
         player.note("undo probe restored")
     }
 
-    /// 38-lyric-card: the lyric share card, probed with the same net-zero
-    /// contract as 22/24. The sample head re-syncs (its built-in LRC keeps
-    /// the lyrics sheet meaningful — 47603161461 proved search/radio tracks
-    /// carry lyrics: []), the lyrics sheet presents, then the card sheet
-    /// renders the ImageRenderer share card over it — the capture freezes
-    /// the rendered card. Restore closes both sheets; no stores are
-    /// touched, so nothing else can leak.
-    func runLyricCardProbe() async {
-        // Serialization contract: waits for 32's ack before presenting.
-        print("HARNESS lyricCardProbe probe: waiting for 32 ack"); fflush(stdout)
+    func runVideoGravityProbe() async {
+        // Serialization contract: waits for 32's ack before touching the
+        // model's gravity or fullscreen state.
+        print("HARNESS videoGravityProbe probe: waiting for 32 ack"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("32-queue-undo") { cont.resume() }
-        }
-        print("HARNESS lyricCardProbe probe: sample head + lyrics sheet"); fflush(stdout)
-        player.harnessShowSampleHead()
-        player.harnessPresentLyrics()
-        try? await Task.sleep(nanoseconds: 2_500_000_000)
-        print("HARNESS lyricCardProbe probe: presenting card sheet, track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
-        player.isLyricCardPresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS lyricCardProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "38-lyric-card")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("38-lyric-card") { cont.resume() }
-        }
-        player.isLyricCardPresented = false
-        player.isLyricsPresented = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS lyricCardProbe probe: card=\(player.isLyricCardPresented) lyrics=\(player.isLyricsPresented) restored"); fflush(stdout)
-        player.note("lyric card probe restored")
-    }
-
-    func runVideoGravityProbe() async {
-        // Serialization contract: waits for 38's ack before touching the
-        // model's gravity or fullscreen state.
-        print("HARNESS videoGravityProbe probe: waiting for 38 ack"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("38-lyric-card") { cont.resume() }
         }
         print("HARNESS videoGravityProbe probe: arming gravity=fill, opening fullscreen"); fflush(stdout)
         player.setVideoGravity("fill")
