@@ -2308,18 +2308,26 @@ final class BiliDirectClient {
     /// 所以先走 BiliIDConverter 的纯数学转换——零网络，绕开 view 家族
     /// 的按请求掷骰 WAF。mode=3 热门序，mode=2 按时间最新在前
     /// （2026-12-05 探针：两模式免签可达，mode=2 首页 ctime 严格降序，
-    /// cursor 接口 support_mode [2,3]）。
+    /// cursor 接口 support_mode [2,3]）。2026-12-18 起未登录的 main 也
+    /// 降级成 code:0+热评 3 行+is_end:true（all_count 仍报全量，footer
+    /// 直接收工）——wbi 签名与 UA 都不救，唯一解锁是登录 cookie，已填
+    /// SESSDATA 时拼上（subtitleCookie 同款，nil 时保持未填行为）。
     func comments(bvid: String, cursor: Int, mode: Int = 3) async throws -> BiliCommentPage {
         guard let aid = BiliIDConverter.aid(from: bvid) else {
             throw BiliDirectError.badBvid
         }
         let url = URL(string: "https://api.bilibili.com/x/v2/reply/main?jsonp=jsonp&type=1&oid=\(aid)&mode=\(mode)&next=\(cursor)")!
-        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/"))
+        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/", cookie: subtitleCookie()))
         guard let page = BiliCommentPage.decode(data) else {
             // 与 SEARCH/VIEW 同款证据：解不开时把响应头 600 字节打到
             // stdout，WAF HTML 中间页、-412 拒绝体在 CI 控制台一眼可辨。
             print("COMMENTS decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badCommentsResponse
+        }
+        if page.isEnd && page.comments.count <= 3 && page.allCount > page.comments.count {
+            // 12-18 未登录降级形状的幸存面：SESSDATA 缺席/失效时 main 只
+            // 回热评 3 行。留 stdout 证据让设备侧盲查有锚。
+            print("COMMENTS degraded: rows=\(page.comments.count)/\(page.allCount) is_end — SESSDATA 未挂或已失效"); fflush(stdout)
         }
         return page
     }
