@@ -181,8 +181,11 @@ final class MusicPlayerModel {
     let subtitles = SubtitleSession()
     private(set) var isSubtitlesOn = UserDefaults.standard.object(forKey: "subtitle_cc_on") as? Bool ?? true
 
+    /// CC 双语要求清单 ≥2 行;LRC 回退面没有语言清单,译文直注在
+    /// translations 上,非空即视为双面可开。
     var subtitleDualAvailable: Bool {
-        track.lyrics.isEmpty && !subtitles.lyrics.isEmpty && subtitles.languages.count > 1
+        track.lyrics.isEmpty && !subtitles.lyrics.isEmpty
+            && (subtitles.languages.count > 1 || !subtitles.translations.isEmpty)
     }
 
     /// Repeating the same action restarts its display time without blocking the row.

@@ -200,6 +200,7 @@ struct CorePlaybackTests {
         favSyncScheduleChecks()
         songMatchPlanChecks()
         karaokeSweepChecks()
+        netEaseLyricsChecks()
         print("CORE PLAYBACK PASS")
     }
 
@@ -5661,6 +5662,47 @@ struct CorePlaybackTests {
         precondition(LyricLine.parse("[00:08.3][00:09.125]x"[...]).map(\.seconds) == [8.3, 9.125])
         precondition(LyricLine.parse("[00:nan]x"[...]).isEmpty)
         precondition(LyricLine.parse("[00::12]x"[...]).isEmpty)
+    }
+
+    /// LRC 回退源选曲纯函数: 清洗/归一化/评分三面。判别门取值避开
+    /// 阈值边界(delta=5/15 恰在门上,用 3/40)。
+    static func netEaseLyricsChecks() {
+        precondition(NetEaseLyrics.cleanQuery("晴天 [Live]") == "晴天", "bracket segment must be dropped")
+        precondition(NetEaseLyrics.cleanQuery("晴天 ( Piano Ver.) 【高清】") == "晴天", "half/full-width brackets strip and collapse")
+        precondition(NetEaseLyrics.cleanQuery("[Live]") == "[Live]", "fully-wrapped title falls back to the original")
+        precondition(NetEaseLyrics.cleanQuery("晴天   Live  版") == "晴天 Live 版")
+        precondition(NetEaseLyrics.cleanQuery("晴天") == "晴天")
+        precondition(NetEaseLyrics.cleanQuery("   ") == nil, "blank title skips the LRC leg")
+
+        precondition(NetEaseLyrics.normalized("QingTian ") == NetEaseLyrics.normalized("qingtian"))
+        precondition(NetEaseLyrics.normalized("晴 天") == "晴天")
+
+        let exact = NetEaseLyrics.Song(id: 1, name: "晴天", artist: "周杰伦", durationMS: 269_000)
+        let partial = NetEaseLyrics.Song(id: 2, name: "晴天钢琴版", artist: "", durationMS: 269_000)
+        precondition(NetEaseLyrics.pickSong([partial, exact], matching: "晴天", artist: "", duration: 269) == exact,
+                     "exact name beats a contains match regardless of order")
+
+        let wrongName = NetEaseLyrics.Song(id: 3, name: "夜曲", artist: "周杰伦", durationMS: 269_000)
+        precondition(NetEaseLyrics.pickSong([wrongName], matching: "晴天", artist: "周杰伦", duration: 269) == nil,
+                     "a zero name score is never selected even with artist overlap")
+
+        let upArtist = NetEaseLyrics.Song(id: 4, name: "晴天", artist: "老番茄", durationMS: 269_000)
+        let noArtist = NetEaseLyrics.Song(id: 5, name: "晴天", artist: "", durationMS: 269_000)
+        precondition(NetEaseLyrics.pickSong([noArtist, upArtist], matching: "晴天", artist: "老番茄", duration: 269) == upArtist,
+                     "artist overlap breaks the exact-name tie")
+
+        let close = NetEaseLyrics.Song(id: 6, name: "晴天", artist: "周杰伦", durationMS: 266_000)
+        let far = NetEaseLyrics.Song(id: 7, name: "晴天", artist: "周杰伦", durationMS: 309_000)
+        precondition(NetEaseLyrics.pickSong([far, close], matching: "晴天", artist: "周杰伦", duration: 269) == close,
+                     "duration proximity breaks the full tie")
+
+        let first = NetEaseLyrics.Song(id: 8, name: "晴天", artist: "周杰伦", durationMS: 269_000)
+        let second = NetEaseLyrics.Song(id: 9, name: "晴天", artist: "周杰伦", durationMS: 269_000)
+        precondition(NetEaseLyrics.pickSong([first, second], matching: "晴天", artist: "周杰伦", duration: 269) == first,
+                     "stable tie keeps the first candidate")
+        precondition(NetEaseLyrics.pickSong([], matching: "晴天", artist: "", duration: 269) == nil)
+        precondition(NetEaseLyrics.pickSong([exact], matching: "  ", artist: "", duration: 269) == nil,
+                     "blank query yields no pick")
     }
 
     /// feat 180 锁屏歌词: the Lock Screen row's text contract — in-range
