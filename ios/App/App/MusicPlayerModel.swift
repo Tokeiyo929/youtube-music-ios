@@ -474,7 +474,8 @@ final class MusicPlayerModel {
     @ObservationIgnored private var previousSources: [PlaybackMode: (asset: AVAsset, stream: MountedStream?)] = [:]
     private var mountedStreams: [PlaybackMode: MountedStream] = [:]
     private(set) var trackSelection = UUID()
-    private var playbackLookup: UUID?
+    // Search and automatic transitions share one pending play request.
+    @ObservationIgnored private var pendingPlayback: UUID?
     private struct StreamIntent: Equatable {
         let selection: UUID
         let mode: PlaybackMode
@@ -584,8 +585,8 @@ final class MusicPlayerModel {
         case .playPause: togglePlayback()
         case .next: Task { await skipForward() }
         case .prev: Task { await skipBackward() }
-        case .play: if !isPlaying { togglePlayback() }
-        case .pause: if isPlaying { togglePlayback() }
+        case .play: remotePlay()
+        case .pause: remotePause()
         case .like: toggleLike()
         }
     }
@@ -1832,9 +1833,7 @@ final class MusicPlayerModel {
             updateBuffering()
             return
         }
-        if !restorePreviousMode() {
-            failPlayback(advance: isPlaying && pathIsAvailable)
-        }
+        failPlayback()
     }
 
     private func recoverCachedAudio(_ item: AVPlayerItem) -> Bool {
@@ -1851,17 +1850,14 @@ final class MusicPlayerModel {
         return true
     }
 
-    private func failPlayback(advance: Bool) {
+    private func failPlayback() {
+        if restorePreviousMode() { return }
+        let shouldAdvance = isPlaying && pathIsAvailable && !isStopAfterTrackArmed
         pausePlayback()
         isResolveFailed = true
-        guard advance else { return }
+        guard shouldAdvance else { return }
         consecutiveResolveFailures += 1
-        let selection = trackSelection
-        Task {
-            guard trackSelection == selection, isResolveFailed, !isPlaying, streamLoad == nil,
-                  let next = playbackOrder.nextAfterFailure(consecutiveResolveFailures) else { return }
-            await play(at: next)
-        }
+        scheduleAdvance()
     }
 
     private static func controlStatusName(_ status: AVPlayer.TimeControlStatus) -> String {
@@ -1918,7 +1914,7 @@ final class MusicPlayerModel {
         trackFade = fadeIn && crossfadeSeconds > 0 ? .rising : .steady
         trackSelection = UUID()
         modeFallback = nil
-        playbackLookup = nil
+        pendingPlayback = nil
         cancelStreamLoad()
         seekRequest = nil
         requestedStartTime = nil
@@ -1985,7 +1981,7 @@ final class MusicPlayerModel {
         let changed = mountedStreams[mode].map { $0.intent != intent } ?? false
         guard force || needsStream || changed else { return nil }
         guard track.cid != 0 else {
-            if needsStream && !restorePreviousMode() { failPlayback(advance: false) }
+            if needsStream { failPlayback() }
             return nil
         }
 
@@ -2019,8 +2015,8 @@ final class MusicPlayerModel {
         guard let source else {
             if !needsStream {
                 showAppendToast("切换失败，继续使用当前播放源")
-            } else if !restorePreviousMode() {
-                failPlayback(advance: false)
+            } else {
+                failPlayback()
             }
             note("stream resolution failed")
             return
@@ -2055,7 +2051,7 @@ final class MusicPlayerModel {
     }
 
     func togglePlayback() {
-        playbackLookup = nil
+        pendingPlayback = nil
         interruptedSelection = nil
         if isPlaying {
             pausePlayback()
@@ -2415,7 +2411,7 @@ final class MusicPlayerModel {
         let index = requested ?? order?.first ?? 0
         guard rows.indices.contains(index) else { return }
         let keepPlaying = keepCurrentItem && !queue.isEmpty && track.mediaID == rows[index].mediaID
-        playbackLookup = nil
+        pendingPlayback = nil
         if shuffle != isShuffle {
             isShuffle = shuffle
             LocalPlaybackModeStore.save(shuffle: shuffle)
@@ -3683,14 +3679,14 @@ final class MusicPlayerModel {
     /// play(at:) path a queue row tap uses.
     func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, startAt: Double? = nil) async {
         let request = UUID()
-        playbackLookup = request
-        defer { if playbackLookup == request { playbackLookup = nil } }
+        pendingPlayback = request
+        defer { if pendingPlayback == request { pendingPlayback = nil } }
         if let existing = searchResultIndex(item, cid: knownCID) {
             await play(at: existing, startAt: startAt)
             return
         }
         let cid = await resolveCID(item, knownCID: knownCID)
-        guard !Task.isCancelled, playbackLookup == request else { return }
+        guard !Task.isCancelled, pendingPlayback == request else { return }
         guard let cid else {
             note("no cid for \(item.bvid)")
             showAppendToast("无法加载这首歌")
@@ -5679,13 +5675,13 @@ final class MusicPlayerModel {
         if rewindLoopIfNeeded(at: 1) { return }
         let fadeIn = trackFade == .falling
         pausePlayback(atEnd: true)
+        countedSelection = nil
         if isStopAfterTrackArmed {
             isStopAfterTrackArmed = false
             note("stopped after track")
             return
         }
         if repeatMode == .one {
-            countedSelection = nil
             seek(to: 0)
             if fadeIn {
                 trackFade = .rising
@@ -5695,15 +5691,29 @@ final class MusicPlayerModel {
             updateNowPlaying()
             return
         }
-        let selection = trackSelection
+        scheduleAdvance(fadeIn: fadeIn)
+    }
+
+    private func scheduleAdvance(fadeIn: Bool = false) {
+        guard pendingPlayback == nil else { return }
+        let request = UUID()
+        pendingPlayback = request
         Task {
-            guard trackSelection == selection, !isPlaying, progress >= 1 else { return }
+            defer { if pendingPlayback == request { pendingPlayback = nil } }
+            guard pendingPlayback == request else { return }
+            if isResolveFailed {
+                if let next = playbackOrder.nextAfterFailure(consecutiveResolveFailures) {
+                    await play(at: next)
+                }
+                return
+            }
+            guard progress >= 1 else { return }
             if let next = playbackOrder.automaticNext(repeatMode) {
                 await play(at: next, fadeIn: fadeIn)
             } else if isRadioOn, repeatMode == .off {
                 await extendQueueWithRadio()
-                guard trackSelection == selection, !isPlaying, progress >= 1,
-                      isRadioOn, repeatMode == .off, let next = playbackOrder.automaticNext(.off) else { return }
+                guard pendingPlayback == request, progress >= 1, isRadioOn, repeatMode == .off,
+                      let next = playbackOrder.automaticNext(.off) else { return }
                 await play(at: next, fadeIn: fadeIn)
             }
         }
@@ -6405,7 +6415,7 @@ final class MusicPlayerModel {
     private func sleepTick() {
         guard let remaining = sleepDeadline?.timeIntervalSinceNow else { return }
         if remaining <= 0 {
-            if isPlaying { pausePlayback() }
+            remotePause()
             setSleepTimer(minutes: nil)
             note("sleep timer fired")
         } else if remaining <= PlaybackState.sleepFadeSpan {
@@ -6654,8 +6664,9 @@ extension MusicPlayerModel {
     }
 
     func remotePause() {
+        pendingPlayback = nil
         interruptedSelection = nil
-        if playbackState.isPlaying { togglePlayback() }
+        if isPlaying { pausePlayback() }
     }
 
     /// A call or Siri grab suspends the audio session; mirror that in the UI
@@ -6673,6 +6684,7 @@ extension MusicPlayerModel {
                 guard let self else { return }
                 switch type {
                 case .began:
+                    self.pendingPlayback = nil
                     guard self.isPlaying else { return }
                     self.pausePlayback()
                     self.interruptedSelection = self.trackSelection
@@ -6698,9 +6710,7 @@ extension MusicPlayerModel {
             let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             guard raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
             Task { @MainActor in
-                guard let self, self.playbackState.isPlaying else { return }
-                self.note("audio route lost, pausing")
-                self.remotePause()
+                self?.remotePause()
             }
         }
     }
