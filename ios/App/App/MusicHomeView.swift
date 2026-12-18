@@ -225,7 +225,7 @@ struct MusicHomeView: View {
         case let .comments(bvid): CommentsView(bvid: bvid, onSeekStamp: { seconds in
             // feat 187 评论区时间戳跳转:点戳收 sheet 后跳到该秒。
             player.seek(to: Double(seconds))
-        }, initialFavoritesMode: player.harnessCommentsFavoritesMode, favorites: player.favoriteComments, onToggleFavorite: { comment in
+        }, favorites: player.favoriteComments, onToggleFavorite: { comment in
             // feat 192 收藏评论:行级长按走 model 的快照 toggle,书签态
             // 与收藏页签同读一份 mirror。
             player.toggleFavoriteComment(comment, bvid: bvid)
@@ -602,6 +602,7 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
+    #if DEBUG
     /// feat 261 smoke 窗出入口：radio 行住在折叠态 DisclosureGroup 里，
     /// 尾窗截图前要把详情面展开。showsTrackDetails 是本文件 @State，
     /// smoke 扩展（另一文件）够不着 private——此 internal 方法是唯一
@@ -609,6 +610,7 @@ struct MusicHomeView: View {
     func harnessExpandTrackDetails(_ expanded: Bool) {
         showsTrackDetails = expanded
     }
+    #endif
 
     /// The player page's secondary link rows (合集 / 分P /
     /// 相关推荐 / radio state). YTM's collapsed player keeps the title
@@ -1060,6 +1062,7 @@ struct MusicHomeView: View {
                                 .accessibilityLabel("打开 UP 主 \(row.name) 的空间")
                             }
                         }
+                        #if DEBUG
                         .onAppear {
                             // feat 208 harness 武装：贡献者区在详情卡上常驻，
                             // 触发器挂区块自身，闭包直进首行同一真源
@@ -1071,6 +1074,7 @@ struct MusicHomeView: View {
                             }
                         }
                         .onDisappear { TestHarness.staffCreditsTrigger = nil }
+                        #endif
                     }
                 }
             }

@@ -13,7 +13,9 @@ struct CommentsView: View {
     // feat 192 收藏评论: favorites 页签支持。favorites 是 model 镜像快照
     // (上游=MusicPlayerModel.favoriteComments), onToggleFavorite 翻一条;
     // 全部带默认值, 其他呈现语境零改动。
-    var initialFavoritesMode: Bool = false
+    #if DEBUG
+    @Environment(MusicPlayerModel.self) private var player
+    #endif
     var favorites: [FavoriteComment] = []
     var onToggleFavorite: ((BiliComment) -> Void)? = nil
     // feat 193 举报评论: 挑理由上抛(呈现侧对 BiliDirect.reportComment),
@@ -30,8 +32,6 @@ struct CommentsView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var sortMode = CommentSort.hot
-    // feat 192 收藏页签的本地呈现态: 上游 initialFavoritesMode 只在首次
-    // task 消费一次(harness probe 免点书签 chip 的侧门)。
     @State private var showFavorites = false
 
     // feat 103 评论发表：草稿、回复目标与发送流转收在 sheet 级（输入栏
@@ -139,7 +139,9 @@ struct CommentsView: View {
             Button("取消", role: .cancel) {}
         }
         .task {
-            showFavorites = initialFavoritesMode
+            #if DEBUG
+            showFavorites = player.harnessCommentsFavoritesMode
+            #endif
             await load(.first)
         }
     }
@@ -196,8 +198,10 @@ struct CommentsView: View {
             }
             HStack(spacing: 10) {
                 TextField(replyTarget.map { "回复 @\($0.name)：" } ?? "发条友善的评论", text: $draft, axis: .vertical)
+                    #if DEBUG
                     .onAppear { TestHarness.commentPostTrigger = { fireProbeSend() } }
                     .onDisappear { TestHarness.commentPostTrigger = nil }
+                    #endif
                     .font(.subheadline)
                     .lineLimit(1...4)
                     .padding(.horizontal, 12)
@@ -262,17 +266,24 @@ struct CommentsView: View {
             postHint = currentTarget != nil ? "回复已发送" : "评论已发送"
             replyTarget = nil
             await load(.first)
+            #if DEBUG
             TestHarness.commentPostReport?("sent")
+            #endif
         case .notLoggedIn:
             postHint = PlaybackState.biliLoginHint
+            #if DEBUG
             // smoke 车道的单次回报（probe 挂 continuation 接住，真机为 nil）。
             TestHarness.commentPostReport?("not-logged-in hint")
+            #endif
         case .rejected:
             postHint = "发送被拒绝（风控或服务端），稍后再试"
+            #if DEBUG
             TestHarness.commentPostReport?("rejected")
+            #endif
         }
     }
 
+    #if DEBUG
     /// smoke 车道的发送触发器：probe 预填草稿走真发送路径（CI 无
     /// SESSDATA，send 的未登录分支给确定文案并单次回报；真机无人挂载，
     /// 覆盖写入无害）。
@@ -280,6 +291,7 @@ struct CommentsView: View {
         draft = "smoke probe draft"
         Task { await send() }
     }
+    #endif
 
     /// feat 193 举报提交：闭包上抛拿三态文案落 sheet 级回执，6 秒自动
     /// 清。fire-and-forget——举报没有本地状态镜像可回退。
@@ -413,6 +425,7 @@ struct CommentsView: View {
                             // Fixed size: squeezed CJK glyphs vanish.
                             .fixedSize()
                     }
+                    #if DEBUG
                     // 尾窗触发器挂点赞数 chip（195/196 家族同构:视图注册
                     // 闭包,harness 调用即改 @State 触发重排）。命中时顺带
                     // 写视图侧 liked 序快照——probe 侧只能读 model 镜像
@@ -424,6 +437,7 @@ struct CommentsView: View {
                         }
                     }
                     .onDisappear { TestHarness.commentFavoriteSortTrigger = nil }
+                    #endif
                 }
             } else {
                 ForEach(CommentSort.allCases, id: \.self) { candidate in
@@ -549,9 +563,7 @@ struct CommentsView: View {
         }
     }
 
-    /// 翻页加载。first 复位全部状态；more 追加。失败时保留已加载内容
-    /// （more 在列表底部换错误行，first 在空态换重试按钮），错误文案
-    /// 打 stdout 留证据，与 SEARCH/VIEW/COMMENTS 客户端行同一裁决链。
+    #if DEBUG
     /// smoke 种子行：免网络给点赞面铺两行——一行未赞（点出未登录
     /// hint），一行 action=1 已赞初始态（实心 + 计数不重复加）。
     /// 收宽为 internal: 收藏评论 probe(feat 192)用同一份种子行经
@@ -570,6 +582,7 @@ struct CommentsView: View {
             BiliComment(id: "smoke-rpid-2", uname: "SmokeSeeder2", avatarURL: nil, message: "烟测种子评论 · 已赞行 @SmokeSeeder @不存在的人", like: 34, action: 1, nestedCount: 0, nested: [], timeText: "1小时前", mid: 4, mentions: [BiliMention(uname: "SmokeSeeder", mid: 3)]),
         ]
     }
+    #endif
 
     /// feat 194 首页落地：置顶行单列头位 + 从列表按 rpid 去重（B 站把
     /// 置顶行同时放进 replies，不去重会双渲染）。无置顶时列表原样。
@@ -579,6 +592,7 @@ struct CommentsView: View {
     }
 
     private func load(_ stage: FetchStage) async {
+        #if DEBUG
         // smoke 种子行（harness override）：CI 无登录拉不到评论，翻开
         // 种子开关就走本地行，点赞面的未登录 hint 才有落点。
         if TestHarness.harnessCommentsSeeded && stage == .first {
@@ -598,6 +612,7 @@ struct CommentsView: View {
             allCount = seeds.count
             return
         }
+        #endif
         guard !isLoading else { return }
         let cursor: Int
         if stage == .first {
@@ -758,6 +773,7 @@ struct CommentRow: View {
                 }
             }
         }
+        #if DEBUG
         // smoke 车道的点赞触发器：可见行把点赞动作挂进 TestHarness，
         // probe 现场调用（真机无人挂载，覆盖写入无害）。
         .onAppear {
@@ -787,6 +803,7 @@ struct CommentRow: View {
                 TestHarness.replyThreadMoreTrigger = nil
             }
         }
+        #endif
     }
 
     /// feat 101 点赞/取消。未登录（SESSDATA 或 bili_jct 缺一）直接行内
@@ -794,8 +811,10 @@ struct CommentRow: View {
     private func toggleLike() {
         guard BiliSessdataKey.value() != nil, BiliJctKey.value() != nil else {
             hintText = PlaybackState.biliLoginHint
+            #if DEBUG
             // smoke 车道的单次回报（probe 挂 continuation 接住，真机为 nil）。
             TestHarness.commentLikeReport?("not-logged-in hint")
+            #endif
             return
         }
         guard !isLikingInFlight else { return }
@@ -1047,7 +1066,9 @@ struct CommentRow: View {
             let page = try await loadThreadPage(pn: 1)
             thread = page.comments
             threadTotal = page.count
+            #if DEBUG
             publishLoadedRows()
+            #endif
             print("THREAD loaded \(page.comments.count) rows root=\(comment.id) count=\(page.count)"); fflush(stdout)
         } catch {
             threadFailed = true
@@ -1072,7 +1093,9 @@ struct CommentRow: View {
             let page = try await loadThreadPage(pn: pn)
             thread = (thread ?? []) + page.comments
             threadTotal = page.count
+            #if DEBUG
             publishLoadedRows()
+            #endif
             print("THREAD more pn=\(pn) +\(page.comments.count) rows root=\(comment.id) loaded=\(thread?.count ?? 0)"); fflush(stdout)
         } catch {
             threadFailed = true
@@ -1080,13 +1103,13 @@ struct CommentRow: View {
         }
     }
 
-    /// 198 侧门优先：注入键在位按序弹页（键缺位=真网络腿），两腿共用
-    /// 同一页形状；注入腿的 count 回填楼主行 nestedCount。
     private func loadThreadPage(pn: Int) async throws -> BiliThreadPage {
+        #if DEBUG
         if TestHarness.replyThreadPageInject[comment.id] != nil {
             let rows = TestHarness.popReplyThreadPage(rpid: comment.id) ?? []
             return BiliThreadPage(comments: rows, count: comment.nestedCount)
         }
+        #endif
         return try await BiliDirectClient.shared.thread(bvid: bvid, rpid: comment.id, pn: pn)
     }
 
@@ -1100,10 +1123,12 @@ struct CommentRow: View {
         }
     }
 
+    #if DEBUG
     /// 198 出站证据：烟测楼主行已展示行数写给 harness（行级 @State
     /// probe 读不到，只走这条通道）。
     private func publishLoadedRows() {
         guard TestHarness.replyThreadRootRow?.id == comment.id else { return }
         TestHarness.replyThreadLoadedRows = visibleReplies.count
     }
+    #endif
 }

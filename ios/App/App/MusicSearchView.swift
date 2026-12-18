@@ -25,24 +25,17 @@ struct SearchVideoLink {
     }
 
     static func resolve(_ code: String, session: URLSession = .shared) async throws -> SearchVideoLink {
-        let finalURL: String
-        if let injected = TestHarness.harnessShortCodeRedirect?[code] {
-            // 152 侧门: 注入重定向终态免网络腿 (probe 呈现前种、还原清)。
-            finalURL = injected
-        } else {
-            guard let url = URL(string: "https://b23.tv/\(code)") else {
-                throw URLError(.badURL)
-            }
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 10
-            request.setValue(BiliDirectClient.browserUA, forHTTPHeaderField: "User-Agent")
-            let (_, response) = try await session.data(for: request)
-            guard let final = response.url?.absoluteString else {
-                throw URLError(.badURL)
-            }
-            finalURL = final
+        #if DEBUG
+        if let injected = TestHarness.harnessShortCodeRedirect?[code], let link = SearchVideoLink(injected) {
+            return link
         }
-        guard let link = SearchVideoLink(finalURL) else {
+        #endif
+        guard let url = URL(string: "https://b23.tv/\(code)") else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(BiliDirectClient.browserUA, forHTTPHeaderField: "User-Agent")
+        let (_, response) = try await session.data(for: request)
+        guard let final = response.url, let link = SearchVideoLink(final.absoluteString) else {
             throw URLError(.badURL)
         }
         return link
@@ -53,10 +46,13 @@ enum SearchVideoAction { case open, next, append }
 
 extension MusicPlayerModel {
     func videoPages(_ bvid: String) async throws -> [BiliPage] {
-        let pages: [BiliPage]
+        #if DEBUG
         if let injected = TestHarness.harnessOffsitePageList?[bvid] {
-            pages = injected
-        } else if bvid == track.bvid, let existing = playingArchive?.pages, !existing.isEmpty {
+            return MusicService.PlayingArchive(detail: nil, pages: injected).pages
+        }
+        #endif
+        let pages: [BiliPage]
+        if bvid == track.bvid, let existing = playingArchive?.pages, !existing.isEmpty {
             pages = existing
         } else {
             pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
@@ -606,15 +602,14 @@ struct MusicSearchView: View {
 
     // MARK: feat 147 语音搜索
 
-    /// 麦克风按钮入口。种子契约（harnessVoiceTranscript）在按钮点消费：
-    /// CI 模拟器没有麦克风与授权弹窗，种子直走 acceptTranscript 与真
-    /// final 结果同路；真路径先要语音授权再要麦克风授权。
     private func startVoiceSearch() {
+        #if DEBUG
         if let seed = player.harnessVoiceTranscript {
             player.harnessVoiceTranscript = nil
             acceptTranscript(seed)
             return
         }
+        #endif
         guard voiceEngine == nil, !isListening else { return }
         voiceFailure = nil
         SFSpeechRecognizer.requestAuthorization { status in
@@ -672,18 +667,16 @@ struct MusicSearchView: View {
 
     // MARK: feat 183 听歌识曲
 
-    /// 识曲按钮入口。种子契约（harnessSongMatch）在按钮点消费：
-    /// CI 模拟器没有麦克风与 Shazam 服务，种子直走结果卡与真
-    /// SHManagedSession 结果同路（同一 parse→verdict 裁定）；真路径
-    /// 等 15s 竞争兜底，手动停止只撤旗不覆盖结果。
     private func startSongIdentification() {
         guard !isListening, !isIdentifying else { return }  // 与语音搜索互斥
         songMatchOutcome = nil
+        #if DEBUG
         if let seed = player.harnessSongMatch {
             player.harnessSongMatch = nil
             presentSongMatch(SongMatchPlan.parseSeed(seed))
             return
         }
+        #endif
         isIdentifying = true
         identifyTask = Task {
             let outcome = await SongRecognizer.identify()
@@ -868,6 +861,7 @@ struct MusicSearchView: View {
                 }
             }
         }
+        #if DEBUG
         .onAppear {
             if let seeds = player.harnessRegionRankRows {
                 player.harnessRegionRankRows = nil
@@ -875,6 +869,7 @@ struct MusicSearchView: View {
                 chart = .region
             }
         }
+        #endif
     }
 
     private func chartChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1347,6 +1342,7 @@ struct SpaceVideosView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        #if DEBUG
                         .onAppear {
                             // 138 尾窗 trigger：首个 chip onAppear 注册
                             //（同 106 关注行），probe 现场调用走真点开
@@ -1356,10 +1352,13 @@ struct SpaceVideosView: View {
                             }
                             TestHarness.seasonShelfReport?("shelf-chip \(summary.seasonId) total=\(summary.total)")
                         }
+                        #endif
                     }
                 }
             }
+            #if DEBUG
             .onDisappear { TestHarness.seasonShelfTrigger = nil }
+            #endif
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
@@ -1369,27 +1368,25 @@ struct SpaceVideosView: View {
         Task { await openSeasonFromEntry(summary) }
     }
 
-    /// 点开路径：CI 侧门（harnessSpaceSeason 直注整季）优先；生产走
-    /// view(bvid:) 响应的 ugc_season（136/137 同一条解码通路）。空合集
-    /// /抓取失败给单次回报不呈现。
     private func openSeasonFromEntry(_ summary: BiliSeasonSummary) async {
-        let season: BiliSeason?
-        if let seeded = TestHarness.harnessSpaceSeason {
-            season = seeded
-        } else {
-            season = (try? await BiliDirectClient.shared.view(bvid: summary.bvid))?.season
-        }
+        let season = await MusicPlayerModel.loadSeason(bvid: summary.bvid)
         guard let season, !season.items.isEmpty else {
+            #if DEBUG
             TestHarness.seasonShelfReport?("open-empty \(summary.seasonId)")
+            #endif
             return
         }
         seasonDetail = season
+        #if DEBUG
         TestHarness.seasonShelfReport?("opened \(summary.seasonId) items=\(season.items.count)")
+        #endif
     }
 
     /// 货架加载：CI 侧门种子优先；失败归空数组不挡投稿页。
     private func loadSeasonShelf(mid: UInt64) async -> [BiliSeasonSummary] {
+        #if DEBUG
         if let seeded = TestHarness.harnessSpaceSeasons { return seeded }
+        #endif
         do {
             return try await BiliDirectClient.shared.seasonsList(mid: mid)
         } catch {
@@ -1437,16 +1434,13 @@ struct SpaceVideosView: View {
             await refreshRelation()
         } catch {
             guard !Task.isCancelled else { return }
-            // CI 免网络腿: 货架种子已直注时门禁失败(-403)不吞货架也不落
-            // 失败页——failureDetail 分支独占 body 会盖住 else 里的货架区
-            // (seasons 填了也拍不到), 种子消费与 loadSeasonShelf 同门,
-            // seed 在就按成功路径渲染货架+空投稿, 失败页仅生产腿生效。
+            #if DEBUG
             if let seeded = TestHarness.harnessSpaceSeasons {
                 seasons = seeded
-            } else {
-                failureDetail = PlaybackState.failureText(for: error)
-                print("SPACE error: \(error)"); fflush(stdout)
+                return
             }
+            #endif
+            failureDetail = PlaybackState.failureText(for: error)
         }
     }
 
@@ -1491,10 +1485,12 @@ struct SpaceVideosView: View {
             .buttonStyle(.plain)
             .disabled(isFollowBusy)
             .accessibilityLabel(isFollowed ? "已关注UP主" : "关注UP主")
+            #if DEBUG
             // 106 尾窗 trigger：关注行 onAppear 注册、probe 现场调用走
             // 真提交路径（CI 无 SESSDATA，未登录分支给确定文案并单次回报）。
             .onAppear { TestHarness.followUpTrigger = { toggleFollow() } }
             .onDisappear { TestHarness.followUpTrigger = nil }
+            #endif
         }
         .padding(.vertical, 8)
     }
@@ -1526,13 +1522,19 @@ struct SpaceVideosView: View {
         case .ok:
             isFollowed = follow
             followHint = follow ? "已关注「\(artistName)」" : "已取消关注"
+            #if DEBUG
             TestHarness.followUpReport?(follow ? "followed" : "unfollowed")
+            #endif
         case .notLoggedIn:
             followHint = PlaybackState.biliLoginHint
+            #if DEBUG
             TestHarness.followUpReport?("not-logged-in hint")
+            #endif
         case .rejected:
             followHint = "请求被拒绝（风控或服务端），稍后再试"
+            #if DEBUG
             TestHarness.followUpReport?("rejected")
+            #endif
         }
     }
 

@@ -514,6 +514,7 @@ private struct MoveToPlaylistSheet: View {
                         .disabled(target == nil)
                 }
             }
+            #if DEBUG
             .onAppear {
                 // 201 的烟测 drill: 目标名经 model 旗注入 (probe 够不到
                 // sheet 本地 @State), 读到即预选并消费, 防跨窗残留。
@@ -531,6 +532,7 @@ private struct MoveToPlaylistSheet: View {
                     performMove()
                 }
             }
+            #endif
         }
     }
 
@@ -593,6 +595,7 @@ private struct CopyToPlaylistSheet: View {
                         .disabled(target == nil)
                 }
             }
+            #if DEBUG
             .onAppear {
                 // 202 的烟测 drill: 目标名经 model 旗注入 (probe 够不到
                 // sheet 本地 @State), 读到即预选并消费, 防跨窗残留。
@@ -610,6 +613,7 @@ private struct CopyToPlaylistSheet: View {
                     performAdd()
                 }
             }
+            #endif
         }
     }
 

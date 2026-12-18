@@ -360,7 +360,6 @@ final class MusicPlayerModel {
     @ObservationIgnored private var libraryOffsets: [DemoTrack.MediaID: Int] = [:]
 
     private var libraryFirstIndex: [String: Int] = [:]
-    private var libraryBeforeFixture: [DemoTrack]?
 
     private(set) var queueRevision = 0
     // The shuffle order points to queue positions so identical tracks retain separate slots.
@@ -398,9 +397,9 @@ final class MusicPlayerModel {
     /// tick's progress writes instead of its own KVO — 0.5s granularity
     /// is exactly how the system scrubber reads anyway.
     var bufferedProgress: Double {
-        // The harness lane pins the bar width directly (the no-stream
-        // contract); production always sees nil and reads the live ranges.
+        #if DEBUG
         if let pinned = harnessBufferedOverride { return pinned }
+        #endif
         let ranges = activePlayer.currentItem?.loadedTimeRanges.map { range -> (Double, Double) in
             let r = range.timeRangeValue
             return (r.start.seconds, r.start.seconds + r.duration.seconds)
@@ -437,9 +436,6 @@ final class MusicPlayerModel {
     }
     private let audioPlayer: AVPlayer
     let videoPlayer: AVPlayer
-    /// Newest-first diagnostics lines shown on the player screen; keeps a
-    /// failing build debuggable without Xcode attached.
-    var diagnostics = "boot"
     private let musicService = MusicService()
     private var archiveSnapshot: (bvid: String, archive: MusicService.PlayingArchive)?
 
@@ -585,266 +581,20 @@ final class MusicPlayerModel {
         }
     }
 
-    /// Prepends a timestamped diagnostics line, keeping the overlay bounded.
-    /// Internal so the harness probe views (LyricsView.onAppear) can also
-    /// report through the overlay: stdout capture has been flaky (ipa-62),
-    /// the diagnostics bar is the reliable evidence channel.
-    func note(_ text: String) {
-        #if !DEBUG
-        return
-        #else
+    func note(_ text: @autoclosure () -> String) {
+        #if DEBUG
         let stamp = Int(Date().timeIntervalSince1970) % 1000
         let previous = diagnostics.split(separator: "\n").prefix(4)
-        diagnostics = "\(stamp)s \(text)" + (previous.isEmpty ? "" : "\n" + previous.joined(separator: "\n"))
+        diagnostics = "\(stamp)s \(text())" + (previous.isEmpty ? "" : "\n" + previous.joined(separator: "\n"))
         #endif
     }
 
-    /// Test-only entry for the queue capture: closes the lyrics sheet first
-    /// (two sheets cannot share the root presentation context), then opens
-    /// the queue once the dismissal has settled, mirroring the lyrics
-    /// entry's flag check so a stuck presentation shows up in evidence.
-    func harnessOpenQueue() {
-        note("queue sheet requested")
-        if presentedSheet?.id == PlayerSheet.lyrics.id { presentedSheet = nil }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            guard let self else { return }
-            presentedSheet = .queue
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                let up = self.presentedSheet?.id == PlayerSheet.queue.id
-                print("HARNESS queue flag check: up=\(up) obj=\(ObjectIdentifier(self))"); fflush(stdout)
-            }
-        }
-    }
-
-    /// Test-only: asks the queue sheet to scroll to the 最近播放 history
-    /// block before the 04 marker, so the smoke capture shows the
-    /// 今天/昨天/本周/更早 grouping instead of the queue top. The QueueView
-    /// observes this flag and scrolls through its own proxy.
-    var harnessScrollHistory = false
-
-    /// Test-only entry driving the flag above from the smoke chain. Seeds
-    /// the history store first (line 385's resume prefers a played bvid, and
-    /// the 04-queue capture needs the 最近播放 block non-empty), then flags
-    /// the scroll.
-    func harnessScrollToHistory() {
-        harnessSeedHistory()
-        note("history scroll requested")
-        harnessScrollHistory = true
-    }
-
-    /// Test-only: asks the re-presented queue sheet to open in its search
-    /// filter state — a query plus a selected 版本 chip — so the sixth
-    /// smoke capture proves the version chips and their narrowed subset.
-    /// The QueueView reads the flag at onAppear (the same contract as
-    /// harnessScrollHistory: no post-presentation state change).
-    var harnessQueueFilter = false
-
-    /// Test-only entry for the sixth capture: flags the filter, closes the
-    /// queue sheet if it is still up under the dismissed fullscreen cover
-    /// (a stale presentation would swallow the re-present as a no-op and
-    /// onAppear would never fire), then reuses the queue presentation flow.
-    func harnessOpenFilteredQueue() {
-        harnessQueueFilter = true
-        if presentedSheet?.id == PlayerSheet.queue.id { presentedSheet = nil }
-        harnessOpenQueue()
-    }
-
-    /// Test-only: feat 268's queue-sheet library add seed (the
-    /// harnessQueueFilter contract — state exists before the sheet
-    /// presents, consumed at the queue view's onAppear). The flag parks
-    /// the queue sheet in its search mode with the companion query; the
-    /// 从曲库添加 tail renders from the real library through the pinned
-    /// queueLibraryAddCandidates, so the capture needs no network leg.
-    var harnessQueueAdd = false
-
-    /// The query the queue sheet opens with (kept beside the flag so the
-    /// flag alone stays the mode switch).
-    var harnessQueueAddQuery: String?
-
-    /// Test-only entry for the queue-add capture: seeds the query, flags
-    /// the mode, closes the queue sheet if it is still up (a stale
-    /// presentation would swallow the re-present as a no-op and onAppear
-    /// would never fire), then reuses the queue presentation flow.
-    func harnessOpenAddQueue(query: String) {
-        harnessQueueAddQuery = query
-        harnessQueueAdd = true
-        if presentedSheet?.id == PlayerSheet.queue.id { presentedSheet = nil }
-        harnessOpenQueue()
-    }
-
-    /// Test-only seed for feat 268's queue-add tail window: harnessSeedIpadPane
-    /// plants the five-row no-stream queue AND copies it into the library
-    /// (seedFixtureLibrary), so the add-from-library tail would match zero
-    /// candidates for any query. This parks one standalone fixture row at the
-    /// library tail — title "fixture track" with a bvid/cid outside the queue
-    /// rows — so the seeded query hits exactly one non-queued row. Pure state,
-    /// no network leg (the 31/32 contract).
-    func harnessSeedQueueAddFixture() {
-        harnessSeedIpadPane(playingIndex: 0)
-        let base = DemoTrack.bilibiliSample
-        let fixture = DemoTrack(
-            title: "fixture track",
-            artist: base.artist,
-            artworkURL: base.artworkURL,
-            lyrics: base.lyrics,
-            bilibiliURL: base.bilibiliURL,
-            bvid: "BV1FT30QFix0",
-            cid: base.cid + 900,
-            duration: base.duration,
-            version: base.version,
-            lyricsTranslation: base.lyricsTranslation
-        )
-        setLibrary(libraryTracks + [fixture], persist: false)
-        print("HARNESS queue add seed: library=\(libraryTracks.count) fixture=\(fixture.bvid)"); fflush(stdout)
-    }
-
-    /// 搜索页 presenting flag（YTM top bar 的放大镜）— 现在是根 搜索 tab，
-    /// 桥到 selectedTab；harness 注入闭包依旧驱动同一个旗。
     var isSearchPresented: Bool {
         get { selectedTab == .search }
         set { if newValue { showTab(.search) } else if selectedTab == .search { showTab(.home) } }
     }
 
-    /// Test-only: the seventh capture seeds a real query, so the smoke
-    /// shot shows the wbi-signed result list rather than the empty state.
-    /// The search view reads this at onAppear (the same contract as
-    /// harnessQueueFilter: state exists before the sheet presents).
-    var harnessSearchQuery: String?
 
-    /// Test-only entry for the seventh capture: the queue sheet closes
-    /// first (one presentation context at the root), then the search sheet
-    /// presents with the seed waiting at onAppear.
-    func harnessOpenSearch() {
-        note("search sheet requested")
-        if presentedSheet?.id == PlayerSheet.queue.id { presentedSheet = nil }
-        // Seed before the sheet presents: onAppear must see it (the
-        // harnessQueueFilter contract). A query this common keeps the
-        // capture deterministic on CI.
-        harnessSearchQuery = "周杰伦"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            self?.isSearchPresented = true
-        }
-    }
-
-    /// Test-only: the search view parks its decoded hits here so the eighth
-    /// capture can drive the production enqueue path from the model — the
-    /// view's own + button is unreachable from the harness.
-    var harnessSearchResults: [BiliSearchItem]?
-
-    /// Test-only: 133-search-duration's duration-filter seed (the
-    /// harnessSearchQuery contract — state exists before presentation,
-    /// consumed exactly once at the search view's onAppear). nil leaves
-    /// the 全部时长 default untouched.
-    var harnessSearchDuration: Int?
-
-    /// Test-only: feat 147's voice-search seed (the harnessSearchQuery
-    /// contract, but consumed at the mic button instead of onAppear). The
-    /// CI simulator has no mic and no speech authorization, so the probe
-    /// drives the mic entry via the view's registered
-    /// TestHarness.voiceSearchTrigger and the button routes the seeded
-    /// transcript through the same cleanup→runSearch path as a final
-    /// recognition result. nil leaves the real recognizer path untouched.
-    var harnessVoiceTranscript: String?
-
-    /// Test-only: feat 183's song-recognition seed (same family as
-    /// harnessVoiceTranscript, consumed at its own button entry). The CI
-    /// simulator has no mic and no ShazamKit service, so the entry routes
-    /// the seeded "title|artist" / "err|reason" / "__nomatch__" shape
-    /// through the same parse→verdict→card path as a real SHManagedSession
-    /// result. nil leaves the real listener untouched.
-    var harnessSongMatch: String?
-
-    /// Test-only: 135-region-chart's region ranking seed (the
-    /// harnessSearchQuery contract — armed before the chip tap,
-    /// consumed exactly once by the region chip's load path). nil leaves
-    /// the live ranking/region fetch untouched. The endpoint is guest-free
-    /// (no wbi, no cookie), but CI's gaia shape for this family is
-    /// unproven, so the smoke capture rides synthetic rows instead of the
-    /// network leg.
-    var harnessRegionRankRows: [BiliSearchItem]?
-
-    /// Test-only: feat 156's best-match top-card seed (the
-    /// harnessSearchQuery contract — state exists before presentation,
-    /// consumed exactly once at the search view's onAppear). The query
-    /// rides harnessBestMatchQuery; CI gaia downgrades the live search to
-    /// an empty result, so the smoke capture rides synthetic rows instead
-    /// of the network leg and the card renders straight from the seed.
-    var harnessBestMatchRows: [BiliSearchItem]?
-    var harnessBestMatchQuery: String?
-
-    /// Test-only: feat 225's in-library lyrics search seed (the
-    /// harnessSearchQuery contract — armed before the search tab presents,
-    /// consumed exactly once at the search view's onAppear). The probe
-    /// seeds the LocalLyricsStore itself via harnessSeedLyrics; the seed
-    /// here only lands the empty-network result face so the local-hits
-    /// section renders without any B站 search leg.
-    var harnessLyricsQuery: String?
-
-    /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
-    /// the live AVPlayer as always). The bar's fraction arithmetic is
-    /// core-pinned via bufferedFraction, so the smoke capture only needs to
-    /// prove the ScrubSlider renders the trailing capsule at the modeled
-    /// width — pinning that through a real stream was the lane's one
-    /// production playSearchResult mount, and under the CI CDN gauntlet a
-    /// failed resolve left the failure surface contaminating every later
-    /// window (run 47819551512: 53/55/56 black, 57 the bare player). The
-    /// no-stream contract from harnessShowSampleHead: mirror only the
-    /// presentation side.
-    var harnessBufferedOverride: Double?
-
-    /// Test-only: the History page's onAppear reads this into its local
-    /// search query (the 06-queue-filter pattern — the probe can't type
-    /// into the presented sheet, so it arms the flag before presenting).
-    /// The history-search probe clears it during the net-zero restore.
-    var harnessHistorySearchQuery: String?
-
-    /// Test-only: 31-playlist-select's drill pair. The probe names the
-    /// seeded playlist and arms the drill before the harness sheet
-    /// presents; PlaylistDetailView's onAppear consumes the drill into
-    /// 多选 with the first two rows checked (the probe can't reach the
-    /// detail view's local selection state).
-    #if DEBUG
-    var harnessPlaylistDetailName = ""
-    #endif
-    /// 192-comment-favorite's test-only drill: the comments sheet opens on
-    /// the favorites tab so the probe can seed store-backed bookmarks and
-    /// photograph that pane without tapping the bookmark chip (in-sheet
-    /// chips are off the programmatic drive path).
-    var harnessCommentsFavoritesMode = false
-    var harnessPlaylistSelectDrill = false
-    /// 85-description's test-only drill: the probe arms the flag while the
-    /// detail sheet presents; PlaylistDetailView's onAppear consumes it by
-    /// pre-filling the draft and raising 编辑描述 (the probe can't reach the
-    /// view's local alert state).
-    var harnessPlaylistDescriptionDrill = false
-    /// 201-playlist-move's test-only drill trio: the re-presented detail
-    /// consumes the drill into 多选 and raises the move sheet after a
-    /// settle delay (the probe can't reach the view's local state);
-    /// MoveToPlaylistSheet reads the target to preselect it and consumes
-    /// the fire to perform the real move (same performMove path as the
-    /// toolbar button).
-    var harnessPlaylistMoveDrill = false
-    var harnessPlaylistMoveTarget = ""
-    var harnessPlaylistMoveFire = false
-    /// 202-playlist-add's test-only drill trio: identical shape to the move
-    /// trio — the re-presented detail arms 多选 and raises the copy sheet;
-    /// CopyToPlaylistSheet reads the target to preselect it and consumes
-    /// the fire to perform the real add (same performAdd path as the
-    /// toolbar button). Separate dumb flags because the probe can't reach
-    /// the sheet's local state and the move/copy sheets must not share one.
-    var harnessPlaylistCopyDrill = false
-    var harnessPlaylistCopyTarget = ""
-    var harnessPlaylistCopyFire = false
-    /// 245-playlist-batch's test-only fire pair: PlaylistDetailView's
-    /// onChange consumes each to run the batch 下一首播放 (appendToQueue
-    /// next:) and the batch 点赞 (likeTrackRows) — the same paths as the
-    /// selectionControls menu buttons. The drill reuses the 60
-    /// harnessPlaylistSelectDrill (same 前2行 preselection contract); the
-    /// probe can't reach the view-local selection or force the Menu open.
-    var harnessPlaylistBatchNextFire = false
-    var harnessPlaylistBatchLikeFire = false
-    /// feat 246 进度条右标形态 (false=总时长, true=剩余 "-m:ss"); 会话态
-    /// 不持久, tap 与探针走同一 setRemainingClockShown 真路径。
     var showsRemainingClock = false
     func setRemainingClockShown(_ shown: Bool) {
         guard showsRemainingClock != shown else { return }
@@ -866,579 +616,12 @@ final class MusicPlayerModel {
         seasonSongSort = sort
         note("season song sort=" + (sort?.rawValue ?? "nil"))
     }
-    /// 203-history-batch-delete's test-only drill pair: HistoryPage's
-    /// onAppear consumes the drill into 多选 preselecting the two newest
-    /// rows and consumes the fire to run the batch delete (same
-    /// removePlayHistoryBatch path as the 删除 bar) — the probe can't
-    /// reach the page's local selection state.
-    var harnessHistoryBatchDrill = false
-    var harnessHistoryBatchFire = false
-    /// 205-history-batch-like's test-only fire: HistoryPage's onChange
-    /// consumes it to run the batch like (the same likeHistoryBvids path
-    /// as the bar's 点赞 button) — the probe can't reach the page-local
-    /// selection state, and the drill flag above already preselects.
-    var harnessHistoryLikeFire = false
-    /// 60-library-multiselect's test-only drill: LibraryView's onAppear
-    /// consumes the drill into 多选 with the first two visible rows checked
-    /// (the probe can't reach the view's local selection state).
-    var harnessLibrarySelectDrill = false
-    /// 255-library-like's test-only fire gate: the probe arms it on the
-    /// 60 drill's frozen multiselect face (a Menu can't be force-opened
-    /// from the probe); LibraryView runs the batch like through the same
-    /// 点赞 path and clears it (205 同门).
-    var harnessLibraryLikeFire = false
-    /// 211-library-index's test-only trio: the probe seeds a letter-spanning
-    /// library, then fires a jump letter through the sheet (the rail itself
-    /// can't be reached from the probe); LibraryView reports the letters it
-    /// rendered and the row title the jump landed on back here so the note
-    /// can pin both without screenshot OCR. Same reachability limit as the
-    /// drill above — the bar lives on the sheet.
-    var harnessLibraryIndexLettersOut = ""
-    var harnessLibraryIndexFire = ""
-    var harnessLibraryIndexJumpedTo = ""
-    /// 72-queue-multiselect's test-only drill: QueueView's onAppear consumes
-    /// the drill into 多选 with the first two queue rows checked (same
-    /// reachability limit as the library drill — the selection lives on the
-    /// sheet's local state).
-    var harnessQueueSelectDrill = false
-
-    /// Test-only entry for the eighth capture: enqueue the first search hit
-    /// through appendSearchResult (the real bvid→pagelist→cid→queue chain)
-    /// and report the queue verdict on stdout, where the smoke console and
-    /// CI can correlate it with the 08-enqueue screenshot's checkmark.
-    func harnessEnqueueSearchHit() {
-        note("search-hit enqueue requested")
-        guard let hit = harnessSearchResults?.first else {
-            print("HARNESS enqueue: no search results parked"); fflush(stdout)
-            return
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            await appendSearchResult(hit)
-            let queued = queue.contains(where: { $0.bvid == hit.bvid })
-            print("HARNESS enqueue verdict: queued=\(queued) bvid=\(hit.bvid) queueCount=\(queue.count)"); fflush(stdout)
-            note("search-hit \(queued ? "queued" : "missed") \(hit.bvid)")
-        }
-    }
-
-    /// Test-only entry for the ninth capture: dismisses the search sheet
-    /// and plays the parked first hit through playSearchResult (the row-tap
-    /// semantics), reporting the playback verdict on stdout so the smoke
-    /// console and CI can correlate it with the 09-rowplay screenshot.
-    func harnessPlaySearchHit() {
-        note("search-hit play requested")
-        guard let hit = harnessSearchResults?.first else {
-            print("HARNESS rowplay: no search results parked"); fflush(stdout)
-            return
-        }
-        isSearchPresented = false
-        Task { [weak self] in
-            guard let self else { return }
-            await playSearchResult(hit)
-            print("HARNESS rowplay verdict: playing=\(track.bvid) index=\(queueIndex) duration=\(Int(track.duration))s"); fflush(stdout)
-            note("rowplay \(track.bvid)")
-        }
-    }
-
-    /// Test-only entry for smoke 22: the search/radio drills leave the queue
-    /// head on a lyrics-less search track (47603161461: TRÍ KHÔN lyrics=0),
-    /// so the immersive capture plants the LRC-carrying sample track at
-    /// index 0. Runs inside the model because the queue setter is
-    /// private(set) — the probe only sees the published reads.
-    func harnessShowSampleHead() {
-        replaceQueue(with: [.bilibiliSample] + queue, at: 0)
-        // 47609266479 铁证: play(at:0) mounts the sample's item, and under
-        // the CI CDN gauntlet it resolved to a dead stream — watchItem's
-        // status subscriber burned through the backup CDNs and
-        // failureAdvance auto-skipped to the first playable row (index 2),
-        // with zero trackEnd prints (handleTrackEnd never ran). Any play
-        // path is a gamble on the runner's WAF dice; the immersive render
-        // only reads track.lyrics (LyricsView has no isPlaying dependency),
-        // so mirror play's synchronous side — track + resetTimeline, no
-        // stream mount, no item — and let the paused sample show its lines.
-        track = .bilibiliSample
-        resetTimeline(for: .bilibiliSample)
-        print("HARNESS showSampleHead: track=\(track.title) lyrics=\(track.lyrics.count) index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
-    /// feat 38 evidence lane (-autoIpadShot): the pane's List only renders
-    /// the rows after the playing one, and a fresh launch holds a
-    /// single-row queue, so 47644795990's 31-ipad-split capture showed a
-    /// blank body under the pane header. Seed a multi-row queue through the
-    /// same no-stream contract as harnessShowSampleHead — copies of the
-    /// sample with distinct titles and bumped cids (the pane's List ids on
-    /// element.cid need distinct values) — mounted paused, so the capture
-    /// shows four tappable rows beside the player column.
-    /// feat 266 起支持指定在播游标播种 (已播淡显烟窗把游标压到 2 使 0/1
-    /// 行成立为已播面); 既有调用侧零改动走默认 0。
-    func harnessSeedIpadPane(playingIndex: Int = 0) {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<5).map { i -> DemoTrack in
-            guard i > 0 else { return base }
-            return DemoTrack(
-                title: "样例接续 \(i)",
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: base.bvid,
-                cid: base.cid + UInt64(i),
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        let cursor = max(0, min(playingIndex, rows.count - 1))
-        replaceQueue(with: rows, at: cursor)
-        seedFixtureLibrary()
-        track = rows[cursor]
-        resetTimeline(for: rows[cursor])
-        print("HARNESS ipad pane seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
-    /// Test-only snapshot for 52-clear-played: hands the probe the pre-state
-    /// queue array, cursor and sounding track as opaque values (Any?, never
-    /// re-typed at capture) so the later restore can write them back
-    /// untouched — same contract as harnessSeedRecap's store restore.
-    func harnessSnapshotQueue() -> (rows: Any?, index: Int, track: Any?) {
-        (queue, queueIndex, track)
-    }
-
-    /// Test-only queue seeding for 52-clear-played: plants a five-row queue
-    /// with the cursor parked on row 2 so the played prefix is non-empty,
-    /// all without mounting a stream (the smoke contract — the sounding
-    /// track is untouched; the row titles stay ASCII because
-    /// swiftui-cjk-minimumscalefactor drops glyphs under compression, and
-    /// the capture sits in the queue sheet's toolbar chip row). The seed
-    /// uses the same queue replacement as playlist playback.
-    func harnessSeedQueue() {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<5).map { i -> DemoTrack in
-            DemoTrack(
-                title: "row\(i)",
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: base.bvid,
-                cid: base.cid + UInt64(i * 100),
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 2)
-        seedFixtureLibrary()
-        print("HARNESS queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
-    /// Test-only queue seeding for 62-shuffle-all: plants six rows sharing
-    /// the bilibiliSample's real cid — the exact identity 03-lyrics mounts
-    /// successfully — so playLibraryShuffled's takeover play(at: 0) walks
-    /// the same proven resolve route (a failed mount would let trackEnd's
-    /// failure advance chain-jump the freshly seeded queue). Titles stay
-    /// ASCII row0..row5 so the set-identity assertion has distinct members.
-    func harnessSeedShuffleQueue() {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<6).map { i -> DemoTrack in
-            DemoTrack(
-                title: "row\(i)",
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: base.bvid,
-                cid: base.cid,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 0)
-        seedFixtureLibrary()
-        print("HARNESS shuffle queue seed: index=\(queueIndex) count=\(queue.count) cid=\(base.cid)"); fflush(stdout)
-    }
-
-    /// Test-only seed for 63-dedupe: six stream-free rows (cid=0, distinct
-    /// ASCII titles) where row 2 repeats row 0's bvid — the single duplicate
-    /// the 去重 plan collapses. The playing cursor parks at 0 so the
-    /// surviving copy is the sounding row and the removal never touches the
-    /// player; the rest of the rows carry throwaway bvids so the post-dedupe
-    /// uniqueness assertion has exactly five distinct keys after the fold.
-    func harnessSeedDedupeQueue() {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<6).map { i -> DemoTrack in
-            DemoTrack(
-                title: "row\(i)",
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: (i == 0 || i == 2) ? base.bvid : "BVdedupe\(i)",
-                cid: 0,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 0)
-        seedFixtureLibrary()
-        print("HARNESS dedupe queue seed: index=\(queueIndex) count=\(queue.count) dupAt=2"); fflush(stdout)
-    }
-
-    /// Test-only seed for 65-fav-import: three stream-free rows (cid=0)
-    /// whose bvids are exactly the import items' shared keys — every
-    /// resolved import row rides applyFavImport's already-queued skip, so
-    /// the store half runs with zero mount legs and the queue must come
-    /// out unchanged. The playing cursor parks at 0 like the dedupe seed.
-    func harnessSeedFavImportQueue() {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<3).map { i -> DemoTrack in
-            DemoTrack(
-                title: "fav\(i)",
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: "BVfav\(i)",
-                cid: 0,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 0)
-        seedFixtureLibrary()
-        print("HARNESS fav import queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
-    /// Test-only library seed for 211-library-index: the smoke library is
-    /// the queue (five "rowN" titles, all one letter bucket), so the index
-    /// bar would have nothing to show. This seeds a letter-spanning library
-    /// (A…H, four rows each, ASCII titles) through the fixture snapshot —
-    /// the same capture/restore contract seedFixtureLibrary rides, but with
-    /// dedicated rows instead of the queue. cid 0 keeps every row on the
-    /// zero-network mount gate.
-    func harnessSeedLibraryLetters() {
-        let base = DemoTrack.bilibiliSample
-        var rows: [DemoTrack] = []
-        for letter in ["A", "B", "C", "D", "E", "F", "G", "H"] {
-            for j in 0..<4 {
-                rows.append(DemoTrack(
-                    title: "\(letter.lowercased())\(j)",
-                    artist: base.artist,
-                    artworkURL: base.artworkURL,
-                    lyrics: base.lyrics,
-                    bilibiliURL: base.bilibiliURL,
-                    bvid: "BV1FT30HLetter\(letter)\(j)",
-                    cid: 0,
-                    duration: base.duration,
-                    version: base.version,
-                    lyricsTranslation: base.lyricsTranslation
-                ))
-            }
-        }
-        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
-        setLibrary(rows, persist: false)
-        print("HARNESS library letters seed: rows=\(rows.count)"); fflush(stdout)
-    }
-
-    /// Test-only restore for 211-library-index: puts the pre-seed library
-    /// back through the fixture snapshot and clears the trio's report
-    /// fields. The queue is untouched — this window never plays anything.
-    func harnessRestoreLibraryLetters() {
-        if let libraryBeforeFixture {
-            setLibrary(libraryBeforeFixture, persist: false)
-            self.libraryBeforeFixture = nil
-        }
-        harnessLibraryIndexLettersOut = ""
-        harnessLibraryIndexFire = ""
-        harnessLibraryIndexJumpedTo = ""
-        print("HARNESS library letters restored"); fflush(stdout)
-    }
-
-    /// Test-only library seed for 247-artist-sort: one synthetic artist
-    /// (bilibiliSample's own, shared with the 211 fixture family) with six
-    /// rows whose catalog / title / plays orders are pairwise distinct —
-    /// Zebra→Mango→Apple→Kiwi→Banana→Lemon by catalog, Apple first by
-    /// title, Mango(5)/Zebra(3)/Apple(1) first by plays. cid 0 keeps every
-    /// row on the zero-network mount gate; the capture/restore contract is
-    /// the seedFixtureLibrary ride.
-    func harnessSeedArtistSortFixture() {
-        let base = DemoTrack.bilibiliSample
-        let specs: [(String, String, Int)] = [
-            ("BV1FT30ZSort0", "Zebra", 3), ("BV1FT30ZSort1", "Mango", 5),
-            ("BV1FT30ZSort2", "Apple", 1), ("BV1FT30ZSort3", "Kiwi", 0),
-            ("BV1FT30ZSort4", "Banana", 0), ("BV1FT30ZSort5", "Lemon", 0),
-        ]
-        let rows = specs.map { spec in
-            DemoTrack(
-                title: spec.1,
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: spec.0,
-                cid: 0,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
-        setLibrary(rows, persist: false)
-        playCounts = ["BV1FT30ZSort0": 3, "BV1FT30ZSort1": 5, "BV1FT30ZSort2": 1]
-        print("HARNESS artist sort seed: rows=\(rows.count)"); fflush(stdout)
-    }
-
-    /// Test-only restore for 247-artist-sort: library back through the
-    /// fixture snapshot, playCounts back to the caller's mirror (the seed
-    /// replaced them wholesale), and the sort flag back to nil through the
-    /// same setter the pills use.
-    func harnessRestoreArtistSortFixture(mirrorCounts: [String: Int]) {
-        if let libraryBeforeFixture {
-            setLibrary(libraryBeforeFixture, persist: false)
-            self.libraryBeforeFixture = nil
-        }
-        playCounts = mirrorCounts
-        if artistSongSort != nil { setArtistSongSort(nil) }
-        print("HARNESS artist sort restored"); fflush(stdout)
-    }
-
-    /// Test-only reload for 65-fav-import: the probe deletes its playlist
-    /// straight through LocalPlaylistStore, so the in-memory playlists need
-    /// the private reload path rerun after those direct store mutations.
-    func harnessRefreshPlaylists() {
-        refreshPlaylists()
-    }
-
-    /// Test-only detail probe (143): decodes the caller-supplied view-response
-    /// JSON and plants it on the sounding track's archive snapshot — CI has no
-    /// network leg, so the detail card (and its topic chips) read from this
-    /// snapshot instead of a live view call.
-    func harnessSetArchiveDetailJSON(_ json: String) {
-        guard let detail = BiliVideoDetail.decode(Data(json.utf8)) else {
-            print("HARNESS archive detail decode failed"); fflush(stdout)
-            return
-        }
-        archiveSnapshot = (track.bvid, MusicService.PlayingArchive(detail: detail, pages: detail.pages))
-        let stamps = BiliVideoDetail.descTimestamps(detail.desc)
-        print("HARNESS archive detail planted: tags=\(detail.tags.count) desc=\(detail.desc.count) stamps=\(stamps.map { String($0.seconds) }.joined(separator: ","))"); fflush(stdout)
-    }
-
-    /// Test-only restore for 52-clear-played: writes the captured Any?
-    /// pre-state back (falling back to the default queue when nothing was
-    /// captured), reinstates the cursor, and re-mounts the sounding track's
-    /// timeline snapshot without a play call.
-    private func seedFixtureLibrary() {
-        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
-        setLibrary(queue, persist: false)
-    }
-
-    func harnessRestoreQueue(storedRows: Any?, storedIndex: Int, storedTrack: Any?) {
-        if let libraryBeforeFixture {
-            setLibrary(libraryBeforeFixture, persist: false)
-            self.libraryBeforeFixture = nil
-        }
-        replaceQueue(with: storedRows as? [DemoTrack] ?? [.bilibiliSample], at: storedIndex)
-        if let restored = storedTrack as? DemoTrack {
-            track = restored
-            resetTimeline(for: restored)
-        }
-        print("HARNESS queue restore: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
-    /// feat 261 (接续播放来源行): 直写 radio 表面态不走真 arm——
-    /// setRadio(on:) 会起 Task 发网络扩列 (免挂流契约禁), CI 窗改走
-    /// 状态注入: seedTitle nil = 拍1 裸 caption, named = 拍2 来源行。
-    // feat 262 免挂流种子: 只写 model 内存态 (真 playTracks 路径会起
-    // 网络腿), LocalQueueStore.originKey 全程不碰——CI store 本来就是
-    // 空集, 还原零存储残留。
-    func harnessSeedQueueOrigin(origin: String?) {
-        queueOrigin = origin
-        let caption = PlaybackState.queueOriginCaption(origin: origin) ?? "none"
-        note("queue origin seed caption=\(caption)")
-        print("HARNESS queue origin seed: origin=\(origin ?? "nil") caption=\(caption)"); fflush(stdout)
-    }
-
-    func harnessRestoreQueueOrigin() {
-        queueOrigin = nil
-        note("queue origin restored")
-    }
-
-    func harnessSeedRadioSource(seedTitle: String?) {
-        isRadioOn = true
-        radioSeedTitle = seedTitle
-        let caption = PlaybackState.radioSourceCaption(seedTitle: seedTitle) ?? "接续播放中"
-        note("radio source seed caption=\(caption)")
-        print("HARNESS radio source seed: title=\(seedTitle ?? "nil") caption=\(caption)"); fflush(stdout)
-    }
-
-    /// feat 261 还原: 表面态归零; LocalRadioStore 的两个持久键由调用侧
-    /// 快照回写 (本方法只管 model 内存态, 不碰存储)。
-    func harnessRestoreRadioSource() {
-        isRadioOn = false
-        radioSeedTitle = nil
-        print("HARNESS radio source restore"); fflush(stdout)
-    }
-
-    /// Test-only seed for 66-liked-page: three rows sharing
-    /// bilibiliSample's real cid so the playLikedSongs mount leg resolves
-    /// (the sample's stream is the one guaranteed playable in CI), with
-    /// distinct bvids the probe likes one by one. The playing cursor parks
-    /// at 0 like the fav-import seed.
-    func harnessSeedLikedQueue() {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<3).map { i -> DemoTrack in
-            DemoTrack(
-                title: "like\(i)",
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: "BVlike\(i)",
-                cid: base.cid,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 0)
-        seedFixtureLibrary()
-        print("HARNESS liked queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
     /// feat 252 (退出登录): 凭据清场走 core BiliCredentialsSignOut.perform
     /// (清 SESSDATA/bili_jct 两键 + 落旗), 账号页凭据行由 refresh() 重读翻面。
     /// 退出后烘焙种子被旗门静默, 重新持有凭据只能走 save 非空路径。
     func signOutBiliCredentials() {
         let hadAny = BiliCredentialsSignOut.perform()
         note("bili sign out cleared=" + String(hadAny))
-    }
-
-    /// smoke 尾窗回种凭据: 非空 save 自动清旗, 装机种子门随之解除。
-    /// 纯本地 UserDefaults 窗, 无网络腿。
-    func harnessSignInCredentials(sessdata: String, jct: String) {
-        BiliSessdataKey.save(sessdata)
-        BiliJctKey.save(jct)
-        note("bili credentials reseeded")
-    }
-
-    /// smoke 尾窗净零还原: 键归 absent + 旗清, 回 -autoSmoke 车道无凭据
-    /// 无旗的出厂形状。退出后旗已落, 空字符串 save 不会清旗 (只删键),
-    /// 所以还原必须直走 removeObject + clearFlag。
-    func harnessClearBiliCredentials() {
-        UserDefaults.standard.removeObject(forKey: BiliSessdataKey.storageKey)
-        UserDefaults.standard.removeObject(forKey: BiliJctKey.storageKey)
-        BiliCredentialsSignOut.clearFlag()
-        note("bili credentials cleared to unsigned shape")
-    }
-
-    /// Test-only seed for 201-playlist-move: four rows with DISTINCT
-    /// bvids — the playlist move is bvid-keyed, so shared-bvid rows would
-    /// dedupe and break the A=3/B=1 seed shape (the liked queue's three
-    /// rows fall one short of the probe's four-track guard). Same
-    /// no-stream contract as that seed; titles stay ASCII (compressed
-    /// chip glyph rule).
-    func harnessSeedMoveQueue() {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<4).map { i -> DemoTrack in
-            DemoTrack(
-                title: "move\(i)",
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: "BVmove\(i)",
-                cid: base.cid,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 0)
-        seedFixtureLibrary()
-        print("HARNESS move queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
-    /// Test-only seed for 78-library browse: 4 rows in 2 artists so
-    /// LibraryArtistsPage shows two grouped rows. No play() is ever called
-    /// in the probe, so the cids need no mount leg — they are offset per
-    /// row for distinctness.
-    func harnessSeedBrowseQueue() {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<4).map { i -> DemoTrack in
-            // 显式类型注解的 let 切断闭包泛型上下文:裸尾表达式 DemoTrack(
-            // ...) 与 map 重载组合把类型检查拖进指数爆炸 (CI 868:9 超时),
-            // 括号分治救不了,声明式分治才是铁招。
-            let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
-            return DemoTrack(
-                title: "browse\(i)",
-                artist: artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: base.bvid,
-                cid: base.cid + UInt64(i),
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 0)
-        seedFixtureLibrary()
-        print("HARNESS browse queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
-    /// Test-only seed for 164-library-stats: four rows with distinct
-    /// synthetic bvids (BVstat0-3, same contract as harnessSeedLikedQueue)
-    /// so the stats page's top-tracks ranking has four separate keys — the
-    /// browse seed shares one bvid, which would collapse the ranking to a
-    /// single row. Two artists keep the top-artists aggregation
-    /// meaningful; no play() is ever called in the probe, so the cids need
-    /// no mount leg.
-    func harnessSeedStatsQueue() {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<4).map { i -> DemoTrack in
-            let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
-            return DemoTrack(
-                title: "stat\(i)",
-                artist: artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: "BVstat\(i)",
-                cid: base.cid,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 0)
-        seedFixtureLibrary()
-        print("HARNESS stats queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
-    /// Test-only cursor move for 165-queue-duration: shifts the queue
-    /// cursor without any mount leg (selectQueueIndex persists + syncs
-    /// only) so the duration summary's remaining side can be re-read
-    /// from a mid-row position inside the queue sheet.
-    func harnessSetQueueIndex(_ index: Int) {
-        selectQueueIndex(index)
-    }
-
-    /// Test-only defense for 66-liked-page: the like store (entries + title
-    /// snapshots) persists across launches, so the probe wipes both tables
-    /// and resets the mirror before seeding — cross-launch residue must not
-    /// shift the order assertions.
-    func harnessClearLikes() {
-        LocalLikeStore.clearAll()
-        likedBvids = LocalLikeStore.liked()
-        print("HARNESS likes cleared: count=\(likedBvids.count)"); fflush(stdout)
-    }
-
-    func harnessReloadLikes() {
-        likedBvids = LocalLikeStore.liked()
     }
 
     // Older aliases have only a video ID. Match them to the same library
@@ -1480,14 +663,6 @@ final class MusicPlayerModel {
         setTrackAlias("", for: key, original: "")
     }
 
-    /// Test-only: clears aliases before seeding — cross-launch residue must
-    /// not shift the assertions.
-    func harnessClearAliases() {
-        LocalAliasStore.clearAll()
-        trackAliases = LocalAliasStore.all()
-        print("HARNESS aliases cleared: count=\(trackAliases.count)"); fflush(stdout)
-    }
-
     /// 歌单自定义封面 (feat 68) 单一出口:自定义 URL 优先,缺席回退
     /// 自动拼贴(nil = 无自定义)。渲染点不各自查 store,改名迁移后
     /// 镜像刷新让行和 hero 同步重求值。
@@ -1512,14 +687,6 @@ final class MusicPlayerModel {
         note("playlist \(name) cover reset")
     }
 
-    /// Test-only: clears playlist covers before seeding — cross-launch
-    /// residue must not shift the assertions.
-    func harnessClearPlaylistCovers() {
-        LocalPlaylistCoverStore.clearAll()
-        playlistCovers = LocalPlaylistCoverStore.all()
-        print("HARNESS playlist covers cleared: count=\(playlistCovers.count)"); fflush(stdout)
-    }
-
     /// feat 257 歌单「排序方式」菜单选中项:落盘 + 刷镜像。custom 也是
     /// 合法持久值(用户显式切回自定义时菜单勾选要留在那)。
     func setPlaylistSort(_ key: PlaylistSortKey, for name: String) {
@@ -1532,212 +699,6 @@ final class MusicPlayerModel {
     func playlistSortKey(for name: String) -> PlaylistSortKey {
         guard let raw = playlistSortKeys[name] else { return .custom }
         return PlaylistSortKey(rawValue: raw) ?? .custom
-    }
-
-    /// Test-only: clears playlist sort keys before seeding — cross-launch
-    /// residue must not shift the assertions.
-    func harnessClearPlaylistSorts() {
-        LocalPlaylistSortStore.clearAll()
-        playlistSortKeys = LocalPlaylistSortStore.all()
-        print("HARNESS playlist sorts cleared: count=\(playlistSortKeys.count)"); fflush(stdout)
-    }
-
-    /// Test-only entry for the smoke tour: opens the lyrics sheet from the
-    /// harness and reports back through the overlay, so the 03-lyrics capture
-    /// proves both that the request fired and that the flag stuck.
-    func harnessPresentLyrics() {
-        print("HARNESS model entry: player=\(ObjectIdentifier(self))"); fflush(stdout)
-        note("lyrics sheet requested")
-        presentedSheet = .lyrics
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            let up = self?.presentedSheet?.id == PlayerSheet.lyrics.id
-            // The overlay can scroll below the fold when a later note lands
-            // (ipa-61), so the flag verdict belongs on stdout too.
-            print("HARNESS flag check: up=\(up) obj=\(self.map { "\(ObjectIdentifier($0))" } ?? "released")"); fflush(stdout)
-            self?.note("lyrics flag=\(up ? "up" : "down")")
-        }
-    }
-
-    /// Test-only entries for the 23-recap probe: the view cannot write the
-    /// private(set) mirrors, so the model owns both directions. Seed writes
-    /// both stores through the same paths recordPlay maintains and refreshes
-    /// the mirrors from them; restore writes the captured store objects back
-    /// untouched (Any?, never re-typed) and reinstates the captured mirror
-    /// snapshot.
-    func harnessSeedRecap(tally: [String: Int], history: [String: Double]) {
-        let defaults = UserDefaults.standard
-        defaults.set(tally, forKey: LocalPlayCounter.storageKey)
-        defaults.set(history, forKey: LocalPlayHistory.storageKey)
-        playCounts = LocalPlayCounter.counts()
-        recentBvids = LocalPlayHistory.recentBvids()
-        lastPlayedTable = LocalPlayHistory.all()
-    }
-
-    func harnessRestoreRecap(storedTally: Any?, storedHistory: Any?,
-                             mirrorCounts: [String: Int], mirrorRecent: [String]) {
-        let defaults = UserDefaults.standard
-        if let storedTally { defaults.set(storedTally, forKey: LocalPlayCounter.storageKey) }
-        else { defaults.removeObject(forKey: LocalPlayCounter.storageKey) }
-        if let storedHistory { defaults.set(storedHistory, forKey: LocalPlayHistory.storageKey) }
-        else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
-        playCounts = mirrorCounts
-        recentBvids = mirrorRecent
-        lastPlayedTable = LocalPlayHistory.all()
-    }
-
-    /// Test-only entries for the 26-history-page probe: seeds the
-    /// play-history store with caller-forged timestamps (the bucketing
-    /// needs 昨天/本周/更早 entries a fresh CI install never has) and
-    /// refreshes the recentBvids mirror the page's sections derive from;
-    /// restore writes the captured store object back untouched and
-    /// reinstates the mirror.
-    func harnessSeedHistoryPage(entries: [String: Double], parts: [String: UInt64] = [:]) {
-        recentParts = parts
-        UserDefaults.standard.set(entries, forKey: LocalPlayHistory.storageKey)
-        recentBvids = LocalPlayHistory.recentBvids()
-        lastPlayedTable = LocalPlayHistory.all()
-    }
-
-    func harnessRestoreHistoryPage(storedHistory: Any?, storedPics: Any? = nil, mirrorRecent: [String]) {
-        let defaults = UserDefaults.standard
-        if let storedHistory { defaults.set(storedHistory, forKey: LocalPlayHistory.storageKey) }
-        else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
-        // The cover snapshot table rides the same restore (feature 30's
-        // seeded orphan row writes picsKey) — absent pre-state clears it.
-        if let storedPics { defaults.set(storedPics, forKey: LocalPlayHistory.picsKey) }
-        else { defaults.removeObject(forKey: LocalPlayHistory.picsKey) }
-        recentBvids = mirrorRecent
-        recentParts = LocalPlayHistory.partSnapshots()
-        lastPlayedTable = LocalPlayHistory.all()
-    }
-
-    /// Test-only supermix seeding: writes the like store and the play
-    /// tally through the same paths the UI uses, then refreshes every
-    /// mirror supermixBvids reads (likes, counts, recency). Restoring is
-    /// the caller's job via the saved pre-state (a like is its own
-    /// inverse: toggle twice).
-    func harnessSeedSupermix(likedBvid: String, tallyBvid: String, tallyCount: Int) {
-        if !likedBvids.contains(likedBvid) { LocalLikeStore.toggle(likedBvid) }
-        likedBvids = LocalLikeStore.liked()
-        var tally = LocalPlayCounter.counts()
-        tally[tallyBvid] = tallyCount
-        UserDefaults.standard.set(tally, forKey: LocalPlayCounter.storageKey)
-        playCounts = LocalPlayCounter.counts()
-    }
-
-    /// Test-only supermix restore: the view cannot write the private(set)
-    /// mirrors (CI 47618376981 — probe-side raw assignment is a compile
-    /// error, the same class as 7ef11eb), so the model owns the revert.
-    /// The caller passes the captured pre-state: the like un-toggles only
-    /// if the seed added it (a like is its own inverse), both count
-    /// mirrors reinstate the saved snapshot, and both roll counters return
-    /// to zero (supermixRolls and 253's mixReshuffles are in-memory).
-    func harnessRestoreSupermix(likedBvid: String, wasLiked: Bool,
-                                mirrorCounts: [String: Int]) {
-        if !wasLiked && likedBvids.contains(likedBvid) { LocalLikeStore.toggle(likedBvid) }
-        likedBvids = LocalLikeStore.liked()
-        playCounts = mirrorCounts
-        supermixRolls = 0
-        mixReshuffles = 0
-    }
-
-
-    /// Test-only entry for the smoke tour's share capture: the share chip is
-    /// a ShareLink, and a Menu cannot be opened programmatically — so the
-    /// tour presents the same system share sheet ShareLink opens, with the
-    /// same in-app deep link, on the key window's topmost view controller.
-    /// The 11-share capture then freezes the sheet's URL preview.
-    func harnessPresentShare() {
-        note("share sheet requested")
-        var topVC = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
-            .rootViewController
-        while let presented = topVC?.presentedViewController { topVC = presented }
-        // Every hop: run 47484157154 found a bare UIViewController above the
-        // search sheet that the first-level probe never showed; the full chain
-        // names it if the share capture fails again.
-        var chain: [String] = []
-        var hop = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
-            .rootViewController
-        while let next = hop?.presentedViewController {
-            chain.append(String(describing: type(of: next)))
-            hop = next
-        }
-        let shareURL = AppDeepLink.track(track.bvid)
-        print("HARNESS share: chain=\(chain.joined(separator: " -> ")) top=\(String(describing: type(of: topVC))) url=\(shareURL.absoluteString)"); fflush(stdout)
-        let sheet = UIActivityViewController(activityItems: [shareURL], applicationActivities: nil)
-        topVC?.present(sheet, animated: true) {
-            print("HARNESS share sheet presented"); fflush(stdout)
-        }
-    }
-
-    /// Test-only close for the smoke tour: after 11-share the presentation
-    /// stack is root → search sheet → bare controller → share sheet, and
-    /// 12-comments presents the SwiftUI comment sheet whose binding lives
-    /// on the player content — it cannot present while ANY sheet is up, so
-    /// one dismissal is not enough (run 47486005576: dismissing the top
-    /// removed the share sheet and left the search sheet holding the
-    /// window, and the present was silently refused). Drains the whole
-    /// stack instead, one animated dismissal per layer; each completion
-    /// gates the next, so no layer can race or shadow the drain, and the
-    /// harness's present only fires once root has nothing presented.
-    func harnessDismissTop(completion: (() -> Void)? = nil) {
-        func walk() -> UIViewController? {
-            var topVC = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
-                .rootViewController
-            while let presented = topVC?.presentedViewController { topVC = presented }
-            return topVC
-        }
-        func drain(_ remaining: Int) {
-            guard remaining > 0, let root = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
-                .rootViewController, root.presentedViewController != nil else {
-                print("HARNESS dismiss drained"); fflush(stdout)
-                completion?()
-                return
-            }
-            let topVC = walk()
-            print("HARNESS dismiss: top=\(String(describing: type(of: topVC)))"); fflush(stdout)
-            topVC?.dismiss(animated: true) {
-                print("HARNESS dismiss top done"); fflush(stdout)
-                drain(remaining - 1)
-            }
-        }
-        drain(4)
-    }
-
-    /// Test-only seed for the smoke tour's queue capture: the 04-queue shot
-    /// opens on the 最近播放 block, but a fresh CI install has never played
-    /// anything, so LocalPlayHistory is empty and the section folds away —
-    /// leaving nothing for the convergent crawl to land on. Seeds every
-    /// queued bvid into the history store, spread across the four grouping
-    /// buckets (今天/昨天/本周/更早) with midnight-safe offsets so a run
-    /// started right after 00:00 cannot push a 今天 entry over into 昨天.
-    /// Refreshes the observed mirror so the sheet renders the rows at
-    /// presentation. No-ops outside -autoSmoke, so real installs keep their
-    /// real history.
-    func harnessSeedHistory() {
-        guard ProcessInfo.processInfo.arguments.contains("-autoSmoke") else { return }
-        let day: TimeInterval = 86400
-        let now = Date()
-        var seeded = 0
-        for (index, track) in queue.enumerated() {
-            let offset: TimeInterval
-            switch index % 4 {
-            case 0: offset = -(Double(index % 3) + 1)          // 今天: seconds back
-            case 1: offset = -day - Double(index % 5) * 60     // 昨天
-            case 2: offset = -3 * day - Double(index % 6) * 60 // 7天内 → 周X
-            default: offset = -(20 + Double(index % 8)) * day  // 7天外 → 日期
-            }
-            LocalPlayHistory.record(bvid: track.bvid, at: now.addingTimeInterval(offset), title: track.title, pic: track.artworkURL.absoluteString)
-            seeded += 1
-        }
-        recentBvids = LocalPlayHistory.recentBvids()
-        lastPlayedTable = LocalPlayHistory.all()
-        note("history seeded n=\(seeded)")
-        print("HARNESS history seeded n=\(seeded)"); fflush(stdout)
     }
 
     private func replaceItem(_ item: AVPlayerItem?, for slot: PlaybackMode) {
@@ -2169,17 +1130,15 @@ final class MusicPlayerModel {
         }
     }
 
-    /// feat 159 合集深链的落点腿: bvid → view 抓取 → ugc_season →
-    /// .season sheet。138 货架点开的同一条通路（harnessSpaceSeason 侧门
-    /// 种子优先，smoke 免网络腿）；侧门为空才走网络。空合集/抓取失败
-    /// 不呈现不回报——深链接收方没有货架上下文，静默归 front-only。
+    static func loadSeason(bvid: String) async -> BiliSeason? {
+        #if DEBUG
+        if let seeded = TestHarness.harnessSpaceSeason { return seeded }
+        #endif
+        return (try? await BiliDirectClient.shared.view(bvid: bvid))?.season
+    }
+
     private func openSeasonDeepLink(_ bvid: String) async {
-        let season: BiliSeason?
-        if let seeded = TestHarness.harnessSpaceSeason {
-            season = seeded
-        } else {
-            season = (try? await BiliDirectClient.shared.view(bvid: bvid))?.season
-        }
+        let season = await Self.loadSeason(bvid: bvid)
         guard let season, !season.items.isEmpty else { return }
         presentedSheet = .season(season)
     }
@@ -3856,7 +2815,14 @@ final class MusicPlayerModel {
                                     uniquingKeysWith: { first, _ in first })
         libraryFirstIndex = Dictionary(rows.enumerated().map { ($0.element.bvid, $0.offset) },
                                        uniquingKeysWith: { first, _ in first })
-        if persist, libraryBeforeFixture == nil { LocalLibraryStore.save(rows) }
+        if persist { persistLibrary() }
+    }
+
+    private func persistLibrary() {
+        #if DEBUG
+        guard libraryBeforeFixture == nil else { return }
+        #endif
+        LocalLibraryStore.save(libraryTracks)
     }
 
     private func rememberTracks(_ rows: [DemoTrack]) {
@@ -3878,7 +2844,7 @@ final class MusicPlayerModel {
         }
         guard changed else { return }
         libraryTracks = tracks
-        if libraryBeforeFixture == nil { LocalLibraryStore.save(tracks) }
+        persistLibrary()
     }
 
     func libraryIndex(bvid: String, cid: UInt64? = nil) -> Int? {
@@ -4071,8 +3037,10 @@ final class MusicPlayerModel {
 
     func refreshSubscriptionPosts() async {
         guard !isRefreshingSubscriptionPosts else { return }
+        #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         guard !args.contains("-autoSmoke"), !args.contains("-autoTest") else { return }
+        #endif
         isRefreshingSubscriptionPosts = true
         defer { isRefreshingSubscriptionPosts = false }
         for name in LocalFollowedArtistStore.followedArtists().sorted() {
@@ -4568,118 +3536,6 @@ final class MusicPlayerModel {
         }
     }
 
-    #if DEBUG
-    /// feat 179 harness 种子：免挂流窗里预置收藏镜像（探针里的按钮会
-    /// 变真账号写操作，种子必须绕开网络腿）。
-    func harnessSeedBiliFav(bvids: [String]) {
-        var entries = LocalBiliFavStore.favoured()
-        for bvid in bvids { entries = LocalBiliFavStore.inserting(bvid, into: entries) }
-        LocalBiliFavStore.save(entries)
-        bilibiliFavBvids = entries
-        print("HARNESS bili fav seeded: \(entries.count)"); fflush(stdout)
-    }
-
-    /// feat 179 harness 清空：跨 launch 残留防御（smoke 种子铁律）。
-    func harnessClearBiliFav() {
-        LocalBiliFavStore.clearAll()
-        bilibiliFavBvids = []
-        print("HARNESS bili fav cleared"); fflush(stdout)
-    }
-
-    // MARK: feat 212 选夹收进 harness 键
-    /// harnessFavTargetFire: 烟窗写入的夹序号("0"/"1")，选夹 sheet 的
-    /// onChange 消费走真回调路径 (favToBilibili(folderID:)) 并回报
-    /// fired=「fid|title|bvid」；Out: 行清单回写「title(fN 个)」逗号连
-    /// 接。fire 写入后同刻清空防重复（211 火种同门）。
-    var harnessFavTargetFire = ""
-    var harnessFavTargetOut = ""
-    var harnessFavTargetFired = ""
-
-    /// 212 烟窗种子：绕开网络腿直接置 loaded 两夹（ASCII 夹名防 Edit
-    /// 截断），钉住 pending bvid（合成值，CI 写腿豁免不会真发）。
-    func harnessSeedFavTargetFolders() {
-        favFolders = [BiliFavFolderSummary(id: "111", title: "Fav One", mediaCount: 3),
-                      BiliFavFolderSummary(id: "222", title: "Fav Two", mediaCount: 7)]
-        favFolderPickerState = .loaded
-        pendingFavTargetBvid = "BV1xx411c7mD"
-        print("HARNESS fav target seeded: 2 folders"); fflush(stdout)
-    }
-
-    /// 212 跨 launch 残留防御：三键清零 + 种子态归 idle。
-    func harnessClearFavTarget() {
-        favFolders = []
-        favFolderPickerState = .idle
-        pendingFavTargetBvid = nil
-        isFavTargetPickerPresented = false
-        harnessFavTargetFire = ""
-        harnessFavTargetOut = ""
-        harnessFavTargetFired = ""
-        print("HARNESS fav target cleared"); fflush(stdout)
-    }
-
-    // MARK: feat 214 我的关注列表页 harness 键
-    /// harnessFollowingsFire: 烟窗写入的艺人名，页面 onChange 消费走真
-    /// 回调路径 (toggleFollowedArtist——艺人页 chip 与行侧滑同门) 并回报
-    /// Fired=名字；Out: 页面 onAppear 行清单回写「name:count」竖线连接，
-    /// fire 后重写反映取消关注后的行面。fire 写入后同刻清空防重复
-    /// (211 火种同门)。
-    var harnessFollowingsFire = ""
-    var harnessFollowingsOut = ""
-    var harnessFollowingsFired = ""
-
-    /// 214 烟窗种子：逗号名单直落 LocalFollowedArtistStore 并刷新模型
-    /// 集合（ASCII 名防 Edit 截断），不碰曲库——列表面按关注集为真源。
-    func harnessSeedFollowedArtists(_ csv: String) {
-        for name in csv.split(separator: ",").map(String.init) where !name.isEmpty {
-            if !LocalFollowedArtistStore.isFollowing(name) { LocalFollowedArtistStore.toggle(name) }
-        }
-        followedArtists = LocalFollowedArtistStore.followedArtists()
-        print("HARNESS followed artists seeded: \(followedArtists.count)"); fflush(stdout)
-    }
-
-    /// 214 跨 launch 残留防御：store 落盘清空 + 模型集合归空 + 三键清零。
-    func harnessClearFollowedArtists() {
-        UserDefaults.standard.set([], forKey: LocalFollowedArtistStore.storageKey)
-        followedArtists = []
-        harnessFollowingsFire = ""
-        harnessFollowingsOut = ""
-        harnessFollowingsFired = ""
-        print("HARNESS followed artists cleared"); fflush(stdout)
-    }
-
-    // MARK: feat 216 单曲别名管理页 harness 键
-    /// harnessAliasFire: 烟窗写入的「bvid|新别名」，页面 onChange 消费走
-    /// 真回调路径 (setTrackAlias——队列行菜单改名 prompt 同门) 并回报
-    /// Fired=fire 串；Out: 页面 onAppear 行清单回写「alias」竖线连接，
-    /// fire 后重写反映改名后的行面。fire 写入后同刻清空防重复
-    /// (211 火种同门)。
-    var harnessAliasFire = ""
-    var harnessAliasOut = ""
-    var harnessAliasFired = ""
-
-    /// 216 烟窗种子：「bvid=别名」对直落 LocalAliasStore 并刷新模型镜像
-    /// (ASCII 名防 Edit 截断)，不碰曲库——列表面按别名 store 为真源。
-    func harnessSeedAliases(_ csv: String) {
-        for pair in csv.split(separator: ",").map(String.init) where !pair.isEmpty {
-            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
-            LocalAliasStore.setAlias(parts[1], for: parts[0])
-        }
-        trackAliases = LocalAliasStore.all()
-        print("HARNESS aliases seeded: \(trackAliases.count)"); fflush(stdout)
-    }
-
-    /// 216 跨 launch 残留防御：store 落盘清空 + 模型镜像归空 + 三键清零
-    /// (67 时代的 harnessClearAliases 不清三键，烟窗用本门)。
-    func harnessClearAliasRows() {
-        LocalAliasStore.clearAll()
-        trackAliases = LocalAliasStore.all()
-        harnessAliasFire = ""
-        harnessAliasOut = ""
-        harnessAliasFired = ""
-        print("HARNESS alias rows cleared"); fflush(stdout)
-    }
-    #endif
 
     // MARK: feat 220 相似歌手 shelf harness 键
     /// harnessSimilarFire: 烟窗写入的「歌手名」，艺人页 onChange 消费走
@@ -4691,874 +3547,6 @@ final class MusicPlayerModel {
     var harnessSimilarOut = ""
     var harnessSimilarFired = ""
 
-    #if DEBUG
-    /// 220 烟窗种子：三歌手 (Aster/Bravo/Charlie, ASCII 名防 Edit 截断)
-    /// 各两首免挂流曲目 (cid 0 零网络门) 换库 + 一张探针歌单收
-    /// Aster+Bravo 各一 (Bravo 重复一次证一单一票，dedupe 钉测同门)，
-    /// Charlie 零证据应缺席。历史不种——共现腿足够出两行，同日腿留
-    /// 钉测面。快照捕获走 211 同门 (seed 前捕获，restore 时归还)。
-    private var similarLibraryBefore: [DemoTrack]?
-    func harnessSeedSimilarArtists() {
-        let base = DemoTrack.bilibiliSample
-        var rows: [DemoTrack] = []
-        for (artist, tag) in [("Aster", "A"), ("Bravo", "B"), ("Charlie", "C")] {
-            for j in 0..<2 {
-                rows.append(DemoTrack(
-                    title: "\(artist.lowercased())\(j)",
-                    artist: artist,
-                    artworkURL: base.artworkURL,
-                    lyrics: base.lyrics,
-                    bilibiliURL: base.bilibiliURL,
-                    bvid: "BV1FT30Sim\(tag)\(j)",
-                    cid: 0,
-                    duration: base.duration,
-                    version: base.version,
-                    lyricsTranslation: base.lyricsTranslation
-                ))
-            }
-        }
-        if similarLibraryBefore == nil { similarLibraryBefore = libraryTracks }
-        setLibrary(rows, persist: false)
-        LocalPlaylistStore.delete("RzSimilar")
-        LocalPlaylistStore.create("RzSimilar")
-        LocalPlaylistStore.append(bvids: ["BV1FT30SimA0", "BV1FT30SimB0", "BV1FT30SimB0"], name: "RzSimilar")
-        harnessRefreshPlaylists()
-        print("HARNESS similar artists seeded: rows=\(rows.count)"); fflush(stdout)
-    }
-
-    /// 220 跨 launch 残留防御：曲库快照归还 + 探针歌单删除 + 三键清零。
-    func harnessRestoreSimilarArtists() {
-        if let library = similarLibraryBefore {
-            setLibrary(library, persist: false)
-            similarLibraryBefore = nil
-        }
-        LocalPlaylistStore.delete("RzSimilar")
-        harnessRefreshPlaylists()
-        harnessSimilarFire = ""
-        harnessSimilarOut = ""
-        harnessSimilarFired = ""
-        print("HARNESS similar artists restored"); fflush(stdout)
-    }
-
-    // MARK: feat 221 智能下载 harness 键
-    /// harnessSmartFire: 烟窗写入的火种，「like:bvid」由根层 onChange 消费
-    /// 走 toggleLike 真路径 (曲库行点赞同门，智能下载腿由 toggleLike 内部
-    /// 点亮→smartDownloadLiked 把计划行数回写 Out)，「toggle」消费走开关
-    /// 绑定同门 (didSet 持久化→Out 回写 on/off)。Fired=fire 串回显，fire
-    /// 写入后同刻清空防重复 (211 火种同门)。
-    var harnessSmartFire = ""
-    var harnessSmartOut = ""
-    var harnessSmartFired = ""
-
-    /// 221 烟窗种子：追加一条探针行 (BV1FT30SmD0, ASCII 名防 Edit 截断,
-    /// cid 0 零网络门——下载漏斗惰性 false, 73 行先例)，并保证它未被点赞
-    /// (toggleLike 是翻转语义，种子态必须从「未赞」起，拍1 点赞后才唯一
-    /// 入计划) + 开关回默认开 (跨 launch 残留防御)。快照捕获走 211 同门
-    /// (seed 前捕获，restore 时归还)。
-    private var smartLibraryBefore: [DemoTrack]?
-    func harnessSeedSmartDownloads() {
-        if LocalLikeStore.liked().contains("BV1FT30SmD0") {
-            LocalLikeStore.toggle("BV1FT30SmD0", title: nil)
-            likedBvids = LocalLikeStore.liked()
-        }
-        let base = DemoTrack.bilibiliSample
-        let row = DemoTrack(
-            title: "smarter0",
-            artist: "Smarter",
-            artworkURL: base.artworkURL,
-            lyrics: base.lyrics,
-            bilibiliURL: base.bilibiliURL,
-            bvid: "BV1FT30SmD0",
-            cid: 0,
-            duration: base.duration,
-            version: base.version,
-            lyricsTranslation: base.lyricsTranslation
-        )
-        if smartLibraryBefore == nil { smartLibraryBefore = libraryTracks }
-        setLibrary(smartLibraryBefore! + [row], persist: false)
-        if !isSmartDownloadsOn { isSmartDownloadsOn = true }
-        print("HARNESS smart downloads seeded"); fflush(stdout)
-    }
-
-    /// 221 跨 launch 残留防御：曲库快照归还 + 探针行摘赞 + 开关回默认开
-    /// + 三键清零。
-    func harnessRestoreSmartDownloads() {
-        if let library = smartLibraryBefore {
-            setLibrary(library, persist: false)
-            smartLibraryBefore = nil
-        }
-        if LocalLikeStore.liked().contains("BV1FT30SmD0") {
-            LocalLikeStore.toggle("BV1FT30SmD0", title: nil)
-            likedBvids = LocalLikeStore.liked()
-        }
-        if !isSmartDownloadsOn { isSmartDownloadsOn = true }
-        harnessSmartFire = ""
-        harnessSmartOut = ""
-        harnessSmartFired = ""
-        print("HARNESS smart downloads restored"); fflush(stdout)
-    }
-
-    // MARK: feat 222 下载完成本地通知 harness 键
-    /// harnessNotifyFire: 烟窗写入的火种,「finished:total[:title]」由根层
-    /// onChange 消费走 notifyDownload 真路径 (批下载收尾同门: downloadNotifyBody
-    /// 纯函数出文案→Out 回写 posted:body→DownloadNotifier post)。Fired=fire
-    /// 串回显, fire 写入后同刻清空防重复 (211 火种同门)。通知面无持久状态,
-    /// 还原只需三键清零。
-    var harnessNotifyFire = ""
-    var harnessNotifyOut = ""
-    var harnessNotifyFired = ""
-
-    /// 222 火种消费: 解析 finished/total[/title] 出通知文案再走 notifyDownload
-    /// 真路径; 解析不出(零完成失败面等)静默——真路径本就不给失败面发通知。
-    func consumeHarnessNotifyFire(_ fire: String) {
-        let parts = fire.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 2,
-              let finished = Int(parts[0]),
-              let total = Int(parts[1]) else { return }
-        let title = parts.count >= 3 ? parts[2] : nil
-        guard let body = StreamCache.downloadNotifyBody(finished: finished, total: total, title: title) else { return }
-        notifyDownload(body: body)
-    }
-
-    /// 222 跨 launch 残留防御: 三键清零。
-    func harnessClearNotify() {
-        harnessNotifyFire = ""
-        harnessNotifyOut = ""
-        harnessNotifyFired = ""
-        print("HARNESS notify cleared"); fflush(stdout)
-    }
-
-    // MARK: feat 223 曲库已下载筛选 harness 键
-    /// harnessLibDlFire: 烟窗写入的火种,「on」/「off」由 LibraryView onChange
-    /// 消费——置 downloadedOnly 本地旗再按当前筛选写 Out=可见行数(筛选真路径
-    /// 同门: visibleLibraryIndices 带 downloadedOnly 参数),Fired 回显后同刻
-    /// 清空防重复 (211 火种同门)。种子写/删真实缓存文件 (BV1FT30LbD0-0.audio,
-    /// StreamCache parsed 同名约定),audioCache.refresh() 重建 contains 面。
-    var harnessLibDlFire = ""
-    var harnessLibDlOut = ""
-    var harnessLibDlFired = ""
-
-    /// 223 烟窗种子: 快照曲库 + 追加两条探针行 (ASCII 名防 Edit 截断, cid 0
-    /// 零网络门),第一条写真实音频缓存文件 (1 字节非空——directoryEntries
-    /// 滤掉 0 字节文件,空文件进不了 cachedAudioCids),
-    /// 第二条不写——筛选后的面就该是一有一无。写完 audioCache.refresh() 让
-    /// contains 读到新文件。
-    private var libDlLibraryBefore: [DemoTrack]?
-    func harnessSeedLibDl() {
-        let base = DemoTrack.bilibiliSample
-        func probeRow(_ bvid: String) -> DemoTrack {
-            DemoTrack(
-                title: "libdl\(bvid.suffix(2))",
-                artist: "LibDl",
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: bvid,
-                cid: 0,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        if libDlLibraryBefore == nil { libDlLibraryBefore = libraryTracks }
-        let rows = [probeRow("BV1FT30LbD0"), probeRow("BV1FT30LbD1")]
-        setLibrary(libDlLibraryBefore! + rows, persist: false)
-        let url = StreamCache.fileURL(for: "BV1FT30LbD0", cid: 0, kind: "audio")
-        if !FileManager.default.fileExists(atPath: url.path) {
-            // 1 字节非空: directoryEntries 滤掉 0 字节文件 (size > 0),空文件
-            // 永远进不了 cachedAudioCids,contains 读不到。
-            FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8))
-        }
-        audioCache.refresh()
-        print("HARNESS lib dl seeded"); fflush(stdout)
-    }
-
-    /// 223 跨 launch 残留防御: 删探针缓存文件 + 曲库快照归还 + 三键清零。
-    func harnessRestoreLibDl() {
-        if let library = libDlLibraryBefore {
-            setLibrary(library, persist: false)
-            libDlLibraryBefore = nil
-        }
-        for bvid in ["BV1FT30LbD0", "BV1FT30LbD1"] {
-            StreamCache.remove("\(bvid)-0.audio")
-        }
-        audioCache.refresh()
-        harnessLibDlFire = ""
-        harnessLibDlOut = ""
-        harnessLibDlFired = ""
-        print("HARNESS lib dl restored"); fflush(stdout)
-    }
-
-    // MARK: feat 224 缓存孤儿清理 harness 键
-    /// harnessOrphanFire: 烟窗写入的火种,「orphans」/「clean」由根层
-    /// onChange 消费——orphans 写 Out=orphans:N (cacheOrphanBvids 计数
-    /// 真源), clean 走 cleanOrphanCache 真路径写 Out=cleaned:N。Fired 回
-    /// 显后同刻清空防重复 (211 火种同门)。消费门挂根层: 清理面无页可开,
-    /// 探针不开页也能命中 onChange。
-    var harnessOrphanFire = ""
-    var harnessOrphanOut = ""
-    var harnessOrphanFired = ""
-
-    /// 224 烟窗种子: 写一枚孤儿缓存文件 BV1FT30Orph0-0.audio (1 字节非空
-    /// ——directoryEntries 滤 0 字节空文件,空文件进不了 tracks), bvid 为
-    /// 合成 BV 不在任何播放面 (曲库/歌单/点赞/队列/历史) → keep 集必不
-    /// 含, 是全缓存里唯一孤儿。写完 audioCache.refresh() 让 tracks 读到
-    /// 新文件。不 snapshot 模型状态——种子不改动任何集合, restore 只需
-    /// 摘文件。
-    func harnessSeedOrphan() {
-        let url = StreamCache.fileURL(for: "BV1FT30Orph0", cid: 0, kind: "audio")
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8))
-        }
-        audioCache.refresh()
-        print("HARNESS orphan seeded"); fflush(stdout)
-    }
-
-    /// 224 跨 launch 残留防御: 摘孤儿缓存文件 + refresh + 三键清零。
-    func harnessRestoreOrphan() {
-        StreamCache.remove("BV1FT30Orph0-0.audio")
-        audioCache.refresh()
-        harnessOrphanFire = ""
-        harnessOrphanOut = ""
-        harnessOrphanFired = ""
-        print("HARNESS orphan restored"); fflush(stdout)
-    }
-
-    // MARK: feat 225 库内歌词全文搜索 harness 键
-    /// harnessLyricsOut: 搜索页 onAppear 消费 harnessLyricsQuery 后回写
-    /// 「hits:N」(lyricSearchMatches 计数真源, 225 烟窗双拍的判据)。
-    var harnessLyricsOut = ""
-
-    /// 225 烟窗种子: 两条 ASCII 歌词行落 LocalLyricsStore (bvid BV1FT30Ly2250
-    /// cid 7, 存储键 bvid-cid), 行文取自合成标题词族 (Quartz/Moonlight/Tide)
-    /// ——烟窗两拍分别以「quartz」(大小写折叠) 与「COLLIDES」(全大写) 检索,
-    /// 两条独立可命中且互不重叠, 每拍恰一条差分 (排除双留/双出/反向三态)。
-    /// 全 ASCII 防编辑链 CJK 截断; 合成 BV 不在任何播放面, 前面网络窗的
-    /// 真歌词条目行文不含这两个词根, 命中数不会被污染。种子只写 UserDefaults
-    /// 不碰 audioCache——歌词是纯文本侧车, 无需 refresh。
-    func harnessSeedLyrics() {
-        LocalLyricsStore.save(bvid: "BV1FT30Ly2250", cid: 7, lines: [
-            "Quartz Moonlight Over The Harbor",
-            "Evening Tide Collides Gently",
-        ])
-        print("HARNESS lyrics seeded"); fflush(stdout)
-    }
-
-    /// 225 跨 launch 残留防御: 摘歌词条目 + 查询/回执双键清零。曲库页的
-    /// 三键火种同刻清空在本窗无消费门 (225 不走 fire/Out/Fired 三键, 走
-    /// onAppear 单发查询), 但 restore 与种子/烟窗对账后仍清 Out 以防
-    /// 残留「hits:N」串污染后续窗的表面。
-    func harnessRestoreLyrics() {
-        LocalLyricsStore.remove(bvid: "BV1FT30Ly2250", cid: 7)
-        harnessLyricsQuery = nil
-        harnessLyricsOut = ""
-        print("HARNESS lyrics restored"); fflush(stdout)
-    }
-
-    // MARK: feat 226 统计 CSV 导出 harness 键
-    /// harnessCSVFire: 烟窗写入的火种,「csvplain」/「csvesc」由根层
-    /// onChange 消费——对 listeningReport.csv 真源逐字 contains 写 Out=plain:1
-    /// /esc:1 (0 为反向三态)。Fired 回显后同刻清空防重复 (211 火种同门)。
-    /// 消费门挂根层: 导出面无页可开, 探针不开页也能命中 onChange。
-    var harnessCSVFire = ""
-    var harnessCSVOut = ""
-    var harnessCSVFired = ""
-
-    /// 226 烟窗种子: 两枚合成播放计数 (3/1 两档差分) 直入内存 playCounts
-    /// ——不落 LocalPlayCounter: UserDefaults 写入会进播放同步上报链,
-    /// 烘焙凭据下探针变真账号写操作 (170 安全门同因), 内存种子零持久化
-    /// 零上报。bvid 为合成 12 字 BV 不在任何曲库 → 题名走 listeningReport.allRows
-    /// 的回退 (bvid 前 12 字)、艺人空, CSV 行形状完全确定; 前面网络窗的
-    /// 真曲行文不含 BV1FT30CSV 前缀, contains 判据污染免疫。
-    func harnessSeedCSV() {
-        // 覆盖赋值非 +=: 窗崩在 restore 前复跑时叠加计数会让 CSV 判据
-        // (恰好 3/1) 恒空 → 红链; 覆盖天然幂等。
-        playCounts["BV1FT30CSVa1"] = 3
-        playCounts["BV1FT30CSVb2"] = 1
-        print("HARNESS csv seeded"); fflush(stdout)
-    }
-
-    /// 226 跨 launch 残留防御: 摘两枚合成计数 + 三键清零。内存种子天然
-    /// 无 UserDefaults 残留, 重复跑也幂等。
-    func harnessRestoreCSV() {
-        playCounts.removeValue(forKey: "BV1FT30CSVa1")
-        playCounts.removeValue(forKey: "BV1FT30CSVb2")
-        harnessCSVFire = ""
-        harnessCSVOut = ""
-        harnessCSVFired = ""
-        print("HARNESS csv restored"); fflush(stdout)
-    }
-
-    /// 226 火种裁决: 行形状「回退题名,,计数,bvid」由种子定死——
-    /// 「csvplain」查 a1 计数 3 行,「csvesc」查 b2 计数 1 行; 两行独立
-    /// 命中互不重叠, 每拍恰一条差分 (排除双留/双出/反向三态)。
-    func harnessCSVOutcome(_ fire: String) -> String {
-        let text = listeningReport.csv
-        switch fire {
-        case "csvplain":
-            return text.contains("BV1FT30CSVa1,,3,BV1FT30CSVa1") ? "plain:1" : "plain:0"
-        case "csvesc":
-            return text.contains("BV1FT30CSVb2,,1,BV1FT30CSVb2") ? "esc:1" : "esc:0"
-        default:
-            return "unknown"
-        }
-    }
-
-    // MARK: feat 227 收听时段热力图 harness 键
-    /// harnessHeatmapFire: 烟窗写入的火种,「heathot」/「heatone」由根层
-    /// onChange 消费——对 listeningReport.hourBins 真源判非零格数与计数,写
-    /// Out=hh:格:枚 (hh:1:2 / hh:1:1;hh:0:0 / hh:1:1(拍1 单枚)/ hh:2:*
-    /// 双格扩散三态全排除)。判值不判具体小时——种子锚当前小时格,判据
-    /// 跨小时边界免疫 (fire 与判据间 1.5s 窗撞边界的概率归零)。
-    /// 消费门挂根层: 统计页面无页可开, 探针不开页也能命中 (211/226 同门)。
-    var harnessHeatmapFire = ""
-    var harnessHeatmapOut = ""
-    var harnessHeatmapFired = ""
-
-    /// 227 火种裁决: 种子把 LocalPlayHistory 整库换成只有合成两枚——
-    /// histogram 全库纯净, 「恰一个非零格且计数 N」判据不掺真历史行;
-    /// 「heathot」判 a1+b2 同格双枚 (2),「heatone」判摘 b2 后单枚 (1)。
-    func harnessHeatmapOutcome(_ fire: String) -> String {
-        let bins = listeningReport.hourBins
-        let liveHours = bins.filter { $0 > 0 }
-        let shape = "\(liveHours.count):\(liveHours.reduce(0, +))"
-        switch fire {
-        case "heathot":
-            return shape == "1:2" ? "hh:1:2" : "hh:" + shape
-        case "heatone":
-            return shape == "1:1" ? "hh:1:1" : "hh:" + shape
-        default:
-            return "unknown"
-        }
-    }
-
-    // MARK: feat 227 热力图烟窗种还
-    /// 种子把 LocalPlayHistory 整库覆盖成只有合成行——histogram 全库
-    /// 纯净, 「恰一格计数 N」判据不掺真历史行。真历史先快照进 capture
-    /// 键 (nil 才写, 跨 launch 幂等), restore 原样写回。直写 storageKey
-    /// 不走 record——record 有 isPaused 门, 探针绕开旗子副作用。
-    /// 合成 bvid 12 字 BV 不在任何曲库, 题名回退不参与热力图判据。
-    func harnessSeedHeatmap() {
-        defer { lastPlayedTable = LocalPlayHistory.all() }
-        let defaults = UserDefaults.standard
-        if defaults.object(forKey: "harness_heatmap_capture") == nil {
-            if let data = try? JSONEncoder().encode(LocalPlayHistory.all()) {
-                defaults.set(data, forKey: "harness_heatmap_capture")
-            }
-        }
-        let calendar = Calendar.current
-        let hourStart = calendar.date(
-            from: calendar.dateComponents([.year, .month, .day, .hour], from: Date()))!
-        let epoch = hourStart.timeIntervalSince1970
-        defaults.set([
-            "BV1FT30HEATa1": epoch + 10,
-            "BV1FT30HEATb2": epoch + 20,
-        ], forKey: LocalPlayHistory.storageKey)
-    }
-
-    /// 拍2 前置: 摘 b2 后重种单枚 (整库覆盖天然幂等; capture 键 nil 才
-    /// 写, 不会重复快照)。
-    func harnessSeedHeatmapOne() {
-        defer { lastPlayedTable = LocalPlayHistory.all() }
-        let calendar = Calendar.current
-        let hourStart = calendar.date(
-            from: calendar.dateComponents([.year, .month, .day, .hour], from: Date()))!
-        let epoch = hourStart.timeIntervalSince1970
-        UserDefaults.standard.set(
-            ["BV1FT30HEATa1": epoch + 10],
-            forKey: LocalPlayHistory.storageKey)
-    }
-
-    func harnessRestoreHeatmap() {
-        defer { lastPlayedTable = LocalPlayHistory.all() }
-        let defaults = UserDefaults.standard
-        if let data = defaults.data(forKey: "harness_heatmap_capture"),
-           let snapshot = try? JSONDecoder().decode([String: Double].self, from: data) {
-            defaults.set(snapshot, forKey: LocalPlayHistory.storageKey)
-        } else {
-            // capture 缺失 (同 launch 正常路径外的兜底): 单删两枚合成键。
-            var tally = LocalPlayHistory.all()
-            tally.removeValue(forKey: "BV1FT30HEATa1")
-            tally.removeValue(forKey: "BV1FT30HEATb2")
-            defaults.set(tally, forKey: LocalPlayHistory.storageKey)
-        }
-        defaults.removeObject(forKey: "harness_heatmap_capture")
-        harnessHeatmapFire = ""
-        harnessHeatmapOut = ""
-        harnessHeatmapFired = ""
-    }
-
-    /// harnessTrendFire: 烟窗写入的火种,「trendhot」/「trendone」由根层
-    /// onChange 消费——对 listeningReport.dayTrend 与 listeningReport.streakDays
-    /// 真源判形状, 写 Out=dd:格:枚:连 (dd:2:2:2 / dd:1:1:1)。判值不判
-    /// 具体日期——种子锚今天+昨天, 判据跨午夜边界免疫 (fire 与判据间
-    /// 1.5s 窗撞午夜的窗口归零)。消费门挂根层: 统计页面无页可开, 探针
-    /// 不开页也能命中 (211/226/227 同门)。
-    var harnessTrendFire = ""
-    var harnessTrendOut = ""
-    var harnessTrendFired = ""
-
-    /// 228 火种裁决: 种子把 LocalPlayHistory 整库换成今天+昨天各一枚——
-    /// trend 全库纯净, 「恰两日连听 2」判据不掺真历史行;「trendhot」判
-    /// 两日两枚连听 2,「trendone」判摘昨日后单日连听 1。
-    func harnessTrendOutcome(_ fire: String) -> String {
-        let liveDays = listeningReport.dayTrend.filter { $0 > 0 }
-        let shape = "\(liveDays.count):\(liveDays.reduce(0, +)):\(listeningReport.streakDays)"
-        switch fire {
-        case "trendhot":
-            return shape == "2:2:2" ? "dd:2:2:2" : "dd:" + shape
-        case "trendone":
-            return shape == "1:1:1" ? "dd:1:1:1" : "dd:" + shape
-        default:
-            return "unknown"
-        }
-    }
-
-    // MARK: feat 228 收听趋势烟窗种还
-    /// 种子把 LocalPlayHistory 整库覆盖成今天 10:00 + 昨天 10:00 两枚
-    /// 合成行——startOfDay+10h 锚日期格, 跨时区零漂移 (无论 CI 在什么
-    /// 本地时区跑, 两枚恒落今天/昨天两格)。真历史先快照进 capture 键
-    /// (nil 才写, 跨 launch 幂等), restore 原样写回。直写 storageKey
-    /// 不走 record——record 有 isPaused 门, 探针绕开旗子副作用。
-    func harnessSeedTrend() {
-        defer { lastPlayedTable = LocalPlayHistory.all() }
-        let defaults = UserDefaults.standard
-        if defaults.object(forKey: "harness_trend_capture") == nil {
-            if let data = try? JSONEncoder().encode(LocalPlayHistory.all()) {
-                defaults.set(data, forKey: "harness_trend_capture")
-            }
-        }
-        let calendar = Calendar.current
-        let dayStart = calendar.startOfDay(for: Date())
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: dayStart)!
-        defaults.set([
-            "BV1FT30TRENa1": dayStart.addingTimeInterval(10 * 3600).timeIntervalSince1970,
-            "BV1FT30TRENb2": yesterday.addingTimeInterval(10 * 3600).timeIntervalSince1970,
-        ], forKey: LocalPlayHistory.storageKey)
-    }
-
-    /// 拍2 前置: 摘昨天那枚重种单枚 (整库覆盖天然幂等; capture 键 nil
-    /// 才写, 不会重复快照)。
-    func harnessSeedTrendOne() {
-        defer { lastPlayedTable = LocalPlayHistory.all() }
-        let calendar = Calendar.current
-        let dayStart = calendar.startOfDay(for: Date())
-        UserDefaults.standard.set(
-            ["BV1FT30TRENa1": dayStart.addingTimeInterval(10 * 3600).timeIntervalSince1970],
-            forKey: LocalPlayHistory.storageKey)
-    }
-
-    /// 236 拍2 前置: 摘今天那枚重种仅昨天 (233 SeedTrendOne 的镜像——
-    /// firstListen 判起点吃「仅今天」, lastListen 判终点要「仅昨天」才有
-    /// 差分; 同不触 capture 键, restore 仍走快照写回)。
-    func harnessSeedTrendYesterday() {
-        defer { lastPlayedTable = LocalPlayHistory.all() }
-        let calendar = Calendar.current
-        let dayStart = calendar.startOfDay(for: Date())
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: dayStart)!
-        UserDefaults.standard.set(
-            ["BV1FT30TRENb2": yesterday.addingTimeInterval(10 * 3600).timeIntervalSince1970],
-            forKey: LocalPlayHistory.storageKey)
-    }
-
-    func harnessRestoreTrend() {
-        defer { lastPlayedTable = LocalPlayHistory.all() }
-        let defaults = UserDefaults.standard
-        if let data = defaults.data(forKey: "harness_trend_capture"),
-           let snapshot = try? JSONDecoder().decode([String: Double].self, from: data) {
-            defaults.set(snapshot, forKey: LocalPlayHistory.storageKey)
-        } else {
-            // capture 缺失 (同 launch 正常路径外的兜底): 单删两枚合成键。
-            var tally = LocalPlayHistory.all()
-            tally.removeValue(forKey: "BV1FT30TRENa1")
-            tally.removeValue(forKey: "BV1FT30TRENb2")
-            defaults.set(tally, forKey: LocalPlayHistory.storageKey)
-        }
-        defaults.removeObject(forKey: "harness_trend_capture")
-        harnessTrendFire = ""
-        harnessTrendOut = ""
-        harnessTrendFired = ""
-        // feat 229 收听星期分布与 trend 同族同种子同 capture 键——
-        // restore 净零面一并盖住 weekday 三键, 两窗共用一面还原。
-        harnessWeekdayFire = ""
-        harnessWeekdayOut = ""
-        harnessWeekdayFired = ""
-        // feat 231/232 同吃 trend 种子的历史腿, 净零面一并盖住两组三键
-        // (records 的月面、overview 的曲种腿各自另有还原, 见各自窗体)。
-        harnessRecordsFire = ""
-        harnessRecordsOut = ""
-        harnessRecordsFired = ""
-        harnessOverviewFire = ""
-        harnessOverviewOut = ""
-        harnessOverviewFired = ""
-        // feat 236/237 同吃 trend 种子的尾窗面, 净零面一并盖住两组三键
-        // (236 的提交口径写了清零但漏落实现, 此处补齐——Out/Fired 残留
-        // 会让各自窗尾 allCleared 断言恒 false)。
-        harnessLastListenFire = ""
-        harnessLastListenOut = ""
-        harnessLastListenFired = ""
-        harnessGapFire = ""
-        harnessGapOut = ""
-        harnessGapFired = ""
-        // feat 238 同吃 trend 种子的尾窗面, 净零面一并盖住第三组三键。
-        harnessStreakFire = ""
-        harnessStreakOut = ""
-        harnessStreakFired = ""
-    }
-
-    // MARK: feat 243 低电量自动省流烟窗种还
-    /// 种/还原系统低电量镜像位——模拟器开不了真低电量, 探针直写模型位
-    /// (didSet 照走省流反应路径; CI Wi-Fi 下门压不住视频, 零网络)。
-    func harnessSetLowPower(_ on: Bool) {
-        isLowPowerMode = on
-        print("HARNESS low power set: on=\(on)"); fflush(stdout)
-    }
-
-    /// harnessWeekdayFire: 烟窗写入的火种,「weekdayhot」/「weekdayone」由
-    /// 根层 onChange 消费——对 listeningReport.weekdayBins 真源判形状, 写
-    /// Out=wd:格:枚 (wd:2:2 / wd:1:1)。判值不判具体星期——种子锚今天+
-    /// 昨天, 两枚恒落两个不同星期格, 判据对今天是周几全免疫 (fire 与判
-    /// 据间 1.5s 窗撞午夜也只换格不换形状)。消费门挂根层: 统计页面无页
-    /// 可开, 探针不开页也能命中 (211/226/227/228 同门)。
-    var harnessWeekdayFire = ""
-    var harnessWeekdayOut = ""
-    var harnessWeekdayFired = ""
-
-    /// 229 火种裁决: 复用 228 种子 (今天+昨天各一枚)——weekdayHistogram
-    /// 全库纯净, 「恰两格各一枚」判据不掺真历史行;「weekdayhot」判两格
-    /// 两枚,「weekdayone」判摘昨日后单格单枚。
-    func harnessWeekdayOutcome(_ fire: String) -> String {
-        let bins = listeningReport.weekdayBins
-        let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
-        switch fire {
-        case "weekdayhot":
-            return shape == "2:2" ? "wd:2:2" : "wd:" + shape
-        case "weekdayone":
-            return shape == "1:1" ? "wd:1:1" : "wd:" + shape
-        default:
-            return "unknown"
-        }
-    }
-
-    /// harnessMonthFire: 烟窗写入的火种,「monthhot」/「monthone」由根层
-    /// onChange 消费——对 listeningReport.monthBins 真源判形状, 写 Out=mm:格:枚
-    /// (mm:1:2 / mm:1:1)。判值不判具体月份——种子锚今天+昨天, 同一自然月
-    /// 两枚恒聚同格, 判据对今天是几月全免疫 (fire 与判据间 1.5s 窗跨月末
-    /// 也只换格不换形状)。消费门挂根层: 统计页面无页可开, 探针不开页也
-    /// 能命中 (211/226/227/228/229 同门)。
-    var harnessMonthFire = ""
-    var harnessMonthOut = ""
-    var harnessMonthFired = ""
-
-    /// 230 火种裁决: 复用 228 种子 (今天+昨天各一枚)——monthTrend 全库
-    /// 纯净,「恰一格计数 2」判据不掺真历史行;「monthhot」判一格两枚,
-    /// 「monthone」判摘昨日后单格单枚。
-    func harnessMonthOutcome(_ fire: String) -> String {
-        let bins = listeningReport.monthBins
-        let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
-        switch fire {
-        case "monthhot":
-            return shape == "1:2" ? "mm:1:2" : "mm:" + shape
-        case "monthone":
-            return shape == "1:1" ? "mm:1:1" : "mm:" + shape
-        default:
-            return "unknown"
-        }
-    }
-
-    /// harnessRecordsFire: 烟窗写入的火种,「recordshot」/「recordone」由根
-    /// 层 onChange 消费——对 listeningReport.busiestDay/BusiestMonth 双真源判
-    /// 形状, 写 Out=rr:日枚:月枚。判值不判具体日期/月份——种子锚今天+昨
-    /// 天: 两日并列各枚 1, 峰值取最早日计数仍 1 (d1 免疫谁胜出); 同月
-    /// 两枚聚计数 2 (若今天恰是 1 号则跨月各 1——与 230 mm:1:2 先例同
-    /// 位的已接受暴露, 烟窗固定 16 日不触)。消费门挂根层, 探针不开页也
-    /// 能命中 (211/226/227/228/229/230 同门)。
-    var harnessRecordsFire = ""
-    var harnessRecordsOut = ""
-    var harnessRecordsFired = ""
-
-    /// 231 火种裁决: 复用 228 种子 (今天+昨天各一枚)——busiestDay/
-    /// busiestMonth 全库纯净,「recordhot」判日枚 1+月枚 2,「recordone」
-    /// 判摘昨日后日枚 1+月枚 1。
-    func harnessRecordsOutcome(_ fire: String) -> String {
-        switch fire {
-        case "recordshot":
-            let d = listeningReport.busiestDay?.count ?? 0
-            let m = listeningReport.busiestMonth?.count ?? 0
-            return (d == 1 && m == 2) ? "rr:d1m2" : "rr:d\(d)m\(m)"
-        case "recordone":
-            let d = listeningReport.busiestDay?.count ?? 0
-            let m = listeningReport.busiestMonth?.count ?? 0
-            return (d == 1 && m == 1) ? "rr:d1m1" : "rr:d\(d)m\(m)"
-        default:
-            return "unknown"
-        }
-    }
-
-    // MARK: feat 232 收听概览烟窗火种
-    /// harnessOverviewFire: 烟窗写入的火种,「ovshot」/「ovone」由根层
-    /// onChange 消费——对 listeningReport.listeningDays/UniqueTracks/
-    /// DailyAverage 三真源判形状, 写 Out=ov:跨:种:均。判值不判具体日期
-    /// ——种子锚今天+昨天, 跨度恒 2 天 (listeningDays 全史不截断, 空洞
-    /// 不裁)。曲种数走内存 playCounts (23-recap 同门: private(set) 镜
-    /// 像视图侧不可写, 模型代写整库替换)。消费门挂根层, 探针不开页也能
-    /// 命中 (211/226/227/228/229/230/231 同门)。
-    var harnessOverviewFire = ""
-    var harnessOverviewOut = ""
-    var harnessOverviewFired = ""
-
-    /// 232 火种裁决: 复用 228 种子 (今天+昨天各一枚)——listeningDays
-    /// 跨度 2;曲种种子把内存 playCounts 换成两键各 1——曲种 2/总 2/
-    /// 日均 floor(2/2)=1;「ovshot」判 d2u2a1,「ovone」判摘昨日+曲种
-    /// 缩一枚后 d1u1a2 (总 2 不变日均 2 跟随, 计数非粘连)。
-    func harnessOverviewOutcome(_ fire: String) -> String {
-        let span = listeningReport.listeningDays ?? 0
-        let u = listeningReport.uniqueTracks
-        let avg = listeningReport.dailyAverage
-        switch fire {
-        case "ovshot":
-            return (span == 2 && u == 2 && avg == 1) ? "ov:d2u2a1" : "ov:d\(span)u\(u)a\(avg)"
-        case "ovone":
-            return (span == 1 && u == 1 && avg == 2) ? "ov:d1u1a2" : "ov:d\(span)u\(u)a\(avg)"
-        default:
-            return "unknown"
-        }
-    }
-
-    /// 232 曲种种子: 内存 playCounts 整库替换 (private(set) 视图侧不可
-    /// 写, 模型代写)。只换内存不落盘——烟窗免挂流零真播放, 镜像不会被
-    /// recordPlay 重读, 还原写回镜像即净零。
-    func harnessSeedOverviewTally(_ tally: [String: Int]) {
-        playCounts = tally
-    }
-
-    func harnessRestoreOverviewTally(_ mirrorCounts: [String: Int]) {
-        playCounts = mirrorCounts
-    }
-
-    // MARK: feat 233 首听日期烟窗火种
-    /// harnessFirstListenFire: 烟窗写入的火种,「flshot」/「flone」由根层
-    /// onChange 消费——对 listeningReport.firstListen 真源判形状, 写
-    /// Out=fl:跨天数。判值不判具体日期——种子锚今天+昨天 (复用 228
-    /// harnessSeedTrend), 首听=最早一条=昨天, 跨度恒 1 天;「flone」摘
-    /// 昨日重种单枚, 首听=今天, 跨度恒 0 天。空集 nil→fl:none, 真历史
-    /// 污染 (capture/restore 失败残留更早行)→fl:d2+。消费门挂根层, 探
-    /// 针不开页也能命中 (211/226…232 同门)。
-    var harnessFirstListenFire = ""
-    var harnessFirstListenOut = ""
-    var harnessFirstListenFired = ""
-
-    /// 233 火种裁决: 复用 228 种子——「flshot」判首听=昨天 (今天起算
-    /// 差 1 天),「flone」判摘昨日重种后首听=今天 (差 0 天);计数跟随非
-    /// 粘连。日差走 calendar 纯差值, 跨日界/时区免疫。
-    func harnessFirstListenOutcome(_ fire: String) -> String {
-        let today = Calendar.current.startOfDay(for: Date())
-        let diff = listeningReport.firstListen.flatMap { first in
-            Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: first), to: today).day
-        }
-        switch fire {
-        case "flshot":
-            return diff == 1 ? "fl:1" : (diff.map { "fl:d\($0)" } ?? "fl:none")
-        case "flone":
-            return diff == 0 ? "fl:0" : (diff.map { "fl:d\($0)" } ?? "fl:none")
-        default:
-            return "unknown"
-        }
-    }
-
-    /// 236 火种三键: lastListen 尾窗同门 (211/226/…/233/234 同契约)——
-    /// 探针写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显
-    /// 供 ack 门核对。名字跨启动固定。
-    var harnessLastListenFire = ""
-    var harnessLastListenOut = ""
-    var harnessLastListenFired = ""
-
-    /// 236 火种裁决: lastListen 与今天自然日的差 (天)——「llshot」判两枚
-    /// 种子 (今昨各一) 的最新一条=今天差 0,「llone」判摘今天重种仅昨天
-    /// 差 1 (跟随非粘连); 零命 ll:none (空集) 与真历史污染 ll:d2+ 之外的
-    /// 形状, 判值不判具体日期跨日界免疫。
-    func harnessLastListenOutcome(_ fire: String) -> String {
-        let today = Calendar.current.startOfDay(for: Date())
-        let diff = listeningReport.lastListen.flatMap { last in
-            Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: last), to: today).day
-        }
-        switch fire {
-        case "llshot":
-            return diff == 0 ? "ll:0" : (diff.map { "ll:d\($0)" } ?? "ll:none")
-        case "llone":
-            return diff == 1 ? "ll:1" : (diff.map { "ll:d\($0)" } ?? "ll:none")
-        default:
-            return "unknown"
-        }
-    }
-
-    /// 237 火种三键: longestGap 尾窗同门 (211/226/…/236 同契约)——探针
-    /// 写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显供 ack
-    /// 门核对。名字跨启动固定。
-    var harnessGapFire = ""
-    var harnessGapOut = ""
-    var harnessGapFired = ""
-
-    /// 238 火种三键: longestStreak 尾窗同门 (211/226/…/237 同契约)——
-    /// 探针写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显
-    /// 供 ack 门核对。名字跨启动固定。
-    var harnessStreakFire = ""
-    var harnessStreakOut = ""
-    var harnessStreakFired = ""
-
-    /// 237 火种裁决: listeningReport.longestGap 空窗天数——「gpshot」判今昨
-    /// 相邻两枚种子空窗 0 (今天有收听),「gpone」判摘今天重种仅昨天空窗
-    /// 1 (尾段跟随非粘连); 零命 gap:none (空集 nil) 与真历史污染 gap:d2+
-    /// 之外的形状, 判值不判具体日期跨日界免疫。
-    func harnessGapOutcome(_ fire: String) -> String {
-        let gap = listeningReport.longestGap
-        switch fire {
-        case "gpshot":
-            return gap == 0 ? "gap:0" : (gap.map { "gap:d\($0)" } ?? "gap:none")
-        case "gpone":
-            return gap == 1 ? "gap:1" : (gap.map { "gap:d\($0)" } ?? "gap:none")
-        default:
-            return "unknown"
-        }
-    }
-
-    /// 238 火种裁决: listeningReport.longestStreak 连听天数——「stshot」判
-    /// 今昨相邻两枚种子连听 2 (两天都有收听),「stone」判摘今天重种仅
-    /// 昨天连听 1 (尾段跟随非粘连); 零命 streak:none (空集 nil) 与真
-    /// 历史污染 streak:dN 两态排除, 判值不判具体日期跨日界免疫。
-    func harnessStreakOutcome(_ fire: String) -> String {
-        let streak = listeningReport.longestStreak
-        switch fire {
-        case "stshot":
-            return streak == 2 ? "streak:2" : (streak.map { "streak:d" + String($0) } ?? "streak:none")
-        case "stone":
-            return streak == 1 ? "streak:1" : (streak.map { "streak:d" + String($0) } ?? "streak:none")
-        default:
-            return "unknown"
-        }
-    }
-
-    // MARK: feat 235 收听次数分布 harness 键
-    /// harnessCountFire: 烟窗写入的火种,「cbshot」/「cbone」由根层
-    /// onChange 消费——对 listeningReport.countBuckets 真源判四格形状, 写
-    /// Out=cb:1次:2次:3-5:6+。纯 tally 域零日界风险, 232 计数镜像门
-    /// (private(set) 视图侧不可写由模型代写)。Fired 回显后同刻清空防
-    /// 重复 (211 火种同门)。
-    var harnessCountFire = ""
-    var harnessCountOut = ""
-    var harnessCountFired = ""
-
-    /// 235 判定: 四格「1次种数:2次种数:3-5次种数:6+次种数」合写。
-    /// 拍1 判 cb:1:1:2:1 (五键 {a:1,b:2,c:3,d:3,e:6}), 拍2 缩两键判
-    /// cb:1:1:0:0 (跟随非粘连); 兜底照抄真源形状, 命中门零歧义。
-    func harnessCountOutcome(_ fire: String) -> String {
-        let bins = listeningReport.countBuckets
-        switch fire {
-        case "cbshot":
-            return bins == [1, 1, 2, 1] ? "cb:1:1:2:1" : "cb:\(bins.map(String.init).joined(separator: ":"))"
-        case "cbone":
-            return bins == [1, 1, 0, 0] ? "cb:1:1:0:0" : "cb:\(bins.map(String.init).joined(separator: ":"))"
-        default:
-            return "unknown"
-        }
-    }
-
-    /// 235 种子: playCounts 整库替换五键 (a:1/b:2/c:3/d:3/e:6)——四桶
-    /// 各有其种 [1,1,2,1]。只换内存不落盘, 免库 fixture (纯 tally 域零
-    /// 解析), 烟窗免挂流零真播放。
-    func harnessSeedCountTally() {
-        playCounts = ["BV1FT30CTa0": 1, "BV1FT30CTb0": 2, "BV1FT30CTc0": 3, "BV1FT30CTd0": 3, "BV1FT30CTe0": 6]
-        print("HARNESS count seed: rows=5"); fflush(stdout)
-    }
-
-    /// 235 拍2 种子: 缩两键 (a:1/b:2)——3-5 与 6+ 两桶清零, [1,1,0,0]
-    /// 跟随非粘连 (228 harnessSeedTrendOne 同门命名)。
-    func harnessSeedCountOne() {
-        playCounts = ["BV1FT30CTa0": 1, "BV1FT30CTb0": 2]
-        print("HARNESS count one: rows=2"); fflush(stdout)
-    }
-
-    /// 235 还原: 计数镜像写回 (库不动, 无 fixture 快照可还)。
-    func harnessRestoreCountTally(_ mirrorCounts: [String: Int]) {
-        playCounts = mirrorCounts
-        print("HARNESS count restored"); fflush(stdout)
-    }
-
-    // MARK: feat 218 收藏夹订阅同步管理页 harness 键
-    /// harnessFavSyncFire: 烟窗写入的 fid,页面 onChange 消费走真回调路径
-    /// (removeFavSubscription——歌单菜单取消订阅行同门) 并回报 Fired=fire
-    /// 串;Out: 页面 onAppear 行清单回写「name:syncedText:exists」竖线连
-    /// 接,fire 后重写反映解绑后的行面。fire 写入后同刻清空防重复
-    /// (211 火种同门)。
-    var harnessFavSyncFire = ""
-    var harnessFavSyncOut = ""
-    var harnessFavSyncFired = ""
-
-    /// 218 烟窗种子:「fid=歌单名」对直落 LocalFavSubStore.record(record
-    /// 打 stamp=now,行面即「刚刚」),不碰歌单——列表面按绑定 store 为真
-    /// 源,exists 由页面传入的歌单名集合现算。
-    func harnessSeedFavSyncs(_ csv: String) {
-        for pair in csv.split(separator: ",").map(String.init) where !pair.isEmpty {
-            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
-            LocalFavSubStore.record(fid: parts[0], playlistName: parts[1])
-        }
-        print("HARNESS fav syncs seeded: \(LocalFavSubStore.all().count)"); fflush(stdout)
-    }
-
-    /// 218 跨 launch 残留防御:store 落盘清空 + 三键清零(种子只写 store,
-    /// 无模型镜像,清 store 即全净)。
-    func harnessClearFavSyncs() {
-        UserDefaults.standard.set([:], forKey: LocalFavSubStore.storageKey)
-        harnessFavSyncFire = ""
-        harnessFavSyncOut = ""
-        harnessFavSyncFired = ""
-        print("HARNESS fav syncs cleared"); fflush(stdout)
-    }
-
-    // MARK: feat 217 歌单页拖动重排 harness 键
-    /// harnessReorderFire: 烟窗写入的「from|to」行索引，歌单页 onChange
-    /// 消费走真回调路径 (reorderPlaylistPage——onMove 同门) 并回报
-    /// Fired=fire 串；Out: 页面 onAppear 渲染面清单回写「name」竖线
-    /// 连接，fire 后重写反映拖动后的行面。fire 写入后同刻清空防重复
-    /// (211 火种同门)。
-    var harnessReorderFire = ""
-    var harnessReorderOut = ""
-    var harnessReorderFired = ""
-
-    /// 217 跨 launch 残留防御：页序落盘归空 (resetPlaylistGroupOrder
-    /// 同门) + 三键清零，烟窗用本门。
-    func harnessClearReorder() {
-        resetPlaylistPageOrder()
-        harnessReorderFire = ""
-        harnessReorderOut = ""
-        harnessReorderFired = ""
-        print("HARNESS playlist page order cleared"); fflush(stdout)
-    }
-
-    // MARK: feat 219 歌单页显示模式 harness 键
-    /// harnessGridFire: 烟窗写入的「toggle」火种,歌单页 onChange 消费
-    /// 走 togglePlaylistViewMode 真路径 (工具栏切换钮同门) 并回报
-    /// Fired=fire 串;Out: 当前模式回写「grid」/「list」,onAppear 空
-    /// 时首写、fire 后无条件重写,重呈现不翻旧账 (214 同门)。fire 写入
-    /// 后同刻清空防重复 (211 火种同门)。
-    var harnessGridFire = ""
-    var harnessGridOut = ""
-    var harnessGridFired = ""
-
-    /// 219 跨 launch 残留防御: 显示模式落盘归列表 (私有 setter 同体,
-    /// 不走 toggle 免得记一条还原 note) + 三键清零,烟窗还原用本门。
-    func harnessClearGrid() {
-        if playlistViewModeIsGrid {
-            playlistViewModeIsGrid = false
-            UserDefaults.standard.set(false, forKey: "playlistViewModeIsGrid")
-        }
-        harnessGridFire = ""
-        harnessGridOut = ""
-        harnessGridFired = ""
-        print("HARNESS playlist view mode cleared"); fflush(stdout)
-    }
-    #endif
 
     func seekToLyric(seconds: Double) {
         seek(to: seconds + playbackState.lyricOffset)
@@ -6539,6 +4527,2019 @@ final class MusicPlayerModel {
         syncPlayerVolume()
         note("响度目标 → \(Int(value)) LUFS")
     }
+
+    #if DEBUG
+    // MARK: - Smoke fixtures
+
+    private var libraryBeforeFixture: [DemoTrack]?
+
+    /// Newest-first diagnostics lines shown on the player screen; keeps a
+    /// failing build debuggable without Xcode attached.
+    var diagnostics = "boot"
+
+    /// Test-only entry for the queue capture: closes the lyrics sheet first
+    /// (two sheets cannot share the root presentation context), then opens
+    /// the queue once the dismissal has settled, mirroring the lyrics
+    /// entry's flag check so a stuck presentation shows up in evidence.
+    func harnessOpenQueue() {
+        note("queue sheet requested")
+        if presentedSheet?.id == PlayerSheet.lyrics.id { presentedSheet = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self else { return }
+            presentedSheet = .queue
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                let up = self.presentedSheet?.id == PlayerSheet.queue.id
+                print("HARNESS queue flag check: up=\(up) obj=\(ObjectIdentifier(self))"); fflush(stdout)
+            }
+        }
+    }
+
+    /// Test-only: asks the queue sheet to scroll to the 最近播放 history
+    /// block before the 04 marker, so the smoke capture shows the
+    /// 今天/昨天/本周/更早 grouping instead of the queue top. The QueueView
+    /// observes this flag and scrolls through its own proxy.
+    var harnessScrollHistory = false
+
+    /// Test-only entry driving the flag above from the smoke chain. Seeds
+    /// the history store first (line 385's resume prefers a played bvid, and
+    /// the 04-queue capture needs the 最近播放 block non-empty), then flags
+    /// the scroll.
+    func harnessScrollToHistory() {
+        harnessSeedHistory()
+        note("history scroll requested")
+        harnessScrollHistory = true
+    }
+
+    /// Test-only: asks the re-presented queue sheet to open in its search
+    /// filter state — a query plus a selected 版本 chip — so the sixth
+    /// smoke capture proves the version chips and their narrowed subset.
+    /// The QueueView reads the flag at onAppear (the same contract as
+    /// harnessScrollHistory: no post-presentation state change).
+    var harnessQueueFilter = false
+
+    /// Test-only entry for the sixth capture: flags the filter, closes the
+    /// queue sheet if it is still up under the dismissed fullscreen cover
+    /// (a stale presentation would swallow the re-present as a no-op and
+    /// onAppear would never fire), then reuses the queue presentation flow.
+    func harnessOpenFilteredQueue() {
+        harnessQueueFilter = true
+        if presentedSheet?.id == PlayerSheet.queue.id { presentedSheet = nil }
+        harnessOpenQueue()
+    }
+
+    /// Test-only: feat 268's queue-sheet library add seed (the
+    /// harnessQueueFilter contract — state exists before the sheet
+    /// presents, consumed at the queue view's onAppear). The flag parks
+    /// the queue sheet in its search mode with the companion query; the
+    /// 从曲库添加 tail renders from the real library through the pinned
+    /// queueLibraryAddCandidates, so the capture needs no network leg.
+    var harnessQueueAdd = false
+
+    /// The query the queue sheet opens with (kept beside the flag so the
+    /// flag alone stays the mode switch).
+    var harnessQueueAddQuery: String?
+
+    /// Test-only entry for the queue-add capture: seeds the query, flags
+    /// the mode, closes the queue sheet if it is still up (a stale
+    /// presentation would swallow the re-present as a no-op and onAppear
+    /// would never fire), then reuses the queue presentation flow.
+    func harnessOpenAddQueue(query: String) {
+        harnessQueueAddQuery = query
+        harnessQueueAdd = true
+        if presentedSheet?.id == PlayerSheet.queue.id { presentedSheet = nil }
+        harnessOpenQueue()
+    }
+
+    /// Test-only seed for feat 268's queue-add tail window: harnessSeedIpadPane
+    /// plants the five-row no-stream queue AND copies it into the library
+    /// (seedFixtureLibrary), so the add-from-library tail would match zero
+    /// candidates for any query. This parks one standalone fixture row at the
+    /// library tail — title "fixture track" with a bvid/cid outside the queue
+    /// rows — so the seeded query hits exactly one non-queued row. Pure state,
+    /// no network leg (the 31/32 contract).
+    func harnessSeedQueueAddFixture() {
+        harnessSeedIpadPane(playingIndex: 0)
+        let base = DemoTrack.bilibiliSample
+        let fixture = DemoTrack(
+            title: "fixture track",
+            artist: base.artist,
+            artworkURL: base.artworkURL,
+            lyrics: base.lyrics,
+            bilibiliURL: base.bilibiliURL,
+            bvid: "BV1FT30QFix0",
+            cid: base.cid + 900,
+            duration: base.duration,
+            version: base.version,
+            lyricsTranslation: base.lyricsTranslation
+        )
+        setLibrary(libraryTracks + [fixture], persist: false)
+        print("HARNESS queue add seed: library=\(libraryTracks.count) fixture=\(fixture.bvid)"); fflush(stdout)
+    }
+
+    /// Test-only: the seventh capture seeds a real query, so the smoke
+    /// shot shows the wbi-signed result list rather than the empty state.
+    /// The search view reads this at onAppear (the same contract as
+    /// harnessQueueFilter: state exists before the sheet presents).
+    var harnessSearchQuery: String?
+
+    /// Test-only entry for the seventh capture: the queue sheet closes
+    /// first (one presentation context at the root), then the search sheet
+    /// presents with the seed waiting at onAppear.
+    func harnessOpenSearch() {
+        note("search sheet requested")
+        if presentedSheet?.id == PlayerSheet.queue.id { presentedSheet = nil }
+        // Seed before the sheet presents: onAppear must see it (the
+        // harnessQueueFilter contract). A query this common keeps the
+        // capture deterministic on CI.
+        harnessSearchQuery = "周杰伦"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.isSearchPresented = true
+        }
+    }
+
+    /// Test-only: the search view parks its decoded hits here so the eighth
+    /// capture can drive the production enqueue path from the model — the
+    /// view's own + button is unreachable from the harness.
+    var harnessSearchResults: [BiliSearchItem]?
+
+    /// Test-only: 133-search-duration's duration-filter seed (the
+    /// harnessSearchQuery contract — state exists before presentation,
+    /// consumed exactly once at the search view's onAppear). nil leaves
+    /// the 全部时长 default untouched.
+    var harnessSearchDuration: Int?
+
+    /// Test-only: feat 147's voice-search seed (the harnessSearchQuery
+    /// contract, but consumed at the mic button instead of onAppear). The
+    /// CI simulator has no mic and no speech authorization, so the probe
+    /// drives the mic entry via the view's registered
+    /// TestHarness.voiceSearchTrigger and the button routes the seeded
+    /// transcript through the same cleanup→runSearch path as a final
+    /// recognition result. nil leaves the real recognizer path untouched.
+    var harnessVoiceTranscript: String?
+
+    /// Test-only: feat 183's song-recognition seed (same family as
+    /// harnessVoiceTranscript, consumed at its own button entry). The CI
+    /// simulator has no mic and no ShazamKit service, so the entry routes
+    /// the seeded "title|artist" / "err|reason" / "__nomatch__" shape
+    /// through the same parse→verdict→card path as a real SHManagedSession
+    /// result. nil leaves the real listener untouched.
+    var harnessSongMatch: String?
+
+    /// Test-only: 135-region-chart's region ranking seed (the
+    /// harnessSearchQuery contract — armed before the chip tap,
+    /// consumed exactly once by the region chip's load path). nil leaves
+    /// the live ranking/region fetch untouched. The endpoint is guest-free
+    /// (no wbi, no cookie), but CI's gaia shape for this family is
+    /// unproven, so the smoke capture rides synthetic rows instead of the
+    /// network leg.
+    var harnessRegionRankRows: [BiliSearchItem]?
+
+    /// Test-only: feat 156's best-match top-card seed (the
+    /// harnessSearchQuery contract — state exists before presentation,
+    /// consumed exactly once at the search view's onAppear). The query
+    /// rides harnessBestMatchQuery; CI gaia downgrades the live search to
+    /// an empty result, so the smoke capture rides synthetic rows instead
+    /// of the network leg and the card renders straight from the seed.
+    var harnessBestMatchRows: [BiliSearchItem]?
+    var harnessBestMatchQuery: String?
+
+    /// Test-only: feat 225's in-library lyrics search seed (the
+    /// harnessSearchQuery contract — armed before the search tab presents,
+    /// consumed exactly once at the search view's onAppear). The probe
+    /// seeds the LocalLyricsStore itself via harnessSeedLyrics; the seed
+    /// here only lands the empty-network result face so the local-hits
+    /// section renders without any B站 search leg.
+    var harnessLyricsQuery: String?
+
+    /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
+    /// the live AVPlayer as always). The bar's fraction arithmetic is
+    /// core-pinned via bufferedFraction, so the smoke capture only needs to
+    /// prove the ScrubSlider renders the trailing capsule at the modeled
+    /// width — pinning that through a real stream was the lane's one
+    /// production playSearchResult mount, and under the CI CDN gauntlet a
+    /// failed resolve left the failure surface contaminating every later
+    /// window (run 47819551512: 53/55/56 black, 57 the bare player). The
+    /// no-stream contract from harnessShowSampleHead: mirror only the
+    /// presentation side.
+    var harnessBufferedOverride: Double?
+
+    /// Test-only: the History page's onAppear reads this into its local
+    /// search query (the 06-queue-filter pattern — the probe can't type
+    /// into the presented sheet, so it arms the flag before presenting).
+    /// The history-search probe clears it during the net-zero restore.
+    var harnessHistorySearchQuery: String?
+
+    /// Test-only: 31-playlist-select's drill pair. The probe names the
+    /// seeded playlist and arms the drill before the harness sheet
+    /// presents; PlaylistDetailView's onAppear consumes the drill into
+    /// 多选 with the first two rows checked (the probe can't reach the
+    /// detail view's local selection state).
+    var harnessPlaylistDetailName = ""
+    /// 192-comment-favorite's test-only drill: the comments sheet opens on
+    /// the favorites tab so the probe can seed store-backed bookmarks and
+    /// photograph that pane without tapping the bookmark chip (in-sheet
+    /// chips are off the programmatic drive path).
+    var harnessCommentsFavoritesMode = false
+    var harnessPlaylistSelectDrill = false
+    /// 85-description's test-only drill: the probe arms the flag while the
+    /// detail sheet presents; PlaylistDetailView's onAppear consumes it by
+    /// pre-filling the draft and raising 编辑描述 (the probe can't reach the
+    /// view's local alert state).
+    var harnessPlaylistDescriptionDrill = false
+    /// 201-playlist-move's test-only drill trio: the re-presented detail
+    /// consumes the drill into 多选 and raises the move sheet after a
+    /// settle delay (the probe can't reach the view's local state);
+    /// MoveToPlaylistSheet reads the target to preselect it and consumes
+    /// the fire to perform the real move (same performMove path as the
+    /// toolbar button).
+    var harnessPlaylistMoveDrill = false
+    var harnessPlaylistMoveTarget = ""
+    var harnessPlaylistMoveFire = false
+    /// 202-playlist-add's test-only drill trio: identical shape to the move
+    /// trio — the re-presented detail arms 多选 and raises the copy sheet;
+    /// CopyToPlaylistSheet reads the target to preselect it and consumes
+    /// the fire to perform the real add (same performAdd path as the
+    /// toolbar button). Separate dumb flags because the probe can't reach
+    /// the sheet's local state and the move/copy sheets must not share one.
+    var harnessPlaylistCopyDrill = false
+    var harnessPlaylistCopyTarget = ""
+    var harnessPlaylistCopyFire = false
+    /// 245-playlist-batch's test-only fire pair: PlaylistDetailView's
+    /// onChange consumes each to run the batch 下一首播放 (appendToQueue
+    /// next:) and the batch 点赞 (likeTrackRows) — the same paths as the
+    /// selectionControls menu buttons. The drill reuses the 60
+    /// harnessPlaylistSelectDrill (same 前2行 preselection contract); the
+    /// probe can't reach the view-local selection or force the Menu open.
+    var harnessPlaylistBatchNextFire = false
+    var harnessPlaylistBatchLikeFire = false
+
+    /// 203-history-batch-delete's test-only drill pair: HistoryPage's
+    /// onAppear consumes the drill into 多选 preselecting the two newest
+    /// rows and consumes the fire to run the batch delete (same
+    /// removePlayHistoryBatch path as the 删除 bar) — the probe can't
+    /// reach the page's local selection state.
+    var harnessHistoryBatchDrill = false
+    var harnessHistoryBatchFire = false
+    /// 205-history-batch-like's test-only fire: HistoryPage's onChange
+    /// consumes it to run the batch like (the same likeHistoryBvids path
+    /// as the bar's 点赞 button) — the probe can't reach the page-local
+    /// selection state, and the drill flag above already preselects.
+    var harnessHistoryLikeFire = false
+    /// 60-library-multiselect's test-only drill: LibraryView's onAppear
+    /// consumes the drill into 多选 with the first two visible rows checked
+    /// (the probe can't reach the view's local selection state).
+    var harnessLibrarySelectDrill = false
+    /// 255-library-like's test-only fire gate: the probe arms it on the
+    /// 60 drill's frozen multiselect face (a Menu can't be force-opened
+    /// from the probe); LibraryView runs the batch like through the same
+    /// 点赞 path and clears it (205 同门).
+    var harnessLibraryLikeFire = false
+    /// 211-library-index's test-only trio: the probe seeds a letter-spanning
+    /// library, then fires a jump letter through the sheet (the rail itself
+    /// can't be reached from the probe); LibraryView reports the letters it
+    /// rendered and the row title the jump landed on back here so the note
+    /// can pin both without screenshot OCR. Same reachability limit as the
+    /// drill above — the bar lives on the sheet.
+    var harnessLibraryIndexLettersOut = ""
+    var harnessLibraryIndexFire = ""
+    var harnessLibraryIndexJumpedTo = ""
+    /// 72-queue-multiselect's test-only drill: QueueView's onAppear consumes
+    /// the drill into 多选 with the first two queue rows checked (same
+    /// reachability limit as the library drill — the selection lives on the
+    /// sheet's local state).
+    var harnessQueueSelectDrill = false
+
+    /// Test-only entry for the eighth capture: enqueue the first search hit
+    /// through appendSearchResult (the real bvid→pagelist→cid→queue chain)
+    /// and report the queue verdict on stdout, where the smoke console and
+    /// CI can correlate it with the 08-enqueue screenshot's checkmark.
+    func harnessEnqueueSearchHit() {
+        note("search-hit enqueue requested")
+        guard let hit = harnessSearchResults?.first else {
+            print("HARNESS enqueue: no search results parked"); fflush(stdout)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await appendSearchResult(hit)
+            let queued = queue.contains(where: { $0.bvid == hit.bvid })
+            print("HARNESS enqueue verdict: queued=\(queued) bvid=\(hit.bvid) queueCount=\(queue.count)"); fflush(stdout)
+            note("search-hit \(queued ? "queued" : "missed") \(hit.bvid)")
+        }
+    }
+
+    /// Test-only entry for the ninth capture: dismisses the search sheet
+    /// and plays the parked first hit through playSearchResult (the row-tap
+    /// semantics), reporting the playback verdict on stdout so the smoke
+    /// console and CI can correlate it with the 09-rowplay screenshot.
+    func harnessPlaySearchHit() {
+        note("search-hit play requested")
+        guard let hit = harnessSearchResults?.first else {
+            print("HARNESS rowplay: no search results parked"); fflush(stdout)
+            return
+        }
+        isSearchPresented = false
+        Task { [weak self] in
+            guard let self else { return }
+            await playSearchResult(hit)
+            print("HARNESS rowplay verdict: playing=\(track.bvid) index=\(queueIndex) duration=\(Int(track.duration))s"); fflush(stdout)
+            note("rowplay \(track.bvid)")
+        }
+    }
+
+    /// Test-only entry for smoke 22: the search/radio drills leave the queue
+    /// head on a lyrics-less search track (47603161461: TRÍ KHÔN lyrics=0),
+    /// so the immersive capture plants the LRC-carrying sample track at
+    /// index 0. Runs inside the model because the queue setter is
+    /// private(set) — the probe only sees the published reads.
+    func harnessShowSampleHead() {
+        replaceQueue(with: [.bilibiliSample] + queue, at: 0)
+        // 47609266479 铁证: play(at:0) mounts the sample's item, and under
+        // the CI CDN gauntlet it resolved to a dead stream — watchItem's
+        // status subscriber burned through the backup CDNs and
+        // failureAdvance auto-skipped to the first playable row (index 2),
+        // with zero trackEnd prints (handleTrackEnd never ran). Any play
+        // path is a gamble on the runner's WAF dice; the immersive render
+        // only reads track.lyrics (LyricsView has no isPlaying dependency),
+        // so mirror play's synchronous side — track + resetTimeline, no
+        // stream mount, no item — and let the paused sample show its lines.
+        track = .bilibiliSample
+        resetTimeline(for: .bilibiliSample)
+        print("HARNESS showSampleHead: track=\(track.title) lyrics=\(track.lyrics.count) index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// feat 38 evidence lane (-autoIpadShot): the pane's List only renders
+    /// the rows after the playing one, and a fresh launch holds a
+    /// single-row queue, so 47644795990's 31-ipad-split capture showed a
+    /// blank body under the pane header. Seed a multi-row queue through the
+    /// same no-stream contract as harnessShowSampleHead — copies of the
+    /// sample with distinct titles and bumped cids (the pane's List ids on
+    /// element.cid need distinct values) — mounted paused, so the capture
+    /// shows four tappable rows beside the player column.
+    /// feat 266 起支持指定在播游标播种 (已播淡显烟窗把游标压到 2 使 0/1
+    /// 行成立为已播面); 既有调用侧零改动走默认 0。
+    func harnessSeedIpadPane(playingIndex: Int = 0) {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<5).map { i -> DemoTrack in
+            guard i > 0 else { return base }
+            return DemoTrack(
+                title: "样例接续 \(i)",
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid + UInt64(i),
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        let cursor = max(0, min(playingIndex, rows.count - 1))
+        replaceQueue(with: rows, at: cursor)
+        seedFixtureLibrary()
+        track = rows[cursor]
+        resetTimeline(for: rows[cursor])
+        print("HARNESS ipad pane seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only snapshot for 52-clear-played: hands the probe the pre-state
+    /// queue array, cursor and sounding track as opaque values (Any?, never
+    /// re-typed at capture) so the later restore can write them back
+    /// untouched — same contract as harnessSeedRecap's store restore.
+    func harnessSnapshotQueue() -> (rows: Any?, index: Int, track: Any?) {
+        (queue, queueIndex, track)
+    }
+
+    /// Test-only queue seeding for 52-clear-played: plants a five-row queue
+    /// with the cursor parked on row 2 so the played prefix is non-empty,
+    /// all without mounting a stream (the smoke contract — the sounding
+    /// track is untouched; the row titles stay ASCII because
+    /// swiftui-cjk-minimumscalefactor drops glyphs under compression, and
+    /// the capture sits in the queue sheet's toolbar chip row). The seed
+    /// uses the same queue replacement as playlist playback.
+    func harnessSeedQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<5).map { i -> DemoTrack in
+            DemoTrack(
+                title: "row\(i)",
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid + UInt64(i * 100),
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 2)
+        seedFixtureLibrary()
+        print("HARNESS queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only queue seeding for 62-shuffle-all: plants six rows sharing
+    /// the bilibiliSample's real cid — the exact identity 03-lyrics mounts
+    /// successfully — so playLibraryShuffled's takeover play(at: 0) walks
+    /// the same proven resolve route (a failed mount would let trackEnd's
+    /// failure advance chain-jump the freshly seeded queue). Titles stay
+    /// ASCII row0..row5 so the set-identity assertion has distinct members.
+    func harnessSeedShuffleQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<6).map { i -> DemoTrack in
+            DemoTrack(
+                title: "row\(i)",
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS shuffle queue seed: index=\(queueIndex) count=\(queue.count) cid=\(base.cid)"); fflush(stdout)
+    }
+
+    /// Test-only seed for 63-dedupe: six stream-free rows (cid=0, distinct
+    /// ASCII titles) where row 2 repeats row 0's bvid — the single duplicate
+    /// the 去重 plan collapses. The playing cursor parks at 0 so the
+    /// surviving copy is the sounding row and the removal never touches the
+    /// player; the rest of the rows carry throwaway bvids so the post-dedupe
+    /// uniqueness assertion has exactly five distinct keys after the fold.
+    func harnessSeedDedupeQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<6).map { i -> DemoTrack in
+            DemoTrack(
+                title: "row\(i)",
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: (i == 0 || i == 2) ? base.bvid : "BVdedupe\(i)",
+                cid: 0,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS dedupe queue seed: index=\(queueIndex) count=\(queue.count) dupAt=2"); fflush(stdout)
+    }
+
+    /// Test-only seed for 65-fav-import: three stream-free rows (cid=0)
+    /// whose bvids are exactly the import items' shared keys — every
+    /// resolved import row rides applyFavImport's already-queued skip, so
+    /// the store half runs with zero mount legs and the queue must come
+    /// out unchanged. The playing cursor parks at 0 like the dedupe seed.
+    func harnessSeedFavImportQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<3).map { i -> DemoTrack in
+            DemoTrack(
+                title: "fav\(i)",
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVfav\(i)",
+                cid: 0,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS fav import queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only library seed for 211-library-index: the smoke library is
+    /// the queue (five "rowN" titles, all one letter bucket), so the index
+    /// bar would have nothing to show. This seeds a letter-spanning library
+    /// (A…H, four rows each, ASCII titles) through the fixture snapshot —
+    /// the same capture/restore contract seedFixtureLibrary rides, but with
+    /// dedicated rows instead of the queue. cid 0 keeps every row on the
+    /// zero-network mount gate.
+    func harnessSeedLibraryLetters() {
+        let base = DemoTrack.bilibiliSample
+        var rows: [DemoTrack] = []
+        for letter in ["A", "B", "C", "D", "E", "F", "G", "H"] {
+            for j in 0..<4 {
+                rows.append(DemoTrack(
+                    title: "\(letter.lowercased())\(j)",
+                    artist: base.artist,
+                    artworkURL: base.artworkURL,
+                    lyrics: base.lyrics,
+                    bilibiliURL: base.bilibiliURL,
+                    bvid: "BV1FT30HLetter\(letter)\(j)",
+                    cid: 0,
+                    duration: base.duration,
+                    version: base.version,
+                    lyricsTranslation: base.lyricsTranslation
+                ))
+            }
+        }
+        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
+        setLibrary(rows, persist: false)
+        print("HARNESS library letters seed: rows=\(rows.count)"); fflush(stdout)
+    }
+
+    /// Test-only restore for 211-library-index: puts the pre-seed library
+    /// back through the fixture snapshot and clears the trio's report
+    /// fields. The queue is untouched — this window never plays anything.
+    func harnessRestoreLibraryLetters() {
+        if let libraryBeforeFixture {
+            setLibrary(libraryBeforeFixture, persist: false)
+            self.libraryBeforeFixture = nil
+        }
+        harnessLibraryIndexLettersOut = ""
+        harnessLibraryIndexFire = ""
+        harnessLibraryIndexJumpedTo = ""
+        print("HARNESS library letters restored"); fflush(stdout)
+    }
+
+    /// Test-only library seed for 247-artist-sort: one synthetic artist
+    /// (bilibiliSample's own, shared with the 211 fixture family) with six
+    /// rows whose catalog / title / plays orders are pairwise distinct —
+    /// Zebra→Mango→Apple→Kiwi→Banana→Lemon by catalog, Apple first by
+    /// title, Mango(5)/Zebra(3)/Apple(1) first by plays. cid 0 keeps every
+    /// row on the zero-network mount gate; the capture/restore contract is
+    /// the seedFixtureLibrary ride.
+    func harnessSeedArtistSortFixture() {
+        let base = DemoTrack.bilibiliSample
+        let specs: [(String, String, Int)] = [
+            ("BV1FT30ZSort0", "Zebra", 3), ("BV1FT30ZSort1", "Mango", 5),
+            ("BV1FT30ZSort2", "Apple", 1), ("BV1FT30ZSort3", "Kiwi", 0),
+            ("BV1FT30ZSort4", "Banana", 0), ("BV1FT30ZSort5", "Lemon", 0),
+        ]
+        let rows = specs.map { spec in
+            DemoTrack(
+                title: spec.1,
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: spec.0,
+                cid: 0,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
+        setLibrary(rows, persist: false)
+        playCounts = ["BV1FT30ZSort0": 3, "BV1FT30ZSort1": 5, "BV1FT30ZSort2": 1]
+        print("HARNESS artist sort seed: rows=\(rows.count)"); fflush(stdout)
+    }
+
+    /// Test-only restore for 247-artist-sort: library back through the
+    /// fixture snapshot, playCounts back to the caller's mirror (the seed
+    /// replaced them wholesale), and the sort flag back to nil through the
+    /// same setter the pills use.
+    func harnessRestoreArtistSortFixture(mirrorCounts: [String: Int]) {
+        if let libraryBeforeFixture {
+            setLibrary(libraryBeforeFixture, persist: false)
+            self.libraryBeforeFixture = nil
+        }
+        playCounts = mirrorCounts
+        if artistSongSort != nil { setArtistSongSort(nil) }
+        print("HARNESS artist sort restored"); fflush(stdout)
+    }
+
+    /// Test-only reload for 65-fav-import: the probe deletes its playlist
+    /// straight through LocalPlaylistStore, so the in-memory playlists need
+    /// the private reload path rerun after those direct store mutations.
+    func harnessRefreshPlaylists() {
+        refreshPlaylists()
+    }
+
+    /// Test-only detail probe (143): decodes the caller-supplied view-response
+    /// JSON and plants it on the sounding track's archive snapshot — CI has no
+    /// network leg, so the detail card (and its topic chips) read from this
+    /// snapshot instead of a live view call.
+    func harnessSetArchiveDetailJSON(_ json: String) {
+        guard let detail = BiliVideoDetail.decode(Data(json.utf8)) else {
+            print("HARNESS archive detail decode failed"); fflush(stdout)
+            return
+        }
+        archiveSnapshot = (track.bvid, MusicService.PlayingArchive(detail: detail, pages: detail.pages))
+        let stamps = BiliVideoDetail.descTimestamps(detail.desc)
+        print("HARNESS archive detail planted: tags=\(detail.tags.count) desc=\(detail.desc.count) stamps=\(stamps.map { String($0.seconds) }.joined(separator: ","))"); fflush(stdout)
+    }
+
+    /// Test-only restore for 52-clear-played: writes the captured Any?
+    /// pre-state back (falling back to the default queue when nothing was
+    /// captured), reinstates the cursor, and re-mounts the sounding track's
+    /// timeline snapshot without a play call.
+    private func seedFixtureLibrary() {
+        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
+        setLibrary(queue, persist: false)
+    }
+
+    func harnessRestoreQueue(storedRows: Any?, storedIndex: Int, storedTrack: Any?) {
+        if let libraryBeforeFixture {
+            setLibrary(libraryBeforeFixture, persist: false)
+            self.libraryBeforeFixture = nil
+        }
+        replaceQueue(with: storedRows as? [DemoTrack] ?? [.bilibiliSample], at: storedIndex)
+        if let restored = storedTrack as? DemoTrack {
+            track = restored
+            resetTimeline(for: restored)
+        }
+        print("HARNESS queue restore: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// feat 261 (接续播放来源行): 直写 radio 表面态不走真 arm——
+    /// setRadio(on:) 会起 Task 发网络扩列 (免挂流契约禁), CI 窗改走
+    /// 状态注入: seedTitle nil = 拍1 裸 caption, named = 拍2 来源行。
+    // feat 262 免挂流种子: 只写 model 内存态 (真 playTracks 路径会起
+    // 网络腿), LocalQueueStore.originKey 全程不碰——CI store 本来就是
+    // 空集, 还原零存储残留。
+    func harnessSeedQueueOrigin(origin: String?) {
+        queueOrigin = origin
+        let caption = PlaybackState.queueOriginCaption(origin: origin) ?? "none"
+        note("queue origin seed caption=\(caption)")
+        print("HARNESS queue origin seed: origin=\(origin ?? "nil") caption=\(caption)"); fflush(stdout)
+    }
+
+    func harnessRestoreQueueOrigin() {
+        queueOrigin = nil
+        note("queue origin restored")
+    }
+
+    func harnessSeedRadioSource(seedTitle: String?) {
+        isRadioOn = true
+        radioSeedTitle = seedTitle
+        let caption = PlaybackState.radioSourceCaption(seedTitle: seedTitle) ?? "接续播放中"
+        note("radio source seed caption=\(caption)")
+        print("HARNESS radio source seed: title=\(seedTitle ?? "nil") caption=\(caption)"); fflush(stdout)
+    }
+
+    /// feat 261 还原: 表面态归零; LocalRadioStore 的两个持久键由调用侧
+    /// 快照回写 (本方法只管 model 内存态, 不碰存储)。
+    func harnessRestoreRadioSource() {
+        isRadioOn = false
+        radioSeedTitle = nil
+        print("HARNESS radio source restore"); fflush(stdout)
+    }
+
+    /// Test-only seed for 66-liked-page: three rows sharing
+    /// bilibiliSample's real cid so the playLikedSongs mount leg resolves
+    /// (the sample's stream is the one guaranteed playable in CI), with
+    /// distinct bvids the probe likes one by one. The playing cursor parks
+    /// at 0 like the fav-import seed.
+    func harnessSeedLikedQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<3).map { i -> DemoTrack in
+            DemoTrack(
+                title: "like\(i)",
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVlike\(i)",
+                cid: base.cid,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS liked queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// smoke 尾窗回种凭据: 非空 save 自动清旗, 装机种子门随之解除。
+    /// 纯本地 UserDefaults 窗, 无网络腿。
+    func harnessSignInCredentials(sessdata: String, jct: String) {
+        BiliSessdataKey.save(sessdata)
+        BiliJctKey.save(jct)
+        note("bili credentials reseeded")
+    }
+
+    /// smoke 尾窗净零还原: 键归 absent + 旗清, 回 -autoSmoke 车道无凭据
+    /// 无旗的出厂形状。退出后旗已落, 空字符串 save 不会清旗 (只删键),
+    /// 所以还原必须直走 removeObject + clearFlag。
+    func harnessClearBiliCredentials() {
+        UserDefaults.standard.removeObject(forKey: BiliSessdataKey.storageKey)
+        UserDefaults.standard.removeObject(forKey: BiliJctKey.storageKey)
+        BiliCredentialsSignOut.clearFlag()
+        note("bili credentials cleared to unsigned shape")
+    }
+
+    /// Test-only seed for 201-playlist-move: four rows with DISTINCT
+    /// bvids — the playlist move is bvid-keyed, so shared-bvid rows would
+    /// dedupe and break the A=3/B=1 seed shape (the liked queue's three
+    /// rows fall one short of the probe's four-track guard). Same
+    /// no-stream contract as that seed; titles stay ASCII (compressed
+    /// chip glyph rule).
+    func harnessSeedMoveQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<4).map { i -> DemoTrack in
+            DemoTrack(
+                title: "move\(i)",
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVmove\(i)",
+                cid: base.cid,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS move queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only seed for 78-library browse: 4 rows in 2 artists so
+    /// LibraryArtistsPage shows two grouped rows. No play() is ever called
+    /// in the probe, so the cids need no mount leg — they are offset per
+    /// row for distinctness.
+    func harnessSeedBrowseQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<4).map { i -> DemoTrack in
+            // 显式类型注解的 let 切断闭包泛型上下文:裸尾表达式 DemoTrack(
+            // ...) 与 map 重载组合把类型检查拖进指数爆炸 (CI 868:9 超时),
+            // 括号分治救不了,声明式分治才是铁招。
+            let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
+            return DemoTrack(
+                title: "browse\(i)",
+                artist: artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid + UInt64(i),
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS browse queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only seed for 164-library-stats: four rows with distinct
+    /// synthetic bvids (BVstat0-3, same contract as harnessSeedLikedQueue)
+    /// so the stats page's top-tracks ranking has four separate keys — the
+    /// browse seed shares one bvid, which would collapse the ranking to a
+    /// single row. Two artists keep the top-artists aggregation
+    /// meaningful; no play() is ever called in the probe, so the cids need
+    /// no mount leg.
+    func harnessSeedStatsQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<4).map { i -> DemoTrack in
+            let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
+            return DemoTrack(
+                title: "stat\(i)",
+                artist: artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: "BVstat\(i)",
+                cid: base.cid,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS stats queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only cursor move for 165-queue-duration: shifts the queue
+    /// cursor without any mount leg (selectQueueIndex persists + syncs
+    /// only) so the duration summary's remaining side can be re-read
+    /// from a mid-row position inside the queue sheet.
+    func harnessSetQueueIndex(_ index: Int) {
+        selectQueueIndex(index)
+    }
+
+    /// Test-only defense for 66-liked-page: the like store (entries + title
+    /// snapshots) persists across launches, so the probe wipes both tables
+    /// and resets the mirror before seeding — cross-launch residue must not
+    /// shift the order assertions.
+    func harnessClearLikes() {
+        LocalLikeStore.clearAll()
+        likedBvids = LocalLikeStore.liked()
+        print("HARNESS likes cleared: count=\(likedBvids.count)"); fflush(stdout)
+    }
+
+    func harnessReloadLikes() {
+        likedBvids = LocalLikeStore.liked()
+    }
+
+    /// Test-only: clears aliases before seeding — cross-launch residue must
+    /// not shift the assertions.
+    func harnessClearAliases() {
+        LocalAliasStore.clearAll()
+        trackAliases = LocalAliasStore.all()
+        print("HARNESS aliases cleared: count=\(trackAliases.count)"); fflush(stdout)
+    }
+
+    /// Test-only: clears playlist covers before seeding — cross-launch
+    /// residue must not shift the assertions.
+    func harnessClearPlaylistCovers() {
+        LocalPlaylistCoverStore.clearAll()
+        playlistCovers = LocalPlaylistCoverStore.all()
+        print("HARNESS playlist covers cleared: count=\(playlistCovers.count)"); fflush(stdout)
+    }
+
+    /// Test-only: clears playlist sort keys before seeding — cross-launch
+    /// residue must not shift the assertions.
+    func harnessClearPlaylistSorts() {
+        LocalPlaylistSortStore.clearAll()
+        playlistSortKeys = LocalPlaylistSortStore.all()
+        print("HARNESS playlist sorts cleared: count=\(playlistSortKeys.count)"); fflush(stdout)
+    }
+
+    /// Test-only entry for the smoke tour: opens the lyrics sheet from the
+    /// harness and reports back through the overlay, so the 03-lyrics capture
+    /// proves both that the request fired and that the flag stuck.
+    func harnessPresentLyrics() {
+        print("HARNESS model entry: player=\(ObjectIdentifier(self))"); fflush(stdout)
+        note("lyrics sheet requested")
+        presentedSheet = .lyrics
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            let up = self?.presentedSheet?.id == PlayerSheet.lyrics.id
+            // The overlay can scroll below the fold when a later note lands
+            // (ipa-61), so the flag verdict belongs on stdout too.
+            print("HARNESS flag check: up=\(up) obj=\(self.map { "\(ObjectIdentifier($0))" } ?? "released")"); fflush(stdout)
+            self?.note("lyrics flag=\(up ? "up" : "down")")
+        }
+    }
+
+    /// Test-only entries for the 23-recap probe: the view cannot write the
+    /// private(set) mirrors, so the model owns both directions. Seed writes
+    /// both stores through the same paths recordPlay maintains and refreshes
+    /// the mirrors from them; restore writes the captured store objects back
+    /// untouched (Any?, never re-typed) and reinstates the captured mirror
+    /// snapshot.
+    func harnessSeedRecap(tally: [String: Int], history: [String: Double]) {
+        let defaults = UserDefaults.standard
+        defaults.set(tally, forKey: LocalPlayCounter.storageKey)
+        defaults.set(history, forKey: LocalPlayHistory.storageKey)
+        playCounts = LocalPlayCounter.counts()
+        recentBvids = LocalPlayHistory.recentBvids()
+        lastPlayedTable = LocalPlayHistory.all()
+    }
+
+    func harnessRestoreRecap(storedTally: Any?, storedHistory: Any?,
+                             mirrorCounts: [String: Int], mirrorRecent: [String]) {
+        let defaults = UserDefaults.standard
+        if let storedTally { defaults.set(storedTally, forKey: LocalPlayCounter.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayCounter.storageKey) }
+        if let storedHistory { defaults.set(storedHistory, forKey: LocalPlayHistory.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
+        playCounts = mirrorCounts
+        recentBvids = mirrorRecent
+        lastPlayedTable = LocalPlayHistory.all()
+    }
+
+    /// Test-only entries for the 26-history-page probe: seeds the
+    /// play-history store with caller-forged timestamps (the bucketing
+    /// needs 昨天/本周/更早 entries a fresh CI install never has) and
+    /// refreshes the recentBvids mirror the page's sections derive from;
+    /// restore writes the captured store object back untouched and
+    /// reinstates the mirror.
+    func harnessSeedHistoryPage(entries: [String: Double], parts: [String: UInt64] = [:]) {
+        recentParts = parts
+        UserDefaults.standard.set(entries, forKey: LocalPlayHistory.storageKey)
+        recentBvids = LocalPlayHistory.recentBvids()
+        lastPlayedTable = LocalPlayHistory.all()
+    }
+
+    func harnessRestoreHistoryPage(storedHistory: Any?, storedPics: Any? = nil, mirrorRecent: [String]) {
+        let defaults = UserDefaults.standard
+        if let storedHistory { defaults.set(storedHistory, forKey: LocalPlayHistory.storageKey) }
+        else { defaults.removeObject(forKey: LocalPlayHistory.storageKey) }
+        // The cover snapshot table rides the same restore (feature 30's
+        // seeded orphan row writes picsKey) — absent pre-state clears it.
+        if let storedPics { defaults.set(storedPics, forKey: LocalPlayHistory.picsKey) }
+        else { defaults.removeObject(forKey: LocalPlayHistory.picsKey) }
+        recentBvids = mirrorRecent
+        recentParts = LocalPlayHistory.partSnapshots()
+        lastPlayedTable = LocalPlayHistory.all()
+    }
+
+    /// Test-only supermix seeding: writes the like store and the play
+    /// tally through the same paths the UI uses, then refreshes every
+    /// mirror supermixBvids reads (likes, counts, recency). Restoring is
+    /// the caller's job via the saved pre-state (a like is its own
+    /// inverse: toggle twice).
+    func harnessSeedSupermix(likedBvid: String, tallyBvid: String, tallyCount: Int) {
+        if !likedBvids.contains(likedBvid) { LocalLikeStore.toggle(likedBvid) }
+        likedBvids = LocalLikeStore.liked()
+        var tally = LocalPlayCounter.counts()
+        tally[tallyBvid] = tallyCount
+        UserDefaults.standard.set(tally, forKey: LocalPlayCounter.storageKey)
+        playCounts = LocalPlayCounter.counts()
+    }
+
+    /// Test-only supermix restore: the view cannot write the private(set)
+    /// mirrors (CI 47618376981 — probe-side raw assignment is a compile
+    /// error, the same class as 7ef11eb), so the model owns the revert.
+    /// The caller passes the captured pre-state: the like un-toggles only
+    /// if the seed added it (a like is its own inverse), both count
+    /// mirrors reinstate the saved snapshot, and both roll counters return
+    /// to zero (supermixRolls and 253's mixReshuffles are in-memory).
+    func harnessRestoreSupermix(likedBvid: String, wasLiked: Bool,
+                                mirrorCounts: [String: Int]) {
+        if !wasLiked && likedBvids.contains(likedBvid) { LocalLikeStore.toggle(likedBvid) }
+        likedBvids = LocalLikeStore.liked()
+        playCounts = mirrorCounts
+        supermixRolls = 0
+        mixReshuffles = 0
+    }
+
+
+    /// Test-only entry for the smoke tour's share capture: the share chip is
+    /// a ShareLink, and a Menu cannot be opened programmatically — so the
+    /// tour presents the same system share sheet ShareLink opens, with the
+    /// same in-app deep link, on the key window's topmost view controller.
+    /// The 11-share capture then freezes the sheet's URL preview.
+    func harnessPresentShare() {
+        note("share sheet requested")
+        var topVC = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
+            .rootViewController
+        while let presented = topVC?.presentedViewController { topVC = presented }
+        // Every hop: run 47484157154 found a bare UIViewController above the
+        // search sheet that the first-level probe never showed; the full chain
+        // names it if the share capture fails again.
+        var chain: [String] = []
+        var hop = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
+            .rootViewController
+        while let next = hop?.presentedViewController {
+            chain.append(String(describing: type(of: next)))
+            hop = next
+        }
+        let shareURL = AppDeepLink.track(track.bvid)
+        print("HARNESS share: chain=\(chain.joined(separator: " -> ")) top=\(String(describing: type(of: topVC))) url=\(shareURL.absoluteString)"); fflush(stdout)
+        let sheet = UIActivityViewController(activityItems: [shareURL], applicationActivities: nil)
+        topVC?.present(sheet, animated: true) {
+            print("HARNESS share sheet presented"); fflush(stdout)
+        }
+    }
+
+    /// Test-only close for the smoke tour: after 11-share the presentation
+    /// stack is root → search sheet → bare controller → share sheet, and
+    /// 12-comments presents the SwiftUI comment sheet whose binding lives
+    /// on the player content — it cannot present while ANY sheet is up, so
+    /// one dismissal is not enough (run 47486005576: dismissing the top
+    /// removed the share sheet and left the search sheet holding the
+    /// window, and the present was silently refused). Drains the whole
+    /// stack instead, one animated dismissal per layer; each completion
+    /// gates the next, so no layer can race or shadow the drain, and the
+    /// harness's present only fires once root has nothing presented.
+    func harnessDismissTop(completion: (() -> Void)? = nil) {
+        func walk() -> UIViewController? {
+            var topVC = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
+                .rootViewController
+            while let presented = topVC?.presentedViewController { topVC = presented }
+            return topVC
+        }
+        func drain(_ remaining: Int) {
+            guard remaining > 0, let root = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
+                .rootViewController, root.presentedViewController != nil else {
+                print("HARNESS dismiss drained"); fflush(stdout)
+                completion?()
+                return
+            }
+            let topVC = walk()
+            print("HARNESS dismiss: top=\(String(describing: type(of: topVC)))"); fflush(stdout)
+            topVC?.dismiss(animated: true) {
+                print("HARNESS dismiss top done"); fflush(stdout)
+                drain(remaining - 1)
+            }
+        }
+        drain(4)
+    }
+
+    /// Test-only seed for the smoke tour's queue capture: the 04-queue shot
+    /// opens on the 最近播放 block, but a fresh CI install has never played
+    /// anything, so LocalPlayHistory is empty and the section folds away —
+    /// leaving nothing for the convergent crawl to land on. Seeds every
+    /// queued bvid into the history store, spread across the four grouping
+    /// buckets (今天/昨天/本周/更早) with midnight-safe offsets so a run
+    /// started right after 00:00 cannot push a 今天 entry over into 昨天.
+    /// Refreshes the observed mirror so the sheet renders the rows at
+    /// presentation. No-ops outside -autoSmoke, so real installs keep their
+    /// real history.
+    func harnessSeedHistory() {
+        guard ProcessInfo.processInfo.arguments.contains("-autoSmoke") else { return }
+        let day: TimeInterval = 86400
+        let now = Date()
+        var seeded = 0
+        for (index, track) in queue.enumerated() {
+            let offset: TimeInterval
+            switch index % 4 {
+            case 0: offset = -(Double(index % 3) + 1)          // 今天: seconds back
+            case 1: offset = -day - Double(index % 5) * 60     // 昨天
+            case 2: offset = -3 * day - Double(index % 6) * 60 // 7天内 → 周X
+            default: offset = -(20 + Double(index % 8)) * day  // 7天外 → 日期
+            }
+            LocalPlayHistory.record(bvid: track.bvid, at: now.addingTimeInterval(offset), title: track.title, pic: track.artworkURL.absoluteString)
+            seeded += 1
+        }
+        recentBvids = LocalPlayHistory.recentBvids()
+        lastPlayedTable = LocalPlayHistory.all()
+        note("history seeded n=\(seeded)")
+        print("HARNESS history seeded n=\(seeded)"); fflush(stdout)
+    }
+
+    /// feat 179 harness 种子：免挂流窗里预置收藏镜像（探针里的按钮会
+    /// 变真账号写操作，种子必须绕开网络腿）。
+    func harnessSeedBiliFav(bvids: [String]) {
+        var entries = LocalBiliFavStore.favoured()
+        for bvid in bvids { entries = LocalBiliFavStore.inserting(bvid, into: entries) }
+        LocalBiliFavStore.save(entries)
+        bilibiliFavBvids = entries
+        print("HARNESS bili fav seeded: \(entries.count)"); fflush(stdout)
+    }
+
+    /// feat 179 harness 清空：跨 launch 残留防御（smoke 种子铁律）。
+    func harnessClearBiliFav() {
+        LocalBiliFavStore.clearAll()
+        bilibiliFavBvids = []
+        print("HARNESS bili fav cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 212 选夹收进 harness 键
+    /// harnessFavTargetFire: 烟窗写入的夹序号("0"/"1")，选夹 sheet 的
+    /// onChange 消费走真回调路径 (favToBilibili(folderID:)) 并回报
+    /// fired=「fid|title|bvid」；Out: 行清单回写「title(fN 个)」逗号连
+    /// 接。fire 写入后同刻清空防重复（211 火种同门）。
+    var harnessFavTargetFire = ""
+    var harnessFavTargetOut = ""
+    var harnessFavTargetFired = ""
+
+    /// 212 烟窗种子：绕开网络腿直接置 loaded 两夹（ASCII 夹名防 Edit
+    /// 截断），钉住 pending bvid（合成值，CI 写腿豁免不会真发）。
+    func harnessSeedFavTargetFolders() {
+        favFolders = [BiliFavFolderSummary(id: "111", title: "Fav One", mediaCount: 3),
+                      BiliFavFolderSummary(id: "222", title: "Fav Two", mediaCount: 7)]
+        favFolderPickerState = .loaded
+        pendingFavTargetBvid = "BV1xx411c7mD"
+        print("HARNESS fav target seeded: 2 folders"); fflush(stdout)
+    }
+
+    /// 212 跨 launch 残留防御：三键清零 + 种子态归 idle。
+    func harnessClearFavTarget() {
+        favFolders = []
+        favFolderPickerState = .idle
+        pendingFavTargetBvid = nil
+        isFavTargetPickerPresented = false
+        harnessFavTargetFire = ""
+        harnessFavTargetOut = ""
+        harnessFavTargetFired = ""
+        print("HARNESS fav target cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 214 我的关注列表页 harness 键
+    /// harnessFollowingsFire: 烟窗写入的艺人名，页面 onChange 消费走真
+    /// 回调路径 (toggleFollowedArtist——艺人页 chip 与行侧滑同门) 并回报
+    /// Fired=名字；Out: 页面 onAppear 行清单回写「name:count」竖线连接，
+    /// fire 后重写反映取消关注后的行面。fire 写入后同刻清空防重复
+    /// (211 火种同门)。
+    var harnessFollowingsFire = ""
+    var harnessFollowingsOut = ""
+    var harnessFollowingsFired = ""
+
+    /// 214 烟窗种子：逗号名单直落 LocalFollowedArtistStore 并刷新模型
+    /// 集合（ASCII 名防 Edit 截断），不碰曲库——列表面按关注集为真源。
+    func harnessSeedFollowedArtists(_ csv: String) {
+        for name in csv.split(separator: ",").map(String.init) where !name.isEmpty {
+            if !LocalFollowedArtistStore.isFollowing(name) { LocalFollowedArtistStore.toggle(name) }
+        }
+        followedArtists = LocalFollowedArtistStore.followedArtists()
+        print("HARNESS followed artists seeded: \(followedArtists.count)"); fflush(stdout)
+    }
+
+    /// 214 跨 launch 残留防御：store 落盘清空 + 模型集合归空 + 三键清零。
+    func harnessClearFollowedArtists() {
+        UserDefaults.standard.set([], forKey: LocalFollowedArtistStore.storageKey)
+        followedArtists = []
+        harnessFollowingsFire = ""
+        harnessFollowingsOut = ""
+        harnessFollowingsFired = ""
+        print("HARNESS followed artists cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 216 单曲别名管理页 harness 键
+    /// harnessAliasFire: 烟窗写入的「bvid|新别名」，页面 onChange 消费走
+    /// 真回调路径 (setTrackAlias——队列行菜单改名 prompt 同门) 并回报
+    /// Fired=fire 串；Out: 页面 onAppear 行清单回写「alias」竖线连接，
+    /// fire 后重写反映改名后的行面。fire 写入后同刻清空防重复
+    /// (211 火种同门)。
+    var harnessAliasFire = ""
+    var harnessAliasOut = ""
+    var harnessAliasFired = ""
+
+    /// 216 烟窗种子：「bvid=别名」对直落 LocalAliasStore 并刷新模型镜像
+    /// (ASCII 名防 Edit 截断)，不碰曲库——列表面按别名 store 为真源。
+    func harnessSeedAliases(_ csv: String) {
+        for pair in csv.split(separator: ",").map(String.init) where !pair.isEmpty {
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
+            LocalAliasStore.setAlias(parts[1], for: parts[0])
+        }
+        trackAliases = LocalAliasStore.all()
+        print("HARNESS aliases seeded: \(trackAliases.count)"); fflush(stdout)
+    }
+
+    /// 216 跨 launch 残留防御：store 落盘清空 + 模型镜像归空 + 三键清零
+    /// (67 时代的 harnessClearAliases 不清三键，烟窗用本门)。
+    func harnessClearAliasRows() {
+        LocalAliasStore.clearAll()
+        trackAliases = LocalAliasStore.all()
+        harnessAliasFire = ""
+        harnessAliasOut = ""
+        harnessAliasFired = ""
+        print("HARNESS alias rows cleared"); fflush(stdout)
+    }
+
+    /// 220 烟窗种子：三歌手 (Aster/Bravo/Charlie, ASCII 名防 Edit 截断)
+    /// 各两首免挂流曲目 (cid 0 零网络门) 换库 + 一张探针歌单收
+    /// Aster+Bravo 各一 (Bravo 重复一次证一单一票，dedupe 钉测同门)，
+    /// Charlie 零证据应缺席。历史不种——共现腿足够出两行，同日腿留
+    /// 钉测面。快照捕获走 211 同门 (seed 前捕获，restore 时归还)。
+    private var similarLibraryBefore: [DemoTrack]?
+    func harnessSeedSimilarArtists() {
+        let base = DemoTrack.bilibiliSample
+        var rows: [DemoTrack] = []
+        for (artist, tag) in [("Aster", "A"), ("Bravo", "B"), ("Charlie", "C")] {
+            for j in 0..<2 {
+                rows.append(DemoTrack(
+                    title: "\(artist.lowercased())\(j)",
+                    artist: artist,
+                    artworkURL: base.artworkURL,
+                    lyrics: base.lyrics,
+                    bilibiliURL: base.bilibiliURL,
+                    bvid: "BV1FT30Sim\(tag)\(j)",
+                    cid: 0,
+                    duration: base.duration,
+                    version: base.version,
+                    lyricsTranslation: base.lyricsTranslation
+                ))
+            }
+        }
+        if similarLibraryBefore == nil { similarLibraryBefore = libraryTracks }
+        setLibrary(rows, persist: false)
+        LocalPlaylistStore.delete("RzSimilar")
+        LocalPlaylistStore.create("RzSimilar")
+        LocalPlaylistStore.append(bvids: ["BV1FT30SimA0", "BV1FT30SimB0", "BV1FT30SimB0"], name: "RzSimilar")
+        harnessRefreshPlaylists()
+        print("HARNESS similar artists seeded: rows=\(rows.count)"); fflush(stdout)
+    }
+
+    /// 220 跨 launch 残留防御：曲库快照归还 + 探针歌单删除 + 三键清零。
+    func harnessRestoreSimilarArtists() {
+        if let library = similarLibraryBefore {
+            setLibrary(library, persist: false)
+            similarLibraryBefore = nil
+        }
+        LocalPlaylistStore.delete("RzSimilar")
+        harnessRefreshPlaylists()
+        harnessSimilarFire = ""
+        harnessSimilarOut = ""
+        harnessSimilarFired = ""
+        print("HARNESS similar artists restored"); fflush(stdout)
+    }
+
+    // MARK: feat 221 智能下载 harness 键
+    /// harnessSmartFire: 烟窗写入的火种，「like:bvid」由根层 onChange 消费
+    /// 走 toggleLike 真路径 (曲库行点赞同门，智能下载腿由 toggleLike 内部
+    /// 点亮→smartDownloadLiked 把计划行数回写 Out)，「toggle」消费走开关
+    /// 绑定同门 (didSet 持久化→Out 回写 on/off)。Fired=fire 串回显，fire
+    /// 写入后同刻清空防重复 (211 火种同门)。
+    var harnessSmartFire = ""
+    var harnessSmartOut = ""
+    var harnessSmartFired = ""
+
+    /// 221 烟窗种子：追加一条探针行 (BV1FT30SmD0, ASCII 名防 Edit 截断,
+    /// cid 0 零网络门——下载漏斗惰性 false, 73 行先例)，并保证它未被点赞
+    /// (toggleLike 是翻转语义，种子态必须从「未赞」起，拍1 点赞后才唯一
+    /// 入计划) + 开关回默认开 (跨 launch 残留防御)。快照捕获走 211 同门
+    /// (seed 前捕获，restore 时归还)。
+    private var smartLibraryBefore: [DemoTrack]?
+    func harnessSeedSmartDownloads() {
+        if LocalLikeStore.liked().contains("BV1FT30SmD0") {
+            LocalLikeStore.toggle("BV1FT30SmD0", title: nil)
+            likedBvids = LocalLikeStore.liked()
+        }
+        let base = DemoTrack.bilibiliSample
+        let row = DemoTrack(
+            title: "smarter0",
+            artist: "Smarter",
+            artworkURL: base.artworkURL,
+            lyrics: base.lyrics,
+            bilibiliURL: base.bilibiliURL,
+            bvid: "BV1FT30SmD0",
+            cid: 0,
+            duration: base.duration,
+            version: base.version,
+            lyricsTranslation: base.lyricsTranslation
+        )
+        if smartLibraryBefore == nil { smartLibraryBefore = libraryTracks }
+        setLibrary(smartLibraryBefore! + [row], persist: false)
+        if !isSmartDownloadsOn { isSmartDownloadsOn = true }
+        print("HARNESS smart downloads seeded"); fflush(stdout)
+    }
+
+    /// 221 跨 launch 残留防御：曲库快照归还 + 探针行摘赞 + 开关回默认开
+    /// + 三键清零。
+    func harnessRestoreSmartDownloads() {
+        if let library = smartLibraryBefore {
+            setLibrary(library, persist: false)
+            smartLibraryBefore = nil
+        }
+        if LocalLikeStore.liked().contains("BV1FT30SmD0") {
+            LocalLikeStore.toggle("BV1FT30SmD0", title: nil)
+            likedBvids = LocalLikeStore.liked()
+        }
+        if !isSmartDownloadsOn { isSmartDownloadsOn = true }
+        harnessSmartFire = ""
+        harnessSmartOut = ""
+        harnessSmartFired = ""
+        print("HARNESS smart downloads restored"); fflush(stdout)
+    }
+
+    // MARK: feat 222 下载完成本地通知 harness 键
+    /// harnessNotifyFire: 烟窗写入的火种,「finished:total[:title]」由根层
+    /// onChange 消费走 notifyDownload 真路径 (批下载收尾同门: downloadNotifyBody
+    /// 纯函数出文案→Out 回写 posted:body→DownloadNotifier post)。Fired=fire
+    /// 串回显, fire 写入后同刻清空防重复 (211 火种同门)。通知面无持久状态,
+    /// 还原只需三键清零。
+    var harnessNotifyFire = ""
+    var harnessNotifyOut = ""
+    var harnessNotifyFired = ""
+
+    /// 222 火种消费: 解析 finished/total[/title] 出通知文案再走 notifyDownload
+    /// 真路径; 解析不出(零完成失败面等)静默——真路径本就不给失败面发通知。
+    func consumeHarnessNotifyFire(_ fire: String) {
+        let parts = fire.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2,
+              let finished = Int(parts[0]),
+              let total = Int(parts[1]) else { return }
+        let title = parts.count >= 3 ? parts[2] : nil
+        guard let body = StreamCache.downloadNotifyBody(finished: finished, total: total, title: title) else { return }
+        notifyDownload(body: body)
+    }
+
+    /// 222 跨 launch 残留防御: 三键清零。
+    func harnessClearNotify() {
+        harnessNotifyFire = ""
+        harnessNotifyOut = ""
+        harnessNotifyFired = ""
+        print("HARNESS notify cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 223 曲库已下载筛选 harness 键
+    /// harnessLibDlFire: 烟窗写入的火种,「on」/「off」由 LibraryView onChange
+    /// 消费——置 downloadedOnly 本地旗再按当前筛选写 Out=可见行数(筛选真路径
+    /// 同门: visibleLibraryIndices 带 downloadedOnly 参数),Fired 回显后同刻
+    /// 清空防重复 (211 火种同门)。种子写/删真实缓存文件 (BV1FT30LbD0-0.audio,
+    /// StreamCache parsed 同名约定),audioCache.refresh() 重建 contains 面。
+    var harnessLibDlFire = ""
+    var harnessLibDlOut = ""
+    var harnessLibDlFired = ""
+
+    /// 223 烟窗种子: 快照曲库 + 追加两条探针行 (ASCII 名防 Edit 截断, cid 0
+    /// 零网络门),第一条写真实音频缓存文件 (1 字节非空——directoryEntries
+    /// 滤掉 0 字节文件,空文件进不了 cachedAudioCids),
+    /// 第二条不写——筛选后的面就该是一有一无。写完 audioCache.refresh() 让
+    /// contains 读到新文件。
+    private var libDlLibraryBefore: [DemoTrack]?
+    func harnessSeedLibDl() {
+        let base = DemoTrack.bilibiliSample
+        func probeRow(_ bvid: String) -> DemoTrack {
+            DemoTrack(
+                title: "libdl\(bvid.suffix(2))",
+                artist: "LibDl",
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: bvid,
+                cid: 0,
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        if libDlLibraryBefore == nil { libDlLibraryBefore = libraryTracks }
+        let rows = [probeRow("BV1FT30LbD0"), probeRow("BV1FT30LbD1")]
+        setLibrary(libDlLibraryBefore! + rows, persist: false)
+        let url = StreamCache.fileURL(for: "BV1FT30LbD0", cid: 0, kind: "audio")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            // 1 字节非空: directoryEntries 滤掉 0 字节文件 (size > 0),空文件
+            // 永远进不了 cachedAudioCids,contains 读不到。
+            FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8))
+        }
+        audioCache.refresh()
+        print("HARNESS lib dl seeded"); fflush(stdout)
+    }
+
+    /// 223 跨 launch 残留防御: 删探针缓存文件 + 曲库快照归还 + 三键清零。
+    func harnessRestoreLibDl() {
+        if let library = libDlLibraryBefore {
+            setLibrary(library, persist: false)
+            libDlLibraryBefore = nil
+        }
+        for bvid in ["BV1FT30LbD0", "BV1FT30LbD1"] {
+            StreamCache.remove("\(bvid)-0.audio")
+        }
+        audioCache.refresh()
+        harnessLibDlFire = ""
+        harnessLibDlOut = ""
+        harnessLibDlFired = ""
+        print("HARNESS lib dl restored"); fflush(stdout)
+    }
+
+    // MARK: feat 224 缓存孤儿清理 harness 键
+    /// harnessOrphanFire: 烟窗写入的火种,「orphans」/「clean」由根层
+    /// onChange 消费——orphans 写 Out=orphans:N (cacheOrphanBvids 计数
+    /// 真源), clean 走 cleanOrphanCache 真路径写 Out=cleaned:N。Fired 回
+    /// 显后同刻清空防重复 (211 火种同门)。消费门挂根层: 清理面无页可开,
+    /// 探针不开页也能命中 onChange。
+    var harnessOrphanFire = ""
+    var harnessOrphanOut = ""
+    var harnessOrphanFired = ""
+
+    /// 224 烟窗种子: 写一枚孤儿缓存文件 BV1FT30Orph0-0.audio (1 字节非空
+    /// ——directoryEntries 滤 0 字节空文件,空文件进不了 tracks), bvid 为
+    /// 合成 BV 不在任何播放面 (曲库/歌单/点赞/队列/历史) → keep 集必不
+    /// 含, 是全缓存里唯一孤儿。写完 audioCache.refresh() 让 tracks 读到
+    /// 新文件。不 snapshot 模型状态——种子不改动任何集合, restore 只需
+    /// 摘文件。
+    func harnessSeedOrphan() {
+        let url = StreamCache.fileURL(for: "BV1FT30Orph0", cid: 0, kind: "audio")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8))
+        }
+        audioCache.refresh()
+        print("HARNESS orphan seeded"); fflush(stdout)
+    }
+
+    /// 224 跨 launch 残留防御: 摘孤儿缓存文件 + refresh + 三键清零。
+    func harnessRestoreOrphan() {
+        StreamCache.remove("BV1FT30Orph0-0.audio")
+        audioCache.refresh()
+        harnessOrphanFire = ""
+        harnessOrphanOut = ""
+        harnessOrphanFired = ""
+        print("HARNESS orphan restored"); fflush(stdout)
+    }
+
+    // MARK: feat 225 库内歌词全文搜索 harness 键
+    /// harnessLyricsOut: 搜索页 onAppear 消费 harnessLyricsQuery 后回写
+    /// 「hits:N」(lyricSearchMatches 计数真源, 225 烟窗双拍的判据)。
+    var harnessLyricsOut = ""
+
+    /// 225 烟窗种子: 两条 ASCII 歌词行落 LocalLyricsStore (bvid BV1FT30Ly2250
+    /// cid 7, 存储键 bvid-cid), 行文取自合成标题词族 (Quartz/Moonlight/Tide)
+    /// ——烟窗两拍分别以「quartz」(大小写折叠) 与「COLLIDES」(全大写) 检索,
+    /// 两条独立可命中且互不重叠, 每拍恰一条差分 (排除双留/双出/反向三态)。
+    /// 全 ASCII 防编辑链 CJK 截断; 合成 BV 不在任何播放面, 前面网络窗的
+    /// 真歌词条目行文不含这两个词根, 命中数不会被污染。种子只写 UserDefaults
+    /// 不碰 audioCache——歌词是纯文本侧车, 无需 refresh。
+    func harnessSeedLyrics() {
+        LocalLyricsStore.save(bvid: "BV1FT30Ly2250", cid: 7, lines: [
+            "Quartz Moonlight Over The Harbor",
+            "Evening Tide Collides Gently",
+        ])
+        print("HARNESS lyrics seeded"); fflush(stdout)
+    }
+
+    /// 225 跨 launch 残留防御: 摘歌词条目 + 查询/回执双键清零。曲库页的
+    /// 三键火种同刻清空在本窗无消费门 (225 不走 fire/Out/Fired 三键, 走
+    /// onAppear 单发查询), 但 restore 与种子/烟窗对账后仍清 Out 以防
+    /// 残留「hits:N」串污染后续窗的表面。
+    func harnessRestoreLyrics() {
+        LocalLyricsStore.remove(bvid: "BV1FT30Ly2250", cid: 7)
+        harnessLyricsQuery = nil
+        harnessLyricsOut = ""
+        print("HARNESS lyrics restored"); fflush(stdout)
+    }
+
+    // MARK: feat 226 统计 CSV 导出 harness 键
+    /// harnessCSVFire: 烟窗写入的火种,「csvplain」/「csvesc」由根层
+    /// onChange 消费——对 listeningReport.csv 真源逐字 contains 写 Out=plain:1
+    /// /esc:1 (0 为反向三态)。Fired 回显后同刻清空防重复 (211 火种同门)。
+    /// 消费门挂根层: 导出面无页可开, 探针不开页也能命中 onChange。
+    var harnessCSVFire = ""
+    var harnessCSVOut = ""
+    var harnessCSVFired = ""
+
+    /// 226 烟窗种子: 两枚合成播放计数 (3/1 两档差分) 直入内存 playCounts
+    /// ——不落 LocalPlayCounter: UserDefaults 写入会进播放同步上报链,
+    /// 烘焙凭据下探针变真账号写操作 (170 安全门同因), 内存种子零持久化
+    /// 零上报。bvid 为合成 12 字 BV 不在任何曲库 → 题名走 listeningReport.allRows
+    /// 的回退 (bvid 前 12 字)、艺人空, CSV 行形状完全确定; 前面网络窗的
+    /// 真曲行文不含 BV1FT30CSV 前缀, contains 判据污染免疫。
+    func harnessSeedCSV() {
+        // 覆盖赋值非 +=: 窗崩在 restore 前复跑时叠加计数会让 CSV 判据
+        // (恰好 3/1) 恒空 → 红链; 覆盖天然幂等。
+        playCounts["BV1FT30CSVa1"] = 3
+        playCounts["BV1FT30CSVb2"] = 1
+        print("HARNESS csv seeded"); fflush(stdout)
+    }
+
+    /// 226 跨 launch 残留防御: 摘两枚合成计数 + 三键清零。内存种子天然
+    /// 无 UserDefaults 残留, 重复跑也幂等。
+    func harnessRestoreCSV() {
+        playCounts.removeValue(forKey: "BV1FT30CSVa1")
+        playCounts.removeValue(forKey: "BV1FT30CSVb2")
+        harnessCSVFire = ""
+        harnessCSVOut = ""
+        harnessCSVFired = ""
+        print("HARNESS csv restored"); fflush(stdout)
+    }
+
+    /// 226 火种裁决: 行形状「回退题名,,计数,bvid」由种子定死——
+    /// 「csvplain」查 a1 计数 3 行,「csvesc」查 b2 计数 1 行; 两行独立
+    /// 命中互不重叠, 每拍恰一条差分 (排除双留/双出/反向三态)。
+    func harnessCSVOutcome(_ fire: String) -> String {
+        let text = listeningReport.csv
+        switch fire {
+        case "csvplain":
+            return text.contains("BV1FT30CSVa1,,3,BV1FT30CSVa1") ? "plain:1" : "plain:0"
+        case "csvesc":
+            return text.contains("BV1FT30CSVb2,,1,BV1FT30CSVb2") ? "esc:1" : "esc:0"
+        default:
+            return "unknown"
+        }
+    }
+
+    // MARK: feat 227 收听时段热力图 harness 键
+    /// harnessHeatmapFire: 烟窗写入的火种,「heathot」/「heatone」由根层
+    /// onChange 消费——对 listeningReport.hourBins 真源判非零格数与计数,写
+    /// Out=hh:格:枚 (hh:1:2 / hh:1:1;hh:0:0 / hh:1:1(拍1 单枚)/ hh:2:*
+    /// 双格扩散三态全排除)。判值不判具体小时——种子锚当前小时格,判据
+    /// 跨小时边界免疫 (fire 与判据间 1.5s 窗撞边界的概率归零)。
+    /// 消费门挂根层: 统计页面无页可开, 探针不开页也能命中 (211/226 同门)。
+    var harnessHeatmapFire = ""
+    var harnessHeatmapOut = ""
+    var harnessHeatmapFired = ""
+
+    /// 227 火种裁决: 种子把 LocalPlayHistory 整库换成只有合成两枚——
+    /// histogram 全库纯净, 「恰一个非零格且计数 N」判据不掺真历史行;
+    /// 「heathot」判 a1+b2 同格双枚 (2),「heatone」判摘 b2 后单枚 (1)。
+    func harnessHeatmapOutcome(_ fire: String) -> String {
+        let bins = listeningReport.hourBins
+        let liveHours = bins.filter { $0 > 0 }
+        let shape = "\(liveHours.count):\(liveHours.reduce(0, +))"
+        switch fire {
+        case "heathot":
+            return shape == "1:2" ? "hh:1:2" : "hh:" + shape
+        case "heatone":
+            return shape == "1:1" ? "hh:1:1" : "hh:" + shape
+        default:
+            return "unknown"
+        }
+    }
+
+    // MARK: feat 227 热力图烟窗种还
+    /// 种子把 LocalPlayHistory 整库覆盖成只有合成行——histogram 全库
+    /// 纯净, 「恰一格计数 N」判据不掺真历史行。真历史先快照进 capture
+    /// 键 (nil 才写, 跨 launch 幂等), restore 原样写回。直写 storageKey
+    /// 不走 record——record 有 isPaused 门, 探针绕开旗子副作用。
+    /// 合成 bvid 12 字 BV 不在任何曲库, 题名回退不参与热力图判据。
+    func harnessSeedHeatmap() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "harness_heatmap_capture") == nil {
+            if let data = try? JSONEncoder().encode(LocalPlayHistory.all()) {
+                defaults.set(data, forKey: "harness_heatmap_capture")
+            }
+        }
+        let calendar = Calendar.current
+        let hourStart = calendar.date(
+            from: calendar.dateComponents([.year, .month, .day, .hour], from: Date()))!
+        let epoch = hourStart.timeIntervalSince1970
+        defaults.set([
+            "BV1FT30HEATa1": epoch + 10,
+            "BV1FT30HEATb2": epoch + 20,
+        ], forKey: LocalPlayHistory.storageKey)
+    }
+
+    /// 拍2 前置: 摘 b2 后重种单枚 (整库覆盖天然幂等; capture 键 nil 才
+    /// 写, 不会重复快照)。
+    func harnessSeedHeatmapOne() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
+        let calendar = Calendar.current
+        let hourStart = calendar.date(
+            from: calendar.dateComponents([.year, .month, .day, .hour], from: Date()))!
+        let epoch = hourStart.timeIntervalSince1970
+        UserDefaults.standard.set(
+            ["BV1FT30HEATa1": epoch + 10],
+            forKey: LocalPlayHistory.storageKey)
+    }
+
+    func harnessRestoreHeatmap() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: "harness_heatmap_capture"),
+           let snapshot = try? JSONDecoder().decode([String: Double].self, from: data) {
+            defaults.set(snapshot, forKey: LocalPlayHistory.storageKey)
+        } else {
+            // capture 缺失 (同 launch 正常路径外的兜底): 单删两枚合成键。
+            var tally = LocalPlayHistory.all()
+            tally.removeValue(forKey: "BV1FT30HEATa1")
+            tally.removeValue(forKey: "BV1FT30HEATb2")
+            defaults.set(tally, forKey: LocalPlayHistory.storageKey)
+        }
+        defaults.removeObject(forKey: "harness_heatmap_capture")
+        harnessHeatmapFire = ""
+        harnessHeatmapOut = ""
+        harnessHeatmapFired = ""
+    }
+
+    /// harnessTrendFire: 烟窗写入的火种,「trendhot」/「trendone」由根层
+    /// onChange 消费——对 listeningReport.dayTrend 与 listeningReport.streakDays
+    /// 真源判形状, 写 Out=dd:格:枚:连 (dd:2:2:2 / dd:1:1:1)。判值不判
+    /// 具体日期——种子锚今天+昨天, 判据跨午夜边界免疫 (fire 与判据间
+    /// 1.5s 窗撞午夜的窗口归零)。消费门挂根层: 统计页面无页可开, 探针
+    /// 不开页也能命中 (211/226/227 同门)。
+    var harnessTrendFire = ""
+    var harnessTrendOut = ""
+    var harnessTrendFired = ""
+
+    /// 228 火种裁决: 种子把 LocalPlayHistory 整库换成今天+昨天各一枚——
+    /// trend 全库纯净, 「恰两日连听 2」判据不掺真历史行;「trendhot」判
+    /// 两日两枚连听 2,「trendone」判摘昨日后单日连听 1。
+    func harnessTrendOutcome(_ fire: String) -> String {
+        let liveDays = listeningReport.dayTrend.filter { $0 > 0 }
+        let shape = "\(liveDays.count):\(liveDays.reduce(0, +)):\(listeningReport.streakDays)"
+        switch fire {
+        case "trendhot":
+            return shape == "2:2:2" ? "dd:2:2:2" : "dd:" + shape
+        case "trendone":
+            return shape == "1:1:1" ? "dd:1:1:1" : "dd:" + shape
+        default:
+            return "unknown"
+        }
+    }
+
+    // MARK: feat 228 收听趋势烟窗种还
+    /// 种子把 LocalPlayHistory 整库覆盖成今天 10:00 + 昨天 10:00 两枚
+    /// 合成行——startOfDay+10h 锚日期格, 跨时区零漂移 (无论 CI 在什么
+    /// 本地时区跑, 两枚恒落今天/昨天两格)。真历史先快照进 capture 键
+    /// (nil 才写, 跨 launch 幂等), restore 原样写回。直写 storageKey
+    /// 不走 record——record 有 isPaused 门, 探针绕开旗子副作用。
+    func harnessSeedTrend() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "harness_trend_capture") == nil {
+            if let data = try? JSONEncoder().encode(LocalPlayHistory.all()) {
+                defaults.set(data, forKey: "harness_trend_capture")
+            }
+        }
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: Date())
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: dayStart)!
+        defaults.set([
+            "BV1FT30TRENa1": dayStart.addingTimeInterval(10 * 3600).timeIntervalSince1970,
+            "BV1FT30TRENb2": yesterday.addingTimeInterval(10 * 3600).timeIntervalSince1970,
+        ], forKey: LocalPlayHistory.storageKey)
+    }
+
+    /// 拍2 前置: 摘昨天那枚重种单枚 (整库覆盖天然幂等; capture 键 nil
+    /// 才写, 不会重复快照)。
+    func harnessSeedTrendOne() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: Date())
+        UserDefaults.standard.set(
+            ["BV1FT30TRENa1": dayStart.addingTimeInterval(10 * 3600).timeIntervalSince1970],
+            forKey: LocalPlayHistory.storageKey)
+    }
+
+    /// 236 拍2 前置: 摘今天那枚重种仅昨天 (233 SeedTrendOne 的镜像——
+    /// firstListen 判起点吃「仅今天」, lastListen 判终点要「仅昨天」才有
+    /// 差分; 同不触 capture 键, restore 仍走快照写回)。
+    func harnessSeedTrendYesterday() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: Date())
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: dayStart)!
+        UserDefaults.standard.set(
+            ["BV1FT30TRENb2": yesterday.addingTimeInterval(10 * 3600).timeIntervalSince1970],
+            forKey: LocalPlayHistory.storageKey)
+    }
+
+    func harnessRestoreTrend() {
+        defer { lastPlayedTable = LocalPlayHistory.all() }
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: "harness_trend_capture"),
+           let snapshot = try? JSONDecoder().decode([String: Double].self, from: data) {
+            defaults.set(snapshot, forKey: LocalPlayHistory.storageKey)
+        } else {
+            // capture 缺失 (同 launch 正常路径外的兜底): 单删两枚合成键。
+            var tally = LocalPlayHistory.all()
+            tally.removeValue(forKey: "BV1FT30TRENa1")
+            tally.removeValue(forKey: "BV1FT30TRENb2")
+            defaults.set(tally, forKey: LocalPlayHistory.storageKey)
+        }
+        defaults.removeObject(forKey: "harness_trend_capture")
+        harnessTrendFire = ""
+        harnessTrendOut = ""
+        harnessTrendFired = ""
+        // feat 229 收听星期分布与 trend 同族同种子同 capture 键——
+        // restore 净零面一并盖住 weekday 三键, 两窗共用一面还原。
+        harnessWeekdayFire = ""
+        harnessWeekdayOut = ""
+        harnessWeekdayFired = ""
+        // feat 231/232 同吃 trend 种子的历史腿, 净零面一并盖住两组三键
+        // (records 的月面、overview 的曲种腿各自另有还原, 见各自窗体)。
+        harnessRecordsFire = ""
+        harnessRecordsOut = ""
+        harnessRecordsFired = ""
+        harnessOverviewFire = ""
+        harnessOverviewOut = ""
+        harnessOverviewFired = ""
+        // feat 236/237 同吃 trend 种子的尾窗面, 净零面一并盖住两组三键
+        // (236 的提交口径写了清零但漏落实现, 此处补齐——Out/Fired 残留
+        // 会让各自窗尾 allCleared 断言恒 false)。
+        harnessLastListenFire = ""
+        harnessLastListenOut = ""
+        harnessLastListenFired = ""
+        harnessGapFire = ""
+        harnessGapOut = ""
+        harnessGapFired = ""
+        // feat 238 同吃 trend 种子的尾窗面, 净零面一并盖住第三组三键。
+        harnessStreakFire = ""
+        harnessStreakOut = ""
+        harnessStreakFired = ""
+    }
+
+    // MARK: feat 243 低电量自动省流烟窗种还
+    /// 种/还原系统低电量镜像位——模拟器开不了真低电量, 探针直写模型位
+    /// (didSet 照走省流反应路径; CI Wi-Fi 下门压不住视频, 零网络)。
+    func harnessSetLowPower(_ on: Bool) {
+        isLowPowerMode = on
+        print("HARNESS low power set: on=\(on)"); fflush(stdout)
+    }
+
+    /// harnessWeekdayFire: 烟窗写入的火种,「weekdayhot」/「weekdayone」由
+    /// 根层 onChange 消费——对 listeningReport.weekdayBins 真源判形状, 写
+    /// Out=wd:格:枚 (wd:2:2 / wd:1:1)。判值不判具体星期——种子锚今天+
+    /// 昨天, 两枚恒落两个不同星期格, 判据对今天是周几全免疫 (fire 与判
+    /// 据间 1.5s 窗撞午夜也只换格不换形状)。消费门挂根层: 统计页面无页
+    /// 可开, 探针不开页也能命中 (211/226/227/228 同门)。
+    var harnessWeekdayFire = ""
+    var harnessWeekdayOut = ""
+    var harnessWeekdayFired = ""
+
+    /// 229 火种裁决: 复用 228 种子 (今天+昨天各一枚)——weekdayHistogram
+    /// 全库纯净, 「恰两格各一枚」判据不掺真历史行;「weekdayhot」判两格
+    /// 两枚,「weekdayone」判摘昨日后单格单枚。
+    func harnessWeekdayOutcome(_ fire: String) -> String {
+        let bins = listeningReport.weekdayBins
+        let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
+        switch fire {
+        case "weekdayhot":
+            return shape == "2:2" ? "wd:2:2" : "wd:" + shape
+        case "weekdayone":
+            return shape == "1:1" ? "wd:1:1" : "wd:" + shape
+        default:
+            return "unknown"
+        }
+    }
+
+    /// harnessMonthFire: 烟窗写入的火种,「monthhot」/「monthone」由根层
+    /// onChange 消费——对 listeningReport.monthBins 真源判形状, 写 Out=mm:格:枚
+    /// (mm:1:2 / mm:1:1)。判值不判具体月份——种子锚今天+昨天, 同一自然月
+    /// 两枚恒聚同格, 判据对今天是几月全免疫 (fire 与判据间 1.5s 窗跨月末
+    /// 也只换格不换形状)。消费门挂根层: 统计页面无页可开, 探针不开页也
+    /// 能命中 (211/226/227/228/229 同门)。
+    var harnessMonthFire = ""
+    var harnessMonthOut = ""
+    var harnessMonthFired = ""
+
+    /// 230 火种裁决: 复用 228 种子 (今天+昨天各一枚)——monthTrend 全库
+    /// 纯净,「恰一格计数 2」判据不掺真历史行;「monthhot」判一格两枚,
+    /// 「monthone」判摘昨日后单格单枚。
+    func harnessMonthOutcome(_ fire: String) -> String {
+        let bins = listeningReport.monthBins
+        let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
+        switch fire {
+        case "monthhot":
+            return shape == "1:2" ? "mm:1:2" : "mm:" + shape
+        case "monthone":
+            return shape == "1:1" ? "mm:1:1" : "mm:" + shape
+        default:
+            return "unknown"
+        }
+    }
+
+    /// harnessRecordsFire: 烟窗写入的火种,「recordshot」/「recordone」由根
+    /// 层 onChange 消费——对 listeningReport.busiestDay/BusiestMonth 双真源判
+    /// 形状, 写 Out=rr:日枚:月枚。判值不判具体日期/月份——种子锚今天+昨
+    /// 天: 两日并列各枚 1, 峰值取最早日计数仍 1 (d1 免疫谁胜出); 同月
+    /// 两枚聚计数 2 (若今天恰是 1 号则跨月各 1——与 230 mm:1:2 先例同
+    /// 位的已接受暴露, 烟窗固定 16 日不触)。消费门挂根层, 探针不开页也
+    /// 能命中 (211/226/227/228/229/230 同门)。
+    var harnessRecordsFire = ""
+    var harnessRecordsOut = ""
+    var harnessRecordsFired = ""
+
+    /// 231 火种裁决: 复用 228 种子 (今天+昨天各一枚)——busiestDay/
+    /// busiestMonth 全库纯净,「recordhot」判日枚 1+月枚 2,「recordone」
+    /// 判摘昨日后日枚 1+月枚 1。
+    func harnessRecordsOutcome(_ fire: String) -> String {
+        switch fire {
+        case "recordshot":
+            let d = listeningReport.busiestDay?.count ?? 0
+            let m = listeningReport.busiestMonth?.count ?? 0
+            return (d == 1 && m == 2) ? "rr:d1m2" : "rr:d\(d)m\(m)"
+        case "recordone":
+            let d = listeningReport.busiestDay?.count ?? 0
+            let m = listeningReport.busiestMonth?.count ?? 0
+            return (d == 1 && m == 1) ? "rr:d1m1" : "rr:d\(d)m\(m)"
+        default:
+            return "unknown"
+        }
+    }
+
+    // MARK: feat 232 收听概览烟窗火种
+    /// harnessOverviewFire: 烟窗写入的火种,「ovshot」/「ovone」由根层
+    /// onChange 消费——对 listeningReport.listeningDays/UniqueTracks/
+    /// DailyAverage 三真源判形状, 写 Out=ov:跨:种:均。判值不判具体日期
+    /// ——种子锚今天+昨天, 跨度恒 2 天 (listeningDays 全史不截断, 空洞
+    /// 不裁)。曲种数走内存 playCounts (23-recap 同门: private(set) 镜
+    /// 像视图侧不可写, 模型代写整库替换)。消费门挂根层, 探针不开页也能
+    /// 命中 (211/226/227/228/229/230/231 同门)。
+    var harnessOverviewFire = ""
+    var harnessOverviewOut = ""
+    var harnessOverviewFired = ""
+
+    /// 232 火种裁决: 复用 228 种子 (今天+昨天各一枚)——listeningDays
+    /// 跨度 2;曲种种子把内存 playCounts 换成两键各 1——曲种 2/总 2/
+    /// 日均 floor(2/2)=1;「ovshot」判 d2u2a1,「ovone」判摘昨日+曲种
+    /// 缩一枚后 d1u1a2 (总 2 不变日均 2 跟随, 计数非粘连)。
+    func harnessOverviewOutcome(_ fire: String) -> String {
+        let span = listeningReport.listeningDays ?? 0
+        let u = listeningReport.uniqueTracks
+        let avg = listeningReport.dailyAverage
+        switch fire {
+        case "ovshot":
+            return (span == 2 && u == 2 && avg == 1) ? "ov:d2u2a1" : "ov:d\(span)u\(u)a\(avg)"
+        case "ovone":
+            return (span == 1 && u == 1 && avg == 2) ? "ov:d1u1a2" : "ov:d\(span)u\(u)a\(avg)"
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 232 曲种种子: 内存 playCounts 整库替换 (private(set) 视图侧不可
+    /// 写, 模型代写)。只换内存不落盘——烟窗免挂流零真播放, 镜像不会被
+    /// recordPlay 重读, 还原写回镜像即净零。
+    func harnessSeedOverviewTally(_ tally: [String: Int]) {
+        playCounts = tally
+    }
+
+    func harnessRestoreOverviewTally(_ mirrorCounts: [String: Int]) {
+        playCounts = mirrorCounts
+    }
+
+    // MARK: feat 233 首听日期烟窗火种
+    /// harnessFirstListenFire: 烟窗写入的火种,「flshot」/「flone」由根层
+    /// onChange 消费——对 listeningReport.firstListen 真源判形状, 写
+    /// Out=fl:跨天数。判值不判具体日期——种子锚今天+昨天 (复用 228
+    /// harnessSeedTrend), 首听=最早一条=昨天, 跨度恒 1 天;「flone」摘
+    /// 昨日重种单枚, 首听=今天, 跨度恒 0 天。空集 nil→fl:none, 真历史
+    /// 污染 (capture/restore 失败残留更早行)→fl:d2+。消费门挂根层, 探
+    /// 针不开页也能命中 (211/226…232 同门)。
+    var harnessFirstListenFire = ""
+    var harnessFirstListenOut = ""
+    var harnessFirstListenFired = ""
+
+    /// 233 火种裁决: 复用 228 种子——「flshot」判首听=昨天 (今天起算
+    /// 差 1 天),「flone」判摘昨日重种后首听=今天 (差 0 天);计数跟随非
+    /// 粘连。日差走 calendar 纯差值, 跨日界/时区免疫。
+    func harnessFirstListenOutcome(_ fire: String) -> String {
+        let today = Calendar.current.startOfDay(for: Date())
+        let diff = listeningReport.firstListen.flatMap { first in
+            Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: first), to: today).day
+        }
+        switch fire {
+        case "flshot":
+            return diff == 1 ? "fl:1" : (diff.map { "fl:d\($0)" } ?? "fl:none")
+        case "flone":
+            return diff == 0 ? "fl:0" : (diff.map { "fl:d\($0)" } ?? "fl:none")
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 236 火种三键: lastListen 尾窗同门 (211/226/…/233/234 同契约)——
+    /// 探针写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显
+    /// 供 ack 门核对。名字跨启动固定。
+    var harnessLastListenFire = ""
+    var harnessLastListenOut = ""
+    var harnessLastListenFired = ""
+
+    /// 236 火种裁决: lastListen 与今天自然日的差 (天)——「llshot」判两枚
+    /// 种子 (今昨各一) 的最新一条=今天差 0,「llone」判摘今天重种仅昨天
+    /// 差 1 (跟随非粘连); 零命 ll:none (空集) 与真历史污染 ll:d2+ 之外的
+    /// 形状, 判值不判具体日期跨日界免疫。
+    func harnessLastListenOutcome(_ fire: String) -> String {
+        let today = Calendar.current.startOfDay(for: Date())
+        let diff = listeningReport.lastListen.flatMap { last in
+            Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: last), to: today).day
+        }
+        switch fire {
+        case "llshot":
+            return diff == 0 ? "ll:0" : (diff.map { "ll:d\($0)" } ?? "ll:none")
+        case "llone":
+            return diff == 1 ? "ll:1" : (diff.map { "ll:d\($0)" } ?? "ll:none")
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 237 火种三键: longestGap 尾窗同门 (211/226/…/236 同契约)——探针
+    /// 写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显供 ack
+    /// 门核对。名字跨启动固定。
+    var harnessGapFire = ""
+    var harnessGapOut = ""
+    var harnessGapFired = ""
+
+    /// 238 火种三键: longestStreak 尾窗同门 (211/226/…/237 同契约)——
+    /// 探针写 Fire, 根层 onChange 消费置 Out+同刻清空 Fire, Fired 回显
+    /// 供 ack 门核对。名字跨启动固定。
+    var harnessStreakFire = ""
+    var harnessStreakOut = ""
+    var harnessStreakFired = ""
+
+    /// 237 火种裁决: listeningReport.longestGap 空窗天数——「gpshot」判今昨
+    /// 相邻两枚种子空窗 0 (今天有收听),「gpone」判摘今天重种仅昨天空窗
+    /// 1 (尾段跟随非粘连); 零命 gap:none (空集 nil) 与真历史污染 gap:d2+
+    /// 之外的形状, 判值不判具体日期跨日界免疫。
+    func harnessGapOutcome(_ fire: String) -> String {
+        let gap = listeningReport.longestGap
+        switch fire {
+        case "gpshot":
+            return gap == 0 ? "gap:0" : (gap.map { "gap:d\($0)" } ?? "gap:none")
+        case "gpone":
+            return gap == 1 ? "gap:1" : (gap.map { "gap:d\($0)" } ?? "gap:none")
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 238 火种裁决: listeningReport.longestStreak 连听天数——「stshot」判
+    /// 今昨相邻两枚种子连听 2 (两天都有收听),「stone」判摘今天重种仅
+    /// 昨天连听 1 (尾段跟随非粘连); 零命 streak:none (空集 nil) 与真
+    /// 历史污染 streak:dN 两态排除, 判值不判具体日期跨日界免疫。
+    func harnessStreakOutcome(_ fire: String) -> String {
+        let streak = listeningReport.longestStreak
+        switch fire {
+        case "stshot":
+            return streak == 2 ? "streak:2" : (streak.map { "streak:d" + String($0) } ?? "streak:none")
+        case "stone":
+            return streak == 1 ? "streak:1" : (streak.map { "streak:d" + String($0) } ?? "streak:none")
+        default:
+            return "unknown"
+        }
+    }
+
+    // MARK: feat 235 收听次数分布 harness 键
+    /// harnessCountFire: 烟窗写入的火种,「cbshot」/「cbone」由根层
+    /// onChange 消费——对 listeningReport.countBuckets 真源判四格形状, 写
+    /// Out=cb:1次:2次:3-5:6+。纯 tally 域零日界风险, 232 计数镜像门
+    /// (private(set) 视图侧不可写由模型代写)。Fired 回显后同刻清空防
+    /// 重复 (211 火种同门)。
+    var harnessCountFire = ""
+    var harnessCountOut = ""
+    var harnessCountFired = ""
+
+    /// 235 判定: 四格「1次种数:2次种数:3-5次种数:6+次种数」合写。
+    /// 拍1 判 cb:1:1:2:1 (五键 {a:1,b:2,c:3,d:3,e:6}), 拍2 缩两键判
+    /// cb:1:1:0:0 (跟随非粘连); 兜底照抄真源形状, 命中门零歧义。
+    func harnessCountOutcome(_ fire: String) -> String {
+        let bins = listeningReport.countBuckets
+        switch fire {
+        case "cbshot":
+            return bins == [1, 1, 2, 1] ? "cb:1:1:2:1" : "cb:\(bins.map(String.init).joined(separator: ":"))"
+        case "cbone":
+            return bins == [1, 1, 0, 0] ? "cb:1:1:0:0" : "cb:\(bins.map(String.init).joined(separator: ":"))"
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 235 种子: playCounts 整库替换五键 (a:1/b:2/c:3/d:3/e:6)——四桶
+    /// 各有其种 [1,1,2,1]。只换内存不落盘, 免库 fixture (纯 tally 域零
+    /// 解析), 烟窗免挂流零真播放。
+    func harnessSeedCountTally() {
+        playCounts = ["BV1FT30CTa0": 1, "BV1FT30CTb0": 2, "BV1FT30CTc0": 3, "BV1FT30CTd0": 3, "BV1FT30CTe0": 6]
+        print("HARNESS count seed: rows=5"); fflush(stdout)
+    }
+
+    /// 235 拍2 种子: 缩两键 (a:1/b:2)——3-5 与 6+ 两桶清零, [1,1,0,0]
+    /// 跟随非粘连 (228 harnessSeedTrendOne 同门命名)。
+    func harnessSeedCountOne() {
+        playCounts = ["BV1FT30CTa0": 1, "BV1FT30CTb0": 2]
+        print("HARNESS count one: rows=2"); fflush(stdout)
+    }
+
+    /// 235 还原: 计数镜像写回 (库不动, 无 fixture 快照可还)。
+    func harnessRestoreCountTally(_ mirrorCounts: [String: Int]) {
+        playCounts = mirrorCounts
+        print("HARNESS count restored"); fflush(stdout)
+    }
+
+    // MARK: feat 218 收藏夹订阅同步管理页 harness 键
+    /// harnessFavSyncFire: 烟窗写入的 fid,页面 onChange 消费走真回调路径
+    /// (removeFavSubscription——歌单菜单取消订阅行同门) 并回报 Fired=fire
+    /// 串;Out: 页面 onAppear 行清单回写「name:syncedText:exists」竖线连
+    /// 接,fire 后重写反映解绑后的行面。fire 写入后同刻清空防重复
+    /// (211 火种同门)。
+    var harnessFavSyncFire = ""
+    var harnessFavSyncOut = ""
+    var harnessFavSyncFired = ""
+
+    /// 218 烟窗种子:「fid=歌单名」对直落 LocalFavSubStore.record(record
+    /// 打 stamp=now,行面即「刚刚」),不碰歌单——列表面按绑定 store 为真
+    /// 源,exists 由页面传入的歌单名集合现算。
+    func harnessSeedFavSyncs(_ csv: String) {
+        for pair in csv.split(separator: ",").map(String.init) where !pair.isEmpty {
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
+            LocalFavSubStore.record(fid: parts[0], playlistName: parts[1])
+        }
+        print("HARNESS fav syncs seeded: \(LocalFavSubStore.all().count)"); fflush(stdout)
+    }
+
+    /// 218 跨 launch 残留防御:store 落盘清空 + 三键清零(种子只写 store,
+    /// 无模型镜像,清 store 即全净)。
+    func harnessClearFavSyncs() {
+        UserDefaults.standard.set([:], forKey: LocalFavSubStore.storageKey)
+        harnessFavSyncFire = ""
+        harnessFavSyncOut = ""
+        harnessFavSyncFired = ""
+        print("HARNESS fav syncs cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 217 歌单页拖动重排 harness 键
+    /// harnessReorderFire: 烟窗写入的「from|to」行索引，歌单页 onChange
+    /// 消费走真回调路径 (reorderPlaylistPage——onMove 同门) 并回报
+    /// Fired=fire 串；Out: 页面 onAppear 渲染面清单回写「name」竖线
+    /// 连接，fire 后重写反映拖动后的行面。fire 写入后同刻清空防重复
+    /// (211 火种同门)。
+    var harnessReorderFire = ""
+    var harnessReorderOut = ""
+    var harnessReorderFired = ""
+
+    /// 217 跨 launch 残留防御：页序落盘归空 (resetPlaylistGroupOrder
+    /// 同门) + 三键清零，烟窗用本门。
+    func harnessClearReorder() {
+        resetPlaylistPageOrder()
+        harnessReorderFire = ""
+        harnessReorderOut = ""
+        harnessReorderFired = ""
+        print("HARNESS playlist page order cleared"); fflush(stdout)
+    }
+
+    // MARK: feat 219 歌单页显示模式 harness 键
+    /// harnessGridFire: 烟窗写入的「toggle」火种,歌单页 onChange 消费
+    /// 走 togglePlaylistViewMode 真路径 (工具栏切换钮同门) 并回报
+    /// Fired=fire 串;Out: 当前模式回写「grid」/「list」,onAppear 空
+    /// 时首写、fire 后无条件重写,重呈现不翻旧账 (214 同门)。fire 写入
+    /// 后同刻清空防重复 (211 火种同门)。
+    var harnessGridFire = ""
+    var harnessGridOut = ""
+    var harnessGridFired = ""
+
+    /// 219 跨 launch 残留防御: 显示模式落盘归列表 (私有 setter 同体,
+    /// 不走 toggle 免得记一条还原 note) + 三键清零,烟窗还原用本门。
+    func harnessClearGrid() {
+        if playlistViewModeIsGrid {
+            playlistViewModeIsGrid = false
+            UserDefaults.standard.set(false, forKey: "playlistViewModeIsGrid")
+        }
+        harnessGridFire = ""
+        harnessGridOut = ""
+        harnessGridFired = ""
+        print("HARNESS playlist view mode cleared"); fflush(stdout)
+    }
+    #endif
 }
 
 // MARK: - Lock screen (Now Playing + remote commands)
