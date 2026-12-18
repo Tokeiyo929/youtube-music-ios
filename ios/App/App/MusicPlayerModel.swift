@@ -6415,7 +6415,12 @@ extension MusicPlayerModel {
 
         moveQueue(from: IndexSet(integer: 2), to: 1)
         startPlayback()
-        guard await waitForPlaybackCheck({ self.track.mediaID == fixture[2].mediaID }) else {
+        // Run 50301218165: this flaked on CI — the 0.6s remainder plus
+        // AVPlayer startup + queue handoff must all fit the check budget,
+        // and a slow runner blew the default 5s (100 x 50ms). Three
+        // adjacent commits passed it, so widen the budget here instead of
+        // treating it as a regression.
+        guard await waitForPlaybackCheck({ self.track.mediaID == fixture[2].mediaID }, iterations: 300) else {
             print("AUTOTEST natural end did not follow the edited queue")
             return false
         }
@@ -6435,8 +6440,8 @@ extension MusicPlayerModel {
         return true
     }
 
-    private func waitForPlaybackCheck(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<100 {
+    private func waitForPlaybackCheck(_ condition: () -> Bool, iterations: Int = 100) async -> Bool {
+        for _ in 0..<iterations {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(50))
         }
