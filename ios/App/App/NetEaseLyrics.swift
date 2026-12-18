@@ -13,7 +13,7 @@ enum NetEaseLyrics {
         let durationMS: Int
     }
 
-    struct LrcLyrics: Equatable {
+    struct LrcLyrics {
         let lines: [LyricLine]
         let translations: [Double: String]
     }
@@ -105,7 +105,7 @@ enum NetEaseLyrics {
             throw URLError(.badURL)
         }
         let wrapper = try JSONDecoder().decode(LyricResponse.self, from: try await get(address))
-        return (wrapper.lrc?.text ?? "", wrapper.tlyric?.text ?? "")
+        return (wrapper.lrc?.lyric ?? "", wrapper.tlyric?.lyric ?? "")
     }
 
     /// 编排腿：清洗→搜索→选歌→拉词→解析对齐。任一步落空返回 nil，
