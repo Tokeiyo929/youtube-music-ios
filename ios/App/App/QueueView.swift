@@ -951,7 +951,7 @@ struct QueueRow: View {
                 Label("从头播放", systemImage: "arrow.counterclockwise")
             }
         }
-        if isLibraryTrack || !isCurrent {
+        if !isCurrent {
             Button {
                 if isLibraryTrack {
                     player.enqueueNext(item)

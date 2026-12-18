@@ -1577,23 +1577,13 @@ struct CorePlaybackTests {
         precondition(PlaybackState.popularTracks(unplayed, limit: 5).isEmpty, "no plays anywhere yields an empty 热门")
     }
 
-    /// Play next (PlaybackState.playedNext): the target lands directly after
-    /// the playing row, the playing row keeps its position-identity, and
-    /// no-op or invalid selections are nil.
     static func playNextChecks() {
-        // Target ahead of the playing row: removal shifts playing up one,
-        // then the target re-inserts right after it.
-        precondition(PlaybackState.playedNext(count: 5, playing: 3, target: 1) == [0, 2, 3, 1, 4], "a target from before lands after the playing row")
-        precondition(PlaybackState.playedNext(count: 5, playing: 3, target: 1)?.firstIndex(of: 3) == 2, "the playing row follows its own shift")
-        // Target well after the playing row: playing stays put.
-        precondition(PlaybackState.playedNext(count: 5, playing: 1, target: 4) == [0, 1, 4, 2, 3], "a target from after slots in behind the playing row")
-        // Adjacent already means next: no-op.
-        precondition(PlaybackState.playedNext(count: 5, playing: 1, target: 2) == nil, "the row already next is a no-op")
-        // The playing row can't be next to itself.
-        precondition(PlaybackState.playedNext(count: 5, playing: 2, target: 2) == nil, "playing the current row next is a no-op")
-        // Invalid input is inert.
-        precondition(PlaybackState.playedNext(count: 5, playing: 9, target: 1) == nil)
-        precondition(PlaybackState.playedNext(count: 1, playing: 0, target: 0) == nil, "a one-track queue has nothing to move")
+        let order = [0, 1, 2, 3, 4]
+        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 3, selection: [1])?.order == [0, 2, 3, 1, 4])
+        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 1, selection: [4])?.order == [0, 1, 4, 2, 3])
+        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 1, selection: [2])?.order == order)
+        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 2, selection: [2]) == nil)
+        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 9, selection: [1]) == nil)
     }
 
     /// Play next from a catalog row (PlaybackState.insertNextPosition):

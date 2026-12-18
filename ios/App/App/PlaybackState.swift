@@ -299,20 +299,6 @@ struct PlaybackState {
         return next < count ? next : nil
     }
 
-    /// YouTube Music's "Play next": an index permutation moving `target` to
-    /// directly after `playing`. Returns nil when the move is a no-op (the
-    /// target already sits next, or it is the playing row) or invalid.
-    static func playedNext(count: Int, playing: Int, target: Int) -> [Int]? {
-        guard count > 1, (0..<count).contains(playing), (0..<count).contains(target),
-              target != playing, target != playing + 1 else { return nil }
-        var order = Array(0..<count)
-        order.remove(at: target)
-        // After removing target, `playing` sits at playing - 1 when target
-        // was ahead of it, so the insertion point becomes playing either way.
-        order.insert(target, at: target < playing ? playing : playing + 1)
-        return order
-    }
-
     /// YouTube Music's "Play next" from a catalog row (search/chart/
     /// related): where a brand-new track slots. It lands directly after the
     /// playing row so it becomes the 接下来 row; nil when there is no
@@ -412,10 +398,10 @@ struct PlaybackState {
         guard order.contains(playing) else { return nil }
         let moving = order.filter { selection.contains($0) && $0 != playing }
         guard !moving.isEmpty else { return nil }
-        let movingSet = Set(moving)
         var result: [Int] = []
+        result.reserveCapacity(order.count)
         for row in order {
-            if movingSet.contains(row) { continue }
+            if row != playing, selection.contains(row) { continue }
             result.append(row)
             if row == playing {
                 result.append(contentsOf: moving)

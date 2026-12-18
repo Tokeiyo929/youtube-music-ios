@@ -1973,10 +1973,13 @@ final class MusicPlayerModel {
     }
 
     func enqueueNext(_ item: DemoTrack) {
+        guard item.mediaID != track.mediaID else { return }
         if let index = queue.firstIndex(where: { $0.mediaID == item.mediaID }) {
             playNext(at: index)
         } else {
+            rememberTracks([item])
             insertQueueRows([item], next: true)
+            showAppendToast(PlaybackState.nextUpToast(title: displayName(for: item)))
         }
     }
 
@@ -2544,57 +2547,16 @@ final class MusicPlayerModel {
         }
     }
 
-    func appendSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, page: Int? = nil) async {
-        guard searchResultIndex(item, cid: knownCID) == nil else {
-            note("already queued \(item.bvid)")
-            return
-        }
-        // 合集行的 cid 由 ugc_season 现成给出，直通跳过 pagelist；
-        // 搜索行仍要现解。
-        guard let cid = await resolveCID(item, knownCID: knownCID), !Task.isCancelled else {
-            note("no cid for \(item.bvid)")
-            return
-        }
-        guard searchResultIndex(item, cid: cid) == nil else { return }
-        let target = searchTrack(item, cid: cid, page: page)
-        rememberTracks([target])
-        appendToQueue([target])
-    }
-
-    /// The catalog rows' 下一首播放 (YTM's Play next from a result row): a
-    /// hit already in the queue jumps to directly after the playing row
-    /// (the same Up Next move the queue menu uses), an unqueued one
-    /// resolves its missing cid then slots in without disturbing playback.
-    /// An empty queue falls back to the plain append — there is no "next"
-    /// to speak of yet.
-    func playSearchResultNext(_ item: BiliSearchItem, knownCID: UInt64? = nil) async {
-        let existing = searchResultIndex(item, cid: knownCID)
-        let title: String
-        if let existing {
-            guard existing != queueIndex else { return }
-            title = queue[existing].title
-            playNext(at: existing)
+    func queueSearchResult(_ item: BiliSearchItem, cid: UInt64, page: Int? = nil, next: Bool) {
+        let song = searchTrack(item, cid: cid, page: page)
+        if next {
+            enqueueNext(song)
+        } else if queue.contains(where: { $0.mediaID == song.mediaID }) {
+            showAppendToast("已在队列")
         } else {
-            guard let cid = await resolveCID(item, knownCID: knownCID), !Task.isCancelled else {
-                note("no cid for \(item.bvid)")
-                return
-            }
-            if let resolved = searchResultIndex(item, cid: cid) {
-                guard resolved != queueIndex else { return }
-                title = queue[resolved].title
-                playNext(at: resolved)
-            } else {
-                let track = Self.searchTrack(item, cid: cid)
-                rememberTracks([track])
-                if queue.isEmpty {
-                    appendToQueue([track])
-                    return
-                }
-                title = track.title
-                insertQueueRows([track], next: true)
-            }
+            rememberTracks([song])
+            appendToQueue([song])
         }
-        showAppendToast(PlaybackState.nextUpToast(title: title))
     }
 
     /// The search page's row tap (YouTube Music plays on row tap; the +
@@ -2837,18 +2799,12 @@ final class MusicPlayerModel {
         }
     }
 
-    /// YouTube Music's "Play next" from the Up Next context menu: moves the
-    /// chosen row to directly after the playing row without disturbing
-    /// playback.
     func playNext(at index: Int) {
-        let order = queuePlaybackOrder
-        guard let current = order.firstIndex(of: queueIndex), let target = order.firstIndex(of: index),
-              let positions = PlaybackState.playedNext(count: order.count, playing: current, target: target) else {
-            return
-        }
-        let title = queue[index].title
-        applyQueueOrder(positions.map { order[$0] })
-        note("play next: \(title)")
+        guard let plan = PlaybackState.queuePlayNextPlan(order: queuePlaybackOrder, playing: queueIndex,
+                                                        selection: [index]) else { return }
+        let title = displayName(for: queue[index])
+        applyQueueOrder(plan.order)
+        showAppendToast(PlaybackState.nextUpToast(title: title))
     }
 
     func removeQueue(at index: Int) {
@@ -4781,10 +4737,6 @@ final class MusicPlayerModel {
     /// sheet's local state).
     var harnessQueueSelectDrill = false
 
-    /// Test-only entry for the eighth capture: enqueue the first search hit
-    /// through appendSearchResult (the real bvid→pagelist→cid→queue chain)
-    /// and report the queue verdict on stdout, where the smoke console and
-    /// CI can correlate it with the 08-enqueue screenshot's checkmark.
     func harnessEnqueueSearchHit() {
         note("search-hit enqueue requested")
         guard let hit = harnessSearchResults?.first else {
@@ -4793,7 +4745,8 @@ final class MusicPlayerModel {
         }
         Task { [weak self] in
             guard let self else { return }
-            await appendSearchResult(hit)
+            let pages = (try? await videoPages(hit.bvid)) ?? []
+            await handleVideo(hit, pages: pages, fallbackCID: nil, action: .append)
             let queued = queue.contains(where: { $0.bvid == hit.bvid })
             print("HARNESS enqueue verdict: queued=\(queued) bvid=\(hit.bvid) queueCount=\(queue.count)"); fflush(stdout)
             note("search-hit \(queued ? "queued" : "missed") \(hit.bvid)")

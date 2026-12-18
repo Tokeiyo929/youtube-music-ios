@@ -100,10 +100,8 @@ extension MusicPlayerModel {
             } else {
                 await playSearchResult(item, knownCID: cid, startAt: link?.startAt)
             }
-        case .next:
-            await playSearchResultNext(item, knownCID: cid)
-        case .append:
-            await appendSearchResult(item, knownCID: cid)
+        case .next, .append:
+            queueSearchResult(item, cid: cid, next: action == .next)
         }
     }
 }
@@ -272,8 +270,6 @@ struct MusicSearchView: View {
         return try await player.videoPages(bvid)
     }
 
-    /// feat 225 提取: 搜索行与库内歌词命中行共用的远端动作链(打开/下
-    /// 一首/入队), 防抖守卫逐字同 searchRow 原闭包。
     private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?) -> (SearchVideoAction) async -> Void {
         { action in
             fieldFocused = false
@@ -297,36 +293,34 @@ struct MusicSearchView: View {
         let knownPages = pageLists[item.bvid] ?? (player.track.bvid == item.bvid ? player.playingArchive?.pages : nil)
         return RemoteTrackRow(item: item, cid: knownPages?.first?.cid ?? cid,
                               showsPlayCount: linkQuery == nil, showsMenu: true,
-                              partCount: knownPages?.count, onCurrentTap: {
-            fieldFocused = false
-            openingVideo = nil
-        }, videoAction: remoteVideoAction(item, cid: cid))
+                              partCount: knownPages?.count, onCurrentTap: endVideoLookup,
+                              videoAction: remoteVideoAction(item, cid: cid))
     }
 
-    /// feat 225 库内歌词命中行: 命中行文本(快照窗)做主标题, 曲名/艺人/
-    /// 时长进副标题——YTM 歌词搜索「词在上、曲在下」同构。行复用
-    /// RemoteTrackRow, cid 传命中曲已知 cid, 点击/长按/入队与普通结果
-    /// 行同链, 播放路径零分叉。
     private func lyricMatchRow(_ match: LyricsSearch.Match) -> some View {
-        let knownPages = pageLists[match.bvid] ?? (player.track.bvid == match.bvid ? player.playingArchive?.pages : nil)
-        let track = player.libraryTrack(bvid: match.bvid)
+        let track = player.libraryTrack(bvid: match.bvid, cid: match.cid)
         let item = BiliSearchItem(bvid: match.bvid, title: track?.title ?? match.bvid,
                                   author: track?.artist ?? "",
                                   durationSeconds: track.map { Int($0.duration.rounded()) } ?? 0,
                                   pic: track?.artworkURL, play: 0)
         let snippet = LyricsSearch.snippet(line: match.line, query: submittedQuery ?? query)
-        let cid = knownPages?.first?.cid ?? match.cid
-        return RemoteTrackRow(item: item, cid: cid,
-                              displayTitle: snippet, showsPlayCount: false, showsMenu: true,
-                              partCount: knownPages?.count, onCurrentTap: {
-            fieldFocused = false
-            openingVideo = nil
-        }, videoAction: remoteVideoAction(item, cid: cid))
+        return RemoteTrackRow(item: item, cid: match.cid, displayTitle: snippet,
+                              showsPlayCount: false, showsMenu: true, partCount: 1,
+                              onCurrentTap: endVideoLookup, videoAction: { action in
+            endVideoLookup()
+            if action == .open {
+                await player.playSearchResult(item, knownCID: match.cid)
+            } else {
+                player.queueSearchResult(item, cid: match.cid, next: action == .next)
+            }
+        })
     }
 
-    /// feat 225 库内歌词命中: 只在有词可查时算——查询非空+视频子面
-    /// (UP 主子面挂歌词命中语义不通), 真源是 LocalLyricsStore 的已加载
-    /// 歌词全文。
+    private func endVideoLookup() {
+        fieldFocused = false
+        openingVideo = nil
+    }
+
     private var lyricSearchMatches: [LyricsSearch.Match] {
         let q = submittedQuery ?? query
         guard kind == .videos, !q.isEmpty else { return [] }
@@ -1703,15 +1697,14 @@ private struct RemoteTrackRow: View {
 
             if showsMenu {
                 Menu {
-                    Button {
-                        perform {
-                            if let videoAction { await videoAction(.next) }
-                            else { await player.playSearchResultNext(item, knownCID: cid) }
+                    if !isCurrent {
+                        Button {
+                            enqueue(.next)
+                        } label: {
+                            Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
                         }
-                    } label: {
-                        Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
                     }
-                    Button(action: enqueue) {
+                    Button(action: { enqueue(.append) }) {
                         Label(isQueued ? "已在队列" : "加入队列", systemImage: isQueued ? "checkmark" : "plus")
                     }
                     .disabled(isQueued)
@@ -1722,7 +1715,7 @@ private struct RemoteTrackRow: View {
                 .disabled(pending)
                 .accessibilityLabel("\(title)的更多操作")
             } else {
-                Button(action: enqueue) {
+                Button(action: { enqueue(.append) }) {
                     controlIcon(isQueued ? "checkmark" : "plus")
                 }
                 .buttonStyle(.borderless)
@@ -1738,10 +1731,16 @@ private struct RemoteTrackRow: View {
             .contentShape(Rectangle())
     }
 
-    private func enqueue() {
-        perform {
-            if let videoAction { await videoAction(.append) }
-            else { await player.appendSearchResult(item, knownCID: cid, page: page) }
+    private func enqueue(_ action: SearchVideoAction) {
+        if let videoAction {
+            perform { await videoAction(action) }
+        } else if let cid {
+            player.queueSearchResult(item, cid: cid, page: page, next: action == .next)
+        } else {
+            perform {
+                let pages = (try? await player.videoPages(item.bvid)) ?? []
+                await player.handleVideo(item, pages: pages, fallbackCID: nil, action: action)
+            }
         }
     }
 
