@@ -2101,6 +2101,7 @@ final class MusicPlayerModel {
     private func startActivePlayerIfReady() {
         guard isPlaying, seekRequest == nil, !needsStream else { return }
         observePlaybackClock()
+        activePlayer.play()
     }
 
     private func observePlaybackClock() {
