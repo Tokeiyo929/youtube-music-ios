@@ -10661,7 +10661,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         // 注入面: target 钉在播曲 bvid——loadPlayerRelated 撞 target 命中即
         // 短路才不撕注入 (网络腿禁令); 曲无 bvid 时首门早退。
-        let seedBvid = player.track.bvid ?? "smoke-related-seed"
+        let seedBvid = player.track.bvid
         let injected: [BiliRelatedRow] = [
             BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel0", title: "rel0", author: "probe",
                                                 durationSeconds: 60, pic: nil, play: 0), cid: 0),
@@ -10675,10 +10675,10 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // 拍1: 注入面成立——3 行进 shelf, 注入没被 loadPlayerRelated 撕掉
         // (短路面即 .task 消费注入的真实接线证据)。
-        let bvids1 = player.playerRelatedRows.map { $0.item.bvid }
+        let bvids1 = player.playerRelatedRows?.map { $0.item.bvid } ?? []
         let ok1 = bvids1 == ["BVrel0", "BVrel1", "BVrel2"]
         print("HARNESS relatedShelfProbe probe: shelf rows=\(bvids1) ok=\(ok1), writing marker"); fflush(stdout)
-        player.note("related shelf probe rows=" + String(player.playerRelatedRows.count) + " ok=" + String(ok1))
+        player.note("related shelf probe rows=" + String(player.playerRelatedRows?.count ?? 0) + " ok=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "267-related-shelf")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("267-related-shelf") { cont.resume() }
@@ -10686,9 +10686,9 @@ extension MusicHomeView {
         // 拍2: 清注入判空态兜底面——rows 空 UI 落 ContentUnavailableView。
         player.harnessSetPlayerRelated([], for: seedBvid)
         try? await Task.sleep(nanoseconds: 800_000_000)
-        let ok2 = player.playerRelatedRows.isEmpty
-        print("HARNESS relatedShelfProbe probe: empty rows=\(player.playerRelatedRows.count) ok=\(ok2), writing marker"); fflush(stdout)
-        player.note("related shelf probe empty rows=" + String(player.playerRelatedRows.count) + " ok=" + String(ok2))
+        let ok2 = player.playerRelatedRows?.isEmpty == true
+        print("HARNESS relatedShelfProbe probe: empty rows=\(player.playerRelatedRows?.count ?? 0) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("related shelf probe empty rows=" + String(player.playerRelatedRows?.count ?? 0) + " ok=" + String(ok2))
         TestHarness.writeMarker(mode: "smoke", name: "267-related-shelf-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("267-related-shelf-2") { cont.resume() }
@@ -10698,8 +10698,8 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.harnessSetPlayerRelated([], for: "")
         try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS relatedShelfProbe probe: restored rows=\(player.playerRelatedRows.count) expected=0"); fflush(stdout)
-        player.note("related shelf probe restored rows=" + String(player.playerRelatedRows.count))
+        print("HARNESS relatedShelfProbe probe: restored rows=\(player.playerRelatedRows?.count ?? 0) expected=0"); fflush(stdout)
+        player.note("related shelf probe restored rows=" + String(player.playerRelatedRows?.count ?? 0))
         TestHarness.writeMarker(mode: "smoke", name: "267-related-shelf-restored")
     }
 

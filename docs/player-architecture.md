@@ -37,7 +37,7 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 
 当前曲目按缓冲、播放、暂停和失败显示不同状态。曲库、歌单和队列使用本地显示名搜索和排序，单独重命名某个分 P 不会改动其他分 P。[InnerTune PlayingIndicator.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/PlayingIndicator.kt)
 
-搜索结果、最佳匹配、榜单和粘贴链接共用分 P 列表。当前单曲在缓冲时也可点按暂停。点多 P 视频先打开歌单，链接指定了有效的 P 序时从该 P 起播。下一首播放和加入队列使用整个列表，按 P 序一次插入。分 P 页内的单行操作只作用于选中的 cid。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
+搜索结果、最佳匹配、榜单和粘贴链接共用分 P 列表。当前单曲在缓冲时也可点按暂停。点多 P 视频先打开歌单，链接指定了有效的 P 序时从该 P 起播。下一首播放和加入队列使用整个列表，按 P 序一次插入。分 P 页内的单行操作只作用于选中的 cid。队列搜索和相关歌曲复用同一套分 P 处理。换搜索词后取消上次请求，相关歌曲请求失败时可重试。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
 
 主播放器使用视频 ID 分享应用内链接。队列行还可分享该曲目的 B 站链接。[InnerTune SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt#L283)
 

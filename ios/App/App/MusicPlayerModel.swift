@@ -2646,27 +2646,18 @@ final class MusicPlayerModel {
         playlistSuggestionTarget == name ? playlistSuggestions : []
     }
 
-    /// feat 130：以歌单第一首的 bvid 拉 relatedVideos 当推荐源，经
-    /// playlistSuggestionAdmissions（core 钉测的三面剔除+去重截断）进
-    /// shelf。target 命中即短路——同歌单重复呈现/重入不重拉；种子为空
-    /// （空歌单/行缺 bvid）静默不出面。加载中换目标的结果按 target 复核
-    /// 丢弃，旧歌单的迟到推荐不串台。
     func loadPlaylistSuggestions(for name: String) async {
-        guard playlistSuggestionTarget != name else { return }
-        guard let seed = playlistTracks(name: name).first?.bvid, !seed.isEmpty else { return }
+        guard playlistSuggestionTarget != name, let seed = playlistTracks(name: name).first?.bvid else { return }
+        guard let rows = try? await BiliDirectClient.shared.relatedVideos(bvid: seed), !Task.isCancelled else { return }
         playlistSuggestionTarget = name
-        playlistSuggestions = []
-        guard let rows = try? await BiliDirectClient.shared.relatedVideos(bvid: seed) else {
-            note("playlist suggestions unavailable")
-            return
-        }
-        guard playlistSuggestionTarget == name else { return }
-        let admitted = Set(PlaybackState.playlistSuggestionAdmissions(
-            bvids: rows.map(\.item.bvid),
-            existing: Set(playlistTracks(name: name).map(\.bvid)),
-            queued: Set(queue.map(\.bvid))))
-        var seen: Set<String> = []
-        playlistSuggestions = rows.filter { admitted.contains($0.item.bvid) && seen.insert($0.item.bvid).inserted }
+        playlistSuggestions = relatedSuggestions(rows, excluding: Set(playlistTracks(name: name).map(\.bvid)))
+    }
+
+    private func relatedSuggestions(_ rows: [BiliRelatedRow], excluding existing: Set<String>) -> [BiliRelatedRow] {
+        let admitted = PlaybackState.playlistSuggestionAdmissions(
+            bvids: rows.map(\.item.bvid), existing: existing, queued: Set(queue.map(\.bvid)))
+        var remaining = Set(admitted)
+        return rows.filter { remaining.remove($0.item.bvid) != nil }
     }
 
     /// feat 130：shelf 单行入单。走 addTracksToPlaylist 同一条入单链
@@ -2703,48 +2694,24 @@ final class MusicPlayerModel {
     }
     #endif
 
-    // MARK: - feat 267 播放页相关歌曲（YTM now-playing 的 related 面）
+    private var relatedResult: (bvid: String, rows: [BiliRelatedRow])?
 
-    private(set) var playerRelatedRows: [BiliRelatedRow] = []
-    private var playerRelatedTarget = ""
-
-    /// 以在播曲的 bvid 拉 relatedVideos 当推荐源，经
-    /// playlistSuggestionAdmissions（130 已钉测的准入漏斗原样复用）进
-    /// shelf。existing 只含在播曲自身——曲库里它不该被"推荐"回来；队列
-    /// 在播行同理从 queued 剔除。target 命中即短路（同曲重复呈现/重入
-    /// 不重拉）；种子为空（无在播曲/行缺 bvid）静默不出面。加载中换曲
-    /// 的结果按 target 复核丢弃，旧曲的迟到推荐不串台。
-    func loadPlayerRelated() async {
-        let seed = track.bvid
-        guard !seed.isEmpty else { return }
-        guard playerRelatedTarget != seed else { return }
-        playerRelatedTarget = seed
-        playerRelatedRows = []
-        guard let rows = try? await BiliDirectClient.shared.relatedVideos(bvid: seed) else {
-            note("related songs unavailable")
-            return
-        }
-        guard playerRelatedTarget == seed else { return }
-        let admitted = Set(PlaybackState.playlistSuggestionAdmissions(
-            bvids: rows.map(\.item.bvid),
-            existing: [seed],
-            queued: Set(queue.map(\.bvid))))
-        var seen: Set<String> = []
-        playerRelatedRows = rows.filter { admitted.contains($0.item.bvid) && seen.insert($0.item.bvid).inserted }
+    var playerRelatedRows: [BiliRelatedRow]? {
+        guard let result = relatedResult, result.bvid == track.bvid else { return nil }
+        return relatedSuggestions(result.rows, excluding: [result.bvid])
     }
 
-    /// 相关行点播：与搜索行同一条 playSearchResult 真路径（换曲即接管
-    /// 播放，YTM related 行为对应物）。
-    func playRelatedRow(_ row: BiliRelatedRow) async {
-        await playSearchResult(row.item, knownCID: row.cid)
+    func loadPlayerRelated() async throws {
+        let seed = track.bvid
+        guard relatedResult?.bvid != seed else { return }
+        let rows = try await BiliDirectClient.shared.relatedVideos(bvid: seed)
+        try Task.checkCancellation()
+        relatedResult = (seed, rows)
     }
 
     #if DEBUG
-    /// 267-related-shelf 的注入面：probe 先置 rows+target 再呈现 sheet
-    /// ——loadPlayerRelated 撞 target 命中即短路，取证零网络腿。
     func harnessSetPlayerRelated(_ rows: [BiliRelatedRow], for bvid: String) {
-        playerRelatedTarget = bvid
-        playerRelatedRows = rows
+        relatedResult = (bvid, rows)
     }
     #endif
 
