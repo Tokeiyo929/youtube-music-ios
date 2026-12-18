@@ -13,7 +13,8 @@ struct ArtworkGestures: View {
     var body: some View {
         Color.clear
             .contentShape(RoundedRectangle(cornerRadius: 14))
-            .gesture(taps)
+            .gesture(taps, including: mode == .audio ? .all : .subviews)
+            .simultaneousGesture(drag)
             .highPriorityGesture(pinch, including: mode == .video ? .all : .subviews)
             .onChange(of: dragging) { _, active in
                 if !active { endDrag() }
@@ -32,25 +33,19 @@ struct ArtworkGestures: View {
     }
 
     private var taps: some Gesture {
-        SpatialTapGesture(count: 2)
+        TapGesture(count: 2)
             .exclusively(before: TapGesture())
             .onEnded { gesture in
                 switch gesture {
                 case .first:
-                    // 73's double-tap: audio mode likes the playing track
-                    // position-blind; video mode resolves to nothing now the
-                    // ±10s seek arms are gone (feat 258 family removal).
-                    if mode == .audio {
-                        let wasLiked = player.isLiked
-                        player.doubleTapLike()
-                        if wasLiked { Haptics.tap() } else { Haptics.success() }
-                    }
+                    let wasLiked = player.isLiked
+                    player.doubleTapLike()
+                    if wasLiked { Haptics.tap() } else { Haptics.success() }
                 case .second:
-                    if mode == .audio { player.isCoverZoomPresented = true }
+                    player.isCoverZoomPresented = true
                 }
             }
     }
-
 
     private var pinch: some Gesture {
         MagnifyGesture()
