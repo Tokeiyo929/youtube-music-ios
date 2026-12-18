@@ -10765,11 +10765,11 @@ extension MusicHomeView {
 
     /// 269-queue-search-add (feat 269 队列页搜索加歌·站外搜索面) 尾窗:
     /// 268 承接链尾, finishSmoke 单点兜底随本窗完成路径。免挂流注入窗
-    /// (31/32 契约): harnessSetQueueSearchHits 直注两命中行 (队列共享
+    /// (31/32 契约): harnessQueueSearchHits 直注两命中行 (队列共享
     /// bvid 的折叠行 + 独立新鲜行), harnessOpenAddQueue(query:) 复用
     /// 开队列 sheet 进搜索态。拍1 走真源纯函数判准入恰剩新鲜一行 (队列
     /// bvid 被 mediaID 剔, 注入面即折叠面证据) → 269-queue-search-add;
-    /// waitForAck 后拍2 knownCID 短路网络腿, addQueueSearchHit 同真
+    /// waitForAck 后拍2 knownCID 短路网络腿, handleVideo 同真
     /// 路径接行, 判 count 6 + 候选清空 → 269-queue-search-add-2; 还原
     /// 净零 = 关 sheet + 拆注入旗 + add 旗/查询归默认 + 快照回写 (52
     /// 契约) → 269-queue-search-add-restored, finishSmoke 单点兜底
@@ -10787,7 +10787,7 @@ extension MusicHomeView {
         // 注入面: 命中行 bvid 钉队列共享 bvid (5 行同源) + 独立新鲜行。
         let hitDup = BiliSearchItem(bvid: "BV1d6Et6WE8E", title: "search dup", author: "probe", durationSeconds: 60, pic: nil, play: 0)
         let hitFresh = BiliSearchItem(bvid: "BV1FT30QSrhA", title: "search fresh", author: "probe", durationSeconds: 60, pic: nil, play: 0)
-        player.harnessSetQueueSearchHits([hitDup, hitFresh])
+        player.harnessQueueSearchHits = [hitDup, hitFresh]
         player.harnessOpenAddQueue(query: "fixture")
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         // 拍1: 准入纯函数真路径收窄到新鲜行, 队列原样 5 行。
@@ -10800,9 +10800,9 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("269-queue-search-add") { cont.resume() }
         }
-        // 拍2: addQueueSearchHit 同真路径接行——knownCID 走种子 cid 豁免
+        // 拍2: handleVideo 同真路径接行——knownCID 走种子 cid 豁免
         // (免挂流契约), appendToQueue 落点使准入面清空 (mediaID 去重面)。
-        await player.addQueueSearchHit(hitFresh, knownCID: 38935396652)
+        await player.handleVideo(hitFresh, pages: [], fallbackCID: 38935396652, action: .append)
         try? await Task.sleep(nanoseconds: 800_000_000)
         let admitted2 = PlaybackState.queueCatalogAddAdmissions(hits: hits, queue: player.queue)
         let ok2 = player.queue.count == 6 && admitted2.isEmpty
@@ -10815,7 +10815,7 @@ extension MusicHomeView {
         // 还原净零: 关 sheet → 拆注入旗 + add 旗/查询归默认 → 快照回写。
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 600_000_000)
-        player.harnessResetQueueSearchHits()
+        player.harnessQueueSearchHits = nil
         player.harnessQueueAdd = false
         player.harnessQueueAddQuery = nil
         player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)

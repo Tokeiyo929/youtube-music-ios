@@ -3793,65 +3793,8 @@ final class MusicPlayerModel {
         return track
     }
 
-    // MARK: 队列页搜索加歌的站外搜索面 (feat 269)
-
-    /// 队列 sheet 搜索态拉到的 B 站命中行。拉取侧防抖见
-    /// refreshQueueSearchCatalog；准入（剔队列已含/批量折叠/截断）走
-    /// PlaybackState.queueCatalogAddAdmissions，UI 每帧重算。
-    var queueSearchHits: [BiliSearchItem] = []
-    /// 烟窗注入旗：注入面被撕防（267 判例）——注入后拉取短路，拆面才恢复。
-    private var queueSearchHitsInjected = false
-    private var queueSearchFetchTask: Task<Void, Never>?
-
-    /// 防抖拉站外命中（镜像 MusicSearchView.refreshSuggestions 的习语）：
-    /// 每次键入取消上一次，静默 250ms 再打；传输失败静默吞空——加歌尾节
-    /// 不值得打扰队列搜索主流程。注入旗立着时短路。
-    func refreshQueueSearchCatalog(_ term: String) {
-        queueSearchFetchTask?.cancel()
-        guard !queueSearchHitsInjected else { return }
-        let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else {
-            queueSearchHits = []
-            return
-        }
-        queueSearchFetchTask = Task {
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            let fetched = (try? await BiliDirectClient.shared.search(keyword: keyword)) ?? []
-            guard !Task.isCancelled else { return }
-            queueSearchHits = fetched
-        }
-    }
-
-    /// 命中行加队列（与 268 曲库行同真路径：resolveCID→searchTrack→
-    /// appendToQueue）。cid 解析失败（风控/无网）静默 note——加歌失败不
-    /// 弹死胡同，行下次渲染仍在候选面。knownCID 只给烟窗注入面用：真
-    /// 路径 resolveCID 的网络腿正是免挂流契约排除的面，种子 cid 走同一
-    /// searchTrack→appendToQueue 落点。
-    func addQueueSearchHit(_ hit: BiliSearchItem, knownCID: UInt64? = nil) async {
-        guard let cid = await resolveCID(hit, knownCID: knownCID), cid != 0 else {
-            note("no cid for queue search add \(hit.bvid)")
-            return
-        }
-        let track = Self.searchTrack(hit, cid: cid)
-        appendToQueue([track])
-        showAppendToast("已添加「\(hit.title)」")
-    }
-
     #if DEBUG
-    /// 269-queue-search-add 的注入面：probe 先置命中行再呈现搜索态
-    /// ——注入旗立着，refreshQueueSearchCatalog 短路，取证零网络腿。
-    func harnessSetQueueSearchHits(_ hits: [BiliSearchItem]) {
-        queueSearchFetchTask?.cancel()
-        queueSearchHitsInjected = true
-        queueSearchHits = hits
-    }
-
-    /// 还原净零面：拆注入旗+清命中行，拉取链复活。
-    func harnessResetQueueSearchHits() {
-        queueSearchHitsInjected = false
-        queueSearchHits = []
-    }
+    var harnessQueueSearchHits: [BiliSearchItem]?
     #endif
 
     /// The artist page's hero line (YTM's aggregate runtime): the

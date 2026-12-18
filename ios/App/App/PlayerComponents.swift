@@ -909,3 +909,34 @@ struct CoverZoomViewer: View {
         }
     }
 }
+
+struct TrackActionLabel: View {
+    let title: String
+    let artist: String
+    let artwork: URL?
+    let icon: String
+    var pending = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CachedArtwork(url: artwork) { image in
+                image.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                Color(uiColor: .systemGray5)
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body).lineLimit(1)
+                Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            if pending {
+                ProgressView()
+            } else {
+                Image(systemName: icon).foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}

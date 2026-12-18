@@ -12,6 +12,9 @@ struct QueueView: View {
     @FocusState private var searchFocused: Bool
     @State private var mode = Mode.browse
     @State private var query = ""
+    @State private var catalog: (term: String, hits: [BiliSearchItem]) = ("", [])
+    @State private var adding: Set<String> = []
+    private var keyword: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     @State private var searchScope = SearchScope.all
     @State private var versionFilter = VersionFilter.all
     @State private var selection: Set<UUID> = []
@@ -24,7 +27,7 @@ struct QueueView: View {
     private var isSelecting: Bool { mode == .select }
 
     private var visibleIndices: [Int] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let term = keyword
         return player.queuePlaybackOrder.filter { index in
             let item = player.queue[index]
             let title = player.displayName(for: item)
@@ -38,95 +41,69 @@ struct QueueView: View {
         return source.filter { $0 != player.queueIndex }
     }
 
-    /// feat 268 队列页搜索加歌: the add tail under the queue search —
-    /// library rows passing the same trimmed query + scope/version chips
-    /// the match list rides, minus rows the queue already holds (the
-    /// mediaID dedupe lives inside the pinned pure function). nil keeps
-    /// the section out, so an empty query never spills the catalog in.
-    private var addCandidates: [Int]? {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return nil }
+    private var addCandidates: [Int] {
+        guard !keyword.isEmpty else { return [] }
         return PlaybackState.queueLibraryAddCandidates(
             library: player.libraryTracks,
             queue: player.queue,
-            query: term,
+            query: keyword,
             scope: searchScope,
             versionFilter: versionFilter,
             title: { player.displayName(for: $0) })
     }
 
-    /// feat 269 站外搜索面: the Bilibili hits the debounced fetch surfaced
-    /// for the same query, admitted through the pinned pure function —
-    /// queue-held bvids fold out, batch repeats collapse, the tail caps.
     private var searchAddCandidates: [BiliSearchItem] {
-        PlaybackState.queueCatalogAddAdmissions(hits: player.queueSearchHits, queue: player.queue)
+        guard catalog.term == keyword else { return [] }
+        return PlaybackState.queueCatalogAddAdmissions(hits: catalog.hits, queue: player.queue)
+    }
+
+    private func searchCatalog(_ term: String) async {
+        guard !term.isEmpty else {
+            catalog = ("", [])
+            return
+        }
+        #if DEBUG
+        if let hits = player.harnessQueueSearchHits {
+            catalog = (term, hits)
+            return
+        }
+        #endif
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            let hits = try await BiliDirectClient.shared.search(keyword: term)
+            if !Task.isCancelled { catalog = (term, hits) }
+        } catch {
+            if !Task.isCancelled { catalog = (term, []) }
+        }
     }
 
     private func addRow(_ index: Int) -> some View {
         let item = player.libraryTracks[index]
+        let title = player.displayName(for: item)
         return Button {
             player.appendToQueue([item])
-            player.showAppendToast("已添加「\(item.title)」")
         } label: {
-            HStack(spacing: 12) {
-                CachedArtwork(url: item.artworkURL) { image in
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    Color(uiColor: .systemGray5)
-                }
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(.body)
-                        .lineLimit(1)
-                    Text(item.artist)
-                        .font(.caption)
-                        .foregroundStyle(Color(uiColor: .secondaryLabel))
-                        .lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "plus.circle")
-                    .foregroundStyle(Color(uiColor: .secondaryLabel))
-            }
+            TrackActionLabel(title: title, artist: item.artist, artwork: item.artworkURL, icon: "plus.circle")
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("添加 \(item.title)")
+        .accessibilityLabel("添加 \(title)")
     }
 
-    /// feat 269 站外搜索面行: mirrors the library add row — tap runs the
-    /// same resolveCID→searchTrack→appendToQueue path the search page
-    /// rides, so an added hit joins the real queue and folds out of the
-    /// tail on the next render. Titles arrive stripped of <em> highlight
-    /// tags at parse time (BiliSearch.stripEmTags), so display needs no
-    /// second pass.
     private func searchAddRow(_ hit: BiliSearchItem) -> some View {
-        Button {
-            Task { await player.addQueueSearchHit(hit) }
-        } label: {
-            HStack(spacing: 12) {
-                CachedArtwork(url: hit.pic) { image in
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    Color(uiColor: .systemGray5)
-                }
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(hit.title)
-                        .font(.body)
-                        .lineLimit(1)
-                    Text(hit.author)
-                        .font(.caption)
-                        .foregroundStyle(Color(uiColor: .secondaryLabel))
-                        .lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "plus.circle")
-                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+        let pending = adding.contains(hit.bvid)
+        return Button {
+            adding.insert(hit.bvid)
+            Task {
+                defer { adding.remove(hit.bvid) }
+                let pages = (try? await player.videoPages(hit.bvid)) ?? []
+                await player.handleVideo(hit, pages: pages, fallbackCID: nil, action: .append)
             }
+        } label: {
+            TrackActionLabel(title: hit.title, artist: hit.author, artwork: hit.pic,
+                             icon: "plus.circle", pending: pending)
         }
         .buttonStyle(.plain)
+        .disabled(pending)
         .accessibilityLabel("添加 \(hit.title)")
     }
 
@@ -240,28 +217,24 @@ struct QueueView: View {
             switch mode {
             case .search:
                 let matches = visibleIndices
-                if matches.isEmpty {
-                    ContentUnavailableView("没有匹配的曲目", systemImage: "magnifyingglass")
-                } else {
+                let adds = addCandidates
+                let searchAdds = searchAddCandidates
+                if matches.isEmpty && adds.isEmpty && searchAdds.isEmpty {
+                    if !keyword.isEmpty && catalog.term != keyword {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else {
+                        ContentUnavailableView("没有匹配的曲目", systemImage: "magnifyingglass")
+                    }
+                } else if !matches.isEmpty {
                     queueRows(matches, upcomingIndex: next)
                 }
-                // feat 268 队列页搜索加歌: the search tail offers the catalog
-                // under the same query the match list rides, minus rows the
-                // queue already holds — the pinned pure function drives it,
-                // so a row added from the tail folds out on the next render.
-                if let adds = addCandidates {
+                if !adds.isEmpty {
                     Section("从曲库添加") {
                         ForEach(adds, id: \.self) { index in
                             addRow(index)
                         }
                     }
                 }
-                // feat 269 队列页搜索加歌的站外搜索面: the same tail also
-                // offers the Bilibili hits the live query fetched, admitted
-                // through the pinned pure function — a queued bvid folds out
-                // on the next render, and an empty/rate-limited fetch keeps
-                // the section out instead of rendering a dead tail.
-                let searchAdds = searchAddCandidates
                 if !searchAdds.isEmpty {
                     Section("从搜索添加") {
                         ForEach(searchAdds, id: \.bvid) { hit in
@@ -375,13 +348,7 @@ struct QueueView: View {
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
                 .onSubmit { finishSearchEditing() }
-                // feat 269 站外搜索面: every keystroke re-arms the debounced
-                // catalog fetch — the model's 250ms debounce collapses
-                // bursts, an empty term clears the tail, and an injected
-                // face (smoke windows) short-circuits the whole chain.
-                .onChange(of: query) { _, term in
-                    player.refreshQueueSearchCatalog(term)
-                }
+                .task(id: keyword) { await searchCatalog(keyword) }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))

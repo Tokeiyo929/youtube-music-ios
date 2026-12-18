@@ -12,7 +12,7 @@ private enum MusicSearchKind: Hashable, CaseIterable {
 }
 
 /// Keep the selected part when following a shared video or a b23 redirect.
-private struct SearchVideoLink {
+struct SearchVideoLink {
     let bvid: String
     let page: Int?
 
@@ -49,7 +49,61 @@ private struct SearchVideoLink {
     }
 }
 
-private enum SearchVideoAction { case open, next, append }
+enum SearchVideoAction { case open, next, append }
+
+extension MusicPlayerModel {
+    func videoPages(_ bvid: String) async throws -> [BiliPage] {
+        let pages: [BiliPage]
+        if let injected = TestHarness.harnessOffsitePageList?[bvid] {
+            pages = injected
+        } else if bvid == track.bvid, let existing = playingArchive?.pages, !existing.isEmpty {
+            pages = existing
+        } else {
+            pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
+        }
+        return MusicService.PlayingArchive(detail: nil, pages: pages).pages
+    }
+
+    func handleVideo(_ item: BiliSearchItem, pages: [BiliPage], fallbackCID: UInt64?,
+                     action: SearchVideoAction, link: SearchVideoLink? = nil) async {
+        if pages.count > 1 {
+            let sheet = PagesSheetData(bvid: item.bvid, title: item.title, author: item.author,
+                                       pic: item.pic, pages: pages)
+            switch action {
+            case .open:
+                if let page = link?.page, let index = pages.firstIndex(where: { $0.page == page }) {
+                    await playTracks(sheet.tracks(using: self), startingAt: index,
+                                    shuffle: false, keepCurrentItem: true)
+                } else {
+                    presentedSheet = .pages(sheet)
+                }
+            case .next, .append:
+                appendToQueue(sheet.tracks(using: self), next: action == .next)
+            }
+            return
+        }
+
+        // A failed page lookup must not strand a locally playable song.
+        guard let cid = pages.first?.cid ?? fallbackCID ?? libraryTrack(bvid: item.bvid)?.cid
+                ?? queue.first(where: { $0.bvid == item.bvid })?.cid,
+              cid != 0 else {
+            showAppendToast("无法加载这首歌")
+            return
+        }
+        switch action {
+        case .open:
+            if link == nil, !queue.isEmpty, track.bvid == item.bvid, track.cid == cid {
+                togglePlayback()
+            } else {
+                await playSearchResult(item, knownCID: cid)
+            }
+        case .next:
+            await playSearchResultNext(item, knownCID: cid)
+        case .append:
+            await appendSearchResult(item, knownCID: cid)
+        }
+    }
+}
 
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
@@ -200,8 +254,8 @@ struct MusicSearchView: View {
                                           durationSeconds: pages.reduce(0) { $0 + $1.seconds }, pic: nil, play: 0)
                 results = [item]
                 isSearching = false
-                await handleVideo(item, pages: pages, fallbackCID: nil,
-                                  action: .open, link: link)
+                pageLists[item.bvid] = pages
+                await player.handleVideo(item, pages: pages, fallbackCID: nil, action: .open, link: link)
             } catch {
                 guard !Task.isCancelled, searchGeneration == generation else { return }
                 failure = true
@@ -212,15 +266,7 @@ struct MusicSearchView: View {
 
     private func videoPages(_ bvid: String) async throws -> [BiliPage] {
         if let pages = pageLists[bvid] { return pages }
-        let pages: [BiliPage]
-        if let injected = TestHarness.harnessOffsitePageList?[bvid] {
-            pages = injected
-        } else if bvid == player.track.bvid, let existing = player.playingArchive?.pages, !existing.isEmpty {
-            pages = existing
-        } else {
-            pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
-        }
-        return MusicService.PlayingArchive(detail: nil, pages: pages).pages
+        return try await player.videoPages(bvid)
     }
 
     /// feat 225 提取: 搜索行与库内歌词命中行共用的远端动作链(打开/下
@@ -239,7 +285,8 @@ struct MusicSearchView: View {
                       !player.isPlayerPresented, player.presentedSheet == nil else { return }
                 openingVideo = nil
             }
-            await handleVideo(item, pages: pages, fallbackCID: cid, action: action)
+            if !pages.isEmpty { pageLists[item.bvid] = pages }
+            await player.handleVideo(item, pages: pages, fallbackCID: cid, action: action)
         }
     }
 
@@ -281,47 +328,6 @@ struct MusicSearchView: View {
         let q = submittedQuery ?? query
         guard kind == .videos, !q.isEmpty else { return [] }
         return LyricsSearch.matches(query: q, entries: LocalLyricsStore.entries())
-    }
-
-    private func handleVideo(_ item: BiliSearchItem, pages: [BiliPage], fallbackCID: UInt64?,
-                             action: SearchVideoAction, link: SearchVideoLink? = nil) async {
-        if !pages.isEmpty, pageLists[item.bvid] == nil { pageLists[item.bvid] = pages }
-        if pages.count > 1 {
-            let sheet = PagesSheetData(bvid: item.bvid, title: item.title, author: item.author,
-                                       pic: item.pic, pages: pages)
-            switch action {
-            case .open:
-                if let page = link?.page, let index = pages.firstIndex(where: { $0.page == page }) {
-                    await player.playTracks(sheet.tracks(using: player), startingAt: index,
-                                            shuffle: false, keepCurrentItem: true)
-                } else {
-                    player.presentedSheet = .pages(sheet)
-                }
-            case .next, .append:
-                player.appendToQueue(sheet.tracks(using: player), next: action == .next)
-            }
-            return
-        }
-
-        // A failed page lookup must not strand a locally playable song.
-        guard let cid = pages.first?.cid ?? fallbackCID ?? player.libraryTrack(bvid: item.bvid)?.cid
-                ?? player.queue.first(where: { $0.bvid == item.bvid })?.cid,
-              cid != 0 else {
-            player.showAppendToast("无法加载这首歌")
-            return
-        }
-        switch action {
-        case .open:
-            if link == nil, !player.queue.isEmpty, player.track.bvid == item.bvid, player.track.cid == cid {
-                player.togglePlayback()
-            } else {
-                await player.playSearchResult(item, knownCID: cid)
-            }
-        case .next:
-            await player.playSearchResultNext(item, knownCID: cid)
-        case .append:
-            await player.appendSearchResult(item, knownCID: cid)
-        }
     }
 
     private func loadMoreResults() {
