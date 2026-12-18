@@ -4473,8 +4473,8 @@ final class MusicPlayerModel {
     /// matches "snapshot minus removed" (the subsequence gate) — any other
     /// edit to the playlist in the window silently disarms the pill so the
     /// restore never swallows it.
-    var playlistUndoOffer: PlaylistUndo? {
-        guard let undo = playlistUndoSnapshot,
+    func playlistUndoOffer(for name: String) -> PlaylistUndo? {
+        guard let undo = playlistUndoSnapshot, undo.name == name,
               let current = playlists.first(where: { $0.name == undo.name })?.bvids,
               PlaybackState.playlistUndoEligible(current: current, before: undo.rows, removed: undo.removed)
         else { return nil }
@@ -4482,8 +4482,8 @@ final class MusicPlayerModel {
     }
 
     @discardableResult
-    func undoPlaylistChange() -> Bool {
-        guard let undo = playlistUndoOffer else { return false }
+    func undoPlaylistChange(in name: String) -> Bool {
+        guard let undo = playlistUndoOffer(for: name) else { return false }
         LocalPlaylistStore.restoreRows(undo.rows, name: undo.name)
         refreshPlaylists()
         playlistUndoSnapshot = nil

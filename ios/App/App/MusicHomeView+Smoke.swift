@@ -9676,8 +9676,8 @@ extension MusicHomeView {
         let count = player.removePlaylistTracks(name: seedName, ids: removed)
         try? await Task.sleep(nanoseconds: 800_000_000)
         let live1 = player.playlistTracks(name: seedName).map(\.mediaID)
-        let ok1 = count == 2 && live1 == Array(before.suffix(1)) && player.playlistUndoOffer != nil
-        print("HARNESS playlistUndoProbe probe: removed=\(count) expected=2 live=\(live1.count) expected=1 armed=\(player.playlistUndoOffer != nil) ok=\(ok1), writing marker"); fflush(stdout)
+        let ok1 = count == 2 && live1 == Array(before.suffix(1)) && player.playlistUndoOffer(for: seedName) != nil
+        print("HARNESS playlistUndoProbe probe: removed=\(count) expected=2 live=\(live1.count) expected=1 armed=\(player.playlistUndoOffer(for: seedName) != nil) ok=\(ok1), writing marker"); fflush(stdout)
         player.note("playlist undo probe removed=" + String(count) + " ok=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "251-playlist-undo")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -9685,10 +9685,10 @@ extension MusicHomeView {
         }
         // 拍2: 撤销走与 pill 同一 undoPlaylistChange——undo.rows 整段插回
         // 原位 (原序原数), pill 退役。
-        let undone = player.undoPlaylistChange()
+        let undone = player.undoPlaylistChange(in: seedName)
         try? await Task.sleep(nanoseconds: 800_000_000)
         let live2 = player.playlistTracks(name: seedName).map(\.mediaID)
-        let ok2 = undone && live2 == before && player.playlistUndoOffer == nil
+        let ok2 = undone && live2 == before && player.playlistUndoOffer(for: seedName) == nil
         print("HARNESS playlistUndoProbe probe: undo=\(undone) rows=\(live2.count) expected=\(before.count) ok=\(ok2), writing marker"); fflush(stdout)
         player.note("playlist undo probe undo=" + String(undone) + " ok=" + String(ok2))
         TestHarness.writeMarker(mode: "smoke", name: "251-playlist-undo-2")

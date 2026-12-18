@@ -1124,13 +1124,13 @@ struct PlaylistDetailView: View {
     /// the removal fired (multi-select menu or the row context menu).
     @ViewBuilder
     private var playlistUndoPill: some View {
-        if let undo = player.playlistUndoOffer {
+        if let undo = player.playlistUndoOffer(for: name) {
             HStack(spacing: 12) {
                 Text(undo.message)
                     .font(.footnote.weight(.semibold))
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                Button("撤销") { player.undoPlaylistChange() }
+                Button("撤销") { player.undoPlaylistChange(in: name) }
                     .font(.footnote.weight(.bold))
                     .padding(.vertical, 8)
             }
