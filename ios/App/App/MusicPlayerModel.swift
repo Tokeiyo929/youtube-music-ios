@@ -495,7 +495,6 @@ final class MusicPlayerModel {
         installLockScreenControls()
         observeAudioSessionInterruptions()
         playCounts = LocalPlayCounter.counts()
-        UserDefaults.standard.removeObject(forKey: "local_pending_play_reports")
         likedBvids = LocalLikeStore.liked()
         bilibiliFavBvids = LocalBiliFavStore.favoured()
         trackAliases = LocalAliasStore.all()

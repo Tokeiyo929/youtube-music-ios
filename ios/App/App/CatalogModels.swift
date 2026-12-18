@@ -33,7 +33,7 @@ enum SplitSidebar {
 /// Track model, the sample queue entry, and the remote catalog payload.
 /// Kept in its own Foundation-only file so the swiftc core test layer can
 /// compile and exercise the decoding logic (see tests/CorePlaybackTests.swift).
-struct DemoTrack {
+struct DemoTrack: Codable {
     let title: String
     let artist: String
     let artworkURL: URL
@@ -101,40 +101,6 @@ struct DemoTrack {
 
 }
 
-/// Old queue snapshots can still carry the prototype's media URLs. Codable
-/// ignores those keys because streams now resolve from bvid and cid.
-extension DemoTrack: Codable {
-    private enum CodingKeys: String, CodingKey { case title, artist, artworkURL, lyrics, lyricsTranslation, bilibiliURL, bvid, cid, duration, version }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        title = try c.decode(String.self, forKey: .title)
-        artist = try c.decode(String.self, forKey: .artist)
-        // 历史 worker/缓存快照可能存 http:// 或 //i0.hdslb.com 形状; 统一升
-        // https——ATS 拦明文 http, 不归一真机封面永远空, URLCache 也救不了。
-        let picText = try c.decode(String.self, forKey: .artworkURL)
-        artworkURL = BiliSearch.httpsPic(picText) ?? URL(string: picText) ?? URL(string: "about:blank")!
-        lyrics = try c.decode([LyricLine].self, forKey: .lyrics)
-        // Pre-translation caches lack the key; decodeIfPresent keeps them
-        // loading (one missing key must not sink the restored queue).
-        lyricsTranslation = try c.decodeIfPresent([LyricLine].self, forKey: .lyricsTranslation) ?? []
-        bilibiliURL = try c.decode(URL.self, forKey: .bilibiliURL)
-        bvid = try c.decode(String.self, forKey: .bvid)
-        cid = try c.decode(UInt64.self, forKey: .cid)
-        duration = try c.decode(Double.self, forKey: .duration)
-        // Pre-badge caches lack the key; decodeIfPresent keeps them loading
-        // (the strict-decode lesson: one missing key must not sink the
-        // whole restored queue into the sample fallback).
-        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
-    }
-
-}
-
-// Old snapshots used a file name as an ID. Ignore those references without touching the files.
-private func isLegacyFileID(_ id: String) -> Bool {
-    id.hasPrefix("local:")
-}
-
 /// Local playback is the only source of increments. Sync compares device
 /// counts with the server without importing plays from other devices.
 enum LocalPlayCounter {
@@ -157,7 +123,7 @@ enum LocalPlayCounter {
     static func counts(defaults: UserDefaults = .standard) -> [String: Int] {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var tally: [String: Int] = [:]
-        for (bvid, value) in raw where !isLegacyFileID(bvid) {
+        for (bvid, value) in raw {
             if let n = value as? Int { tally[bvid] = n }
             else if let n = value as? NSNumber { tally[bvid] = n.intValue }
         }
@@ -550,7 +516,7 @@ enum LocalLikeStore {
 
     /// 有序读：新赞在前，防御外界写坏的空串条目不落行。
     static func ordered(defaults: UserDefaults = .standard) -> [String] {
-        (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty && !isLegacyFileID($0) }
+        (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty }
     }
 
     /// Matches sequential likes (last selected first), with one write per key.
@@ -864,7 +830,7 @@ enum LocalAliasStore {
 
     static func all(defaults: UserDefaults = .standard) -> [String: String] {
         (defaults.object(forKey: storageKey) as? [String: String] ?? [:])
-            .filter { !$0.key.isEmpty && !isLegacyFileID($0.key) && !$0.value.isEmpty }
+            .filter { !$0.key.isEmpty && !$0.value.isEmpty }
     }
 
     /// 清空(测试入口防御用)。
@@ -1435,7 +1401,7 @@ enum LocalPlaylistStore {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var lists: [String: [String]] = [:]
         for (name, value) in raw {
-            if let bvids = value as? [String] { lists[name] = bvids.filter { !isLegacyFileID($0) } }
+            if let bvids = value as? [String] { lists[name] = bvids }
         }
         return lists
     }
@@ -1753,7 +1719,7 @@ enum PlaylistBackup {
         var added = 0
         for entry in payload.playlists {
             let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let bvids = entry.bvids.filter { !$0.isEmpty && !isLegacyFileID($0) }
+            let bvids = entry.bvids.filter { !$0.isEmpty }
             guard !name.isEmpty, !bvids.isEmpty else { continue }
             if LocalPlaylistStore.playlists(defaults: defaults).contains(where: { $0.name == name }) {
                 let joined = LocalPlaylistStore.append(bvids: bvids, name: name, identity: identity, defaults: defaults)
@@ -2427,7 +2393,7 @@ enum LocalLibraryStore {
 
     static func load() -> [DemoTrack]? {
         guard let data = try? Data(contentsOf: file) else { return nil }
-        return try? JSONDecoder().decode([DemoTrack].self, from: data).filter { !isLegacyFileID($0.bvid) }
+        return try? JSONDecoder().decode([DemoTrack].self, from: data)
     }
 
     static func save(_ tracks: [DemoTrack]) {
@@ -2447,13 +2413,11 @@ enum LocalQueueStore {
         let tracks: [DemoTrack]
         let index: Int
         let shuffledOrder: [Int]?
-        let id: String?
+        let id: String
     }
 
     static let snapshotKey = "local_queue_snapshot"
     static let cursorKey = "local_queue_cursor"
-    static let tracksKey = "local_queue_tracks"
-    static let indexKey = "local_queue_index"
 
     /// feat 262: where the running queue came from (playlist name),
     /// recorded at takeover so the player can name its source. Every
@@ -2473,49 +2437,20 @@ enum LocalQueueStore {
     }
 
     static func load(defaults: UserDefaults = .standard) -> Snapshot? {
-        if let record = defaults.dictionary(forKey: snapshotKey) {
-            guard let id = record["id"] as? String, let tracks = decode(record["tracks"] as? Data) else { return nil }
-            let cursor = defaults.dictionary(forKey: cursorKey)
-            // A cursor written for the previous queue cannot select a row in its replacement.
-            let matchingIndex = cursor?["id"] as? String == id ? cursor?["index"] as? Int : nil
-            let index = matchingIndex ?? (record["index"] as? Int ?? 0)
-            let order = record["shuffle"] as? [Int]
-            let validOrder: [Int]? = order.flatMap { values in
-                values.count == tracks.count && Set(values) == Set(tracks.indices) ? values : nil
-            }
-            return restore(tracks, index: index, order: validOrder, id: id, defaults: defaults)
-        }
-        guard let tracks = decode(defaults.data(forKey: tracksKey)) else { return nil }
-        return restore(tracks, index: defaults.integer(forKey: indexKey), order: nil, id: nil, defaults: defaults)
-    }
+        guard let record = defaults.dictionary(forKey: snapshotKey),
+              let id = record["id"] as? String,
+              let data = record["tracks"] as? Data,
+              let tracks = try? JSONDecoder().decode([DemoTrack].self, from: data),
+              let start = record["index"] as? Int else { return nil }
 
-    private static func restore(_ tracks: [DemoTrack], index: Int, order: [Int]?, id: String?,
-                                defaults: UserDefaults) -> Snapshot? {
-        let current = tracks.indices.contains(index) ? index : 0
-        guard tracks.contains(where: { isLegacyFileID($0.bvid) }) else {
-            return Snapshot(tracks: tracks, index: current, shuffledOrder: order, id: id)
+        let cursor = defaults.dictionary(forKey: cursorKey)
+        let selected = cursor?["id"] as? String == id ? cursor?["index"] as? Int : nil
+        let index = selected ?? start
+        guard tracks.indices.contains(index) else { return nil }
+        let order: [Int]? = (record["shuffle"] as? [Int]).flatMap { values in
+            values.count == tracks.count && Set(values) == Set(tracks.indices) ? values : nil
         }
-        // Remap by queue position so duplicate tracks stay distinct. Future cursor
-        // writes must refer to the shortened snapshot, never the original indices.
-        let kept = tracks.indices.filter { !isLegacyFileID(tracks[$0].bvid) }
-        guard !kept.isEmpty else {
-            for key in [snapshotKey, cursorKey, tracksKey, indexKey, originKey] {
-                defaults.removeObject(forKey: key)
-            }
-            return nil
-        }
-        let offsets = Dictionary(uniqueKeysWithValues: zip(kept, kept.indices))
-        let rows = kept.map { tracks[$0] }
-        let next = kept.firstIndex { $0 >= current } ?? 0
-        let shuffled = order.map { indices in indices.compactMap { offsets[$0] } }
-        let newID = save(tracks: rows, index: next, shuffledOrder: shuffled, defaults: defaults)
-        return Snapshot(tracks: rows, index: next, shuffledOrder: shuffled, id: newID)
-    }
-
-    private static func decode(_ data: Data?) -> [DemoTrack]? {
-        guard let data, let tracks = try? JSONDecoder().decode([DemoTrack].self, from: data),
-              !tracks.isEmpty else { return nil }
-        return tracks
+        return Snapshot(tracks: tracks, index: index, shuffledOrder: order, id: id)
     }
 
     @discardableResult
@@ -2525,10 +2460,6 @@ enum LocalQueueStore {
         var snapshot: [String: Any] = ["id": id, "tracks": data, "index": index]
         if let shuffledOrder { snapshot["shuffle"] = shuffledOrder }
         defaults.set(snapshot, forKey: snapshotKey)
-        if defaults.object(forKey: tracksKey) != nil {
-            defaults.removeObject(forKey: tracksKey)
-            defaults.removeObject(forKey: indexKey)
-        }
         return id
     }
 
@@ -2682,7 +2613,7 @@ enum LocalPlayHistory {
     static func all(defaults: UserDefaults = .standard) -> [String: Double] {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var tally: [String: Double] = [:]
-        for (bvid, value) in raw where !isLegacyFileID(bvid) {
+        for (bvid, value) in raw {
             if let n = value as? Double { tally[bvid] = n }
             else if let n = value as? Int { tally[bvid] = Double(n) }
             else if let n = value as? NSNumber { tally[bvid] = n.doubleValue }

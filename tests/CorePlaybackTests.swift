@@ -3353,16 +3353,9 @@ struct CorePlaybackTests {
         precondition(TrackVersion(raw: "instrumental") == nil, "unknown spellings render no badge")
         precondition(TrackVersion(raw: nil) == nil)
 
-        // Queue cache round-trip: the badge survives a save/restore, and a
-        // snapshot written before the field existed restores without it —
-        // one missing key must not sink the restored queue into the sample.
         let data = try! JSONEncoder().encode(DemoTrack.bilibiliSample)
         let restored = try! JSONDecoder().decode(DemoTrack.self, from: data)
         precondition(restored.version == "remix", "the cache round-trips the release form")
-        var blob = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-        blob.removeValue(forKey: "version")
-        let oldCache = try! JSONDecoder().decode(DemoTrack.self, from: JSONSerialization.data(withJSONObject: blob))
-        precondition(oldCache.version == "", "pre-badge caches restore with no badge, not a crash")
     }
 
     /// Play history (LocalPlayHistory): re-recording a bvid bumps it back
@@ -3931,11 +3924,6 @@ struct CorePlaybackTests {
         precondition(bySeconds[0] == "Even a match made in heaven", "the first line translates")
         precondition(bySeconds.count == sample.lyricsTranslation.count, "no timestamp collides")
 
-        // A queue snapshot written before this feature lacks the key; the
-        // decode must yield an empty translation, not a fallback.
-        let legacyJSON = #"{"title":"T","artist":"A","artworkURL":"https://example.com/a.jpg","lyrics":[{"time":"0:05","text":"嗨"}],"bilibiliURL":"https://www.bilibili.com/video/BV1x","bvid":"BV1x","cid":1,"duration":100,"playCount":0,"version":""}"#
-        let legacy = try! JSONDecoder().decode(DemoTrack.self, from: Data(legacyJSON.utf8))
-        precondition(legacy.lyricsTranslation.isEmpty, "a pre-translation snapshot decodes without the key")
         let roundTrip = try! JSONDecoder().decode(DemoTrack.self, from: try! JSONEncoder().encode(sample))
         precondition(roundTrip.lyricsTranslation.map(\.text) == sample.lyricsTranslation.map(\.text),
                      "translation lines survive the queue round-trip")
@@ -5827,17 +5815,6 @@ struct CorePlaybackTests {
         precondition(LocalQueueStore.load(defaults: defaults) == nil, "no queue stored yet")
 
         let track = DemoTrack.bilibiliSample
-        let encoded = try! JSONEncoder().encode(track)
-        var legacy = try! JSONSerialization.jsonObject(with: encoded) as! [String: Any]
-        legacy["audioURL"] = "https://example.com/old-demo.mp3"
-        legacy["videoURL"] = "https://example.com/old-demo.mp4"
-        legacy.removeValue(forKey: "version")
-        defaults.set(try! JSONSerialization.data(withJSONObject: [legacy]), forKey: LocalQueueStore.tracksKey)
-        defaults.set(-3, forKey: LocalQueueStore.indexKey)
-        let old = LocalQueueStore.load(defaults: defaults)
-        precondition(old?.tracks.first?.bvid == track.bvid && old?.tracks.first?.version == "", "legacy queues still reopen")
-        precondition(old?.index == 0, "a negative legacy index clamps to zero")
-
         let id = LocalQueueStore.save(tracks: [track, track], index: 1, shuffledOrder: [1, 0], defaults: defaults)!
         let snapshot = LocalQueueStore.load(defaults: defaults)
         let restored = snapshot?.tracks ?? []
