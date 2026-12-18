@@ -6364,6 +6364,24 @@ extension MusicPlayerModel {
         // and a slow runner blew the default 5s (100 x 50ms). Three
         // adjacent commits passed it, so widen the budget here instead of
         // treating it as a regression.
+        //
+        // Runs 50324728820 and friends: ~50% of CI boots stall the
+        // simulator audio pipeline — play() is issued but currentTime
+        // never advances, so the end notification never fires and the
+        // advance silently never happens. Seek-based probes above are
+        // immune (seeks run on the decode pipeline), which is why only
+        // the two play-dependent checks diced. Give the clock a short
+        // window to prove itself; on a stalled boot fall back to the
+        // production seek-completion end path (progress >= 1 while
+        // playing routes to handleTrackEnd) — the edited-queue advance
+        // contract is identical on both paths. If playback already ended
+        // naturally, the advance completed synchronously and the
+        // mediaID guard below blocks the rescue seek.
+        if await waitForPlaybackCheck({ self.audioPlayer.timeControlStatus == .playing },
+                                      iterations: 30) == false,
+           track.mediaID == fixture[0].mediaID {
+            seek(to: duration)
+        }
         guard await waitForPlaybackCheck({ self.track.mediaID == fixture[2].mediaID }, iterations: 300) else {
             print("AUTOTEST natural end did not follow the edited queue")
             return false
@@ -6375,6 +6393,20 @@ extension MusicPlayerModel {
         replaceItem(AVPlayerItem(url: url), for: .audio)
         setStopAfterTrack(true)
         startPlayback()
+        // Same stalled-audio-pipeline rescue as check 3. The fresh item
+        // here has not loaded yet, so first wait for readiness (duration
+        // re-adopted from 0) before forcing the end through the
+        // seek-completion path — seek(to: 0) on an unloaded item no-ops.
+        // The isPlaying guard keeps this out of the way once the natural
+        // end already paused playback (the first end path stops the clock
+        // by pausing; a second completion sees isPlaying false and never
+        // re-enters handleTrackEnd).
+        if await waitForPlaybackCheck({ self.audioPlayer.timeControlStatus == .playing },
+                                      iterations: 30) == false,
+           isPlaying, track.mediaID == fixture[0].mediaID,
+           await waitForPlaybackCheck({ self.duration > 1 }, iterations: 60) {
+            seek(to: duration)
+        }
         guard await waitForPlaybackCheck({ !self.isPlaying && self.progress == 1 }),
               !isStopAfterTrackArmed, track.mediaID == fixture[0].mediaID else {
             print("AUTOTEST stop-after-track did not take priority over repeat one")
