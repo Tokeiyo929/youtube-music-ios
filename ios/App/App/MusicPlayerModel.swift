@@ -291,15 +291,9 @@ final class MusicPlayerModel {
     var isLyricCardPresented = false
     var repeatMode: RepeatMode = .all
     private(set) var isShuffle = false
-    /// 自动连播 (YouTube Music's Start radio): when repeat-off reaches the
-    /// queue end, related videos extend the queue and playback rolls on.
     private(set) var isRadioOn = false
-    /// feat 261: the seed track's display title captured at arm time —
-    /// the playing-from row names its source. nil keeps the bare caption
-    /// (pre-261 installs, an empty-queue arm, or radio off).
+    /// Source of the last batch added to this queue by autoplay.
     private(set) var radioSeedTitle: String?
-    // feat 262: where the queue came from, read back at launch so the
-    // origin row survives a restart the same way the queue does.
     private(set) var queueOrigin: String?
     /// Bvids the radio tail appended, so the supermix pool can still count
     /// discovery-only tracks that have no local like/count/recency signal.
@@ -2417,8 +2411,9 @@ final class MusicPlayerModel {
             LocalPlaybackModeStore.save(shuffle: shuffle)
         }
         replaceQueue(with: rows, at: index, shuffled: order)
-        // feat 262: every committed takeover overwrites the origin —
-        // nil clears it rather than keeping the previous source's label.
+        radioLoad?.task.cancel()
+        radioLoad = nil
+        setRadioSeed(nil)
         queueOrigin = origin
         LocalQueueStore.saveOrigin(origin)
         if keepPlaying {
@@ -2630,10 +2625,8 @@ final class MusicPlayerModel {
     }
 
     private func relatedSuggestions(_ rows: [BiliRelatedRow], excluding existing: Set<String>) -> [BiliRelatedRow] {
-        let admitted = PlaybackState.playlistSuggestionAdmissions(
-            bvids: rows.map(\.item.bvid), existing: existing, queued: Set(queue.map(\.bvid)))
-        var remaining = Set(admitted)
-        return rows.filter { remaining.remove($0.item.bvid) != nil }
+        PlaybackState.recommendations(rows, excluding: existing.union(queue.map(\.bvid)),
+                                      limit: 8, bvid: \.item.bvid)
     }
 
     /// feat 130：shelf 单行入单。走 addTracksToPlaylist 同一条入单链
@@ -5719,25 +5712,17 @@ final class MusicPlayerModel {
         }
     }
 
-    // MARK: 自动连播 (YouTube Music's Start radio)
+    // MARK: 自动连播
 
-    /// The toggle mirrors the overflow-menu item: persisted, and turning it
-    /// on immediately seeds the queue tail so the next track end has
-    /// something to advance into. Turning it off is inert — the queue stays.
+    private func setRadioSeed(_ title: String?) {
+        guard title != radioSeedTitle else { return }
+        radioSeedTitle = title
+        LocalRadioStore.saveSeedTitle(title)
+    }
+
     func setRadio(on: Bool) {
         guard isRadioOn != on else { return }
         isRadioOn = on
-        // feat 261: arm records the seed track's display title (queue.tail
-        // is what the extension actually grows from); disarm drops it so
-        // the next arm re-records fresh.
-        radioSeedTitle = on ? queue.last.map { displayName(for: $0) } : nil
-        LocalRadioStore.saveSeedTitle(radioSeedTitle)
-        // feat 262: the radio row owns the source line while radio is
-        // armed; a plain origin would fight it, so the arm drops it.
-        if on {
-            queueOrigin = nil
-            LocalQueueStore.saveOrigin(nil)
-        }
         LocalRadioStore.save(on)
         note("radio \(on ? "on" : "off")")
         if on {
@@ -5749,6 +5734,7 @@ final class MusicPlayerModel {
         } else {
             radioLoad?.task.cancel()
             radioLoad = nil
+            setRadioSeed(nil)
         }
     }
 
@@ -5774,7 +5760,7 @@ final class MusicPlayerModel {
     }
 
     private func extendQueueWithRadio() async {
-        guard isRadioOn, let source = queue.last else { return }
+        guard isRadioOn else { return }
         let revision = queueRevision
         if let radioLoad, radioLoad.revision == revision {
             await radioLoad.task.value
@@ -5782,34 +5768,33 @@ final class MusicPlayerModel {
         }
 
         radioLoad?.task.cancel()
+        let source = queue[shuffledOrder?.last ?? queue.endIndex - 1]
         let id = UUID()
         let task = Task {
             defer { if radioLoad?.id == id { radioLoad = nil } }
-            await loadRadioTracks(from: source.bvid, revision: revision)
+            await loadRadioTracks(from: source, revision: revision)
         }
         radioLoad = (id, revision, task)
         await task.value
     }
 
-    private func loadRadioTracks(from bvid: String, revision: Int) async {
+    private func loadRadioTracks(from source: DemoTrack, revision: Int) async {
         let client = BiliDirectClient.shared
-        guard let archives = try? await client.radioArchives(bvid: bvid) else {
+        guard let archives = try? await client.radioArchives(bvid: source.bvid) else {
             if !Task.isCancelled, queueRevision == revision { note("radio fetch failed") }
             return
         }
         guard !Task.isCancelled, isRadioOn, queueRevision == revision else { return }
 
-        let admitted = Set(PlaybackState.radioAdmissions(
-            bvids: archives.compactMap(\.bvid), queued: Set(queue.map(\.bvid))
-        ))
-        var seen: Set<String> = []
-        let candidates = archives.compactMap { archive -> (BiliRelated.Archive, BiliSearchItem)? in
-            guard let item = archive.item, admitted.contains(item.bvid),
-                  seen.insert(item.bvid).inserted else { return nil }
+        let songs = archives.compactMap { archive -> (archive: BiliRelated.Archive, item: BiliSearchItem)? in
+            // A multi-part video belongs on a playlist page, not in a single song slot.
+            guard !archive.isMultipart, let item = archive.item else { return nil }
             return (archive, item)
         }
+        let candidates = PlaybackState.recommendations(songs, excluding: Set(queue.map(\.bvid)),
+                                                       limit: 5, bvid: { $0.item.bvid })
         var fresh: [DemoTrack] = []
-        for (archive, item) in candidates.prefix(5) {
+        for (archive, item) in candidates {
             guard !Task.isCancelled, queueRevision == revision else { return }
             if let cid = await client.radioCID(for: archive) {
                 fresh.append(Self.searchTrack(item, cid: cid))
@@ -5820,6 +5805,7 @@ final class MusicPlayerModel {
             note("radio found nothing new")
             return
         }
+        setRadioSeed(displayName(for: source))
         radioBvids.formUnion(fresh.map(\.bvid))
         rememberTracks(fresh)
         insertQueueRows(fresh)

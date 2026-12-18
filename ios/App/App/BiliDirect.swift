@@ -963,6 +963,7 @@ enum BiliRelated {
         let duration: Int?
         let pic: String?
         private let cid: CID?
+        private let videos: Int?
         private let owner: Owner?
         private let stat: Stat?
 
@@ -978,6 +979,7 @@ enum BiliRelated {
             )
         }
 
+        var isMultipart: Bool { (videos ?? 1) > 1 }
         var playbackCID: UInt64? { cid?.value }
     }
 

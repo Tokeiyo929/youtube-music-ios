@@ -3754,29 +3754,21 @@ struct CorePlaybackTests {
         precondition(!minted.isEmpty && minted.hasSuffix("infoc"), "the minted cookie carries the site suffix")
         precondition(LocalBuvidStore.ensure(defaults: defaults) == minted, "the cookie is stable for the install's lifetime")
 
-        // The admission gate: queued candidates drop out in order, the
-        // clean ones keep their related-list ranking, and overlapping
-        // exclusions don't resurrect.
         let relatedBvids = ["BVR1", "BVQ", "BVR2", "BVD", "BVR3"]
-        let admissions = PlaybackState.radioAdmissions(
-            bvids: relatedBvids, queued: ["BVQ"])
+        let admissions = PlaybackState.recommendations(relatedBvids, excluding: ["BVQ"], limit: 5, bvid: \.self)
         precondition(admissions == ["BVR1", "BVR2", "BVD", "BVR3"], "queued candidates never queue, order survives")
-        precondition(PlaybackState.radioAdmissions(bvids: relatedBvids, queued: []).count == 5, "nothing excluded, everything admits")
-        precondition(PlaybackState.radioAdmissions(bvids: ["BVD"], queued: ["BVD"]) == [], "a queued bvid still drops out")
+        precondition(PlaybackState.recommendations(relatedBvids, excluding: [], limit: 5, bvid: \.self).count == 5, "nothing excluded, everything admits")
+        precondition(PlaybackState.recommendations(["BVD"], excluding: ["BVD"], limit: 5, bvid: \.self) == [], "a queued bvid still drops out")
     }
 
-    /// feat 130 歌单推荐补全：详情页「猜你想加入」shelf 的准入漏斗。
-    /// 两面剔除沿 radioAdmissions 同一语义（歌单已有/队列已有都不再
-    /// "推荐"回来），shelf 特有的两条：同 bvid 只留首条、漏斗出口
-    /// 截到 limit；limit 非正整面空。
     static func playlistSuggestionAdmissionsChecks() {
         let candidates = ["BVS1", "BVS2", "BVS1", "BVS3", "BVS2", "BVS4", "BVS5", "BVS6", "BVS7", "BVS8", "BVS9"]
-        let admissions = PlaybackState.playlistSuggestionAdmissions(
-            bvids: candidates, existing: ["BVS3"], queued: ["BVS4"], limit: 8)
+        let admissions = PlaybackState.recommendations(
+            candidates, excluding: ["BVS3", "BVS4"], limit: 8, bvid: \.self)
         precondition(admissions == ["BVS1", "BVS2", "BVS5", "BVS6", "BVS7", "BVS8", "BVS9"], "excluded and duplicate candidates drop, admitted order survives")
-        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], limit: 3) == ["BVS1", "BVS2", "BVS3"], "the shelf truncates to the limit after dedupe")
-        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: candidates, existing: [], queued: [], limit: 0) == [], "a zero limit shelves nothing")
-        precondition(PlaybackState.playlistSuggestionAdmissions(bvids: [], existing: [], queued: [], limit: 8) == [], "no candidates shelves nothing")
+        precondition(PlaybackState.recommendations(candidates, excluding: [], limit: 3, bvid: \.self) == ["BVS1", "BVS2", "BVS3"], "the shelf truncates to the limit after dedupe")
+        precondition(PlaybackState.recommendations(candidates, excluding: [], limit: 0, bvid: \.self) == [], "a zero limit shelves nothing")
+        precondition(PlaybackState.recommendations([], excluding: [], limit: 8, bvid: \.self) == [], "no candidates shelves nothing")
     }
 
     /// feat 136 合集存为歌单 (LocalPlaylistStore.uniqueName)：空闲名原样

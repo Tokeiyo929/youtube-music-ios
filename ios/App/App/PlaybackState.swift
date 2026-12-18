@@ -710,30 +710,16 @@ struct PlaybackState {
         return farthest / duration
     }
 
-    /// The admission gate for radio candidates: a related track joins the
-    /// queue tail only when it is not already queued. Order-preserving so
-    /// the related list's recommendation ranking survives the filter. Pure
-    /// so the core test layer pins it.
-    static func radioAdmissions(bvids: [String], queued: Set<String>) -> [String] {
-        bvids.filter { !queued.contains($0) }
-    }
-
-    /// feat 130 歌单推荐补全（YTM 的 "Suggest songs for this playlist"）：
-    /// 相关推荐候选进详情页「猜你想加入」shelf 的准入漏斗。同 bvid 只留
-    /// 首条；已在歌单/已在队列两面剔除——歌单自己的行与用户刚入队的行
-    /// 不该再被"推荐"回来；然后截到 limit。保序：relatedVideos 的推荐
-    /// 排位穿过漏斗存活。Pure so the core test layer pins it.
-    static func playlistSuggestionAdmissions(bvids: [String], existing: Set<String>, queued: Set<String>, limit: Int = 8) -> [String] {
-        guard limit > 0 else { return [] }
-        var seen: Set<String> = []
-        var out: [String] = []
-        for bvid in bvids {
-            guard seen.insert(bvid).inserted else { continue }
-            guard !existing.contains(bvid), !queued.contains(bvid) else { continue }
-            out.append(bvid)
-            if out.count >= limit { break }
+    /// Keep the first eligible occurrence in recommendation order.
+    static func recommendations<Row>(_ rows: [Row], excluding: Set<String>, limit: Int,
+                                     bvid: (Row) -> String) -> [Row] {
+        var seen = excluding
+        var result: [Row] = []
+        for row in rows {
+            if result.count == limit { break }
+            if seen.insert(bvid(row)).inserted { result.append(row) }
         }
-        return out
+        return result
     }
 
     /// feat 54 关注歌手（YTM 的订阅频道 → 曲库"我的关注"筛选）：queue
@@ -816,11 +802,6 @@ struct PlaybackState {
         return overlap == count ? "\(base)(全部已在队列)" : "\(base)(\(overlap) 首已在队列)"
     }
 
-    /// feat 261's playing-from caption (YTM 的 "Playing from" 对应物):
-    /// the radio row grows the seed track's title — 接续播放中 · 〈title〉.
-    /// A nil/blank seed keeps nil so pre-261 persisted state (a bool-only
-    /// store) and a queue-less arm render the bare caption exactly as
-    /// before. Pure so the core test layer pins the wording.
     static func radioSourceCaption(seedTitle: String?) -> String? {
         let trimmed = (seedTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }

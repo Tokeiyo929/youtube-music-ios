@@ -637,16 +637,11 @@ struct MusicHomeView: View {
                     }
                 }
             }
-            // 接续播放运行态（YTM "Playing from" 的对应物）：radio on 时多
-            // 一行来源指示，右侧 xmark 一键关接续——setRadio(on: false)
-            // 状态层早就在（1810 行），此前 UI 零显示、开关无处可按。
             if player.isRadioOn {
                 HStack(spacing: 4) {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.caption2)
                         .foregroundStyle(PlayerStyle.muted)
-                    // feat 261: the row names its source once a seed was
-                    // recorded; nil keeps the pre-261 bare caption.
                     Text(PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) ?? "接续播放中")
                         .font(.caption)
                         .foregroundStyle(PlayerStyle.muted)
@@ -665,8 +660,6 @@ struct MusicHomeView: View {
                     }
                 }
             }
-            // feat 262: 队列来源行——非电台态时点名队列来源 (YTM "Playing
-            // from" 的第二张脸); origin nil/空白整行不渲染, 不编造。
             else if let caption = PlaybackState.queueOriginCaption(origin: player.queueOrigin) {
                 HStack(spacing: 4) {
                     Image(systemName: "music.note.list")
