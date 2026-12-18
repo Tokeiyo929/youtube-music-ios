@@ -13,9 +13,7 @@ enum PlayerSheet: Identifiable {
     /// feat 267 播放页相关歌曲：now-playing 的 related 面（歌词钮旁的
     /// 「相关」钮是唯一入口）。
     case related
-    case history, liked, favoritesImport, artists, stats
-    /// feat 214 我的关注列表页：54 的本地关注集合第一次有了列举面。
-    case followings
+    case history, liked, favoritesImport, stats
     /// feat 216 单曲别名管理页：别名 store 唯一出口在队列行菜单，这里
     /// 给列举面（改名/恢复原名在此页发生）。
     case aliases
@@ -29,7 +27,6 @@ enum PlayerSheet: Identifiable {
     /// ——正常 push 页借 DEBUG case 呈现）。
     case playlistsPage
     #endif
-    case artist(String)
     /// feat 119 Spotlight 曲库索引: a system-search hit on an indexed
     /// playlist row opens its detail page here — the same host
     /// playerDetailSheet gives the queue-family page sheets.
@@ -55,16 +52,13 @@ enum PlayerSheet: Identifiable {
         case .history: "history"
         case .liked: "liked"
         case .favoritesImport: "favoritesImport"
-        case .artists: "artists"
         case .stats: "stats"
-        case .followings: "followings"
         case .aliases: "aliases"
         case .favSyncs: "favSyncs"
         #if DEBUG
         case .fixturePlaylist: "fixturePlaylist"
         case .playlistsPage: "playlistsPage"
         #endif
-        case let .artist(name): "artist-\(name)"
         case let .playlist(name): "playlist-\(name)"
         case let .spaceVideos(name, mid): "spaceVideos-\(name)-\(mid ?? 0)"
         case .season: "season"
@@ -491,7 +485,6 @@ final class MusicPlayerModel {
         trackAliases = LocalAliasStore.all()
         playlistCovers = LocalPlaylistCoverStore.all()
         playlistSortKeys = LocalPlaylistSortStore.all()
-        followedArtists = LocalFollowedArtistStore.followedArtists()
         favoriteComments = LocalFavoriteCommentStore.records()
         recentBvids = LocalPlayHistory.recentBvids()
         lastPlayedTable = LocalPlayHistory.all()
@@ -600,14 +593,6 @@ final class MusicPlayerModel {
         guard showsRemainingClock != shown else { return }
         showsRemainingClock = shown
         note("remaining clock shown=" + String(shown))
-    }
-    /// feat 247 艺人页歌曲排序 (nil=库目录序 78 时代的原序); 会话态不持
-    /// 久, 排序 pill 与探针走同一 setArtistSongSort 真路径。
-    var artistSongSort: PlaybackState.LibrarySort?
-    func setArtistSongSort(_ sort: PlaybackState.LibrarySort?) {
-        guard artistSongSort != sort else { return }
-        artistSongSort = sort
-        note("artist song sort=" + (sort?.rawValue ?? "nil"))
     }
     /// feat 249 合集详情页歌曲排序: 与 247/248 同族 nil=原序, 会话态不持久。
     var seasonSongSort: PlaybackState.LibrarySort?
@@ -1086,10 +1071,6 @@ final class MusicPlayerModel {
             // 路由的 playlist 分支——歌单详情 sheet 由 store 域按名解析,
             // 匹配不到是既有呈现语义, URL 层不加防。
             presentedSheet = .playlist(name)
-        case .openArtist(let name):
-            // feat 158 艺人深链: 落点同艺人行的 .artist sheet——匹配不到
-            // 的艺人是既有呈现语义, URL 层不加防。
-            presentedSheet = .artist(name)
         case .openSeason(let bvid):
             // feat 159 合集深链: 落点同货架行点开的 .season sheet——但
             // 合集没有本地目录, bvid 落 view 抓取(138 点开通路同一入口,
@@ -1282,7 +1263,7 @@ final class MusicPlayerModel {
     }
 
     /// Likes and play counts belong to a video. Downloads belong to one part.
-    func visibleLibraryIndices(query: String = "", likedOnly: Bool = false, followedOnly: Bool = false,
+    func visibleLibraryIndices(query: String = "", likedOnly: Bool = false,
                                downloadedOnly: Bool = false, sort: PlaybackState.LibrarySort = .title) -> [Int] {
         return PlaybackState.libraryVisibleIndices(
             rows: libraryTracks.enumerated().map { index, track in
@@ -1292,10 +1273,8 @@ final class MusicPlayerModel {
             counts: sort == .plays ? playCounts : [:],
             recentBvids: sort == .recent ? recentBvids : [],
             likedBvids: likedOnly ? likedBvids : [],
-            followedArtists: followedOnly ? followedArtists : [],
             query: query,
             likedOnly: likedOnly,
-            followedOnly: followedOnly,
             sort: sort,
             downloadedOnly: downloadedOnly,
             isDownloaded: { index in audioCache.contains(libraryTracks[index]) }
@@ -1436,34 +1415,6 @@ final class MusicPlayerModel {
 
     func playHistoryAll(_ tracks: [DemoTrack], shuffle: Bool) async {
         await playTracks(tracks, shuffle: shuffle, origin: shuffle ? "历史随机播放" : "历史播放")
-    }
-
-    // MARK: feat 220 相似歌手 shelf (YTM 的 "Fans might also like")
-    /// The artist page's similar-artist rows: playlist co-membership and
-    /// same-day co-listening around this artist, folded once per evidence
-    /// unit. Names come from the library mirror (history-only tracks carry
-    /// no artist and stay out), and the blocked filter folds case — the
-    /// store keeps original spellings, so lowercasing happens here.
-    func similarArtistRows(for name: String) -> [PlaybackState.SimilarArtistRow] {
-        let artistByBvid = Dictionary(
-            libraryTracks.map { ($0.bvid, $0.artist) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let playlistArtists = playlists.map { playlist in
-            (name: playlist.name, artists: playlist.bvids.compactMap { artistByBvid[$0] })
-        }
-        var dayBuckets: [Date: [String]] = [:]
-        let calendar = Calendar.current
-        for (bvid, epoch) in lastPlayedTable {
-            guard let artist = artistByBvid[bvid] else { continue }
-            let day = calendar.startOfDay(for: Date(timeIntervalSince1970: epoch))
-            dayBuckets[day, default: []].append(artist)
-        }
-        return PlaybackState.similarArtistRows(
-            seed: name,
-            playlists: playlistArtists,
-            dayArtistSets: Array(dayBuckets.values)
-        )
     }
 
     /// Local playlists (YouTube Music's Save to playlist): the observed
@@ -2030,24 +1981,6 @@ final class MusicPlayerModel {
         return PlaybackState.playlistShareText(name: name, rows: rows)
     }
 
-    /// The artist page's plain-text export (feat 158): the artist's own
-    /// rows in catalog order under the playlist share's layout — the
-    /// playlist share's sibling, only the header's kind word differs.
-    func artistShareText(_ name: String) -> String {
-        let rows = artistIndices(name).map { (title: libraryTracks[$0].title, artist: libraryTracks[$0].artist) }
-        return PlaybackState.artistShareText(name: name, rows: rows)
-    }
-
-    /// The artist page's 复制链接 (feat 158): the outbound deep link
-    /// straight to the pasteboard with the copy toast — the playlist
-    /// copy's sibling one host over.
-    func copyArtistLink(_ name: String) {
-        let link = AppDeepLink.artist(name)
-        UIPasteboard.general.string = link.absoluteString
-        note("artist link copied: \(link)")
-        showAppendToast("链接已复制")
-    }
-
     /// The season's plain-text export (feat 159): the season's own rows
     /// in season order under the playlist share's layout — the artist
     /// share's sibling, only the header's kind word differs.
@@ -2367,30 +2300,6 @@ final class MusicPlayerModel {
         return summary
     }
 
-    /// The artist page's rows: catalog indices whose artist matches the
-    /// name case-insensitively, in catalog order.
-    func artistIndices(_ name: String) -> [Int] {
-        libraryTracks.indices.filter { libraryTracks[$0].artist.localizedCaseInsensitiveCompare(name) == .orderedSame }
-    }
-
-    /// feat 247 艺人页歌曲排序: artistIndices 的排序视图——nil 保持库目
-    /// 录序, 非 nil 走 artistSongRows 三维 (计数/最近播放取全库真源)。
-    func artistSongIndices(_ name: String) -> [Int] {
-        let base = artistIndices(name)
-        guard let sort = artistSongSort, !base.isEmpty else { return base }
-        let rows = base.enumerated().map { slot, index in
-            (index: slot, title: displayName(for: libraryTracks[index]),
-             artist: libraryTracks[index].artist, duration: libraryTracks[index].duration)
-        }
-        let ordered = PlaybackState.artistSongRows(
-            rows: rows,
-            bvids: base.map { libraryTracks[$0].bvid },
-            counts: playCounts,
-            recentBvids: recentBvids,
-            sort: sort)
-        return ordered.map { base[$0] }
-    }
-
     /// feat 249 合集详情页歌曲排序: 与 artistSongIndices 同构 — season.items
     /// 本体不碰, 行数据取 entry.item (网络合集无库行, 计数/最近播放仍取
     /// 全库真源, bvid 对不上即零计数标题序)。
@@ -2408,35 +2317,6 @@ final class MusicPlayerModel {
             recentBvids: recentBvids,
             sort: sort)
         return ordered.map { base[$0] }
-    }
-
-    /// The artist page's 播放全部: the same queue takeover as a playlist.
-    func playArtist(_ name: String) async {
-        let indices = artistIndices(name)
-        guard !indices.isEmpty else {
-            note("artist \(name) empty in catalog")
-            return
-        }
-        await playLibrary(indices: indices)
-    }
-
-    /// The artist page's 随机播放: identical takeover with shuffle armed.
-    func playArtistShuffled(_ name: String) async {
-        if !isShuffle { toggleShuffle() }
-        await playArtist(name)
-    }
-
-    /// The artist page's 加入队列: the artist's own rows line up at the
-    /// queue's tail without touching playback, so the current song keeps
-    /// playing while the artist waits its turn. The indices snapshot into
-    /// track values first — they name positions in the pre-append queue.
-    func appendArtist(_ name: String) async {
-        let rows = artistIndices(name).map { libraryTracks[$0] }
-        guard !rows.isEmpty else {
-            note("artist \(name) empty in catalog")
-            return
-        }
-        appendToQueue(rows)
     }
 
     func acceptSpotlight(bvid: String, cid: UInt64? = nil, title: String, seekSeconds: Int? = nil) async {
@@ -2470,15 +2350,14 @@ final class MusicPlayerModel {
         let snapshot = SpotlightCatalog.Snapshot(
             tracks: tracks,
             playlists: playlists.map { ($0.name, $0.bvids.count) },
-            likedCount: likedBvids.count,
-            artists: PlaybackState.artistGroups(artists: tracks.map(\.artist)).map(\.name)
+            likedCount: likedBvids.count
         )
         SpotlightIndexer.indexCatalog(SpotlightCatalog.entries(snapshot))
     }
 
     /// feat 119 曲库全库索引的续播路由: a system-search hit routes by the
     /// kind prefix (SpotlightRoute) — plain bvids keep feat 94's
-    /// continuation semantics, while playlist/artist rows land on
+    /// continuation semantics, while playlist rows land on
     /// the same detail pages the library rows open. Unknown prefixes
     /// reject silently: Spotlight is an affordance, not a surface.
     func acceptSpotlightIdentifier(_ identifier: String, fallbackTitle: String) async {
@@ -2488,8 +2367,6 @@ final class MusicPlayerModel {
             await acceptSpotlight(bvid: bvid, title: fallbackTitle)
         case let .playlist(name):
             presentedSheet = .playlist(name)
-        case let .artist(name):
-            presentedSheet = .artist(name)
         }
     }
 
@@ -2625,16 +2502,6 @@ final class MusicPlayerModel {
     #if DEBUG
     var harnessQueueSearchHits: [BiliSearchItem]?
     #endif
-
-    /// The artist page's hero line (YTM's aggregate runtime): the
-    /// group's own "N 首 · X 分钟" spelled by queueSummary, which those
-    /// pages share with the queue title.
-    func runtimeSummary(_ indices: [Int]) -> String {
-        PlaybackState.queueSummary(
-            count: indices.count,
-            totalSeconds: indices.reduce(0) { $0 + libraryTracks[$1].duration }
-        )
-    }
 
     /// 每日混合's candidates: the pure mix over this queue from local
     /// signals, seeded by the calendar day so the order shifts daily.
@@ -2942,79 +2809,6 @@ final class MusicPlayerModel {
         downloadTracks(plan.map { queue[$0] })
     }
 
-    /// YouTube Music's subscribed channel (feat 54 关注歌手): flips an
-    /// artist's follow and reports the new state. Mirrors
-    /// LocalFollowedArtistStore so SwiftUI observes changes; the library's
-    /// 我的关注 filter and the artist-page chip both consult `followedArtists`.
-    @discardableResult
-    func toggleFollowedArtist(_ name: String) -> Bool {
-        let followed = LocalFollowedArtistStore.toggle(name)
-        followedArtists = LocalFollowedArtistStore.followedArtists()
-        if followed { Task { await resolveSubscriptionMid(for: name) } }
-        note("followed \(followed ? "on" : "off") \(name)")
-        return followed
-    }
-
-    /// feat 239 订阅新投稿检查轮：逐订阅拉一页 pubdate 投稿对照水位做
-    /// 增量——首拍（水位空）只登记不通知，新增聚合一条系统通知（通知是
-    /// 增强面，风控/网络失败静默跳过，与 138 货架并行可失败同姿态）。
-    /// 已取关的订阅靠关注集合过滤，不删快照（重关注水位连续）。
-    /// -autoSmoke/-autoTest 豁免：烟窗不做真网络检查也不打扰真账号
-    /// （170 安全门同门）。
-    @ObservationIgnored private var isRefreshingSubscriptionPosts = false
-
-    func refreshSubscriptionPosts() async {
-        guard !isRefreshingSubscriptionPosts else { return }
-        #if DEBUG
-        let args = ProcessInfo.processInfo.arguments
-        guard !args.contains("-autoSmoke"), !args.contains("-autoTest") else { return }
-        #endif
-        isRefreshingSubscriptionPosts = true
-        defer { isRefreshingSubscriptionPosts = false }
-        for name in LocalFollowedArtistStore.followedArtists().sorted() {
-            var record = LocalArtistSubscriptionStore.subscription(named: name)
-            if record == nil {
-                let users = (try? await BiliDirectClient.shared.searchUsers(keyword: name)) ?? []
-                guard let matched = users.first(where: { $0.name == name }) ?? users.first,
-                      matched.mid != 0 else { continue }
-                let fresh = ArtistSubscription(name: name, mid: matched.mid, lastSeenBvids: [])
-                LocalArtistSubscriptionStore.upsert(fresh)
-                record = fresh
-            }
-            guard let record else { continue }
-            let rows = (try? await BiliDirectClient.shared
-                .spaceVideos(mid: record.mid, order: "pubdate")) ?? []
-            // 空行集不动水位：网络失败(try? 归空)/风控「空成功」/零投稿
-            // 频道三者同形状不可分，只有行数>0 才碰水位——否则一次瞬时
-            // 失败清空水位，下一轮真投稿被首拍登记语义静默吞掉(gaia 空
-            // 成功同门教训)。
-            guard !rows.isEmpty else { continue }
-            let delta = ArtistNewPostPlan.delta(seen: Set(record.lastSeenBvids), rows: rows)
-            if !delta.newPosts.isEmpty {
-                let titles = delta.newPosts.prefix(3).map(\.title).joined(separator: "、")
-                DownloadNotifier.post(body: delta.newPosts.count == 1
-                                      ? "新投稿：\(titles)"
-                                      : "发布了 \(delta.newPosts.count) 个新投稿：\(titles)",
-                                      title: "「\(name)」订阅更新",
-                                      userInfo: [NewPostTapRoute.nameKey: name,
-                                                 NewPostTapRoute.midKey: record.mid])
-            }
-            LocalArtistSubscriptionStore.upsert(
-                ArtistSubscription(name: name, mid: record.mid, lastSeenBvids: delta.updatedSeen))
-        }
-    }
-
-    /// 关注动作的 mid 补录：fire-and-forget 搜索解析（读接口不写账
-    /// 号），成功即落快照（空水位=首拍）；失败静默，检查轮再补。
-    private func resolveSubscriptionMid(for name: String) async {
-        guard LocalArtistSubscriptionStore.subscription(named: name) == nil else { return }
-        let users = (try? await BiliDirectClient.shared.searchUsers(keyword: name)) ?? []
-        guard let matched = users.first(where: { $0.name == name }) ?? users.first,
-              matched.mid != 0 else { return }
-        LocalArtistSubscriptionStore.upsert(
-            ArtistSubscription(name: name, mid: matched.mid, lastSeenBvids: []))
-    }
-
     /// feat 192 收藏评论: snapshots one comment into the persisted
     /// favorites list (or removes it on a second toggle) and mirrors the
     /// store — the sheet's bookmark row and the favorites tab both read
@@ -3291,11 +3085,6 @@ final class MusicPlayerModel {
     /// SwiftUI observes changes; the detail page's sort menu reads the
     /// per-name key and falls back to .custom when the name is absent.
     private(set) var playlistSortKeys: [String: String] = [:]
-    /// feat 54 Followed artists (YTM's subscribed channels → the library's
-    /// 我的关注 filter): mirrors LocalFollowedArtistStore so SwiftUI
-    /// observes changes; the artist-page chip and the library filter both
-    /// read this set.
-    private(set) var followedArtists: Set<String> = []
     /// feat 192 收藏评论: mirrors LocalFavoriteCommentStore so SwiftUI
     /// observes the bookmark toggle — the comments sheet's favorites tab
     /// reads this snapshot, same contract as the mirrors above.
@@ -3463,17 +3252,6 @@ final class MusicPlayerModel {
             showAppendToast(toast)
         }
     }
-
-
-    // MARK: feat 220 相似歌手 shelf harness 键
-    /// harnessSimilarFire: 烟窗写入的「歌手名」，艺人页 onChange 消费走
-    /// 真路径 (相似歌手行点击的两行呈现态赋值同门——sheet-over-sheet
-    /// 打开该歌手页) 并回报 Fired=fire 串；Out: 页面 onAppear 把相似行
-    /// 清单回写「名字|证据|分」分号连接，fire 后重写反映消费后的行面。
-    /// fire 写入后同刻清空 (211 火种同门)。
-    var harnessSimilarFire = ""
-    var harnessSimilarOut = ""
-    var harnessSimilarFired = ""
 
 
     func seekToLyric(seconds: Double) {
@@ -4989,54 +4767,6 @@ final class MusicPlayerModel {
         print("HARNESS library letters restored"); fflush(stdout)
     }
 
-    /// Test-only library seed for 247-artist-sort: one synthetic artist
-    /// (bilibiliSample's own, shared with the 211 fixture family) with six
-    /// rows whose catalog / title / plays orders are pairwise distinct —
-    /// Zebra→Mango→Apple→Kiwi→Banana→Lemon by catalog, Apple first by
-    /// title, Mango(5)/Zebra(3)/Apple(1) first by plays. cid 0 keeps every
-    /// row on the zero-network mount gate; the capture/restore contract is
-    /// the seedFixtureLibrary ride.
-    func harnessSeedArtistSortFixture() {
-        let base = DemoTrack.bilibiliSample
-        let specs: [(String, String, Int)] = [
-            ("BV1FT30ZSort0", "Zebra", 3), ("BV1FT30ZSort1", "Mango", 5),
-            ("BV1FT30ZSort2", "Apple", 1), ("BV1FT30ZSort3", "Kiwi", 0),
-            ("BV1FT30ZSort4", "Banana", 0), ("BV1FT30ZSort5", "Lemon", 0),
-        ]
-        let rows = specs.map { spec in
-            DemoTrack(
-                title: spec.1,
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: spec.0,
-                cid: 0,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
-        setLibrary(rows, persist: false)
-        playCounts = ["BV1FT30ZSort0": 3, "BV1FT30ZSort1": 5, "BV1FT30ZSort2": 1]
-        print("HARNESS artist sort seed: rows=\(rows.count)"); fflush(stdout)
-    }
-
-    /// Test-only restore for 247-artist-sort: library back through the
-    /// fixture snapshot, playCounts back to the caller's mirror (the seed
-    /// replaced them wholesale), and the sort flag back to nil through the
-    /// same setter the pills use.
-    func harnessRestoreArtistSortFixture(mirrorCounts: [String: Int]) {
-        if let libraryBeforeFixture {
-            setLibrary(libraryBeforeFixture, persist: false)
-            self.libraryBeforeFixture = nil
-        }
-        playCounts = mirrorCounts
-        if artistSongSort != nil { setArtistSongSort(nil) }
-        print("HARNESS artist sort restored"); fflush(stdout)
-    }
-
     /// Test-only reload for 65-fav-import: the probe deletes its playlist
     /// straight through LocalPlaylistStore, so the in-memory playlists need
     /// the private reload path rerun after those direct store mutations.
@@ -5114,6 +4844,34 @@ final class MusicPlayerModel {
         print("HARNESS radio source restore"); fflush(stdout)
     }
 
+    /// Test-only seed for the 159/161 smoke windows: a 4-row queue with
+    /// two artist groups, no play() ever called so the cids need no mount
+    /// leg, and distinct cids per row.
+    func harnessSeedBrowseQueue() {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<4).map { i -> DemoTrack in
+            // 显式类型注解的 let 切断闭包泛型上下文:裸尾表达式 DemoTrack(
+            // ...) 与 map 重载组合把类型检查拖进指数爆炸 (CI 868:9 超时),
+            // 括号分治救不了,声明式分治才是铁招。
+            let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
+            return DemoTrack(
+                title: "browse\(i)",
+                artist: artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid + UInt64(i),
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        replaceQueue(with: rows, at: 0)
+        seedFixtureLibrary()
+        print("HARNESS browse queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
     /// Test-only seed for 66-liked-page: three rows sharing
     /// bilibiliSample's real cid so the playLikedSongs mount leg resolves
     /// (the sample's stream is the one guaranteed playable in CI), with
@@ -5183,35 +4941,6 @@ final class MusicPlayerModel {
         replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
         print("HARNESS move queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
-    }
-
-    /// Test-only seed for 78-library browse: 4 rows in 2 artists so
-    /// LibraryArtistsPage shows two grouped rows. No play() is ever called
-    /// in the probe, so the cids need no mount leg — they are offset per
-    /// row for distinctness.
-    func harnessSeedBrowseQueue() {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<4).map { i -> DemoTrack in
-            // 显式类型注解的 let 切断闭包泛型上下文:裸尾表达式 DemoTrack(
-            // ...) 与 map 重载组合把类型检查拖进指数爆炸 (CI 868:9 超时),
-            // 括号分治救不了,声明式分治才是铁招。
-            let artist: String = (i < 2 ? "Seed Artist One" : "Seed Artist Two")
-            return DemoTrack(
-                title: "browse\(i)",
-                artist: artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: base.bvid,
-                cid: base.cid + UInt64(i),
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 0)
-        seedFixtureLibrary()
-        print("HARNESS browse queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
     /// Test-only seed for 164-library-stats: four rows with distinct
@@ -5535,36 +5264,6 @@ final class MusicPlayerModel {
         print("HARNESS fav target cleared"); fflush(stdout)
     }
 
-    // MARK: feat 214 我的关注列表页 harness 键
-    /// harnessFollowingsFire: 烟窗写入的艺人名，页面 onChange 消费走真
-    /// 回调路径 (toggleFollowedArtist——艺人页 chip 与行侧滑同门) 并回报
-    /// Fired=名字；Out: 页面 onAppear 行清单回写「name:count」竖线连接，
-    /// fire 后重写反映取消关注后的行面。fire 写入后同刻清空防重复
-    /// (211 火种同门)。
-    var harnessFollowingsFire = ""
-    var harnessFollowingsOut = ""
-    var harnessFollowingsFired = ""
-
-    /// 214 烟窗种子：逗号名单直落 LocalFollowedArtistStore 并刷新模型
-    /// 集合（ASCII 名防 Edit 截断），不碰曲库——列表面按关注集为真源。
-    func harnessSeedFollowedArtists(_ csv: String) {
-        for name in csv.split(separator: ",").map(String.init) where !name.isEmpty {
-            if !LocalFollowedArtistStore.isFollowing(name) { LocalFollowedArtistStore.toggle(name) }
-        }
-        followedArtists = LocalFollowedArtistStore.followedArtists()
-        print("HARNESS followed artists seeded: \(followedArtists.count)"); fflush(stdout)
-    }
-
-    /// 214 跨 launch 残留防御：store 落盘清空 + 模型集合归空 + 三键清零。
-    func harnessClearFollowedArtists() {
-        UserDefaults.standard.set([], forKey: LocalFollowedArtistStore.storageKey)
-        followedArtists = []
-        harnessFollowingsFire = ""
-        harnessFollowingsOut = ""
-        harnessFollowingsFired = ""
-        print("HARNESS followed artists cleared"); fflush(stdout)
-    }
-
     // MARK: feat 216 单曲别名管理页 harness 键
     /// harnessAliasFire: 烟窗写入的「bvid|新别名」，页面 onChange 消费走
     /// 真回调路径 (setTrackAlias——队列行菜单改名 prompt 同门) 并回报
@@ -5603,48 +5302,7 @@ final class MusicPlayerModel {
     /// Aster+Bravo 各一 (Bravo 重复一次证一单一票，dedupe 钉测同门)，
     /// Charlie 零证据应缺席。历史不种——共现腿足够出两行，同日腿留
     /// 钉测面。快照捕获走 211 同门 (seed 前捕获，restore 时归还)。
-    private var similarLibraryBefore: [DemoTrack]?
-    func harnessSeedSimilarArtists() {
-        let base = DemoTrack.bilibiliSample
-        var rows: [DemoTrack] = []
-        for (artist, tag) in [("Aster", "A"), ("Bravo", "B"), ("Charlie", "C")] {
-            for j in 0..<2 {
-                rows.append(DemoTrack(
-                    title: "\(artist.lowercased())\(j)",
-                    artist: artist,
-                    artworkURL: base.artworkURL,
-                    lyrics: base.lyrics,
-                    bilibiliURL: base.bilibiliURL,
-                    bvid: "BV1FT30Sim\(tag)\(j)",
-                    cid: 0,
-                    duration: base.duration,
-                    version: base.version,
-                    lyricsTranslation: base.lyricsTranslation
-                ))
-            }
-        }
-        if similarLibraryBefore == nil { similarLibraryBefore = libraryTracks }
-        setLibrary(rows, persist: false)
-        LocalPlaylistStore.delete("RzSimilar")
-        LocalPlaylistStore.create("RzSimilar")
-        LocalPlaylistStore.append(bvids: ["BV1FT30SimA0", "BV1FT30SimB0", "BV1FT30SimB0"], name: "RzSimilar")
-        harnessRefreshPlaylists()
-        print("HARNESS similar artists seeded: rows=\(rows.count)"); fflush(stdout)
-    }
 
-    /// 220 跨 launch 残留防御：曲库快照归还 + 探针歌单删除 + 三键清零。
-    func harnessRestoreSimilarArtists() {
-        if let library = similarLibraryBefore {
-            setLibrary(library, persist: false)
-            similarLibraryBefore = nil
-        }
-        LocalPlaylistStore.delete("RzSimilar")
-        harnessRefreshPlaylists()
-        harnessSimilarFire = ""
-        harnessSimilarOut = ""
-        harnessSimilarFired = ""
-        print("HARNESS similar artists restored"); fflush(stdout)
-    }
 
     // MARK: feat 221 智能下载 harness 键
     /// harnessSmartFire: 烟窗写入的火种，「like:bvid」由根层 onChange 消费
@@ -6827,11 +6485,6 @@ extension MusicPlayerModel {
     var isLikedPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.liked.id }
         set { setSheet(.liked, isPresented: newValue) }
-    }
-
-    var isLibraryArtistsPresented: Bool {
-        get { presentedSheet?.id == PlayerSheet.artists.id }
-        set { setSheet(.artists, isPresented: newValue) }
     }
 
     var isLibraryStatsPresented: Bool {

@@ -708,16 +708,6 @@ struct PlaybackState {
         return result
     }
 
-    /// feat 54 关注歌手（YTM 的订阅频道 → 曲库"我的关注"筛选）：queue
-    /// 行里 artist 被关注的下标，保持入参行序（曲库自身已有排序，桶只
-    /// 过滤不重排）。关注集为空或行 artist 为空串时该行不入选——空串
-    /// 是旧目录短表的占位，不该让"全部行"在关注筛选下幸存。Pure so the
-    /// core test layer pins the bucket.
-    static func followedIndices(artists: [String], followed: Set<String>) -> [Int] {
-        guard !followed.isEmpty else { return [] }
-        return artists.indices.filter { followed.contains(artists[$0]) }
-    }
-
     /// YouTube Music's playlist duration line ("12 首 · 47 分钟"): the
     /// queue's aggregate length, hours split out once the total passes an
     /// hour and dropped entirely when the queue is shorter than a minute.
@@ -861,17 +851,6 @@ struct PlaybackState {
     static func crossfadeInVolume(secondsElapsed: Double, span: Double) -> Double {
         guard span > 0 else { return 1 }
         return min(max(secondsElapsed, 0), span) / span
-    }
-
-    /// The artist page's 热门 rows (YTM's artist-page popular tracks): rows
-    /// with at least one play, ranked by play count descending, ties keeping
-    /// the catalog order (Swift's sort is stable), capped at `limit`. Pure
-    /// so the core test layer pins the ranking.
-    static func popularTracks(_ rows: [(index: Int, plays: Int)], limit: Int) -> [Int] {
-        rows.filter { $0.plays > 0 }
-            .sorted { $0.plays > $1.plays }
-            .prefix(limit)
-            .map(\.index)
     }
 
     /// Loading a local playlist into the playable queue: catalog indices in
@@ -1223,11 +1202,9 @@ struct PlaybackState {
                             query: String,
                             likedOnly: Bool,
                             sort: LibrarySort,
-                            followedArtists: Set<String>? = nil,
                             includeRow: (Int) -> Bool = { _ in true }) -> [Int] {
         let candidates = playlistFiltered(rows, query: query).compactMap { row -> Int? in
             if likedOnly && !likedBvids.contains(bvids[row.index]) { return nil }
-            if let followedArtists, !followedArtists.contains(row.artist) { return nil }
             guard includeRow(row.index) else { return nil }
             return row.index
         }
@@ -1257,23 +1234,20 @@ struct PlaybackState {
                                       counts: [String: Int],
                                       recentBvids: [String],
                                       likedBvids: Set<String>,
-                                      followedArtists: Set<String>,
                                       query: String,
                                       likedOnly: Bool,
-                                      followedOnly: Bool,
                                       sort: LibrarySort,
                                       downloadedOnly: Bool = false,
                                       isDownloaded: (Int) -> Bool = { _ in false }) -> [Int] {
         libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recentBvids,
                     likedBvids: likedBvids, query: query, likedOnly: likedOnly, sort: sort,
-                    followedArtists: followedOnly ? followedArtists : nil,
                     includeRow: { !downloadedOnly || isDownloaded($0) })
     }
 
-    /// feat 247 艺人页歌曲排序: libraryRows 的同族排序视图, 但 sort 可
-    /// 选——nil = 库目录序 (艺人页引入时的原序, 不重排)。行的 index 是
-    /// 传入序列的自序 (0..n), 调用方把结果映射回自己的原始下标。纯函数,
-    /// core 钉测三序全不同。
+    /// 曲目排序视图 (feat 247 造于艺人页, 现役宿主=合集详情页歌曲排序):
+    /// libraryRows 的同族排序视图, 但 sort 可选——nil = 目录原序不重排。
+    /// 行的 index 是传入序列的自序 (0..n), 调用方把结果映射回自己的
+    /// 原始下标。纯函数, core 钉测三序全不同。
     static func artistSongRows(rows: [(index: Int, title: String, artist: String, duration: Double)],
                                bvids: [String],
                                counts: [String: Int],
@@ -1333,31 +1307,6 @@ struct PlaybackState {
         let clamped = min(max(y, 0), height)
         let index = Int((clamped / height) * Double(letters.count))
         return letters[min(max(index, 0), letters.count - 1)]
-    }
-
-    /// feat 214 我的关注列表页 (YTM's library 关注 section): the followed
-    /// set is the source of truth and library artist rows only supply a
-    /// per-artist track count — an artist followed with no cached tracks
-    /// still lists with count 0 (unfollow is the page's own action, not a
-    /// data loss). Code-point sort keeps the deterministic order the smoke
-    /// assertions rely on; LibrarySort's 码点序 idiom matches. Pure so the
-    /// core test layer pins the merge.
-    struct FollowedArtistRow: Equatable {
-        let name: String
-        let trackCount: Int
-    }
-
-    static func followedArtistRows(followed: Set<String>, libraryArtists: [String]) -> [FollowedArtistRow] {
-        var counts: [String: Int] = [:]
-        for artist in libraryArtists { counts[artist, default: 0] += 1 }
-        return followed.sorted().map { FollowedArtistRow(name: $0, trackCount: counts[$0] ?? 0) }
-    }
-
-    /// The library entry's label mirrors the 喜欢的歌曲 row: the bare title
-    /// when empty, the count badge once there is anything to list. Pure so
-    /// the entry and the page header agree.
-    static func followedArtistsTitle(count: Int) -> String {
-        count == 0 ? "我的关注" : "我的关注 · \(count)"
     }
 
     struct AliasRow: Identifiable, Equatable {
@@ -1456,25 +1405,12 @@ struct PlaybackState {
         return body.isEmpty ? "歌单「\(name)」" : "歌单「\(name)」\n" + body
     }
 
-    /// Artist share text (feat 158, the artist page's sibling of the
+    /// Season share text (feat 159, the season page's sibling of the
     /// playlist share): the same numbered "title - artist" export with a
     /// 「name」 header — only the header's kind word differs, so a
-    /// receiving friend reads 艺人 instead of 歌单. An empty artist
+    /// receiving friend reads 合集 instead of 歌单. An empty season
     /// shares the header alone. Pure so the core test layer pins the
     /// layout next to its playlist sibling.
-    static func artistShareText(name: String, rows: [(title: String, artist: String)]) -> String {
-        let body = rows.enumerated().map { index, row in
-            "\(index + 1). \(row.title) - \(row.artist)"
-        }.joined(separator: "\n")
-        return body.isEmpty ? "艺人「\(name)」" : "艺人「\(name)」\n" + body
-    }
-
-    /// Season share text (feat 159, the season page's sibling of the
-    /// artist share): the same numbered "title - artist" export with a
-    /// 「name」 header — only the header's kind word differs, so a
-    /// receiving friend reads 合集 instead of 艺人. An empty season
-    /// shares the header alone. Pure so the core test layer pins the
-    /// layout next to its artist sibling.
     static func seasonShareText(name: String, rows: [(title: String, artist: String)]) -> String {
         let body = rows.enumerated().map { index, row in
             "\(index + 1). \(row.title) - \(row.artist)"
@@ -1617,19 +1553,6 @@ struct PlaybackState {
         return Array(ranked.prefix(max(limit, 0)))
     }
 
-    /// 库的艺人 rows (YTM's library artists tab): distinct artist names
-    /// in first-seen catalog order with their row counts; blank names stay
-    /// out. Pure so the core test layer pins the grouping.
-    static func artistGroups(artists: [String]) -> [(name: String, count: Int)] {
-        var order: [String] = []
-        var counts: [String: Int] = [:]
-        for name in artists where !name.isEmpty {
-            if counts[name] == nil { order.append(name) }
-            counts[name, default: 0] += 1
-        }
-        return order.map { (name: $0, count: counts[$0] ?? 0) }
-    }
-
     /// The playlists page's grouping partition (YTM's playlist folders):
     /// live lists split into their group blocks — group names
     /// name-ascending so every render agrees, members inside a block keep
@@ -1757,87 +1680,6 @@ struct PlaybackState {
     static func playlistGridColumns(width: Double?) -> Int {
         guard let width, width.isFinite, width >= 600 else { return 2 }
         return 3
-    }
-
-    /// 相似歌手 shelf (feat 220, YTM 艺人页「可能喜欢的歌手」):从本机
-    /// 已有数据给一位歌手排共现榜——歌单共现(与 seed 同一张歌单的每位
-    /// 歌手 +2,取先遇到的歌单名作证据文案)与同日共听(同一天也听过
-    /// 的每位歌手 +1,无歌单证据时文案「同日收听」)。零网络零外部
-    /// 数据源:这面 shelf 只是把用户已经在听的组合折出来。去重键与
-    /// 曲库 artistIndices 同门按大小写折叠;seed 自己、屏蔽歌手与空
-    /// 名一律不入榜;排序先按分降序再按名字码点升序(拉丁前 CJK,两种
-    /// 词典序在这条界上一致);limit 非正防御性返回空。Pure so the core
-    /// test layer pins every scoring and ordering face.
-    struct SimilarArtistRow: Equatable {
-        let name: String
-        let score: Int
-        let viaText: String
-        /// 真歌单名还是「同日收听」哨兵——UI 前缀靠它分流, 不做字符串比对
-        /// (歌单名撞哨兵名的歧义面)。
-        let viaIsPlaylist: Bool
-    }
-
-    static func similarArtistRows(
-        seed: String,
-        playlists: [(name: String, artists: [String])],
-        dayArtistSets: [[String]],
-        limit: Int = 12
-    ) -> [SimilarArtistRow] {
-        let seedKey = seed.lowercased()
-        struct Candidate {
-            var name: String
-            var score: Int
-            var playlistName: String?
-        }
-        var byKey: [String: Candidate] = [:]
-        var order: [String] = []
-        func credit(_ raw: String, points: Int, playlistName: String?) {
-            let key = raw.lowercased()
-            guard !key.isEmpty, key != seedKey else { return }
-            if var existing = byKey[key] {
-                existing.score += points
-                if existing.playlistName == nil { existing.playlistName = playlistName }
-                byKey[key] = existing
-            } else {
-                byKey[key] = Candidate(name: raw, score: points, playlistName: playlistName)
-                order.append(key)
-            }
-        }
-        for playlist in playlists {
-            let distinct = Set(playlist.artists.map { $0.lowercased() })
-            guard distinct.contains(seedKey) else { continue }
-            // 一张歌单是一份证据: 同名歌手在该歌单里重复只记一次, 首见拼写留名。
-            var seen = Set<String>()
-            for artist in playlist.artists where !artist.lowercased().isEmpty {
-                guard seen.insert(artist.lowercased()).inserted else { continue }
-                credit(artist, points: 2, playlistName: playlist.name)
-            }
-        }
-        for day in dayArtistSets {
-            let distinct = Set(day.map { $0.lowercased() })
-            guard distinct.contains(seedKey) else { continue }
-            // 一天同样是一份证据, 同日内重复收听不叠加。
-            var seen = Set<String>()
-            for artist in day where !artist.lowercased().isEmpty {
-                guard seen.insert(artist.lowercased()).inserted else { continue }
-                credit(artist, points: 1, playlistName: nil)
-            }
-        }
-        return order.compactMap { key -> SimilarArtistRow? in
-            guard let candidate = byKey[key] else { return nil }
-            return SimilarArtistRow(
-                name: candidate.name,
-                score: candidate.score,
-                viaText: candidate.playlistName ?? "同日收听",
-                viaIsPlaylist: candidate.playlistName != nil
-            )
-        }
-        .sorted {
-            if $0.score != $1.score { return $0.score > $1.score }
-            return $0.name < $1.name
-        }
-        .prefix(limit > 0 ? limit : 0)
-        .map { $0 }
     }
 
     /// 组内播放's wanted-list (feat 81): one playlist group's members'
@@ -2433,55 +2275,5 @@ enum SongMatchPlan {
             return name.isEmpty ? "已收进 B 站收藏夹" : "已收进收藏夹「\(name)」"
         }
         return needLogin ? "未登录 B 站，无法收藏" : "B 站收藏被拒（风控或网络）"
-    }
-}
-
-/// feat 239 订阅 UP主新投稿的增量计算：上次见底集对照本轮 pubdate 行，
-/// 不在 seen 的 bvid 即新增。首拍（seen 空）只登记不通知——检查轮第一
-/// 次跑不该把历史投稿全当新鲜（未读水位语义）。updatedSeen 取本轮行的
-/// bvid 前缀快照，行序=接口 pubdate 序，不重排。
-struct ArtistNewPostDelta: Equatable {
-    let newPosts: [BiliSearchItem]
-    let updatedSeen: [String]
-}
-
-enum ArtistNewPostPlan {
-    /// 登记水位上限：检查轮只拉一页（约 30 行），50 富余两轮快照量，
-    /// 防无界增长。
-    static let seenCapacity = 50
-
-    static func delta(seen: Set<String>, rows: [BiliSearchItem]) -> ArtistNewPostDelta {
-        let watermark = rows.prefix(seenCapacity).map(\.bvid)
-        guard !seen.isEmpty else {
-            return ArtistNewPostDelta(newPosts: [], updatedSeen: watermark)
-        }
-        return ArtistNewPostDelta(newPosts: rows.filter { !seen.contains($0.bvid) },
-                                  updatedSeen: watermark)
-    }
-}
-
-/// feat 240 订阅新投稿通知点按直达: 系统通知的 userInfo 只携带艺人名
-/// 与 mid, 解析是纯函数住 core 车道 (钉测同域 artistNewPostChecks);
-/// 运行时壳 (deliver/consumePending/delegate) 引 App 侧类型, 住
-/// QuickActions 同族 extension。
-enum NewPostTapRoute {
-    static let nameKey = "newPostArtistName"
-    static let midKey = "newPostArtistMid"
-
-    /// 形状容差: 名字缺失或空一律 nil (点按无落点, 静默——通知是增强
-    /// 面); mid 兼容 NSNumber (直投) 与字符串 (userInfo 序列化漂移) 双
-    /// 形状, 垃圾串归 nil mid 保留名字——落点的 self-resolve 腿可按名
-    /// 字补齐, 绝不猜 0。
-    static func parse(_ userInfo: [AnyHashable: Any]?) -> (name: String, mid: UInt64?)? {
-        guard let name = userInfo?[nameKey] as? String, !name.isEmpty else { return nil }
-        let mid: UInt64?
-        if let n = userInfo?[midKey] as? NSNumber {
-            mid = n.uint64Value
-        } else if let s = userInfo?[midKey] as? String {
-            mid = UInt64(s)
-        } else {
-            mid = nil
-        }
-        return (name, mid)
     }
 }

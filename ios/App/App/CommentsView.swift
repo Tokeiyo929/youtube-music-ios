@@ -92,7 +92,7 @@ struct CommentsView: View {
                         listState
                     }
                 }
-                // feat 195 头像块点击推入 UP 主空间页（同 157 艺人页家族）。
+                // feat 195 头像块点击推入 UP 主空间页（同 159 合集详情页家族）。
                 .navigationDestination(item: $spaceAuthor) { author in
                     SpaceVideosView(artistName: author.uname, knownMID: author.mid)
                 }

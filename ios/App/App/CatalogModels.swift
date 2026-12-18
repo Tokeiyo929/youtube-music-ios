@@ -927,72 +927,6 @@ enum LocalPlaylistSortStore {
     }
 }
 
-/// 关注歌手（YouTube Music 的订阅频道 → 曲库"我的关注"筛选）：an
-/// artist-name set — 曲库筛选只看他们的行、艺人页 chip 标记关注态。
-/// Kept here so the Foundation-only core test layer can exercise it with
-/// an isolated defaults suite, exactly like LocalLikeStore.
-enum LocalFollowedArtistStore {
-    static let storageKey = "local_followed_artists"
-
-    static func isFollowing(_ name: String, defaults: UserDefaults = .standard) -> Bool {
-        followedArtists(defaults: defaults).contains(name)
-    }
-
-    /// Flips the follow and reports the new state. Entries written outside
-    /// this type must not sink the rest, so the read is defensive too —
-    /// same shape as the block store.
-    @discardableResult
-    static func toggle(_ name: String, defaults: UserDefaults = .standard) -> Bool {
-        var set = followedArtists(defaults: defaults)
-        if set.contains(name) { set.remove(name) } else { set.insert(name) }
-        defaults.set(Array(set), forKey: storageKey)
-        return set.contains(name)
-    }
-
-    static func followedArtists(defaults: UserDefaults = .standard) -> Set<String> {
-        Set(defaults.stringArray(forKey: storageKey) ?? [])
-    }
-}
-
-/// feat 239 订阅 UP主新投稿：关注动作的快照侧录。LocalFollowedArtistStore
-/// 的名字集合是 214 列表页真源，本 store 不动它。mid 是 spaceVideos 的
-/// 必需键——快照只在有 mid 上下文的场合（艺人页投稿 sheet 自解析、检查轮
-/// searchUsers 补解析）才补录；无 mid 的快照不参与检查轮。
-struct ArtistSubscription: Codable, Equatable {
-    let name: String
-    var mid: UInt64
-    /// 上次检查轮见底的 bvid 集（空集=从未检查过，首拍全量登记）。
-    var lastSeenBvids: [String]
-}
-
-enum LocalArtistSubscriptionStore {
-    static let storageKey = "local_artist_subscriptions"
-
-    static func subscriptions(defaults: UserDefaults = .standard) -> [ArtistSubscription] {
-        guard let data = defaults.data(forKey: storageKey) else { return [] }
-        return (try? JSONDecoder().decode([ArtistSubscription].self, from: data)) ?? []
-    }
-
-    static func subscription(named name: String, defaults: UserDefaults = .standard) -> ArtistSubscription? {
-        subscriptions(defaults: defaults).first { $0.name == name }
-    }
-
-    /// Upsert by name：mid 或 lastSeenBvids 任一更新都全量落盘。取消关注
-    /// 不删快照——重关注时检查轮连续（未读水位语义），已取关的订阅由
-    /// 检查轮用关注集合过滤掉。
-    static func upsert(_ record: ArtistSubscription, defaults: UserDefaults = .standard) {
-        var records = subscriptions(defaults: defaults)
-        if let index = records.firstIndex(where: { $0.name == record.name }) {
-            records[index] = record
-        } else {
-            records.append(record)
-        }
-        if let data = try? JSONEncoder().encode(records) {
-            defaults.set(data, forKey: storageKey)
-        }
-    }
-}
-
 /// feat 192 收藏的评论：跨视频的评论书签。rpid 即 B 站全局唯一评论主
 /// 键（直接存 BiliComment.id 的字符串原样，免 Int 解析的 +/- 号坑），
 /// 行渲染需要的快照字段随收藏动作一并落盘——收藏是快照不是活引用，
@@ -3279,11 +3213,6 @@ enum WidgetCommand: Equatable {
     /// 契约）；匹配不到的歌单是 presentedSheet 的既有语义，不
     /// 在 URL 层另设防。
     case openPlaylist(name: String)
-    /// feat 158 艺人深链: youtubemusic://artist?name=X 落艺人详情
-    /// sheet（presentedSheet 的 .artist 面，播放页艺人行同落点）。
-    /// name 只守非空（同 playlist 契约）；匹配不到的艺人是
-    /// presentedSheet 的既有语义，不在 URL 层另设防。
-    case openArtist(name: String)
     /// feat 159 合集深链: youtubemusic://season?bvid=BV 落合集详情
     /// sheet（presentedSheet 的 .season 面，货架行点开同落点）。bvid 只
     /// 守非空（同 track 契约）——锚是合集任一集的 bvid（成员的
@@ -3299,7 +3228,6 @@ enum WidgetCommand: Equatable {
     static let commandHost = "command"
     static let trackHost = "track"
     static let playlistHost = "playlist"
-    static let artistHost = "artist"
     static let seasonHost = "season"
     static let sourceHost = "source"
 
@@ -3351,18 +3279,6 @@ enum WidgetCommand: Equatable {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let name, !name.isEmpty else { return nil }
             return .openPlaylist(name: name)
-        case artistHost:
-            // feat 158 艺人深链: the name query value is the whole
-            // command — the same non-empty-only contract as playlist. A
-            // missing or empty value parses nil = front-only; resolving
-            // the name against the library stays the model layer's job.
-            let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?
-                .first { $0.name.lowercased() == "name" }?
-                .value?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let name, !name.isEmpty else { return nil }
-            return .openArtist(name: name)
         case seasonHost:
             // feat 159 合集深链: the bvid query value is the whole
             // command — the same non-empty-only contract as track.
@@ -3470,16 +3386,6 @@ enum AppDeepLink {
         return components.url!
     }
 
-    /// youtubemusic://artist?name=<名>——feat 158 的艺人详情出站面，
-    /// 与 playlist 构造器同形：CJK 由 URLComponents 自动 percent 编码，
-    /// parse 侧解码+trim，往返净效果一致。
-        static func artist(_ name: String) -> URL {
-            var components = URLComponents()
-            components.scheme = WidgetCommand.scheme
-            components.host = WidgetCommand.artistHost
-            components.queryItems = [URLQueryItem(name: "name", value: name)]
-            return components.url!
-        }
 
         /// youtubemusic://season?bvid=<bv>——feat 159 的合集详情出站面，
         /// 与 track 构造器同形：锚是合集任一集的 bvid，AV 号字段由
@@ -3524,14 +3430,12 @@ enum KeyboardRoute {
 
 /// feat 119 Spotlight 曲库索引: how a system-search hit maps back into
 /// the app. feat 94's donation keys items by plain bvid, so an unprefixed
-/// identifier stays a track; the catalog extensions (playlists,
-/// artists) carry a kind prefix. Pure string work so the core pins can
+/// identifier stays a track; the catalog extensions (playlists) carry a kind prefix. Pure string work so the core pins can
 /// hold the scheme without CoreSpotlight in the core compile.
 enum SpotlightRoute {
     enum Target: Equatable {
         case track(bvid: String)
         case playlist(String)
-        case artist(String)
     }
 
     /// Unknown "x:" prefixes reject rather than fall through to track —
@@ -3539,7 +3443,7 @@ enum SpotlightRoute {
     static func route(_ identifier: String) -> Target? {
         let trimmed = identifier.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
-        for (prefix, make) in [("playlist:", Target.playlist), ("artist:", Target.artist)] {
+        for (prefix, make) in [("playlist:", Target.playlist)] {
             if trimmed.hasPrefix(prefix) {
                 let name = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { return nil }
@@ -3598,7 +3502,6 @@ enum SpotlightCatalog {
         var tracks: [DemoTrack] = []
         var playlists: [(name: String, count: Int)] = []
         var likedCount = 0
-        var artists: [String] = []
     }
 
     /// Index writes are eventual anyway; the cap keeps a huge library
@@ -3621,11 +3524,6 @@ enum SpotlightCatalog {
         if snapshot.likedCount > 0 {
             out.append(Entry(identifier: "playlist:喜欢的歌曲", title: "喜欢的歌曲",
                              subtitle: "\(snapshot.likedCount) 首", kind: "playlist"))
-        }
-        var seenArtists = Set<String>()
-        for artist in snapshot.artists where !artist.isEmpty && !seenArtists.contains(artist) {
-            seenArtists.insert(artist)
-            out.append(Entry(identifier: "artist:\(artist)", title: artist, subtitle: "艺人", kind: "artist"))
         }
         return Array(out.prefix(maxEntries))
     }

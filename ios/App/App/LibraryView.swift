@@ -4,7 +4,6 @@ struct LibraryView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var query = ""
     @State private var likedOnly = false
-    @State private var followedOnly = false
     @State private var downloadedOnly = false
     @State private var sort: PlaybackState.LibrarySort = .title
     @State private var isSelecting = false
@@ -12,7 +11,6 @@ struct LibraryView: View {
 
     var body: some View {
         let visible = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
-                                                   followedOnly: followedOnly,
                                                    downloadedOnly: downloadedOnly, sort: sort)
         let tracks = visible.map { player.libraryTracks[$0] }
         let displayTitles = tracks.map { player.displayName(for: $0) }
@@ -137,7 +135,6 @@ struct LibraryView: View {
                 guard fire == "on" || fire == "off" else { return }
                 downloadedOnly = fire == "on"
                 let count = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
-                                                         followedOnly: followedOnly,
                                                          downloadedOnly: downloadedOnly, sort: sort).count
                 player.harnessLibDlOut = String(count)
                 player.harnessLibDlFired = fire
@@ -166,8 +163,6 @@ struct LibraryView: View {
             HStack {
                 Button { player.presentedSheet = .cache } label: { Label("缓存", systemImage: "arrow.down.circle") }
                 Spacer()
-                Button { player.presentedSheet = .artists } label: { Label("艺人", systemImage: "person.3") }
-                Spacer()
                 Button { player.presentedSheet = .stats } label: { Label("统计", systemImage: "chart.bar") }
             }
             .labelStyle(.titleOnly)
@@ -194,14 +189,6 @@ struct LibraryView: View {
                 player.presentedSheet = .favoritesImport
             } label: {
                 Label("绑定收藏夹", systemImage: "square.and.arrow.down")
-            }
-            // feat 214 我的关注列表页: 54 关注集合的列举面,标题与页头同
-            // 源(空裸题/有数带计数,喜欢歌曲行同形)。
-            Button {
-                player.presentedSheet = .followings
-            } label: {
-                Label(PlaybackState.followedArtistsTitle(count: player.followedArtists.count),
-                      systemImage: "person.badge.checkmark")
             }
             // feat 216 单曲别名管理页: 别名 store 的列举面,标题同源
             // (空裸题/有数带计数)。此前改名只能等队列再出现该曲目。
@@ -232,10 +219,9 @@ struct LibraryView: View {
                     }
                 }
                 Toggle("仅点赞", isOn: $likedOnly)
-                Toggle("我的关注", isOn: $followedOnly)
                 Toggle("已下载", isOn: $downloadedOnly)
             } label: {
-                Label(sort.label, systemImage: likedOnly || followedOnly || downloadedOnly
+                Label(sort.label, systemImage: likedOnly || downloadedOnly
                       ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                     .frame(minHeight: 44)
             }
@@ -336,293 +322,6 @@ private struct LibraryRowButton: View {
     }
 }
 
-/// The artist page (YTM's artist page): a big icon hero beside the name
-/// and track count, the 播放全部/随机播放/加入队列 pills, then every catalog
-/// track by that artist in catalog order. QueueRow keeps the generic row menu.
-struct ArtistDetailView: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
-    let name: String
-    /// 相似歌手 shelf's tap-through (YTM's "Fans might also like"): a row
-    /// opens that artist's page as a sheet over this one, one host deeper.
-    @State private var isSimilarArtistPresented = false
-    @State private var similarArtistName = ""
-    /// UP主投稿入口（B站空间页的对应物）：sheet 自解析 UP主 mid 并拉
-    /// 投稿（同 CommentsView 自取分页）。四门禁客户端早已备好，失败
-    /// 整页降级——详情是增强不是依赖。
-    @State private var isSpaceVideosPresented = false
-
-    /// 220 烟窗观察面: 相似行清单「名字|证据|分」分号连接 (与 body 同
-    /// 一真源重算)。
-    private var similarRowsOut: String {
-        player.similarArtistRows(for: name)
-            .map { "\($0.name)|\($0.viaText)|\($0.score)" }
-            .joined(separator: ";")
-    }
-
-    var body: some View {
-        let indices = player.artistSongIndices(name)
-        let popular = PlaybackState.popularTracks(indices.map { index in
-            (index: index, plays: player.playCount(for: player.libraryTracks[index].bvid))
-        }, limit: 5)
-        let similarArtistRows = player.similarArtistRows(for: name)
-        List {
-            Section {
-                HStack(spacing: 16) {
-                    Image(systemName: "music.person")
-                        .font(.system(size: 44))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: 92, height: 92)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("艺人")
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
-                        Text(name)
-                            .font(.title3.bold())
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(3)
-                        Text(player.runtimeSummary(indices))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Color.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(.vertical, 4)
-            }
-            Section {
-                // Same sideways pills as the playlist page; the takeover
-                // plays this artist's rows only.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        Button {
-                            Task { await player.playArtist(name) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "play.fill")
-                                Text("播放全部")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(indices.isEmpty)
-                        Button {
-                            Task { await player.playArtistShuffled(name) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "shuffle")
-                                Text("随机播放")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(indices.isEmpty)
-                        Button {
-                            Task { await player.appendArtist(name) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "text.badge.plus")
-                                Text("加入队列")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                        .disabled(indices.isEmpty)
-                        // feat 54 关注 (YTM's artist-page subscribe): the
-                        // third pill marks the follow state in place.
-                        Button {
-                            player.toggleFollowedArtist(name)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: player.followedArtists.contains(name) ? "person.checkmark" : "person.badge.plus")
-                                Text(player.followedArtists.contains(name) ? "已关注" : "关注")
-                            }
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 18)
-                            .frame(height: 42)
-                            .background(.quaternary, in: Capsule())
-                        }
-                    }
-                }
-            }
-            if popular.count >= 2 {
-                // 热门 (YTM's artist-page popular tracks): the artist's most
-                // played rows up front, place numbers via the chart row.
-                Section("热门") {
-                    ForEach(Array(popular.enumerated()), id: \.offset) { place, index in
-                        HotChartRow(rank: place + 1, index: index)
-                    }
-                }
-            }
-            Section {
-                // feat 247 排序 pills (YTM's artist-page sort): 默认=目录
-                // 序, 三维与曲库页同真源 artistSongRows。会话态, 探针走同一
-                // setArtistSongSort 真路径。
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(PlaybackState.LibrarySort.pillCandidates, id: \.self) { candidate in
-                            Button {
-                                player.setArtistSongSort(candidate)
-                            } label: {
-                                Text(candidate.map { $0.label } ?? "默认")
-                                    .font(.callout.weight(player.artistSongSort == candidate ? .semibold : .regular))
-                                    .foregroundStyle(Color.primary)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 34)
-                                    .background(
-                                        player.artistSongSort == candidate
-                                            ? AnyShapeStyle(Color.accentColor.opacity(0.22))
-                                            : AnyShapeStyle(.quaternary),
-                                        in: Capsule())
-                            }
-                        }
-                    }
-                }
-                ForEach(Array(indices.enumerated()), id: \.offset) { _, index in
-                    QueueRow(index: index, icon: "music.person", highlightsPlaying: true, isLibraryTrack: true)
-                }
-            } header: {
-                Text("\(indices.count) 首")
-            }
-            if !similarArtistRows.isEmpty {
-                // 相似歌手 (YTM's "Fans might also like"): playlist
-                // co-membership and same-day co-listening around this
-                // artist, each row opening that artist's own page.
-                Section("相似歌手") {
-                    ForEach(similarArtistRows, id: \.name) { row in
-                        Button {
-                            similarArtistName = row.name
-                            isSimilarArtistPresented = true
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "person.2")
-                                    .foregroundStyle(Color.primary)
-                                    .frame(width: 40, height: 40)
-                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.name)
-                                        .font(.callout.weight(.semibold))
-                                        .foregroundStyle(Color.primary)
-                                        .lineLimit(1)
-                                    Text(row.viaIsPlaylist ? "歌单《\(row.viaText)》" : row.viaText)
-                                        .font(.caption)
-                                        .foregroundStyle(Color.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption)
-                                    .foregroundStyle(Color.secondary)
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-                }
-            }
-            // UP主投稿（B站空间页的对应物）：sheet 自解析 UP主 mid 再拉
-            // 投稿列表（x/space/wbi/arc/search 四门禁客户端已备好）。
-            // 失败整页降级文案——详情是增强不是依赖。
-            Section {
-                Button {
-                    isSpaceVideosPresented = true
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "person.crop.square")
-                            .foregroundStyle(Color.primary)
-                            .frame(width: 44, height: 44)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                        Text("UP主投稿")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(1)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        }
-        .navigationTitle(name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                // The page-owned stack's one way out: every presentation
-                // site is a sheet, so the environment dismiss closes it
-                // from inside — the playlist page's 完成 by another door.
-                Button("完成") { dismiss() }
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                // feat 158 the artist page's action menu: the plain-text
-                // export under an 艺人 header, then the app's own deep
-                // link (youtubemusic://artist?name=) for recipients who
-                // have the app installed.
-                Menu {
-                    ShareLink(item: player.artistShareText(name)) {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                    }
-                    ShareLink(item: AppDeepLink.artist(name)) {
-                        Label("App 内链接", systemImage: "app")
-                    }
-                    Button {
-                        player.copyArtistLink(name)
-                    } label: {
-                        Label("复制链接", systemImage: "link")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("分享艺人")
-                .disabled(indices.isEmpty)
-            }
-        }
-        .sheet(isPresented: $isSpaceVideosPresented) {
-            NavigationStack {
-                SpaceVideosView(artistName: name, dismissAfterPlay: true)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("完成") { isSpaceVideosPresented = false }
-                        }
-                    }
-            }
-        }
-        .sheet(isPresented: $isSimilarArtistPresented) {
-            // The row's own page, one host deeper (ArtistDetailView brings
-            // its own NavigationStack, so a bare sheet still shows its bar).
-            ArtistDetailView(name: similarArtistName)
-        }
-        .onAppear {
-            // 220 Out 回写: 本页相似行清单进 note 链观察面——无条件写,
-            // 因为拍2 的 sheet 深页是全新实例, 它的 onAppear 是唯一
-            // 能把行面翻到深页歌手的机会 (isEmpty 守卫会让 Out 永远
-            // 停在宿主页)。
-            player.harnessSimilarOut = similarRowsOut
-        }
-        .onChange(of: player.harnessSimilarFire) { fire in
-            // 211/216 火种同门: 消费走真路径 (相似行点击的两行呈现态
-            // 赋值, sheet-over-sheet 打开该歌手页), Fired 回显后同刻
-            // 清空防重复。行面不在此改写——深页 onAppear 自己写。
-            guard !fire.isEmpty else { return }
-            similarArtistName = fire
-            isSimilarArtistPresented = true
-            player.harnessSimilarFired = fire
-            player.harnessSimilarFire = ""
-        }
-        .appColorScheme()
-    }
-}
-
 /// 排序 pills 的单颗胶囊 (feat 248/249 两页同型): nil 候选显示「默认」,
 /// 选中态 accent 实底白字。抽 struct 把 label 修饰链整体移出使用点 body
 /// 的推断预算——49830373977 两处残崖 (拆 var+锚点常量仍超) 的终局解。
@@ -648,119 +347,6 @@ struct LibrarySortPill: View {
 
 /// One row of the 歌单 detail: tap plays that track, long-press folds it
 /// out of the list (YTM's remove from playlist).
-// MARK: - feat 78 library browse (YTM's Library → Artists tab)
-
-/// The library artists browse page (YTM's Library → Artists tab): the
-/// artistGroups rows over the queue in first-seen catalog order, each
-/// tapping through to the same artist page the home/queue rows open.
-/// Sheets over the library; the detail resolves the player from the
-/// environment chain like its siblings.
-struct LibraryArtistsPage: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @State private var artistDetailName = ""
-    @State private var isArtistDetailPresented = false
-
-    private var groups: [(name: String, count: Int)] {
-        PlaybackState.artistGroups(artists: player.libraryTracks.map(\.artist))
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(groups, id: \.name) { group in
-                    LibraryGroupRow(icon: "person.3", name: group.name, count: group.count) {
-                        artistDetailName = group.name
-                        isArtistDetailPresented = true
-                    }
-                }
-            }
-            .overlay {
-                if groups.isEmpty {
-                    ContentUnavailableView("暂无艺人", systemImage: "person.3",
-                                           description: Text("播放中的曲目会按艺人归到这里"))
-                }
-            }
-            .navigationTitle("艺人")
-            .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $isArtistDetailPresented) {
-                ArtistDetailView(name: artistDetailName)
-            }
-            .appColorScheme()
-        }
-    }
-}
-
-/// feat 214 我的关注列表页 (YTM's Library → 关注 section): 54's local
-/// follow set finally gets its listing surface — one row per followed
-/// artist with the cached-track count, tapping through to the same artist
-/// page, and the row swipe unfollowing via the real toggleFollowedArtist
-/// path the artist-page chip uses. The merge is
-/// PlaybackState.followedArtistRows; the smoke harness keys live in the
-/// model and ride the page itself (212 收夹 sheet 同门: Out 行清单、
-/// Fire 火种走真回调、Fired 回显后同刻清空).
-struct FollowedArtistsPage: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @State private var artistDetailName = ""
-    @State private var isArtistDetailPresented = false
-
-    private var rows: [PlaybackState.FollowedArtistRow] {
-        PlaybackState.followedArtistRows(followed: player.followedArtists,
-                                         libraryArtists: player.libraryTracks.map(\.artist))
-    }
-
-    private var rowsOut: String {
-        rows.map { "\($0.name):\($0.trackCount)" }.joined(separator: "|")
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(rows, id: \.name) { row in
-                    LibraryGroupRow(icon: "person.badge.checkmark", name: row.name, count: row.trackCount) {
-                        artistDetailName = row.name
-                        isArtistDetailPresented = true
-                    }
-                    .swipeActions {
-                        Button(role: .destructive) {
-                            player.toggleFollowedArtist(row.name)
-                        } label: {
-                            Label("取消关注", systemImage: "person.badge.minus")
-                        }
-                    }
-                }
-            }
-            .overlay {
-                if rows.isEmpty {
-                    ContentUnavailableView("还没有关注", systemImage: "person.badge.checkmark",
-                                           description: Text("在艺人页点亮关注，名单会出现在这里"))
-                }
-            }
-            .navigationTitle("我的关注")
-            .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $isArtistDetailPresented) {
-                ArtistDetailView(name: artistDetailName)
-            }
-            #if DEBUG
-            .onAppear {
-                // 214 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
-                if player.harnessFollowingsOut.isEmpty {
-                    player.harnessFollowingsOut = rowsOut
-                }
-            }
-            .onChange(of: player.harnessFollowingsFire) { fire in
-                // 211/212 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
-                guard !fire.isEmpty else { return }
-                player.toggleFollowedArtist(fire)
-                player.harnessFollowingsFired = fire
-                player.harnessFollowingsOut = rowsOut
-                player.harnessFollowingsFire = ""
-            }
-            #endif
-            .appColorScheme()
-        }
-    }
-}
-
 /// feat 216 单曲别名管理页：别名 store 的列举面。此前别名唯一出口
 /// 在队列行菜单（改名 prompt / 恢复原名），一旦改名、别名对应的曲目
 /// 没进队列就看不到也改不回——本页把列举、改名（行点击）与恢复原

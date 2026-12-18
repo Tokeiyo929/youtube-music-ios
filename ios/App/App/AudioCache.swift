@@ -215,11 +215,8 @@ private struct AudioMeasurement {
 /// 时前台 toast 不可见, 通知面补上这一眼。授权惰性请求, 拒绝即静默——通知
 /// 是增强面, 主反馈面仍是 toast; 前台未开展示 delegate, 只吃 toast 不重复吵。
 enum DownloadNotifier {
-    /// title 带默认值：既有调用侧（下载完成）零改动，feat 239 订阅
-    /// 新投稿检查轮复用同一惰性授权+拒绝静默姿态。feat 240 加 userInfo
-    /// 袋：订阅通知携带 (名字, mid) 供点按直达（空袋零副作用）。
-    static func post(body: String, title: String = "下载完成",
-                     userInfo: [AnyHashable: Any] = [:]) {
+    /// title 带默认值：既有调用侧（下载完成）零改动。
+    static func post(body: String, title: String = "下载完成") {
         let center = UNUserNotificationCenter.current()
         Task {
             let granted = (try? await center.requestAuthorization(options: [.alert])) ?? false
@@ -227,7 +224,6 @@ enum DownloadNotifier {
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
-            content.userInfo = userInfo
             try? await center.add(UNNotificationRequest(identifier: UUID().uuidString,
                                                         content: content,
                                                         trigger: nil))

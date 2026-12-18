@@ -1412,15 +1412,6 @@ struct SpaceVideosView: View {
                 failureDetail = "没有找到「\(artistName)」的 UP 主空间"
                 return
             }
-            // feat 239 投稿 sheet 自解析补录快照：只给已关注艺人落
-            // (name, mid)，无水位（首拍语义，检查轮全量登记）；未关注
-            // 的 UP 不留孤儿记录，检查轮按关注集合过滤。
-            if LocalFollowedArtistStore.followedArtists().contains(artistName) {
-                LocalArtistSubscriptionStore.upsert(ArtistSubscription(
-                    name: artistName, mid: resolved,
-                    lastSeenBvids: LocalArtistSubscriptionStore
-                        .subscription(named: artistName)?.lastSeenBvids ?? []))
-            }
             let fetched = try await BiliDirectClient.shared.spaceVideos(mid: resolved)
             guard !Task.isCancelled else { return }
             mid = resolved

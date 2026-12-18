@@ -716,7 +716,7 @@ struct QueueRow: View {
     var interaction = Interaction.standard
     var isUpcoming = false
     /// feat 266 已播淡显: 严格小于在播游标的行整行降不透明度 (YTM 队列
-    /// 已播行视觉态)。默认 false——曲库/歌单/艺人/专辑等其余宿主零影响。
+    /// 已播行视觉态)。默认 false——曲库/歌单/合集等其余宿主零影响。
     var isPlayed = false
     var removeFromHistory: (() -> Void)? = nil
     var queueID: UUID? = nil
@@ -749,10 +749,6 @@ struct QueueRow: View {
     @State private var isRowPlaylistPromptPresented = false
     @State private var rowPlaylistName = ""
     @State private var playlistItem: DemoTrack?
-    // The track menu's navigation (YTM's 查看艺人): the sheet presents
-    // from the row itself, so every host (queue, library, playlist and
-    // artist pages) gets the entry for free.
-    @State private var isRowArtistPresented = false
     // feat 67 行级重命名 prompt (歌单重命名的 row-local 同款): the alias
     // edit lives on the row itself, so every host page gets it for free.
     @State private var isRowRenamePresented = false
@@ -824,9 +820,6 @@ struct QueueRow: View {
             Button("取消", role: .cancel) { rowRenameDraft = "" }
         } message: {
             Text("仅在本地显示,原视频标题不变")
-        }
-        .sheet(isPresented: $isRowArtistPresented) {
-            ArtistDetailView(name: item.artist)
         }
     }
 
@@ -1013,20 +1006,6 @@ struct QueueRow: View {
                   systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
         }
         .disabled(cached || downloading)
-        Button {
-            isRowArtistPresented = true
-        } label: {
-            Label("查看艺人", systemImage: "music.person")
-        }
-        // feat 54 关注歌手 (YTM's subscribed channels): the row menu's
-        // follow toggle, the block toggle's sibling — following keeps
-        // the artist's rows in the library's 我的关注 filter instead.
-        Button {
-            player.toggleFollowedArtist(item.artist)
-        } label: {
-            Label(player.followedArtists.contains(item.artist) ? "取消关注歌手" : "关注歌手",
-                  systemImage: player.followedArtists.contains(item.artist) ? "person.checkmark" : "person.badge.plus")
-        }
         // feat 67 重命名 (本地歌曲别名): the row's displayed title
         // overrides with the alias everywhere; the original title
         // seeds the draft so a no-change save stays 净零.

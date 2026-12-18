@@ -23,7 +23,6 @@ struct CorePlaybackTests {
         libraryVisibleIndicesChecks()
         libraryDownloadedChecks()
         libraryIndexChecks()
-        followedArtistsChecks()
         aliasRowChecks()
         favSyncChecks()
         queueDeduplicationChecks()
@@ -39,7 +38,6 @@ struct CorePlaybackTests {
         sleepTimerChecks()
         sleepFadeChecks()
         crossfadeChecks()
-        popularTracksChecks()
         playNextChecks()
         insertNextChecks()
         removeQueueChecks()
@@ -51,8 +49,6 @@ struct CorePlaybackTests {
         queueBatchMovePlanChecks()
         queueBatchMoveTopPlanChecks()
         batchDownloadPlanChecks()
-        followedIndicesChecks()
-        localFollowedArtistStoreChecks()
         favoriteCommentStoreChecks()
         favoriteSortChecks()
         threadPagePlanChecks()
@@ -145,14 +141,13 @@ struct CorePlaybackTests {
         dailyMixChecks()
         supermixChecks()
         shareTextChecks()
-        artistShareTextChecks()
         seasonShareTextChecks()
         m3uChecks()
         m3uImportChecks()
         favSubStoreChecks()
         favSyncPlanChecks()
         hotChartChecks()
-        artistGroupChecks()
+        appendedToastChecks()
         playlistGroupChecks()
         appendOverlapChecks()
         radioSourceCaptionChecks()
@@ -165,7 +160,6 @@ struct CorePlaybackTests {
         historyPlaybackTracksChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
-        similarArtistChecks()
         smartDownloadPlanChecks()
         downloadNotifyBodyChecks()
         orphanCacheBvidsChecks()
@@ -197,8 +191,6 @@ struct CorePlaybackTests {
         deepLinkBrowseParseChecks()
         roundTripDeepLinkChecks()
         playlistDeduplicationChecks()
-        artistNewPostChecks()
-        newPostTapChecks()
         shortcutRouteChecks()
         keyboardRouteChecks()
         splitSidebarChecks()
@@ -776,32 +768,17 @@ struct CorePlaybackTests {
         let counts = ["a": 1, "c": 3]
         let recent = ["d", "a"]
         let liked: Set<String> = ["c"]
-        let followed: Set<String> = ["周杰倫"]
 
         // Title sort with no extra filters: ASCII titles lead, CJK trail —
         // identical to the libraryRows pass.
-        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: [], query: "", likedOnly: false, followedOnly: false, sort: .title) == [2, 3, 1, 0], "no second pass keeps the full sorted list")
-
-        // The followed flag buckets to the second pass's rows, in the
-        // first pass's order — the two 周杰倫 rows in title order (七里香
-        // < 晴天).
-        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: followed, query: "", likedOnly: false, followedOnly: true, sort: .title) == [1, 0], "followed-only buckets the visible rows by artist")
-
-        // The query filter composes through the second pass: only 七里香
-        // carries the artist's own rows past "里香".
-        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: followed, query: "里香", likedOnly: false, followedOnly: true, sort: .title) == [1], "the query filter composes with the followed pass")
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "", likedOnly: false, sort: .title) == [2, 3, 1, 0], "no second pass keeps the full sorted list")
 
         // The liked filter composes the same way.
-        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: [], query: "", likedOnly: true, followedOnly: false, sort: .title) == [2], "liked-only composes with the projection")
-
-        // The flag with an empty follow set is inert — but inert means
-        // the bucket is empty, not that the flag is ignored: the sheet
-        // would show no rows either.
-        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: [], query: "", likedOnly: false, followedOnly: true, sort: .title) == [], "an unfollowed pass empties the bucket")
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "", likedOnly: true, sort: .title) == [2], "liked-only composes with the projection")
 
         // A query that matches nothing empties the pool — the shuffle
         // button is inert there.
-        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, followedArtists: [], query: "无匹配", likedOnly: false, followedOnly: false, sort: .title) == [], "a no-match query empties the shuffle pool")
+        precondition(PlaybackState.libraryVisibleIndices(rows: rows, bvids: bvids, counts: counts, recentBvids: recent, likedBvids: liked, query: "无匹配", likedOnly: false, sort: .title) == [], "a no-match query empties the shuffle pool")
 
         // The shuffle order's iron pin: the exact SplitMix64 Fisher-Yates
         // fold pinned against a computed reference — same seed replays,
@@ -827,7 +804,7 @@ struct CorePlaybackTests {
                      likedOnly: Bool = false, videos: [String]? = nil) -> [Int] {
             PlaybackState.libraryVisibleIndices(
                 rows: rows, bvids: videos ?? bvids, counts: ["a": 1, "c": 3], recentBvids: ["d", "a"],
-                likedBvids: ["c"], followedArtists: [], query: "", likedOnly: likedOnly, followedOnly: false,
+                likedBvids: ["c"], query: "", likedOnly: likedOnly,
                 sort: sort, downloadedOnly: enabled, isDownloaded: { downloaded.contains($0) })
         }
         precondition(visible([2], enabled: false) == [2, 3, 1, 0])
@@ -889,33 +866,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.libraryIndexLetter(atY: 500, height: 64, letters: letters) == "D", "overshooting y clamps to the bottom")
         precondition(PlaybackState.libraryIndexLetter(atY: 10, height: 0, letters: letters) == nil, "a zero-height bar maps nothing")
         precondition(PlaybackState.libraryIndexLetter(atY: 10, height: 64, letters: []) == nil, "an empty bar maps nothing")
-    }
-
-    /// 214's 我的关注列表页 (PlaybackState.followedArtistRows): the followed
-    /// set drives the rows, library artist rows only donate counts, and the
-    /// order is the code-point sort the smoke assertions rely on.
-    static func followedArtistsChecks() {
-        // An empty follow set lists nothing, whatever the library holds.
-        precondition(PlaybackState.followedArtistRows(followed: [], libraryArtists: ["a"]) == [], "an empty follow set lists nothing")
-
-        // Following with no cached tracks still lists — unfollow, not data
-        // loss, removes a row.
-        precondition(PlaybackState.followedArtistRows(followed: ["Aster"], libraryArtists: []) == [PlaybackState.FollowedArtistRow(name: "Aster", trackCount: 0)], "a followed artist without cached tracks lists with count 0")
-
-        // Duplicate library artist rows aggregate into one count.
-        precondition(PlaybackState.followedArtistRows(followed: ["Bravo"], libraryArtists: ["Bravo", "Bravo", "other"]) == [PlaybackState.FollowedArtistRow(name: "Bravo", trackCount: 2)], "duplicate library rows aggregate into one count")
-
-        // Mixed keys: per-rule groups then merged — code-point order puts
-        // Latin before CJK, and each count reads from library rows only.
-        let mixed = PlaybackState.followedArtistRows(followed: ["晴天", "Aster", "Bravo"], libraryArtists: ["晴天", "Aster", "Aster"])
-        precondition(mixed.map(\.name) == ["Aster", "Bravo", "晴天"], "rows sort by code point, Latin before CJK")
-        precondition(mixed[0].trackCount == 2, "the count comes from duplicate library rows")
-        precondition(mixed[1].trackCount == 0, "a followed artist absent from the library reads 0")
-
-        // The entry label: bare when empty, count badge once populated —
-        // the same shape as the 喜欢的歌曲 library row.
-        precondition(PlaybackState.followedArtistsTitle(count: 0) == "我的关注", "an empty page keeps the bare title")
-        precondition(PlaybackState.followedArtistsTitle(count: 2) == "我的关注 · 2", "the title carries the count badge")
     }
 
     static func aliasRowChecks() {
@@ -1557,26 +1507,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.crossfadeInVolume(secondsElapsed: 4, span: 0) == 1, "an off span plays at full loudness")
     }
 
-    /// Artist-page 热门: never-played rows stay out, plays rank descending,
-    /// ties keep the catalog order (stable sort), and the limit keeps only
-    /// the front of the ranking.
-    static func popularTracksChecks() {
-        let rows: [(index: Int, plays: Int)] = [
-            (index: 0, plays: 0),
-            (index: 1, plays: 5),
-            (index: 2, plays: 9),
-            (index: 3, plays: 5),
-            (index: 4, plays: 1)
-        ]
-        let ranked = PlaybackState.popularTracks(rows, limit: 5)
-        precondition(ranked == [2, 1, 3, 4], "plays rank descending; the play-count tie keeps catalog order")
-        precondition(!ranked.contains(0), "a never-played row stays out of 热门")
-        precondition(PlaybackState.popularTracks(rows, limit: 2) == [2, 1], "the limit keeps only the ranking's front")
-        precondition(PlaybackState.popularTracks(rows, limit: 0).isEmpty, "a zero limit takes nothing")
-        let unplayed: [(index: Int, plays: Int)] = [(index: 0, plays: 0), (index: 1, plays: 0)]
-        precondition(PlaybackState.popularTracks(unplayed, limit: 5).isEmpty, "no plays anywhere yields an empty 热门")
-    }
-
     static func playNextChecks() {
         let order = [0, 1, 2, 3, 4]
         precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 3, selection: [1])?.order == [0, 2, 3, 1, 4])
@@ -1789,57 +1719,6 @@ struct CorePlaybackTests {
         // Wording pin: the toast names the requested size, counting the
         // rows the funnel will short-circuit as already cached.
         precondition(PlaybackState.batchDownloadToast(count: 2) == "已加入 2 首下载", "the batch toast counts the requested rows")
-    }
-
-    /// feat 54 followed artists (PlaybackState.followedIndices): the
-    /// library's 我的关注 bucket keeps the incoming row order, rows from
-    /// any followed artist land together, an empty follow set empties the
-    /// bucket, the empty-string placeholder row never counts as followed,
-    /// and repeated rows of one followed artist all survive.
-    static func followedIndicesChecks() {
-        precondition(
-            PlaybackState.followedIndices(artists: ["a", "b", "c"], followed: []) == [],
-            "an empty follow set empties the bucket"
-        )
-        precondition(
-            PlaybackState.followedIndices(artists: ["a", "b", "a"], followed: ["a"]) == [0, 2],
-            "every row of a followed artist survives in order"
-        )
-        precondition(
-            PlaybackState.followedIndices(artists: ["a", "b", "c", "b"], followed: ["c", "b"]) == [1, 2, 3],
-            "multiple followed artists bucket together in row order"
-        )
-        precondition(
-            PlaybackState.followedIndices(artists: ["", "a", ""], followed: ["a"]) == [1],
-            "the empty-string placeholder row never counts as followed"
-        )
-        precondition(
-            PlaybackState.followedIndices(artists: ["a", "b"], followed: ["z"]) == [],
-            "an unfollowed artist leaves nothing in the bucket"
-        )
-        precondition(
-            PlaybackState.followedIndices(artists: [], followed: ["a"]) == [],
-            "an empty queue buckets nothing"
-        )
-    }
-
-    /// feat 54 followed-artist store (LocalFollowedArtistStore): a fresh
-    /// artist starts unfollowed, the toggle follows and persists in the
-    /// injected defaults suite, a second toggle un-follows, and the other
-    /// stores' keys stay untouched.
-    static func localFollowedArtistStoreChecks() {
-        let suite = "coretest.followart.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(!LocalFollowedArtistStore.isFollowing("歌手甲", defaults: defaults), "a fresh artist starts unfollowed")
-        precondition(LocalFollowedArtistStore.toggle("歌手甲", defaults: defaults), "the first toggle follows the artist")
-        precondition(LocalFollowedArtistStore.isFollowing("歌手甲", defaults: defaults), "the follow persists in the store")
-        precondition(!LocalFollowedArtistStore.toggle("歌手甲", defaults: defaults), "a second toggle un-follows")
-        precondition(!LocalFollowedArtistStore.isFollowing("歌手甲", defaults: defaults))
-        LocalFollowedArtistStore.toggle("歌手乙", defaults: defaults)
-        precondition(LocalFollowedArtistStore.isFollowing("歌手乙", defaults: defaults), "follows are per-artist")
     }
 
     /// feat 192 favorite-comment store (LocalFavoriteCommentStore): a
@@ -4990,16 +4869,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistShareText(name: "空", rows: []) == "歌单「空」", "an empty list shares the header alone")
     }
 
-    /// Artist share text (feat 158, PlaybackState.artistShareText): the
-    /// playlist share's sibling — the same numbered rows under a header
-    /// that reads 艺人 instead of 歌单; an empty artist shares the header
-    /// alone.
-    static func artistShareTextChecks() {
-        let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
-        precondition(PlaybackState.artistShareText(name: "周杰倫", rows: rows) == "艺人「周杰倫」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the artist share text keeps the numbered-row layout under an 艺人 header")
-        precondition(PlaybackState.artistShareText(name: "空", rows: []) == "艺人「空」", "an empty artist shares the header alone")
-    }
-
     /// Season share text (feat 159, PlaybackState.seasonShareText): the
     /// artist share's sibling — the same numbered rows under a header
     /// that reads 合集 instead of 艺人; an empty season shares the header
@@ -5164,16 +5033,8 @@ struct CorePlaybackTests {
         precondition(PlaybackState.hotChart(counts: counts, catalogBvids: [], limit: 50) == [], "an empty catalog maps nothing")
     }
 
-    /// 库的艺人 (PlaybackState.artistGroups): distinct artists in
-    /// first-seen order with row counts; blank names stay out.
-    static func artistGroupChecks() {
-        let groups = PlaybackState.artistGroups(artists: ["周杰倫", "林宥嘉", "周杰倫"])
-        precondition(groups.count == 2, "the grouping dedupes artists")
-        precondition(groups[0].name == "周杰倫" && groups[0].count == 2, "first-seen order keeps the first artist ahead")
-        precondition(groups[1].name == "林宥嘉" && groups[1].count == 1, "each group counts its rows")
-        let blanked = PlaybackState.artistGroups(artists: ["周杰倫", "", "周杰倫"])
-        precondition(blanked.count == 1 && blanked[0].name == "周杰倫" && blanked[0].count == 2, "a blank name never groups")
-        precondition(PlaybackState.artistGroups(artists: []).isEmpty, "no rows, no groups")
+    /// Appended-to-queue toast wording (PlaybackState.appendedToast).
+    static func appendedToastChecks() {
         precondition(PlaybackState.appendedToast(count: 0) == nil, "an empty append stays silent")
         precondition(PlaybackState.appendedToast(count: 1) == "已把 1 首加入队列", "the toast counts its one row")
         precondition(PlaybackState.appendedToast(count: 12) == "已把 12 首加入队列", "the toast counts its rows")
@@ -5549,81 +5410,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistGridColumns(width: Double.infinity) == 2, "an infinite sentinel never widens the grid")
         precondition(PlaybackState.playlistGridColumns(width: 0) == 2, "a zero width falls back to two columns")
         precondition(PlaybackState.playlistGridColumns(width: -40) == 2, "a negative width falls back to two columns")
-    }
-
-    /// 相似歌手 shelf (feat 220): the co-occurrence scorer's every face —
-    /// playlist co-membership scores +2 with the playlist name as the
-    /// evidence line, same-day co-listening scores +1 with 同日收听,
-    /// stacking keeps the stronger (playlist) evidence, the seed itself
-    /// and blank names never rank, ties fall to codepoint
-    /// order (latin before CJK on that boundary), and a non-positive limit
-    /// defensively returns an empty shelf.
-    static func similarArtistChecks() {
-        precondition(PlaybackState.similarArtistRows(
-            seed: "Aster", playlists: [], dayArtistSets: []
-        ).isEmpty, "no co-occurrence sources yields an empty shelf")
-        let playlistOnly = PlaybackState.similarArtistRows(
-            seed: "Aster",
-            playlists: [("Alpha", ["Aster", "Bravo", "Charlie"])],
-            dayArtistSets: []
-        )
-        precondition(playlistOnly.count == 2
-            && playlistOnly[0].name == "Bravo" && playlistOnly[0].score == 2
-            && playlistOnly[0].viaText == "Alpha"
-            && playlistOnly[1].name == "Charlie" && playlistOnly[1].viaText == "Alpha",
-            "playlist co-membership scores +2 and cites the playlist name")
-        let dayOnly = PlaybackState.similarArtistRows(
-            seed: "Aster", playlists: [], dayArtistSets: [["Aster", "Bravo"]]
-        )
-        precondition(dayOnly.count == 1 && dayOnly[0].name == "Bravo"
-            && dayOnly[0].score == 1 && dayOnly[0].viaText == "同日收听",
-            "same-day co-listening scores +1 and cites 同日收听")
-        let stacked = PlaybackState.similarArtistRows(
-            seed: "Aster",
-            playlists: [("Alpha", ["Aster", "Bravo"])],
-            dayArtistSets: [["Aster", "Bravo"]]
-        )
-        precondition(stacked.count == 1 && stacked[0].score == 3
-            && stacked[0].viaText == "Alpha",
-            "stacked evidence sums the score and keeps the stronger (playlist) line")
-        let caseless = PlaybackState.similarArtistRows(
-            seed: "aster",
-            playlists: [("Alpha", ["Aster", "BRAVO"])],
-            dayArtistSets: []
-        )
-        precondition(caseless.count == 1 && caseless[0].name == "BRAVO",
-            "seed matching folds case")
-        let seedSelf = PlaybackState.similarArtistRows(
-            seed: "Aster", playlists: [("Alpha", ["Aster", "Aster"])], dayArtistSets: []
-        )
-        precondition(seedSelf.isEmpty, "the seed artist never ranks on its own page")
-        let ordered = PlaybackState.similarArtistRows(
-            seed: "Aster",
-            playlists: [("Alpha", ["Aster", "七海", "Bravo", "Charlie"])],
-            dayArtistSets: []
-        )
-        precondition(ordered.map { $0.name } == ["Bravo", "Charlie", "七海"],
-            "equal scores fall to codepoint order, latin before CJK")
-        let truncated = PlaybackState.similarArtistRows(
-            seed: "Aster",
-            playlists: [("Alpha", ["Aster", "Bravo", "Charlie"])],
-            dayArtistSets: [["Aster", "Delta", "Echo"]],
-            limit: 3
-        )
-        precondition(truncated.map { $0.name } == ["Bravo", "Charlie", "Delta"],
-            "the shelf truncates at the requested limit")
-        precondition(PlaybackState.similarArtistRows(
-            seed: "Aster", playlists: [("Alpha", ["Aster", "Bravo"])], dayArtistSets: [], limit: 0
-        ).isEmpty, "a non-positive limit defensively empties the shelf")
-        let deduped = PlaybackState.similarArtistRows(
-            seed: "Aster",
-            playlists: [("Alpha", ["Aster", "Bravo", "Bravo", "bravo", ""]), ("Beta", ["Aster", "bravo", "Charlie"])],
-            dayArtistSets: []
-        )
-        precondition(deduped.count == 2
-            && deduped[0].name == "Bravo" && deduped[0].score == 4 && deduped[0].viaText == "Alpha"
-            && deduped[1].name == "Charlie" && deduped[1].viaText == "Beta",
-            "repeats inside and across playlists fold once, first-seen casing wins, blanks are skipped")
     }
 
     /// 歌单分组绑定 store (LocalPlaylistGroupStore, feat 80): blank
@@ -7323,21 +7109,7 @@ struct CorePlaybackTests {
                      "an empty name parses nil, like track")
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?foo=MyList")!) == nil,
                      "a stray query is not the name")
-        // feat 158 的艺人深链: the playlist pins' sibling — the same
-        // non-empty-only contract one host over.
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?name=%E5%91%A8%E6%9D%B0%E4%BC%A6")!)
-                     == .openArtist(name: "周杰伦"),
-                     "a percent-encoded CJK artist name decodes to the library key")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?name=%20Artist%20")!)
-                     == .openArtist(name: "Artist"),
-                     "artist name whitespace trims before the command lands")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist")!) == nil,
-                     "a queryless artist host is not a command")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?name=")!) == nil,
-                     "an empty artist name parses nil, like playlist")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://artist?foo=Artist")!) == nil,
-                     "a stray artist query is not the name")
-        // feat 159 的合集深链: the artist pins' sibling — the bvid host
+        // feat 159 的合集深链: the playlist pins' sibling — the bvid host
         // keeps track's non-empty-only contract (the anchor is ASCII, so
         // no CJK pin rides along).
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://season?bvid=BV1abc")!)
@@ -7388,15 +7160,6 @@ struct CorePlaybackTests {
                      "the generator does not pre-filter — the parse side keeps the empty-name refusal")
         precondition(WidgetCommand.parse(AppDeepLink.source(.libraryShuffle)) == .openSource(.libraryShuffle),
                      "a source link round-trips through its raw value")
-        // feat 158 的艺人出站面: the artist link round-trips like its
-        // playlist sibling — wire-encoded out, decoded back in.
-        let artistURL = AppDeepLink.artist("周杰伦")
-        precondition(WidgetCommand.parse(artistURL) == .openArtist(name: "周杰伦"),
-                     "a CJK artist link percent-encodes out and decodes to the library key")
-        precondition(artistURL.absoluteString.contains("%E5%91%A8"),
-                     "the outbound artist URL is wire-encoded, not raw CJK")
-        precondition(WidgetCommand.parse(AppDeepLink.artist("")) == nil,
-                     "the generator does not pre-filter — the parse side keeps the empty-name refusal")
         // feat 159 的合集出站面: the season link round-trips like its
         // track sibling — the bvid anchor rides out verbatim and parses
         // back as the same command.
@@ -7440,65 +7203,6 @@ struct CorePlaybackTests {
                      "a blank bvid is still a key; blank twins collapse")
         precondition(PlaybackState.deduplicationToast(count: 3) == "已去重 3 首",
                      "the playlist action reuses the queue sheet's dedupe wording")
-    }
-
-    /// feat 239 订阅新投稿增量：首拍登记不通知、空位上限、增量差集、
-    /// 行序保持。纯集合差，一钉一规则。
-    static func artistNewPostChecks() {
-        let rowA = BiliSearchItem(bvid: "BV1a", title: "旧作", author: "Artist",
-                                  durationSeconds: 180, pic: nil, play: 10)
-        let rowB = BiliSearchItem(bvid: "BV1b", title: "新作", author: "Artist",
-                                  durationSeconds: 200, pic: nil, play: 5)
-        precondition(ArtistNewPostPlan.delta(seen: [], rows: [rowA, rowB])
-                     == ArtistNewPostDelta(newPosts: [], updatedSeen: ["BV1a", "BV1b"]),
-                     "a first sweep registers the watermark without calling anything new")
-        precondition(ArtistNewPostPlan.delta(seen: [], rows: []).updatedSeen.isEmpty,
-                     "an empty feed leaves an empty watermark")
-        precondition(ArtistNewPostPlan.delta(seen: ["BV1a"], rows: [rowA, rowB])
-                     == ArtistNewPostDelta(newPosts: [rowB], updatedSeen: ["BV1a", "BV1b"]),
-                     "an unseen row is the only delta")
-        precondition(ArtistNewPostPlan.delta(seen: ["BV1a", "BV1b"], rows: [rowA, rowB])
-                     .newPosts.isEmpty,
-                     "an already-drained feed plans nothing")
-        precondition(ArtistNewPostPlan.delta(seen: ["BV1b"], rows: [rowA, rowB])
-                     == ArtistNewPostDelta(newPosts: [rowA], updatedSeen: ["BV1a", "BV1b"]),
-                     "delta rows keep the feed's pubdate order")
-        let filler = (1...59).map { i in
-            BiliSearchItem(bvid: "BVf\(String(i, radix: 16))", title: "f", author: "Artist",
-                           durationSeconds: 1, pic: nil, play: 0)
-        }
-        precondition(ArtistNewPostPlan.delta(seen: [], rows: filler).updatedSeen.count == 50,
-                     "the watermark caps at seenCapacity")
-    }
-
-    /// feat 240 订阅新投稿通知点按直达：userInfo 袋的纯解析——名字门
-    /// (缺失/空一律 nil, 点按无落点)、mid 双形状 (NSNumber 直投/字符串
-    /// 漂移) 与垃圾串归 nil mid 保名 (self-resolve 腿按名字补齐, 绝不
-    /// 猜 0)、无关袋子静默。一钉一规则。
-    static func newPostTapChecks() {
-        let wellFormed = NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
-                                                NewPostTapRoute.midKey: NSNumber(value: 42)])
-        precondition(wellFormed?.name == "老番茄" && wellFormed?.mid == 42,
-                     "a well-formed bag parses the name and the mid")
-        precondition(NewPostTapRoute.parse([NewPostTapRoute.midKey: NSNumber(value: 42)]) == nil,
-                     "a bag without the name key has no tap landing")
-        precondition(NewPostTapRoute.parse([NewPostTapRoute.nameKey: ""]) == nil,
-                     "an empty name is a no-landing bag, not a name-only route")
-        let stringMid = NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
-                                               NewPostTapRoute.midKey: "99"])
-        precondition(stringMid?.name == "老番茄" && stringMid?.mid == 99,
-                     "a string-carried mid survives the serialization drift")
-        let garbageMid = NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄",
-                                                NewPostTapRoute.midKey: "not-a-number"])
-        precondition(garbageMid != nil && garbageMid?.name == "老番茄" && garbageMid?.mid == nil,
-                     "a garbage mid degrades to nil, never a guessed 0")
-        let nameOnly = NewPostTapRoute.parse([NewPostTapRoute.nameKey: "老番茄"])
-        precondition(nameOnly != nil && nameOnly?.name == "老番茄" && nameOnly?.mid == nil,
-                     "a name-only bag keeps the self-resolve leg alive")
-        precondition(NewPostTapRoute.parse([:]) == nil,
-                     "an unrelated bag stays silent")
-        precondition(NewPostTapRoute.parse(nil) == nil,
-                     "a nil bag stays silent")
     }
 
     /// feat 113 App Intents 参数化播放: the bridge carries prefix strings
@@ -7563,8 +7267,9 @@ struct CorePlaybackTests {
     }
 
     /// feat 119 Spotlight 曲库索引: the identifier scheme keeps feat 94's
-    /// plain-bvid donations routing as tracks, routes the three kind
-    /// prefixes, and rejects malformed prefixes and blanks.
+    /// plain-bvid donations routing as tracks, routes the playlist prefix
+    /// (the artist prefix left with the artist feature), and rejects
+    /// malformed prefixes and blanks.
     static func spotlightRouteChecks() {
         precondition(SpotlightRoute.route("BV1FT30Orphan0") == .track(bvid: "BV1FT30Orphan0"),
                      "a plain identifier stays feat 94's track donation")
@@ -7572,10 +7277,8 @@ struct CorePlaybackTests {
                      "surrounding blanks trim before the track falls through")
         precondition(SpotlightRoute.route("playlist:深夜电台") == .playlist("深夜电台"),
                      "the playlist prefix names its list")
-        precondition(SpotlightRoute.route("artist:ヨルシカ") == .artist("ヨルシカ"),
-                     "the artist prefix names its artist")
-        precondition(SpotlightRoute.route("artist: ヨルシカ ") == .artist("ヨルシカ"),
-                     "prefix blanks strip off the name too")
+        precondition(SpotlightRoute.route("artist:ヨルシカ") == nil,
+                     "the removed artist prefix rejects like any unknown prefix")
         precondition(SpotlightRoute.route("") == nil,
                      "an empty identifier routes to nothing")
         precondition(SpotlightRoute.route("playlist:") == nil,
@@ -7585,9 +7288,9 @@ struct CorePlaybackTests {
     }
 
     /// feat 119 Spotlight 曲库索引: the catalog builder's order (tracks,
-    /// playlists, liked, artists), its dedupe
-    /// (repeated bvids and repeated artist names keep first), its
-    /// blank filters, and the cap.
+    /// playlists, liked — the artist tail left with the artist feature),
+    /// its dedupe (repeated bvids keep first), its blank filters, and
+    /// the cap.
     static func spotlightCatalogChecks() {
         let base = DemoTrack.bilibiliSample
         func row(_ title: String, _ bvid: String) -> DemoTrack {
@@ -7602,11 +7305,10 @@ struct CorePlaybackTests {
         let snapshot = SpotlightCatalog.Snapshot(
             tracks: [row("甲", "BVoNE000001"), row("甲", "BVoNE000001"), row("乙", "BVoNE000002"), bareTrack],
             playlists: [("深夜电台", 7), ("", 3), ("拉丁选集", 2)],
-            likedCount: 12,
-            artists: ["守家老锤石", "守家老锤石"]
+            likedCount: 12
         )
         let entries = SpotlightCatalog.entries(snapshot)
-        precondition(entries.count == 7, "dupes and blanks drop before the order is fixed")
+        precondition(entries.count == 6, "dupes and blanks drop before the order is fixed")
         precondition(entries[0].identifier == "BVoNE000001" && entries[0].kind == "audio",
                      "the first track wins the bvid dedupe")
         precondition(entries[0].subtitle == base.artist,
@@ -7616,11 +7318,10 @@ struct CorePlaybackTests {
         precondition(entries[3] == SpotlightCatalog.Entry(identifier: "playlist:深夜电台", title: "深夜电台",
                                                           subtitle: "7 首", kind: "playlist"),
                      "playlists follow the tracks with their count line")
+        precondition(entries[4].identifier == "playlist:拉丁选集" && entries[4].subtitle == "2 首",
+                     "the blank playlist drops between its named siblings")
         precondition(entries[5].identifier == "playlist:喜欢的歌曲" && entries[5].subtitle == "12 首",
-                     "the liked row indexes only when it holds songs")
-        precondition(entries[6] == SpotlightCatalog.Entry(identifier: "artist:守家老锤石", title: "守家老锤石",
-                                                          subtitle: "艺人", kind: "artist"),
-                     "artists close the catalog")
+                     "the liked row closes the catalog and indexes only when it holds songs")
         // The cap: 600 unique tracks yield exactly maxEntries rows, all of
         // them tracks (the catalog tails never outrank the head).
         let flood = (0..<600).map { row("洪\($0)", String(format: "BVflood%06d", $0)) }

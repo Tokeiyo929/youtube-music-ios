@@ -198,9 +198,7 @@ struct MusicHomeView: View {
         case .history: HistoryPage()
         case .liked: SavedTracksPage()
         case .favoritesImport: FavImportPage()
-        case .artists: LibraryArtistsPage()
         case .stats: LibraryStatsPage()
-        case .followings: FollowedArtistsPage()
         case .aliases: AliasesPage()
         case .favSyncs: FavSyncsPage()
         #if DEBUG
@@ -213,7 +211,6 @@ struct MusicHomeView: View {
                 PlaylistsView()
             }
         #endif
-        case let .artist(name): ArtistDetailView(name: name)
         case let .playlist(name): playerDetailSheet { PlaylistDetailView(name: name) }
         case let .spaceVideos(name, mid): playerDetailSheet {
             // feat 200 详情卡 UP 主直达路由(feat 106 smoke 面共用):
@@ -567,15 +564,9 @@ struct MusicHomeView: View {
                 .font(.title2.bold())
                 .lineLimit(2)
                 .foregroundStyle(.white)
-            // The artist name is a tappable link (YTM's artist page): one
-            // tap opens the artist's own page.
-            Button {
-                player.presentedSheet = .artist(player.track.artist)
-            } label: {
-                Text(player.track.artist)
-                    .font(.subheadline)
-                    .foregroundStyle(PlayerStyle.muted)
-            }
+            Text(player.track.artist)
+                .font(.subheadline)
+                .foregroundStyle(PlayerStyle.muted)
             if let archive = player.playingArchive, archive.pages.count > 1 {
                 Button {
                     let detail = archive.detail
