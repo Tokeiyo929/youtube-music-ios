@@ -483,8 +483,14 @@ for ((second=0; second<5400; second++)); do
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi
-      xcrun simctl io "$udid" screenshot "$mode/$name.png"
-      : > "$directory/ack-$name"
+      # Ack only after the png actually lands. Run 50205936107: simctl
+      # exited 0 without writing smoke/255-library-like.png, yet the ack
+      # fired and the chain moved on, surfacing only as a final verdict
+      # failure. Retrying on the next pass is safer than acking an empty
+      # window.
+      if xcrun simctl io "$udid" screenshot "$mode/$name.png"; then
+        : > "$directory/ack-$name"
+      fi
     fi
   done
   [ -f "$directory/done.txt" ] && break
