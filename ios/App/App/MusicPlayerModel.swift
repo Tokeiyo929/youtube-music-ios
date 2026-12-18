@@ -1858,11 +1858,8 @@ final class MusicPlayerModel {
         consecutiveResolveFailures += 1
         let selection = trackSelection
         Task {
-            let order = queuePlaybackOrder
             guard trackSelection == selection, isResolveFailed, !isPlaying, streamLoad == nil,
-                  let position = order.firstIndex(of: queueIndex),
-                  let next = PlaybackState.failureAdvance(index: position, count: order.count,
-                                                          consecutiveFailures: consecutiveResolveFailures) else { return }
+                  let next = playbackOrder.nextAfterFailure(consecutiveResolveFailures) else { return }
             await play(at: next)
         }
     }
@@ -2116,32 +2113,23 @@ final class MusicPlayerModel {
 
     // MARK: Queue navigation (shuffle / repeat / previous / next)
 
-    private var playbackOrderPosition: Int { shuffledOrder?.firstIndex(of: queueIndex) ?? queueIndex }
-
-    /// feat 162: 不再按队列长度先拦——单曲队列在 repeat .one/.all 下按下
-    /// next 即就地重放（纯函数 count==1 返回同一 index），repeat-off 仍
-    /// 止步、空队列恒 nil（YTM 同语义：重复开着 next 永远可按）。
-    private var nextSkipIndex: Int? {
-        guard let next = PlaybackState.manualSkipAdvance(mode: repeatMode,
-                                                         index: playbackOrderPosition, count: queue.count) else { return nil }
-        return shuffledOrder?[next] ?? next
+    var playbackOrder: QueueOrder {
+        QueueOrder(count: queue.count, current: queueIndex, shuffled: shuffledOrder)
     }
 
-    var canSkipForward: Bool { nextSkipIndex != nil }
+    var canSkipForward: Bool { playbackOrder.manualNext(repeatMode) != nil }
 
     func skipForward() async {
-        guard let next = nextSkipIndex else { return }
+        guard let next = playbackOrder.manualNext(repeatMode) else { return }
         await play(at: next)
     }
 
     func skipBackward() async {
-        let position = playbackOrderPosition
-        if livePlaybackSeconds > 3 || (position == 0 && (repeatMode == .off || queue.count < 2)) {
+        guard livePlaybackSeconds <= 3, let previous = playbackOrder.previous(repeatMode) else {
             restartTrack()
             return
         }
-        let previous = position == 0 ? queue.count - 1 : position - 1
-        await play(at: shuffledOrder?[previous] ?? previous)
+        await play(at: previous)
     }
 
     /// feat 93: 播放控制 Widget 的命令落地 (YTM widget transport tap)。
@@ -2231,18 +2219,6 @@ final class MusicPlayerModel {
         }
     }
 
-    var playedQueueIndices: [Int] {
-        let order = queuePlaybackOrder
-        guard let current = order.firstIndex(of: queueIndex) else { return [] }
-        return Array(order.prefix(upTo: current))
-    }
-
-    var upNextQueueIndices: [Int] {
-        let order = queuePlaybackOrder
-        guard let current = order.firstIndex(of: queueIndex) else { return [] }
-        return Array(order.suffix(from: current + 1))
-    }
-
     private func makeShuffleOrder(startingAt index: Int) -> [Int] {
         guard queue.indices.contains(index) else { return Array(queue.indices).shuffled() }
         return [index] + queue.indices.filter { $0 != index }.shuffled()
@@ -2324,7 +2300,7 @@ final class MusicPlayerModel {
     }
 
     func clearUpNext() {
-        let upcoming = Set(upNextQueueIndices)
+        let upcoming = Set(playbackOrder.upcoming)
         guard !upcoming.isEmpty else { return }
         trimQueue(keeping: queue.indices.filter { !upcoming.contains($0) },
                   message: "已清除 \(upcoming.count) 首待播曲目")
@@ -2332,7 +2308,7 @@ final class MusicPlayerModel {
 
     @discardableResult
     func clearPlayed() -> String? {
-        let played = Set(playedQueueIndices)
+        let played = Set(playbackOrder.played)
         guard !played.isEmpty else { return nil }
         let message = "已移出 \(played.count) 首已播曲目"
         trimQueue(keeping: queue.indices.filter { !played.contains($0) }, message: message)
@@ -2461,17 +2437,7 @@ final class MusicPlayerModel {
 
     var upcomingIndex: Int? {
         guard !isStopAfterTrackArmed else { return nil }
-        return automaticNext(mode: repeatMode)
-    }
-
-    private func automaticNext(mode: RepeatMode) -> Int? {
-        let order = queuePlaybackOrder
-        guard let position = order.firstIndex(of: queueIndex),
-              let start = PlaybackState.repeatAdvance(mode: mode, index: position, count: order.count) else {
-            return nil
-        }
-        if mode == .one { return queueIndex }
-        return order[start]
+        return playbackOrder.automaticNext(repeatMode)
     }
 
     /// YouTube Music's history management: wipes the local recent-play
@@ -5719,12 +5685,12 @@ final class MusicPlayerModel {
         let selection = trackSelection
         Task {
             guard trackSelection == selection, !isPlaying, progress >= 1 else { return }
-            if let next = automaticNext(mode: repeatMode) {
+            if let next = playbackOrder.automaticNext(repeatMode) {
                 await play(at: next, fadeIn: fadeIn)
             } else if isRadioOn, repeatMode == .off {
                 await extendQueueWithRadio()
                 guard trackSelection == selection, !isPlaying, progress >= 1,
-                      isRadioOn, repeatMode == .off, let next = automaticNext(mode: .off) else { return }
+                      isRadioOn, repeatMode == .off, let next = playbackOrder.automaticNext(.off) else { return }
                 await play(at: next, fadeIn: fadeIn)
             }
         }

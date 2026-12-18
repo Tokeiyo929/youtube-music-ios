@@ -4,6 +4,46 @@ import Foundation
 /// raw value lets the persisted preference store spell it out.
 enum RepeatMode: String { case off, all, one }
 
+/// Playback positions follow the visible queue. Only the resulting row index
+/// may be used to access tracks or select an AVPlayer item.
+struct QueueOrder {
+    private let shuffled: [Int]?
+    private let count: Int
+    let position: Int
+
+    init(count: Int, current: Int, shuffled: [Int]?) {
+        self.count = count
+        self.shuffled = shuffled
+        position = shuffled?.firstIndex(of: current) ?? current
+    }
+
+    private func row(at offset: Int) -> Int { shuffled?[offset] ?? offset }
+
+    var played: [Int] { shuffled.map { Array($0.prefix(position)) } ?? Array(0..<position) }
+    var upcomingCount: Int { count - position - 1 }
+    var upcoming: [Int] {
+        let start = position + 1
+        return shuffled.map { Array($0.dropFirst(start)) } ?? Array(start..<count)
+    }
+
+    func automaticNext(_ mode: RepeatMode) -> Int? {
+        PlaybackState.repeatAdvance(mode: mode, index: position, count: count).map(row(at:))
+    }
+
+    func manualNext(_ mode: RepeatMode) -> Int? {
+        PlaybackState.manualSkipAdvance(mode: mode, index: position, count: count).map(row(at:))
+    }
+
+    func previous(_ mode: RepeatMode) -> Int? {
+        if position > 0 { return row(at: position - 1) }
+        return mode != .off && count > 1 ? row(at: count - 1) : nil
+    }
+
+    func nextAfterFailure(_ failures: Int) -> Int? {
+        PlaybackState.failureAdvance(index: position, count: count, consecutiveFailures: failures).map(row(at:))
+    }
+}
+
 /// Search filter chips (YouTube Music's search filter row): the scope a
 /// queue search matches under.
 enum SearchScope: String, CaseIterable { case all, title, artist }
@@ -132,14 +172,6 @@ struct PlaybackState {
         if volume > 0.67 { return "speaker.wave.3.fill" }
         if volume > 0.34 { return "speaker.wave.2.fill" }
         return "speaker.wave.1.fill"
-    }
-
-    /// feat 266 队列已播行淡显 (YTM 队列已播行的灰色视觉态对应物):
-    /// 行号严格小于在播游标即已播; 在播行与接续行不算已播, 游标 0
-    /// (未接管/队首在播) 无已播概念。UI 只渲染, 判定真源在此。
-    static func queueRowPlayed(_ index: Int, playingIndex: Int) -> Bool {
-        guard playingIndex > 0 else { return false }
-        return index < playingIndex
     }
 
     /// feat 246 进度条右标剩余形态: "-m:ss" (小时滚动沿 clockText)。

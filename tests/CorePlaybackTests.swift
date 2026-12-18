@@ -159,7 +159,7 @@ struct CorePlaybackTests {
         queueOriginCaptionChecks()
         volumeMuteToggleChecks()
         volumeGlyphChecks()
-        queueRowPlayedChecks()
+        queueOrderChecks()
         queueLibraryAddCandidatesChecks()
         queueCatalogAddAdmissionsChecks()
         historyPlaybackTracksChecks()
@@ -5300,17 +5300,18 @@ struct CorePlaybackTests {
         precondition(PlaybackState.volumeGlyph(volume: 0.68, isMuted: false) == "speaker.wave.3.fill", "just past the high gate reads full waves")
     }
 
-    /// feat 266 队列已播行淡显 (PlaybackState.queueRowPlayed): 行号严格
-    /// 小于在播游标即已播, 游标 0 无已播概念。逐规则钉: 已播前缀两侧
-    /// (游标前一格/在播行本身/游标后一格), 游标 0 门 (队首在播=全行未播),
-    /// 接续尾行不漏。UI 只渲染, 判定真源在此。
-    static func queueRowPlayedChecks() {
-        precondition(PlaybackState.queueRowPlayed(0, playingIndex: 2), "the row just before the cursor reads played")
-        precondition(PlaybackState.queueRowPlayed(1, playingIndex: 2), "both rows before the cursor read played")
-        precondition(!PlaybackState.queueRowPlayed(2, playingIndex: 2), "the playing row itself is not played")
-        precondition(!PlaybackState.queueRowPlayed(3, playingIndex: 2), "the row just past the cursor reads upcoming")
-        precondition(!PlaybackState.queueRowPlayed(0, playingIndex: 0), "cursor zero (head playing or no handoff) has no played rows")
-        precondition(!PlaybackState.queueRowPlayed(4, playingIndex: 2), "the tail row never leaks into the played set")
+    static func queueOrderChecks() {
+        let normal = QueueOrder(count: 5, current: 2, shuffled: nil)
+        precondition(normal.played == [0, 1] && normal.upcoming == [3, 4])
+        let shuffle = [4, 3, 0, 2, 1]
+        let order = QueueOrder(count: 5, current: 0, shuffled: shuffle)
+        precondition(order.played == [4, 3] && order.upcoming == [2, 1])
+        precondition(order.previous(.off) == 3 && order.manualNext(.one) == 2)
+        precondition(order.automaticNext(.one) == 0 && order.automaticNext(.off) == 2)
+        precondition(order.nextAfterFailure(1) == 2 && order.nextAfterFailure(3) == nil)
+        let tail = QueueOrder(count: 5, current: 1, shuffled: shuffle)
+        precondition(tail.upcoming.isEmpty && tail.nextAfterFailure(1) == nil)
+        precondition(tail.automaticNext(.all) == 4 && tail.manualNext(.off) == nil)
     }
 
     /// 队列页搜索加歌 (PlaybackState.queueLibraryAddCandidates, feat 268):

@@ -209,9 +209,8 @@ struct QueueView: View {
     }
 
     private var queueList: some View {
-        let upcoming = player.upNextQueueIndices
-        let played = player.playedQueueIndices
-        let next = player.upcomingIndex
+        let order = player.playbackOrder
+        let next = player.isStopAfterTrackArmed ? nil : order.automaticNext(player.repeatMode)
         let revision = player.queueRevision
         return List {
             switch mode {
@@ -226,7 +225,7 @@ struct QueueView: View {
                         ContentUnavailableView("没有匹配的曲目", systemImage: "magnifyingglass")
                     }
                 } else if !matches.isEmpty {
-                    queueRows(matches, upcomingIndex: next)
+                    queueRows(matches, upcomingIndex: next, played: Set(order.played))
                 }
                 if !adds.isEmpty {
                     Section("从曲库添加") {
@@ -243,8 +242,9 @@ struct QueueView: View {
                     }
                 }
             case .select:
-                queueRows(selectableIndices)
+                queueRows(selectableIndices, played: Set(order.played))
             case .browse, .reorder:
+                let upcoming = order.upcoming
                 if mode == .browse, !player.queue.isEmpty {
                     nowPlaying
                         .buttonStyle(.plain)
@@ -261,8 +261,8 @@ struct QueueView: View {
                     }
                     queueRows(upcoming, upcomingIndex: next)
                         .onMove(perform: mode == .reorder ? { offsets, destination in
-                            guard revision == player.queueRevision, upcoming == player.upNextQueueIndices else { return }
-                            let start = played.count + 1
+                            guard revision == player.queueRevision, upcoming == player.playbackOrder.upcoming else { return }
+                            let start = order.position + 1
                             player.moveQueue(from: IndexSet(offsets.map { start + $0 }), to: start + destination)
                         } : nil)
                 } header: {
@@ -285,10 +285,11 @@ struct QueueView: View {
                         }
                     }
                 }
-                if mode == .browse && !played.isEmpty {
+                if mode == .browse && order.position > 0 {
+                    let played = order.played
                     Section {
                         DisclosureGroup("已播 \(played.count) 首", isExpanded: $showsPlayed) {
-                            queueRows(played)
+                            queueRows(played, played: Set(played))
                         }
                     }
                 }
@@ -303,14 +304,14 @@ struct QueueView: View {
         }
     }
 
-    private func queueRows(_ indices: [Int], upcomingIndex: Int? = nil) -> some DynamicViewContent {
+    private func queueRows(_ indices: [Int], upcomingIndex: Int? = nil, played: Set<Int> = []) -> some DynamicViewContent {
         ForEach(player.queuePositions(indices), id: \.id) { row in
-            queueRow(row.index, id: row.id, upcomingIndex: upcomingIndex)
+            queueRow(row.index, id: row.id, upcomingIndex: upcomingIndex, isPlayed: played.contains(row.index))
                 .id(row.id)
         }
     }
 
-    private func queueRow(_ index: Int, id: UUID, upcomingIndex: Int?) -> some View {
+    private func queueRow(_ index: Int, id: UUID, upcomingIndex: Int?, isPlayed: Bool) -> some View {
         let interaction: QueueRow.Interaction
         switch mode {
         case .browse, .search:
@@ -324,7 +325,7 @@ struct QueueView: View {
         }
         return QueueRow(index: index, icon: "music.note", highlightsPlaying: true,
                         interaction: interaction, isUpcoming: index == upcomingIndex && index != player.queueIndex,
-                        isPlayed: PlaybackState.queueRowPlayed(index, playingIndex: player.queueIndex), queueID: id)
+                        isPlayed: isPlayed, queueID: id)
     }
 
     private var nowPlaying: some View {
@@ -393,7 +394,7 @@ struct QueueView: View {
         Menu {
             Section {
                 Button("排序接下来的歌曲", systemImage: "arrow.up.arrow.down") { mode = .reorder }
-                    .disabled(player.upNextQueueIndices.count < 2)
+                    .disabled(player.playbackOrder.upcomingCount < 2)
                 Button("选择歌曲", systemImage: "checkmark.circle") {
                     selectionOrigin = .browse
                     mode = .select
@@ -425,13 +426,13 @@ struct QueueView: View {
                 } label: {
                     Label("清除接下来播放", systemImage: "text.badge.minus")
                 }
-                .disabled(player.upNextQueueIndices.isEmpty)
+                .disabled(player.playbackOrder.upcomingCount == 0)
                 Button(role: .destructive) {
                     player.clearPlayed()
                 } label: {
                     Label("清除已播", systemImage: "clock.badge.xmark")
                 }
-                .disabled(player.playedQueueIndices.isEmpty)
+                .disabled(player.playbackOrder.position == 0)
                 Button(role: .destructive) {
                     player.clearQueue()
                 } label: {
@@ -619,7 +620,7 @@ struct PlayerQueuePane: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
-        let upcoming = player.upNextQueueIndices
+        let upcoming = player.playbackOrder.upcoming
         let tracks = player.queue
         VStack(spacing: 0) {
             HStack(spacing: 6) {

@@ -10571,15 +10571,7 @@ extension MusicHomeView {
     }
 
     /// 266-queue-played-dim (feat 266 已播行淡显) 尾窗: 265 承接链尾。
-    /// 队列 sheet 已播行 (严格小于在播游标) 整行 0.5 淡显 (YTM 已播行视
-    /// 觉态)。快照后 harnessSeedIpadPane(playingIndex: 2) 种 5 行免挂流
-    /// 队列、游标压 2 使 0/1 行成立为已播面 (新默认参数面), 开队列
-    /// sheet。判据挂 note 链: queueRowPlayed 五行返回值 [false,false,
-    /// true,false,false]+游标 2+行数 5——纯函数面已由钉测钉死, 本窗钉种
-    /// 子接线 (playingIndex 落地) 与 UI 消费面 (截图目检淡显对比)。拍2
-    /// 游标回 0 (harnessRestoreQueue 注入, 不走 play 真路径免网络腿):
-    /// 已播集合清空全行不淡显; 还原净零: 关 sheet+harnessRestoreQueue
-    /// 写回预态 (52 契约)。本体无网络腿 (31/32 免挂流契约)。
+    /// Played rows follow playback order, including when shuffled.
     func runQueuePlayedDimProbe() async {
         // Serializes with 265's probe (two-gate handoff): the +3s dispatch
         // fires while 265 still holds its ack, so this probe gates on 265's
@@ -10600,11 +10592,9 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // 拍1: 已播面成立——0/1 行严格小于游标 2 淡显, 在播行 2 与接续
         // 行 3/4 不淡显。
-        let played1 = (0..<player.queue.count).map {
-            PlaybackState.queueRowPlayed($0, playingIndex: player.queueIndex)
-        }
+        let played1 = player.playbackOrder.played
         let ok1 = player.queue.count == 5 && player.queueIndex == 2
-            && played1 == [false, false, true, false, false]
+            && played1 == Array(player.queuePlaybackOrder.prefix(while: { $0 != 2 }))
         print("HARNESS queuePlayedDimProbe probe: on count=\(player.queue.count) index=\(player.queueIndex) played=\(played1) ok=\(ok1), writing marker"); fflush(stdout)
         player.note("queue played dim probe on index=" + String(player.queueIndex) + " played=" + played1.map(String.init).joined(separator: ",") + " ok=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "266-queue-played-dim")
@@ -10618,10 +10608,8 @@ extension MusicHomeView {
             storedIndex: 0,
             storedTrack: player.queue.first)
         try? await Task.sleep(nanoseconds: 800_000_000)
-        let played2 = (0..<player.queue.count).map {
-            PlaybackState.queueRowPlayed($0, playingIndex: player.queueIndex)
-        }
-        let ok2 = player.queue.count == 5 && player.queueIndex == 0 && played2.allSatisfy { !$0 }
+        let played2 = player.playbackOrder.played
+        let ok2 = player.queue.count == 5 && player.queueIndex == 0 && played2.isEmpty
         print("HARNESS queuePlayedDimProbe probe: cursor0 index=\(player.queueIndex) played=\(played2) ok=\(ok2), writing marker"); fflush(stdout)
         player.note("queue played dim probe cursor0 index=" + String(player.queueIndex) + " played=" + played2.map(String.init).joined(separator: ",") + " ok=" + String(ok2))
         TestHarness.writeMarker(mode: "smoke", name: "266-queue-played-dim-2")
