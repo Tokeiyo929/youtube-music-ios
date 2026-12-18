@@ -1032,17 +1032,10 @@ struct PlaylistDetailView: View {
                         sortKeyBinding.wrappedValue = .custom
                         isReordering = true
                     }
-                    ShareLink(item: player.playlistShareText(name)) {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                    }
-                    // feat 132 出站深链: 收件人装有本 App 点开直达歌单。
-                    ShareLink(item: AppDeepLink.playlist(name)) {
-                        Label("App 内链接", systemImage: "app")
-                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("排序、编辑和分享")
+                .accessibilityLabel("排序和编辑")
                 .disabled(!hasTracks)
             }
         }

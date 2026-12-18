@@ -277,12 +277,6 @@ final class MusicPlayerModel {
         note("video zoom at \(Int(videoZoom * 100))%")
     }
 
-    /// 回顾分享卡片: RecapSheet 内的分享入口置位, sheet 把同一组
-    /// ListenStats 聚合渲成 390×520 分享图再 ShareLink 出去。
-    var isRecapSharePresented = false
-    /// 歌词分享卡片 (YTM 的 share-lyrics): LyricsView 的工具行入口置位,
-    /// sheet 把当前行窗口渲成 390×520 分享图再 ShareLink 出去。
-    var isLyricCardPresented = false
     var repeatMode: RepeatMode = .all
     private(set) var isShuffle = false
     private(set) var isRadioOn = false
@@ -1972,21 +1966,6 @@ final class MusicPlayerModel {
 
     func playlistTracks(name: String) -> [DemoTrack] {
         playlistEntries(playlistKeys(name)).map(\.track)
-    }
-
-    /// The playlist's plain-text export for the detail page's ShareLink:
-    /// catalog rows in playlist order.
-    func playlistShareText(_ name: String) -> String {
-        let rows = playlistTracks(name: name).map { (title: $0.title, artist: $0.artist) }
-        return PlaybackState.playlistShareText(name: name, rows: rows)
-    }
-
-    /// The season's plain-text export (feat 159): the season's own rows
-    /// in season order under the playlist share's layout — the artist
-    /// share's sibling, only the header's kind word differs.
-    func seasonShareText(_ season: BiliSeason) -> String {
-        let rows = season.items.map { (title: $0.item.title, artist: $0.item.author) }
-        return PlaybackState.seasonShareText(name: season.title, rows: rows)
     }
 
     /// The season page's 复制链接 (feat 159): the outbound deep link
@@ -5118,46 +5097,13 @@ final class MusicPlayerModel {
     }
 
 
-    /// Test-only entry for the smoke tour's share capture: the share chip is
-    /// a ShareLink, and a Menu cannot be opened programmatically — so the
-    /// tour presents the same system share sheet ShareLink opens, with the
-    /// same in-app deep link, on the key window's topmost view controller.
-    /// The 11-share capture then freezes the sheet's URL preview.
-    func harnessPresentShare() {
-        note("share sheet requested")
-        var topVC = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
-            .rootViewController
-        while let presented = topVC?.presentedViewController { topVC = presented }
-        // Every hop: run 47484157154 found a bare UIViewController above the
-        // search sheet that the first-level probe never showed; the full chain
-        // names it if the share capture fails again.
-        var chain: [String] = []
-        var hop = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first?.keyWindow?
-            .rootViewController
-        while let next = hop?.presentedViewController {
-            chain.append(String(describing: type(of: next)))
-            hop = next
-        }
-        let shareURL = AppDeepLink.track(track.bvid, cid: track.cid)
-        print("HARNESS share: chain=\(chain.joined(separator: " -> ")) top=\(String(describing: type(of: topVC))) url=\(shareURL.absoluteString)"); fflush(stdout)
-        let sheet = UIActivityViewController(activityItems: [shareURL], applicationActivities: nil)
-        topVC?.present(sheet, animated: true) {
-            print("HARNESS share sheet presented"); fflush(stdout)
-        }
-    }
-
-    /// Test-only close for the smoke tour: after 11-share the presentation
-    /// stack is root → search sheet → bare controller → share sheet, and
-    /// 12-comments presents the SwiftUI comment sheet whose binding lives
-    /// on the player content — it cannot present while ANY sheet is up, so
-    /// one dismissal is not enough (run 47486005576: dismissing the top
-    /// removed the share sheet and left the search sheet holding the
+    /// Test-only close for the smoke tour: 12-comments presents the SwiftUI
+    /// comment sheet whose binding lives on the player content — it cannot
+    /// present while ANY sheet is up, so one dismissal is not enough (run
+    /// 47486005576: dismissing the top left a deeper sheet holding the
     /// window, and the present was silently refused). Drains the whole
     /// stack instead, one animated dismissal per layer; each completion
-    /// gates the next, so no layer can race or shadow the drain, and the
-    /// harness's present only fires once root has nothing presented.
+    /// gates the next, so no layer can race or shadow the drain.
     func harnessDismissTop(completion: (() -> Void)? = nil) {
         func walk() -> UIViewController? {
             var topVC = UIApplication.shared.connectedScenes

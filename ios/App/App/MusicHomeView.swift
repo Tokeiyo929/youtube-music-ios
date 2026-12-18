@@ -1191,7 +1191,6 @@ struct MusicHomeView: View {
                     .minimumScaleFactor(0.6)
             }
             .accessibilityLabel("保存到歌单")
-            TrackShareLink()
             }
             .padding(.horizontal, PlayerStyle.sidePadding)
         }
@@ -1235,22 +1234,6 @@ struct MusicHomeView: View {
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel(label)
-    }
-}
-
-/// The song card, the bare bilibili link and the timestamped share were
-/// removed with the share-card chain; only the in-app deep link remains.
-private struct TrackShareLink: View {
-    @Environment(MusicPlayerModel.self) private var player
-
-    var body: some View {
-        ShareLink(item: AppDeepLink.track(player.track.bvid, cid: player.track.cid)) {
-            Image(systemName: "arrowshape.turn.up.right.fill")
-                .padding(.horizontal, 14)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(PlayerStyle.surface, in: Capsule())
-        }
-        .accessibilityLabel("分享")
     }
 }
 

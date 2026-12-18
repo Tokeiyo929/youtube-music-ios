@@ -52,7 +52,6 @@
 		AA0000CC00000000000000CF2 /* PlaybackControlIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CF1 /* PlaybackControlIntent.swift */; };
 		AA0000CC00000000000000CF3 /* PlaybackControlIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CF1 /* PlaybackControlIntent.swift */; };
 		AA0000DD00000000000000DDB /* QuickActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000DD00000000000000DDA /* QuickActions.swift */; };
-		AA0000EE00000000000000EEB /* ShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000EE00000000000000EEA /* ShareCard.swift */; };
 	99FEED00000000000000FEEA /* HomeFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99FEED00000000000000FEE9 /* HomeFeedView.swift */; };
 /* End PBXBuildFile section */
 
@@ -127,7 +126,6 @@
 		AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackActivityAttributes.swift; sourceTree = "<group>"; };
 		AA0000CC00000000000000CF1 /* PlaybackControlIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackControlIntent.swift; sourceTree = "<group>"; };
 		AA0000DD00000000000000DDA /* QuickActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickActions.swift; sourceTree = "<group>"; };
-		AA0000EE00000000000000EEA /* ShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCard.swift; sourceTree = "<group>"; };
 	99FEED00000000000000FEE9 /* HomeFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeFeedView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -210,7 +208,6 @@
 				AA0000CC00000000000000CEC /* PlaybackActivityAttributes.swift */,
 				AA0000CC00000000000000CF1 /* PlaybackControlIntent.swift */,
 				AA0000DD00000000000000DDA /* QuickActions.swift */,
-				AA0000EE00000000000000EEA /* ShareCard.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -358,7 +355,6 @@
 				AA0000CC00000000000000CED /* PlaybackActivityAttributes.swift in Sources */,
 				AA0000CC00000000000000CF2 /* PlaybackControlIntent.swift in Sources */,
 				AA0000DD00000000000000DDB /* QuickActions.swift in Sources */,
-				AA0000EE00000000000000EEB /* ShareCard.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -24,9 +24,6 @@ private struct LyricLineRow: View {
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityHint("跳到这一句")
         .contextMenu {
-            ShareLink(item: PlaybackState.lyricShareText(line: line.text, track: player.track.title, artist: player.track.artist, at: line.seconds)) {
-                Label("分享歌词", systemImage: "square.and.arrow.up")
-            }
             Button("复制歌词", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
         }
     }
@@ -155,22 +152,6 @@ struct LyricsView: View {
         .accessibilityLabel(translationOn ? "关闭歌词翻译" : "开启歌词翻译")
     }
 
-    /// 歌词卡片分享入口 (YTM 的 share-lyrics): 本曲无歌词时整颗不渲染。
-    /// 点开 LyricShareCardSheet, 以当前行窗口离屏渲染分享图。样式沿用
-    /// 校准/翻译行的 bordered 胶囊。
-    private var lyricCardButton: some View {
-        Button {
-            player.isLyricCardPresented = true
-        } label: {
-            Label("歌词卡片", systemImage: "text.quote")
-                .font(.caption.weight(.semibold))
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .tint(.white)
-        .accessibilityLabel("分享歌词卡片")
-    }
-
     /// 译文按原文行的时间戳索引:渲染时逐行查表,某行没有对应译文
     /// (远端曲目/部分行缺译)就只渲染原文。feat 210: 歌词面由 CC 字幕
     /// 承载(track 无 worker 歌词)时改查对照轨行——两轨时间戳已在
@@ -208,9 +189,6 @@ struct LyricsView: View {
             player.note("lyrics view appeared")
         }
         #endif
-        .sheet(isPresented: $player.isLyricCardPresented) {
-            LyricShareCardSheet(player: player)
-        }
     }
 
     @ViewBuilder
@@ -259,7 +237,6 @@ struct LyricsView: View {
                     HStack(spacing: 10) {
                         lyricCalibrationRow
                         if !player.track.lyricsTranslation.isEmpty || player.subtitleDualAvailable { translationToggle }
-                        lyricCardButton
                     }
                 }
             }

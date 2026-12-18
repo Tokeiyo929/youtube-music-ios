@@ -83,21 +83,8 @@ struct RecapSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        player.isRecapSharePresented = true
-                    } label: {
-                        Label("分享回顾卡片", systemImage: "square.and.arrow.up")
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
-            }
-            // 回顾分享卡片锚在本 sheet 内部: 项目呈现契约里 sheet 叠
-            // sheet 必须挂在被呈现层上 (跨上下文唤起会静默失效), 挂载
-            // 在播放器节点的话还要赌与 recap sheet 的呈现次序。
-            .sheet(isPresented: $player.isRecapSharePresented) {
-                RecapShareCardSheet(player: player)
             }
         }
         .appColorScheme()

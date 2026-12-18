@@ -970,13 +970,6 @@ struct QueueRow: View {
         } label: {
             Label("加入歌单", systemImage: "music.note.list")
         }
-        ShareLink(item: item.bilibiliURL) {
-            Label("分享", systemImage: "square.and.arrow.up")
-        }
-        // feat 132 出站深链: 收件人装有本 App 点开直达这首歌。
-        ShareLink(item: AppDeepLink.track(item.bvid, cid: item.cid)) {
-            Label("App 内链接", systemImage: "app")
-        }
         // 加入队列 (YTM's Add to queue in the track menu): the row's
         // track waits once more at the tail, playback untouched;
         // duplicates play once each. The row's cid rides along.

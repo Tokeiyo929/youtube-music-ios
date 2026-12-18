@@ -1048,20 +1048,11 @@ struct SeasonDetailView: View {
                 Button("完成") { dismiss() }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                // feat 159 the season page's action menu, the playlist
-                // detail's overflow menu reaching this page: the plain-text
-                // export under an 合集 header, then the app's own deep link
-                // (youtubemusic://season?bvid=) for recipients who have the
-                // app installed. The anchor is one episode's bvid — decode
-                // guarantees at least one playable row, so the empty case
-                // is the disabled surface, not a broken link.
+                // feat 159 the season page's action menu: the 复制链接 is
+                // the anchor one episode's bvid — decode guarantees at
+                // least one playable row, so the empty case is the
+                // disabled surface, not a broken link.
                 Menu {
-                    ShareLink(item: player.seasonShareText(season)) {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                    }
-                    ShareLink(item: AppDeepLink.season(season.items.first?.item.bvid ?? "")) {
-                        Label("App 内链接", systemImage: "app")
-                    }
                     Button {
                         player.copySeasonLink(season.items.first?.item.bvid ?? "")
                     } label: {
@@ -1070,7 +1061,7 @@ struct SeasonDetailView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("分享合集")
+                .accessibilityLabel("合集操作")
                 .disabled(season.items.isEmpty)
             }
         }

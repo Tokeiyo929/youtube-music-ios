@@ -1394,30 +1394,6 @@ struct PlaybackState {
         return rows.filter { searchPasses(scope: .all, title: $0.title, artist: $0.artist, query: trimmed) }
     }
 
-    /// Playlist share text (YTM's playlist share): a plain-text export —
-    /// a 「name」 header line, then one numbered "title - artist" row per
-    /// track. An empty list shares the header alone. Pure so the core
-    /// test layer pins the layout.
-    static func playlistShareText(name: String, rows: [(title: String, artist: String)]) -> String {
-        let body = rows.enumerated().map { index, row in
-            "\(index + 1). \(row.title) - \(row.artist)"
-        }.joined(separator: "\n")
-        return body.isEmpty ? "歌单「\(name)」" : "歌单「\(name)」\n" + body
-    }
-
-    /// Season share text (feat 159, the season page's sibling of the
-    /// playlist share): the same numbered "title - artist" export with a
-    /// 「name」 header — only the header's kind word differs, so a
-    /// receiving friend reads 合集 instead of 歌单. An empty season
-    /// shares the header alone. Pure so the core test layer pins the
-    /// layout next to its playlist sibling.
-    static func seasonShareText(name: String, rows: [(title: String, artist: String)]) -> String {
-        let body = rows.enumerated().map { index, row in
-            "\(index + 1). \(row.title) - \(row.artist)"
-        }.joined(separator: "\n")
-        return body.isEmpty ? "合集「\(name)」" : "合集「\(name)」\n" + body
-    }
-
     /// Playlist m3u export (the interop sibling of the JSON backup): a
     /// standard EXTM3U document — a #EXTM3U header, a #PLAYLIST name
     /// line, then per row an #EXTINF seconds line (the "artist - title"
@@ -1518,19 +1494,6 @@ struct PlaybackState {
             }
         }
         return FavSyncPlan(newItems: newItems, skippedCount: skipped)
-    }
-
-    /// One lyric line's share card (YTM's long-press-a-line share): the
-    /// quoted line, then the track identity, then a "listen at m:ss" stamp
-    /// so the recipient knows where in the song the line lands. Pure so
-    /// the core test layer pins the layout. A blank line (instrumental
-    /// markers) still shares — the stamp keeps the card self-explanatory.
-    static func lyricShareText(line: String, track: String, artist: String, at seconds: Double) -> String {
-        let stamp = clockText(seconds)
-        var card = "♪ \(line)\n"
-        card += "\n— \(track) · \(artist)\n"
-        card += "\n（在 \(stamp) 收听）"
-        return card
     }
 
     /// 热门 50 (YTM's Explore charts): the catalog's most-played tracks,
