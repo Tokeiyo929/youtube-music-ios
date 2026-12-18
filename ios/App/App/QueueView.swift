@@ -1,5 +1,27 @@
 import SwiftUI
 
+private struct QueueDurationLabel: View {
+    let player: MusicPlayerModel
+    let summary: (total: Double, remaining: Double)
+
+    // Read the clock only in this label. Queue changes rebuild the totals.
+    init(player: MusicPlayerModel) {
+        self.player = player
+        var durations = player.queue.map(\.duration)
+        durations[player.queueIndex] = player.duration
+        summary = PlaybackState.queueDurationSummary(order: player.queuePlaybackOrder,
+                                                     durations: durations, currentIndex: player.queueIndex)
+    }
+
+    var body: some View {
+        Text(PlaybackState.queueDurationLabel(count: player.queue.count, total: summary.total,
+                                              remaining: summary.remaining - player.elapsedSeconds,
+                                              isShuffle: player.isShuffle))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+    }
+}
+
 struct QueueView: View {
     private enum Mode: Equatable { case browse, search, reorder, select }
     private enum Anchor: Hashable { case current }
@@ -121,6 +143,7 @@ struct QueueView: View {
                             if mode == .reorder { mode = .browse }
                             scrollToCurrent(proxy)
                         }
+                        .onChange(of: player.isShuffle) { scrollToCurrent(proxy) }
                 }
             }
             .navigationTitle(mode == .select ? "已选 \(selection.count) 首" : "播放队列")
@@ -131,18 +154,12 @@ struct QueueView: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if mode == .browse {
-                        // feat 264 队列头随机播放切换: 播放页 shuffle 钮的队列
-                        // sheet 对应物(YTM 队列头 shuffle toggle), 走同一
-                        // toggleShuffle 真路径; 图标态切换无色彩逻辑, 不落
-                        // tint 解析陷阱。
-                        Button {
+                        Button("随机播放", systemImage: player.isShuffle ? "shuffle.circle.fill" : "shuffle") {
                             player.toggleShuffle()
-                        } label: {
-                            Image(systemName: player.isShuffle ? "shuffle.fill" : "shuffle")
                         }
                         .labelStyle(.iconOnly)
+                        .accessibilityValue(player.isShuffle ? "开启" : "关闭")
                         .disabled(player.queue.count < 2)
-                        .accessibilityLabel("随机播放")
                         Button("搜索队列", systemImage: "magnifyingglass") { mode = .search }
                             .labelStyle(.iconOnly)
                             .disabled(player.queue.isEmpty)
@@ -225,7 +242,7 @@ struct QueueView: View {
                         ContentUnavailableView("没有匹配的曲目", systemImage: "magnifyingglass")
                     }
                 } else if !matches.isEmpty {
-                    queueRows(matches, upcomingIndex: next, played: Set(order.played))
+                    queueRows(matches, upcomingIndex: next, isPlayed: Set(order.played).contains)
                 }
                 if !adds.isEmpty {
                     Section("从曲库添加") {
@@ -242,7 +259,7 @@ struct QueueView: View {
                     }
                 }
             case .select:
-                queueRows(selectableIndices, played: Set(order.played))
+                queueRows(selectableIndices, isPlayed: Set(order.played).contains)
             case .browse, .reorder:
                 let upcoming = order.upcoming
                 if mode == .browse, !player.queue.isEmpty {
@@ -266,30 +283,17 @@ struct QueueView: View {
                             player.moveQueue(from: IndexSet(offsets.map { start + $0 }), to: start + destination)
                         } : nil)
                 } header: {
-                    // feat 165 队列时长统计: browse 模式头副行报全量/剩余
-                    // (含当前曲), search/select/reorder 模式只留原头。
                     VStack(alignment: .leading, spacing: 2) {
                         Text("接下来播放")
                         if mode == .browse {
-                            let summary = PlaybackState.queueDurationSummary(
-                                order: player.queuePlaybackOrder,
-                                durations: player.queue.map(\.duration),
-                                currentIndex: player.queueIndex)
-                            Text(PlaybackState.queueDurationLabel(
-                                count: player.queue.count,
-                                total: summary.total,
-                                remaining: summary.remaining,
-                                isShuffle: player.isShuffle))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            QueueDurationLabel(player: player)
                         }
                     }
                 }
                 if mode == .browse && order.position > 0 {
-                    let played = order.played
                     Section {
-                        DisclosureGroup("已播 \(played.count) 首", isExpanded: $showsPlayed) {
-                            queueRows(played, played: Set(played))
+                        DisclosureGroup("已播 \(order.position) 首", isExpanded: $showsPlayed) {
+                            queueRows(order.played, isPlayed: { _ in true })
                         }
                     }
                 }
@@ -304,9 +308,10 @@ struct QueueView: View {
         }
     }
 
-    private func queueRows(_ indices: [Int], upcomingIndex: Int? = nil, played: Set<Int> = []) -> some DynamicViewContent {
+    private func queueRows(_ indices: [Int], upcomingIndex: Int? = nil,
+                           isPlayed: @escaping (Int) -> Bool = { _ in false }) -> some DynamicViewContent {
         ForEach(player.queuePositions(indices), id: \.id) { row in
-            queueRow(row.index, id: row.id, upcomingIndex: upcomingIndex, isPlayed: played.contains(row.index))
+            queueRow(row.index, id: row.id, upcomingIndex: upcomingIndex, isPlayed: isPlayed(row.index))
                 .id(row.id)
         }
     }

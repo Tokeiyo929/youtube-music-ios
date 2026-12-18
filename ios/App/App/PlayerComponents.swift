@@ -214,13 +214,23 @@ struct ScrubSlider: View {
                 Text(PlaybackState.clockText(fraction * model.duration))
                     .accessibilityHidden(true)
                 Spacer()
-                Text(PlaybackState.scrubTailLabel(showsRemaining: model.showsRemainingClock, elapsed: fraction * model.duration, duration: model.duration))
-                    .accessibilityHidden(true)
-                    .onTapGesture { model.setRemainingClockShown(!model.showsRemainingClock) }
+                let remaining = model.showsRemainingClock
+                let label = PlaybackState.scrubTailLabel(showsRemaining: remaining,
+                                                         elapsed: fraction * model.duration, duration: model.duration)
+                Button {
+                    model.setRemainingClockShown(!remaining)
+                } label: {
+                    Text(label)
+                        .frame(minWidth: 56, minHeight: showsPlaybackButton ? 44 : 32, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(remaining ? "剩余时间" : "总时长")
+                .accessibilityValue(label)
+                .accessibilityHint(remaining ? "切换为总时长" : "切换为剩余时间")
             }
             .font(showsPlaybackButton ? .caption.monospacedDigit() : .caption2.monospacedDigit())
             .foregroundStyle(PlayerStyle.muted)
-            .frame(minHeight: showsPlaybackButton ? 44 : nil)
             .overlay {
                 if showsPlaybackButton {
                     PlaybackToggleButton(model: model, size: 44, iconSize: 18, tint: .white)
