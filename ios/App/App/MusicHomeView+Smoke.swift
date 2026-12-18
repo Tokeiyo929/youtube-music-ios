@@ -10204,15 +10204,19 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("270-history-play-all") { cont.resume() }
         }
-        // 拍2: playHistoryAll 同真路径接管——判据只读队列状态面 (QFix0
-        // 非真 cid, 挂载腿成败不影响状态面; replaceQueue 同步先行)。
+        // 拍2: playHistoryAll 同真路径接管——判据只读队列状态面。QFix0 非
+        // 真 cid, 挂载腿会走 failPlayback → scheduleAdvance(nextAfterFailure)
+        // 把游标从 0 推到 1 (run 50299580971: ok2 假在 index=1)——推进速度
+        // 跟着解析快慢掷骰, 慢解析 3s 窗内还停在 0。队列接管面 (count/序/
+        // cid/非随机) 与挂载命运无关, 所以游标收 [0,1]: 2 行队列推进一次
+        // 封顶, 不可能有第三个落点。
         await player.playHistoryAll(plan, shuffle: false)
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         let took = player.queue.map(\.bvid)
         let ok2 = player.queue.count == 2
             && took == [fixtureBvid, baseBvid]
             && player.queue.last?.cid == lastPart
-            && player.queueIndex == 0
+            && player.queueIndex <= 1
             && player.isShuffle == false
         print("HARNESS historyPlayAllProbe probe: took=\(took.count) index=\(player.queueIndex) ok=\(ok2), writing marker"); fflush(stdout)
         player.note("history play all probe took=" + String(player.queue.count) + " ok=" + String(ok2))
@@ -10229,7 +10233,7 @@ extension MusicHomeView {
         if player.isShuffle != preShuffle { player.toggleShuffle() }
         player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS historyPlayAllProbe probe: restored queue=\(player.queue.count) expected=5 history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
+        print("HARNESS historyPlayAllProbe probe: restored queue=\(player.queue.count) expected=\(preState.rows.count) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
         player.note("history play all probe restored queue=" + String(player.queue.count))
         TestHarness.writeMarker(mode: "smoke", name: "270-history-play-all-restored")
         // 链尾 finishSmoke: 单点兜底铁律, 269 移交 270。
