@@ -484,6 +484,10 @@ struct PlayerPreferencesView: View {
                 get: { player.isHapticsOn },
                 set: { player.setHaptics($0) }
             ))
+            Toggle("耳机回连自动播放", isOn: Binding(
+                get: { player.isRouteResumeOn },
+                set: { player.setRouteResume($0) }
+            ))
         }
     }
 

@@ -2240,3 +2240,35 @@ enum SongMatchPlan {
         return needLogin ? "未登录 B 站，无法收藏" : "B 站收藏被拒（风控或网络）"
     }
 }
+
+/// feat 272 路由变化语义: AVAudioSession.RouteChangeReason 的顶层纯函
+/// 数投影 (core 车道不 import AVFoundation, 观察者侧负责 rawValue 映射)。
+enum RouteChangeSemantic {
+    case oldDeviceUnavailable
+    case deviceConnected
+    case unrelated
+}
+
+/// feat 272 回连自动恢复门: 纯函数裁决路由回连是否应恢复播放。判
+/// 定与写入分离, 期望四元组 (isOn/autoPausedByDeviceLoss/isPlaying/
+/// shouldResume) 由调用方逐项供给, 钉测零状态。
+///
+/// 规则 (与 155 一样逐维单例枚举):
+/// 1. 开关关 → 不恢复。默认关 (unexpected audio 险), 用户显式开启才
+///    参与裁决。
+/// 2. 无自动暂停旗 → 不恢复。旗只在「本会话内因旧设备消失而自动暂
+///    停」时武装; 冷启动、手动暂停、被来电打断都不武装——回连恢复
+///    只回滚自家动作, 不翻任何别的暂停 (YTM 参考行为)。
+/// 3. 已在播放 → 不恢复。旗武装后用户可能已手动点播放; 消费即清旗,
+///    重复 route 事件 (AirPods 稳定后多次 newDeviceAvailable 抖动) 不
+///    能再触发第二次。
+/// 4. 全过 → 恢复 (调用方清旗 + remotePlay)。
+struct DeviceResumePlan {
+    static func shouldResumeOnRouteConnect(isOn: Bool,
+                                           autoPausedByDeviceLoss: Bool,
+                                           isPlaying: Bool) -> Bool {
+        guard isOn else { return false }
+        guard autoPausedByDeviceLoss else { return false }
+        return !isPlaying
+    }
+}

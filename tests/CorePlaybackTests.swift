@@ -199,6 +199,7 @@ struct CorePlaybackTests {
         playbackInfoSnapshotChecks()
         favSyncScheduleChecks()
         songMatchPlanChecks()
+        routeResumeChecks()
         karaokeSweepChecks()
         netEaseLyricsChecks()
         print("CORE PLAYBACK PASS")
@@ -228,6 +229,38 @@ struct CorePlaybackTests {
     /// "__nomatch__" 空手)；搜索词「标题 艺人」+ trim 承重 + 标题空
     /// 没得搜；判词三支走"可搜=成功"单一定义(成功但字段全空的形状
     /// 自动归未识别，不出现空白结果卡)。
+    /// feat 272 回连自动恢复门: 三维逐维单例钉 (开关关/无旗/已在播放)
+    /// + 全过正例; isPlaying 是布尔二值面无恰等值风险 (pin-boundary
+    /// 判例), store 钉默认关 + 往返 (isolated suite, defer 清理沿族)。
+    static func routeResumeChecks() {
+        precondition(DeviceResumePlan.shouldResumeOnRouteConnect(
+            isOn: false, autoPausedByDeviceLoss: true, isPlaying: false) == false,
+                     "gate off must never resume")
+        precondition(DeviceResumePlan.shouldResumeOnRouteConnect(
+            isOn: true, autoPausedByDeviceLoss: false, isPlaying: false) == false,
+                     "no device-loss flag must not resume")
+        precondition(DeviceResumePlan.shouldResumeOnRouteConnect(
+            isOn: true, autoPausedByDeviceLoss: true, isPlaying: true) == false,
+                     "already playing must not resume")
+        precondition(DeviceResumePlan.shouldResumeOnRouteConnect(
+            isOn: true, autoPausedByDeviceLoss: true, isPlaying: false) == true,
+                     "armed flag + on + paused must resume")
+
+        let suite = "coretest.routeresume.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalRouteResumePrefStore.isOn(defaults: defaults) == false,
+                     "route resume must default off")
+        LocalRouteResumePrefStore.save(true, defaults: defaults)
+        precondition(LocalRouteResumePrefStore.isOn(defaults: defaults) == true,
+                     "on choice must roundtrip")
+        LocalRouteResumePrefStore.save(false, defaults: defaults)
+        precondition(LocalRouteResumePrefStore.isOn(defaults: defaults) == false,
+                     "off choice must roundtrip")
+    }
+
     static func songMatchPlanChecks() {
         let seeded = SongMatchPlan.parseSeed("晴天|周杰伦")
         precondition(seeded.title == "晴天" && seeded.artist == "周杰伦", "种子 t|a 拆对")

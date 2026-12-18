@@ -2965,6 +2965,21 @@ enum LocalSkipSilencePrefStore {
     }
 }
 
+/// feat 272 耳机/蓝牙回连自动恢复开关 (settings Toggle 持久化)。默认关
+/// ——意外出声 (unexpected audio) 风险, 同 playsync-default-off 判例;
+/// 且仅消费本会话内因拔出而自动暂停过的旗, 冷启动无旗恒不触。
+enum LocalRouteResumePrefStore {
+    static let storageKey = "route_resume_auto_play"
+
+    static func isOn(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: storageKey) as? Bool ?? false
+    }
+
+    static func save(_ on: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: storageKey)
+    }
+}
+
 /// 按 bvid 和 cid 缓存字幕或曲目自带的歌词，供离线全文搜索。
 enum LocalLyricsStore {
     static let storageKey = "local_lyrics_text"

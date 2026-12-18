@@ -1408,10 +1408,14 @@ extension MusicHomeView {
             print("HARNESS queueSearchAddProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueSearchAddProbe() }
         }, historyPlayAllProbe: {
-            // 270-history-play-all (feat 270 最近页播放全部) 尾窗: 269 承接链尾,
-            // finishSmoke 单点兜底随本窗完成路径(半免挂流窗, 单点兜底铁律)。
+            // 270-history-play-all (feat 270 最近页播放全部) 尾窗: 269 承接链尾。
             print("HARNESS historyPlayAllProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHistoryPlayAllProbe() }
+        }, routeResumeProbe: {
+            // 272-route-resume (feat 272 耳机/蓝牙回连自动恢复) 尾窗: 270 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
+            print("HARNESS routeResumeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRouteResumeProbe() }
         })
     }
 
@@ -10260,7 +10264,58 @@ extension MusicHomeView {
         print("HARNESS historyPlayAllProbe probe: restored queue=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
         player.note("history play all probe restored queue=" + String(player.queue.count))
         TestHarness.writeMarker(mode: "smoke", name: "270-history-play-all-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 269 移交 270。
+        // 链尾 finishSmoke 已移交 272-route-resume (摘调用不是写注释)。
+    }
+
+    /// 272-route-resume (feat 272 耳机/蓝牙回连自动恢复) 尾窗: 270 承接
+    /// 链尾, finishSmoke 单点兜底随本窗完成路径。全免挂流零网络窗: 不动
+    /// 队列, 只走 note 面四维门裁决——smokeArmDeviceLossResumeFixture 种
+    /// 旗+点亮 playbackState (remotePlay 在 playbackState.isPlaying=true
+    /// 下 no-op, 挂载腿不启), 探针直驱 routeChangeTick(.deviceConnected)
+    /// 与真观察者同一裁决 (155 skipSilenceGateTick 契约)。
+    /// 拍1 过门: 判据 = note 链顶含 tick 文案「耳机回连, 恢复播放」
+    /// (setRouteResume 的「自动恢复开/关」不含此子串, 判据不撞自家开关
+    /// note)。拍2 消费即清旗: 同参数二次 tick 必被 rule2 (无旗) 拦成
+    /// 静默 no-op——判据 = diagnostics 与拍前逐字节相等 (AirPods 抖动
+    /// 重复 route 事件不双触发, note() 的秒级戳在同秒同参下也稳定)。
+    /// 还原: 旗/playbackState 净零 (disarm fixture) + 开关回拍前原值。
+    func runRouteResumeProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("270-history-play-all-restored", retries: 7200) { cont.resume() }
+        }
+        let preRouteResume = player.isRouteResumeOn
+        player.setRouteResume(true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.smokeArmDeviceLossResumeFixture()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.routeChangeTick(.deviceConnected)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let ok1 = player.diagnostics.contains("耳机回连, 恢复播放")
+        print("HARNESS routeResumeProbe probe: tickFired=\(ok1), writing marker"); fflush(stdout)
+        player.note("route resume probe tick=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "272-route-resume")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("272-route-resume") { cont.resume() }
+        }
+        // 拍2: 旗已被拍1消费清空, 二次 tick 静默 no-op (rule2 拦截)。
+        let diagBefore = player.diagnostics
+        player.routeChangeTick(.deviceConnected)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let ok2 = player.diagnostics == diagBefore
+        print("HARNESS routeResumeProbe probe: repeatRejected=\(ok2), writing marker"); fflush(stdout)
+        player.note("route resume probe repeat=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "272-route-resume-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("272-route-resume-2") { cont.resume() }
+        }
+        // 还原净零: 旗清空 + playbackState 回暂停 + 开关回拍前原值。
+        player.smokeDisarmDeviceLossResumeFixture()
+        if player.isRouteResumeOn != preRouteResume { player.setRouteResume(preRouteResume) }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS routeResumeProbe probe: restored flag=\(player.isRouteResumeOn) expected=\(preRouteResume)"); fflush(stdout)
+        player.note("route resume probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "272-route-resume-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 270 移交 272。
         TestHarness.finishSmoke()
     }
 

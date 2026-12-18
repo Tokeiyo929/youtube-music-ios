@@ -1007,6 +1007,7 @@ final class MusicPlayerModel {
     }
 
     private func startPlayback() {
+        autoPausedByDeviceLoss = false
         try? AVAudioSession.sharedInstance().setActive(true)
         playbackState.play()
         startActivePlayerIfReady()
@@ -4182,6 +4183,17 @@ final class MusicPlayerModel {
         note(on ? "触感反馈开" : "触感反馈关")
     }
 
+    /// feat 272 耳机回连自动恢复开关: 仅持久化。四维门裁决在
+    /// DeviceResumePlan, 关闭即刻失效, 不需要逐调用点接线。
+    func setRouteResume(_ on: Bool) {
+        guard isRouteResumeOn != on else { return }
+        isRouteResumeOn = on
+        LocalRouteResumePrefStore.save(on)
+        note(on ? "耳机回连自动恢复开" : "耳机回连自动恢复关")
+    }
+
+    private(set) var isRouteResumeOn = LocalRouteResumePrefStore.isOn()
+
     /// feat 155 tick 门体抽出: syncFromPlayer 的真路径与 smoke 尾窗 probe
     /// 走同一裁决 (免挂流 CI 无真实播放时钟, probe 以种子窗+显式位置直驱
     /// 同一函数)。命中 = seek 到窗尾+0.25 余量并 note, 返回是否跳了。
@@ -4215,6 +4227,21 @@ final class MusicPlayerModel {
     // MARK: - Smoke fixtures
 
     private var libraryBeforeFixture: [DemoTrack]?
+
+    /// feat 272 探针武装面: 免挂流 CI 无真实播放与拔插事件, 直种自动暂
+    /// 停旗并点亮 playbackState (remotePlay 随之 no-op, 挂载腿不启), 让
+    /// routeChangeTick(.deviceConnected) 确定性过门产出 note 面。
+    func smokeArmDeviceLossResumeFixture() {
+        autoPausedByDeviceLoss = true
+        playbackState.play()
+    }
+
+    /// feat 272 探针还原面: 清旗 + playbackState 回暂停 (净零, 后续窗
+    /// /parking 不吃残留播放态)。
+    func smokeDisarmDeviceLossResumeFixture() {
+        autoPausedByDeviceLoss = false
+        playbackState.pause()
+    }
 
     /// Newest-first diagnostics lines shown on the player screen; keeps a
     /// failing build debuggable without Xcode attached.
@@ -6216,16 +6243,52 @@ extension MusicPlayerModel {
         // player app's contract) instead of blasting the built-in speaker.
         // oldDeviceUnavailable is exactly that reason: the old output route
         // went away. Plugging in keeps playing, so only this reason pauses.
+        // feat 272: a reconnected device (newDeviceAvailable) is additionally
+        // offered to the auto-resume gate; other reasons stay no-ops.
         routeChangeToken = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification,
             object: AVAudioSession.sharedInstance(),
             queue: .main
         ) { [weak self] notification in
             let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-            guard raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
-            Task { @MainActor in
-                self?.remotePause()
+            let semantic: RouteChangeSemantic
+            if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                semantic = .oldDeviceUnavailable
+            } else if raw == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue {
+                semantic = .deviceConnected
+            } else {
+                semantic = .unrelated
             }
+            Task { @MainActor in
+                self?.routeChangeTick(semantic)
+            }
+        }
+    }
+
+    /// feat 272 因拔出而自动暂停的旗: 只在路由变化腿真停了播放时武装,
+    /// 供回连自动恢复消费; startPlayback (单一启动漏斗) 清旗。
+    private var autoPausedByDeviceLoss = false
+
+    /// feat 272 路由变化语义分流。旧设备消失 → 既有自动暂停腿 (合同
+    /// 不变); 新设备到达 (耳机/蓝牙回连) → DeviceResumePlan 四维门,
+    /// 过门清旗后 remotePlay; 其余语义 no-op。internal: smoke 尾窗 probe
+    /// 跨文件直驱同一裁决 (155 skipSilenceGateTick 契约)。
+    func routeChangeTick(_ semantic: RouteChangeSemantic) {
+        switch semantic {
+        case .oldDeviceUnavailable:
+            let wasPlaying = isPlaying
+            remotePause()
+            if wasPlaying { autoPausedByDeviceLoss = true }
+        case .deviceConnected:
+            guard DeviceResumePlan.shouldResumeOnRouteConnect(
+                isOn: isRouteResumeOn,
+                autoPausedByDeviceLoss: autoPausedByDeviceLoss,
+                isPlaying: isPlaying) else { return }
+            autoPausedByDeviceLoss = false
+            remotePlay()
+            note("耳机回连, 恢复播放")
+        case .unrelated:
+            break
         }
     }
 
