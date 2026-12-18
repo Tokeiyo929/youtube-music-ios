@@ -3207,12 +3207,6 @@ enum WidgetCommand: Equatable {
     /// still lands on the track (the timestamp is a decoration, not the
     /// command).
     case track(bvid: String, cid: UInt64? = nil, t: Int?)
-    /// feat 131 分享面浏览深链: youtubemusic://playlist?name=X 落歌单
-    /// 详情 sheet（同 feat 119 Spotlight 曲库路由的落点），share 到
-    /// Shortcuts 的歌单页链接 open 即复刻。name 只守非空（同 track
-    /// 契约）；匹配不到的歌单是 presentedSheet 的既有语义，不
-    /// 在 URL 层另设防。
-    case openPlaylist(name: String)
     /// feat 159 合集深链: youtubemusic://season?bvid=BV 落合集详情
     /// sheet（presentedSheet 的 .season 面，货架行点开同落点）。bvid 只
     /// 守非空（同 track 契约）——锚是合集任一集的 bvid（成员的
@@ -3227,7 +3221,6 @@ enum WidgetCommand: Equatable {
     static let scheme = "youtubemusic"
     static let commandHost = "command"
     static let trackHost = "track"
-    static let playlistHost = "playlist"
     static let seasonHost = "season"
     static let sourceHost = "source"
 
@@ -3267,18 +3260,6 @@ enum WidgetCommand: Equatable {
                 .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             let cid = items?.first { $0.name == "cid" }?.value.flatMap { UInt64($0) }
             return .track(bvid: bvid, cid: cid, t: t)
-        case playlistHost:
-            // feat 131 浏览深链: the name query value is the whole
-            // command — same non-empty-only contract as track. A
-            // missing or empty value parses nil = front-only; resolving
-            // the name against the store stays the model layer's job.
-            let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?
-                .first { $0.name.lowercased() == "name" }?
-                .value?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let name, !name.isEmpty else { return nil }
-            return .openPlaylist(name: name)
         case seasonHost:
             // feat 159 合集深链: the bvid query value is the whole
             // command — the same non-empty-only contract as track.
@@ -3363,16 +3344,6 @@ enum AppDeepLink {
             items.append(URLQueryItem(name: "t", value: String(time)))
         }
         components.queryItems = items
-        return components.url!
-    }
-
-    /// youtubemusic://playlist?name=<名>——CJK 由 URLComponents 自动
-    /// percent 编码，parse 侧解码+trim，往返净效果一致。
-    static func playlist(_ name: String) -> URL {
-        var components = URLComponents()
-        components.scheme = WidgetCommand.scheme
-        components.host = WidgetCommand.playlistHost
-        components.queryItems = [URLQueryItem(name: "name", value: name)]
         return components.url!
     }
 

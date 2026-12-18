@@ -5,7 +5,6 @@ import Network
 struct CorePlaybackTests {
     static func main() async throws {
         playStateChecks()
-        lyricShareChecks()
         streamResolverChecks()
         try await proxyChecks()
         lyricParserChecks()
@@ -74,7 +73,6 @@ struct CorePlaybackTests {
         subtitlePickChecks()
         subtitleTranslationChecks()
         subtitleLyricLinesChecks()
-        lyricCardChecks()
         streamCacheChecks()
         cachedAudioCidsChecks()
         trackVersionChecks()
@@ -141,8 +139,6 @@ struct CorePlaybackTests {
         queueStoreChecks()
         dailyMixChecks()
         supermixChecks()
-        shareTextChecks()
-        seasonShareTextChecks()
         m3uChecks()
         m3uImportChecks()
         favSubStoreChecks()
@@ -2481,38 +2477,6 @@ struct CorePlaybackTests {
         let late = LyricLine.lines(fromSubtitleCues: [SubtitleCue(from: 3599.999, to: 3600, text: "x")])
         precondition(late[0].time == "60:00.00", "the hour mark spills into the minute field (%02d has no 59 cap)")
         precondition(late[0].seconds == 3600.0, "the spilled-minute spelling still re-parses exactly")
-    }
-
-    /// Lyric share card (LyricShareCard): the window math keeps the active
-    /// line centered with `context` neighbors on both sides, clamps at both
-    /// edges and inside an out-of-range active index, collapses to just the
-    /// active line at context 0, and never crashes on an empty lyric list;
-    /// the footer headline folds past its limit with an ellipsis.
-    static func lyricCardChecks() {
-        precondition(LyricShareCard.window(count: 10, activeIndex: 4, context: 2) == (start: 2, end: 7), "a mid-list active line centers the window")
-        precondition(LyricShareCard.window(count: 10, activeIndex: 0, context: 2) == (start: 0, end: 3), "the top clamps the left edge")
-        precondition(LyricShareCard.window(count: 10, activeIndex: 9, context: 2) == (start: 7, end: 10), "the tail clamps the right edge")
-        precondition(LyricShareCard.window(count: 3, activeIndex: 1, context: 5) == (start: 0, end: 3), "a context wider than the list covers it whole")
-        precondition(LyricShareCard.window(count: 5, activeIndex: -3, context: 1) == (start: 0, end: 2), "a negative active index clamps into the list")
-        precondition(LyricShareCard.window(count: 5, activeIndex: 99, context: 1) == (start: 3, end: 5), "an out-of-range active index clamps to the tail")
-        precondition(LyricShareCard.window(count: 5, activeIndex: 2, context: 0) == (start: 2, end: 3), "context 0 renders just the active line")
-        precondition(LyricShareCard.window(count: 0, activeIndex: 0, context: 2) == (start: 0, end: 0), "an empty lyric list yields the empty window")
-        precondition(LyricShareCard.window(count: 4, activeIndex: 1, context: -1) == (start: 0, end: 0), "a negative context yields the empty window")
-        precondition(LyricShareCard.window(count: 6, activeIndex: 3, context: 1) == (start: 2, end: 5), "context 1 keeps one neighbor per side")
-
-        // The card's highlighted row: clamped active − window start, so the
-        // highlight always lands inside the rendered window.
-        precondition(LyricShareCard.activeOffset(count: 10, activeIndex: 4, context: 2) == 2, "a mid-list highlight sits at the context offset")
-        precondition(LyricShareCard.activeOffset(count: 10, activeIndex: 0, context: 2) == 0, "the top edge pins the highlight to 0")
-        precondition(LyricShareCard.activeOffset(count: 10, activeIndex: 9, context: 2) == 2, "the clamped tail highlight stays inside the trimmed window")
-        precondition(LyricShareCard.activeOffset(count: 5, activeIndex: 99, context: 1) == 1, "an out-of-range highlight clamps to the tail window")
-        precondition(LyricShareCard.activeOffset(count: 0, activeIndex: 3, context: 2) == 0, "an empty list yields the fallback highlight")
-
-        precondition(LyricShareCard.headline("短标题") == "短标题", "a short headline passes through")
-        precondition(LyricShareCard.headline("") == "", "an empty headline stays empty")
-        precondition(LyricShareCard.headline("一二三四五六七八九十一二三四五六七八") == "一二三四五六七八九十一二三四五六七八", "exactly the limit passes through")
-        precondition(LyricShareCard.headline("一二三四五六七八九十一二三四五六七八九") == "一二三四五六七八九十一二三四五六七八…", "one past the limit folds with an ellipsis")
-        precondition(LyricShareCard.headline(String(repeating: "bilibili", count: 6)).count == 19, "a long ASCII headline folds to limit + ellipsis")
     }
 
     /// Stream cache eviction (StreamCache.evictionPlan): oldest files go
@@ -4918,25 +4882,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.supermix(counts: [:], liked: [], recent: [], related: [], catalogBvids: [], shuffleSeed: 5, limit: 30).isEmpty, "an empty catalog rolls nothing")
     }
 
-    /// Playlist share text (PlaybackState.playlistShareText): a header
-    /// line plus numbered "title - artist" rows; an empty list shares the
-    /// header alone.
-    static func shareTextChecks() {
-        let rows = [(title: "夜曲", artist: "周杰倫"), (title: "晴天", artist: "周杰倫")]
-        precondition(PlaybackState.playlistShareText(name: "夜跑", rows: rows) == "歌单「夜跑」\n1. 夜曲 - 周杰倫\n2. 晴天 - 周杰倫", "the share text numbers every row under the header")
-        precondition(PlaybackState.playlistShareText(name: "空", rows: []) == "歌单「空」", "an empty list shares the header alone")
-    }
-
-    /// Season share text (feat 159, PlaybackState.seasonShareText): the
-    /// artist share's sibling — the same numbered rows under a header
-    /// that reads 合集 instead of 艺人; an empty season shares the header
-    /// alone.
-    static func seasonShareTextChecks() {
-        let rows = [(title: "第一集", artist: "老番茄"), (title: "第二集", artist: "老番茄")]
-        precondition(PlaybackState.seasonShareText(name: "整活合集", rows: rows) == "合集「整活合集」\n1. 第一集 - 老番茄\n2. 第二集 - 老番茄", "the season share text keeps the artist row layout under an 合集 header")
-        precondition(PlaybackState.seasonShareText(name: "空", rows: []) == "合集「空」", "an empty season shares the header alone")
-    }
-
     /// Playlist m3u export (PlaybackState.playlistM3U): the EXTM3U header
     /// plus #PLAYLIST name, per-row #EXTINF with rounded seconds under the
     /// "artist - title" convention and the URL line; non-positive
@@ -5737,19 +5682,6 @@ struct CorePlaybackTests {
 
         let raw = [LyricLine(time: "00:09.00", text: "  chorus ")]
         precondition(LyricLine.lockScreenText(in: raw, at: 0) == "chorus", "untrimmed lines trim at the surface")
-    }
-
-    /// The lyric share card (YTM's long-press-a-line share): the quoted
-    /// line leads with the ♪ mark, the track identity follows, and the
-    /// listen-at stamp formats through the minute boundary.
-    static func lyricShareChecks() {
-        let card = PlaybackState.lyricShareText(line: "風に舞う", track: "金玉良缘 DJ 降调版", artist: "守家老锤石", at: 63)
-        precondition(card.hasPrefix("♪ 風に舞う\n"), "the quoted line leads")
-        precondition(card.contains("— 金玉良缘 DJ 降调版 · 守家老锤石"), "the track identity follows")
-        precondition(card.contains("（在 1:03 收听）"), "the stamp crosses the minute boundary")
-        precondition(PlaybackState.lyricShareText(line: "a", track: "t", artist: "ar", at: 0).contains("（在 0:00 收听）"), "zero seconds still stamps")
-        let late = PlaybackState.lyricShareText(line: "b", track: "t", artist: "ar", at: 754.7)
-        precondition(late.contains("（在 12:34 收听）"), "seconds truncate to the whole minute")
     }
 
     static func playStateChecks() {
@@ -7149,27 +7081,14 @@ struct CorePlaybackTests {
                      "the trailing punctuation run strips to the last letter")
     }
 
-    /// 131's browse deep links: playlist rides the same non-empty-only
-    /// contract as track/import; source resolves through the ShortcutSource
+    /// 131's browse deep links: season rides the same non-empty-only
+    /// contract as track; source resolves through the ShortcutSource
     /// enum, so an unknown raw refuses rather than guessing a default (the
     /// unknownSource philosophy). Both commands carry the source layer's
     /// semantics — the URL layer never resolves names against the store.
     static func deepLinkBrowseParseChecks() {
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?name=%E5%8D%8E%E8%AF%AD%E7%BB%8F%E5%85%B8")!)
-                     == .openPlaylist(name: "华语经典"),
-                     "a percent-encoded CJK name decodes to the store key")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?name=%20MyList%20")!)
-                     == .openPlaylist(name: "MyList"),
-                     "name whitespace trims before the command lands")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist")!) == nil,
-                     "a queryless playlist host is not a command")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?name=")!) == nil,
-                     "an empty name parses nil, like track")
-        precondition(WidgetCommand.parse(URL(string: "youtubemusic://playlist?foo=MyList")!) == nil,
-                     "a stray query is not the name")
-        // feat 159 的合集深链: the playlist pins' sibling — the bvid host
-        // keeps track's non-empty-only contract (the anchor is ASCII, so
-        // no CJK pin rides along).
+        // feat 159 的合集深链: the bvid host keeps track's non-empty-only
+        // contract (the anchor is ASCII, so no CJK pin rides along).
         precondition(WidgetCommand.parse(URL(string: "youtubemusic://season?bvid=BV1abc")!)
                      == .openSeason(bvid: "BV1abc"),
                      "a plain bvid anchors the season command")
@@ -7200,8 +7119,8 @@ struct CorePlaybackTests {
 
     /// feat 132 outbound deep-link generators: AppDeepLink and
     /// WidgetCommand.parse must stay the same contract both ways — a
-    /// generated URL reparses to the command the sender meant, so the
-    /// share surfaces hand out links without a parallel decoder.
+    /// generated URL reparses to the command the sender meant, without a
+    /// parallel decoder.
     static func roundTripDeepLinkChecks() {
         precondition(WidgetCommand.parse(AppDeepLink.track("BV1abc")) == .track(bvid: "BV1abc", t: nil),
                      "a plain track link round-trips to the track command without a seek")
@@ -7209,13 +7128,6 @@ struct CorePlaybackTests {
                      "a fractional second floors to the integer seek")
         precondition(WidgetCommand.parse(AppDeepLink.track("BV1abc", at: 0)) == .track(bvid: "BV1abc", t: nil),
                      "a zero timestamp is omitted, same as TrackLink.timeStamped's gate")
-        let playlistURL = AppDeepLink.playlist("华语经典")
-        precondition(WidgetCommand.parse(playlistURL) == .openPlaylist(name: "华语经典"),
-                     "a CJK playlist link percent-encodes out and decodes to the store key")
-        precondition(playlistURL.absoluteString.contains("%E5%8D%8E"),
-                     "the outbound URL is wire-encoded, not raw CJK")
-        precondition(WidgetCommand.parse(AppDeepLink.playlist("")) == nil,
-                     "the generator does not pre-filter — the parse side keeps the empty-name refusal")
         precondition(WidgetCommand.parse(AppDeepLink.source(.libraryShuffle)) == .openSource(.libraryShuffle),
                      "a source link round-trips through its raw value")
         // feat 159 的合集出站面: the season link round-trips like its

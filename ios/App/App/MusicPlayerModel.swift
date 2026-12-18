@@ -1060,11 +1060,6 @@ final class MusicPlayerModel {
             // feat 116 大尺寸小组件: the large tile's catalog rows land on
             // the same sheets the library UI presents.
             presentedSheet = .liked
-        case .openPlaylist(let name):
-            // feat 131 分享面浏览深链: 落点同 feat 119 Spotlight 曲库
-            // 路由的 playlist 分支——歌单详情 sheet 由 store 域按名解析,
-            // 匹配不到是既有呈现语义, URL 层不加防。
-            presentedSheet = .playlist(name)
         case .openSeason(let bvid):
             // feat 159 合集深链: 落点同货架行点开的 .season sheet——但
             // 合集没有本地目录, bvid 落 view 抓取(138 点开通路同一入口,
