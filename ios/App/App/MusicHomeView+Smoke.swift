@@ -9356,6 +9356,10 @@ extension MusicHomeView {
             player.isLibraryPresented = preTab == .library
             player.note("selection bar probe targets short=\(targets.count)")
             print("HARNESS selectionBarProbe: targets short=\(targets.count), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("256-selection-bar") { cont.resume() }
+            }
             TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar-restored")
             return
         }
@@ -9430,6 +9434,10 @@ extension MusicHomeView {
             player.deletePlaylist("probeSortSet")
             player.note("playlist sort probe seed short rows=\(seeded)")
             print("HARNESS playlistSortProbe: seed short=\(seeded), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "257-playlist-sort")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("257-playlist-sort") { cont.resume() }
+            }
             TestHarness.writeMarker(mode: "smoke", name: "257-playlist-sort-restored")
             // 链尾 finishSmoke 已移交后续尾窗: parking 分支不再兜底
             // (摘调用不是写注释, fa90ceb 教训)。
@@ -9513,6 +9521,10 @@ extension MusicHomeView {
             player.note("group reset probe seed short=" + String(seedBvids.count))
             print("HARNESS groupResetProbe: seed short=" + String(seedBvids.count) + ", parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "259-group-reset")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("259-group-reset") { cont.resume() }
+            }
             TestHarness.writeMarker(mode: "smoke", name: "259-group-reset-restored")
             // finishSmoke 单点兜底已移交 260 (摘调用不是写注释)。
             return
@@ -9617,6 +9629,10 @@ extension MusicHomeView {
             player.note("append dup probe seed short=" + String(dupRows.count))
             print("HARNESS appendDupProbe: seed short=" + String(dupRows.count) + ", parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "260-append-dup")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("260-append-dup") { cont.resume() }
+            }
             TestHarness.writeMarker(mode: "smoke", name: "260-append-dup-restored")
             return
         }
