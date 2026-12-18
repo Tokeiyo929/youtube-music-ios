@@ -3272,7 +3272,7 @@ enum WidgetCommand: Equatable {
     /// seconds — a missing or non-integer value parses nil and the command
     /// still lands on the track (the timestamp is a decoration, not the
     /// command).
-    case track(bvid: String, t: Int?)
+    case track(bvid: String, cid: UInt64? = nil, t: Int?)
     /// feat 131 分享面浏览深链: youtubemusic://playlist?name=X 落歌单
     /// 详情 sheet（同 feat 119 Spotlight 曲库路由的落点），share 到
     /// Shortcuts 的歌单页链接 open 即复刻。name 只守非空（同 track
@@ -3326,13 +3326,6 @@ enum WidgetCommand: Equatable {
             default: return nil
             }
         case trackHost:
-            // 链接直达: the bvid query value is the whole command. A missing
-            // or empty value parses nil = front-only, exactly like an
-            // unknown action — the app surface never fakes a track. feat 97
-            // 带进度分享: the optional t query rides along as an
-            // exact-integer decoration — absent, empty, or non-integer
-            // drops the seek and keeps the 94 command intact (negative
-            // parses honestly; the seek side clamps).
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems
             let bvid = items?
@@ -3344,7 +3337,8 @@ enum WidgetCommand: Equatable {
                 .first { $0.name.lowercased() == "t" }?
                 .value
                 .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            return .track(bvid: bvid, t: t)
+            let cid = items?.first { $0.name == "cid" }?.value.flatMap { UInt64($0) }
+            return .track(bvid: bvid, cid: cid, t: t)
         case playlistHost:
             // feat 131 浏览深链: the name query value is the whole
             // command — same non-empty-only contract as track. A
@@ -3421,12 +3415,17 @@ enum TrackLink {
         return components.url ?? url
     }
 
-    static func page(in url: URL) -> Int? {
-        guard let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "p" })?.value,
-              let page = Int(value), page > 0 else { return nil }
-        return page
+    static func position(in url: URL) -> (page: Int?, seconds: Double?) {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        func positiveInt(_ name: String) -> Int? {
+            guard let raw = items?.first(where: { $0.name == name })?.value,
+                  let number = Int(raw), number > 0 else { return nil }
+            return number
+        }
+        return (positiveInt("p"), positiveInt("t").map(Double.init))
     }
+
+    static func page(in url: URL) -> Int? { position(in: url).page }
 }
 
 /// feat 132 出站深链: 分享面递出去的 App 内直开链接（收件人装有本
@@ -3438,11 +3437,12 @@ enum TrackLink {
 enum AppDeepLink {
     /// youtubemusic://track?bvid=<bv>[&t=<秒>]——t 只在正整数秒时带上
     /// （0/负秒不带，同 TrackLink.timeStamped 的守门）。
-    static func track(_ bvid: String, at seconds: Double? = nil) -> URL {
+    static func track(_ bvid: String, cid: UInt64? = nil, at seconds: Double? = nil) -> URL {
         var components = URLComponents()
         components.scheme = WidgetCommand.scheme
         components.host = WidgetCommand.trackHost
         var items = [URLQueryItem(name: "bvid", value: bvid)]
+        if let cid { items.append(URLQueryItem(name: "cid", value: String(cid))) }
         if let seconds, let time = Int(exactly: seconds.rounded(.down)), time > 0 {
             items.append(URLQueryItem(name: "t", value: String(time)))
         }

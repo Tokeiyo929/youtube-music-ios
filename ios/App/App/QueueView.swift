@@ -981,7 +981,7 @@ struct QueueRow: View {
             Label("分享", systemImage: "square.and.arrow.up")
         }
         // feat 132 出站深链: 收件人装有本 App 点开直达这首歌。
-        ShareLink(item: AppDeepLink.track(item.bvid)) {
+        ShareLink(item: AppDeepLink.track(item.bvid, cid: item.cid)) {
             Label("App 内链接", systemImage: "app")
         }
         // 加入队列 (YTM's Add to queue in the track menu): the row's

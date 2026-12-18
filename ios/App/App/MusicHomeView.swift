@@ -1253,7 +1253,7 @@ private struct TrackShareLink: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
-        ShareLink(item: AppDeepLink.track(player.track.bvid)) {
+        ShareLink(item: AppDeepLink.track(player.track.bvid, cid: player.track.cid)) {
             Image(systemName: "arrowshape.turn.up.right.fill")
                 .padding(.horizontal, 14)
                 .frame(minWidth: 44, minHeight: 44)

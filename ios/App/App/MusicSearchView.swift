@@ -15,13 +15,15 @@ private enum MusicSearchKind: Hashable, CaseIterable {
 struct SearchVideoLink {
     let bvid: String
     let page: Int?
+    let startAt: Double?
 
     init?(_ text: String) {
         guard let id = BiliVideoLinkProbe.detect(text),
               let match = text.range(of: id) else { return nil }
         bvid = id
         let suffix = text[match.lowerBound...].prefix { $0.isASCII && !$0.isWhitespace }
-        page = URL(string: String(suffix)).flatMap { TrackLink.page(in: $0) }
+        guard let url = URL(string: String(suffix)) else { return nil }
+        (page, startAt) = TrackLink.position(in: url)
     }
 
     static func resolve(_ code: String, session: URLSession = .shared) async throws -> SearchVideoLink {
@@ -69,7 +71,7 @@ extension MusicPlayerModel {
             case .open:
                 if let page = link?.page, let index = pages.firstIndex(where: { $0.page == page }) {
                     await playTracks(sheet.tracks(using: self), startingAt: index,
-                                    shuffle: false, keepCurrentItem: true, origin: sheet.title)
+                                    keepCurrentItem: true, origin: sheet.title, startAt: link?.startAt)
                 } else {
                     presentedSheet = .pages(sheet)
                 }
@@ -88,10 +90,15 @@ extension MusicPlayerModel {
         }
         switch action {
         case .open:
-            if link == nil, !queue.isEmpty, track.bvid == item.bvid, track.cid == cid {
-                togglePlayback()
+            if track.bvid == item.bvid, track.cid == cid {
+                if let link {
+                    if let seconds = link.startAt { seek(to: seconds) }
+                    remotePlay()
+                } else {
+                    togglePlayback()
+                }
             } else {
-                await playSearchResult(item, knownCID: cid)
+                await playSearchResult(item, knownCID: cid, startAt: link?.startAt)
             }
         case .next:
             await playSearchResultNext(item, knownCID: cid)

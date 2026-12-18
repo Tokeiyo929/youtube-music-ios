@@ -1106,12 +1106,8 @@ final class MusicPlayerModel {
             Task { await skipForward() }
         case .previous:
             Task { await skipBackward() }
-        case .track(let bvid, let t):
-            // feat 94 链接直达: Spotlight 续播同一入口 — 队内命中就地播,
-            // 未命中补行再播 (title 空 → 行名回退 bvid)。feat 97 带进度
-            // 分享: t 是顺路的寻址装饰 — 命中且带 t 时落秒跳转, 其余形态
-            // 照旧落轨 (装饰不该拦下 94 的命令)。
-            Task { await acceptSpotlight(bvid: bvid, title: "", seekSeconds: t) }
+        case .track(let bvid, let cid, let t):
+            Task { await acceptSpotlight(bvid: bvid, cid: cid, title: "", seekSeconds: t) }
         }
     }
 
@@ -1339,7 +1335,7 @@ final class MusicPlayerModel {
 
     func playTracks(_ rows: [DemoTrack], startingAt requested: Int? = nil,
                     shuffle: Bool = false, keepCurrentItem: Bool = false,
-                    origin: String? = nil) async {
+                    origin: String? = nil, startAt seconds: Double? = nil) async {
         guard !rows.isEmpty else { return }
         // Keep the list intact. Only its playback order is randomized, so
         // turning shuffle off restores the original position of every row.
@@ -1361,9 +1357,10 @@ final class MusicPlayerModel {
         queueOrigin = origin
         LocalQueueStore.saveOrigin(origin)
         if keepPlaying {
+            if let seconds { seek(to: seconds) }
             if !isPlaying { togglePlayback() }
         } else {
-            await play(at: index)
+            await play(at: index, startAt: seconds)
         }
     }
 
@@ -2439,18 +2436,8 @@ final class MusicPlayerModel {
         appendToQueue(rows)
     }
 
-    /// The search page's enqueue: a hit carries only bvid, so pagelist
-    /// supplies the missing cid before the row can play (the same gap the
-    /// related-radio lane fills with the view API).
-    /// Spotlight continuation: a system-search hit on an indexed track
-    /// jumps straight to it in the queue, or appends through the shared
-    /// append path (dedupe + cid resolve + toast) and plays it when it was
-    /// never queued. A no-op when the track already plays — unless a feat
-    /// 97 timestamped link rides along, in which case the playing track
-    /// seeks to the link's seconds instead (a whole-second or more; the
-    /// seek clamps like the scrub does).
-    func acceptSpotlight(bvid: String, title: String, seekSeconds: Int? = nil) async {
-        guard bvid != track.bvid else {
+    func acceptSpotlight(bvid: String, cid: UInt64? = nil, title: String, seekSeconds: Int? = nil) async {
+        if bvid == track.bvid, cid == nil || cid == track.cid {
             if let seekSeconds, seekSeconds >= 1 {
                 note("track link seek: \(track.bvid) to \(seekSeconds)s")
                 seek(to: Double(seekSeconds))
@@ -2466,7 +2453,7 @@ final class MusicPlayerModel {
                 pic: nil,
                 play: 0
             ),
-            startAt: seekSeconds.map(Double.init)
+            knownCID: cid, startAt: seekSeconds.map(Double.init)
         )
     }
 
@@ -2632,7 +2619,7 @@ final class MusicPlayerModel {
         if let existing = searchResultIndex(item, cid: cid) {
             await play(at: existing, startAt: startAt)
         } else {
-            insertQueueRows([Self.searchTrack(item, cid: cid)], selectInserted: true)
+            insertQueueRows([searchTrack(item, cid: cid, page: nil)], selectInserted: true)
             await play(at: queue.count - 1, startAt: startAt)
         }
     }
@@ -5471,7 +5458,7 @@ final class MusicPlayerModel {
             chain.append(String(describing: type(of: next)))
             hop = next
         }
-        let shareURL = AppDeepLink.track(track.bvid)
+        let shareURL = AppDeepLink.track(track.bvid, cid: track.cid)
         print("HARNESS share: chain=\(chain.joined(separator: " -> ")) top=\(String(describing: type(of: topVC))) url=\(shareURL.absoluteString)"); fflush(stdout)
         let sheet = UIActivityViewController(activityItems: [shareURL], applicationActivities: nil)
         topVC?.present(sheet, animated: true) {
