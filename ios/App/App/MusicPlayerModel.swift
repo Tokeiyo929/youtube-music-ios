@@ -624,43 +624,28 @@ final class MusicPlayerModel {
         note("bili sign out cleared=" + String(hadAny))
     }
 
-    // Older aliases have only a video ID. Match them to the same library
-    // entry as a legacy playlist reference, never to every part of a video.
-    private func aliasKey(for item: DemoTrack) -> String {
-        if trackAliases[item.bvid] != nil, libraryTrack(bvid: item.bvid)?.mediaID == item.mediaID {
-            return item.bvid
-        }
-        return PlaylistTrackReference(bvid: item.bvid, cid: item.cid).key
-    }
-
-    func alias(for item: DemoTrack) -> String? {
-        guard !trackAliases.isEmpty else { return nil }
-        return trackAliases[aliasKey(for: item)]
-    }
+    func alias(for item: DemoTrack) -> String? { trackAliases[item.mediaID] }
 
     func displayName(for item: DemoTrack) -> String {
         alias(for: item) ?? item.title
     }
 
     func displayName(for bvid: String, fallback: String) -> String {
-        guard !trackAliases.isEmpty else { return fallback }
-        if let item = libraryTrack(bvid: bvid) { return alias(for: item) ?? fallback }
-        return trackAliases[bvid] ?? fallback
+        guard let item = libraryTrack(bvid: bvid, cid: recentParts[bvid]) else { return fallback }
+        return displayName(for: item)
     }
 
     func setTrackAlias(_ name: String, for item: DemoTrack) {
-        setTrackAlias(name, for: aliasKey(for: item), original: item.title)
+        rememberTracks([item])
+        setTrackAlias(name, for: item.mediaID, original: item.title)
     }
 
-    func setTrackAlias(_ name: String, for key: String, original: String) {
-        let updated = LocalAliasStore.setAlias(name, for: key, original: original)
-        guard trackAliases[key] != updated else { return }
-        trackAliases[key] = updated
-        if key == track.bvid || key == aliasKey(for: track) { updateNowPlaying() }
-    }
-
-    func removeTrackAlias(for key: String) {
-        setTrackAlias("", for: key, original: "")
+    func setTrackAlias(_ name: String, for id: DemoTrack.MediaID, original: String) {
+        let updated = LocalAliasStore.normalized(name, original: original)
+        guard trackAliases[id] != updated else { return }
+        trackAliases[id] = updated
+        LocalAliasStore.save(trackAliases)
+        if id == track.mediaID { updateNowPlaying() }
     }
 
     /// 歌单自定义封面 (feat 68) 单一出口:自定义 URL 优先,缺席回退
@@ -1561,7 +1546,7 @@ final class MusicPlayerModel {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !tracks.isEmpty, playlists.contains(where: { $0.name == trimmed }) else { return 0 }
         rememberTracks(tracks)
-        let keys = tracks.map { PlaylistTrackReference(bvid: $0.bvid, cid: $0.cid).key }
+        let keys = tracks.map(\.mediaID.key)
         let added = LocalPlaylistStore.append(bvids: keys, name: trimmed, identity: playlistIdentity)
         if added > 0 {
             refreshPlaylists()
@@ -2010,7 +1995,7 @@ final class MusicPlayerModel {
 
     private func playlistIdentity(_ key: String) -> String {
         guard let id = playlistMediaID(key) else { return key }
-        return PlaylistTrackReference(bvid: id.bvid, cid: id.cid).key
+        return id.key
     }
 
     private func playlistTrack(_ key: String) -> DemoTrack? {
@@ -3348,7 +3333,7 @@ final class MusicPlayerModel {
     /// 本地歌曲别名 (feat 67): mirrors LocalAliasStore so SwiftUI observes
     /// changes; every title render site funnels through displayName(for:)
     /// which prefers the alias and falls back to the original title.
-    private(set) var trackAliases: [String: String] = [:]
+    private(set) var trackAliases: [DemoTrack.MediaID: String] = [:]
     /// feat 179 Bilibili-fav echo: bvids this app has pushed into the B站
     /// default favorites folder; the star chip's lit state renders from
     /// this mirror (no read-back endpoint exists, so it can't track the
@@ -5656,9 +5641,9 @@ final class MusicPlayerModel {
         for pair in csv.split(separator: ",").map(String.init) where !pair.isEmpty {
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
             guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
-            LocalAliasStore.setAlias(parts[1], for: parts[0])
+            trackAliases[.init(bvid: parts[0], cid: 1)] = parts[1]
         }
-        trackAliases = LocalAliasStore.all()
+        LocalAliasStore.save(trackAliases)
         print("HARNESS aliases seeded: \(trackAliases.count)"); fflush(stdout)
     }
 

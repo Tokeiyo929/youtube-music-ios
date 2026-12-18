@@ -1374,26 +1374,18 @@ struct PlaybackState {
         count == 0 ? "我的关注" : "我的关注 · \(count)"
     }
 
-    /// feat 216 单曲别名管理页 (YTM's library "Local tracks" family): the
-    /// alias store has always been editable only through the queue row's
-    /// menu — once set, an alias with no queued track had no listing and
-    /// no way back, so the page exists to list and restore. The alias
-    /// store is the source of truth; library titles supply the original
-    /// name each row covers, empty when the track is not cached (the
-    /// alias still lists — restoring is the page's own action, not data
-    /// loss). Code-point sort by alias keeps the deterministic order the
-    /// smoke assertions rely on (ties on identical aliases fall back to
-    /// the bvid so the order stays total). Pure so the core test layer
-    /// pins the listing.
-    struct AliasRow: Equatable {
-        let bvid: String
+    struct AliasRow: Identifiable, Equatable {
+        let id: DemoTrack.MediaID
         let alias: String
         let originalTitle: String
     }
 
-    static func aliasRows(aliases: [String: String], libraryTitles: [String: String]) -> [AliasRow] {
-        aliases.sorted { ($0.value, $0.key) < ($1.value, $1.key) }.map { bvid, alias in
-            AliasRow(bvid: bvid, alias: alias, originalTitle: libraryTitles[bvid] ?? "")
+    static func aliasRows(aliases: [DemoTrack.MediaID: String],
+                          originalTitle: (DemoTrack.MediaID) -> String?) -> [AliasRow] {
+        aliases.sorted {
+            ($0.value, $0.key.bvid, $0.key.cid) < ($1.value, $1.key.bvid, $1.key.cid)
+        }.map { id, alias in
+            AliasRow(id: id, alias: alias, originalTitle: originalTitle(id) ?? "")
         }
     }
 

@@ -2401,8 +2401,8 @@ extension MusicHomeView {
         // two rows get aliases and the mirror refresh rides the same
         // write, so every title render site re-evaluates through
         // displayName(for:).
-        player.setTrackAlias("顺眼的名字", for: "BVlike0", original: "like0")
-        player.setTrackAlias("改名后的歌名", for: "BVlike1", original: "like1")
+        player.setTrackAlias("顺眼的名字", for: player.queue[0])
+        player.setTrackAlias("改名后的歌名", for: player.queue[1])
         try? await Task.sleep(nanoseconds: 500_000_000)
         let setOK = player.trackAliases.count == 2
             && player.displayName(for: "BVlike0", fallback: "like0") == "顺眼的名字"
@@ -2417,21 +2417,21 @@ extension MusicHomeView {
         }
         // Pass 1: remove — the store row drops and the mirror follows, so
         // the row falls back to its original title.
-        player.removeTrackAlias(for: "BVlike1")
+        player.setTrackAlias("", for: player.queue[1])
         try? await Task.sleep(nanoseconds: 500_000_000)
         let removeOK = player.trackAliases.count == 1
             && player.displayName(for: "BVlike1", fallback: "like1") == "like1"
         // Pass 2: net-zero same-as-original save — the store swallows an
         // alias equal to the original title, so BVlike0 drops too.
-        player.setTrackAlias("like0", for: "BVlike0", original: "like0")
+        player.setTrackAlias("like0", for: player.queue[0])
         try? await Task.sleep(nanoseconds: 500_000_000)
         let netZeroOK = player.trackAliases.isEmpty
         // Pass 3: re-alias round trip — the entry comes back through the
         // same path the menu button re-seeds the draft.
-        player.setTrackAlias("顺眼的名字", for: "BVlike0", original: "like0")
+        player.setTrackAlias("顺眼的名字", for: player.queue[0])
         try? await Task.sleep(nanoseconds: 500_000_000)
         let reAliasOK = player.trackAliases.count == 1
-            && player.trackAliases["BVlike0"] == "顺眼的名字"
+            && player.alias(for: player.queue[0]) == "顺眼的名字"
         print("HARNESS aliasProbe probe: remove=\(removeOK) netZero=\(netZeroOK) reAlias=\(reAliasOK)"); fflush(stdout)
         player.note("alias probe remove=\(removeOK) netZero=\(netZeroOK) reAlias=\(reAliasOK)")
         player.isQueuePresented = false

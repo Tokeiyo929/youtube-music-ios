@@ -445,38 +445,22 @@ struct CorePlaybackTests {
         precondition(LocalBiliFavStore.favoured(defaults: defaults).isEmpty, "clearAll empties the echo set")
     }
 
-    /// 本地歌曲别名 (LocalAliasStore): setting an alias persists and
-    /// reads back, resetting overwrites, a blank alias or one identical
-    /// to the original title removes the entry (净零), removeAlias on a
-    /// missing key is a no-op, corrupted empty entries read as nil, keys
-    /// stay independent, and clearAll empties the table.
     static func aliasStoreChecks() {
         let suite = "coretest.aliases.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
+        let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "fresh track has no alias")
-        let first = LocalAliasStore.setAlias("顺眼的名字", for: "BV1d6Et6WE8E", defaults: defaults)
-        precondition(first == "顺眼的名字", "setAlias returns the effective alias")
-        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == "顺眼的名字", "the alias persists in the store")
-        LocalAliasStore.setAlias("更好的名字", for: "BV1d6Et6WE8E", defaults: defaults)
-        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == "更好的名字", "resetting overwrites the old alias")
-        LocalAliasStore.setAlias("   ", for: "BV1d6Et6WE8E", defaults: defaults)
-        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "a blank alias removes the entry")
-        defaults.set(["BV1d6Et6WE8E": "现名"], forKey: LocalAliasStore.storageKey)
-        LocalAliasStore.setAlias("现名", for: "BV1d6Et6WE8E", original: "现名", defaults: defaults)
-        precondition(LocalAliasStore.alias(for: "BV1d6Et6WE8E", defaults: defaults) == nil, "an alias equal to the original removes the entry")
-        LocalAliasStore.removeAlias(for: "BV1d6Et6WE8E", defaults: defaults)
-        precondition(LocalAliasStore.all(defaults: defaults).isEmpty, "removeAlias replays as a no-op")
-        defaults.set(["BVghost": ""], forKey: LocalAliasStore.storageKey)
-        precondition(LocalAliasStore.alias(for: "BVghost", defaults: defaults) == nil, "a corrupted empty entry reads as no alias")
-        precondition(LocalAliasStore.all(defaults: defaults).isEmpty, "the defensive read drops the corrupted entry")
-        LocalAliasStore.setAlias("甲", for: "BVone", defaults: defaults)
-        LocalAliasStore.setAlias("乙", for: "BVtwo", defaults: defaults)
-        precondition(LocalAliasStore.alias(for: "BVone", defaults: defaults) == "甲" && LocalAliasStore.alias(for: "BVtwo", defaults: defaults) == "乙", "aliases are per-track")
-        LocalAliasStore.clearAll(defaults: defaults)
-        precondition(LocalAliasStore.all(defaults: defaults).isEmpty, "clearAll empties the table")
+        let first = DemoTrack.MediaID(bvid: "BV1d6Et6WE8E", cid: 1)
+        let second = DemoTrack.MediaID(bvid: first.bvid, cid: 2)
+        var names: [DemoTrack.MediaID: String] = [:]
+        names[first] = LocalAliasStore.normalized(" 甲 ", original: "P1")
+        names[second] = LocalAliasStore.normalized("乙", original: "P2")
+        LocalAliasStore.save(names, defaults: defaults)
+        precondition(LocalAliasStore.all(defaults: defaults) == [first: "甲", second: "乙"])
+        names[first] = LocalAliasStore.normalized("P1", original: "P1")
+        precondition(names == [second: "乙"])
+        names[second] = LocalAliasStore.normalized(" ", original: "P2")
+        LocalAliasStore.save(names, defaults: defaults)
+        precondition(LocalAliasStore.all(defaults: defaults).isEmpty)
     }
 
     /// Playlist custom covers (LocalPlaylistCoverStore): a fresh playlist
@@ -935,25 +919,17 @@ struct CorePlaybackTests {
     }
 
     static func aliasRowChecks() {
-        // An empty alias store lists nothing, whatever the library holds.
-        precondition(PlaybackState.aliasRows(aliases: [:], libraryTitles: ["b1": "t"]) == [], "an empty alias store lists nothing")
-
-        // An alias whose track is not cached still lists — restoring is
-        // the page's own action, not a data loss.
-        precondition(PlaybackState.aliasRows(aliases: ["b1": "Aster"], libraryTitles: [:]) == [PlaybackState.AliasRow(bvid: "b1", alias: "Aster", originalTitle: "")], "an alias without a library row lists with an empty original")
-
-        // Mixed keys: code-point order by alias puts Latin before CJK;
-        // library titles ride along, absent ones read empty.
-        let mixed = PlaybackState.aliasRows(aliases: ["b3": "晴天", "b1": "Aster", "b2": "Bravo"],
-                                            libraryTitles: ["b1": "sol", "b3": "sun"])
-        precondition(mixed.map(\.alias) == ["Aster", "Bravo", "晴天"], "rows sort by alias code point, Latin before CJK")
-        precondition(mixed[0].originalTitle == "sol", "a cached track supplies its original title")
-        precondition(mixed[1].originalTitle == "", "an uncached track reads an empty original")
-        precondition(mixed[0].bvid == "b1" && mixed[2].bvid == "b3", "each row keeps its owning bvid")
-
-        // Identical aliases stay deterministic: the bvid breaks the tie.
-        let tied = PlaybackState.aliasRows(aliases: ["b9": "Echo", "b4": "Echo"], libraryTitles: [:])
-        precondition(tied.map(\.bvid) == ["b4", "b9"], "an alias tie falls back to the bvid")
+        let first = DemoTrack.MediaID(bvid: "BV1", cid: 1)
+        let second = DemoTrack.MediaID(bvid: "BV1", cid: 2)
+        let third = DemoTrack.MediaID(bvid: "BV2", cid: 3)
+        let names = [first: "晴天", second: "Aster", third: "Bravo"]
+        let titles = [first: "sun", second: "sol"]
+        let rows = PlaybackState.aliasRows(aliases: names) { titles[$0] }
+        precondition(rows.map(\.alias) == ["Aster", "Bravo", "晴天"])
+        precondition(rows.map(\.originalTitle) == ["sol", "", "sun"])
+        precondition(rows.map(\.id) == [second, third, first])
+        let tied = PlaybackState.aliasRows(aliases: [second: "Echo", first: "Echo"]) { _ in nil }
+        precondition(tied.map(\.id) == [first, second])
 
         // The entry label: bare when empty, count badge once populated —
         // the same shape as the 关注 entry.

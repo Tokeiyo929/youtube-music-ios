@@ -771,18 +771,20 @@ struct AliasesPage: View {
     @State private var renameDraft = ""
 
     private var rows: [PlaybackState.AliasRow] {
-        let titles = Dictionary(player.libraryTracks.map { ($0.bvid, $0.title) }, uniquingKeysWith: { first, _ in first })
-        return PlaybackState.aliasRows(aliases: player.trackAliases, libraryTitles: titles)
+        PlaybackState.aliasRows(aliases: player.trackAliases) { id in
+            player.libraryTrack(bvid: id.bvid, cid: id.cid)?.title
+        }
     }
 
-    private var rowsOut: String {
-        rows.map(\.alias).joined(separator: "|")
-    }
+    #if DEBUG
+    private var rowsOut: String { rows.map(\.alias).joined(separator: "|") }
+    #endif
 
     var body: some View {
-        NavigationStack {
+        let rows = self.rows
+        return NavigationStack {
             List {
-                ForEach(rows, id: \.bvid) { row in
+                ForEach(rows) { row in
                     HStack {
                         Image(systemName: "character.textbox")
                             .foregroundStyle(.secondary)
@@ -804,7 +806,7 @@ struct AliasesPage: View {
                     }
                     .swipeActions {
                         Button(role: .destructive) {
-                            player.removeTrackAlias(for: row.bvid)
+                            player.setTrackAlias("", for: row.id, original: row.originalTitle)
                         } label: {
                             Label("恢复原名", systemImage: "arrow.uturn.backward")
                         }
@@ -818,7 +820,7 @@ struct AliasesPage: View {
                 Button("保存") {
                     if let target = renameTarget {
                         // 真路径: trim 后为空或等于原名 → 净零移除(store 语义)。
-                        player.setTrackAlias(renameDraft, for: target.bvid, original: target.originalTitle)
+                        player.setTrackAlias(renameDraft, for: target.id, original: target.originalTitle)
                     }
                     renameTarget = nil
                 }
@@ -843,9 +845,9 @@ struct AliasesPage: View {
                 // 211/212 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
                 guard !fire.isEmpty else { return }
                 let parts = fire.split(separator: "|", maxSplits: 1).map(String.init)
-                if let target = rows.first(where: { $0.bvid == parts[0] }) {
+                if let target = rows.first(where: { $0.id.bvid == parts[0] }) {
                     let newName = parts.count > 1 ? parts[1] : target.alias
-                    player.setTrackAlias(newName, for: target.bvid, original: target.originalTitle)
+                    player.setTrackAlias(newName, for: target.id, original: target.originalTitle)
                 }
                 player.harnessAliasFired = fire
                 player.harnessAliasOut = rowsOut

@@ -84,6 +84,7 @@ struct DemoTrack: Codable {
     struct MediaID: Hashable {
         let bvid: String
         let cid: UInt64
+        var key: String { "\(bvid)#cid=\(cid)" }
     }
 
     var mediaID: MediaID { MediaID(bvid: bvid, cid: cid) }
@@ -786,54 +787,33 @@ enum LocalBiliFavStore {
     }
 }
 
-/// 本地歌曲别名（B 站投稿标题常乱，单曲可改个顺眼的名字）：a
-/// bvid→alias dictionary overriding the displayed title everywhere the
-/// row renders. Empty/trim-blank aliases and aliases identical to the
-/// original title are removed instead of stored (净零), so a stray edit
-/// never plants an empty row. Kept here so the Foundation-only core
-/// test layer can exercise it with an isolated defaults suite, exactly
-/// like LocalLikeStore.
+/// Aliases and playlists use the same video + part key on disk.
 enum LocalAliasStore {
     static let storageKey = "local_track_aliases"
 
-    /// 缺席/空串条目统一读成 nil，外界写坏不落行。
-    static func alias(for bvid: String, defaults: UserDefaults = .standard) -> String? {
-        let alias = all(defaults: defaults)[bvid] ?? ""
-        return alias.isEmpty ? nil : alias
+    static func normalized(_ name: String, original: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == original ? nil : trimmed
     }
 
-    /// 落盘：别名 trim 后为空或与原名相同 → 移除该键(净零)；其余
-    /// 覆盖写入。返回生效后的别名（nil = 已移除/从未生效）。
-    @discardableResult
-    static func setAlias(_ alias: String, for bvid: String, original: String? = nil, defaults: UserDefaults = .standard) -> String? {
-        let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
-        var aliases = all(defaults: defaults)
-        if trimmed.isEmpty || trimmed == (original ?? "") {
-            guard aliases[bvid] != nil else { return nil }
-            aliases[bvid] = nil
-            defaults.set(aliases, forKey: storageKey)
-            return nil
+    static func all(defaults: UserDefaults = .standard) -> [DemoTrack.MediaID: String] {
+        let stored = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        var aliases: [DemoTrack.MediaID: String] = [:]
+        for (key, name) in stored {
+            guard let ref = PlaylistTrackReference(key), let cid = ref.cid else { continue }
+            aliases[.init(bvid: ref.bvid, cid: cid)] = name
         }
-        aliases[bvid] = trimmed
-        defaults.set(aliases, forKey: storageKey)
-        return trimmed
+        return aliases
     }
 
-    /// 摘除别名：缺席键原样返回，重放一次不炸不落盘，同构
-    /// LocalLikeStore.removing 的防御语义。
-    static func removeAlias(for bvid: String, defaults: UserDefaults = .standard) {
-        var aliases = all(defaults: defaults)
-        guard aliases[bvid] != nil else { return }
-        aliases[bvid] = nil
-        defaults.set(aliases, forKey: storageKey)
+    static func save(_ aliases: [DemoTrack.MediaID: String], defaults: UserDefaults = .standard) {
+        var stored: [String: String] = [:]
+        for (id, name) in aliases {
+            stored[id.key] = name
+        }
+        defaults.set(stored, forKey: storageKey)
     }
 
-    static func all(defaults: UserDefaults = .standard) -> [String: String] {
-        (defaults.object(forKey: storageKey) as? [String: String] ?? [:])
-            .filter { !$0.key.isEmpty && !$0.value.isEmpty }
-    }
-
-    /// 清空(测试入口防御用)。
     static func clearAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
     }
@@ -871,8 +851,6 @@ enum LocalPlaylistCoverStore {
         return trimmed
     }
 
-    /// 摘除自定义封面：缺席键原样返回，重放一次不炸不落盘，同构
-    /// LocalAliasStore.removeAlias 的防御语义。
     static func remove(for name: String, defaults: UserDefaults = .standard) {
         var covers = all(defaults: defaults)
         guard covers[name] != nil else { return }
@@ -1116,7 +1094,7 @@ enum ThreadPagePlan {
     }
 }
 
-/// Older playlists contain bare video IDs. A CID suffix records an exact part.
+/// Imported video links can omit the part identifier.
 struct PlaylistTrackReference {
     let bvid: String
     let cid: UInt64?
@@ -1143,7 +1121,7 @@ struct PlaylistTrackReference {
         !id.isEmpty && id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
     }
 
-    var key: String { cid.map { "\(bvid)#cid=\($0)" } ?? bvid }
+    var key: String { cid.map { DemoTrack.MediaID(bvid: bvid, cid: $0).key } ?? bvid }
 
     func exportURL(_ url: URL) -> String {
         guard let cid, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
