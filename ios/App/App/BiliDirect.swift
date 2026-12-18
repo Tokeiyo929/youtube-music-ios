@@ -1443,64 +1443,6 @@ enum BiliSuggest {
     }
 }
 
-// MARK: - 搜索页热搜榜
-
-/// 热搜榜（x/web-interface/search/square?platform=h5）：免签名、免 wbi、
-/// 免 buvid，与搜索联想同一套浏览器 UA + Referer 门禁。返回形状
-/// `{code:0,data:{trending:{list:[{keyword,heat_score,...}]}}}`。老端点
-/// hot/search 已实测死路（HTML 错误页），无第二腿可换——传输失败/降级
-/// 静默归空数组，由 UI 吞掉：热搜是空闲页的锦上添花，不值得打扰搜索。
-enum BiliHotSearch {
-    /// 与端点 limit=10 对齐。
-    static let cap = 10
-
-    static func requestURL() -> URL? {
-        var components = URLComponents(string: "https://api.bilibili.com/x/web-interface/search/square")
-        components?.queryItems = [
-            URLQueryItem(name: "limit", value: String(cap)),
-            URLQueryItem(name: "platform", value: "h5"),
-        ]
-        return components?.url
-    }
-
-    /// 全宽容解码（BiliSuggest 同铁律）：一行坏形状只丢自己，不陪葬整个
-    /// list 数组。只取 keyword 纯文本；icon/heat_score 留给网页渲染。
-    static func decode(_ data: Data) -> [String] {
-        struct Payload: Decodable {
-            struct Trending: Decodable { let list: [Row]? }
-            struct Row: Decodable {
-                let keyword: String?
-                init(from decoder: Decoder) throws {
-                    let c = try decoder.container(keyedBy: CodingKeys.self)
-                    // try? 包住 decodeIfPresent：字符串原样，数字漂移
-                    // 降级成字符串，其余归 nil——坏形状只丢自己（宽容
-                    // 化铁律），不把 typeMismatch 抛给 JSONDecoder。
-                    if let s = try? c.decodeIfPresent(String.self, forKey: .keyword) {
-                        keyword = s
-                    } else if let i = try? c.decodeIfPresent(Int.self, forKey: .keyword) {
-                        keyword = String(i)
-                    } else {
-                        keyword = nil
-                    }
-                }
-                private enum CodingKeys: String, CodingKey { case keyword }
-            }
-            let data: Trending?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              let rows = payload.data?.list else { return [] }
-        var seen = Set<String>()
-        var terms: [String] = []
-        for row in rows {
-            guard let term = row.keyword?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !term.isEmpty, seen.insert(term).inserted else { continue }
-            terms.append(term)
-            if terms.count == cap { break }
-        }
-        return terms
-    }
-}
-
 // MARK: - 直连客户端
 
 /// App 直连 B 站的搜索与 cid 解析客户端。worker 侧搜索路线已被
@@ -1590,18 +1532,6 @@ final class BiliDirectClient {
             for: request(url: url, referer: "https://www.bilibili.com/")
         )
         return BiliSuggest.decode(data)
-    }
-
-    /// 热搜榜（feat 271，镜像 suggestions 的静默语义）：decode 不抛错
-    /// （坏载荷归空数组），传输错误才向上抛，由 UI 静默吞掉。空结果不
-    /// 换腿——老端点 hot/search 已死（HTML 错误页），空数组即空闲页隐
-    /// 藏热搜节的降级形状。
-    func hotSearchTerms() async throws -> [String] {
-        guard let url = BiliHotSearch.requestURL() else { return [] }
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/")
-        )
-        return BiliHotSearch.decode(data)
     }
 
     /// UP 主投稿列表：x/space/wbi/arc/search。四道门禁全要——wbi 签名

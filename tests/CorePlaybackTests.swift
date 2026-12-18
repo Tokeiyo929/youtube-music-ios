@@ -164,7 +164,6 @@ struct CorePlaybackTests {
         queueLibraryAddCandidatesChecks()
         queueCatalogAddAdmissionsChecks()
         historyPlaybackTracksChecks()
-        hotSearchTermsChecks()
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         similarArtistChecks()
@@ -5517,26 +5516,6 @@ struct CorePlaybackTests {
                      "an empty library resolves nothing")
         precondition(PlaybackState.historyPlaybackTracks(historyKeys: [:], library: shelf).map(\.bvid) == [],
                      "an empty history page has no play-all face")
-    }
-
-    /// 搜索页热搜榜 (PlaybackState.hotSearchTerms, feat 271): 端点原样序
-    /// 进, 折叠面出——空白词折出、批内重复保首位、命中最近搜索的词折出、
-    /// cap 保端点截断。每条规则单独一组键钉 (mixed-keys 判例), 输出是
-    /// [String] 可裸 == 比。
-    static func hotSearchTermsChecks() {
-        precondition(PlaybackState.hotSearchTerms(terms: [], recentSearches: []) == [],
-                     "an empty feed renders an empty hot-search face")
-        precondition(PlaybackState.hotSearchTerms(terms: ["  ", "虹之间"], recentSearches: []) == ["虹之间"],
-                     "a whitespace-only term folds out, the real term keeps the feed's own order")
-        precondition(PlaybackState.hotSearchTerms(terms: ["晴天", " 晴天 ", "chill"], recentSearches: []) == ["晴天", "chill"],
-                     "a repeated term folds out at its first position")
-        precondition(PlaybackState.hotSearchTerms(terms: ["晴天", "虹之间"], recentSearches: ["晴天"]) == ["虹之间"],
-                     "a term already on the page as a recent search folds out — no word renders twice")
-        let feed = (1...15).map { "热\($0)" }
-        precondition(PlaybackState.hotSearchTerms(terms: feed, recentSearches: []).count == 10,
-                     "the cap truncates the feed endpoint-side, not per-rule")
-        precondition(PlaybackState.hotSearchTerms(terms: ["b", "a"], recentSearches: []) == ["b", "a"],
-                     "heat order is the feed's own order — no re-sorting")
     }
 
     /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):

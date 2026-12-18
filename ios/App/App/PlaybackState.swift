@@ -1005,23 +1005,6 @@ struct PlaybackState {
             .compactMap { byBvid[$0.key] }
     }
 
-    /// 搜索页热搜榜 (feat 271): 端点原样序 (heat 降序) 进, 折叠面出——
-    /// 空白词折出、批内重复保首位、命中最近搜索的词折出 (空闲页已为该词
-    /// 渲染过一行, 同词双现是噪音), cap 保端点截断。纯函数使 core 测试
-    /// 钉折叠/去重/cap; 搜索页空闲态以此为准入真源。
-    static func hotSearchTerms(terms: [String], recentSearches: [String], limit: Int = 10) -> [String] {
-        let held = Set(recentSearches.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-        var seen = Set<String>()
-        var out: [String] = []
-        for raw in terms {
-            let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !term.isEmpty, !held.contains(term), seen.insert(term).inserted else { continue }
-            guard out.count < limit else { break }
-            out.append(term)
-        }
-        return out
-    }
-
     /// 每日混合 (YTM's Daily Mix): a personal mix over the catalog built
     /// from local signals only — play counts (capped so one replayed
     /// track can't dominate), likes and listening recency — ranked by

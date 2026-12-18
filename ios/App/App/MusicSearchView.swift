@@ -575,7 +575,11 @@ struct MusicSearchView: View {
             .accessibilityLabel("识曲历史")
             if !query.isEmpty {
                 Button {
-                    clearQueryToIdle()
+                    resetSearchResults()
+                    suggestTask?.cancel()
+                    suggestions = []
+                    query = ""
+                    fieldFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(Color.secondary)
@@ -786,41 +790,8 @@ struct MusicSearchView: View {
         }
     }
 
-    /// feat 271 热搜榜准入面：端点词表过 PlaybackState.hotSearchTerms
-    /// 折叠（trim/批内去重保首位/最近搜索命中折出/cap 10）。
-    private var hotSearchTerms: [String] {
-        PlaybackState.hotSearchTerms(terms: player.hotSearchFeed, recentSearches: searchHistory)
-    }
-
-    /// feat 271 清空钮同路径复原：抽函数让烟尾窗 probe 复用同一步序
-    /// （重置结果/停联想/清建议/清输入框/回聚焦）回空闲面。
-    private func clearQueryToIdle() {
-        resetSearchResults()
-        suggestTask?.cancel()
-        suggestions = []
-        query = ""
-        fieldFocused = true
-    }
-
     private var historyList: some View {
         List {
-            // feat 271 热搜榜：端点词表过纯函数折叠（trim/批内去重/
-            // 最近搜索命中折出/cap 10），空表整节不渲染。点击同真路径
-            // runSearch——进最近搜索且下次渲染折出自身（同词双现防）。
-            if !hotSearchTerms.isEmpty {
-                Section("热搜榜") {
-                    ForEach(hotSearchTerms, id: \.self) { term in
-                        Button {
-                            runSearch(term)
-                        } label: {
-                            Label(term, systemImage: "flame")
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
             if !searchHistory.isEmpty {
                 Section("最近搜索") {
                     ForEach(searchHistory, id: \.self) { term in
@@ -892,20 +863,11 @@ struct MusicSearchView: View {
             }
         }
         .onAppear {
-            // feat 271 空闲页出现时拉一次热搜（注入旗立着时短路）。
-            player.loadHotSearchTerms()
             if let seeds = player.harnessRegionRankRows {
                 player.harnessRegionRankRows = nil
                 charts[.region] = seeds.map { ChartRow(item: $0, cid: nil) }
                 chart = .region
             }
-            #if DEBUG
-            // 271 尾窗 trigger：热搜行注册真 tap 路径 + 清空钮同路径
-            // 复原 + 出站快照（准入面读源是视图 @State，probe 够不到）。
-            TestHarness.hotSearchTapTrigger = { runSearch(hotSearchTerms.first ?? "") }
-            TestHarness.searchIdleResetTrigger = { clearQueryToIdle() }
-            TestHarness.hotSearchSnapshot = { hotSearchTerms }
-            #endif
         }
     }
 

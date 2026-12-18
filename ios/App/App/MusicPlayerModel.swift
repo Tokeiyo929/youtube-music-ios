@@ -3953,49 +3953,6 @@ final class MusicPlayerModel {
     }
     #endif
 
-    /// 搜索页空闲态热搜榜 (feat 271)：端点原始词表 (heat 降序) 存这里，
-    /// 准入折叠 (trim/批内去重/最近搜索命中折出/cap 10) 走
-    /// PlaybackState.hotSearchTerms 纯函数，UI 每帧重算。拉取侧
-    /// loadHotSearchTerms，空闲页出现时只拉一次。
-    var hotSearchFeed: [String] = []
-    /// 烟窗注入旗：注入面被撕防 (267 判例)——注入后拉取短路，拆面才恢复。
-    private var hotSearchInjected = false
-    private var hotSearchLoaded = false
-    private var hotSearchFetchTask: Task<Void, Never>?
-
-    /// 空闲页出现时拉一次热搜 (镜像 suggestions 的静默语义：传输失败
-    /// 吞空，热搜是空闲页的锦上添花)。注入旗立着时短路——注入面不许
-    /// 被网络腿撕掉 (269 判例)。
-    func loadHotSearchTerms() {
-        guard !hotSearchInjected, !hotSearchLoaded else { return }
-        hotSearchLoaded = true
-        hotSearchFetchTask?.cancel()
-        hotSearchFetchTask = Task {
-            let fetched = (try? await BiliDirectClient.shared.hotSearchTerms()) ?? []
-            guard !Task.isCancelled else { return }
-            hotSearchFeed = fetched
-        }
-    }
-
-    #if DEBUG
-    /// 271-hot-search 的注入面：probe 先置词表再进搜索空闲态——注入旗
-    /// 立着，loadHotSearchTerms 短路，取证零网络腿。loaded 同步立起防
-    /// 拆面前的自然重拉。
-    func harnessSetHotSearchTerms(_ terms: [String]) {
-        hotSearchFetchTask?.cancel()
-        hotSearchInjected = true
-        hotSearchLoaded = true
-        hotSearchFeed = terms
-    }
-
-    /// 还原净零面：拆注入旗+清词表+放行拉取链，下次空闲页出现重拉。
-    func harnessResetHotSearchTerms() {
-        hotSearchInjected = false
-        hotSearchLoaded = false
-        hotSearchFeed = []
-    }
-    #endif
-
     /// The artist page's hero line (YTM's aggregate runtime): the
     /// group's own "N 首 · X 分钟" spelled by queueSummary, which those
     /// pages share with the queue title.

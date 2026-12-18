@@ -1509,11 +1509,6 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(半免挂流窗, 单点兜底铁律)。
             print("HARNESS historyPlayAllProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHistoryPlayAllProbe() }
-        }, hotSearchProbe: {
-            // 271-hot-search (feat 271 搜索页热搜榜) 尾窗: 270 承接链尾,
-            // finishSmoke 单点兜底随本窗完成路径(免挂流注入窗, 单点兜底铁律)。
-            print("HARNESS hotSearchProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runHotSearchProbe() }
         })
     }
 
@@ -11038,82 +11033,7 @@ extension MusicHomeView {
         print("HARNESS historyPlayAllProbe probe: restored queue=\(player.queue.count) expected=5 history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
         player.note("history play all probe restored queue=" + String(player.queue.count))
         TestHarness.writeMarker(mode: "smoke", name: "270-history-play-all-restored")
-        // 链尾移交 271: finishSmoke 单点兜底由 271-hot-search 承接
-        // (摘调用不是写注释)。
-    }
-
-    /// 271-hot-search (feat 271 搜索页热搜榜) 尾窗: 270 承接链尾,
-    /// finishSmoke 单点兜底随本窗完成路径。免挂流注入窗 (31/32 契约):
-    /// harnessSetHotSearchTerms 直注端点词表 (含空白词/批内重复) +
-    /// 搜索历史种一行命中词 → 进搜索空闲态, trigger 在行侧 onAppear
-    /// 注册 (MusicSearchView 271 块)。拍1 判准入折叠面恰三行 (端点
-    /// 原样序, 空白词折出+批内重复保首位+命中最近搜索折出) + 注入面
-    /// 5 行成立 → 271-hot-search; waitForAck 后拍2 热搜行 tap 同真
-    /// 路径 runSearch 判词进最近搜索 → 271-hot-search-2; 还原净零 =
-    /// 清空钮同路径回空闲面 (searchIdleResetTrigger 五步) + 退搜索
-    /// tab + 搜索历史回写 + 拆注入旗复活拉取链 → 271-hot-search-
-    /// restored, finishSmoke 单点兜底 (270 移交)。
-    func runHotSearchProbe() async {
-        // Serializes with 270's probe (two-gate handoff): the +3s dispatch
-        // fires while 270 still holds its ack, so this probe gates on
-        // 270's restored marker — ack would resume both windows at the
-        // same instant (CI 47941000118).
-        print("HARNESS hotSearchProbe probe: waiting for 270 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("270-history-play-all-restored", retries: 7200) { cont.resume() }
-        }
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        let defaults = UserDefaults.standard
-        let oldHistory = defaults.object(forKey: LocalSearchHistory.storageKey)
-        // 残留防御: 搜索 tab 先归零再开拍 (呈现栈跨窗残留教训)。
-        player.isSearchPresented = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        // 注入面: 5 行词表 (第1行命中种子"手工耿"折出, 第4行是批内
-        // 重复保首位, 第2行空白词折出) + 种一行最近搜索。
-        player.harnessSetHotSearchTerms(["手工耿", "  ", "晴天", "晴天", "chill"])
-        LocalSearchHistory.save(["手工耿"])
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.isSearchPresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        // 拍1: 空闲页准入面——出站快照读视图 @State searchHistory+model
-        // feed 过纯函数折叠。
-        let admitted = TestHarness.hotSearchSnapshot?() ?? []
-        let ok1 = admitted == ["晴天", "chill"] && player.hotSearchFeed.count == 5
-            && LocalSearchHistory.all() == ["手工耿"]
-        print("HARNESS hotSearchProbe probe: admitted=\(admitted) ok=\(ok1), writing marker"); fflush(stdout)
-        player.note("hot search probe admitted=" + String(admitted.count) + " ok=" + String(ok1))
-        TestHarness.writeMarker(mode: "smoke", name: "271-hot-search")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("271-hot-search") { cont.resume() }
-        }
-        // 拍2: 热搜行 tap 同真路径 runSearch——词进最近搜索, 下次渲染
-        // 折出自身 (同词双现防)。判据只读折出面与历史面 (搜索腿网络
-        // 退化归空数组, 不赌结果面)。
-        TestHarness.hotSearchTapTrigger?()
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        let refolded = TestHarness.hotSearchSnapshot?() ?? []
-        let history = LocalSearchHistory.all()
-        let ok2 = refolded == ["chill"] && history.first == "晴天"
-        print("HARNESS hotSearchProbe probe: refolded=\(refolded) history first=\(String(history.first ?? "")) ok=\(ok2), writing marker"); fflush(stdout)
-        player.note("hot search probe refolded=" + String(refolded.count) + " ok=" + String(ok2))
-        TestHarness.writeMarker(mode: "smoke", name: "271-hot-search-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("271-hot-search-2") { cont.resume() }
-        }
-        // 还原净零: 清空钮同路径回空闲面 → 退搜索 tab → 搜索历史回写
-        // (原对象存在则回写, 否则清空) → 拆注入旗复活拉取链。
-        TestHarness.searchIdleResetTrigger?()
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.isSearchPresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        if let oldHistory { defaults.set(oldHistory, forKey: LocalSearchHistory.storageKey) }
-        else { LocalSearchHistory.clearAll() }
-        player.harnessResetHotSearchTerms()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS hotSearchProbe probe: restored history=\(LocalSearchHistory.all().count) feed=\(player.hotSearchFeed.count)"); fflush(stdout)
-        player.note("hot search probe restored history=" + String(LocalSearchHistory.all().count))
-        TestHarness.writeMarker(mode: "smoke", name: "271-hot-search-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 270 移交 271。
+        // 链尾 finishSmoke: 单点兜底铁律, 269 移交 270。
         TestHarness.finishSmoke()
     }
 
