@@ -6377,13 +6377,21 @@ extension MusicPlayerModel {
         // contract is identical on both paths. If playback already ended
         // naturally, the advance completed synchronously and the
         // mediaID guard below blocks the rescue seek.
-        if await waitForPlaybackCheck({ self.audioPlayer.timeControlStatus == .playing },
-                                      iterations: 30) == false,
-           track.mediaID == fixture[0].mediaID {
+        // v2 trigger (run 50357125339): the old .playing-absent window
+        // skipped the started-but-frozen boot — timeControlStatus reached
+        // .playing, the clock never moved, the end never fired. Trigger on
+        // the end itself instead: natural advance absent after 3s,
+        // whatever the transport claims, routes to the seek-completion end
+        // path. The mediaID predicate keeps it out of the way once the
+        // advance already happened (including a wrong-direction one —
+        // that case still fails the guard below with the right message).
+        if await waitForPlaybackCheck({ self.track.mediaID != fixture[0].mediaID },
+                                      iterations: 60) == false {
+            print("AUTOTEST check3 rescue: natural end absent after 3s (status=\(String(describing: audioPlayer.timeControlStatus)), rate=\(audioPlayer.rate))")
             seek(to: duration)
         }
         guard await waitForPlaybackCheck({ self.track.mediaID == fixture[2].mediaID }, iterations: 300) else {
-            print("AUTOTEST natural end did not follow the edited queue")
+            print("AUTOTEST natural end did not follow the edited queue (track=\(track.bvid), progress=\(progress), isPlaying=\(isPlaying), status=\(String(describing: audioPlayer.timeControlStatus)), item=\(String(describing: audioPlayer.currentItem?.status)))")
             return false
         }
 
@@ -6401,15 +6409,23 @@ extension MusicPlayerModel {
         // end already paused playback (the first end path stops the clock
         // by pausing; a second completion sees isPlaying false and never
         // re-enters handleTrackEnd).
-        if await waitForPlaybackCheck({ self.audioPlayer.timeControlStatus == .playing },
-                                      iterations: 30) == false,
+        // Same v2 trigger as check 3: end-absent, not .playing-absent —
+        // the frozen-clock boot passes .playing and never ends (run
+        // 50357125339 died on check 3 exactly there). The isPlaying/
+        // mediaID/readiness guards keep the rescue out of the way once
+        // the natural end already paused playback (the first end path
+        // stops the clock by pausing; a second completion sees isPlaying
+        // false and never re-enters handleTrackEnd).
+        if await waitForPlaybackCheck({ !self.isPlaying && self.progress == 1 },
+                                      iterations: 60) == false,
            isPlaying, track.mediaID == fixture[0].mediaID,
            await waitForPlaybackCheck({ self.duration > 1 }, iterations: 60) {
+            print("AUTOTEST check4 rescue: natural end absent after 3s (status=\(String(describing: audioPlayer.timeControlStatus)), rate=\(audioPlayer.rate))")
             seek(to: duration)
         }
-        guard await waitForPlaybackCheck({ !self.isPlaying && self.progress == 1 }),
+        guard await waitForPlaybackCheck({ !self.isPlaying && self.progress == 1 }, iterations: 300),
               !isStopAfterTrackArmed, track.mediaID == fixture[0].mediaID else {
-            print("AUTOTEST stop-after-track did not take priority over repeat one")
+            print("AUTOTEST stop-after-track did not take priority over repeat one (track=\(track.bvid), progress=\(progress), isPlaying=\(isPlaying), armed=\(isStopAfterTrackArmed), status=\(String(describing: audioPlayer.timeControlStatus)))")
             return false
         }
         print("AUTOTEST playback transport passed")
