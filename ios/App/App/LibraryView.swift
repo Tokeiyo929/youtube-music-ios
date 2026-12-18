@@ -73,7 +73,10 @@ struct LibraryView: View {
             // bar) — batch controls stay pinned while the list scrolls.
             .safeAreaInset(edge: .bottom) {
                 if isSelecting {
-                    selectionBar(visibleIDs: visibleIDs, checked: checked)
+                    TrackSelectionBar(tracks: tracks, visibleIDs: visibleIDs, selection: $selection,
+                                      origin: nil, onFinish: exitSelection) { chosen in
+                        librarySelectionActions(chosen)
+                    }
                 }
             }
             .navigationTitle(isSelecting ? "已选 \(checked.count) 首" : "曲库")
@@ -141,7 +144,7 @@ struct LibraryView: View {
             // only-add path the 点赞 button takes (245 同门).
             .onChange(of: player.harnessLibraryLikeFire) { _, fire in
                 if fire, isSelecting {
-                    player.likeTrackRows(selectedTracks(in: visibleIDs))
+                    player.likeTrackRows(tracks.filter { checked.contains($0.mediaID) })
                     player.harnessLibraryLikeFire = false
                 }
             }
@@ -269,97 +272,31 @@ struct LibraryView: View {
         .buttonStyle(.borderless)
     }
 
-    // feat 256: the multiselect actions ride a bottom action bar in the
-    // HistoryPage shape — count on the left, 全选 and the batch menu on
-    // the right, pinned over the tab bar while the list scrolls.
-    private func selectionBar(visibleIDs: Set<DemoTrack.MediaID>, checked: Set<DemoTrack.MediaID>) -> some View {
-        let allSelected = !visibleIDs.isEmpty && checked == visibleIDs
-        return HStack {
-            Text("已选 \(checked.count)")
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-            Spacer()
-            Button(allSelected ? "取消全选" : "全选") { selection = allSelected ? [] : visibleIDs }
-                .disabled(visibleIDs.isEmpty)
-            Menu {
-                // feat 254: the multiselect's 播放选中 — YTM's batch Play,
-                // the first action in its multiselect menu. The checked rows
-                // take over the queue through the same playTracks entry the
-                // row taps use, so playback never forks into a derived
-                // queue; the display-order projection comes from
-                // selectedTracks (filter-hidden rows can't slip in).
-                Button {
-                    let tracks = selectedTracks(in: visibleIDs)
-                    Task { await player.playTracks(tracks) }
-                    exitSelection()
-                } label: {
-                    Label("播放选中", systemImage: "play.circle")
-                }
-                Button {
-                    let tracks = selectedTracks(in: visibleIDs)
-                    player.appendToQueue(tracks)
-                    exitSelection()
-                } label: {
-                    Label("加入队列", systemImage: "text.badge.plus")
-                }
-                // feat 207: the library multiselect's 下一首播放 — the
-                // selected rows slot right after the playing row (YTM's
-                // batch Play next); the queue menu's batch pill (206) is a
-                // reorder, this one inserts from the catalog.
-                Button {
-                    let tracks = selectedTracks(in: visibleIDs)
-                    player.appendToQueue(tracks, next: true)
-                    exitSelection()
-                } label: {
-                    Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-                }
-                // feat 255: the library multiselect joins the batch-like
-                // family (72 single / 205 history / 245 playlist) — the
-                // same only-add pipeline, already-liked rows are skipped.
-                Button {
-                    let tracks = selectedTracks(in: visibleIDs)
-                    player.likeTrackRows(tracks)
-                    exitSelection()
-                } label: {
-                    Label("点赞", systemImage: "hand.thumbsup")
-                }
-                Button {
-                    player.downloadTracks(selectedTracks(in: visibleIDs))
-                } label: {
-                    Label("下载", systemImage: "arrow.down.circle")
-                }
-                Menu("加入歌单") {
-                    ForEach(player.playlists, id: \.name) { playlist in
-                        Button(playlist.name) {
-                            let added = player.addTracksToPlaylist(playlist.name, tracks: selectedTracks(in: visibleIDs))
-                            if added > 0 {
-                                player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」")
-                            }
-                            exitSelection()
-                        }
-                    }
-                }
-                .disabled(player.playlists.isEmpty)
-                Button(role: .destructive) {
-                    player.removeLibraryTracksFromQueue(selectedTracks(in: visibleIDs))
-                    exitSelection()
-                } label: {
-                    Label("移出队列", systemImage: "trash")
-                }
-            } label: {
-                Label("批量操作", systemImage: "ellipsis.circle")
-            }
-            .disabled(checked.isEmpty)
+    @ViewBuilder
+    private func librarySelectionActions(_ chosen: [DemoTrack]) -> some View {
+        Button {
+            player.downloadTracks(chosen)
+        } label: {
+            Label("下载", systemImage: "arrow.down.circle")
         }
-        .buttonStyle(.bordered)
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(.bar)
-    }
-
-    private func selectedTracks(in visibleIDs: Set<DemoTrack.MediaID>) -> [DemoTrack] {
-        let checked = selection.intersection(visibleIDs)
-        return player.libraryTracks.filter { checked.contains($0.mediaID) }
+        Menu("加入歌单") {
+            ForEach(player.playlists, id: \.name) { playlist in
+                Button(playlist.name) {
+                    let added = player.addTracksToPlaylist(playlist.name, tracks: chosen)
+                    if added > 0 {
+                        player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」")
+                    }
+                    exitSelection()
+                }
+            }
+        }
+        .disabled(player.playlists.isEmpty)
+        Button(role: .destructive) {
+            player.removeLibraryTracksFromQueue(chosen)
+            exitSelection()
+        } label: {
+            Label("移出队列", systemImage: "trash")
+        }
     }
 
     private func exitSelection() {

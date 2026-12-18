@@ -751,7 +751,7 @@ struct PlaylistDetailView: View {
             if !isSelecting && !isSearching && !isReordering {
                 Section {
                     playlistHeader(tracks: storedTracks)
-                    PlaylistPlaybackActions(tracks: tracks)
+                    PlaylistPlaybackActions(tracks: tracks, origin: name)
                 }
             }
             if isSearching && !isSelecting {
@@ -829,7 +829,24 @@ struct PlaylistDetailView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if isSelecting {
-                    selectionBar(tracks: storedTracks, visibleIDs: visibleIDs, checked: checked)
+                    TrackSelectionBar(tracks: visible, visibleIDs: visibleIDs, selection: $selection,
+                                      origin: name, onFinish: exitSelection) { _ in
+                        Group {
+                            Button { isAdding = true } label: {
+                                Label("添加到另一歌单", systemImage: "text.badge.plus")
+                            }
+                            Button { isMoving = true } label: {
+                                Label("移动到另一歌单", systemImage: "rectangle.stack.badge.plus")
+                            }
+                        }
+                        .disabled(!player.playlists.contains { $0.name != name })
+                        Button(role: .destructive) {
+                            player.removePlaylistTracks(name: name, ids: checked)
+                            exitSelection()
+                        } label: {
+                            Label("从歌单移除", systemImage: "minus.circle")
+                        }
+                    }
                 }
                 playlistUndoPill
             }
@@ -859,20 +876,21 @@ struct PlaylistDetailView: View {
         .onChange(of: visibleIDs) { _, ids in
             if isSelecting { selection.formIntersection(ids) }
         }
+        #if DEBUG
         // feat 245 fire pair: rides the 60 drill's preselection and runs
         // the batch 下一首播放 / 批量点赞 through the same paths as the
         // selectionControls menu buttons (the Menu itself can't be forced
         // open from the probe).
         .onChange(of: player.harnessPlaylistBatchNextFire) { _, fire in
             if fire, isSelecting {
-                let chosen = tracks.filter { selection.contains($0.mediaID) }
+                let chosen = visible.filter { checked.contains($0.mediaID) }
                 player.appendToQueue(chosen, next: true)
                 player.harnessPlaylistBatchNextFire = false
             }
         }
         .onChange(of: player.harnessPlaylistBatchLikeFire) { _, fire in
             if fire, isSelecting {
-                let chosen = tracks.filter { selection.contains($0.mediaID) }
+                let chosen = visible.filter { checked.contains($0.mediaID) }
                 player.likeTrackRows(chosen)
                 player.harnessPlaylistBatchLikeFire = false
             }
@@ -919,6 +937,7 @@ struct PlaylistDetailView: View {
                 }
             }
         }
+        #endif
     }
 
     /// feat 257 排序键持久化: the key lives in the model's per-name dict
@@ -1023,82 +1042,6 @@ struct PlaylistDetailView: View {
                 .disabled(!hasTracks)
             }
         }
-    }
-
-    // feat 256: the multiselect actions ride a bottom action bar in the
-    // HistoryPage shape — count on the left, 全选 and the batch menu on
-    // the right, pinned over the undo pill while the list scrolls.
-    private func selectionBar(tracks: [DemoTrack], visibleIDs: Set<DemoTrack.MediaID>, checked: Set<DemoTrack.MediaID>) -> some View {
-        let allSelected = !visibleIDs.isEmpty && visibleIDs == checked
-        return HStack {
-            Text("已选 \(checked.count)")
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-            Spacer()
-            Button(allSelected ? "取消全选" : "全选") {
-                selection = allSelected ? [] : visibleIDs
-            }
-            .disabled(visibleIDs.isEmpty)
-            Menu {
-                // feat 254: the multiselect's 播放选中 — YTM's batch Play,
-                // the first action in its multiselect menu. The checked rows
-                // take over the queue in the playlist's stored order through
-                // the same playTracks entry the row taps use, so playback
-                // never forks into a derived queue.
-                Button {
-                    let selected = selection.intersection(visibleIDs)
-                    let chosen = tracks.filter { selected.contains($0.mediaID) }
-                    Task { await player.playTracks(chosen) }
-                    exitSelection()
-                } label: {
-                    Label("播放选中", systemImage: "play.circle")
-                }
-                Button {
-                    let selected = selection.intersection(visibleIDs)
-                    let chosen = tracks.filter { selected.contains($0.mediaID) }
-                    player.appendToQueue(chosen)
-                    exitSelection()
-                } label: {
-                    Label("加入队列", systemImage: "text.badge.plus")
-                }
-                // feat 245: 批量下一首复用 206/207 同管线 (appendToQueue
-                // next: 选行插 playing 行之后), 批量点赞复用 72/205 同
-                // only-add 管线 (已赞剔出计划, 不会把已赞行点灭)。
-                Button {
-                    let selected = selection.intersection(visibleIDs)
-                    let chosen = tracks.filter { selected.contains($0.mediaID) }
-                    player.appendToQueue(chosen, next: true)
-                    exitSelection()
-                } label: {
-                    Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-                }
-                Button {
-                    let selected = selection.intersection(visibleIDs)
-                    player.likeTrackRows(tracks.filter { selected.contains($0.mediaID) })
-                    exitSelection()
-                } label: {
-                    Label("点赞", systemImage: "hand.thumbsup")
-                }
-                Button {
-                    isMoving = true
-                } label: {
-                    Label("移动到另一歌单", systemImage: "rectangle.stack.badge.plus")
-                }
-                Button(role: .destructive) {
-                    player.removePlaylistTracks(name: name, ids: selection.intersection(visibleIDs))
-                    exitSelection()
-                } label: {
-                    Label("从歌单移除", systemImage: "minus.circle")
-                }
-            } label: {
-                Label("批量操作", systemImage: "ellipsis.circle")
-            }
-            .disabled(checked.isEmpty)
-        }
-        .buttonStyle(.bordered)
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(.bar)
     }
 
     private func trackRow(_ item: DemoTrack, tracks: [DemoTrack], checked: Set<DemoTrack.MediaID>) -> some View {
@@ -1206,10 +1149,72 @@ struct PlaylistDetailView: View {
     }
 }
 
+/// Keep membership by media ID, but always play and enqueue in the displayed order.
+struct TrackSelectionBar<Extra: View>: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let tracks: [DemoTrack]
+    let visibleIDs: Set<DemoTrack.MediaID>
+    @Binding var selection: Set<DemoTrack.MediaID>
+    let origin: String?
+    let onFinish: () -> Void
+    @ViewBuilder var extra: ([DemoTrack]) -> Extra
+
+    var body: some View {
+        let checked = selection.intersection(visibleIDs)
+        let allSelected = !visibleIDs.isEmpty && checked == visibleIDs
+        HStack {
+            Text("已选 \(checked.count)")
+                .font(.subheadline.weight(.medium))
+                .monospacedDigit()
+            Spacer()
+            Button(allSelected ? "取消全选" : "全选") {
+                selection = allSelected ? [] : visibleIDs
+            }
+            .disabled(visibleIDs.isEmpty)
+            Menu {
+                let chosen = tracks.filter { checked.contains($0.mediaID) }
+                Button {
+                    Task { await player.playTracks(chosen, origin: origin) }
+                    onFinish()
+                } label: {
+                    Label("播放选中", systemImage: "play.circle")
+                }
+                Button {
+                    player.appendToQueue(chosen)
+                    onFinish()
+                } label: {
+                    Label("加入队列", systemImage: "text.badge.plus")
+                }
+                Button {
+                    player.appendToQueue(chosen, next: true)
+                    onFinish()
+                } label: {
+                    Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button {
+                    player.likeTrackRows(chosen)
+                    onFinish()
+                } label: {
+                    Label("点赞", systemImage: "hand.thumbsup")
+                }
+                extra(chosen)
+            } label: {
+                Label("批量操作", systemImage: "ellipsis.circle")
+            }
+            .disabled(checked.isEmpty)
+        }
+        .buttonStyle(.bordered)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+}
+
 struct PlaylistPlaybackActions: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var isCachingAll = false
     let tracks: [DemoTrack]
+    var origin: String? = nil
     var onPlay: () -> Void = {}
 
     var body: some View {
@@ -1259,6 +1264,6 @@ struct PlaylistPlaybackActions: View {
     private func start(shuffle: Bool) {
         guard !tracks.isEmpty else { return }
         onPlay()
-        Task { await player.playTracks(tracks, shuffle: shuffle, keepCurrentItem: true) }
+        Task { await player.playTracks(tracks, shuffle: shuffle, keepCurrentItem: true, origin: origin) }
     }
 }
