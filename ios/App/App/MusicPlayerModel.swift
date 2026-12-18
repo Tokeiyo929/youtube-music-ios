@@ -489,9 +489,6 @@ final class MusicPlayerModel {
     private var seekRequest: UUID?
     private var requestedStartTime: Double?
     private var countedSelection: UUID?
-    // feat 242 续播位置: the last written 15s bucket gates the 0.5s tick
-    // writes so the cursor is only touched when the bucket moves.
-    @ObservationIgnored private var positionBucket = 0
 
     init() {
         let restored = LocalQueueStore.load()
@@ -554,9 +551,6 @@ final class MusicPlayerModel {
         }
         refreshCacheStats()
         prepareTrack(queue[queueIndex])
-        // feat 242: prepareTrack 清了 requestedStartTime, 恢复位置必须
-        // 排在它之后——秒数来自同一份快照, id 门在 store.load 已把过。
-        if let seconds = restored?.position { applyRestoredPosition(seconds) }
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
             player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self, weak player] status in
                 guard let player, player.timeControlStatus == status else { return }
@@ -2123,8 +2117,6 @@ final class MusicPlayerModel {
             playbackState.seek(progress: 1)
         } else {
             capturePlaybackPosition()
-            // feat 242: 暂停是位置落盘的强门——冻结时钟此刻就是终值。
-            persistPlaybackPosition(force: true)
         }
         playbackState.pause()
         playbackClock.stop()
@@ -2343,9 +2335,6 @@ final class MusicPlayerModel {
 
     private func persistQueue() {
         persistedQueueID = LocalQueueStore.save(tracks: queue, index: queueIndex, shuffledOrder: shuffledOrder)
-        // feat 242: 光标跟队走——新队列 id 落地即写光标, savePosition 的
-        // id 门从换队第一刻就是活的(否则换队后的首次暂停静默落空)。
-        if let persistedQueueID { LocalQueueStore.saveIndex(queueIndex, id: persistedQueueID) }
     }
 
     private func persistShuffleOrder() {
@@ -2355,31 +2344,6 @@ final class MusicPlayerModel {
             persistQueue()
         }
         syncNextTrackCommand()
-    }
-
-    /// feat 242 续播位置恢复: 把落盘秒数变回 seek 意图——init 在
-    /// prepareTrack 之后调用(那里清 requestedStartTime), 烟测种子同码路。
-    /// 时钟停在快照末尾时锁 min(duration), 真正的 seek 由挂载就绪后的
-    /// requestedStartTime 消费端自动执行。
-    func applyRestoredPosition(_ seconds: Double) {
-        guard seconds.isFinite, seconds > 0, duration > 0 else { return }
-        let clamped = min(seconds, duration)
-        requestedStartTime = clamped
-        playbackState.sync(seconds: clamped)
-        positionBucket = LocalQueueStore.positionBucket(clamped)
-        note(String(format: "续播位置恢复 %.0f 秒", clamped))
-    }
-
-    /// feat 242 写侧: 拖动中/空秒数/无队列 id 一律不落; 0.5s tick 走桶
-    /// 限流(桶未动不写, 写频约每 15 秒一次), pause/进后台/烟测种子 force 直写。
-    func persistPlaybackPosition(force: Bool = false) {
-        guard seekRequest == nil, duration > 0, let id = persistedQueueID else { return }
-        let seconds = livePlaybackSeconds
-        guard seconds.isFinite, seconds > 0 else { return }
-        let bucket = LocalQueueStore.positionBucket(seconds)
-        guard force || bucket != positionBucket else { return }
-        positionBucket = bucket
-        LocalQueueStore.savePosition(min(seconds, duration), id: id)
     }
 
     private func selectQueueIndex(_ index: Int) {
@@ -5507,34 +5471,6 @@ final class MusicPlayerModel {
         harnessStreakFired = ""
     }
 
-    // MARK: feat 242 续播位置烟窗种还
-    /// 拍1 写侧: 走 harnessSeedQueue 真码路把队列落成 5 行免挂流快照
-    /// (replaceQueue→persistQueue, 光标 id 门随队活), 然后把播放时钟摆到
-    /// 83 秒、force 直写一次——savePosition 的 id 门、正秒数门全走真路径,
-    /// 落盘值回读作 stdout 证据。免挂流零网络。
-    func harnessSeedResumePosition() {
-        harnessSeedQueue()
-        playbackState.sync(seconds: 83)
-        persistPlaybackPosition(force: true)
-        let stored = LocalQueueStore.load()?.position
-        print("HARNESS resume persisted: stored=\(stored.map { String($0) } ?? "nil")"); fflush(stdout)
-    }
-
-    /// 拍2 恢复侧: 光标秒数经 applyRestoredPosition 真码路变回 seek 意图
-    /// (requestedStartTime=83+时钟 83), Out 判 elapsedSeconds; 还原走
-    /// saveIndex 重写光标掉秒数+时钟回 0, 快照与队列留给既有种子常态。
-    func harnessProbeResumeRestore() {
-        let stored = LocalQueueStore.load()?.position ?? 0
-        applyRestoredPosition(stored)
-        let elapsed = Int(elapsedSeconds)
-        note("resume-restore Out=\(elapsed)")
-        if let snapshot = LocalQueueStore.load(), let id = snapshot.id {
-            LocalQueueStore.saveIndex(snapshot.index, id: id)
-        }
-        playbackState.sync(seconds: 0)
-        print("HARNESS resume restore: elapsed=\(elapsed)"); fflush(stdout)
-    }
-
     // MARK: feat 243 低电量自动省流烟窗种还
     /// 种/还原系统低电量镜像位——模拟器开不了真低电量, 探针直写模型位
     /// (didSet 照走省流反应路径; CI Wi-Fi 下门压不住视频, 零网络)。
@@ -6769,8 +6705,6 @@ final class MusicPlayerModel {
         guard seconds.isFinite else { return }
         let previousLine = currentLyricIndex
         playbackState.sync(seconds: seconds)
-        // feat 242: 播放中桶限流落盘(桶未动即零开销), 暂停/后台另走强门。
-        persistPlaybackPosition()
         if rewindLoopIfNeeded(at: progress) { return }
         if skipSilenceGateTick(at: seconds) { return }
         if lockScreenLyricsOn, previousLine != currentLyricIndex { syncLiveActivity(elapsed: seconds) }

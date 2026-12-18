@@ -2573,10 +2573,6 @@ enum LocalQueueStore {
         let index: Int
         let shuffledOrder: [Int]?
         let id: String?
-        // feat 242 续播位置: the seconds the playback clock stood at when
-        // the session ended, valid only while the cursor still points at
-        // this queue (a replaced queue starts its replacement at zero).
-        let position: Double?
     }
 
     static let snapshotKey = "local_queue_snapshot"
@@ -2612,17 +2608,13 @@ enum LocalQueueStore {
             let validOrder: [Int]? = order.flatMap { values in
                 values.count == tracks.count && Set(values) == Set(tracks.indices) ? values : nil
             }
-            // The position rides the cursor's identity gate: a cursor from
-            // another queue cannot hand its seconds to this replacement.
-            let rawPosition = cursor?["id"] as? String == id ? cursor?["seconds"] as? Double : nil
-            let position = rawPosition.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
             return Snapshot(tracks: tracks, index: tracks.indices.contains(index) ? index : 0,
-                            shuffledOrder: validOrder, id: id, position: position)
+                            shuffledOrder: validOrder, id: id)
         }
         guard let tracks = decode(defaults.data(forKey: tracksKey)) else { return nil }
         let index = defaults.integer(forKey: indexKey)
         return Snapshot(tracks: tracks, index: tracks.indices.contains(index) ? index : 0,
-                        shuffledOrder: nil, id: nil, position: nil)
+                        shuffledOrder: nil, id: nil)
     }
 
     private static func decode(_ data: Data?) -> [DemoTrack]? {
@@ -2648,25 +2640,6 @@ enum LocalQueueStore {
     static func saveIndex(_ index: Int, id: String, defaults: UserDefaults = .standard) {
         let cursor: [String: Any] = ["id": id, "index": index]
         defaults.set(cursor, forKey: cursorKey)
-    }
-
-    /// feat 242: the playback position rides the same cursor as the index —
-    /// saveIndex rewrites the cursor without "seconds", so moving to another
-    /// row drops the stale position, and savePosition only updates an
-    /// existing cursor (an unmatched id never lands).
-    static func savePosition(_ seconds: Double, id: String, defaults: UserDefaults = .standard) {
-        guard var cursor = defaults.dictionary(forKey: cursorKey), cursor["id"] as? String == id,
-              seconds.isFinite, seconds > 0 else { return }
-        cursor["seconds"] = seconds
-        defaults.set(cursor, forKey: cursorKey)
-    }
-
-    /// Write throttle for the 0.5s tick: one bucket per 15 seconds, so the
-    /// cursor is touched only when the bucket moves (pause and background
-    /// writes force through, the model tracks the bucket itself).
-    static func positionBucket(_ seconds: Double) -> Int {
-        guard seconds.isFinite, seconds > 0 else { return 0 }
-        return Int(seconds / 15)
     }
 
     static func saveOrder(_ order: [Int]?, id: String, defaults: UserDefaults = .standard) {

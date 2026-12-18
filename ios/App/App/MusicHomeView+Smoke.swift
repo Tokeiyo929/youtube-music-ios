@@ -1316,15 +1316,8 @@ extension MusicHomeView {
             // 拍3 证还原净零。门走 238 restored marker。
             print("HARNESS newPostTapProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runNewPostTapProbe() }
-        }, resumeProbe: {
-            // 242-resume (feat 242 续播位置) 尾窗: 240 移交链尾后的免挂流
-            // 存储窗——拍1 种 5 行队列把时钟摆到 83 秒 force 直写, 拍2 经
-            // applyRestoredPosition 真码路变回 seek 意图判时钟回 83, 还原
-            // saveIndex 重写光标掉秒数。门走 241 restored marker。
-            print("HARNESS resumeProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runResumePositionProbe() }
         }, lowPowerProbe: {
-            // 243-lowpower (feat 243 低电量自动省流) 尾窗: 242 移交链尾后的
+            // 243-lowpower (feat 243 低电量自动省流) 尾窗: 240 移交链尾后的
             // 免挂流镜像位窗——harnessSetLowPower 直写模型低电量位, 判据走
             // dataSaverArmed 活旗组合, 播放设置 sheet 截图照只读行。门走
             // 242 restored marker。
@@ -9271,55 +9264,6 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "240-tap-restored")
     }
 
-    // 242-resume: 续播位置的净零探测——拍1 harnessSeedResumePosition 走
-    // 真码路 (harnessSeedQueue 5 行免挂流→playbackState 83 秒→persist
-    // force 直写), 落盘回读 stored=83 作判据 (id 门/正秒数门全真路径);
-    // 拍2 harnessProbeResumeRestore 把光标秒数经 applyRestoredPosition
-    // 变回 seek 意图判 elapsed=83, 还原走 saveIndex 重写光标 (掉秒数) +
-    // 时钟归零; 本体零网络。
-    func runResumePositionProbe() async {
-        // 链门: 240 的 restored marker (双门分离契约, 不吃前一窗 ack)。
-        print("HARNESS resumeProbe: waiting for 240 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("240-tap-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        // 拍1: 种队列+摆钟+force 直写——判落盘秒数恰 83 (写侧门全真路径,
-        // 回读即真态)。
-        player.harnessSeedResumePosition()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let stored1 = LocalQueueStore.load()?.position
-        let ok1 = stored1.map { abs($0 - 83) < 1 } ?? false
-        player.note("resume persisted=" + (stored1.map { String(format: "%.1f", $0) } ?? "nil") + " ok=" + String(ok1) + " expected=83.0")
-        TestHarness.writeMarker(mode: "smoke", name: "242-resume")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("242-resume") { cont.resume() }
-        }
-        // 拍2: 恢复侧——光标秒数经 applyRestoredPosition 变回 seek 意图,
-        // 判 elapsedSeconds=83; 还原 saveIndex 重写光标掉秒数+时钟归零。
-        player.harnessProbeResumeRestore()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let elapsed2 = Int(player.elapsedSeconds)
-        let ok2 = abs(elapsed2 - 83) <= 1
-        let cleared = LocalQueueStore.load()?.position == nil
-        player.note("resume restore elapsed=" + String(elapsed2) + " ok=" + String(ok2) + " cleared=" + String(cleared) + " expected elapsed=83 cleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "242-resume-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("242-resume-2") { cont.resume() }
-        }
-        // 还原净零: 快照秒数已消失 (saveIndex 重写掉 seconds 键) + 时钟 0
-        // 盖三键; 队列 5 行快照留给既有种子常态。
-        let allCleared = LocalQueueStore.load()?.position == nil && player.elapsedSeconds == 0
-        player.note("resume probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "242-resume-restored")
-        // Single finisher rule: chain tail moved here from 241.
-        // (243 接管, 见 runLowPowerProbe。)
-    }
-
     // 243-lowpower: 低电量自动省流的净零探测——系统低电量与省流开关并联
     // 武装同一挂载门 (dataSaverArmed 的 OR 语义), 模拟器开不了真低电量,
     // 探针经 harnessSetLowPower 直写模型镜像位 (didSet 照走省流反应路径,
@@ -9327,10 +9271,10 @@ extension MusicHomeView {
     // 旗组合 (toggle off + lowpower on ⇒ 门武装), 播放设置 sheet 截图照
     // 只读 LabeledContent 行; 还原净零 (镜像位回 false + sheet 收起)。
     func runLowPowerProbe() async {
-        // 链门: 242 的 restored marker (双门分离契约, 不吃前一窗 ack)。
-        print("HARNESS lowPowerProbe: waiting for 242 restored marker"); fflush(stdout)
+        // 链门: 240 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS lowPowerProbe: waiting for 240 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("242-resume-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("240-tap-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
