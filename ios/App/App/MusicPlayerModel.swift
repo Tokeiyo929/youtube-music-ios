@@ -83,15 +83,12 @@ final class MusicPlayerModel {
     }
 
     private(set) var track = DemoTrack.bilibiliSample
-    // Imported audio temporarily uses Song without changing the user's video choice.
-    private var preferredMode: PlaybackMode = .audio
-    var mode: PlaybackMode {
-        get { track.isLocal ? .audio : preferredMode }
-        set {
-            preferredMode = newValue
-            if newValue == .audio { videoZoom = 1 }
+    var mode: PlaybackMode = .audio {
+        didSet {
+            if mode == .audio { videoZoom = 1 }
         }
     }
+
     // Keep time updates from invalidating views observing only transport state or lyrics.
     @ObservationIgnored private var playbackState = PlaybackState(
         duration: DemoTrack.bilibiliSample.duration,
@@ -151,7 +148,7 @@ final class MusicPlayerModel {
     var isQRLoginPresented = false
 
     var shouldLoadSubtitles: Bool {
-        guard !track.isLocal, track.bvid != "0", track.cid != 0 else { return false }
+        guard track.bvid != "0", track.cid != 0 else { return false }
         return (mode == .video && isSubtitlesOn) || (track.lyrics.isEmpty && presentedSheet?.id == PlayerSheet.lyrics.id)
     }
 
@@ -458,7 +455,7 @@ final class MusicPlayerModel {
     }
 
     func loadPlayingArchive(bvid: String) async {
-        guard !Task.isCancelled, bvid == track.bvid, !track.isLocal else { return }
+        guard !Task.isCancelled, bvid == track.bvid else { return }
         if let archive = playingArchive, !archive.pages.isEmpty { return }
         guard let archive = await musicService.loadPlayingArchive(for: track),
               !Task.isCancelled, bvid == track.bvid else { return }
@@ -537,7 +534,6 @@ final class MusicPlayerModel {
         let oldTracks = (restored?.tracks ?? []).filter { !savedIDs.contains($0.mediaID) }
         let initial = DemoTrack.mergingCatalog(oldTracks, into: loaded, addingNewTracks: true)
         setLibrary(initial.isEmpty ? [.bilibiliSample] : initial, persist: !oldTracks.isEmpty)
-        injectLocalImports()
         if let restored {
             queueRows = (restored.tracks, restored.tracks.map { _ in UUID() })
             queueIndex = restored.index
@@ -1650,20 +1646,6 @@ final class MusicPlayerModel {
     }
 
 
-    /// Test-only restore for 150: rememberTracks persisted the import rows
-    /// into LocalLibraryStore (libraryBeforeFixture is nil on this lane), so
-    /// the snapshot goes back through setLibrary with persist — unlike the
-    /// curated fixture's persist:false. The ledger and copy directory are
-    /// wiped for cross-launch cleanliness.
-    func harnessRestoreLocalImports(preTracks: [DemoTrack]) {
-        setLibrary(preTracks, persist: true)
-        LocalImportStore.clear()
-        let dir = LocalImportStore.importDirectory()
-        if let leftovers = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
-            for file in leftovers { try? FileManager.default.removeItem(at: file) }
-        }
-    }
-
     /// Test-only entry for the smoke tour's share capture: the share chip is
     /// a ShareLink, and a Menu cannot be opened programmatically — so the
     /// tour presents the same system share sheet ShareLink opens, with the
@@ -1850,7 +1832,7 @@ final class MusicPlayerModel {
             return
         }
         if !restorePreviousMode() {
-            failPlayback(advance: isPlaying && (track.isLocal || pathIsAvailable))
+            failPlayback(advance: isPlaying && pathIsAvailable)
         }
     }
 
@@ -1923,7 +1905,7 @@ final class MusicPlayerModel {
     func setSubtitleLanguage(_ language: String) async {
         guard language != subtitles.preferredLanguage else { return }
         subtitles.selectLanguage(language)
-        guard !track.isLocal, track.bvid != "0", track.cid != 0 else { return }
+        guard track.bvid != "0", track.cid != 0 else { return }
         subtitles.reset(keepLanguages: true)
         refreshSubtitleLyrics()
         await loadSubtitlesIfNeeded()
@@ -1951,7 +1933,6 @@ final class MusicPlayerModel {
         replaceItem(nil, for: .video)
         if track.mediaID != target.mediaID { subtitles.reset() }
         track = target
-        if target.isLocal { videoZoom = 1 }
         resetTimeline(for: target)
         isResolveFailed = false
         isBuffering = false
@@ -1960,7 +1941,7 @@ final class MusicPlayerModel {
         loudnessAmp = LocalLoudnessStore.linearAmp(bvid: target.bvid, cid: target.cid, enabled: isLoudnessNormalizationOn)
         syncPlayerVolume()
         let cached = StreamCache.fileURL(for: target.bvid, cid: target.cid, kind: "audio")
-        if !target.isLocal, StreamCache.has(cached) {
+        if StreamCache.has(cached) {
             replaceItem(AVPlayerItem(url: cached), for: .audio)
             note("audio from cache")
         }
@@ -1970,7 +1951,7 @@ final class MusicPlayerModel {
     }
 
     var canSelectVideo: Bool {
-        !track.isLocal && !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: PlaybackState.dataSaverArmed(dataSaverOn: isDataSaverOn, isLowPower: isLowPowerMode), isExpensive: pathIsExpensive)
+        !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: PlaybackState.dataSaverArmed(dataSaverOn: isDataSaverOn, isLowPower: isLowPowerMode), isExpensive: pathIsExpensive)
     }
 
     private var needsStream: Bool {
@@ -1996,10 +1977,6 @@ final class MusicPlayerModel {
 
     @discardableResult
     private func requestStreams(force: Bool = false) -> Task<Void, Never>? {
-        if track.isLocal {
-            if needsStream { loadLocalFile() }
-            return nil
-        }
         suppressVideoIfNeeded()
         let audioQuality = streamAudioQuality
         let intent = StreamIntent(selection: trackSelection, mode: mode,
@@ -2062,18 +2039,6 @@ final class MusicPlayerModel {
         mountedStreams[mode] = MountedStream(intent: intent, stream: source.stream, backups: source.backups)
         isResolveFailed = false
         replaceItem(source.item, for: mode)
-        updateNowPlaying()
-    }
-
-    private func loadLocalFile() {
-        guard let url = LocalImportStore.fileURL(forBvid: track.bvid),
-              FileManager.default.isReadableFile(atPath: url.path) else {
-            note("本地文件不可用")
-            failPlayback(advance: isPlaying)
-            return
-        }
-        isResolveFailed = false
-        replaceItem(AVPlayerItem(url: url), for: .audio)
         updateNowPlaying()
     }
 
@@ -2425,10 +2390,7 @@ final class MusicPlayerModel {
             followedOnly: followedOnly,
             sort: sort,
             downloadedOnly: downloadedOnly,
-            isDownloaded: { index in
-                let track = libraryTracks[index]
-                return track.isLocal || audioCache.contains(track)
-            }
+            isDownloaded: { index in audioCache.contains(libraryTracks[index]) }
         )
     }
 
@@ -4028,84 +3990,6 @@ final class MusicPlayerModel {
         if persist, libraryBeforeFixture == nil { LocalLibraryStore.save(rows) }
     }
 
-    /// feat 150: re-join persisted imports to the library. Runs once at
-    /// init after the restore; rememberTracks skips rows LocalLibraryStore
-    /// already brought back, so this only re-injects when the library was
-    /// rebuilt without the local rows.
-    func injectLocalImports() {
-        let rows = LocalImportStore.rows().map(LocalImportPlan.track(from:))
-        guard !rows.isEmpty else { return }
-        rememberTracks(rows)
-    }
-
-    /// feat 150: the import funnel. Copies picked audio files into
-    /// Documents/LocalImports, updates the persisted ledger, and joins
-    /// the rows to the library. The fileImporter handler and the smoke
-    /// probe both land here (the system picker cannot be driven in CI;
-    /// the model funnel is the view evidence, same contract as
-    /// importM3U). A re-import of the same file name overwrites the copy
-    /// and its ledger row; the library row survives untouched because
-    /// rememberTracks skips an existing mediaID.
-    @discardableResult
-    func importFiles(at urls: [URL]) -> [LocalImportTrack] {
-        guard !urls.isEmpty else { return [] }
-        var ledger = LocalImportStore.rows()
-        var imported: [LocalImportTrack] = []
-        var failedFiles = 0
-        for url in urls {
-            let fileName = url.lastPathComponent
-            let destination = LocalImportStore.importDirectory().appendingPathComponent(fileName)
-            try? FileManager.default.removeItem(at: destination)
-            do {
-                try FileManager.default.copyItem(at: url, to: destination)
-            } catch {
-                note("导入失败: \(fileName)")
-                failedFiles += 1
-                continue
-            }
-            let parsed = LocalImportPlan.parseFileName(fileName)
-            let bvid = LocalImportStore.syntheticBvid(for: fileName)
-            let row = LocalImportTrack(
-                bvid: bvid,
-                title: parsed.title,
-                artist: parsed.artist,
-                duration: Self.audioDuration(of: destination),
-                fileName: fileName,
-                addedAt: Date()
-            )
-            if let index = ledger.firstIndex(where: { $0.bvid == bvid }) {
-                ledger[index] = row
-            } else {
-                ledger.append(row)
-            }
-            imported.append(row)
-        }
-        guard !imported.isEmpty else {
-            // feat 162 片4: 全部导入失败也要 UI 回执，不能只有 stdout。
-            if failedFiles > 0 {
-                note("导入失败 \(failedFiles) 个文件")
-                showAppendToast("导入失败，请检查文件后重试")
-            }
-            return []
-        }
-        LocalImportStore.save(ledger)
-        rememberTracks(imported.map(LocalImportPlan.track(from:)))
-        note("已导入 \(imported.count) 首本地音乐")
-        if failedFiles > 0 {
-            showAppendToast("已导入 \(imported.count) 首，\(failedFiles) 个文件失败")
-        } else {
-            showAppendToast("已导入 \(imported.count) 首本地音乐")
-        }
-        return imported
-    }
-
-    /// Reads the track length straight from the copied file; a file the
-    /// audio stack cannot open imports at duration 0 instead of failing.
-    private static func audioDuration(of url: URL) -> Double {
-        let seconds = CMTimeGetSeconds(AVURLAsset(url: url).duration)
-        return seconds.isFinite && seconds > 0 ? seconds : 0
-    }
-
     private func rememberTracks(_ rows: [DemoTrack]) {
         var tracks = libraryTracks
         var changed = false
@@ -4695,7 +4579,6 @@ final class MusicPlayerModel {
         if !liked { LocalLikeStore.dropSynced(bvid) }
         note("like \(liked ? "on" : "off")")
         syncFeedbackActive()
-        guard !LocalImportStore.isLocalBvid(bvid) else { return }
         likeSync.enqueue([bvid], liked: liked)
         if liked, let target { smartDownloadLiked([target]) }
         if !liked { smartQueue.removeAll { $0.bvid == bvid } }
@@ -4747,11 +4630,9 @@ final class MusicPlayerModel {
         note(likeToast)
         showAppendToast(likeToast)
         syncFeedbackActive()
-        let videos = plan.filter { !LocalImportStore.isLocalBvid($0) }
-        guard !videos.isEmpty else { return }
-        let newlyLiked = Set(videos)
+        let newlyLiked = Set(plan)
         smartDownloadLiked(rows.filter { newlyLiked.contains($0.bvid) }, showReceipt: false)
-        likeSync.enqueue(videos, liked: true)
+        likeSync.enqueue(plan, liked: true)
     }
 
     func refreshLikedFromBilibili() async {
@@ -6003,7 +5884,7 @@ final class MusicPlayerModel {
     }
 
     private func extendQueueWithRadio() async {
-        guard isRadioOn, let source = queue.last, !source.isLocal else { return }
+        guard isRadioOn, let source = queue.last else { return }
         let revision = queueRevision
         if let radioLoad, radioLoad.revision == revision {
             await radioLoad.task.value
@@ -6249,7 +6130,6 @@ final class MusicPlayerModel {
     }
 
     private func refreshAudioQuality(previous: Int?) {
-        guard !track.isLocal else { return }
         let requested = streamAudioQuality
         // Re-selecting a failed tier retries it. Changing an overridden Wi-Fi
         // preference on cellular leaves the active stream alone.
@@ -6516,8 +6396,7 @@ final class MusicPlayerModel {
         }
         let plan = StreamCache.smartDownloadPlan(
             liked: rows.map(\.mediaID), cached: unavailable,
-            local: Set(rows.filter(\.isLocal).map(\.mediaID)), enabled: isSmartDownloadsOn,
-            limit: 20 - smartQueue.count)
+            enabled: isSmartDownloadsOn, limit: 20 - smartQueue.count)
         guard !plan.isEmpty else { return }
         #if DEBUG
         harnessSmartOut = String(plan.count)
@@ -6537,9 +6416,8 @@ final class MusicPlayerModel {
     /// Capture the generation at tap time, before the first task is scheduled.
     func downloadTracks(_ selection: [DemoTrack], completion: @escaping () -> Void = {}) {
         var seen = Set<DemoTrack.MediaID>()
-        let rows = selection.filter { !$0.isLocal && seen.insert($0.mediaID).inserted }
+        let rows = selection.filter { seen.insert($0.mediaID).inserted }
         guard !rows.isEmpty else {
-            if !selection.isEmpty { showAppendToast("本地歌曲已在设备上") }
             completion()
             return
         }
@@ -6955,7 +6833,6 @@ extension MusicPlayerModel {
         ambientArtwork = nil
         themeColor = nil
         updateNowPlaying()
-        guard !track.isLocal else { return }
         let source = track.artworkURL
         artworkLoad = Task { [weak self] in
             guard let (data, response) = try? await URLSession.shared.data(from: source),

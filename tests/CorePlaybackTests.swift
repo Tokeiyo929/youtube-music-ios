@@ -2640,7 +2640,6 @@ struct CorePlaybackTests {
         // not read "everything exceeds zero" and wipe the directory.
         precondition(StreamCache.evictionPlan(files, capBytes: 0) == [], "an unlimited cap evicts nothing")
         cacheQuotaChecks()
-        localImportChecks()
     }
 
     /// Cache quota choice + store (feat 149): the byte/label mapping for
@@ -2677,92 +2676,43 @@ struct CorePlaybackTests {
         for name in suites { UserDefaults().removePersistentDomain(forName: name) }
     }
 
-    /// Local music import (feat 150): the file-name → artist/title parser
-    /// and the ledger round-trips, through an isolated defaults suite.
-    static func localImportChecks() {
-        let suites: [String] = ["ytm_localimport_a", "ytm_localimport_b"]
-        for name in suites { UserDefaults().removePersistentDomain(forName: name) }
-        let suite = UserDefaults(suiteName: suites[0])
-        precondition(suite != nil, "isolated defaults suite missing")
-
-        // Parser: spaced dash splits first; bare and full-width dashes also
-        // split; a dashless stem keeps the generic artist; a dangling
-        // separator degrades to the whole stem.
-        let spaced = LocalImportPlan.parseFileName("  周杰伦 - 晴天.mp3 ")
-        precondition(spaced.artist == "周杰伦", "a spaced dash splits the artist before it")
-        precondition(spaced.title == "晴天", "the audio extension is stripped from the title")
-        let bare = LocalImportPlan.parseFileName("周杰伦-晴天.flac")
-        precondition(bare.artist == "周杰伦" && bare.title == "晴天", "a bare dash also splits")
-        let wide = LocalImportPlan.parseFileName("周杰伦－晴天")
-        precondition(wide.artist == "周杰伦" && wide.title == "晴天", "the full-width dash also splits")
-        let plain = LocalImportPlan.parseFileName("晴天.m4a")
-        precondition(plain.artist == LocalImportPlan.fallbackArtist && plain.title == "晴天", "a dashless stem falls back to the generic artist")
-        let dangling = LocalImportPlan.parseFileName("- 晴天.mp3")
-        precondition(dangling.title == "- 晴天", "a dangling separator degrades to the whole stem")
-
-        // Ledger: round-trip, prefix semantics, clear, corrupt and absent
-        // payloads all degrade to empty without crashing a refresh.
-        let b = LocalImportTrack(bvid: LocalImportStore.syntheticBvid(for: "晴天.mp3"),
-                                 title: "晴天", artist: "周杰伦", duration: 269.5,
-                                 fileName: "晴天.mp3", addedAt: Date(timeIntervalSince1970: 1_700_000_000))
-        let c = LocalImportTrack(bvid: LocalImportStore.syntheticBvid(for: "重启.mp3"),
-                                 title: "重启", artist: LocalImportPlan.fallbackArtist, duration: 120,
-                                 fileName: "重启.mp3", addedAt: Date(timeIntervalSince1970: 1_700_000_100))
-        LocalImportStore.save([b, c], defaults: suite!)
-        precondition(LocalImportStore.rows(defaults: suite!) == [b, c], "the ledger round-trips value-identically")
-        precondition(LocalImportStore.isLocalBvid(b.bvid), "synthetic rows carry the local prefix")
-        precondition(!LocalImportStore.isLocalBvid("BV1F8CzzMEyr"), "bilibili rows never carry the prefix")
-        LocalImportStore.clear(defaults: suite!)
-        precondition(LocalImportStore.rows(defaults: suite!).isEmpty, "clearing empties the ledger")
-        suite!.set(Data("not json".utf8), forKey: LocalImportStore.storageKey)
-        precondition(LocalImportStore.rows(defaults: suite!).isEmpty, "a corrupt ledger degrades to empty")
-        suite!.removeObject(forKey: LocalImportStore.storageKey)
-        precondition(LocalImportStore.rows(defaults: suite!).isEmpty, "an absent ledger degrades to empty")
-        for name in suites { UserDefaults().removePersistentDomain(forName: name) }
-    }
-
     static func smartDownloadPlanChecks() {
         let first = DemoTrack.MediaID(bvid: "B1", cid: 1)
         let second = DemoTrack.MediaID(bvid: "B1", cid: 2)
-        precondition(StreamCache.smartDownloadPlan(liked: [first, second, second], cached: [first], local: [],
+        precondition(StreamCache.smartDownloadPlan(liked: [first, second, second], cached: [first],
                                                    enabled: true, limit: 10) == [second],
                      "a cached part must not suppress a different selected part")
 
         precondition(
-            StreamCache.smartDownloadPlan(liked: ["B1"], cached: [], local: [], enabled: false, limit: 10) == [],
+            StreamCache.smartDownloadPlan(liked: ["B1"], cached: [], enabled: false, limit: 10) == [],
             "the toggle gates the whole plan"
         )
         precondition(
-            StreamCache.smartDownloadPlan(liked: ["B1", "B2"], cached: [], local: [], enabled: true, limit: 10)
+            StreamCache.smartDownloadPlan(liked: ["B1", "B2"], cached: [], enabled: true, limit: 10)
                 == ["B1", "B2"],
             "an enabled plan names fresh rows"
         )
         precondition(
-            StreamCache.smartDownloadPlan(liked: ["B1", "B2", "B3"], cached: ["B2"], local: [], enabled: true, limit: 10)
+            StreamCache.smartDownloadPlan(liked: ["B1", "B2", "B3"], cached: ["B2"], enabled: true, limit: 10)
                 == ["B1", "B3"],
             "rows already on the device drop out"
         )
         precondition(
-            StreamCache.smartDownloadPlan(liked: ["B1", "B2"], cached: [], local: ["B1"], enabled: true, limit: 10)
-                == ["B2"],
-            "locally imported rows drop out"
-        )
-        precondition(
-            StreamCache.smartDownloadPlan(liked: ["B1", "B1", "B2"], cached: [], local: [], enabled: true, limit: 10)
+            StreamCache.smartDownloadPlan(liked: ["B1", "B1", "B2"], cached: [], enabled: true, limit: 10)
                 == ["B1", "B2"],
             "duplicates keep their first mention"
         )
         precondition(
-            StreamCache.smartDownloadPlan(liked: ["B1", "B2", "B3"], cached: [], local: [], enabled: true, limit: 2)
+            StreamCache.smartDownloadPlan(liked: ["B1", "B2", "B3"], cached: [], enabled: true, limit: 2)
                 == ["B1", "B2"],
             "the limit truncates in order"
         )
         precondition(
-            StreamCache.smartDownloadPlan(liked: ["B1"], cached: [], local: [], enabled: true, limit: 0) == [],
+            StreamCache.smartDownloadPlan(liked: ["B1"], cached: [], enabled: true, limit: 0) == [],
             "a zero limit is inert"
         )
         precondition(
-            StreamCache.smartDownloadPlan(liked: ["B1", "B2"], cached: ["B1"], local: ["B2"], enabled: true, limit: 5)
+            StreamCache.smartDownloadPlan(liked: ["B1", "B2"], cached: ["B1", "B2"], enabled: true, limit: 5)
                 == [],
             "a fully-on-device batch plans nothing"
         )

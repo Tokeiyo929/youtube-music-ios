@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @Environment(MusicPlayerModel.self) private var player
@@ -9,7 +8,6 @@ struct LibraryView: View {
     @State private var downloadedOnly = false
     @State private var sort: PlaybackState.LibrarySort = .title
     @State private var isSelecting = false
-    @State private var isImporting = false
     @State private var selection: Set<DemoTrack.MediaID> = []
 
     var body: some View {
@@ -86,20 +84,6 @@ struct LibraryView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("完成") { exitSelection() }
                     }
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            isImporting = true
-                        } label: {
-                            Label("导入本地音乐", systemImage: "square.and.arrow.down")
-                        }
-                    }
-                }
-            }
-            .fileImporter(isPresented: $isImporting, allowedContentTypes: [.audio],
-                          allowsMultipleSelection: true) { result in
-                if case let .success(urls) = result {
-                    player.importFiles(at: urls)
                 }
             }
             .onChange(of: visibleIDs) { _, ids in
@@ -344,12 +328,10 @@ private struct LibraryRowButton: View {
                 Button(action: onEnterSelection) {
                     Label("多选", systemImage: "checkmark.circle")
                 }
-                if !track.isLocal {
-                    Button {
-                        player.copyTrackLink(track.bilibiliURL)
-                    } label: {
-                        Label("复制链接", systemImage: "link")
-                    }
+                Button {
+                    player.copyTrackLink(track.bilibiliURL)
+                } label: {
+                    Label("复制链接", systemImage: "link")
                 }
             }
         }

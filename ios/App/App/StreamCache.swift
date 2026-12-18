@@ -78,10 +78,10 @@ enum StreamCache {
     }
 
     /// Match the exact selected media, preserving queue order and the per-pass limit.
-    static func smartDownloadPlan<ID: Hashable>(liked: [ID], cached: Set<ID>, local: Set<ID>,
+    static func smartDownloadPlan<ID: Hashable>(liked: [ID], cached: Set<ID>,
                                                 enabled: Bool, limit: Int) -> [ID] {
         guard enabled, limit > 0 else { return [] }
-        var seen = cached.union(local)
+        var seen = cached
         var order: [ID] = []
         for id in liked where seen.insert(id).inserted {
             order.append(id)

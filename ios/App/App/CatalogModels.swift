@@ -87,8 +87,7 @@ struct DemoTrack {
     }
 
     var mediaID: MediaID { MediaID(bvid: bvid, cid: cid) }
-    var isLocal: Bool { LocalImportStore.isLocalBvid(bvid) }
-    var hasPlaybackSource: Bool { isLocal || cid != 0 }
+    var hasPlaybackSource: Bool { cid != 0 }
 
     static func mergingCatalog(_ catalog: [DemoTrack], into queue: [DemoTrack], addingNewTracks: Bool) -> [DemoTrack] {
         let metadata = Dictionary(catalog.map { ($0.mediaID, $0) }, uniquingKeysWith: { first, _ in first })
@@ -114,7 +113,7 @@ extension DemoTrack: Codable {
         // 历史 worker/缓存快照可能存 http:// 或 //i0.hdslb.com 形状; 统一升
         // https——ATS 拦明文 http, 不归一真机封面永远空, URLCache 也救不了。
         let picText = try c.decode(String.self, forKey: .artworkURL)
-        artworkURL = BiliSearch.httpsPic(picText) ?? URL(string: picText) ?? LocalImportPlan.blankArtwork
+        artworkURL = BiliSearch.httpsPic(picText) ?? URL(string: picText) ?? URL(string: "about:blank")!
         lyrics = try c.decode([LyricLine].self, forKey: .lyrics)
         // Pre-translation caches lack the key; decodeIfPresent keeps them
         // loading (one missing key must not sink the restored queue).
@@ -129,6 +128,11 @@ extension DemoTrack: Codable {
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
     }
 
+}
+
+// Old snapshots used a file name as an ID. Ignore those references without touching the files.
+private func isLegacyFileID(_ id: String) -> Bool {
+    id.hasPrefix("local:")
 }
 
 /// Local playback is the only source of increments. Sync compares device
@@ -153,7 +157,7 @@ enum LocalPlayCounter {
     static func counts(defaults: UserDefaults = .standard) -> [String: Int] {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var tally: [String: Int] = [:]
-        for (bvid, value) in raw {
+        for (bvid, value) in raw where !isLegacyFileID(bvid) {
             if let n = value as? Int { tally[bvid] = n }
             else if let n = value as? NSNumber { tally[bvid] = n.intValue }
         }
@@ -546,7 +550,7 @@ enum LocalLikeStore {
 
     /// 有序读：新赞在前，防御外界写坏的空串条目不落行。
     static func ordered(defaults: UserDefaults = .standard) -> [String] {
-        (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty }
+        (defaults.stringArray(forKey: storageKey) ?? []).filter { !$0.isEmpty && !isLegacyFileID($0) }
     }
 
     /// Matches sequential likes (last selected first), with one write per key.
@@ -860,7 +864,7 @@ enum LocalAliasStore {
 
     static func all(defaults: UserDefaults = .standard) -> [String: String] {
         (defaults.object(forKey: storageKey) as? [String: String] ?? [:])
-            .filter { !$0.key.isEmpty && !$0.value.isEmpty }
+            .filter { !$0.key.isEmpty && !isLegacyFileID($0.key) && !$0.value.isEmpty }
     }
 
     /// 清空(测试入口防御用)。
@@ -1157,11 +1161,6 @@ struct PlaylistTrackReference {
     }
 
     init?(_ key: String) {
-        // A local file name can itself contain "#" or "#cid=".
-        if LocalImportStore.isLocalBvid(key) {
-            self.init(bvid: key)
-            return
-        }
         let fields = key.split(separator: "#", omittingEmptySubsequences: false)
         guard let first = fields.first, !first.isEmpty else { return nil }
         if fields.count == 1 {
@@ -1436,7 +1435,7 @@ enum LocalPlaylistStore {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var lists: [String: [String]] = [:]
         for (name, value) in raw {
-            if let bvids = value as? [String] { lists[name] = bvids }
+            if let bvids = value as? [String] { lists[name] = bvids.filter { !isLegacyFileID($0) } }
         }
         return lists
     }
@@ -1754,7 +1753,7 @@ enum PlaylistBackup {
         var added = 0
         for entry in payload.playlists {
             let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let bvids = entry.bvids.filter { !$0.isEmpty }
+            let bvids = entry.bvids.filter { !$0.isEmpty && !isLegacyFileID($0) }
             guard !name.isEmpty, !bvids.isEmpty else { continue }
             if LocalPlaylistStore.playlists(defaults: defaults).contains(where: { $0.name == name }) {
                 let joined = LocalPlaylistStore.append(bvids: bvids, name: name, identity: identity, defaults: defaults)
@@ -2071,130 +2070,6 @@ enum LocalCacheQuotaStore {
 
     static func clear(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
-    }
-}
-
-/// feat 150 (本地音乐导入, YTM uploads 对应物): a locally imported audio
-/// file joined to the library as a first-class track. The bvid is
-/// synthetic ("local:" prefix) so every keyed surface (queue, history,
-/// stats, Spotlight, dedupe) keeps working untouched; the audio file is
-/// copied into Documents/LocalImports at import time, which sidesteps
-/// security-scoped bookmark expiry entirely.
-struct LocalImportTrack: Codable, Equatable {
-    let bvid: String
-    let title: String
-    let artist: String
-    let duration: Double
-    /// File name inside the LocalImports directory (no bookmarks).
-    let fileName: String
-    let addedAt: Date
-}
-
-/// feat 150: persisted import ledger + the on-disk copy directory. The
-/// ledger survives library refreshes that rebuild rows from the worker
-/// catalog, so re-injection can re-run rememberTracks after every refresh.
-enum LocalImportStore {
-    static let storageKey = "local_import_tracks"
-    static let directoryName = "LocalImports"
-    /// Synthetic bvid prefix; makes imported rows unmistakable downstream.
-    static let bvidPrefix = "local:"
-
-    static func rows(defaults: UserDefaults = .standard) -> [LocalImportTrack] {
-        guard let data = defaults.data(forKey: storageKey) else { return [] }
-        return (try? JSONDecoder().decode([LocalImportTrack].self, from: data)) ?? []
-    }
-
-    static func save(_ rows: [LocalImportTrack], defaults: UserDefaults = .standard) {
-        guard let data = try? JSONEncoder().encode(rows) else { return }
-        defaults.set(data, forKey: storageKey)
-    }
-
-    static func clear(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: storageKey)
-    }
-
-    /// bvid scheme "local:<fileName>", unique per file name so a re-import
-    /// of the same file lands as an update instead of a duplicate row.
-    static func syntheticBvid(for fileName: String) -> String {
-        bvidPrefix + fileName
-    }
-
-    static func isLocalBvid(_ bvid: String) -> Bool {
-        bvid.hasPrefix(bvidPrefix)
-    }
-
-    /// The Documents/LocalImports copy directory, created on demand.
-    static func importDirectory() -> URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let dir = docs.appendingPathComponent(directoryName)
-        if !FileManager.default.fileExists(atPath: dir.path) {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        return dir
-    }
-
-    static func fileURL(forBvid bvid: String) -> URL? {
-        guard isLocalBvid(bvid) else { return nil }
-        let name = String(bvid.dropFirst(bvidPrefix.count))
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return nil }
-        return importDirectory().appendingPathComponent(name, isDirectory: false)
-    }
-
-    static func fileURL(for track: LocalImportTrack) -> URL {
-        importDirectory().appendingPathComponent(track.fileName)
-    }
-}
-
-/// feat 150 pure planning: derive track metadata from a picked file name.
-/// File names in the wild split artist and title with a dash (spaced
-/// " - " first, bare "-", full-width "－"); a stem without any usable
-/// split keeps the whole text as the title and falls back to the generic
-/// 本地导入 artist, mirroring what YTM shows for untagged uploads.
-enum LocalImportPlan {
-    static let fallbackArtist = "本地导入"
-    /// Imported rows carry no artwork and no bilibili page; these inert
-    /// URLs keep DemoTrack's non-optional fields while never being fetched.
-    static let blankArtwork = URL(string: "about:blank")!
-    static let blankLink = URL(string: "about:blank")!
-    /// Audio extensions stripped from the picked file's stem before parsing.
-    static let audioExtensions = ["mp3", "m4a", "flac", "wav", "aac", "opus", "ogg", "wma", "ape"]
-
-    static func parseFileName(_ rawName: String) -> (artist: String, title: String) {
-        let trimmed = rawName.trimmingCharacters(in: .whitespaces)
-        let lowered = trimmed.lowercased()
-        var stem = trimmed
-        for ext in audioExtensions where lowered.hasSuffix("." + ext) {
-            stem = String(trimmed.dropLast(ext.count + 1))
-            break
-        }
-        for separator in [" - ", "-", "－"] {
-            if let range = stem.range(of: separator) {
-                let left = stem[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-                let right = stem[range.upperBound...].trimmingCharacters(in: .whitespaces)
-                if !left.isEmpty && !right.isEmpty {
-                    return (artist: left, title: right)
-                }
-            }
-        }
-        return (artist: fallbackArtist, title: stem)
-    }
-
-    /// feat 150: ledger row → library row. Imported files are audio-only:
-    /// cid stays 0, artwork and page link are the inert blank URLs, and
-    /// the empty version renders no release badge.
-    static func track(from row: LocalImportTrack) -> DemoTrack {
-        DemoTrack(
-            title: row.title,
-            artist: row.artist,
-            artworkURL: blankArtwork,
-            lyrics: [],
-            bilibiliURL: blankLink,
-            bvid: row.bvid,
-            cid: 0,
-            duration: row.duration,
-            version: "",
-            lyricsTranslation: []
-        )
     }
 }
 
@@ -2552,7 +2427,7 @@ enum LocalLibraryStore {
 
     static func load() -> [DemoTrack]? {
         guard let data = try? Data(contentsOf: file) else { return nil }
-        return try? JSONDecoder().decode([DemoTrack].self, from: data)
+        return try? JSONDecoder().decode([DemoTrack].self, from: data).filter { !isLegacyFileID($0.bvid) }
     }
 
     static func save(_ tracks: [DemoTrack]) {
@@ -2608,13 +2483,33 @@ enum LocalQueueStore {
             let validOrder: [Int]? = order.flatMap { values in
                 values.count == tracks.count && Set(values) == Set(tracks.indices) ? values : nil
             }
-            return Snapshot(tracks: tracks, index: tracks.indices.contains(index) ? index : 0,
-                            shuffledOrder: validOrder, id: id)
+            return restore(tracks, index: index, order: validOrder, id: id, defaults: defaults)
         }
         guard let tracks = decode(defaults.data(forKey: tracksKey)) else { return nil }
-        let index = defaults.integer(forKey: indexKey)
-        return Snapshot(tracks: tracks, index: tracks.indices.contains(index) ? index : 0,
-                        shuffledOrder: nil, id: nil)
+        return restore(tracks, index: defaults.integer(forKey: indexKey), order: nil, id: nil, defaults: defaults)
+    }
+
+    private static func restore(_ tracks: [DemoTrack], index: Int, order: [Int]?, id: String?,
+                                defaults: UserDefaults) -> Snapshot? {
+        let current = tracks.indices.contains(index) ? index : 0
+        guard tracks.contains(where: { isLegacyFileID($0.bvid) }) else {
+            return Snapshot(tracks: tracks, index: current, shuffledOrder: order, id: id)
+        }
+        // Remap by queue position so duplicate tracks stay distinct. Future cursor
+        // writes must refer to the shortened snapshot, never the original indices.
+        let kept = tracks.indices.filter { !isLegacyFileID(tracks[$0].bvid) }
+        guard !kept.isEmpty else {
+            for key in [snapshotKey, cursorKey, tracksKey, indexKey, originKey] {
+                defaults.removeObject(forKey: key)
+            }
+            return nil
+        }
+        let offsets = Dictionary(uniqueKeysWithValues: zip(kept, kept.indices))
+        let rows = kept.map { tracks[$0] }
+        let next = kept.firstIndex { $0 >= current } ?? 0
+        let shuffled = order.map { indices in indices.compactMap { offsets[$0] } }
+        let newID = save(tracks: rows, index: next, shuffledOrder: shuffled, defaults: defaults)
+        return Snapshot(tracks: rows, index: next, shuffledOrder: shuffled, id: newID)
     }
 
     private static func decode(_ data: Data?) -> [DemoTrack]? {
@@ -2783,7 +2678,7 @@ enum LocalPlayHistory {
     static func all(defaults: UserDefaults = .standard) -> [String: Double] {
         let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
         var tally: [String: Double] = [:]
-        for (bvid, value) in raw {
+        for (bvid, value) in raw where !isLegacyFileID(bvid) {
             if let n = value as? Double { tally[bvid] = n }
             else if let n = value as? Int { tally[bvid] = Double(n) }
             else if let n = value as? NSNumber { tally[bvid] = n.doubleValue }
@@ -3253,12 +3148,7 @@ enum LocalSkipSilencePrefStore {
     }
 }
 
-/// feat 225 库内歌词全文搜索: 每曲已加载歌词的文本本地缓存, 键 `bvid-cid`
-/// 与 LocalLoudnessStore 同构; 值 = 行文本以 \n 连接 (存文本不存时间戳:
-/// 搜索只需要行级命中与快照)。写入侧是歌词加载路径的单点挂钩 (CC 字幕
-/// 腿存字幕行, 曲自带腿存 track.lyrics; 本地导入行歌词恒空被 save 静默
-/// 丢弃), 离线可查——B 站网络搜索面在风控降级时照样有本地命中可回。
-/// isolated-suite 可测同款模式。
+/// 按 bvid 和 cid 缓存字幕或曲目自带的歌词，供离线全文搜索。
 enum LocalLyricsStore {
     static let storageKey = "local_lyrics_text"
 

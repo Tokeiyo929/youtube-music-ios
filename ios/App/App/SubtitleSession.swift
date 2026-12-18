@@ -43,7 +43,7 @@ final class SubtitleSession {
 
     func load(for track: DemoTrack, using service: MusicService, onLyrics: @escaping @MainActor () -> Void) async {
         let media = track.mediaID
-        guard !track.isLocal, media.bvid != "0", media.cid != 0, timeline.isEmpty, state != .loaded else { return }
+        guard media.bvid != "0", media.cid != 0, timeline.isEmpty, state != .loaded else { return }
         if let request {
             await request.value
             return

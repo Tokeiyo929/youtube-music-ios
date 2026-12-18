@@ -716,7 +716,7 @@ struct MusicHomeView: View {
             .scrollIndicators(.hidden)
             .scrollDisabled(artworkSize != nil && (player.isBrightnessAdjusting || player.isVolumeAdjusting))
             if player.isResolveFailed {
-                Text(player.track.isLocal ? "无法打开本地音频文件" : "无法连接播放源")
+                Text("无法连接播放源")
                     .font(.footnote)
                     .foregroundStyle(PlayerStyle.muted)
             }
@@ -1150,34 +1150,32 @@ struct MusicHomeView: View {
                     .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
                 }
             .background(PlayerStyle.surface, in: Capsule())
-            if !player.track.isLocal {
-                Button {
-                    player.presentedSheet = .comments(player.track.bvid)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bubble.left.fill")
-                        if let reply = archiveDetail?.reply {
-                            Text(String(reply))
-                        }
+            Button {
+                player.presentedSheet = .comments(player.track.bvid)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "bubble.left.fill")
+                    if let reply = archiveDetail?.reply {
+                        Text(String(reply))
                     }
+                }
+                .padding(.horizontal, 14)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(PlayerStyle.surface, in: Capsule())
+                .lineLimit(1)
+            }
+            .accessibilityLabel("评论")
+            Button {
+                Haptics.tap()
+                player.favToBilibili(bvid: player.track.bvid)
+            } label: {
+                Image(systemName: "star.fill")
+                    .foregroundStyle(player.isFavToBilibili ? Color.yellow : Color.white)
                     .padding(.horizontal, 14)
                     .frame(minWidth: 44, minHeight: 44)
                     .background(PlayerStyle.surface, in: Capsule())
-                    .lineLimit(1)
-                }
-                .accessibilityLabel("评论")
-                Button {
-                    Haptics.tap()
-                    player.favToBilibili(bvid: player.track.bvid)
-                } label: {
-                    Image(systemName: "star.fill")
-                        .foregroundStyle(player.isFavToBilibili ? Color.yellow : Color.white)
-                        .padding(.horizontal, 14)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(PlayerStyle.surface, in: Capsule())
-                }
-                .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
             }
+            .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
             // Save chip, YouTube Music's save-to-playlist menu: every local
             // list toggles the playing track's membership; 新建歌单 creates
             // a list with the track already in it.
@@ -1191,12 +1189,10 @@ struct MusicHomeView: View {
                     playlistTrack = player.track
                     isPlaylistPromptPresented = true
                 }
-                if !player.track.isLocal {
-                    Button("收进指定收藏夹…") {
-                        player.loadFavFolders()
-                        player.pendingFavTargetBvid = player.track.bvid
-                        player.isFavTargetPickerPresented = true
-                    }
+                Button("收进指定收藏夹…") {
+                    player.loadFavFolders()
+                    player.pendingFavTargetBvid = player.track.bvid
+                    player.isFavTargetPickerPresented = true
                 }
             } label: {
                 HStack(spacing: 6) { Image(systemName: "plus"); Text("保存") }
@@ -1207,9 +1203,7 @@ struct MusicHomeView: View {
                     .minimumScaleFactor(0.6)
             }
             .accessibilityLabel("保存到歌单")
-            if !player.track.isLocal {
-                TrackShareLink()
-            }
+            TrackShareLink()
             }
             .padding(.horizontal, PlayerStyle.sidePadding)
         }

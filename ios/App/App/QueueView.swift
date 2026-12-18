@@ -1004,14 +1004,12 @@ struct QueueRow: View {
         } label: {
             Label("加入歌单", systemImage: "music.note.list")
         }
-        if !item.isLocal {
-            ShareLink(item: item.bilibiliURL) {
-                Label("分享", systemImage: "square.and.arrow.up")
-            }
-            // feat 132 出站深链: 收件人装有本 App 点开直达这首歌。
-            ShareLink(item: AppDeepLink.track(item.bvid)) {
-                Label("App 内链接", systemImage: "app")
-            }
+        ShareLink(item: item.bilibiliURL) {
+            Label("分享", systemImage: "square.and.arrow.up")
+        }
+        // feat 132 出站深链: 收件人装有本 App 点开直达这首歌。
+        ShareLink(item: AppDeepLink.track(item.bvid)) {
+            Label("App 内链接", systemImage: "app")
         }
         // 加入队列 (YTM's Add to queue in the track menu): the row's
         // track waits once more at the tail, playback untouched;
@@ -1027,25 +1025,21 @@ struct QueueRow: View {
             Label(player.likedBvids.contains(item.bvid) ? "取消点赞" : "点赞",
                   systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
         }
-        if !item.isLocal {
-            Button {
-                player.favToBilibili(bvid: item.bvid)
-            } label: {
-                Label(player.bilibiliFavBvids.contains(item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
-                      systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
-            }
+        Button {
+            player.favToBilibili(bvid: item.bvid)
+        } label: {
+            Label(player.bilibiliFavBvids.contains(item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
+                  systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
         }
-        if !item.isLocal {
-            let cached = player.isAudioCached(item)
-            let downloading = player.isDownloading(item)
-            Button {
-                player.downloadTracks([item])
-            } label: {
-                Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
-                      systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
-            }
-            .disabled(cached || downloading)
+        let cached = player.isAudioCached(item)
+        let downloading = player.isDownloading(item)
+        Button {
+            player.downloadTracks([item])
+        } label: {
+            Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
+                  systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
         }
+        .disabled(cached || downloading)
         Button {
             isRowArtistPresented = true
         } label: {
@@ -1078,23 +1072,21 @@ struct QueueRow: View {
                 Label("恢复原名", systemImage: "arrow.uturn.backward")
             }
         }
-        if !item.isLocal {
+        Button {
+            player.copyTrackLink(item.bilibiliURL)
+        } label: {
+            Label("复制链接", systemImage: "link")
+        }
+        // 复制进度链接 (feat 97, YTM's copy link at current time): the
+        // playing row's clock rides the share link, so the recipient
+        // lands mid-song; the paused/bare clock keeps the plain link.
+        if isCurrent {
             Button {
-                player.copyTrackLink(item.bilibiliURL)
-            } label: {
-                Label("复制链接", systemImage: "link")
-            }
-            // 复制进度链接 (feat 97, YTM's copy link at current time): the
-            // playing row's clock rides the share link, so the recipient
-            // lands mid-song; the paused/bare clock keeps the plain link.
-            if isCurrent {
-                Button {
-                    if isCurrentRow(item) {
-                        player.copyTrackLink(item.bilibiliURL, at: player.livePlaybackSeconds)
-                    }
-                } label: {
-                    Label("复制进度链接", systemImage: "link.circle.fill")
+                if isCurrentRow(item) {
+                    player.copyTrackLink(item.bilibiliURL, at: player.livePlaybackSeconds)
                 }
+            } label: {
+                Label("复制进度链接", systemImage: "link.circle.fill")
             }
         }
         // 睡眠定时器 (YTM's Sleep Timer, the track menu's last row):
