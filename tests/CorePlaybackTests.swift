@@ -30,6 +30,7 @@ struct CorePlaybackTests {
         favFolderPickerChecks()
         favFolderToastChecks()
         favOutcomeChecks()
+        gaiaChallengeChecks()
         commentLikeChecks()
         commentPostChecks()
         relationChecks()
@@ -1163,6 +1164,63 @@ struct CorePlaybackTests {
         precondition(VideoFav.outcome(from: voucher) == .rejected(reason: "风控挑战"), "voucher body has no code → challenge")
         let junk = "<!DOCTYPE html>".data(using: .utf8)!
         precondition(VideoFav.outcome(from: junk) == .rejected(reason: "风控挑战"), "non-JSON body → challenge")
+    }
+
+    /// gaia 风控握手纯函数面：v_voucher 挑战体提取（BiliGaia.voucher）、
+    /// 握手请求体（requestBody）与 token 响应判定（token）。挑战体提取
+    /// 与 token 判定的失败臂统一归 nil——决定权交还调用方的降级腿。
+    /// 130212 拒绝形状来自哑 voucher curl 探针的实测响应。
+    static func gaiaChallengeChecks() {
+        // 挑战提取：code 缺席（写接口三态的「风控挑战」臂）与 code:0
+        // 两种挑战壳都取 voucher。
+        let voucherBare = """
+        {"data":{"v_voucher":"tok-abc123"}}
+        """.data(using: .utf8)!
+        precondition(BiliGaia.voucher(in: voucherBare) == "tok-abc123", "voucher extracted without code")
+        let voucherZero = """
+        {"code":0,"data":{"v_voucher":"tok-abc123"}}
+        """.data(using: .utf8)!
+        precondition(BiliGaia.voucher(in: voucherZero) == "tok-abc123", "voucher extracted under code 0")
+
+        // 普通响应 data 没有 v_voucher 字段 → nil；空串同 nil。
+        let normal = """
+        {"code":0,"message":"0","ttl":1,"data":{"result":[]}}
+        """.data(using: .utf8)!
+        precondition(BiliGaia.voucher(in: normal) == nil, "plain body has no voucher")
+        let emptyVoucher = """
+        {"data":{"v_voucher":""}}
+        """.data(using: .utf8)!
+        precondition(BiliGaia.voucher(in: emptyVoucher) == nil, "empty voucher is nil")
+
+        // 非 JSON 体（WAF HTML 中间页）与 data 缺席都归 nil。
+        precondition(BiliGaia.voucher(in: "<!DOCTYPE html>".data(using: .utf8)!) == nil, "html body is nil")
+        precondition(BiliGaia.voucher(in: "{}".data(using: .utf8)!) == nil, "body without data is nil")
+
+        // 请求体是顶层 {"v_voucher":…}（与挑战响应的 data 包裹形状不
+        // 同），钉语义回环不钉字节布局——带引号反斜杠的串必须原样过桥。
+        let body = BiliGaia.requestBody(voucher: "to\"k\\x")
+        let parsed = try! JSONSerialization.jsonObject(with: body) as? [String: String]
+        precondition(parsed == ["v_voucher": "to\"k\\x"], "request body round-trips with escaping")
+
+        // token 判定：成功形状按社区契约 code:0 + data.token。
+        let ok = """
+        {"code":0,"message":"0","ttl":1,"data":{"token":"gaia-token-1"}}
+        """.data(using: .utf8)!
+        precondition(BiliGaia.token(in: ok) == "gaia-token-1", "code 0 token extracted")
+
+        // 130212 拒绝（哑 voucher curl 实测）与空 token 归 nil。
+        let rejected = """
+        {"code":130212,"message":"130212","ttl":1,"data":null}
+        """.data(using: .utf8)!
+        precondition(BiliGaia.token(in: rejected) == nil, "130212 reject is nil")
+        let blankToken = """
+        {"code":0,"data":{"token":""}}
+        """.data(using: .utf8)!
+        precondition(BiliGaia.token(in: blankToken) == nil, "blank token is nil")
+
+        // code 缺席不装成功；非 JSON 同 nil。
+        precondition(BiliGaia.token(in: "{}".data(using: .utf8)!) == nil, "absent code is nil")
+        precondition(BiliGaia.token(in: "nope".data(using: .utf8)!) == nil, "non-json is nil")
     }
 
     static func favFolderToastChecks() {

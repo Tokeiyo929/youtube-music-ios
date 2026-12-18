@@ -1445,6 +1445,57 @@ enum BiliSuggest {
     }
 }
 
+/// gaia 风控 v_voucher 握手的纯函数面：挑战体提取 voucher、握手请求体、
+/// 握手响应提取 token。ExClimbWuzhi 本地 curl 实证（2026-12-18，哑
+/// voucher 回 {"code":130212,"data":null}）端点吃 JSON 体、错误形状是
+/// 顶层 code；成功形状按社区契约 {"code":0,"data":{"token":…}}。挑战
+/// 只认传输指纹（URLSession h2 被判、同参 curl/python 放行），所以
+/// 解法不是改签名也不是改 headers，而是走 gaia 自己的免指纹握手拿
+/// vtoken 再原请求重试。
+enum BiliGaia {
+    /// 挑战响应体 → v_voucher。挑战形状：data 里有非空 v_voucher（code
+    /// 可缺席——写接口三态判定的「风控挑战」臂——也可为 0）；普通响应
+    /// 的 data 没有这个字段，decode 失败或空值都归 nil。只在小载荷上
+    /// 咨询（调用方 8KB 门），不参与大响应的解码成本。
+    static func voucher(in data: Data) -> String? {
+        struct Payload: Decodable {
+            struct PayloadData: Decodable {
+                let v_voucher: String?
+            }
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              let voucher = payload.data?.v_voucher, !voucher.isEmpty else { return nil }
+        return voucher
+    }
+
+    /// 握手请求体：{"v_voucher": …}。JSONSerialization 负责转义，voucher
+    /// 是服务端回的随机串，不能手工拼。
+    static func requestBody(voucher: String) -> Data {
+        guard let body = try? JSONSerialization.data(withJSONObject: ["v_voucher": voucher]) else {
+            return Data("{}".utf8)
+        }
+        return body
+    }
+
+    /// 握手响应体 → token。code:0 且 data.token 非空才算成功（130212
+    /// 一类的拒绝 code 走失败臂）；其余形状归 nil，调用方降级现有
+    /// fallback 腿——握手失败绝不向上抛错打断原链路。
+    static func token(in data: Data) -> String? {
+        struct Payload: Decodable {
+            struct PayloadData: Decodable {
+                let token: String?
+            }
+            let code: Int?
+            let data: PayloadData?
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
+              payload.code == 0,
+              let token = payload.data?.token, !token.isEmpty else { return nil }
+        return token
+    }
+}
+
 // MARK: - 直连客户端
 
 /// App 直连 B 站的搜索与 cid 解析客户端。worker 侧搜索路线已被
@@ -1470,6 +1521,10 @@ final class BiliDirectClient {
     /// wbi key 按天轮换，会话内缓存即可；nil 表示尚未从 nav 取到。
     private var wbiKey: String?
     private var wbiKeyFetchedAt = Date.distantPast
+    /// gaia vtoken：一次握手全端点复用，保守 TTL 30 分钟。nil=尚未握手
+    /// 或上次重试仍被挑战（token 被清，下次挑战重新握手）。
+    private var gaiaToken: String?
+    private var gaiaTokenFetchedAt = Date.distantPast
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -1530,8 +1585,8 @@ final class BiliDirectClient {
     /// 吞掉——联想是锦上添花，不值得打断搜索主流程。
     func suggestions(term: String) async throws -> [String] {
         guard let url = BiliSuggest.requestURL(term: term) else { return [] }
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/")
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://www.bilibili.com/")
         )
         return BiliSuggest.decode(data)
     }
@@ -1555,8 +1610,8 @@ final class BiliDirectClient {
         params["wts"] = String(Int(Date().timeIntervalSince1970))
         let query = WbiSign.signedQuery(params, key: key)
         let url = URL(string: "https://api.bilibili.com/x/space/wbi/arc/search?\(query)")!
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://space.bilibili.com/\(mid)/", cookie: cookie)
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://space.bilibili.com/\(mid)/", cookie: cookie)
         )
         guard let items = BiliSpace.decodeVideos(data) else {
             print("SPACE decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1575,7 +1630,7 @@ final class BiliDirectClient {
         }
         let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
         let navURL = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
-        let (navData, _) = try await session.data(for: request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie))
+        let (navData, _) = try await fetch(request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie))
         struct NavPayload: Decodable {
             struct NavData: Decodable {
                 let mid: Int?
@@ -1608,7 +1663,7 @@ final class BiliDirectClient {
             throw BiliDirectError.badLikedResponse
         }
         let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
-        let (data, response) = try await session.data(for: request(url: url, referer: "https://space.bilibili.com/", cookie: cookie))
+        let (data, response) = try await fetch(request(url: url, referer: "https://space.bilibili.com/", cookie: cookie))
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let pageResult = BiliLiked.decodePage(data) else {
             print("LIKED videos decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1630,8 +1685,8 @@ final class BiliDirectClient {
         var params = BiliFav.itemsParams(fid: fid, page: page)
         params["wts"] = String(Int(Date().timeIntervalSince1970))
         let signedURL = URL(string: "https://api.bilibili.com/x/v3/fav/resource/list?\(WbiSign.signedQuery(params, key: key))")!
-        let (signedData, signedResp) = try await session.data(
-            for: request(url: signedURL, referer: "https://space.bilibili.com/", cookie: cookie)
+        let (signedData, signedResp) = try await fetch(
+            request(url: signedURL, referer: "https://space.bilibili.com/", cookie: cookie)
         )
         if let page = BiliFav.decodeMedias(signedData) {
             return (page.items, page.total)
@@ -1646,8 +1701,8 @@ final class BiliDirectClient {
         guard let bareURL = URL(string: "https://api.bilibili.com/x/v3/fav/resource/list?\(bareParams)") else {
             throw BiliDirectError.badFavResponse
         }
-        let (bareData, bareResp) = try await session.data(
-            for: request(url: bareURL, referer: "https://space.bilibili.com/", cookie: cookie)
+        let (bareData, bareResp) = try await fetch(
+            request(url: bareURL, referer: "https://space.bilibili.com/", cookie: cookie)
         )
         guard (bareResp as? HTTPURLResponse)?.statusCode == 200,
               let page = BiliFav.decodeMedias(bareData) else {
@@ -1661,8 +1716,8 @@ final class BiliDirectClient {
     /// 由调用方回退默认名——导入的主价值在曲目，名字只是锦上添花。
     func favFolderTitle(fid: String) async -> String? {
         guard let url = URL(string: "https://api.bilibili.com/x/v3/fav/folder/info?media_id=\(fid)") else { return nil }
-        guard let (data, response) = try? await session.data(
-            for: request(url: url, referer: "https://space.bilibili.com/")
+        guard let (data, response) = try? await fetch(
+            request(url: url, referer: "https://space.bilibili.com/")
         ), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return BiliFav.decodeFolderInfo(data)
     }
@@ -1677,7 +1732,7 @@ final class BiliDirectClient {
         }
         let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
         let navURL = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
-        let (navData, _) = try await session.data(for: request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie))
+        let (navData, _) = try await fetch(request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie))
         struct NavPayload: Decodable {
             struct NavData: Decodable {
                 let mid: Int?
@@ -1698,7 +1753,7 @@ final class BiliDirectClient {
         guard let url = URL(string: "https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=\(mid)") else {
             throw BiliDirectError.badFavResponse
         }
-        let (data, response) = try await session.data(for: request(url: url, referer: "https://space.bilibili.com/", cookie: cookie))
+        let (data, response) = try await fetch(request(url: url, referer: "https://space.bilibili.com/", cookie: cookie))
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let folders = BiliFavFolderSummary.decode(data) else {
             print("FAV folders decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1729,7 +1784,7 @@ final class BiliDirectClient {
     func radioCID(for archive: BiliRelated.Archive) async -> UInt64? {
         if let cid = archive.playbackCID { return cid }
         guard let bvid = archive.bvid, let url = BiliRelated.viewRequestURL(bvid: bvid),
-              let (data, response) = try? await session.data(for: request(
+              let (data, response) = try? await fetch(request(
                 url: url, referer: "https://www.bilibili.com", cookie: radioCookie())),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return BiliRelated.parseViewCid(data)
@@ -1740,7 +1795,7 @@ final class BiliDirectClient {
             throw BiliDirectError.badRelatedResponse
         }
         let referer = cookie == nil ? "https://www.bilibili.com/video/\(bvid)/" : "https://www.bilibili.com"
-        let (data, response) = try await session.data(for: request(url: url, referer: referer, cookie: cookie))
+        let (data, response) = try await fetch(request(url: url, referer: referer, cookie: cookie))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BiliDirectError.badRelatedResponse }
         return data
     }
@@ -1752,8 +1807,8 @@ final class BiliDirectClient {
     /// 信号，调用方按空态提示而非"真没有热门"。
     func rankingChart() async throws -> [BiliRelatedRow] {
         let url = URL(string: "https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all")!
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/v/popular/rank/all")
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://www.bilibili.com/v/popular/rank/all")
         )
         guard let rows = BiliRanking.decodeRows(data), !rows.isEmpty else {
             print("RANK decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1769,8 +1824,8 @@ final class BiliDirectClient {
         guard let url = BiliRegionRank.requestURL() else {
             throw BiliDirectError.badRankingResponse
         }
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/v/music")
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://www.bilibili.com/v/music")
         )
         guard let rows = BiliRegionRank.decodeRows(data), !rows.isEmpty else {
             print("REGION decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1792,8 +1847,8 @@ final class BiliDirectClient {
             URLQueryItem(name: "page_size", value: "20"),
         ]
         guard let url = comps.url else { throw BiliDirectError.badSpaceResponse }
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://space.bilibili.com/\(mid)/")
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://space.bilibili.com/\(mid)/")
         )
         let rows = BiliSeasonSummary.decodeList(data)
         if rows.isEmpty {
@@ -1806,8 +1861,8 @@ final class BiliDirectClient {
     private func realBuvidCookie() async throws -> String {
         if let realBuvid { return realBuvid }
         let url = URL(string: "https://api.bilibili.com/x/frontend/finger/spi")!
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/")
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://www.bilibili.com/")
         )
         guard let cookie = Self.decodeFingerBuvid(data) else {
             print("BUVID decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -1869,8 +1924,8 @@ final class BiliDirectClient {
             ? WbiSign.signedQuery(params, key: key ?? "")
             : WbiSign.encodedQuery(params)
         let url = URL(string: "https://api.bilibili.com/x/web-interface/\(path)?\(query)")!
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://search.bilibili.com/")
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://search.bilibili.com/")
         )
         return data
     }
@@ -1889,7 +1944,7 @@ final class BiliDirectClient {
         var components = URLComponents(string: "https://api.bilibili.com/x/player/pagelist")
         components?.queryItems = [URLQueryItem(name: "bvid", value: bvid)]
         guard let url = components?.url else { throw BiliDirectError.badBvid }
-        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/"))
         guard let pages = Self.decodePageList(data) else { throw BiliDirectError.badPageListResponse }
         return pages
     }
@@ -1914,7 +1969,7 @@ final class BiliDirectClient {
             params["wts"] = String(Int(Date().timeIntervalSince1970))
             let query = WbiSign.signedQuery(params, key: key)
             let url = URL(string: "https://api.bilibili.com/x/player/wbi/v2?\(query)")!
-            let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/", cookie: cookie))
+            let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/", cookie: cookie))
             if let list = Self.decodeSubtitleList(data) {
                 if list.rows.isEmpty, list.needLogin {
                     // 登录墙:need_login_subtitle=true 且清单恒空。两腿
@@ -1928,7 +1983,7 @@ final class BiliDirectClient {
             print("SUBTITLE signed decode fail challenge=\(challenge): \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         }
         let fallbackURL = URL(string: "https://api.bilibili.com/x/player/v2?bvid=\(bvid)&cid=\(cid)")!
-        let (fallbackData, _) = try await session.data(for: request(url: fallbackURL, referer: "https://www.bilibili.com/", cookie: cookie))
+        let (fallbackData, _) = try await fetch(request(url: fallbackURL, referer: "https://www.bilibili.com/", cookie: cookie))
         guard let list = Self.decodeSubtitleList(fallbackData) else {
             print("SUBTITLE fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badSubtitleResponse
@@ -1986,7 +2041,7 @@ final class BiliDirectClient {
         var standard = urlString
         if standard.hasPrefix("//") { standard = "https:\(standard)" }
         guard let url = URL(string: standard) else { throw BiliDirectError.badSubtitleResponse }
-        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/"))
         guard let cues = Self.decodeSubtitleBody(data) else {
             print("SUBTITLE body decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badSubtitleResponse
@@ -2058,7 +2113,7 @@ final class BiliDirectClient {
     /// 拦成 HTML 中间页，见 2026-12-04 探针），失败由调用方降级为不显示。
     func view(bvid: String) async throws -> BiliVideoDetail {
         let url = URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)")!
-        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/"))
         guard let detail = BiliVideoDetail.decode(data) else {
             // 与 SEARCH 同款证据：解不开时把响应头 600 字节打到 stdout，
             // WAF HTML 中间页、-412 拒绝体在 CI 控制台一眼可辨。
@@ -2074,7 +2129,7 @@ final class BiliDirectClient {
     /// 梯子的第二条腿换端点画像，而不是同端点重试。
     func archiveStat(bvid: String) async throws -> (view: Int, like: Int, reply: Int) {
         let url = URL(string: "https://api.bilibili.com/x/web-interface/archive/stat?bvid=\(bvid)")!
-        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/"))
         guard let stats = BiliVideoDetail.decodeArchiveStat(data) else {
             print("VIEW stat decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badStatResponse
@@ -2095,6 +2150,60 @@ final class BiliDirectClient {
         return r
     }
 
+    /// 统一出网腿：所有 B 站 JSON 腿（GET 和 POST）都从这里走，签名与
+    /// 调用侧零改动（返回元组形状同 session.data）。响应体若带 v_voucher
+    /// 挑战（gaia 只认传输指纹，URLSession h2 被判、同参 curl/python 放
+    /// 行），走 gaia 免指纹握手换 token 后原请求挂 x-bili-gaia-vtoken
+    /// 重试一次。握手失败或重试仍挑战都原样返回挑战体——降级腿
+    /// （unsigned 老接口/换端点画像）照旧接管，本层零回归。挑战体是小
+    /// 载荷（v_voucher 随机串，无 result 数组），8KB 门省掉大响应的
+    /// decode 成本。
+    private func fetch(_ r: URLRequest) async throws -> (Data, URLResponse) {
+        let (data, response) = try await session.data(for: r)
+        guard data.count < 8192, let voucher = BiliGaia.voucher(in: data) else { return (data, response) }
+        let path = r.url.map { "\($0.host ?? "?")\($0.path)" } ?? "?"
+        print("GAIA challenge \(path) voucher=\(voucher.prefix(24))…; resolving"); fflush(stdout)
+        guard let token = await gaiaTokenFor(voucher: voucher) else {
+            print("GAIA handshake failed, challenge body returned for fallback"); fflush(stdout)
+            return (data, response)
+        }
+        var retry = r
+        retry.setValue(token, forHTTPHeaderField: "x-bili-gaia-vtoken")
+        let (retryData, retryResp) = try await session.data(for: retry)
+        if retryData.count < 8192, BiliGaia.voucher(in: retryData) != nil {
+            // 重试仍挑战：token 失效或场景不符，清缓存让下次重新握手。
+            gaiaToken = nil
+            print("GAIA retry still challenged, challenge body returned for fallback"); fflush(stdout)
+        }
+        return (retryData, retryResp)
+    }
+
+    /// gaia 免指纹握手：POST ExClimbWuzhi {"v_voucher":…} 换 token。缓存
+    /// 命中直接复用（voucher 参数被忽略）；任何网络/形状失败归 nil，
+    /// 不抛错——决定权交还调用方的降级腿。
+    private func gaiaTokenFor(voucher: String) async -> String? {
+        if let token = gaiaToken, Date().timeIntervalSince(gaiaTokenFetchedAt) < 30 * 60 {
+            return token
+        }
+        var req = URLRequest(url: URL(string: "https://api.bilibili.com/x/internal/gaia-gateway/ExClimbWuzhi")!)
+        req.timeoutInterval = 10
+        req.httpMethod = "POST"
+        req.setValue(Self.browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+        req.setValue("https://www.bilibili.com", forHTTPHeaderField: "Origin")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = BiliGaia.requestBody(voucher: voucher)
+        guard let (resp, _) = try? await session.data(for: req) else { return nil }
+        guard let token = BiliGaia.token(in: resp) else {
+            print("GAIA ExClimbWuzhi reject: \(String(data: resp.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return nil
+        }
+        gaiaToken = token
+        gaiaTokenFetchedAt = Date()
+        print("GAIA token acquired len=\(token.count)"); fflush(stdout)
+        return token
+    }
+
     /// nav 未登录回 -101 但仍带 wbi_img，key 是 URL 的文件名。
     /// 缓存 12 小时（key 实际按天轮换，取一半保守值）。
     private func wbiKeyWithRefresh() async throws -> String {
@@ -2102,7 +2211,7 @@ final class BiliDirectClient {
             return key
         }
         let url = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
-        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/"))
         struct Payload: Decodable {
             struct NavData: Decodable {
                 let wbi_img: WbiImg
@@ -2134,8 +2243,8 @@ final class BiliDirectClient {
     /// 开，抛 badNavResponse 由 UI 侧区分「未登录」与「查询失败」。
     func navInfo() async throws -> BiliNavAccount {
         let url = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://www.bilibili.com/", cookie: subtitleCookie())
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://www.bilibili.com/", cookie: subtitleCookie())
         )
         if let info = BiliNavAccount.decode(data) {
             return info
@@ -2153,8 +2262,8 @@ final class BiliDirectClient {
     /// 覆盖漂移形状），坏形态按家族惯例留 600 字节 stdout 证据再抛。
     func qrGenerate() async throws -> BiliQRCodePayload {
         let url = URL(string: "https://passport.bilibili.com/x/passport-login/web/qrcode/generate")!
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://passport.bilibili.com/login")
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://passport.bilibili.com/login")
         )
         guard let payload = BiliQRCodePayload.decode(data) else {
             print("QR generate decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -2174,8 +2283,8 @@ final class BiliDirectClient {
         var comps = URLComponents(string: "https://passport.bilibili.com/x/passport-login/web/qrcode/poll")!
         comps.queryItems = [URLQueryItem(name: "qrcode_key", value: key)]
         let url = comps.url!
-        let (data, _) = try await session.data(
-            for: request(url: url, referer: "https://passport.bilibili.com/login")
+        let (data, _) = try await fetch(
+            request(url: url, referer: "https://passport.bilibili.com/login")
         )
         guard let state = BiliQRLoginState.decode(data) else {
             print("QR poll decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -2205,7 +2314,7 @@ final class BiliDirectClient {
             throw BiliDirectError.badBvid
         }
         let url = URL(string: "https://api.bilibili.com/x/v2/reply/main?jsonp=jsonp&type=1&oid=\(aid)&mode=\(mode)&next=\(cursor)")!
-        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/"))
         guard let page = BiliCommentPage.decode(data) else {
             // 与 SEARCH/VIEW 同款证据：解不开时把响应头 600 字节打到
             // stdout，WAF HTML 中间页、-412 拒绝体在 CI 控制台一眼可辨。
@@ -2224,7 +2333,7 @@ final class BiliDirectClient {
             throw BiliDirectError.badBvid
         }
         let url = URL(string: "https://api.bilibili.com/x/v2/reply/reply?type=1&oid=\(aid)&root=\(rpid)&pn=\(pn)&ps=20")!
-        let (data, _) = try await session.data(for: request(url: url, referer: "https://www.bilibili.com/"))
+        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/"))
         guard let page = BiliThreadPage.decode(data) else {
             print("THREAD decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badCommentsResponse
@@ -2249,7 +2358,7 @@ final class BiliDirectClient {
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = "oid=\(aid)&type=1&rpid=\(rpid)&like=\(CommentLike.apiValue(isLiked: like))&csrf=\(jct)".data(using: .utf8)
-        let (data, _) = try await session.data(for: r)
+        let (data, _) = try await fetch(r)
         // 形状 {code: 0, message: "...", ttl: 1}；拒绝体同样形但 code!=0，
         // gaia 挑战(v_voucher)则完全没有 code。
         struct Envelope: Decodable { let code: Int? }
@@ -2281,7 +2390,7 @@ final class BiliDirectClient {
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = "oid=\(aid)&type=1&rpid=\(rpid)&platform=web&reason=\(reason.apiValue)&csrf=\(jct)".data(using: .utf8)
-        let (data, _) = try await session.data(for: r)
+        let (data, _) = try await fetch(r)
         // 形状 {code: 0, message: "...", ttl: 1}；拒绝体同样形但 code!=0，
         // gaia 挑战(v_voucher)则完全没有 code。
         struct Envelope: Decodable { let code: Int? }
@@ -2311,7 +2420,7 @@ final class BiliDirectClient {
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = VideoLike.payload(bvid: bvid, isLiked: like, csrf: jct).data(using: .utf8)
-        let (data, _) = try await session.data(for: r)
+        let (data, _) = try await fetch(r)
         struct Envelope: Decodable { let code: Int? }
         guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
             print("VIDEO-LIKE challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -2380,7 +2489,7 @@ final class BiliDirectClient {
             addMediaIds: add ? [fid] : [],
             delMediaIds: add ? [] : [fid]
         ).data(using: .utf8)
-        let (data, _) = try await session.data(for: r)
+        let (data, _) = try await fetch(r)
         // 三态判定收纯函数 VideoFav.outcome（core 钉测），这里只留
         // 网络与证据打印——逻辑/渲染分离，判定可后台自测不靠真机。
         let outcome = VideoFav.outcome(from: data)
@@ -2407,7 +2516,7 @@ final class BiliDirectClient {
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = CommentPost.payload(aid: aid, text: text, csrf: jct).data(using: .utf8)
-        let (data, _) = try await session.data(for: r)
+        let (data, _) = try await fetch(r)
         // 形状 {code: 0, message: "...", data: {rpid: ...}}；拒绝体同样
         // 形但 code!=0，gaia 挑战(v_voucher)则完全没有 code。
         struct Envelope: Decodable { let code: Int? }
@@ -2437,7 +2546,7 @@ final class BiliDirectClient {
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = CommentPost.replyPayload(aid: aid, root: root, parent: parent, text: text, csrf: jct).data(using: .utf8)
-        let (data, _) = try await session.data(for: r)
+        let (data, _) = try await fetch(r)
         struct Envelope: Decodable { let code: Int? }
         guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
             print("COMMENT-REPLY challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
@@ -2462,7 +2571,7 @@ final class BiliDirectClient {
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = RelationModify.payload(fid: mid, act: follow ? RelationModify.actFollow : RelationModify.actUnfollow, csrf: jct).data(using: .utf8)
-        let (data, _) = try await session.data(for: r)
+        let (data, _) = try await fetch(r)
         // 形状与评论同族 {code: 0, ...}；gaia 挑战体没有 code。
         struct Envelope: Decodable { let code: Int? }
         guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
@@ -2481,7 +2590,7 @@ final class BiliDirectClient {
     func queryRelation(mid: UInt64) async -> BiliRelation? {
         let url = URL(string: "https://api.bilibili.com/x/relation?fid=\(mid)")!
         let r = request(url: url, referer: "https://space.bilibili.com/\(mid)/", cookie: buvidCookie)
-        guard let (data, _) = try? await session.data(for: r) else { return nil }
+        guard let (data, _) = try? await fetch(r) else { return nil }
         if let relation = BiliRelation.decode(data) { return relation }
         print("RELATION decode/挑战: \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         return nil
