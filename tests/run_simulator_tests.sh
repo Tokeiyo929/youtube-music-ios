@@ -477,12 +477,14 @@ for ((second=0; second<5400; second++)); do
         xcrun simctl launch "$udid" "$bundle" >/dev/null 2>&1 || true
         sleep 3
       fi
-      # Ack only after the png actually lands. Run 50205936107: simctl
-      # exited 0 without writing smoke/255-library-like.png, yet the ack
-      # fired and the chain moved on, surfacing only as a final verdict
-      # failure. Retrying on the next pass is safer than acking an empty
-      # window.
-      if xcrun simctl io "$udid" screenshot "$mode/$name.png"; then
+      # Ack only after the png actually lands on disk. Run 50205936107:
+      # simctl exited 0 without writing smoke/255-library-like.png, so
+      # exit-code gating cannot see the failure and the ack fired anyway.
+      # A missing/empty png keeps the ack unwritten: this loop retries on
+      # the next second and the app-side waitForAck fail-opens after 60s
+      # if it never lands, while the final audit still names the window.
+      xcrun simctl io "$udid" screenshot "$mode/$name.png" || true
+      if [ -s "$mode/$name.png" ]; then
         : > "$directory/ack-$name"
       fi
     fi
