@@ -10233,7 +10233,7 @@ extension MusicHomeView {
         if player.isShuffle != preShuffle { player.toggleShuffle() }
         player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS historyPlayAllProbe probe: restored queue=\(player.queue.count) expected=\(preState.rows.count) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
+        print("HARNESS historyPlayAllProbe probe: restored queue=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) history exists=\(defaults.object(forKey: LocalPlayHistory.storageKey) != nil)"); fflush(stdout)
         player.note("history play all probe restored queue=" + String(player.queue.count))
         TestHarness.writeMarker(mode: "smoke", name: "270-history-play-all-restored")
         // 链尾 finishSmoke: 单点兜底铁律, 269 移交 270。
