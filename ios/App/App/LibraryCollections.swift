@@ -237,7 +237,7 @@ struct SavedTracksPage: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        Task { await player.playTracks(tracks) }
+                        Task { await player.playTracks(tracks, origin: "喜欢的歌曲") }
                     } label: {
                         Label(tracks.count == entries.count ? "播放全部" : "播放已加载曲目", systemImage: "play.circle")
                     }
@@ -259,7 +259,7 @@ struct SavedTracksPage: View {
         return CollectionTrackRow(item: item, isCurrent: current,
                                   removeTitle: "从喜欢的歌曲移出", removeIcon: "heart.slash", play: {
             if let start = tracks.firstIndex(where: { $0.bvid == bvid }) {
-                await player.playTracks(tracks, startingAt: start)
+                await player.selectListRow(at: start, in: tracks, origin: "喜欢的歌曲")
             } else {
                 await player.playSearchResult(item)
             }

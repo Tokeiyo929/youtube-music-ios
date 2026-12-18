@@ -2379,6 +2379,19 @@ final class MusicPlayerModel {
         await playTracks(valid.map { libraryTracks[$0] }, startingAt: start, shuffle: shuffle ?? isShuffle)
     }
 
+    /// Keep the current transport and queue order when tapping within the active list.
+    func selectListRow(at index: Int, in rows: [DemoTrack], origin: String? = nil) async {
+        let sameQueue = queue.elementsEqual(rows) { $0.mediaID == $1.mediaID }
+        let current = sameQueue ? index == queueIndex : rows[index].mediaID == track.mediaID
+        if current {
+            togglePlayback()
+        } else if sameQueue && origin == queueOrigin {
+            await play(at: index)
+        } else {
+            await playTracks(rows, startingAt: index, origin: origin)
+        }
+    }
+
     func playLibraryTrack(_ track: DemoTrack) async {
         if !queue.isEmpty, self.track.mediaID == track.mediaID {
             togglePlayback()

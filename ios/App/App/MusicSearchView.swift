@@ -73,7 +73,7 @@ extension MusicPlayerModel {
             case .open:
                 if let page = link?.page, let index = pages.firstIndex(where: { $0.page == page }) {
                     await playTracks(sheet.tracks(using: self), startingAt: index,
-                                    shuffle: false, keepCurrentItem: true)
+                                    shuffle: false, keepCurrentItem: true, origin: sheet.title)
                 } else {
                     presentedSheet = .pages(sheet)
                 }
@@ -1022,20 +1022,11 @@ struct SeasonDetailView: View {
     @State private var savedAsPlaylist = false
 
     var body: some View {
-        // feat 249 type-check cliff: 排序 pills 加入后 body 单表达式推断
-        // 预算炸裂 (49823946066), let 显式注解断开联合推断 + 排序 pills
-        // 抽独立 var 拆片。
-        let tracks: [DemoTrack] = player.playlistTracks(season.items)
-        // feat 249 排序视图: entries/tracks 同序切换 (行点击 playTracks 所
-        // 见即所得), 播放全部与存为歌单仍走未排序本体——与 247/248 家族
-        // 「重排不碰本体」同语义; sections 的 index ranges 对重排序失真,
-        // 排序激活即折平为单一平面 Section。
-        let orderedItems: [BiliPlaylistEntry] = player.seasonSongItems(season)
-        let orderedTracks: [DemoTrack] = player.playlistTracks(orderedItems)
-        NavigationStack {
+        let entries = player.seasonSongItems(season)
+        let tracks = player.playlistTracks(entries)
         List {
             Section {
-                PlaylistPlaybackActions(tracks: tracks) { dismiss() }
+                PlaylistPlaybackActions(tracks: tracks, origin: season.title)
             }
             Section {
                 Button {
@@ -1049,7 +1040,7 @@ struct SeasonDetailView: View {
                 .disabled(tracks.isEmpty || savedAsPlaylist)
             }
             seasonSortPills
-            RemotePlaylistRows(entries: orderedItems, tracks: orderedTracks,
+            RemotePlaylistRows(entries: entries, tracks: tracks, origin: season.title,
                                sections: player.seasonSongSort == nil ? season.sections : [],
                                showsPageNumbers: false)
         }
@@ -1058,9 +1049,6 @@ struct SeasonDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                // The page-owned stack's one way out: every presentation
-                // site is a sheet, so the environment dismiss closes it
-                // from inside — the playlist detail's 完成 by another door.
                 Button("完成") { dismiss() }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -1091,7 +1079,6 @@ struct SeasonDetailView: View {
             }
         }
         .appColorScheme()
-        }
     }
 
     /// feat 249 合集页歌曲排序 pills: 与 247/248 同族 — nil=「默认」原
@@ -1134,7 +1121,6 @@ struct PagesSheetData {
 
 struct PagesDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
     let sheet: PagesSheetData
 
     var body: some View {
@@ -1142,9 +1128,9 @@ struct PagesDetailView: View {
         let tracks = player.playlistTracks(entries)
         return List {
             Section {
-                PlaylistPlaybackActions(tracks: tracks) { dismiss() }
+                PlaylistPlaybackActions(tracks: tracks, origin: sheet.title)
             }
-            RemotePlaylistRows(entries: entries, tracks: tracks,
+            RemotePlaylistRows(entries: entries, tracks: tracks, origin: sheet.title,
                                sections: [], showsPageNumbers: true)
         }
         .listStyle(.plain)
@@ -1161,33 +1147,32 @@ struct PagesDetailView: View {
 /// distinguishes repeated appearances of the same video and part.
 private struct RemotePlaylistRows: View {
     @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
     let entries: [BiliPlaylistEntry]
     let tracks: [DemoTrack]
+    let origin: String
     let sections: [BiliSeasonSection]
     let showsPageNumbers: Bool
 
     var body: some View {
         let queue = player.queue
         let sameQueue = queue.elementsEqual(tracks) { $0.mediaID == $1.mediaID }
-        let rowIDs = sameQueue ? player.queueRowIDs : nil
         let queued = Set(queue.map(\.mediaID))
         let current: Int? = sameQueue ? player.queueIndex : tracks.firstIndex { $0.mediaID == player.track.mediaID }
         if sections.count > 1 {
             ForEach(sections.indices, id: \.self) { index in
                 let section = sections[index]
                 Section(section.title.isEmpty ? "第 \(index + 1) 节" : section.title) {
-                    rows(section.indices, current: current, queued: queued, rowIDs: rowIDs)
+                    rows(section.indices, current: current, queued: queued)
                 }
             }
         } else {
             Section(showsPageNumbers ? "\(tracks.count) 首" : "\(tracks.count) 集") {
-                rows(entries.indices, current: current, queued: queued, rowIDs: rowIDs)
+                rows(entries.indices, current: current, queued: queued)
             }
         }
     }
 
-    private func rows(_ indices: Range<Int>, current: Int?, queued: Set<DemoTrack.MediaID>, rowIDs: [UUID]?) -> some View {
+    private func rows(_ indices: Range<Int>, current: Int?, queued: Set<DemoTrack.MediaID>) -> some View {
         ForEach(indices, id: \.self) { index in
             let entry = entries[index]
             let name = player.alias(for: tracks[index]) ?? entry.item.title
@@ -1199,12 +1184,7 @@ private struct RemotePlaylistRows: View {
                            displayTitle: title,
                            showsPlayCount: false,
                            playlistRow: (isCurrent: current == index, isQueued: queued.contains(tracks[index].mediaID), play: {
-                dismiss()
-                if let id = rowIDs?[index] {
-                    Task { await player.playQueueRow(id) }
-                } else {
-                    Task { await player.playTracks(tracks, startingAt: index, keepCurrentItem: true) }
-                }
+                Task { await player.selectListRow(at: index, in: tracks, origin: origin) }
             }))
         }
     }

@@ -43,10 +43,8 @@ struct LibraryView: View {
                                 if selection.remove(track.mediaID) == nil { selection.insert(track.mediaID) }
                             },
                             onPlay: {
-                                if player.track.mediaID == track.mediaID && !player.queue.isEmpty {
-                                    player.togglePlayback()
-                                } else if let start = tracks.firstIndex(where: { $0.mediaID == track.mediaID }) {
-                                    Task { await player.playTracks(tracks, startingAt: start) }
+                                if let start = tracks.firstIndex(where: { $0.mediaID == track.mediaID }) {
+                                    Task { await player.selectListRow(at: start, in: tracks) }
                                 }
                             },
                             onEnterSelection: {

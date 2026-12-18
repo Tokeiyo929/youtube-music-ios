@@ -220,7 +220,7 @@ struct MusicHomeView: View {
             // knownMID 非零免 resolve 网络腿, nil 走名字解析兜底。
             SpaceVideosView(artistName: name, knownMID: mid)
         }
-        case let .season(season): playerDetailSheet { SeasonDetailView(season: season) }
+        case let .season(season): NavigationStack { SeasonDetailView(season: season) }
         case let .pages(data): playerDetailSheet { PagesDetailView(sheet: data) }
         case let .comments(bvid): CommentsView(bvid: bvid, onSeekStamp: { seconds in
             // feat 187 评论区时间戳跳转:点戳收 sheet 后跳到该秒。

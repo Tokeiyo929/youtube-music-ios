@@ -1053,10 +1053,8 @@ struct PlaylistDetailView: View {
                 return
             }
             searchFocused = false
-            if isCurrent {
-                player.togglePlayback()
-            } else if let start = tracks.firstIndex(where: { $0.mediaID == item.mediaID }) {
-                Task { await player.playTracks(tracks, startingAt: start, origin: name) }
+            if let start = tracks.firstIndex(where: { $0.mediaID == item.mediaID }) {
+                Task { await player.selectListRow(at: start, in: tracks, origin: name) }
             }
         } label: {
             HStack(spacing: 12) {
@@ -1215,7 +1213,6 @@ struct PlaylistPlaybackActions: View {
     @State private var isCachingAll = false
     let tracks: [DemoTrack]
     var origin: String? = nil
-    var onPlay: () -> Void = {}
 
     var body: some View {
         HStack {
@@ -1262,8 +1259,6 @@ struct PlaylistPlaybackActions: View {
     }
 
     private func start(shuffle: Bool) {
-        guard !tracks.isEmpty else { return }
-        onPlay()
         Task { await player.playTracks(tracks, shuffle: shuffle, keepCurrentItem: true, origin: origin) }
     }
 }
