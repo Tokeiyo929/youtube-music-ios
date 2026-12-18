@@ -9276,11 +9276,19 @@ extension MusicHomeView {
         let targetBvids = targets.map(\.bvid)
         guard targetBvids.count == 2, Set(targetBvids).count == 2 else {
             // Parking contract (72 同构): a degenerate catalog still owes
-            // the restored marker (and, as chain tail, the finalizer).
+            // the base marker first — the runner screenshots smoke/
+            // 255-library-like.png off its ack, and the final audit fails
+            // on a never-taken png (run 50365351988: restored-only parking
+            // left the base name blocked until done.txt broke the loop) —
+            // then the restored marker, and, as chain tail, the finalizer.
             player.harnessLibrarySelectDrill = false
             player.isLibraryPresented = preTab == .library
             player.note("library like probe targets short=\(targetBvids.count)")
             print("HARNESS libraryLikeProbe: targets short=\(targetBvids.count), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "255-library-like")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("255-library-like") { cont.resume() }
+            }
             TestHarness.writeMarker(mode: "smoke", name: "255-library-like-restored")
             // 链尾 finishSmoke 已移交 256-selection-bar (parking 仍还 restored
             // marker, 由后窗补放行)。

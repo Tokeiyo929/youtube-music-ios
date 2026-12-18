@@ -6388,7 +6388,20 @@ extension MusicPlayerModel {
         if await waitForPlaybackCheck({ self.track.mediaID != fixture[0].mediaID },
                                       iterations: 60) == false {
             print("AUTOTEST check3 rescue: natural end absent after 3s (status=\(String(describing: audioPlayer.timeControlStatus)), rate=\(audioPlayer.rate))")
-            seek(to: duration)
+            // Rerun of 50365351988: the natural end can fire in the
+            // main-actor turns between the last poll and this seek — the
+            // pending rescue seek then lands on the NEXT item (same 2s
+            // fixture asset) at its end, and the end path cascades down
+            // the edited queue to the end-of-queue stop (observed dead
+            // state: track=id-2, item=nil, progress=0, paused). Re-verify
+            // we are still on the original track before each rescue seek
+            // (check 4 already guards this way); if the advance already
+            // happened, leave the natural path alone.
+            for _ in 0..<3 {
+                guard track.mediaID == fixture[0].mediaID else { break }
+                seek(to: duration)
+                try? await Task.sleep(for: .milliseconds(300))
+            }
         }
         guard await waitForPlaybackCheck({ self.track.mediaID == fixture[2].mediaID }, iterations: 300) else {
             print("AUTOTEST natural end did not follow the edited queue (track=\(track.bvid), progress=\(progress), isPlaying=\(isPlaying), status=\(String(describing: audioPlayer.timeControlStatus)), item=\(String(describing: audioPlayer.currentItem?.status)))")
