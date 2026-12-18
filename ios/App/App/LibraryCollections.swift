@@ -19,13 +19,14 @@ struct HistoryPage: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let titles = LocalPlayHistory.titleSnapshots()
         let covers = LocalPlayHistory.picSnapshots()
-        let groups = term.isEmpty ? LocalPlayHistory.groups(from: player.lastPlayedTable, granularity: bucket) : []
+        let groups = term.isEmpty ? LocalPlayHistory.groups(from: player.lastPlayedTable, granularity: bucket, orderedBvids: entries) : []
         let matches = LocalPlayHistory.filtering(bvids: entries, query: term) { bvid in
             let track = player.historyTrack(bvid: bvid)
             let title = track.map { player.displayName(for: $0) } ?? titles[bvid] ?? bvid
             return (title: title, artist: track?.artist ?? "")
         }
-        let checked = matches.filter { selection.contains($0) }
+        let checked = isSelecting ? matches.filter { selection.contains($0) } : []
+        let playable = matches.lazy.compactMap { player.historyTrack(bvid: $0) }.filter(\.hasPlaybackSource)
 
         NavigationStack {
             List {
@@ -104,25 +105,18 @@ struct HistoryPage: View {
                 if !isSelecting {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            // 270: YTM history play-all — the page's whole
-                            // recency list (orphans folded by the pure plan)
-                            // becomes the queue, in newest-first order or
-                            // seeded-shuffled. Closed on fire so the takeover
-                            // surfaces the player immediately.
                             Button {
-                                Task { await player.playHistoryAll(shuffle: false) }
-                                dismiss()
+                                playVisible(Array(playable), shuffle: false)
                             } label: {
                                 Label("播放全部", systemImage: "play.circle")
                             }
-                            .disabled(entries.isEmpty)
+                            .disabled(playable.isEmpty)
                             Button {
-                                Task { await player.playHistoryAll(shuffle: true) }
-                                dismiss()
+                                playVisible(Array(playable), shuffle: true)
                             } label: {
                                 Label("随机播放全部", systemImage: "shuffle")
                             }
-                            .disabled(entries.isEmpty)
+                            .disabled(playable.isEmpty)
                             Picker("聚合粒度", selection: $bucket) {
                                 ForEach(LocalPlayHistory.HistoryBucket.allCases, id: \.self) { mode in
                                     Text(mode == .day ? "按天" : mode == .week ? "按周" : "按月")
@@ -171,6 +165,12 @@ struct HistoryPage: View {
             }
             #endif
         }
+    }
+
+    private func playVisible(_ tracks: [DemoTrack], shuffle: Bool) {
+        guard !tracks.isEmpty else { return }
+        Task { await player.playHistoryAll(tracks, shuffle: shuffle) }
+        dismiss()
     }
 
     @ViewBuilder

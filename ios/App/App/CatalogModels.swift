@@ -2559,7 +2559,7 @@ enum LocalQueueStore {
 struct PlayHistoryGroup: Identifiable, Hashable {
     let id: Date
     let label: String
-    let bvids: [String]
+    var bvids: [String]
 }
 
 enum LocalPlayHistory {
@@ -2638,7 +2638,11 @@ enum LocalPlayHistory {
 
     /// Bvids ordered most-recent play first.
     static func recentBvids(defaults: UserDefaults = .standard) -> [String] {
-        all(defaults: defaults).sorted { $0.value > $1.value }.map(\.key)
+        orderedEntries(all(defaults: defaults)).map(\.key)
+    }
+
+    private static func orderedEntries(_ tally: [String: Double]) -> [(key: String, value: Double)] {
+        tally.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
     }
 
     /// History management (YouTube Music's 清除观看记录): empties the whole
@@ -2712,53 +2716,35 @@ enum LocalPlayHistory {
     /// fall back to the period-start date label (weeks) or year+month
     /// (months — always carrying the year because the fallback can cross
     /// one). The default `.day` keeps the original YTM shape byte-for-byte.
-    static func groups(from tally: [String: Double], now: Date = Date(), calendar: Calendar = .current, granularity: HistoryBucket = .day) -> [PlayHistoryGroup] {
-        let day: TimeInterval = 86400
-        var dayOrder: [Date] = []
-        var byDay: [Date: (label: String, bvids: [String])] = [:]
-        for (bvid, epoch) in tally.sorted(by: { $0.value > $1.value }) {
-            let played = Date(timeIntervalSince1970: epoch)
-            let dayStart = calendar.startOfDay(for: played)
-            let label: String
-            if calendar.isDate(played, inSameDayAs: now) {
-                label = "今天"
-            } else if calendar.isDate(played, inSameDayAs: now.addingTimeInterval(-day)) {
-                label = "昨天"
-            } else if epoch >= now.timeIntervalSince1970 - 7 * day {
-                // shortWeekdaySymbols renders 周三 for zh-CN (and Wed for
-                // en), which is exactly YTM's weekday section header.
-                label = calendar.shortWeekdaySymbols[calendar.component(.weekday, from: played) - 1]
-            } else {
-                let parts = calendar.dateComponents([.month, .day], from: played)
-                label = "\(parts.month ?? 0)月\(parts.day ?? 0)日"
-            }
-            if byDay[dayStart] == nil {
-                dayOrder.append(dayStart)
-                byDay[dayStart] = (label, [])
-            }
-            byDay[dayStart]!.bvids.append(bvid)
-        }
-        let dayGroups = dayOrder.compactMap { (dayStart: Date) -> PlayHistoryGroup? in
-            guard let bucket = byDay[dayStart], !bucket.bvids.isEmpty else { return nil }
-            return PlayHistoryGroup(id: dayStart, label: bucket.label, bvids: bucket.bvids)
-        }
-        if granularity == .day { return dayGroups }
-
-        // Week/month modes: bucket on the calendar period's start, keep
-        // the same tally-sorted (newest play first) entry order and the
-        // same newest-period-first section order, and drop empty periods
-        // the same way the day path does.
-        var periodOrder: [Date] = []
-        var byPeriod: [Date: (label: String, bvids: [String])] = [:]
-        let unit: Calendar.Component = granularity == .week ? .weekOfYear : .month
-        // calendar.date(byAdding:) (not -30*day arithmetic) so the previous
-        // period lands in the right period even across 28..31-day months.
-        let previous = calendar.date(byAdding: unit, value: -1, to: now) ?? now.addingTimeInterval(-7 * 86400)
-        for (bvid, epoch) in tally.sorted(by: { $0.value > $1.value }) {
+    static func groups(from tally: [String: Double], now: Date = Date(), calendar: Calendar = .current,
+                       granularity: HistoryBucket = .day, orderedBvids: [String]? = nil) -> [PlayHistoryGroup] {
+        let unit: Calendar.Component = granularity == .day ? .day : (granularity == .week ? .weekOfYear : .month)
+        let previous = calendar.date(byAdding: unit, value: -1, to: now) ?? now
+        var groups: [PlayHistoryGroup] = []
+        for bvid in orderedBvids ?? orderedEntries(tally).map(\.key) {
+            guard let epoch = tally[bvid] else { continue }
             let played = Date(timeIntervalSince1970: epoch)
             let periodStart = calendar.dateInterval(of: unit, for: played)?.start ?? calendar.startOfDay(for: played)
+            if groups.last?.id == periodStart {
+                groups[groups.count - 1].bvids.append(bvid)
+                continue
+            }
             let label: String
             switch granularity {
+            case .day:
+                let day: TimeInterval = 86400
+                if calendar.isDate(played, inSameDayAs: now) {
+                    label = "今天"
+                } else if calendar.isDate(played, inSameDayAs: previous) {
+                    label = "昨天"
+                } else if epoch >= now.timeIntervalSince1970 - 7 * day {
+                    // shortWeekdaySymbols renders 周三 for zh-CN (and Wed for
+                    // en), which is exactly YTM's weekday section header.
+                    label = calendar.shortWeekdaySymbols[calendar.component(.weekday, from: played) - 1]
+                } else {
+                    let parts = calendar.dateComponents([.month, .day], from: played)
+                    label = "\(parts.month ?? 0)月\(parts.day ?? 0)日"
+                }
             case .week:
                 if calendar.isDate(played, equalTo: now, toGranularity: .weekOfYear) {
                     label = "本周"
@@ -2777,19 +2763,10 @@ enum LocalPlayHistory {
                     let parts = calendar.dateComponents([.year, .month], from: periodStart)
                     label = "\(parts.year ?? 0)年\(parts.month ?? 0)月"
                 }
-            case .day:
-                continue // unreachable: the day path already returned
             }
-            if byPeriod[periodStart] == nil {
-                periodOrder.append(periodStart)
-                byPeriod[periodStart] = (label, [])
-            }
-            byPeriod[periodStart]!.bvids.append(bvid)
+            groups.append(PlayHistoryGroup(id: periodStart, label: label, bvids: [bvid]))
         }
-        return periodOrder.compactMap { (periodStart: Date) -> PlayHistoryGroup? in
-            guard let bucket = byPeriod[periodStart], !bucket.bvids.isEmpty else { return nil }
-            return PlayHistoryGroup(id: periodStart, label: bucket.label, bvids: bucket.bvids)
-        }
+        return groups
     }
 
     /// The History page's search field (YouTube Music's 播放历史搜索框):

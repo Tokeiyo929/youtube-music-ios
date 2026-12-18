@@ -55,7 +55,7 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 
 [ListeningReport.swift](../ios/App/App/ListeningReport.swift) 用同一份本机数据生成统计和 CSV。每个视频只保留最近一次播放时间，日期分布无法还原全部播放事件。分钟数按已知时长和视频播放次数估算，同一视频有多个分 P 时优先用最近播放的分 P。删除历史不会删除累计次数。
 
-播放历史按日期分组，并按曲名、艺人或视频 ID 搜索。点正在播放的歌曲可暂停或继续，更多菜单和侧滑提供移除操作。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
+播放历史按日期分组，并按曲名、艺人或视频 ID 搜索。播放全部和随机播放只取筛选后可播放的曲目，使用历史行对应的分 P。没有可播放结果时两个操作均禁用。点正在播放的歌曲可暂停或继续，更多菜单和侧滑提供移除操作。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
 ## 开源源码参考
 

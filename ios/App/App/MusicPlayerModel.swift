@@ -1597,7 +1597,8 @@ final class MusicPlayerModel {
     /// refreshes the recentBvids mirror the page's sections derive from;
     /// restore writes the captured store object back untouched and
     /// reinstates the mirror.
-    func harnessSeedHistoryPage(entries: [String: Double]) {
+    func harnessSeedHistoryPage(entries: [String: Double], parts: [String: UInt64] = [:]) {
+        recentParts = parts
         UserDefaults.standard.set(entries, forKey: LocalPlayHistory.storageKey)
         recentBvids = LocalPlayHistory.recentBvids()
         lastPlayedTable = LocalPlayHistory.all()
@@ -1612,6 +1613,7 @@ final class MusicPlayerModel {
         if let storedPics { defaults.set(storedPics, forKey: LocalPlayHistory.picsKey) }
         else { defaults.removeObject(forKey: LocalPlayHistory.picsKey) }
         recentBvids = mirrorRecent
+        recentParts = LocalPlayHistory.partSnapshots()
         lastPlayedTable = LocalPlayHistory.all()
     }
 
@@ -2521,19 +2523,8 @@ final class MusicPlayerModel {
         await playLibrary(indices: libraryIndices(for: orderedLikedBvids), shuffle: false)
     }
 
-    /// 历史页「播放全部/随机播放全部」(feat 270, YTM history play-all):
-    /// 历史 bvid 键经纯函数真源解析回曲库行 (recency 序, 孤儿键折出),
-    /// 队列接管同 playLikedSongs/超级混音家族——playTracks 统一 shuffle
-    /// 档与挂载。空面 (历史无库内键) 走 note 人话回执不开空队列。
-    func playHistoryAll(shuffle: Bool) async {
-        let tracks = PlaybackState.historyPlaybackTracks(
-            historyKeys: lastPlayedTable, library: libraryTracks)
-        guard !tracks.isEmpty else {
-            note("history is empty — play something first")
-            return
-        }
-        await playTracks(tracks, shuffle: shuffle,
-                         origin: shuffle ? "历史随机播放" : "历史播放")
+    func playHistoryAll(_ tracks: [DemoTrack], shuffle: Bool) async {
+        await playTracks(tracks, shuffle: shuffle, origin: shuffle ? "历史随机播放" : "历史播放")
     }
 
     // MARK: feat 220 相似歌手 shelf (YTM 的 "Fans might also like")

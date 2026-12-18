@@ -5408,36 +5408,18 @@ struct CorePlaybackTests {
                      "no hits, no admissions")
     }
 
-    /// 历史页「播放全部」(PlaybackState.historyPlaybackTracks, feat 270):
-    /// 历史 bvid 键解析回曲库行——recency 降序即播放序, 库外孤儿键折出,
-    /// 空集恒空。每条规则单独一组键钉 (mixed-keys 判例), 期望沿 bvid 序
-    /// 比 (DemoTrack 数组走 .map(\.bvid), 不赌 Equatable 形状)。
     static func historyPlaybackTracksChecks() {
-        let base = DemoTrack.bilibiliSample
-        func lib(_ bvid: String) -> DemoTrack {
-            DemoTrack(title: "t-\(bvid)", artist: base.artist,
-                      artworkURL: base.artworkURL, lyrics: base.lyrics,
-                      bilibiliURL: base.bilibiliURL, bvid: bvid, cid: 0,
-                      duration: base.duration, version: "",
-                      lyricsTranslation: base.lyricsTranslation)
-        }
-        let shelf = [lib("BV1HistAA"), lib("BV1HistBB"), lib("BV1HistCC")]
-        precondition(PlaybackState.historyPlaybackTracks(
-            historyKeys: ["BV1HistAA": 100, "BV1HistCC": 300, "BV1HistBB": 200],
-            library: shelf).map(\.bvid) == ["BV1HistCC", "BV1HistBB", "BV1HistAA"],
-            "most-recently-played resolves first — recency order is the playback order")
-        precondition(PlaybackState.historyPlaybackTracks(
-            historyKeys: ["BV1HistCC": 300, "BV1HistBB": 300],
-            library: shelf).map(\.bvid) == ["BV1HistBB", "BV1HistCC"],
-            "equal timestamps tie-break by bvid ascending so the plan stays deterministic")
-        precondition(PlaybackState.historyPlaybackTracks(
-            historyKeys: ["BV1HistAA": 100, "BV1OrphanZZ": 999],
-            library: shelf).map(\.bvid) == ["BV1HistAA"],
-            "an orphan key with no library row folds out of the playback plan")
-        precondition(PlaybackState.historyPlaybackTracks(historyKeys: ["BV1HistAA": 1], library: []).map(\.bvid) == [],
-                     "an empty library resolves nothing")
-        precondition(PlaybackState.historyPlaybackTracks(historyKeys: [:], library: shelf).map(\.bvid) == [],
-                     "an empty history page has no play-all face")
+        let suite = "coretest.historyOrder.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { preconditionFailure() }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let entries: [String: Double] = ["A": 100, "C": 300, "B": 300]
+        defaults.set(entries, forKey: LocalPlayHistory.storageKey)
+        let ordered = LocalPlayHistory.recentBvids(defaults: defaults)
+        precondition(ordered == ["B", "C", "A"], "tied times have a stable order")
+        precondition(LocalPlayHistory.groups(from: entries).flatMap(\.bvids) == ordered,
+                     "grouped rows and playback use the same order")
+        let visible = LocalPlayHistory.filtering(bvids: ordered, titles: ["A": "hit", "C": "hit"], query: "hit")
+        precondition(visible == ["C", "A"], "search retains visible playback order")
     }
 
     /// 歌单分组分区 (PlaybackState.playlistGroupsPartition, feat 80):

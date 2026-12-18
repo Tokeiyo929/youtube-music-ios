@@ -10826,19 +10826,8 @@ extension MusicHomeView {
         // finishSmoke 已移交 270-history-play-all (摘调用不是写注释)。
     }
 
-    /// 270-history-play-all (feat 270 最近页播放全部) 尾窗: 269 承接链尾,
-    /// finishSmoke 单点兜底随本窗完成路径。半免挂流窗: 拍1 纯函数真源
-    /// 判准入面 (孤儿折出), 拍2 走 playHistoryAll 真挂载腿 (挂载成败与
-    /// 判据无关——判据只读队列状态面, replaceQueue 同步先行)。种子历史
-    /// = 两键 + 孤儿: base.bvid (-2h, 共享行族 5 行全同键 268/269 契约,
-    /// suffix(3) 三同键字典字面量撞键 Fatal 首拍实证) + QFix0 (now, 库尾
-    /// 独立行) + 孤儿 bvid (-30min, 快照题图)。折叠面按 bvid 去重保首行,
-    /// 拍1 判 historyPlaybackTracks 恰两行 newest-first 且孤儿不入 +
-    /// 队列原样 5 行注入面 → 270-history-play-all; waitForAck 后拍2 真
-    /// 路径接管判 count 2 + 序 + index 0 + 非随机 → 270-history-play-all-2;
-    /// 还原净零 = 关双层 sheet + 历史库回写 + shuffle 守卫 + 队列快照
-    /// 回写 (52 契约) → 270-history-play-all-restored, finishSmoke 单
-    /// 点兜底 (269 移交, 摘调用不是写注释)。
+    /// The visible history contains one unavailable row and two playable videos.
+    /// The older video must resolve to its last played part, not the first part.
     func runHistoryPlayAllProbe() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("269-queue-search-add-restored", retries: 7200) { cont.resume() }
@@ -10868,13 +10857,12 @@ extension MusicHomeView {
         ]
         LocalPlayHistory.saveTitle("历史播放全部孤儿样例", for: "BV1FT30Orphan0")
         LocalPlayHistory.savePic("https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80", for: "BV1FT30Orphan0")
-        player.harnessSeedHistoryPage(entries: entries)
+        let lastPart = player.queue[3].cid
+        player.harnessSeedHistoryPage(entries: entries, parts: [baseBvid: lastPart])
         try? await Task.sleep(nanoseconds: 800_000_000)
-        // 拍1: 纯函数真源准入面——孤儿折出, 双 bvid 折叠面 newest-first
-        // (QFix0 now 在前, base.bvid -2h 在后)。
-        let plan = PlaybackState.historyPlaybackTracks(historyKeys: player.lastPlayedTable, library: player.libraryTracks)
+        let plan = player.recentBvids.compactMap { player.historyTrack(bvid: $0) }.filter(\.hasPlaybackSource)
         let planBvids = plan.map(\.bvid)
-        let ok1 = planBvids == [fixtureBvid, baseBvid] && player.queue.count == 5
+        let ok1 = planBvids == [fixtureBvid, baseBvid] && plan.last?.cid == lastPart && player.queue.count == 5
         print("HARNESS historyPlayAllProbe probe: plan=\(planBvids.count) queue=\(player.queue.count) ok=\(ok1), writing marker"); fflush(stdout)
         player.note("history play all probe plan=" + String(planBvids.count) + " ok=" + String(ok1))
         player.isLibraryPresented = true
@@ -10887,11 +10875,12 @@ extension MusicHomeView {
         }
         // 拍2: playHistoryAll 同真路径接管——判据只读队列状态面 (QFix0
         // 非真 cid, 挂载腿成败不影响状态面; replaceQueue 同步先行)。
-        await player.playHistoryAll(shuffle: false)
+        await player.playHistoryAll(plan, shuffle: false)
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         let took = player.queue.map(\.bvid)
         let ok2 = player.queue.count == 2
             && took == [fixtureBvid, baseBvid]
+            && player.queue.last?.cid == lastPart
             && player.queueIndex == 0
             && player.isShuffle == false
         print("HARNESS historyPlayAllProbe probe: took=\(took.count) index=\(player.queueIndex) ok=\(ok2), writing marker"); fflush(stdout)
