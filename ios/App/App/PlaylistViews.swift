@@ -666,7 +666,7 @@ private struct CopyToPlaylistSheet: View {
 // 呈现闭包，也够不到 view 本地 @State，201/202 drill 同理）；toggle 面
 // 保持打开、✓ 行内实时更新（YTM 语义），batch 面点行即加、toast 回执、
 // 收尾交给宿主 onFinish（勾选退出是宿主自己的多选状态）。
-private struct SaveToPlaylistSheet: View {
+struct SaveToPlaylistSheet: View {
     @Environment(MusicPlayerModel.self) private var player
     var onFinish: () -> Void = {}
 
