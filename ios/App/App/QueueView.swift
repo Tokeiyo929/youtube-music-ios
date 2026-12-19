@@ -130,7 +130,8 @@ struct QueueView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        @Bindable var player = player
+        return NavigationStack {
             VStack(spacing: 0) {
                 // feat 256: multiselect controls left the strip above the
                 // list for the bottom action bar (HistoryPage's bar).
@@ -180,6 +181,12 @@ struct QueueView: View {
                 Button("取消", role: .cancel) { saveQueueName = "" }
             }
             .sheet(isPresented: $showsHistory) { HistoryPage() }
+            // feat 279: unified searchable picker sheet — one mount serves
+            // the row toggle face and the queue batch face; batch finish
+            // exits selection through onFinish.
+            .sheet(isPresented: $player.isPlaylistPickerPresented) {
+                SaveToPlaylistSheet(onFinish: exitSelection)
+            }
             #if DEBUG
             .onAppear(perform: openSmokeFixture)
             .onChange(of: player.harnessScrollHistory) { _, show in
@@ -536,16 +543,13 @@ struct QueueView: View {
                 } label: {
                     Label("下载", systemImage: "arrow.down.circle")
                 }
-                Menu("加入歌单") {
-                    ForEach(player.playlists, id: \.name) { playlist in
-                        Button(playlist.name) {
-                            let added = player.addIndicesToPlaylist(playlist.name, indices: selectedIndices(checked))
-                            if added > 0 {
-                                player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」")
-                            }
-                            exitSelection()
-                        }
-                    }
+                // feat 279: batch face rides the unified searchable picker
+                // sheet — the picker's finishPick owns the toast and the
+                // selection exit (onFinish = exitSelection).
+                Button {
+                    player.presentPlaylistPicker(.queueIndices(selectedIndices(checked)))
+                } label: {
+                    Label("加入歌单", systemImage: "music.note.list")
                 }
                 .disabled(player.playlists.isEmpty)
                 Button {
@@ -743,14 +747,10 @@ struct QueueRow: View {
         return false
     }
 
-    // The row's own save-to-playlist prompt (YTM's track menu): creating a
-    // new list from a queue row drops that row's track in, not the playing
-    // one.
-    @State private var isRowPlaylistPromptPresented = false
-    @State private var rowPlaylistName = ""
-    @State private var playlistItem: DemoTrack?
     // feat 67 行级重命名 prompt (歌单重命名的 row-local 同款): the alias
     // edit lives on the row itself, so every host page gets it for free.
+    // (The row's own save-to-playlist prompt retired into the unified
+    // picker sheet — feat 279.)
     @State private var isRowRenamePresented = false
     @State private var rowRenameDraft = ""
 
@@ -792,22 +792,6 @@ struct QueueRow: View {
                     Label("移出队列", systemImage: "minus.circle")
                 }
             }
-        }
-        .alert("新建歌单", isPresented: $isRowPlaylistPromptPresented) {
-            TextField("歌单名称", text: $rowPlaylistName)
-            Button("创建") {
-                if let playlistItem {
-                    player.createPlaylist(named: rowPlaylistName, item: playlistItem)
-                }
-                playlistItem = nil
-                rowPlaylistName = ""
-            }
-            Button("取消", role: .cancel) {
-                playlistItem = nil
-                rowPlaylistName = ""
-            }
-        } message: {
-            Text("将该曲目加入新歌单")
         }
         .alert("重命名歌曲", isPresented: $isRowRenamePresented) {
             TextField("歌曲名称", text: $rowRenameDraft)
@@ -955,18 +939,11 @@ struct QueueRow: View {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
         }
-        // 加入歌单 (YTM's Save to playlist in the track menu): every
-        // local list toggles this row's membership; ✓ marks current ones.
-        Menu {
-            ForEach(player.playlists, id: \.name) { playlist in
-                Button(player.isInPlaylist(playlist.name, trackID: item.mediaID) ? "\(playlist.name) ✓" : playlist.name) {
-                    player.togglePlaylist(playlist.name, item: item)
-                }
-            }
-            Button("新建歌单…") {
-                playlistItem = item
-                isRowPlaylistPromptPresented = true
-            }
+        // 加入歌单 (YTM's Save to playlist in the track menu): the row
+        // raises the unified searchable picker (feat 279) — toggling and
+        // live ✓ marks happen in the sheet, and 新建歌单 lands there too.
+        Button {
+            player.presentPlaylistPicker(.toggle(item: item))
         } label: {
             Label("加入歌单", systemImage: "music.note.list")
         }

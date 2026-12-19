@@ -1446,6 +1446,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
             print("HARNESS playlistSortStatsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistSortStatsProbe() }
+        }, playlistPickerProbe: {
+            // 279-playlist-picker (feat 279 选歌单面板统一搜索) 尾窗: 278 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
+            print("HARNESS playlistPickerProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistPickerProbe() }
         })
     }
 
@@ -10768,7 +10773,112 @@ extension MusicHomeView {
         player.note("playlist sort stats probe restored key=\(restoredKey.rawValue) gone=\(playlistGone) ok=\(restoredOK)")
         print("HARNESS playlistSortStatsProbe: restored key=\(restoredKey.rawValue) gone=\(playlistGone) lists=\(player.playlists.count)/\(preCount) ok=\(restoredOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "278-playlist-sort-stats-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 277 移交 278。
+        // 链尾移交 279: finishSmoke 单点兜底由 279-playlist-picker 承接
+        // (摘调用不是写注释)。
+    }
+
+    /// 279-playlist-picker (feat 279 选歌单面板统一搜索) 尾窗: 278 承接链尾。
+    /// 免挂流零网络窗——统一 SaveToPlaylistSheet 的呈现面挂载 + 模型合同:
+    /// 种 3 个空歌单 + 5 行免挂流队列, 开队列 sheet 后 presentPlaylistPicker
+    /// (.queueIndices{1,2}), 拍1 冻结挂载面 (旗+载荷) 与搜索过滤面 (空查询
+    /// 全通过 / "存档" 只剩干扰行, sheet 的 TextField 直接绑同一
+    /// pickerSearchQuery, 截图即可目检过滤形状); 拍2 走 sheet 行按钮同款
+    /// 模型合同 addIndicesToPlaylist (2 行入 A, composite key 去重不撞) +
+    /// toggle 面 (queue[0] mediaID 双向翻转, isInPlaylist 镜像); 还原净零
+    /// (关 picker → 关队列 sheet → 删 3 歌单 → harnessRestoreQueue 52 契约)。
+    /// 随机态残留防御照 263 家族: isShuffle 条件拨关——addIndicesToPlaylist
+    /// 的位置索引投影走 queuePlaybackOrder, 洗牌空间会把 {1,2} 投错行
+    /// (9a87f50 判例)。Move/Copy 双 sheet 的过滤谓词已由核心 6 钉覆盖,
+    /// 本窗只证统一面板本体。
+    func runPlaylistPickerProbe() async {
+        // Serializes with 278's probe (two-gate handoff): the +3s dispatch
+        // fires while 278 still holds its ack, so this probe gates on 278's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS playlistPickerProbe probe: waiting for 278 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("278-playlist-sort-stats-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: picker 旗/查询词先归零 (present 合同本会清, 但跨 launch
+        // 残留判例要求空值前提重建), 队列 sheet 同理先归零再开拍。
+        player.dismissPlaylistPicker()
+        player.isQueuePresented = false
+        // 随机态残留防御 (263 同款): isShuffle 跨窗/跨 launch 持久,
+        // addIndicesToPlaylist 按位置索引取行, 先条件拨关再种队列。
+        if player.isShuffle { player.toggleShuffle() }
+        // 种子幂等: 先删同名残留再种 (烟窗种子覆盖赋值禁 += 判例)。
+        let pickerNames = ["烟选歌单 A", "烟选歌单 B", "干扰存档"]
+        for name in pickerNames { player.deletePlaylist(name) }
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preCount = player.playlists.count
+        let preState = player.harnessSnapshotQueue()
+        for name in pickerNames { LocalPlaylistStore.create(name) }
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let listsSeeded = player.playlists.count == preCount + 3
+        print("HARNESS playlistPickerProbe probe: lists=\(player.playlists.count) expected=\(preCount + 3) seed=\(listsSeeded), seeding 5-row pane queue"); fflush(stdout)
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 拍1: 批量面挂载 + 搜索过滤面。present 清查询词 (合同), sheet 的
+        // TextField 同源绑 pickerSearchQuery——设 "存档" 后呈现面即过滤,
+        // 判据走同一谓词的镜像数组 (核心 6 钉同源)。
+        player.presentPlaylistPicker(.queueIndices(Set([1, 2])))
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        var modeOK = false
+        if let mode = player.playlistPickerMode, case .queueIndices(let idx) = mode {
+            modeOK = idx == Set([1, 2])
+        }
+        let passesAll = pickerNames.map { PlaybackState.playlistPickerPasses(name: $0, query: "") }
+        player.pickerSearchQuery = "存档"
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let passesFiltered = pickerNames.map { PlaybackState.playlistPickerPasses(name: $0, query: "存档") }
+        let ok1 = player.isPlaylistPickerPresented && modeOK && passesAll == [true, true, true]
+            && passesFiltered == [false, false, true]
+        print("HARNESS playlistPickerProbe probe: mounted=\(player.isPlaylistPickerPresented) mode=\(modeOK) all=\(passesAll) filtered=\(passesFiltered) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("playlist picker probe mounted mode=" + String(modeOK) + " filter=" + passesFiltered.map { $0 ? "1" : "0" }.joined() + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "279-playlist-picker")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("279-playlist-picker") { cont.resume() }
+        }
+        // 拍2: 批量收尾 + 单曲 toggle——SaveToPlaylistSheet 行按钮的同款
+        // 模型合同 (addIndicesToPlaylist/togglePlaylist), 数据面即判据;
+        // 清查询词再写 marker, 截图呈现全 3 行 (A 已勾 2 首)。
+        let added = player.addIndicesToPlaylist("烟选歌单 A", indices: Set([1, 2]))
+        let aCount = player.playlistTracks(name: "烟选歌单 A").count
+        let item = player.queue[0]
+        let before = player.isInPlaylist("烟选歌单 A", trackID: item.mediaID)
+        player.togglePlaylist("烟选歌单 A", item: item)
+        let after = player.isInPlaylist("烟选歌单 A", trackID: item.mediaID)
+        player.pickerSearchQuery = ""
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let ok2 = added == 2 && aCount == 2 && !before && after
+        print("HARNESS playlistPickerProbe probe: added=\(added) count=\(aCount) toggle \(before)->\(after) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("playlist picker probe added=" + String(added) + " toggle=" + String(after) + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "279-playlist-picker-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("279-playlist-picker-2") { cont.resume() }
+        }
+        // 还原净零: 关 picker (内层) → 关队列 sheet (外层) → 删 3 歌单 →
+        // harnessRestoreQueue 写回预态 (52 契约), 空值前提重建。
+        player.dismissPlaylistPicker()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        for name in pickerNames { player.deletePlaylist(name) }
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.playlists.count == preCount && !player.isPlaylistPickerPresented
+            && player.playlistPickerMode == nil && player.pickerSearchQuery.isEmpty
+            && player.isQueuePresented == false
+        print("HARNESS playlistPickerProbe probe: restored lists=\(player.playlists.count)/\(preCount) ok=\(restoredOK)"); fflush(stdout)
+        player.note("playlist picker probe restored ok=" + String(restoredOK))
+        TestHarness.writeMarker(mode: "smoke", name: "279-playlist-picker-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 278 移交 279。
         TestHarness.finishSmoke()
     }
 

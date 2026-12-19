@@ -914,6 +914,17 @@ struct PlaybackState {
         }
     }
 
+    /// 279 选歌单面板统一搜索: the picker sheets (加入歌单/移动/复制) filter
+    /// their candidate rows with one predicate. A blank or whitespace query
+    /// passes every playlist; otherwise the query must appear inside the
+    /// playlist name, case- and diacritic-insensitively. Pure so the core
+    /// test layer pins the semantics. Callers trim the query once before
+    /// filtering the list.
+    static func playlistPickerPasses(name: String, query: String) -> Bool {
+        guard !query.isEmpty else { return true }
+        return name.localizedStandardContains(query)
+    }
+
     /// Chip text for one version filter: 全部 plus each TrackVersion's pill
     /// label. Pure so the core test layer pins the spelling.
     static func versionFilterLabel(_ filter: VersionFilter) -> String {

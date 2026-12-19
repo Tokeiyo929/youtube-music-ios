@@ -17,6 +17,7 @@ struct CorePlaybackTests {
         cellularQualityChecks()
         playlistSortChecks()
         playlistSearchChecks()
+        playlistPickerSearchChecks()
         libraryRowsChecks()
         artistSongRowsChecks()
         libraryVisibleIndicesChecks()
@@ -4964,6 +4965,19 @@ struct CorePlaybackTests {
         precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘", artist: "守家老锤石", query: "良缘 锤石") == false, "a term spanning both fields matches nothing")
         precondition(PlaybackState.searchPasses(scope: .title, title: "Café", artist: "", query: "cafe"))
         precondition(PlaybackState.searchPasses(scope: .all, title: "金玉良缘 DJ 降调版", artist: "", query: "dj 降调"))
+    }
+
+    /// 279 选歌单面板统一搜索 (PlaybackState.playlistPickerPasses): the
+    /// picker sheets share one predicate — a blank query passes every
+    /// playlist, a term inside the name passes case-insensitively, a term
+    /// that only spans other rows' names passes nothing.
+    static func playlistPickerSearchChecks() {
+        precondition(PlaybackState.playlistPickerPasses(name: "下雨的周末", query: "") == true, "a blank query passes every playlist")
+        precondition(PlaybackState.playlistPickerPasses(name: "下雨的周末", query: "周末") == true, "a term inside the name matches")
+        precondition(PlaybackState.playlistPickerPasses(name: "ABC 列表", query: "abc") == true, "name matching is case-insensitive")
+        precondition(PlaybackState.playlistPickerPasses(name: "Café 夜跑", query: "cafe") == true, "name matching is diacritic-insensitive")
+        precondition(PlaybackState.playlistPickerPasses(name: "下雨的周末", query: "放晴") == false, "a term outside the name matches nothing")
+        precondition(PlaybackState.playlistPickerPasses(name: "收藏 A", query: "收藏 B") == false, "a query spanning names matches nothing")
     }
 
     /// Version filter chips (PlaybackState.versionPasses + labels): 全部

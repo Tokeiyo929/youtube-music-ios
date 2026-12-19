@@ -10,6 +10,7 @@ struct LibraryView: View {
     @State private var selection: Set<DemoTrack.MediaID> = []
 
     var body: some View {
+        @Bindable var player = player
         let visible = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
                                                    downloadedOnly: downloadedOnly, sort: sort)
         let tracks = visible.map { player.libraryTracks[$0] }
@@ -84,6 +85,11 @@ struct LibraryView: View {
             }
             .onChange(of: visibleIDs) { _, ids in
                 if isSelecting { selection.formIntersection(ids) }
+            }
+            // feat 279: unified searchable picker sheet — batch finish
+            // exits selection through onFinish.
+            .sheet(isPresented: $player.isPlaylistPickerPresented) {
+                SaveToPlaylistSheet(onFinish: exitSelection)
             }
             .onAppear {
                 #if DEBUG
@@ -247,16 +253,13 @@ struct LibraryView: View {
         } label: {
             Label("下载", systemImage: "arrow.down.circle")
         }
-        Menu("加入歌单") {
-            ForEach(player.playlists, id: \.name) { playlist in
-                Button(playlist.name) {
-                    let added = player.addTracksToPlaylist(playlist.name, tracks: chosen)
-                    if added > 0 {
-                        player.showAppendToast("已加入 \(added) 首到「\(playlist.name)」")
-                    }
-                    exitSelection()
-                }
-            }
+        // feat 279: batch face rides the unified searchable picker sheet —
+        // the picker's finishPick owns the toast and the selection exit
+        // (onFinish = exitSelection); payload carries the chosen tracks.
+        Button {
+            player.presentPlaylistPicker(.libraryTracks(chosen))
+        } label: {
+            Label("加入歌单", systemImage: "music.note.list")
         }
         .disabled(player.playlists.isEmpty)
         Button(role: .destructive) {

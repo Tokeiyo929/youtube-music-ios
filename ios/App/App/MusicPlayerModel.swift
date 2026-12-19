@@ -2170,6 +2170,50 @@ final class MusicPlayerModel {
         note("fav unsubscribe \(fid)")
     }
 
+    // MARK: 选歌单面板统一搜索 (feat 279)
+
+    /// Which face raised the unified "加入歌单" picker sheet. The queue row
+    /// menu toggles one track's membership (sheet stays open, ✓ live), the
+    /// queue and library multiselect bars add the checked rows and close.
+    enum PlaylistPickerMode {
+        case toggle(item: DemoTrack)
+        case queueIndices(Set<Int>)
+        case libraryTracks([DemoTrack])
+    }
+
+    /// The unified picker sheet — a model-side flag (not a view-local
+    /// @State) so the smoke probe can present it the same way it drives
+    /// every other sheet. QueueView and LibraryView both attach the sheet
+    /// reading this one flag; only the visible face can raise it.
+    var isPlaylistPickerPresented = false
+
+    /// The raised face; nil means the sheet renders nothing. Reset on
+    /// dismissal together with the query.
+    var playlistPickerMode: PlaylistPickerMode?
+
+    /// The picker sheet's search field — a single source of truth bound
+    /// straight into the TextField so the probe can type without reaching
+    /// view-local state (the same reason the move/copy drills carry their
+    /// targets on the model). Cleared on present and dismissal so a stale
+    /// query never filters the next face (跨窗残留判例).
+    var pickerSearchQuery = ""
+
+    /// The one funnel every pick-a-playlist entry point calls. Clears the
+    /// query first so a leftover from a previous face never pre-filters.
+    func presentPlaylistPicker(_ mode: PlaylistPickerMode) {
+        playlistPickerMode = mode
+        pickerSearchQuery = ""
+        isPlaylistPickerPresented = true
+    }
+
+    /// Dismissal path: every teardown (swipe, button, probe reset) clears
+    /// the face and the query together.
+    func dismissPlaylistPicker() {
+        isPlaylistPickerPresented = false
+        playlistPickerMode = nil
+        pickerSearchQuery = ""
+    }
+
     // MARK: 账号收藏夹 picker (feat 111)
 
     /// The import sheet's nested picker presentation flag — a model-side

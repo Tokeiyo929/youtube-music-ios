@@ -15,6 +15,7 @@ struct HistoryPage: View {
     @State private var selection: Set<String> = []
 
     var body: some View {
+        @Bindable var player = player
         let entries = player.recentBvids
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let titles = LocalPlayHistory.titleSnapshots()
@@ -139,6 +140,11 @@ struct HistoryPage: View {
                 }
             }
             #endif
+            // feat 279: unified searchable picker sheet — history rows
+            // open the toggle face through the shared QueueRow menu.
+            .sheet(isPresented: $player.isPlaylistPickerPresented) {
+                SaveToPlaylistSheet()
+            }
         }
     }
 
