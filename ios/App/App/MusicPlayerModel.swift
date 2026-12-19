@@ -4110,6 +4110,11 @@ final class MusicPlayerModel {
         note("cache quota \(choice.label)")
     }
 
+    // feat 296 缓存页搜索+排序: 查询词与排序档挂模型而非视图 @State,
+    // 行投影 (cacheListPlan) 在 CacheView 内取这两个字段折面。
+    var cacheSearchQuery = ""
+    var cacheSortMode = PlaybackState.CacheListSort.size
+
     // MARK: Smart pre-cache (Smart Downloads: liked first, then recent)
 
     /// Wi-Fi-only policy (YouTube Music's download setting): when on, the

@@ -17,6 +17,7 @@ struct CacheView: View {
     }
 
     var body: some View {
+        @Bindable var player = player
         let summaries = player.cachedTracks
         let loudness = LocalLoudnessStore.lufs()
         // feat 224 孤儿标记: 管理页一次性算孤儿集, 行级只做查集——
@@ -26,6 +27,16 @@ struct CacheView: View {
         // 标题/按钮讲的都是真实删除面 (计划为空时按钮退化为禁用)。
         let cachedIDs = Set(summaries.map(\.id))
         let checked = PlaybackState.batchCacheRemovePlan(summaries.map(\.id), cached: cachedIDs).filter { selection.contains($0) }
+        // feat 296 缓存页搜索+排序投影: 行标题与 cacheRow 同一真源 (曲库
+        // 命中 displayName, 未收录行回退 bvid), 投影视图侧一次折出, 列表
+        // 只吃投影结果 (296 面单一真源)。
+        let listPlan = PlaybackState.cacheListPlan(summaries.map { summary in
+            PlaybackState.CacheListRow(
+                id: summary.id,
+                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid,
+                bytes: summary.bytes
+            )
+        }, query: player.cacheSearchQuery, sort: player.cacheSortMode)
         NavigationStack {
             List {
                 // feat 283 缓存用量仪表: YTM Downloads 页的用量面——「已用
@@ -45,12 +56,47 @@ struct CacheView: View {
                 } header: {
                     Text("用量")
                 }
+                // feat 296 搜索+排序: 查询框与排序菜单一行两半, 绑定走模型
+                // 字段 (缓存清单投影单一真源)。空清单不渲染此节 (295 判例:
+                // 面只挂在有数据的形状上)。
+                if !summaries.isEmpty {
+                    Section {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                            TextField("搜索缓存", text: $player.cacheSearchQuery)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                            if !player.cacheSearchQuery.isEmpty {
+                                Button {
+                                    player.cacheSearchQuery = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Menu {
+                                Picker("排序", selection: $player.cacheSortMode) {
+                                    ForEach(PlaybackState.CacheListSort.allCases, id: \.self) { mode in
+                                        Text(mode.label).tag(mode)
+                                    }
+                                }
+                            } label: {
+                                Label("排序", systemImage: "arrow.up.arrow.down")
+                            }
+                        }
+                    }
+                }
                 if summaries.isEmpty {
                     ContentUnavailableView("还没有缓存", systemImage: "arrow.down.circle")
                         .listRowSeparator(.hidden)
+                } else if listPlan.isEmpty {
+                    // feat 296 查询无命中的空态 (294 喜欢页搜索同构)。
+                    ContentUnavailableView("没有匹配的缓存", systemImage: "magnifyingglass")
+                        .listRowSeparator(.hidden)
                 } else {
                     Section {
-                        ForEach(summaries) { summary in
+                        ForEach(listPlan) { summary in
                             let id = summary.id
                             let track = player.libraryTrack(bvid: id.bvid, cid: id.cid)
                             let measured = loudness[LocalLoudnessStore.key(bvid: id.bvid, cid: id.cid)]

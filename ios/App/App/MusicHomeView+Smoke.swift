@@ -1531,6 +1531,11 @@ extension MusicHomeView {
             // 294 承接链尾, finishSmoke 单点兜底随本窗 (纯 model 域本地窗, 零网络腿)。
             print("HARNESS cacheBatchDeleteProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCacheBatchDeleteProbe() }
+        }, cacheSearchSortProbe: {
+            // 296-cache-search-sort (feat 296 缓存页搜索+排序) 尾窗:
+            // 295 承接链尾, finishSmoke 单点兜底随本窗 (纯 model 域本地窗, 零网络腿)。
+            print("HARNESS cacheSearchSortProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCacheSearchSortProbe() }
         })
     }
 
@@ -12427,11 +12432,136 @@ extension MusicHomeView {
         player.note("cache batch delete restored ok=\(restored)")
         print("HARNESS cacheBatchDeleteProbe probe: restored bytes=\(player.cacheBytesUsed) ok=\(restored)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "295-cache-batch-delete-restored")
-        // 链尾 finishSmoke 单点兜底随本窗 (294 移交至此, 284 判例链尾归属)。
-        TestHarness.finishSmoke()
+        // 链尾移交 296-cache-search-sort (摘调用不是写注释, fa90ceb 判例)。
     }
 
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部
+
+    /// 296-cache-search-sort (feat 296 缓存页搜索+排序) 尾窗: 295
+    /// 承接链尾, finishSmoke 单点兜底随本窗。295 同构本地窗 (文件域
+    /// 零网络腿): 三份合成缓存 (1/2/3MB, bvid 兜底标题 BV1sel960i,
+    /// 查询词与标题序互不平凡) 落盘后 refreshCacheStats, 标题真源与
+    /// CacheView 行投影逐字同构 (曲库未收录走 bvid 兜底)。四 marker
+    /// 三拍双门——拍1 冻结面: identity (空查询不重排, size 档=现行
+    /// 字节降序) + 空白查询剥净后不过滤; 拍2 查询面: "9602" 恰收 1 行、
+    /// 未命中词空输出 (纯函数 filter 面), 模型字段即投影输入 (视图
+    /// TextField 绑定同一真源); 拍3 排序面: title 档升序与字节降序
+    /// 互为逆序 (两组期望互不平凡), 档位复位回 size。还原净零: 清盘
+    /// +限额回 mb200+查询/排序双字段复位 (种子进门前先清盘, 295
+    /// 同构 residual 防御)。
+    private func runCacheSearchSortProbe() async {
+        // Serializes with 295's probe (two-gate handoff): the +3s dispatch
+        // fires while 295 still holds its ack, so this probe gates on 295's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS cacheSearchSortProbe probe: waiting for 295 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("295-cache-batch-delete-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御 + 种子门前清盘 (295 同构): 配额回 mb200 保证自动淘汰
+        // 腿不吃种子, 查询/排序双字段复位保证投影从已知态出发。
+        player.isCacheManagerPresented = false
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        player.cacheSearchQuery = ""
+        player.cacheSortMode = .size
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // 种子三份合成缓存 (StreamCache.parsed 契约: 文件名末段 dash
+        // 分 bvid/cid), 字节 1/2/3MB 升序使 size 档序与 title 档序互逆。
+        // 先 createDirectory (281 判例: 目录全仓唯一创建点是
+        // AudioCache.download)。
+        var seeded = 0
+        do {
+            try FileManager.default.createDirectory(at: StreamCache.directory, withIntermediateDirectories: true)
+            for i in 1...3 {
+                let name = "BV1sel960" + String(i) + "-2960" + String(i) + ".audio"
+                try Data(count: i * 1_048_576).write(to: StreamCache.directory.appendingPathComponent(name))
+                seeded += 1
+            }
+        } catch {
+            player.note("cachesearchsort seed failure seeded=" + String(seeded) + " error=" + String(describing: error))
+        }
+        player.refreshCacheStats()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seededOK = player.cachedTracks.count == 3 && player.cacheBytesUsed == 6 * 1_048_576
+        // 行标题真源与 CacheView 逐字同构 (曲库未收录 → bvid 兜底)。
+        let rows = player.cachedTracks.map { summary in
+            PlaybackState.CacheListRow(
+                id: summary.id,
+                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid,
+                bytes: summary.bytes
+            )
+        }
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 拍1: 冻结面——identity 空查询不重排 (size 档=字节降序) +
+        // 空白查询剥净后不过滤 (trim 判据)。
+        let identity = PlaybackState.cacheListPlan(rows, query: "", sort: .size)
+        let blank = PlaybackState.cacheListPlan(rows, query: "   ", sort: .size)
+        let frozenOK = identity == rows && blank.count == 3
+            && identity.map(\.bytes) == [3, 2, 1].map { $0 * 1_048_576 }
+        player.note("cache search sort seeded count=\(player.cachedTracks.count) bytes=\(player.cacheBytesUsed) seededOK=\(seededOK) frozenOK=\(frozenOK)")
+        print("HARNESS cacheSearchSortProbe probe: seeded=\(seededOK) frozen=\(frozenOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "296-cache-search-sort")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("296-cache-search-sort") { cont.resume() }
+        }
+        // 拍2: 查询面——命中词恰收 1 行 (模型字段即投影输入, 视图
+        // TextField 绑定同一真源), 未命中词空输出。
+        player.cacheSearchQuery = "9602"
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let hit = PlaybackState.cacheListPlan(rows, query: player.cacheSearchQuery, sort: .size)
+        let hitOK = hit.count == 1 && hit.first?.title == "BV1sel9602"
+        player.cacheSearchQuery = "zzz不存在"
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let noHit = PlaybackState.cacheListPlan(rows, query: player.cacheSearchQuery, sort: .title)
+        let noHitOK = noHit.isEmpty
+        player.note("cache search sort query hit=\(hit.count) hitOK=\(hitOK) noHitOK=\(noHitOK)")
+        player.cacheSearchQuery = ""
+        print("HARNESS cacheSearchSortProbe probe: hit=\(hitOK) noHit=\(noHitOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "296-cache-search-sort-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("296-cache-search-sort-2") { cont.resume() }
+        }
+        // 拍3: 排序面——title 档升序与字节降序互为逆序 (两组期望互
+        // 不平凡), 档位复位回 size 恢复现行默认序。
+        player.cacheSortMode = .title
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let byTitle = PlaybackState.cacheListPlan(rows, query: player.cacheSearchQuery, sort: player.cacheSortMode)
+        let titleOK = byTitle.map(\.title) == ["BV1sel9601", "BV1sel9602", "BV1sel9603"]
+            && byTitle.map(\.bytes) == [1, 2, 3].map { $0 * 1_048_576 }
+        player.cacheSortMode = .size
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let bySize = PlaybackState.cacheListPlan(rows, query: player.cacheSearchQuery, sort: player.cacheSortMode)
+        let sizeOK = bySize.map(\.title) == ["BV1sel9603", "BV1sel9602", "BV1sel9601"]
+        player.note("cache search sort titleOK=\(titleOK) sizeOK=\(sizeOK)")
+        print("HARNESS cacheSearchSortProbe probe: title=\(titleOK) size=\(sizeOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "296-cache-search-sort-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("296-cache-search-sort-3") { cont.resume() }
+        }
+        // 还原净零: 收 sheet (sheet 独立呈现上下文判例, false→sleep→true
+        // 重呈现净页) → 清盘 + 限额回 mb200 + 双字段复位。
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        player.cacheSearchQuery = ""
+        player.cacheSortMode = .size
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let restored = player.cacheBytesUsed == 0 && player.cachedTracks.isEmpty
+            && player.cacheSearchQuery.isEmpty && player.cacheSortMode == .size
+            && player.presentedSheet == nil
+        player.note("cache search sort restored ok=\(restored)")
+        print("HARNESS cacheSearchSortProbe probe: restored bytes=\(player.cacheBytesUsed) ok=\(restored)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "296-cache-search-sort-restored")
+        // 链尾 finishSmoke 单点兜底随本窗 (295 移交至此, 284 判例链尾归属)。
+        TestHarness.finishSmoke()
+    }
 
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部
     /// 净零双拍——250 移到底部同构走播放序空间: 快照 (harnessSnapshotQueue)

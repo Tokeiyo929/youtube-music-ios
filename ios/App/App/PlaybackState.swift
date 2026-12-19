@@ -1367,6 +1367,43 @@ struct PlaybackState {
         return plan
     }
 
+    /// feat 296 缓存页清单投影: 缓存行的展示面 (id/标题/字节) 折成轻量
+    /// 行, 查询词只收标题命中 (大小写不敏感、首尾空白剥净后空串不过滤),
+    /// 排序档 size = 现行默认序 (groupedSummaries 已按字节降序), title =
+    /// 标题升序 (平局沿输入序稳定)。纯函数, core 车道钉规则。
+    struct CacheListRow: Equatable {
+        let id: StreamCache.TrackID
+        let title: String
+        let bytes: Int
+    }
+
+    enum CacheListSort: String, CaseIterable, Equatable {
+        case size, title
+
+        var label: String {
+            switch self {
+            case .size: return "按大小"
+            case .title: return "按标题"
+            }
+        }
+    }
+
+    static func cacheListPlan(_ rows: [CacheListRow], query: String, sort: CacheListSort) -> [CacheListRow] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var out = rows
+        if !needle.isEmpty {
+            out = out.filter { $0.title.lowercased().contains(needle) }
+        }
+        guard sort == .title else { return out }
+        var indexed = Array(out.enumerated())
+        indexed.sort { left, right in
+            let cmp = left.element.title.compare(right.element.title, options: .caseInsensitive, locale: Locale(identifier: "zh_CN"))
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return left.offset < right.offset
+        }
+        return indexed.map { $0.element }
+    }
+
     /// feat 295 缓存页多选的批量删除计划 (batchUnlikePlan 同族): 只收
     /// 真正还在盘上的选中键, 不在盘的静默掉 (选择后又被并发清理/自动
     /// 配额淘汰的行是 no-op, 不计入确认弹窗口径), 顺序沿传入序保序

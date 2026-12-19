@@ -50,6 +50,7 @@ struct CorePlaybackTests {
         unlikePlanChecks()
         cacheRemovePlanChecks()
         cacheDeletePromptChecks()
+        cacheListPlanChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -4855,6 +4856,36 @@ struct CorePlaybackTests {
         precondition(PlaybackState.CacheSelectionDeletePrompt.confirmTitle(count: 3) == "删除 3 首所选缓存？", "the title echoes the batch size")
         precondition(PlaybackState.CacheSelectionDeletePrompt.confirmMessage(count: 3) == "将删除所选 3 首已下载缓存，不可恢复。", "the message states the real destruction surface")
         precondition(PlaybackState.CacheSelectionDeletePrompt.actionLabel() == "删除缓存", "the confirm key matches the row-swipe menu wording")
+    }
+
+    /// feat 296 缓存页清单投影 (cacheListPlan, LibrarySort 同族): 查询只收
+    /// 标题命中 (大小写不敏感, 空白剥净后空串不过滤), size 档保持输入序
+    /// (groupedSummaries 已按字节降序, 投影不再重排), title 档标题升序且
+    /// 平局沿输入序稳定。
+    static func cacheListPlanChecks() {
+        let apple = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV1", cid: 1), title: "Apple", bytes: 100)
+        let banana = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV2", cid: 2), title: "banana", bytes: 200)
+        let qilixiang = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV3", cid: 3), title: "七里香", bytes: 300)
+        let twin = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV4", cid: 4), title: "同曲", bytes: 400)
+        let rows = [qilixiang, apple, banana, twin]
+
+        let identity = PlaybackState.cacheListPlan(rows, query: "", sort: .size)
+        precondition(identity == rows, "an empty query at the size tier leaves the byte-descending input order alone")
+
+        let blank = PlaybackState.cacheListPlan(rows, query: "   ", sort: .size)
+        precondition(blank == rows, "a whitespace-only query trims to empty and filters nothing")
+
+        let hit = PlaybackState.cacheListPlan(rows, query: "app", sort: .size)
+        precondition(hit == [apple], "a case-insensitive query keeps only the title hit")
+
+        let byTitle = PlaybackState.cacheListPlan(rows, query: "", sort: .title)
+        precondition(byTitle == [apple, banana, twin, qilixiang], "the title tier sorts Latin ahead of CJK, ties keeping input order")
+
+        let tie = PlaybackState.cacheListPlan([twin, twin, apple], query: "", sort: .title)
+        precondition(tie == [twin, twin, apple], "equal titles stay in input order ahead of the distinct ones")
+
+        let noHit = PlaybackState.cacheListPlan(rows, query: "不存在", sort: .title)
+        precondition(noHit.isEmpty, "a query matching nothing projects the empty shape")
     }
 
     /// feat 185: B站点赞列表合入本地序 (LocalLikeStore.merging): the
