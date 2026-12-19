@@ -142,14 +142,19 @@ struct CacheView: View {
             }
             .onAppear {
                 player.refreshCacheStats()
+                #if DEBUG
                 // 295-cache-batch-delete 的测试驱动面 (60/294 同构): 探针
                 // 呈现前布旗, 本处一次吃下 (多选 + 前两行预选), 吃完清旗
-                // 防重呈现二次消费。
+                // 防重呈现二次消费。DEBUG 门控对齐全族样板 (LibraryCollections
+                // onAppear): 成员本体住 MusicPlayerModel #if DEBUG 块, Release
+                // 里成员蒸发, 消费侧不包裹即 cannot-find-member (run
+                // 50514913404 取证, 全仓唯一裸消费点)。
                 if player.harnessCacheSelectDrill {
                     player.harnessCacheSelectDrill = false
                     selection = Set(player.cachedTracks.prefix(2).map(\.id))
                     isSelecting = true
                 }
+                #endif
             }
             // feat 284 二次确认弹窗: 标题/文案走 CacheWipePrompt 纯函数,
             // 计数与大小同菜单口径 (全部=曲库行数+总字节, 孤儿=孤儿集)。
@@ -183,7 +188,7 @@ struct CacheView: View {
                 .listRowSeparator(.hidden)
         } else {
             Section {
-                ForEach(listPlan) { summary in
+                ForEach(listPlan, id: \.id) { summary in
                     let id = summary.id
                     let track = player.libraryTrack(bvid: id.bvid, cid: id.cid)
                     let measured = loudness[LocalLoudnessStore.key(bvid: id.bvid, cid: id.cid)]
@@ -192,7 +197,7 @@ struct CacheView: View {
                             Image(systemName: selection.contains(id) ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(selection.contains(id) ? Color.accentColor : Color.secondary)
                         }
-                        cacheRow(summary, track: track, loudness: measured,
+                        cacheRow(id, bytes: summary.bytes, track: track, loudness: measured,
                                  isOrphan: orphanBvids.contains(id.bvid))
                     }
                     .contentShape(Rectangle())
@@ -416,8 +421,10 @@ struct CacheView: View {
         .accessibilityLabel("缓存操作")
     }
 
-    private func cacheRow(_ summary: StreamCache.TrackSummary, track: DemoTrack?, loudness: Double?, isOrphan: Bool) -> some View {
-        let id = summary.id
+    // 297 取证修复 (run 50514913404): 形参收窄为消费面——id/bytes 直传,
+    // 不再承担整个 TrackSummary; 调用侧从 CacheListRow 摘字段, 摘除
+    // CacheListRow→TrackSummary 的跨类型转换 (cannot convert 首拍)。
+    private func cacheRow(_ id: StreamCache.TrackID, bytes: Int, track: DemoTrack?, loudness: Double?, isOrphan: Bool) -> some View {
         let title = track.map { player.displayName(for: $0) } ?? id.bvid
         let artist = track?.artist ?? ""
         return HStack {
@@ -442,7 +449,7 @@ struct CacheView: View {
                     .font(.caption2)
                     .foregroundStyle(.orange)
             }
-            Text(StreamCache.formattedSize(summary.bytes))
+            Text(StreamCache.formattedSize(bytes))
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
