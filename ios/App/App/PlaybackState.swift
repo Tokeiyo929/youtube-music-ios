@@ -57,7 +57,7 @@ enum VersionFilter: String, CaseIterable { case all, mv, cover, live, remix }
 /// Playlist sort keys (YouTube Music's playlist page "Sort by" menu).
 /// feat 257: rawValue is the persisted wire spelling inside
 /// LocalPlaylistSortStore's name→key dict; decode drops unknown values.
-enum PlaylistSortKey: String { case custom, title, artist, duration }
+enum PlaylistSortKey: String { case custom, title, artist, duration, recent, plays }
 
 /// Track release form (YouTube Music's version badge): the catalog seed
 /// classifies each row server-side (tests/fetch_space_catalog.py) and the
@@ -1058,8 +1058,11 @@ struct PlaybackState {
     /// playlist's catalog indices. Custom keeps the stored order untouched;
     /// title and artist sort case-insensitively ascending, duration sorts
     /// shortest-first, and ties keep the stored order (Swift's sort is
-    /// stable). Pure so the core test layer pins each key's ordering.
-    static func playlistSorted(_ rows: [(index: Int, title: String, artist: String, duration: Double)], key: PlaylistSortKey) -> [Int] {
+    /// stable). Recent and plays ride the same bvid stats the library sheet
+    /// uses (history order / play-count descending, title ties) and degrade
+    /// to title-ascending when the stats are absent. Pure so the core test
+    /// layer pins each key's ordering.
+    static func playlistSorted(_ rows: [(index: Int, title: String, artist: String, duration: Double)], key: PlaylistSortKey, bvids: [String] = [], counts: [String: Int] = [:], recentBvids: [String] = []) -> [Int] {
         switch key {
         case .custom:
             return rows.map(\.index)
@@ -1069,6 +1072,35 @@ struct PlaybackState {
             return rows.sorted { $0.artist.localizedCaseInsensitiveCompare($1.artist) == .orderedAscending }.map(\.index)
         case .duration:
             return rows.sorted { $0.duration < $1.duration }.map(\.index)
+        case .recent:
+            // The history order is the newest-first walk the model already
+            // serves, so a lower rank means "played more recently". Rows the
+            // history never touched trail the ones it did and then fall back
+            // to title-ascending. The bvid for a row is looked up by its
+            // catalog index in the parallel bvids array.
+            var rank: [String: Int] = [:]
+            for (position, bvid) in recentBvids.enumerated() { rank[bvid] = position }
+            let recentRank: (Int) -> (Int, Bool) = { index in
+                guard bvids.indices.contains(index), let hit = rank[bvids[index]] else { return (Int.max, false) }
+                return (hit, true)
+            }
+            return rows.sorted {
+                let left = recentRank($0.index)
+                let right = recentRank($1.index)
+                if left.1 != right.1 { return left.1 }
+                if left.0 != right.0 { return left.0 < right.0 }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }.map(\.index)
+        case .plays:
+            let playCount: (Int) -> Int = { index in
+                bvids.indices.contains(index) ? counts[bvids[index]] ?? 0 : 0
+            }
+            return rows.sorted {
+                let left = playCount($0.index)
+                let right = playCount($1.index)
+                if left != right { return left > right }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }.map(\.index)
         }
     }
 

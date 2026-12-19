@@ -737,6 +737,17 @@ struct CorePlaybackTests {
         let tied = PlaybackState.playlistSorted(rows, key: .duration)
         precondition(tied.firstIndex(of: 0)! < tied.firstIndex(of: 3)!, "duration ties keep the stored order")
         precondition(PlaybackState.playlistSorted([], key: .title) == [], "an empty playlist sorts to nothing")
+        // 278's stats keys ride the bvid stats the library sheet uses: the
+        // parallel bvids array resolves each row's bvid by catalog index,
+        // recent ranks by history order with never-played rows trailing in
+        // title order, and plays ranks count-descending with title ties.
+        // Both degrade to title-ascending when their stats are absent.
+        let bvids = ["bva", "bvb", "bvc", "bvd"]
+        precondition(PlaybackState.playlistSorted(rows, key: .recent, bvids: bvids, recentBvids: ["bvc", "bva"]) == [2, 0, 1, 3], "recent ranks by history order and trails never-played rows in title order")
+        precondition(PlaybackState.playlistSorted(rows, key: .recent, bvids: bvids, recentBvids: ["bvd"]) == [3, 2, 1, 0], "a single recent entry lifts its row and trails the rest by title")
+        precondition(PlaybackState.playlistSorted(rows, key: .plays, bvids: bvids, counts: ["bva": 5, "bvb": 9, "bvc": 5, "bvd": 0]) == [1, 2, 0, 3], "plays ranks count-descending with title ties")
+        precondition(PlaybackState.playlistSorted(rows, key: .recent, bvids: bvids) == [2, 1, 3, 0], "recent with no history degrades to title-ascending")
+        precondition(PlaybackState.playlistSorted(rows, key: .plays, bvids: bvids) == [2, 1, 3, 0], "plays with no counts degrades to title-ascending")
     }
 
     /// Playlist multi-select (PlaybackState.batchQueueIndices): an empty

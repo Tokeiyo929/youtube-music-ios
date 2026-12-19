@@ -961,7 +961,15 @@ struct PlaylistDetailView: View {
         let rows = tracks.enumerated().map { index, item in
             (index: index, title: player.displayName(for: item), artist: item.artist, duration: item.duration)
         }
-        return PlaybackState.playlistSorted(rows, key: sortKey).map { tracks[$0] }
+        // 278 的统计键需要每行的 bvid 与统计面: bvids 与行序平行,统计面只
+        // 在对应键被选中时供给(模型 1275 库排序同构,避免无关统计写入
+        // 重排显示面)。
+        return PlaybackState.playlistSorted(
+            rows, key: sortKey,
+            bvids: tracks.map(\.bvid),
+            counts: sortKey == .plays ? player.playCounts : [:],
+            recentBvids: sortKey == .recent ? player.recentBvids : []
+        ).map { tracks[$0] }
     }
 
     private func playlistHeader(tracks: [DemoTrack]) -> some View {
@@ -1027,6 +1035,8 @@ struct PlaylistDetailView: View {
                         Text("标题").tag(PlaylistSortKey.title)
                         Text("艺人").tag(PlaylistSortKey.artist)
                         Text("时长").tag(PlaylistSortKey.duration)
+                        Text("最近播放").tag(PlaylistSortKey.recent)
+                        Text("播放次数").tag(PlaylistSortKey.plays)
                     }
                     Button("编辑顺序", systemImage: "line.3.horizontal") {
                         sortKeyBinding.wrappedValue = .custom

@@ -1441,6 +1441,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
             print("HARNESS playlistDurationProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistDurationProbe() }
+        }, playlistSortStatsProbe: {
+            // 278-playlist-sort-stats (feat 278 歌单统计排序) 尾窗: 277 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
+            print("HARNESS playlistSortStatsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistSortStatsProbe() }
         })
     }
 
@@ -10617,7 +10622,141 @@ extension MusicHomeView {
         print("HARNESS playlistDurationProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistGone=\(playlistGone)"); fflush(stdout)
         player.note("playlist duration probe restored playlistGone=" + String(playlistGone))
         TestHarness.writeMarker(mode: "smoke", name: "277-playlist-duration-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 276 移交 277。
+        // 链尾 finishSmoke 已移交 278(摘调用不是写注释, fa90ceb 教训)。
+    }
+
+    /// 278-playlist-sort-stats (feat 278 歌单按最近/最常播放排序) 尾窗: 277
+    /// 承接链尾, finishSmoke 单点兜底随本窗完成路径。拍面走 257 同一
+    /// setPlaylistSort 真路径(sheet 呈现 + 键经 LocalPlaylistSortStore
+    /// set→all() 重验→mirror 往返, 本窗集成证明), 但判据落在统计键的行序
+    /// 镜像上: 视图 sortedTracks 内联组合 PlaybackState.playlistSorted +
+    /// playCounts/recentBvids(PlaylistViews:967 同源), probe 用同一组装
+    /// 逐字镜像并断言 bvid 序。种子 3 行插入序 Z→M→L(Zebra 305s / Mango
+    /// 642s / Lemon 198s), 统计种子 harnessSeedRecap: history Mango=now、
+    /// Zebra=now-86400、Lemon 缺席(覆盖「碰过胜未碰」), tally Lemon=7 >
+    /// Mango=3 > Zebra=1(互异无并列, 标题回退不参与判定)。拍1 recent 键
+    /// 期望 [M,Z,L], 拍2 plays 键期望 [L,M,Z]——两拍互异且均异于插入序
+    /// [Z,M,L]。还原净零: harnessRestoreRecap 回写快照(nil→removeObject)
+    /// + harnessClearPlaylistSorts + deletePlaylist + 关 sheet(空值前提
+    /// 重建, 种子跨 launch 残留判例)。门走 277 restored marker(双门分离:
+    /// waitForMarker 非 waitForAck, 同瞬放行竞争判例)。本体无网络腿
+    /// (31/32 免挂流契约)。
+    func runPlaylistSortStatsProbe() async {
+        // Serializes with 277's probe (two-gate handoff): the +3s dispatch
+        // fires while 277 still holds its ack, so this probe gates on 277's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS playlistSortStatsProbe: waiting for 277 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("277-playlist-duration-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: sheet 栈跨窗残留 + 排序键/歌单名幂等 (种子跨 launch
+        // 残留判例)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        player.harnessClearPlaylistSorts()
+        player.deletePlaylist("probeSortStats")
+        let preCount = player.playlists.count
+        // 统计面快照 (recap 种子双键, 23 模板): 还原走 harnessRestoreRecap。
+        let defaults = UserDefaults.standard
+        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldCounts = player.playCounts
+        let oldRecent = player.recentBvids
+        let sortStatsItems = [
+            BiliSearchItem(bvid: "BV1probeStatZ01", title: "ProbeZebra", author: "probe",
+                           durationSeconds: 305, pic: nil, play: 12000),
+            BiliSearchItem(bvid: "BV1probeStatM01", title: "ProbeMango", author: "probe",
+                           durationSeconds: 642, pic: nil, play: 8000),
+            BiliSearchItem(bvid: "BV1probeStatL01", title: "ProbeLemon", author: "probe",
+                           durationSeconds: 198, pic: nil, play: 5000),
+        ]
+        let sortStatsEntries = sortStatsItems.enumerated().map {
+            BiliPlaylistEntry(item: $0.element, cid: UInt64(9301 + $0.offset))
+        }
+        let sortStatsTracks = player.playlistTracks(sortStatsEntries)
+        let seeded = player.createPlaylist(named: "probeSortStats", tracks: sortStatsTracks)
+        guard seeded == 3 else {
+            // Parking contract (257 同构): a degenerate seed still owes the
+            // restored marker; finishSmoke 已移交后续尾窗, 分支不再兜底。
+            player.harnessClearPlaylistSorts()
+            player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
+                                       mirrorCounts: oldCounts, mirrorRecent: oldRecent)
+            player.deletePlaylist("probeSortStats")
+            player.note("playlist sort stats probe seed short rows=\(seeded)")
+            print("HARNESS playlistSortStatsProbe: seed short=\(seeded), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "278-playlist-sort-stats")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("278-playlist-sort-stats") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "278-playlist-sort-stats-restored")
+            return
+        }
+        // 统计种子: history Mango=now、Zebra=now-86400、Lemon 缺席(碰过
+        // 胜未碰); tally Lemon=7 > Mango=3 > Zebra=1(互异, 标题回退不判)。
+        let nowEpoch = Date().timeIntervalSince1970
+        player.harnessSeedRecap(
+            tally: ["BV1probeStatZ01": 1, "BV1probeStatM01": 3, "BV1probeStatL01": 7],
+            history: ["BV1probeStatZ01": nowEpoch - 86400, "BV1probeStatM01": nowEpoch]
+        )
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 视图 sortedTracks 的内联组合逐字镜像(标题走 displayName 同源)。
+        func statsSorted(_ key: PlaylistSortKey) -> [String] {
+            let rows = sortStatsTracks.enumerated().map { index, item in
+                (index: index, title: player.displayName(for: item), artist: item.artist, duration: item.duration)
+            }
+            return PlaybackState.playlistSorted(
+                rows, key: key,
+                bvids: sortStatsTracks.map(\.bvid),
+                counts: key == .plays ? player.playCounts : [:],
+                recentBvids: key == .recent ? player.recentBvids : []
+            ).map { sortStatsTracks[$0].bvid }
+        }
+        // 拍1: recent 键——presentedSheet 呈现 + setPlaylistSort 走菜单
+        // Binding 同一真路径, 键往返 LocalPlaylistSortStore(本窗集成证明)。
+        player.presentedSheet = .playlist("probeSortStats")
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.setPlaylistSort(.recent, for: "probeSortStats")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let key1 = player.playlistSortKey(for: "probeSortStats")
+        let order1 = statsSorted(key1)
+        let ok1 = key1 == .recent && order1 == ["BV1probeStatM01", "BV1probeStatZ01", "BV1probeStatL01"]
+        player.note("playlist sort stats probe beat1 key=\(key1.rawValue) order=\(order1.joined(separator: ",")) ok=\(ok1)")
+        print("HARNESS playlistSortStatsProbe: beat1 key=\(key1.rawValue) order=\(order1.joined(separator: ",")) ok=\(ok1), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "278-playlist-sort-stats")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("278-playlist-sort-stats") { cont.resume() }
+        }
+        // 拍2: plays 键——同一 sheet 换键, 行序随统计镜像重排(YTM 语义面)。
+        player.setPlaylistSort(.plays, for: "probeSortStats")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let key2 = player.playlistSortKey(for: "probeSortStats")
+        let order2 = statsSorted(key2)
+        let ok2 = key2 == .plays && order2 == ["BV1probeStatL01", "BV1probeStatM01", "BV1probeStatZ01"]
+        player.note("playlist sort stats probe beat2 key=\(key2.rawValue) order=\(order2.joined(separator: ",")) ok=\(ok2)")
+        print("HARNESS playlistSortStatsProbe: beat2 key=\(key2.rawValue) order=\(order2.joined(separator: ",")) ok=\(ok2), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "278-playlist-sort-stats-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("278-playlist-sort-stats-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet → 统计面回写快照(nil→removeObject)→ 清排序键
+        // → 删歌单, 空值前提重建(种子跨 launch 残留判例)。
+        player.presentedSheet = nil
+        player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
+                                   mirrorCounts: oldCounts, mirrorRecent: oldRecent)
+        player.harnessClearPlaylistSorts()
+        player.deletePlaylist("probeSortStats")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredKey = player.playlistSortKey(for: "probeSortStats")
+        let playlistGone = player.playlistTracks(name: "probeSortStats").isEmpty
+        let restoredOK = restoredKey == .custom && playlistGone &&
+            player.presentedSheet == nil && player.playlists.count == preCount
+        player.note("playlist sort stats probe restored key=\(restoredKey.rawValue) gone=\(playlistGone) ok=\(restoredOK)")
+        print("HARNESS playlistSortStatsProbe: restored key=\(restoredKey.rawValue) gone=\(playlistGone) lists=\(player.playlists.count)/\(preCount) ok=\(restoredOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "278-playlist-sort-stats-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 277 移交 278。
         TestHarness.finishSmoke()
     }
 
