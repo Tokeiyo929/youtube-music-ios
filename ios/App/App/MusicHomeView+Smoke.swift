@@ -12052,7 +12052,7 @@ extension MusicHomeView {
     /// store, 287 同构防残留先删同名), bvid 互异 (源 Src0/Src1, 目标
     /// Tgt0)。三拍: 拍1 begin 闸挂起 (gate 携带源/目标名, 两份本体存活);
     /// 拍2 cancel 闸退场两份原样; 拍3 begin+confirm 真合并——源退场、
-    /// 目标 3 行、歌单总数 -1。还原删目标歌单回到 preCount 净零。
+    /// 目标 3 行、歌单总数 preCount+1 (preCount=播种前锚)。还原删目标歌单回到 preCount 净零。
     func runMergeDeleteGateProbe() async {
         print("HARNESS mergeDeleteGateProbe: waiting for 291 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -12128,7 +12128,8 @@ extension MusicHomeView {
             TestHarness.waitForAck("292-merge-delete-gate-2") { cont.resume() }
         }
         // 拍3 begin+confirm: 闸先摘再真合并 (284 判例)——源退场、目标
-        // 吞并 3 行、歌单总数 -1。
+        // 吞并 3 行、歌单总数 preCount+1 (preCount 是播种前锚: 种子 +2
+        // 合并退源 -1, 11650/11751 同族样板)。
         player.beginMergeDelete(from: "probeMergeSrc", into: "probeMergeTgt")
         try? await Task.sleep(nanoseconds: 500_000_000)
         let mergedRows = player.confirmMergeDelete()
@@ -12136,8 +12137,8 @@ extension MusicHomeView {
         let confirmed = player.pendingMergeDelete == nil
             && player.playlists.contains { $0.name == "probeMergeSrc" } == false
             && player.playlistTracks(name: "probeMergeTgt").count == 3
-            && player.playlists.count == preCount - 1
-        print("HARNESS mergeDeleteGateProbe probe: confirm rows=\(mergedRows) src=\(player.playlists.contains { $0.name == "probeMergeSrc" }) tgt=\(player.playlistTracks(name: "probeMergeTgt").count) count=\(player.playlists.count)/\(preCount - 1) ok=\(confirmed), writing marker"); fflush(stdout)
+            && player.playlists.count == preCount + 1
+        print("HARNESS mergeDeleteGateProbe probe: confirm rows=\(mergedRows) src=\(player.playlists.contains { $0.name == "probeMergeSrc" }) tgt=\(player.playlistTracks(name: "probeMergeTgt").count) count=\(player.playlists.count)/\(preCount + 1) ok=\(confirmed), writing marker"); fflush(stdout)
         player.note("merge delete gate confirm ok=" + String(confirmed))
         TestHarness.writeMarker(mode: "smoke", name: "292-merge-delete-gate-3")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
