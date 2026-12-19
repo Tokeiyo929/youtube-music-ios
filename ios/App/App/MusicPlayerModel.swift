@@ -4317,6 +4317,22 @@ final class MusicPlayerModel {
         downloadFailures.removeAll { handled.contains($0.mediaID) }
     }
 
+    /// feat 293 失败清单手动清除: 单条摘出 (左滑「不再重试」)。只动失败
+    /// 账面, 不碰队列/缓存; 该曲目下次真实失败仍会重新落账。
+    func removeDownloadFailure(_ track: DemoTrack) {
+        downloadFailures.removeAll { $0.mediaID == track.mediaID }
+        note("download failure dismissed \(track.title)")
+    }
+
+    /// feat 293 失败清单手动清除: 清空全部失败记录。轻破坏不走 284 确认
+    /// 闸——失败清单是会话级账面 (与智能队列同为不持久语义), 清掉后同
+    /// 曲目失败仍会重新记账, 无不可恢复损失。
+    func clearDownloadFailures() {
+        let count = downloadFailures.count
+        downloadFailures.removeAll()
+        note("download failures cleared (\(count))")
+    }
+
     #if DEBUG
     /// 烟测种子: 直写队列绕过 cid!=0 过滤(种子 bvid "0"/cid 0 永不挂载), 不重踢排水腿。
     func smokeSeedDownloadQueue(_ tracks: [DemoTrack]) {

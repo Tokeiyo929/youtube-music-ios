@@ -97,6 +97,8 @@ struct CacheView: View {
                 // feat 291 下载失败清单与重试: 排水腿/批下载真实失败的落账面。
                 // 重试是建设性动作 (回队重下), 与清空/取消的破坏面不同, 不走
                 // 确认闸; 已有着落 (排队/落盘/在途) 的条目重试时一并摘出清单。
+                // feat 293 手动清除收口: 死链等不想再重试的条目可单条摘出或
+                // 一键清空, 清除只动会话级账面, 下次真实失败仍会重新落账。
                 if !player.downloadFailures.isEmpty {
                     Section {
                         ForEach(player.downloadFailures, id: \.mediaID) { track in
@@ -121,6 +123,11 @@ struct CacheView: View {
                                     Label("重新排队", systemImage: "arrow.clockwise")
                                 }
                                 .tint(.blue)
+                                Button(role: .destructive) {
+                                    player.removeDownloadFailure(track)
+                                } label: {
+                                    Label("不再重试", systemImage: "xmark")
+                                }
                             }
                         }
                         Button {
@@ -128,10 +135,15 @@ struct CacheView: View {
                         } label: {
                             Label("重试全部", systemImage: "arrow.clockwise")
                         }
+                        Button(role: .destructive) {
+                            player.clearDownloadFailures()
+                        } label: {
+                            Label("清空失败记录", systemImage: "trash")
+                        }
                     } header: {
                         Text("下载失败")
                     } footer: {
-                        Text("失败条目左滑可重新排队;重试时已在队列或已缓存的条目会自动移出。")
+                        Text("失败条目左滑可重新排队;重试时已在队列或已缓存的条目会自动移出。「不再重试」把条目摘出清单,清空后同曲目失败会重新记录。")
                     }
                 }
                 Section {

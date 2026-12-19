@@ -1513,9 +1513,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runDownloadFailureRetryProbe() }
         }, mergeDeleteGateProbe: {
             // 292-merge-delete-gate (feat 292 合并歌单删除确认) 尾窗:
-            // 291 承接链尾, finishSmoke 单点兜底随本窗 (store 域纯本地窗, 零网络腿)。
+            // finishSmoke 已移交 293 窗 (摘调用不是写注释, fa90ceb 判例)。
             print("HARNESS mergeDeleteGateProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runMergeDeleteGateProbe() }
+        }, failureManualClearProbe: {
+            // 293-failure-manual-clear (feat 293 下载失败清单手动清除) 尾窗:
+            // 292 承接链尾, finishSmoke 单点兜底随本窗 (纯 model 域本地窗, 零网络腿)。
+            print("HARNESS failureManualClearProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFailureManualClearProbe() }
         })
     }
 
@@ -12059,8 +12064,7 @@ extension MusicHomeView {
                 TestHarness.waitForAck("292-merge-delete-gate") { cont.resume() }
             }
             TestHarness.writeMarker(mode: "smoke", name: "292-merge-delete-gate-restored")
-            // 链尾 finishSmoke 随本窗 parking: 单点兜底 (284 判例链尾归属)。
-            TestHarness.finishSmoke()
+            // 链尾移交 293: parking 分支不再兜底 (fa90ceb 判例——摘调用)。
             return
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -12118,7 +12122,95 @@ extension MusicHomeView {
         print("HARNESS mergeDeleteGateProbe probe: restored count=\(player.playlists.count)/\(preCount) ok=\(restored)"); fflush(stdout)
         player.note("merge delete gate restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "292-merge-delete-gate-restored")
-        // 链尾 finishSmoke 单点兜底随本窗 (291 移交至此)。
+        // 链尾移交 293: finishSmoke 已摘 (fa90ceb 判例, 293 承接单点)。
+    }
+
+    /// 293-failure-manual-clear (feat 293 下载失败清单手动清除) 尾窗:
+    /// 292 承接链尾。纯 model 域免挂流窗——种子走 smokeSeedDownloadFailures
+    /// (291 同构 3 行合成失败, bvid "0" cid 1-3 零挂载), 三拍: 拍1 种 3 行
+    /// 存活; 拍2 removeDownloadFailure 单条摘出「不再重试」——恰剩两条、
+    /// 目标行蒸发、旁行无损; 拍3 clearDownloadFailures 整段清空——清单净
+    /// 零。还原种子 [] 幂等收尾 (失败清单不持久, 会话级账面)。门走 292
+    /// restored marker, parking 契约兜底。
+    func runFailureManualClearProbe() async {
+        print("HARNESS failureManualClearProbe: waiting for 292 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("292-merge-delete-gate-restored", retries: 7200) { cont.resume() }
+        }
+        // 跨 launch 残留净化 (291 同构): 失败清单净零起步。
+        player.smokeSeedDownloadFailures([])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let base = DemoTrack.bilibiliSample
+        let seedRows: [DemoTrack] = (1...3).map { i in
+            DemoTrack(title: "dfail" + ["one", "two", "three"][i - 1],
+                      artist: base.artist,
+                      artworkURL: base.artworkURL,
+                      lyrics: base.lyrics,
+                      bilibiliURL: base.bilibiliURL,
+                      bvid: "0", cid: UInt64(i),
+                      duration: base.duration,
+                      version: base.version,
+                      lyricsTranslation: base.lyricsTranslation)
+        }
+        player.smokeSeedDownloadFailures(seedRows)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let seededCount = player.downloadFailures.count
+        guard seededCount == 3 else {
+            // Parking contract (72 同构): a degenerate seed still owes the
+            // restored marker and, as chain tail, the finalizer.
+            player.smokeSeedDownloadFailures([])
+            player.note("failure manual clear probe seed short rows=\(seededCount)")
+            print("HARNESS failureManualClearProbe: seed short=\(seededCount), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "293-failure-manual-clear")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("293-failure-manual-clear") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "293-failure-manual-clear-restored")
+            // 链尾 finishSmoke 随本窗 parking: 单点兜底 (284 判例链尾归属)。
+            TestHarness.finishSmoke()
+            return
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 失败清单 3 行存活。
+        let seeded = player.downloadFailures.count == 3
+        print("HARNESS failureManualClearProbe probe: seed fails=\(player.downloadFailures.count) ok=\(seeded), writing marker"); fflush(stdout)
+        player.note("failure manual clear seed ok=" + String(seeded))
+        TestHarness.writeMarker(mode: "smoke", name: "293-failure-manual-clear")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("293-failure-manual-clear") { cont.resume() }
+        }
+        // 拍2: 单条摘出「不再重试」——恰剩两条, 目标行蒸发, 旁行无损。
+        player.removeDownloadFailure(seedRows[1])
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let remain = player.downloadFailures.map(\.title)
+        let singleOk = player.downloadFailures.count == 2
+            && !remain.contains("dfailtwo")
+            && remain.contains("dfailone")
+            && remain.contains("dfailthree")
+        print("HARNESS failureManualClearProbe probe: remove remain=\(remain.joined(separator: ",")) ok=\(singleOk), writing marker"); fflush(stdout)
+        player.note("failure manual clear remove ok=" + String(singleOk))
+        TestHarness.writeMarker(mode: "smoke", name: "293-failure-manual-clear-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("293-failure-manual-clear-2") { cont.resume() }
+        }
+        // 拍3: 整段清空——清单净零。
+        player.clearDownloadFailures()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cleared = player.downloadFailures.isEmpty
+        print("HARNESS failureManualClearProbe probe: clear fails=\(player.downloadFailures.count) ok=\(cleared), writing marker"); fflush(stdout)
+        player.note("failure manual clear wipe ok=" + String(cleared))
+        TestHarness.writeMarker(mode: "smoke", name: "293-failure-manual-clear-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("293-failure-manual-clear-3") { cont.resume() }
+        }
+        // 还原净零: 种子 [] 幂等收尾 (失败清单不持久, 会话级账面)。
+        // 收窗 → -restored marker + 链尾 finishSmoke 单点 (292 移交至此)。
+        player.smokeSeedDownloadFailures([])
+        let restored = player.downloadFailures.isEmpty
+        print("HARNESS failureManualClearProbe probe: restored fails=\(player.downloadFailures.count) ok=\(restored)"); fflush(stdout)
+        player.note("failure manual clear restored ok=" + String(restored))
+        TestHarness.writeMarker(mode: "smoke", name: "293-failure-manual-clear-restored")
+        // 链尾 finishSmoke 单点兜底随本窗 (292 移交至此)。
         TestHarness.finishSmoke()
     }
 
