@@ -1422,13 +1422,13 @@ struct SpaceVideosView: View {
         #if DEBUG
         if let seeded = TestHarness.harnessSpaceSeasons {
             seasonsHasMore = TestHarness.harnessSpaceSeasonsHasMore
-                ?? (seeded.count >= BiliDirect.SeasonShelfPlan.pageSize)
+                ?? (seeded.count >= BiliDirectClient.SeasonShelfPlan.pageSize)
             return seeded
         }
         #endif
         do {
             let rows = try await BiliDirectClient.shared.seasonsList(mid: mid)
-            let first = BiliDirect.SeasonShelfPlan.append(current: [], next: rows)
+            let first = BiliDirectClient.SeasonShelfPlan.append(current: [], next: rows)
             seasonsHasMore = first.hasMore
             return rows
         } catch {
@@ -1467,8 +1467,8 @@ struct SpaceVideosView: View {
     /// 翻页应用：plan 合并落货架/续页旗/页号。DEBUG 回报合并面（烟
     /// 窗判据走 seasonShelfReport 同一通道：完整 id 序 + hasMore 定谳）。
     private func applySeasonPage(next: [BiliSeasonSummary]) {
-        let plan = BiliDirect.SeasonShelfPlan.append(current: seasons, next: next,
-                                                     pageSize: BiliDirect.SeasonShelfPlan.pageSize)
+        let plan = BiliDirectClient.SeasonShelfPlan.append(current: seasons, next: next,
+                                                     pageSize: BiliDirectClient.SeasonShelfPlan.pageSize)
         seasons = plan.merged
         seasonsHasMore = plan.hasMore
         seasonPageNum += 1
