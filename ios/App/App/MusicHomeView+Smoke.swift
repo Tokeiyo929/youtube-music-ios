@@ -1472,10 +1472,15 @@ extension MusicHomeView {
             print("HARNESS cacheMeterProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCacheMeterProbe() }
         }, cacheWipeProbe: {
-            // 284-cache-wipe (feat 284 缓存清除二次确认) 尾窗: 283 承接链尾,
-            // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
+            // 284-cache-wipe (feat 284 缓存清除二次确认) 尾窗: 283 承接,
+            // finishSmoke 单点已移交 285 (本地种子零网络窗)。
             print("HARNESS cacheWipeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCacheWipeProbe() }
+        }, queueUndoTripleProbe: {
+            // 285-queue-undo (feat 285 队列三破坏动作可撤销) 尾窗: 284 承接链尾,
+            // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
+            print("HARNESS queueUndoTripleProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueUndoTripleProbe() }
         })
     }
 
@@ -11311,7 +11316,121 @@ extension MusicHomeView {
         let restored = player.presentedSheet == nil && player.pendingCacheWipe == nil && player.cacheBytesUsed == 0 && player.cacheQuotaChoice == .mb200
         player.note("cachewipe probe restored restored=" + String(restored) + " expected restored=true")
         TestHarness.writeMarker(mode: "smoke", name: "284-cache-wipe-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 283 移交 284。
+        // 链尾移交 285-queue-undo (摘调用不是写注释, fa90ceb 判例)。
+    }
+
+    /// 285-queue-undo (feat 285) 尾窗: 284 承接链尾。队列三破坏动作
+    /// (清待播/清已播/去重) 补 undoable 撤销对齐——263-queue-top 同构,
+    /// 一颗种子三拍: harnessSeedQueue 种 5 行免挂流队列 (playing=2,
+    /// played={0,1}, upcoming={3,4}), 拍1 clearUpNext 清 upcoming
+    /// (count 5→3, 撤销 pill 就地武装) → undo 复原; 拍2 clearPlayed 清
+    /// played 前缀 (count 5→3, 游标重映射 2→0, keepQueueRows 语义) →
+    /// undo 复原; 拍3 harnessSeedQueueWithDuplicate 重种 (row4=row0
+    /// mediaID 拷贝, 准入面拒重复行故只能种子造) 走 deduplicateQueue
+    /// (count 5→4 keep-first) → undo 复原。每拍动作→marker→undo→ack
+    /// 同 tick 串 (undo 5s 窗判据, 263 实测 ack 往返击穿教训); 还原走
+    /// harnessRestoreQueue 净零 (52 契约)。本体无网络腿。
+    func runQueueUndoTripleProbe() async {
+        // Serializes with 284's probe (two-gate handoff): the +3s dispatch
+        // fires while 284 still holds its ack, so this probe gates on 284's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS queueUndoTripleProbe probe: waiting for 284 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("284-cache-wipe-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
+        player.isQueuePresented = false
+        // 随机态残留防御 (264 同款): isShuffle 跨窗持久, 先条件拨关,
+        // played/upcoming 才在原序空间合同。
+        if player.isShuffle { player.toggleShuffle() }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preState = player.harnessSnapshotQueue()
+        print("HARNESS queueUndoTripleProbe probe: snapshot rows=\(player.queue.count), seeding 5-row queue"); fflush(stdout)
+        player.harnessSeedQueue()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let seededCids = player.queue.map(\.cid)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 拍1 clearUpNext: 清 upcoming {3,4}, 保留 {0,1,2}, 游标不动。
+        player.clearUpNext()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let order1 = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
+        let ok1 = order1 == [0, 1, 2] && player.queue.count == 3 && player.queueIndex == 2 && player.queueUndoOffer != nil
+        print("HARNESS queueUndoTripleProbe probe: clearUpNext order=\(order1) expected=[0, 1, 2] count=\(player.queue.count) expected=3 index=\(player.queueIndex) expected=2 armed=\(player.queueUndoOffer != nil) ok=\(ok1), writing marker"); fflush(stdout)
+        player.note("queue undo probe clearUpNext count=" + String(player.queue.count) + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "285-queue-undo")
+        // undo 落 5s 窗内 (undoDismissal 过期 Task, 263 判例): 先撤销再等 ack。
+        let undone1 = player.undoQueueChange()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("285-queue-undo") { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let order1b = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
+        let ok1b = undone1 && order1b == [0, 1, 2, 3, 4] && player.queue.count == 5 && player.queueIndex == 2 && player.queueUndoOffer == nil
+        print("HARNESS queueUndoTripleProbe probe: undo1=\(undone1) order=\(order1b) expected=[0, 1, 2, 3, 4] count=\(player.queue.count) index=\(player.queueIndex) ok=\(ok1b), writing marker"); fflush(stdout)
+        player.note("queue undo probe clearUpNext undone ok=" + String(ok1b))
+        TestHarness.writeMarker(mode: "smoke", name: "285-queue-undo-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("285-queue-undo-2") { cont.resume() }
+        }
+        // 拍2 clearPlayed: 清 played 前缀 {0,1}, 保留 {2,3,4}, 游标经
+        // keepQueueRows 重映射 2→0。
+        player.clearPlayed()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let order2 = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
+        let ok2 = order2 == [2, 3, 4] && player.queue.count == 3 && player.queueIndex == 0 && player.queueUndoOffer != nil
+        print("HARNESS queueUndoTripleProbe probe: clearPlayed order=\(order2) expected=[2, 3, 4] count=\(player.queue.count) expected=3 index=\(player.queueIndex) expected=0 armed=\(player.queueUndoOffer != nil) ok=\(ok2), writing marker"); fflush(stdout)
+        player.note("queue undo probe clearPlayed count=" + String(player.queue.count) + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "285-queue-clearplayed")
+        let undone2 = player.undoQueueChange()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("285-queue-clearplayed") { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let order2b = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
+        let ok2b = undone2 && order2b == [0, 1, 2, 3, 4] && player.queue.count == 5 && player.queueIndex == 2 && player.queueUndoOffer == nil
+        print("HARNESS queueUndoTripleProbe probe: undo2=\(undone2) order=\(order2b) expected=[0, 1, 2, 3, 4] count=\(player.queue.count) index=\(player.queueIndex) ok=\(ok2b), writing marker"); fflush(stdout)
+        player.note("queue undo probe clearPlayed undone ok=" + String(ok2b))
+        TestHarness.writeMarker(mode: "smoke", name: "285-queue-clearplayed-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("285-queue-clearplayed-2") { cont.resume() }
+        }
+        // 拍3 deduplicateQueue: 重种 row4=row0 拷贝 (准入面拒重复行,
+        // 重复只能种子造), keep-first 去重剔 index 4, 游标不动。
+        player.harnessSeedQueueWithDuplicate()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.deduplicateQueue()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let order3 = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
+        let ok3 = order3 == [0, 1, 2, 3] && player.queue.count == 4 && player.queueIndex == 2 && player.queueUndoOffer != nil
+        print("HARNESS queueUndoTripleProbe probe: dedupe order=\(order3) expected=[0, 1, 2, 3] count=\(player.queue.count) expected=4 index=\(player.queueIndex) expected=2 armed=\(player.queueUndoOffer != nil) ok=\(ok3), writing marker"); fflush(stdout)
+        player.note("queue undo probe dedupe count=" + String(player.queue.count) + " ok=" + String(ok3))
+        TestHarness.writeMarker(mode: "smoke", name: "285-queue-dedupe")
+        let undone3 = player.undoQueueChange()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("285-queue-dedupe") { cont.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let order3b = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
+        let ok3b = undone3 && order3b == [0, 1, 2, 3, 0] && player.queue.count == 5 && player.queueIndex == 2 && player.queueUndoOffer == nil
+        print("HARNESS queueUndoTripleProbe probe: undo3=\(undone3) order=\(order3b) expected=[0, 1, 2, 3, 0] count=\(player.queue.count) index=\(player.queueIndex) ok=\(ok3b), writing marker"); fflush(stdout)
+        player.note("queue undo probe dedupe undone ok=" + String(ok3b))
+        TestHarness.writeMarker(mode: "smoke", name: "285-queue-dedupe-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("285-queue-dedupe-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet → harnessRestoreQueue 写回预态 (52 契约)。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = player.isQueuePresented == false && player.queueUndoOffer == nil
+            && player.queue.count == (preState.rows as? [DemoTrack])?.count
+        print("HARNESS queueUndoTripleProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) ok=\(restored)"); fflush(stdout)
+        player.note("queue undo probe restored ok=" + String(restored))
+        TestHarness.writeMarker(mode: "smoke", name: "285-queue-undo-restored")
+        // 链尾 finishSmoke: 单点兜底随本窗 (284 移交至此)。
         TestHarness.finishSmoke()
     }
 

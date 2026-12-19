@@ -1216,7 +1216,7 @@ final class MusicPlayerModel {
         let upcoming = Set(playbackOrder.upcoming)
         guard !upcoming.isEmpty else { return }
         trimQueue(keeping: queue.indices.filter { !upcoming.contains($0) },
-                  message: "已清除 \(upcoming.count) 首待播曲目")
+                  message: "已清除 \(upcoming.count) 首待播曲目", undoable: true)
     }
 
     @discardableResult
@@ -1224,7 +1224,7 @@ final class MusicPlayerModel {
         let played = Set(playbackOrder.played)
         guard !played.isEmpty else { return nil }
         let message = "已移出 \(played.count) 首已播曲目"
-        trimQueue(keeping: queue.indices.filter { !played.contains($0) }, message: message)
+        trimQueue(keeping: queue.indices.filter { !played.contains($0) }, message: message, undoable: true)
         return message
     }
 
@@ -2839,7 +2839,7 @@ final class MusicPlayerModel {
             return nil
         }
         let message = PlaybackState.deduplicationToast(count: plan.count)
-        trimQueue(keeping: queue.indices.filter { !plan.contains($0) }, message: message)
+        trimQueue(keeping: queue.indices.filter { !plan.contains($0) }, message: message, undoable: true)
         return message
     }
 
@@ -4891,6 +4891,33 @@ final class MusicPlayerModel {
         replaceQueue(with: rows, at: 2)
         seedFixtureLibrary()
         print("HARNESS queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
+    /// Test-only queue seeding for 285-queue-undo: the same five-row cursor-2
+    /// shape as harnessSeedQueue, but row 4 is an exact mediaID copy of row 0
+    /// (same bvid+cid) so deduplicateQueue has a keep-first plan. replaceQueue
+    /// is private by design — the admission face (appendToQueue) refuses
+    /// duplicate mediaIDs, so a duplicate can only enter through a seed.
+    func harnessSeedQueueWithDuplicate() {
+        let base = DemoTrack.bilibiliSample
+        var rows = (0..<5).map { i -> DemoTrack in
+            DemoTrack(
+                title: "row\(i)",
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid + UInt64(i * 100),
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        rows[4] = rows[0]
+        replaceQueue(with: rows, at: 2)
+        seedFixtureLibrary()
+        print("HARNESS queue dup seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
     /// Test-only queue seeding for 62-shuffle-all: plants six rows sharing
