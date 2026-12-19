@@ -1426,6 +1426,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
             print("HARNESS homeFeedRefreshProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHomeFeedRefreshProbe() }
+        }, downloadQueueProbe: {
+            // 275-download-queue (feat 275 下载队列管理) 尾窗: 274 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
+            print("HARNESS downloadQueueProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDownloadQueueProbe() }
         })
     }
 
@@ -10423,7 +10428,72 @@ extension MusicHomeView {
         print("HARNESS homeFeedRefreshProbe probe: restored mix=\(player.mixReshuffles) expected=\(preMix) rolls=\(player.supermixRolls) expected=\(preRolls)"); fflush(stdout)
         player.note("home feed refresh probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "274-home-refresh-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 273 移交 274。
+    }
+
+    /// 275-download-queue (feat 275 下载队列管理) 尾窗: 274 承接链尾。
+    /// 净零双拍——CacheView 下载队列节的查看/取消/暂停面: smokeSeedDownloadQueue
+    /// 种 3 行合成队列 (bvid=0/cid 1..3, 曲名 ASCII, 排水循环不踢——种子只写
+    /// smartQueue 不 kick), 开缓存管理页 sheet (isCacheManagerPresented 呈现,
+    /// 免挂流契约零网络腿), 拍1 cancelQueuedDownload 首行判 count==2 且
+    /// diagnostics 含 cancelled note, 拍2 setDownloadQueuePaused(true) 判旗+
+    /// diagnostics 含 paused note; 还原净零=clearDownloadQueue 先清空再
+    /// setDownloadQueuePaused(false)——顺序关键: unpause 时队列已空,
+    /// shouldResumeDownloadQueue 的 queueCount>0 门不过, 排水循环零踢
+    /// (反序会把队列交给真排水腿), 关 sheet; finishSmoke 单点兜底随本窗。
+    func runDownloadQueueProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("274-home-refresh-restored", retries: 7200) { cont.resume() }
+        }
+        // 残余呈现防御: 系列窗卸载面竞态时顶住 sheet 栈。
+        player.presentedSheet = nil
+        let base = DemoTrack.bilibiliSample
+        let seedRows: [DemoTrack] = (1...3).map { i in
+            DemoTrack(title: i == 1 ? "dlone" : (i == 2 ? "dltwo" : "dlthree"),
+                      artist: base.artist,
+                      artworkURL: base.artworkURL,
+                      lyrics: base.lyrics,
+                      bilibiliURL: base.bilibiliURL,
+                      bvid: "0", cid: UInt64(i),
+                      duration: base.duration,
+                      version: base.version,
+                      lyricsTranslation: base.lyricsTranslation)
+        }
+        player.smokeSeedDownloadQueue(seedRows)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        // 拍1: 取消首行排队, 队列 3→2。
+        if !player.downloadQueue.isEmpty { player.cancelQueuedDownload(player.downloadQueue[0]) }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let ok1 = player.downloadQueue.count == 2
+            && player.diagnostics.contains("download queue cancelled")
+        print("HARNESS downloadQueueProbe probe: cancelled=\(ok1), writing marker"); fflush(stdout)
+        player.note("download queue probe cancelled=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "275-download-queue")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("275-download-queue") { cont.resume() }
+        }
+        // 拍2: 暂停队列, 旗立+note 上诊断栏, 行数不动。
+        player.setDownloadQueuePaused(true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let ok2 = player.isDownloadQueuePaused && player.downloadQueue.count == 2
+            && player.diagnostics.contains("download queue paused=true")
+        print("HARNESS downloadQueueProbe probe: paused=\(ok2), writing marker"); fflush(stdout)
+        player.note("download queue probe paused=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "275-download-queue-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("275-download-queue-2") { cont.resume() }
+        }
+        // 还原净零: 先清空队列再关暂停旗——unpause 时队列已空,
+        // shouldResumeDownloadQueue 的 queueCount>0 门不过, 排水零踢。
+        player.clearDownloadQueue()
+        player.setDownloadQueuePaused(false)
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        print("HARNESS downloadQueueProbe probe: restored queue=\(player.downloadQueue.count) paused=\(player.isDownloadQueuePaused)"); fflush(stdout)
+        player.note("download queue probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "275-download-queue-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 274 移交 275。
         TestHarness.finishSmoke()
     }
 

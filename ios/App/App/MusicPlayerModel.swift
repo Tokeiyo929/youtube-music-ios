@@ -3733,6 +3733,8 @@ final class MusicPlayerModel {
     private let audioCache = AudioCache()
     private var precacheTask: Task<Void, Never>?
     private var smartQueue: [DemoTrack] = []
+    // feat 275 下载队列暂停旗, 住类体——extension 不容存储属性(272/273 慢性红链判例)
+    private var downloadQueuePaused = false
 
     var cacheBytesUsed: Int { audioCache.bytes }
     var cachedTracks: [StreamCache.TrackSummary] { audioCache.tracks }
@@ -3949,10 +3951,11 @@ final class MusicPlayerModel {
     }
 
     private func startSmartDownloadsIfAllowed() {
-        guard precacheTask == nil, !smartQueue.isEmpty, smartDownloadsAllowed else { return }
+        guard precacheTask == nil, !smartQueue.isEmpty, smartDownloadsAllowed, !downloadQueuePaused else { return }
         precacheTask = Task {
             defer { if !Task.isCancelled { precacheTask = nil } }
-            while !Task.isCancelled, !smartQueue.isEmpty, smartDownloadsAllowed {
+            // feat 275 暂停即让 while 在条目间自然退出(不杀在途下载), 恢复由 setDownloadQueuePaused 重踢。
+            while !Task.isCancelled, !smartQueue.isEmpty, smartDownloadsAllowed, !downloadQueuePaused {
                 let item = smartQueue.removeFirst()
                 guard likedBvids.contains(item.bvid), !audioCache.contains(item) else { continue }
                 _ = await downloadAudio(for: item)
@@ -3986,6 +3989,50 @@ final class MusicPlayerModel {
             showAppendToast("\(label)\(status)")
         }
     }
+
+    // MARK: feat 275 下载队列管理 (查看/取消/暂停)
+
+    /// 待下载队列的只读面, CacheView 下载队列节消费。
+    var downloadQueue: [DemoTrack] { smartQueue }
+    var isDownloadQueuePaused: Bool { downloadQueuePaused }
+
+    /// 暂停/恢复下载队列: 暂停让排水循环在条目间自然退出, 恢复经纯函数三门重踢。
+    func setDownloadQueuePaused(_ on: Bool) {
+        guard on != downloadQueuePaused else { return }
+        downloadQueuePaused = on
+        note("download queue paused=\(on)")
+        if !on {
+            if StreamCache.shouldResumeDownloadQueue(queueCount: smartQueue.count,
+                                                     paused: downloadQueuePaused,
+                                                     allowed: smartDownloadsAllowed) {
+                startSmartDownloadsIfAllowed()
+            }
+        }
+    }
+
+    /// 取消单条排队(只摘队列, 不动已落盘缓存与在途下载)。
+    func cancelQueuedDownload(_ track: DemoTrack) {
+        let before = smartQueue.count
+        smartQueue.removeAll { $0.mediaID == track.mediaID }
+        if smartQueue.count != before {
+            note("download queue cancelled \(track.title)")
+        }
+    }
+
+    /// 清空整个待下载队列。
+    func clearDownloadQueue() {
+        guard !smartQueue.isEmpty else { return }
+        smartQueue.removeAll()
+        note("download queue cleared")
+    }
+
+    #if DEBUG
+    /// 烟测种子: 直写队列绕过 cid!=0 过滤(种子 bvid "0"/cid 0 永不挂载), 不重踢排水腿。
+    func smokeSeedDownloadQueue(_ tracks: [DemoTrack]) {
+        smartQueue = tracks
+        downloadQueuePaused = false
+    }
+    #endif
 
     /// Capture the generation at tap time, before the first task is scheduled.
     func downloadTracks(_ selection: [DemoTrack], completion: @escaping () -> Void = {}) {

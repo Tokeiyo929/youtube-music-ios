@@ -33,6 +33,50 @@ struct CacheView: View {
                         }
                     }
                 }
+                // feat 275 下载队列管理: 智能下载待下队列的查看/取消/暂停/清空面。
+                // 队列空时不渲染整节, 已在途下载不在此列(isDownloading 面)。
+                if !player.downloadQueue.isEmpty {
+                    Section {
+                        ForEach(player.downloadQueue) { track in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(player.displayName(for: track))
+                                        .lineLimit(2)
+                                    Text(track.artist.isEmpty ? track.bvid : track.artist)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                Text(player.isDownloadQueuePaused ? "已暂停" : "等待中")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 44)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    player.cancelQueuedDownload(track)
+                                } label: {
+                                    Label("取消下载", systemImage: "xmark")
+                                }
+                            }
+                        }
+                        Button(role: .destructive) {
+                            player.clearDownloadQueue()
+                        } label: {
+                            Label("清空队列", systemImage: "trash")
+                        }
+                        Toggle(isOn: Binding(
+                            get: { player.isDownloadQueuePaused },
+                            set: { player.setDownloadQueuePaused($0) }
+                        )) {
+                            Text("暂停下载")
+                        }
+                    } header: {
+                        Text("下载队列")
+                    } footer: {
+                        Text("左滑取消单条排队;暂停只停在队列,不影响正在下载的曲目。")
+                    }
+                }
                 Section {
                     Picker("缓存上限", selection: Binding(
                         get: { player.cacheQuotaChoice },

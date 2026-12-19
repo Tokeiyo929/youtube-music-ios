@@ -90,6 +90,12 @@ enum StreamCache {
         return order
     }
 
+    /// feat 275 队列暂停后恢复的纯函数门: 队列非空、未暂停且智能下载仍被允许才重踢排水循环。
+    /// Three gates must all pass; the caller re-kicks the drain loop on true.
+    static func shouldResumeDownloadQueue(queueCount: Int, paused: Bool, allowed: Bool) -> Bool {
+        !paused && allowed && queueCount > 0
+    }
+
     /// feat 222 下载完成通知文案: 批下载收尾的人话 body, 与前台 toast 同一
     /// 真源——通知与 toast 不会漂移成两套措辞。零完成(失败面)返回 nil 留给
     /// 调用侧, 成功与部分成功面由纯函数出文案: 单行全成带题名, 多行全成

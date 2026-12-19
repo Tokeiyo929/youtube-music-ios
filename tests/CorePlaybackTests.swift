@@ -158,6 +158,7 @@ struct CorePlaybackTests {
         playlistPageReorderChecks()
         playlistGridColumnsChecks()
         smartDownloadPlanChecks()
+        downloadQueueResumeChecks()
         downloadNotifyBodyChecks()
         orphanCacheBvidsChecks()
         lyricsSearchChecks()
@@ -2687,6 +2688,26 @@ struct CorePlaybackTests {
         suite.removeObject(forKey: LocalSmartDownloadsStore.storageKey)
         precondition(LocalSmartDownloadsStore.isEnabled(defaults: suite), "re-reading an absent key reads as on again")
         UserDefaults().removePersistentDomain(forName: suiteName)
+    }
+
+    /// feat 275 队列恢复门逐规则钉: 三门各自独立拦, 全过才放行重踢排水循环。
+    static func downloadQueueResumeChecks() {
+        precondition(
+            StreamCache.shouldResumeDownloadQueue(queueCount: 2, paused: true, allowed: true) == false,
+            "a paused queue never re-kicks"
+        )
+        precondition(
+            StreamCache.shouldResumeDownloadQueue(queueCount: 2, paused: false, allowed: false) == false,
+            "resume still honors the smart-download gate"
+        )
+        precondition(
+            StreamCache.shouldResumeDownloadQueue(queueCount: 0, paused: false, allowed: true) == false,
+            "an empty queue has nothing to resume"
+        )
+        precondition(
+            StreamCache.shouldResumeDownloadQueue(queueCount: 1, paused: false, allowed: true) == true,
+            "all three gates passing re-kicks the drain loop"
+        )
     }
 
     static func downloadNotifyBodyChecks() {
