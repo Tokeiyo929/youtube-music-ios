@@ -11048,7 +11048,7 @@ extension MusicHomeView {
         let hitTrack = DemoTrack(title: "probe cache hit", artist: base.artist, artworkURL: base.artworkURL,
                                  lyrics: [], bilibiliURL: base.bilibiliURL, bvid: "BV1probeLyr01",
                                  cid: 281_001, duration: base.duration, version: base.version,
-                                 lyricsTranslation: nil)
+                                 lyricsTranslation: [])
         print("HARNESS lyricsCacheProbe: beat1 seeding full payload, switching track"); fflush(stdout)
         player.harnessShowTrack(hitTrack)
         await player.loadSubtitlesIfNeeded()
@@ -11077,7 +11077,7 @@ extension MusicHomeView {
         let ccTrack = DemoTrack(title: "probe cache cc", artist: base.artist, artworkURL: base.artworkURL,
                                 lyrics: [], bilibiliURL: base.bilibiliURL, bvid: "BV1probeLyr02",
                                 cid: 281_002, duration: base.duration, version: base.version,
-                                lyricsTranslation: nil)
+                                lyricsTranslation: [])
         print("HARNESS lyricsCacheProbe: beat2 seeding cues-only payload"); fflush(stdout)
         player.harnessShowTrack(ccTrack)
         await player.loadSubtitlesIfNeeded()
