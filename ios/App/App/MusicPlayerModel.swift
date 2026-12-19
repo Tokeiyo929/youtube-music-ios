@@ -6668,6 +6668,26 @@ extension MusicPlayerModel {
                       lyrics: [], bilibiliURL: url, bvid: "\(id)-\(part)", cid: 0,
                       duration: 0, version: "", lyricsTranslation: [])
         }
+        // Run 50450097495 (three red runs, one fingerprint: track=id-2,
+        // item=nil, progress=0, paused): every advance target here shares
+        // cid 0, and play(at:) runs startPlayback() before requestStreams,
+        // so on each advance prepareTrack tears the item down
+        // (needsStream=true) and the cid gate calls failPlayback() with
+        // shouldAdvance already true — the failure-advance cascade walks
+        // the edited queue to the end-of-queue stop. Seed the two advance
+        // targets through StreamCache instead: a cache hit mounts a real
+        // item inside prepareTrack, needsStream stays false, and
+        // requestStreams returns nil before the cid gate, so the advance
+        // runs on the production natural-end path. The f0 mount below
+        // stays a direct replaceItem so the seek/scrub checks keep
+        // exercising the timestamp machinery.
+        let cacheSeeds = [fixture[1], fixture[2]].map {
+            StreamCache.fileURL(for: $0.bvid, cid: $0.cid, kind: "audio")
+        }
+        for seed in cacheSeeds {
+            try? FileManager.default.copyItem(at: url, to: seed)
+        }
+        defer { for seed in cacheSeeds { try? FileManager.default.removeItem(at: seed) } }
         repeatMode = .off
         isShuffle = false
         isRadioOn = false
