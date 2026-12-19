@@ -33,7 +33,8 @@ struct CacheView: View {
             PlaybackState.CacheListRow(
                 id: summary.id,
                 title: cacheRowTitle(summary),
-                bytes: summary.bytes
+                bytes: summary.bytes,
+                modified: summary.modified
             )
         }
         let list = PlaybackState.cacheListPlan(rows, query: player.cacheSearchQuery, sort: player.cacheSortMode)
@@ -114,178 +115,11 @@ struct CacheView: View {
                         }
                     }
                 }
-                if summaries.isEmpty {
-                    ContentUnavailableView("还没有缓存", systemImage: "arrow.down.circle")
-                        .listRowSeparator(.hidden)
-                } else if listPlan.isEmpty {
-                    // feat 296 查询无命中的空态 (294 喜欢页搜索同构)。
-                    ContentUnavailableView("没有匹配的缓存", systemImage: "magnifyingglass")
-                        .listRowSeparator(.hidden)
-                } else {
-                    Section {
-                        ForEach(listPlan) { summary in
-                            let id = summary.id
-                            let track = player.libraryTrack(bvid: id.bvid, cid: id.cid)
-                            let measured = loudness[LocalLoudnessStore.key(bvid: id.bvid, cid: id.cid)]
-                            HStack {
-                                if isSelecting {
-                                    Image(systemName: selection.contains(id) ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selection.contains(id) ? Color.accentColor : Color.secondary)
-                                }
-                                cacheRow(summary, track: track, loudness: measured,
-                                         isOrphan: orphanBvids.contains(id.bvid))
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture { toggleSelection(id) }
-                        }
-                        if isSelecting {
-                            Button(role: .destructive) {
-                                player.beginCacheSelectionDelete(checked)
-                            } label: {
-                                Label("删除所选缓存 (\(checked.count))", systemImage: "trash")
-                            }
-                            .disabled(checked.isEmpty)
-                        }
-                    } header: {
-                        HStack {
-                            Text("\(summaries.count) 首")
-                            Spacer()
-                            Text(StreamCache.formattedSize(player.cacheBytesUsed))
-                                .monospacedDigit()
-                        }
-                    }
-                }
-                // feat 275 下载队列管理: 智能下载待下队列的查看/取消/暂停/清空面。
-                // 队列空时不渲染整节, 已在途下载不在此列(isDownloading 面)。
-                if !player.downloadQueue.isEmpty {
-                    Section {
-                        ForEach(player.downloadQueue, id: \.mediaID) { track in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(player.displayName(for: track))
-                                        .lineLimit(2)
-                                    Text(track.artist.isEmpty ? track.bvid : track.artist)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 8)
-                                Text(player.isDownloadQueuePaused ? "已暂停" : "等待中")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(minHeight: 44)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    player.cancelQueuedDownload(track)
-                                } label: {
-                                    Label("取消下载", systemImage: "xmark")
-                                }
-                            }
-                        }
-                        Button(role: .destructive) {
-                            player.beginDownloadQueueClear()
-                        } label: {
-                            Label("清空队列", systemImage: "trash")
-                        }
-                        Toggle(isOn: Binding(
-                            get: { player.isDownloadQueuePaused },
-                            set: { player.setDownloadQueuePaused($0) }
-                        )) {
-                            Text("暂停下载")
-                        }
-                    } header: {
-                        Text("下载队列")
-                    } footer: {
-                        Text("左滑取消单条排队;暂停只停在队列,不影响正在下载的曲目。")
-                    }
-                }
-                // feat 291 下载失败清单与重试: 排水腿/批下载真实失败的落账面。
-                // 重试是建设性动作 (回队重下), 与清空/取消的破坏面不同, 不走
-                // 确认闸; 已有着落 (排队/落盘/在途) 的条目重试时一并摘出清单。
-                // feat 293 手动清除收口: 死链等不想再重试的条目可单条摘出或
-                // 一键清空, 清除只动会话级账面, 下次真实失败仍会重新落账。
-                if !player.downloadFailures.isEmpty {
-                    Section {
-                        ForEach(player.downloadFailures, id: \.mediaID) { track in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(player.displayName(for: track))
-                                        .lineLimit(2)
-                                    Text(track.artist.isEmpty ? track.bvid : track.artist)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 8)
-                                Text("下载失败")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(minHeight: 44)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button {
-                                    player.retryFailedDownload(track)
-                                } label: {
-                                    Label("重新排队", systemImage: "arrow.clockwise")
-                                }
-                                .tint(.blue)
-                                Button(role: .destructive) {
-                                    player.removeDownloadFailure(track)
-                                } label: {
-                                    Label("不再重试", systemImage: "xmark")
-                                }
-                            }
-                        }
-                        Button {
-                            player.retryFailedDownloads()
-                        } label: {
-                            Label("重试全部", systemImage: "arrow.clockwise")
-                        }
-                        Button(role: .destructive) {
-                            player.clearDownloadFailures()
-                        } label: {
-                            Label("清空失败记录", systemImage: "trash")
-                        }
-                    } header: {
-                        Text("下载失败")
-                    } footer: {
-                        Text("失败条目左滑可重新排队;重试时已在队列或已缓存的条目会自动移出。「不再重试」把条目摘出清单,清空后同曲目失败会重新记录。")
-                    }
-                }
-                Section {
-                    Picker("缓存上限", selection: Binding(
-                        get: { player.cacheQuotaChoice },
-                        set: { player.setCacheQuota($0) }
-                    )) {
-                        ForEach(CacheQuotaChoice.allCases) { choice in
-                            Text(choice.label).tag(choice)
-                        }
-                    }
-                } header: {
-                    Text("缓存上限")
-                } footer: {
-                    Text("超出上限时从最旧开始自动清理。")
-                }
-                Section {
-                    // Download quality (feat 154, YTM's download quality
-                    // setting): an own ladder under the streaming menu.
-                    // nil keeps new caches riding the streaming tier, so
-                    // the default stays byte-identical to the old resolver.
-                    Picker("下载音质", selection: Binding(
-                        // 镜像属性非直读 store (149 教训): setDownloadQuality
-                        // 只动属性, didSet 才写 store, 直读会漏重渲染。
-                        get: { player.downloadQualityTier },
-                        set: { player.setDownloadQuality($0) }
-                    )) {
-                        Text("跟随流媒体音质").tag(nil as Int?)
-                        ForEach(DownloadQualityPlan.audioLadder, id: \.self) { tier in
-                            Text(BilibiliStreamResolver.audioLabel(for: tier) ?? "\(tier)").tag(tier as Int?)
-                        }
-                    }
-                } header: {
-                    Text("下载音质")
-                } footer: {
-                    Text("固定档位后,新缓存一律按该档下载;未固定时跟随当前流媒体音质。")
-                }
+                cacheListSection(listPlan: listPlan, loudness: loudness,
+                                 orphanBvids: orphanBvids, checked: checked)
+                downloadQueueSection
+                downloadFailuresSection
+                settingsSections
             }
             .listStyle(.plain)
             .navigationTitle("离线缓存")
@@ -293,58 +127,13 @@ struct CacheView: View {
             .toolbar {
                 // feat 295 多选入口/退场: 与行左滑删除同族的批量面入口。
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(isSelecting ? "退出多选" : "多选") {
-                        if isSelecting {
-                            exitSelection()
-                        } else {
-                            isSelecting = true
-                        }
-                    }
+                    selectionToolbarButton
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    // feat 297 缓存页播放全部/随机播放: playHistoryAll 同族,
-                    // 只吃 cachePlaybackPlan 折出的可解析队列, 随机档复用
-                    // playTracks 既有随机面; 可解析队列为空时禁用 (孤儿缓存
-                    // 只有管理面没有播放面)。
-                    Menu {
-                        Button {
-                            Task { await player.playCachedAll(queueTracks, shuffle: false) }
-                        } label: {
-                            Label("播放全部", systemImage: "play.circle")
-                        }
-                        .disabled(queueTracks.isEmpty)
-                        Button {
-                            Task { await player.playCachedAll(queueTracks, shuffle: true) }
-                        } label: {
-                            Label("随机播放全部", systemImage: "shuffle")
-                        }
-                        .disabled(queueTracks.isEmpty)
-                    } label: {
-                        Image(systemName: "play.circle")
-                    }
-                    .disabled(queueTracks.isEmpty)
-                    .accessibilityLabel("播放缓存")
+                    cachePlaybackMenu(queueTracks)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        // feat 284 破坏性倒挂修复: 菜单项只挂起确认闸, 真正
-                        // 的清理在确认键触发 (confirmCacheWipe)。
-                        Button(role: .destructive) {
-                            player.beginCacheWipe(.orphans)
-                        } label: {
-                            Label("清理孤儿缓存", systemImage: "sparkles")
-                        }
-                        .disabled(orphanBvids.isEmpty)
-                        Button(role: .destructive) {
-                            player.beginCacheWipe(.all)
-                        } label: {
-                            Label("清除缓存", systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .disabled(!player.canClearCache)
-                    .accessibilityLabel("缓存操作")
+                    cacheWipeMenu(orphanBvids)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
@@ -363,88 +152,266 @@ struct CacheView: View {
             }
             // feat 284 二次确认弹窗: 标题/文案走 CacheWipePrompt 纯函数,
             // 计数与大小同菜单口径 (全部=曲库行数+总字节, 孤儿=孤儿集)。
-            // isPresented 绑 pendingCacheWipe != nil, 取消经 cancelCacheWipe
-            // 回 nil, 不动任何文件。
-            .confirmationDialog(
-                Text(player.pendingCacheWipe.map {
-                    PlaybackState.CacheWipePrompt.confirmTitle(
-                        kind: $0,
-                        count: $0 == .all ? summaries.count : orphanBvids.count)
-                } ?? ""),
-                isPresented: Binding(
-                    get: { player.pendingCacheWipe != nil },
-                    set: { if !$0 { player.cancelCacheWipe() } }
-                ),
-                titleVisibility: .visible
-            ) {
-                if let kind = player.pendingCacheWipe {
-                    Button(role: .destructive) {
-                        player.confirmCacheWipe()
-                    } label: {
-                        Text(PlaybackState.CacheWipePrompt.actionLabel(kind: kind))
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                if let kind = player.pendingCacheWipe {
-                    Text(PlaybackState.CacheWipePrompt.confirmMessage(
-                        kind: kind,
-                        usedLabel: kind == .all ? StreamCache.formattedSize(player.cacheBytesUsed) : nil,
-                        count: kind == .all ? summaries.count : orphanBvids.count))
-                }
-            }
+            .cacheWipeDialog(player: player, summariesCount: summaries.count,
+                             orphanBvids: orphanBvids)
             // feat 290 清空下载队列二次确认弹窗: 标题/文案走
             // DownloadQueueClearPrompt 纯函数, 计数同菜单口径 (整段排队数)。
-            // isPresented 绑 pendingDownloadQueueClear, 取消经
-            // cancelDownloadQueueClear 回 false, 不动任何排队条目。
-            .confirmationDialog(
-                Text(player.pendingDownloadQueueClear
-                    ? PlaybackState.DownloadQueueClearPrompt.confirmTitle() : ""),
-                isPresented: Binding(
-                    get: { player.pendingDownloadQueueClear },
-                    set: { if !$0 { player.cancelDownloadQueueClear() } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button(role: .destructive) {
-                    player.confirmDownloadQueueClear()
-                } label: {
-                    Text(PlaybackState.DownloadQueueClearPrompt.actionLabel())
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text(PlaybackState.DownloadQueueClearPrompt.confirmMessage(
-                    count: player.downloadQueue.count))
-            }
+            .downloadQueueClearDialog(player: player)
             // feat 295 批量删除二次确认弹窗: 标题/文案走
             // CacheSelectionDeletePrompt 纯函数, 口径=在盘的选中键数
-            // (begin 挂闸时已过计划)。isPresented 绑
-            // pendingCacheSelectionDelete != nil, 取消经
-            // cancelCacheSelectionDelete 回 nil 不动任何文件。
-            .confirmationDialog(
-                Text(player.pendingCacheSelectionDelete.map {
-                    PlaybackState.CacheSelectionDeletePrompt.confirmTitle(count: $0.count)
-                } ?? ""),
-                isPresented: Binding(
-                    get: { player.pendingCacheSelectionDelete != nil },
-                    set: { if !$0 { player.cancelCacheSelectionDelete() } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button(role: .destructive) {
-                    player.confirmCacheSelectionDelete()
-                    exitSelection()
-                } label: {
-                    Text(PlaybackState.CacheSelectionDeletePrompt.actionLabel())
+            // (begin 挂闸时已过计划)。
+            .cacheSelectionDeleteDialog(player: player, onConfirmed: exitSelection)
+        }
+        .appColorScheme()
+    }
+
+    // MARK: - body 拆梯 (CacheView:49:25 type-check 悬崖实证, run
+    // 50513270075): 296/297 两轮把 body 长到单表达式超时。每段独立
+    // 表达式逐段过检查器; 段内只吃 player/@State/入参, 不偷看 body 局部。
+
+    /// 主清单节: 空态两形 (无缓存 / 查询无命中) + 行列表 + 多选删除键。
+    @ViewBuilder private func cacheListSection(listPlan: [PlaybackState.CacheListRow], loudness: [String: Double],
+                                               orphanBvids: Set<String>, checked: [StreamCache.TrackID]) -> some View {
+        if player.cachedTracks.isEmpty {
+            ContentUnavailableView("还没有缓存", systemImage: "arrow.down.circle")
+                .listRowSeparator(.hidden)
+        } else if listPlan.isEmpty {
+            // feat 296 查询无命中的空态 (294 喜欢页搜索同构)。
+            ContentUnavailableView("没有匹配的缓存", systemImage: "magnifyingglass")
+                .listRowSeparator(.hidden)
+        } else {
+            Section {
+                ForEach(listPlan) { summary in
+                    let id = summary.id
+                    let track = player.libraryTrack(bvid: id.bvid, cid: id.cid)
+                    let measured = loudness[LocalLoudnessStore.key(bvid: id.bvid, cid: id.cid)]
+                    HStack {
+                        if isSelecting {
+                            Image(systemName: selection.contains(id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selection.contains(id) ? Color.accentColor : Color.secondary)
+                        }
+                        cacheRow(summary, track: track, loudness: measured,
+                                 isOrphan: orphanBvids.contains(id.bvid))
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { toggleSelection(id) }
                 }
-                Button("取消", role: .cancel) {}
-            } message: {
-                if let ids = player.pendingCacheSelectionDelete {
-                    Text(PlaybackState.CacheSelectionDeletePrompt.confirmMessage(count: ids.count))
+                if isSelecting {
+                    Button(role: .destructive) {
+                        player.beginCacheSelectionDelete(checked)
+                    } label: {
+                        Label("删除所选缓存 (\(checked.count))", systemImage: "trash")
+                    }
+                    .disabled(checked.isEmpty)
+                }
+            } header: {
+                HStack {
+                    Text("\(player.cachedTracks.count) 首")
+                    Spacer()
+                    Text(StreamCache.formattedSize(player.cacheBytesUsed))
+                        .monospacedDigit()
                 }
             }
         }
-        .appColorScheme()
+    }
+
+    /// feat 275 下载队列管理: 智能下载待下队列的查看/取消/暂停/清空面。
+    /// 队列空时不渲染整节, 已在途下载不在此列(isDownloading 面)。
+    @ViewBuilder private var downloadQueueSection: some View {
+        if !player.downloadQueue.isEmpty {
+            Section {
+                ForEach(player.downloadQueue, id: \.mediaID) { track in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(player.displayName(for: track))
+                                .lineLimit(2)
+                            Text(track.artist.isEmpty ? track.bvid : track.artist)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Text(player.isDownloadQueuePaused ? "已暂停" : "等待中")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 44)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            player.cancelQueuedDownload(track)
+                        } label: {
+                            Label("取消下载", systemImage: "xmark")
+                        }
+                    }
+                }
+                Button(role: .destructive) {
+                    player.beginDownloadQueueClear()
+                } label: {
+                    Label("清空队列", systemImage: "trash")
+                }
+                Toggle(isOn: Binding(
+                    get: { player.isDownloadQueuePaused },
+                    set: { player.setDownloadQueuePaused($0) }
+                )) {
+                    Text("暂停下载")
+                }
+            } header: {
+                Text("下载队列")
+            } footer: {
+                Text("左滑取消单条排队;暂停只停在队列,不影响正在下载的曲目。")
+            }
+        }
+    }
+
+    /// feat 291 下载失败清单与重试: 排水腿/批下载真实失败的落账面。
+    /// 重试是建设性动作 (回队重下), 与清空/取消的破坏面不同, 不走
+    /// 确认闸; 已有着落 (排队/落盘/在途) 的条目重试时一并摘出清单。
+    /// feat 293 手动清除收口: 死链等不想再重试的条目可单条摘出或
+    /// 一键清空, 清除只动会话级账面, 下次真实失败仍会重新落账。
+    @ViewBuilder private var downloadFailuresSection: some View {
+        if !player.downloadFailures.isEmpty {
+            Section {
+                ForEach(player.downloadFailures, id: \.mediaID) { track in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(player.displayName(for: track))
+                                .lineLimit(2)
+                            Text(track.artist.isEmpty ? track.bvid : track.artist)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Text("下载失败")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 44)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button {
+                            player.retryFailedDownload(track)
+                        } label: {
+                            Label("重新排队", systemImage: "arrow.clockwise")
+                        }
+                        .tint(.blue)
+                        Button(role: .destructive) {
+                            player.removeDownloadFailure(track)
+                        } label: {
+                            Label("不再重试", systemImage: "xmark")
+                        }
+                    }
+                }
+                Button {
+                    player.retryFailedDownloads()
+                } label: {
+                    Label("重试全部", systemImage: "arrow.clockwise")
+                }
+                Button(role: .destructive) {
+                    player.clearDownloadFailures()
+                } label: {
+                    Label("清空失败记录", systemImage: "trash")
+                }
+            } header: {
+                Text("下载失败")
+            } footer: {
+                Text("失败条目左滑可重新排队;重试时已在队列或已缓存的条目会自动移出。「不再重试」把条目摘出清单,清空后同曲目失败会重新记录。")
+            }
+        }
+    }
+
+    /// 缓存上限 + 下载音质两个设置节 (283/154)。
+    private var settingsSections: some View {
+        Group {
+            Section {
+                Picker("缓存上限", selection: Binding(
+                    get: { player.cacheQuotaChoice },
+                    set: { player.setCacheQuota($0) }
+                )) {
+                    ForEach(CacheQuotaChoice.allCases) { choice in
+                        Text(choice.label).tag(choice)
+                    }
+                }
+            } header: {
+                Text("缓存上限")
+            } footer: {
+                Text("超出上限时从最旧开始自动清理。")
+            }
+            Section {
+                // Download quality (feat 154, YTM's download quality
+                // setting): an own ladder under the streaming menu.
+                // nil keeps new caches riding the streaming tier, so
+                // the default stays byte-identical to the old resolver.
+                Picker("下载音质", selection: Binding(
+                    // 镜像属性非直读 store (149 教训): setDownloadQuality
+                    // 只动属性, didSet 才写 store, 直读会漏重渲染。
+                    get: { player.downloadQualityTier },
+                    set: { player.setDownloadQuality($0) }
+                )) {
+                    Text("跟随流媒体音质").tag(nil as Int?)
+                    ForEach(DownloadQualityPlan.audioLadder, id: \.self) { tier in
+                        Text(BilibiliStreamResolver.audioLabel(for: tier) ?? "\(tier)").tag(tier as Int?)
+                    }
+                }
+            } header: {
+                Text("下载音质")
+            } footer: {
+                Text("固定档位后,新缓存一律按该档下载;未固定时跟随当前流媒体音质。")
+            }
+        }
+    }
+
+    /// 295 多选入口/退场按钮 (leading 位)。
+    private var selectionToolbarButton: some View {
+        Button(isSelecting ? "退出多选" : "多选") {
+            if isSelecting {
+                exitSelection()
+            } else {
+                isSelecting = true
+            }
+        }
+    }
+
+    /// feat 297 缓存页播放全部/随机播放: playHistoryAll 同族, 只吃
+    /// cachePlaybackPlan 折出的可解析队列, 随机档复用 playTracks 既有
+    /// 随机面; 可解析队列为空时禁用 (孤儿缓存只有管理面没有播放面)。
+    private func cachePlaybackMenu(_ queueTracks: [DemoTrack]) -> some View {
+        Menu {
+            Button {
+                Task { await player.playCachedAll(queueTracks, shuffle: false) }
+            } label: {
+                Label("播放全部", systemImage: "play.circle")
+            }
+            .disabled(queueTracks.isEmpty)
+            Button {
+                Task { await player.playCachedAll(queueTracks, shuffle: true) }
+            } label: {
+                Label("随机播放全部", systemImage: "shuffle")
+            }
+            .disabled(queueTracks.isEmpty)
+        } label: {
+            Image(systemName: "play.circle")
+        }
+        .disabled(queueTracks.isEmpty)
+        .accessibilityLabel("播放缓存")
+    }
+
+    /// 缓存操作菜单 (284 破坏性倒挂: 菜单项只挂起确认闸)。
+    private func cacheWipeMenu(_ orphanBvids: Set<String>) -> some View {
+        Menu {
+            Button(role: .destructive) {
+                player.beginCacheWipe(.orphans)
+            } label: {
+                Label("清理孤儿缓存", systemImage: "sparkles")
+            }
+            .disabled(orphanBvids.isEmpty)
+            Button(role: .destructive) {
+                player.beginCacheWipe(.all)
+            } label: {
+                Label("清除缓存", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .disabled(!player.canClearCache)
+        .accessibilityLabel("缓存操作")
     }
 
     private func cacheRow(_ summary: StreamCache.TrackSummary, track: DemoTrack?, loudness: Double?, isOrphan: Bool) -> some View {
@@ -505,6 +472,102 @@ struct CacheView: View {
             player.removeCachedTrack(id)
         } label: {
             Label("删除缓存", systemImage: "trash")
+        }
+    }
+}
+
+// MARK: - 缓存页三确认弹窗 (feat 284/290/295) —— body 拆梯搬出的
+// extension helper: isPresented 绑各自 pending 闸, 取消经 cancel 回
+// 空值不动任何文件。
+
+private extension View {
+    /// feat 284 清缓存二次确认弹窗: 标题/文案走 CacheWipePrompt 纯函数,
+    /// 计数与大小同菜单口径 (全部=曲库行数+总字节, 孤儿=孤儿集)。
+    /// isPresented 绑 pendingCacheWipe != nil, 取消经 cancelCacheWipe
+    /// 回 nil, 不动任何文件。
+    func cacheWipeDialog(player: MusicPlayerModel, summariesCount: Int,
+                         orphanBvids: Set<String>) -> some View {
+        confirmationDialog(
+            Text(player.pendingCacheWipe.map {
+                PlaybackState.CacheWipePrompt.confirmTitle(
+                    kind: $0,
+                    count: $0 == .all ? summariesCount : orphanBvids.count)
+            } ?? ""),
+            isPresented: Binding(
+                get: { player.pendingCacheWipe != nil },
+                set: { if !$0 { player.cancelCacheWipe() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let kind = player.pendingCacheWipe {
+                Button(role: .destructive) {
+                    player.confirmCacheWipe()
+                } label: {
+                    Text(PlaybackState.CacheWipePrompt.actionLabel(kind: kind))
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let kind = player.pendingCacheWipe {
+                Text(PlaybackState.CacheWipePrompt.confirmMessage(
+                    kind: kind,
+                    usedLabel: kind == .all ? StreamCache.formattedSize(player.cacheBytesUsed) : nil,
+                    count: kind == .all ? summariesCount : orphanBvids.count))
+            }
+        }
+    }
+
+    /// feat 290 清空下载队列二次确认弹窗: isPresented 绑
+    /// pendingDownloadQueueClear, 取消经 cancelDownloadQueueClear 回
+    /// false, 不动任何排队条目。
+    func downloadQueueClearDialog(player: MusicPlayerModel) -> some View {
+        confirmationDialog(
+            Text(player.pendingDownloadQueueClear
+                ? PlaybackState.DownloadQueueClearPrompt.confirmTitle() : ""),
+            isPresented: Binding(
+                get: { player.pendingDownloadQueueClear },
+                set: { if !$0 { player.cancelDownloadQueueClear() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(role: .destructive) {
+                player.confirmDownloadQueueClear()
+            } label: {
+                Text(PlaybackState.DownloadQueueClearPrompt.actionLabel())
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(PlaybackState.DownloadQueueClearPrompt.confirmMessage(
+                count: player.downloadQueue.count))
+        }
+    }
+
+    /// feat 295 批量删除二次确认弹窗: isPresented 绑
+    /// pendingCacheSelectionDelete != nil, 取消经
+    /// cancelCacheSelectionDelete 回 nil 不动任何文件。
+    func cacheSelectionDeleteDialog(player: MusicPlayerModel,
+                                    onConfirmed: @escaping () -> Void) -> some View {
+        confirmationDialog(
+            Text(player.pendingCacheSelectionDelete.map {
+                PlaybackState.CacheSelectionDeletePrompt.confirmTitle(count: $0.count)
+            } ?? ""),
+            isPresented: Binding(
+                get: { player.pendingCacheSelectionDelete != nil },
+                set: { if !$0 { player.cancelCacheSelectionDelete() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(role: .destructive) {
+                player.confirmCacheSelectionDelete()
+                onConfirmed()
+            } label: {
+                Text(PlaybackState.CacheSelectionDeletePrompt.actionLabel())
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let ids = player.pendingCacheSelectionDelete {
+                Text(PlaybackState.CacheSelectionDeletePrompt.confirmMessage(count: ids.count))
+            }
         }
     }
 }

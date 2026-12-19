@@ -165,6 +165,9 @@ enum StreamCache {
         let id: TrackID
         let entries: [Entry]
         let bytes: Int
+        /// feat 298 缓存时间档 (recent) 的排序键 = 组内最新文件时间; 295
+        /// 左滑删除等其余消费面不看它。
+        let modified: Date
     }
 
     static func groupedSummaries(_ entries: [Entry]) -> [TrackSummary] {
@@ -175,7 +178,7 @@ enum StreamCache {
             tracks[id, default: []].append(entry)
         }
         let summaries = tracks.map { id, files in
-            TrackSummary(id: id, entries: files, bytes: totalBytes(files))
+            TrackSummary(id: id, entries: files, bytes: totalBytes(files), modified: files.map(\.modified).max() ?? .distantPast)
         }
         return summaries.sorted { left, right in
             if left.bytes != right.bytes { return left.bytes > right.bytes }

@@ -2172,6 +2172,32 @@ enum LocalSmartDownloadsStore {
     }
 }
 
+/// feat 298 缓存页查询面持久化 (257 的 LocalPlaylistSortStore 同族):
+/// 缓存页的搜索词与排序档冷启动记忆——关掉 app 再进来, 上次的筛选/排序
+/// 还在。读侧把未知 rawValue/空串统一过滤成缺席 (回落 .size), 历史脏值
+/// 不会让排序面炸。两个 key 各自独立, 互不干扰。
+enum LocalCacheListStore {
+    static let sortStorageKey = "local_cache_list_sort"
+    static let queryStorageKey = "local_cache_list_query"
+
+    static func sort(defaults: UserDefaults = .standard) -> PlaybackState.CacheListSort {
+        guard let raw = defaults.string(forKey: sortStorageKey), !raw.isEmpty else { return .size }
+        return PlaybackState.CacheListSort(rawValue: raw) ?? .size
+    }
+
+    static func save(_ sort: PlaybackState.CacheListSort, defaults: UserDefaults = .standard) {
+        defaults.set(sort.rawValue, forKey: sortStorageKey)
+    }
+
+    static func query(defaults: UserDefaults = .standard) -> String {
+        defaults.string(forKey: queryStorageKey) ?? ""
+    }
+
+    static func save(query: String, defaults: UserDefaults = .standard) {
+        defaults.set(query, forKey: queryStorageKey)
+    }
+}
+
 /// 曲间过渡 (YTM's crossfade) span choice, persisted like the other
 /// playback preferences so a relaunch keeps the ramp armed. Zero means
 /// off; the key is absent until the user first picks a span, so a fresh

@@ -1370,7 +1370,8 @@ struct PlaybackState {
     /// feat 296 缓存页清单投影: 缓存行的展示面 (id/标题/字节) 折成轻量
     /// 行, 查询词只收标题命中 (大小写不敏感、首尾空白剥净后空串不过滤),
     /// 排序档 size = 现行默认序 (groupedSummaries 已按字节降序), title =
-    /// 标题升序 (平局沿输入序稳定)。title 档用 LibrarySort 同族的
+    /// 标题升序 (平局沿输入序稳定), recent = 缓存时间新者前排 (feat 298,
+    /// 296 档平局沿输入序同判)。title 档用 LibrarySort 同族的
     /// localizedCaseInsensitiveCompare (50509457413 判例: 显式 zh_CN
     /// locale 的 compare 把汉字排在拉丁前——ICU zh 脚本重排, 两面钉测
     /// 期望全炸), 回归家族已绿成语。纯函数, core 车道钉规则。
@@ -1378,15 +1379,19 @@ struct PlaybackState {
         let id: StreamCache.TrackID
         let title: String
         let bytes: Int
+        /// feat 298 recent 档的排序键 = 组内最新缓存文件时间 (TrackSummary
+        /// modified 同源); 带缺省值让旧构造点 (296/297 钉测) 零改动编译。
+        var modified: Date = .distantPast
     }
 
     enum CacheListSort: String, CaseIterable, Equatable {
-        case size, title
+        case size, title, recent
 
         var label: String {
             switch self {
             case .size: return "按大小"
             case .title: return "按标题"
+            case .recent: return "按时间"
             }
         }
     }
@@ -1397,12 +1402,22 @@ struct PlaybackState {
         if !needle.isEmpty {
             out = out.filter { $0.title.lowercased().contains(needle) }
         }
-        guard sort == .title else { return out }
+        guard sort != .size else { return out }
         var indexed = Array(out.enumerated())
-        indexed.sort { left, right in
-            let cmp = left.element.title.localizedCaseInsensitiveCompare(right.element.title)
-            if cmp != .orderedSame { return cmp == .orderedAscending }
-            return left.offset < right.offset
+        switch sort {
+        case .title:
+            indexed.sort { left, right in
+                let cmp = left.element.title.localizedCaseInsensitiveCompare(right.element.title)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return left.offset < right.offset
+            }
+        case .recent:
+            indexed.sort { left, right in
+                if left.element.modified != right.element.modified { return left.element.modified > right.element.modified }
+                return left.offset < right.offset
+            }
+        case .size:
+            break
         }
         return indexed.map { $0.element }
     }

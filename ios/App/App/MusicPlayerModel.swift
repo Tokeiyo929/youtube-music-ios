@@ -4118,9 +4118,21 @@ final class MusicPlayerModel {
     }
 
     // feat 296 缓存页搜索+排序: 查询词与排序档挂模型而非视图 @State,
-    // 行投影 (cacheListPlan) 在 CacheView 内取这两个字段折面。
-    var cacheSearchQuery = ""
-    var cacheSortMode = PlaybackState.CacheListSort.size
+    // 行投影 (cacheListPlan) 在 CacheView 内取这两个字段折面。feat 298:
+    // 两面经 LocalCacheListStore 冷启动记忆 (257 排序持久化同族)——初值
+    // 读 store, didSet 只持久化防 resolve 双发 (feat 149 同款门)。
+    var cacheSearchQuery = LocalCacheListStore.query() {
+        didSet {
+            guard cacheSearchQuery != oldValue else { return }
+            LocalCacheListStore.save(query: cacheSearchQuery)
+        }
+    }
+    var cacheSortMode = LocalCacheListStore.sort() {
+        didSet {
+            guard cacheSortMode != oldValue else { return }
+            LocalCacheListStore.save(cacheSortMode)
+        }
+    }
 
     // MARK: Smart pre-cache (Smart Downloads: liked first, then recent)
 

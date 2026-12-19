@@ -52,6 +52,8 @@ struct CorePlaybackTests {
         cacheDeletePromptChecks()
         cacheListPlanChecks()
         cachePlaybackPlanChecks()
+        cacheRecentSortChecks()
+        cacheListStoreChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -4922,6 +4924,48 @@ struct CorePlaybackTests {
         // 重复行透传: CacheListRow 由 groupedSummaries 按 TrackID 分组产出, 结构上
         // 不会出现重复身份; 计划对重复形状保持透明, 去重所有权在 groupedSummaries。
         precondition(PlaybackState.cachePlaybackPlan([rows[0], rows[0]], playable: [first]) == [first, first], "duplicate rows pass through: dedupe ownership lives in groupedSummaries, not the plan")
+    }
+
+    /// feat 298 缓存时间档 (recent, 缓存时间新者前排) + 296 既有两档回归:
+    /// query 先过滤后排序的合成序、平局沿输入序 (296 档平局同判)。
+    static func cacheRecentSortChecks() {
+        let t1 = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV1", cid: 1), title: "01", bytes: 100, modified: Date(timeIntervalSince1970: 100))
+        let t3 = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV2", cid: 2), title: "02", bytes: 300, modified: Date(timeIntervalSince1970: 300))
+        let t2 = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV3", cid: 3), title: "03", bytes: 200, modified: Date(timeIntervalSince1970: 200))
+        let rows = [t1, t3, t2]
+
+        precondition(PlaybackState.cacheListPlan(rows, query: "", sort: .recent).map(\.id.cid) == [2, 3, 1], "recent sorts newest-first regardless of the size-descending input order")
+
+        let tieA = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BVA", cid: 4), title: "aa", bytes: 100, modified: Date(timeIntervalSince1970: 500))
+        let tieB = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BVB", cid: 5), title: "bb", bytes: 200, modified: Date(timeIntervalSince1970: 500))
+        precondition(PlaybackState.cacheListPlan([tieA, tieB], query: "", sort: .recent).map(\.id.cid) == [4, 5], "equal modified stamps keep the input order (296 tie idiom)")
+
+        precondition(PlaybackState.cacheListPlan(rows + [tieA], query: "0", sort: .recent).map(\.id.cid) == [2, 3, 1], "query composes with recent: filter first, then newest-first over the survivors")
+
+        precondition(PlaybackState.cacheListPlan(rows, query: "", sort: .size).map(\.id.cid) == [1, 2, 3], "size stays the groupedSummaries passthrough under the three-case switch")
+
+        precondition(PlaybackState.CacheListRow(id: rows[0].id, title: "x", bytes: 9).modified == .distantPast, "memberwise default keeps legacy constructors reading .distantPast")
+    }
+
+    /// feat 298 查询面持久化 (LocalCacheListStore, 257 隔离套件同族):
+    /// 缺席回落、往返保真、脏 rawValue 过滤。
+    static func cacheListStoreChecks() {
+        let name = "local-cache-list-store-checks"
+        let suite = UserDefaults(suiteName: name)!
+        suite.removePersistentDomain(forName: name)
+
+        precondition(LocalCacheListStore.query(defaults: suite).isEmpty, "absent query reads empty")
+        precondition(LocalCacheListStore.sort(defaults: suite) == .size, "absent sort falls back to size")
+
+        LocalCacheListStore.save(.title, defaults: suite)
+        LocalCacheListStore.save(query: "abc", defaults: suite)
+        precondition(LocalCacheListStore.sort(defaults: suite) == .title, "round trip keeps the chosen tier")
+        precondition(LocalCacheListStore.query(defaults: suite) == "abc", "round trip keeps the query text")
+
+        suite.set("nonsense", forKey: LocalCacheListStore.sortStorageKey)
+        precondition(LocalCacheListStore.sort(defaults: suite) == .size, "unknown rawValue reads as size, never a crash")
+
+        suite.removePersistentDomain(forName: name)
     }
 
     /// feat 185: B站点赞列表合入本地序 (LocalLikeStore.merging): the

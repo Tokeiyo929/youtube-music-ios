@@ -1541,6 +1541,11 @@ extension MusicHomeView {
             // 296 承接链尾, finishSmoke 单点兜底随本窗 (免挂流播种窗)。
             print("HARNESS cachePlayAllProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCachePlayAllProbe() }
+        }, cachePersistProbe: {
+            // 298-cache-persist (feat 298 缓存页查询持久化+按时间档) 尾窗:
+            // 297 承接链尾, finishSmoke 单点兜底随本窗 (免挂流持久化窗)。
+            print("HARNESS cachePersistProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCachePersistProbe() }
         })
     }
 
@@ -12700,7 +12705,112 @@ extension MusicHomeView {
         player.note("cache play all restored ok=\(restored)")
         print("HARNESS cachePlayAllProbe probe: restored bytes=\(player.cacheBytesUsed) ok=\(restored)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "297-cache-play-all-restored")
-        // 链尾 finishSmoke 单点兜底随本窗 (296 移交至此, 284 判例链尾归属)。
+        // finishSmoke 单点兜底已移交 298-cache-persist (链尾唯一持有者,
+        // 284 判例); 297 侧只写 restored marker 交棒。
+    }
+
+    /// 298-cache-persist (feat 298 缓存页查询持久化+按时间档) 尾窗:
+    /// 297 承接链尾, finishSmoke 单点兜底随本窗 (297 移交至此)。免挂流
+    /// 持久化窗: 排序档/搜索词都经 LocalCacheListStore 冷启动记忆——
+    /// 拍1 切 recent 档验 didSet 落盘冷读 + cacheListPlan 按时间档行序;
+    /// 拍2 种查询词 "a" 验 store 冷读回灌 + recent 档下过滤面 (孤儿
+    /// BV1sel2970x 不含 a 被滤)。确定性: 文件 mtime 显式 setAttributes
+    /// (A0=2000/A1=2001/孤儿=1999)——recent 序 [A1, A0, 孤儿] 与 size
+    /// 序 [孤儿, A1, A0] 首尾互逆, 两档判定不靠毫秒掷骰。还原净零:
+    /// 查询/排序复位 (didSet 落盘即覆盖旧键) + 清盘 + 限额回 mb200 +
+    /// 曲库还原。
+    private func runCachePersistProbe() async {
+        // Serializes with 297's probe (two-gate handoff): the +3s dispatch
+        // fires while 297 still holds its ack, so this probe gates on 297's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60 cross-probe race, CI 47941000118).
+        print("HARNESS cachePersistProbe probe: waiting for 297 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("297-cache-play-all-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 查询/排序先复位出厂 (跨 launch 残留会让默认断言假阴,
+        // 297 isShuffle 同款), sheet 归零。
+        player.isCacheManagerPresented = false
+        player.cacheSearchQuery = ""
+        player.cacheSortMode = .size
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let preOK = player.cacheSortMode == .size && player.cacheSearchQuery.isEmpty
+            && LocalCacheListStore.sort() == .size && LocalCacheListStore.query().isEmpty
+        // 曲库种子 (211 家族) + 三份合成缓存, 文件名契约 "bvid-cid.kind";
+        // mtime 显式改写锁死 recent 判定序。
+        player.harnessSeedLibraryLetters()
+        var seeded = 0
+        do {
+            try FileManager.default.createDirectory(at: StreamCache.directory, withIntermediateDirectories: true)
+            for (name, mb, modified) in [("BV1FT30HLetterA0-0.audio", 1, Date(timeIntervalSince1970: 946_684_800)),
+                                          ("BV1FT30HLetterA1-0.audio", 2, Date(timeIntervalSince1970: 978_307_200)),
+                                          ("BV1sel2970x-999.audio", 3, Date(timeIntervalSince1970: 915_148_800))] {
+                let url = StreamCache.directory.appendingPathComponent(name)
+                try Data(count: mb * 1_048_576).write(to: url)
+                try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+                seeded += 1
+            }
+        } catch {
+            player.note("cachepersist seed failure seeded=" + String(seeded) + " error=" + String(describing: error))
+        }
+        player.refreshCacheStats()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seededOK = seeded == 3 && player.cachedTracks.count == 3 && preOK
+        // 行标题真源与 CacheView 逐字同构 (296/297 同款镜像), modified
+        // 同源透传 (recent 档排序键的真源入口)。
+        let rows = player.cachedTracks.map { summary in
+            PlaybackState.CacheListRow(
+                id: summary.id,
+                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid,
+                bytes: summary.bytes,
+                modified: summary.modified
+            )
+        }
+        // 拍1: recent 档持久化——didSet 落盘 + store 冷读回收 (257 记忆
+        // 同族); 行序沿 mtime 降序 [A1, A0, 孤儿], 与 size 档序首尾互逆。
+        player.cacheSortMode = .recent
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let recentPlan = PlaybackState.cacheListPlan(rows, query: "", sort: player.cacheSortMode)
+        let recentOK = LocalCacheListStore.sort() == .recent
+            && recentPlan.map(\.id.bvid) == ["BV1FT30HLetterA1", "BV1FT30HLetterA0", "BV1sel2970x"]
+        player.note("cache persist seeded=\(seededOK) recent=\(recentOK) order=" + recentPlan.map { $0.id.bvid }.joined(separator: ","))
+        print("HARNESS cachePersistProbe probe: seeded=\(seededOK) recent=\(recentOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "298-cache-persist")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("298-cache-persist") { cont.resume() }
+        }
+        // 拍2: 查询词持久化 + recent 档过滤面。种 "a" (a0/a1 命中, 孤儿
+        // bvid 不含 a)——store 冷读回灌 cacheListPlan, 与 CacheView 的
+        // 查询真源同一管道 (296 数据流同构); recent 档序内 [A1, A0]。
+        player.cacheSearchQuery = "a"
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let storedQuery = LocalCacheListStore.query()
+        let filteredPlan = PlaybackState.cacheListPlan(rows, query: storedQuery, sort: player.cacheSortMode)
+        let queryOK = storedQuery == "a"
+            && filteredPlan.map(\.id.bvid) == ["BV1FT30HLetterA1", "BV1FT30HLetterA0"]
+        player.note("cache persist query=\(queryOK) stored=\(storedQuery)")
+        print("HARNESS cachePersistProbe probe: query=\(queryOK) stored=\(storedQuery), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "298-cache-persist-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("298-cache-persist-2") { cont.resume() }
+        }
+        // 还原净零: 查询/排序复位 (didSet 覆盖旧键=等效抹除), 清盘+
+        // 限额, 曲库还原 (211 同族快照)。
+        player.cacheSearchQuery = ""
+        player.cacheSortMode = .size
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        player.harnessRestoreLibraryLetters()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let restored = player.cachedTracks.isEmpty && player.cacheBytesUsed == 0
+            && LocalCacheListStore.sort() == .size
+            && LocalCacheListStore.query().isEmpty
+            && player.presentedSheet == nil
+        player.note("cache persist restored ok=\(restored)")
+        print("HARNESS cachePersistProbe probe: restored bytes=\(player.cacheBytesUsed) ok=\(restored)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "298-cache-persist-restored")
+        // 链尾 finishSmoke 单点兜底随本窗 (297 移交至此, 284 判例链尾归属)。
         TestHarness.finishSmoke()
     }
 
