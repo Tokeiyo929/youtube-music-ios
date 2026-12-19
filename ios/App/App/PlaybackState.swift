@@ -2272,3 +2272,50 @@ struct DeviceResumePlan {
         return !isPlaying
     }
 }
+
+/// feat 273 网络状态变化语义: NWPathMonitor 的顶层纯函数投影 (core
+/// 车道不 import Network, 观察者侧负责 status 投影)。
+enum NetworkChangeSemantic {
+    case wentOffline
+    case recovered
+    case unrelated
+
+    static func project(wasAvailable: Bool, isNowAvailable: Bool) -> NetworkChangeSemantic {
+        if wasAvailable && !isNowAvailable { return .wentOffline }
+        if !wasAvailable && isNowAvailable { return .recovered }
+        return .unrelated
+    }
+}
+
+/// feat 273 断网恢复自动续播门: 纯函数裁决网络恢复是否应恢复播放。
+/// 判定与写入分离, 期望四元组 (isOn/autoPausedByNetworkLoss/isPlaying/
+/// shouldResume) 由调用方逐项供给, 钉测零状态。与 DeviceResumePlan 同构
+/// (272 家族), 三门逐维单例:
+/// 1. 开关关 → 不恢复。默认关 (自动重试挂载可能再撞风控/计费网危险,
+///    playsync-default-off 判例), 用户显式开启才参与裁决。
+/// 2. 无断网自动暂停旗 → 不恢复。旗只在「本会话内因断网解析失败而自
+///    动暂停」时武装 (failPlayback 且离线); 手动暂停、片尾停止、风控
+///    降级面都不武装——恢复续播只回滚自家动作, 不翻任何别的暂停。
+/// 3. 已在播放 → 不恢复。旗武装后用户可能已手动点播放; 消费即清旗,
+///    重复 recovered 事件 (路径抖动) 不能再触发第二次。
+/// 4. 全过 → 恢复 (调用方清旗 + remotePlay, isResolveFailed 重试面由
+///    togglePlayback 既有 retry 腿处理)。
+struct NetworkResumePlan {
+    static func shouldResumeOnNetworkRecovery(isOn: Bool,
+                                              autoPausedByNetworkLoss: Bool,
+                                              isPlaying: Bool) -> Bool {
+        guard isOn else { return false }
+        guard autoPausedByNetworkLoss else { return false }
+        return !isPlaying
+    }
+
+    /// feat 273 旗武装面: 解析失败收尾 (failPlayback) 时是否种自动暂停
+    /// 旗。三条件: 确实在播 (用户主动触发的播放腿, 而非静默预备)、当时
+    /// 离线 (线上失败走既有熔断腿, 与断网面无关)、stop-after 未武装
+    /// (用户已声明片尾停, 恢复续播违背其意图)。
+    static func shouldArmNetworkLossPause(wasPlaying: Bool,
+                                          isNetworkAvailable: Bool,
+                                          isStopAfterArmed: Bool) -> Bool {
+        wasPlaying && !isNetworkAvailable && !isStopAfterArmed
+    }
+}

@@ -488,6 +488,10 @@ struct PlayerPreferencesView: View {
                 get: { player.isRouteResumeOn },
                 set: { player.setRouteResume($0) }
             ))
+            Toggle("断网恢复自动播放", isOn: Binding(
+                get: { player.isNetworkResumeOn },
+                set: { player.setNetworkResume($0) }
+            ))
         }
     }
 

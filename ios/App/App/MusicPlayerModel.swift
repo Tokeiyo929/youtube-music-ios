@@ -775,6 +775,14 @@ final class MusicPlayerModel {
     private func failPlayback() {
         if restorePreviousMode() { return }
         let shouldAdvance = isPlaying && pathIsAvailable && !isStopAfterTrackArmed
+        // feat 273 断网面不烧熔断 (shouldAdvance 已含离线分支), 只种自
+        // 动暂停旗; 网络恢复后由 networkChangeTick 消费旗续播。线上失败
+        // 走既有熔断腿, 与本旗无关 (NetworkResumePlan 三条件同判)。
+        if NetworkResumePlan.shouldArmNetworkLossPause(
+            wasPlaying: isPlaying, isNetworkAvailable: pathIsAvailable,
+            isStopAfterArmed: isStopAfterTrackArmed) {
+            autoPausedByNetworkLoss = true
+        }
         pausePlayback()
         isResolveFailed = true
         guard shouldAdvance else { return }
@@ -1008,6 +1016,7 @@ final class MusicPlayerModel {
 
     private func startPlayback() {
         autoPausedByDeviceLoss = false
+        autoPausedByNetworkLoss = false
         try? AVAudioSession.sharedInstance().setActive(true)
         playbackState.play()
         startActivePlayerIfReady()
@@ -3900,11 +3909,17 @@ final class MusicPlayerModel {
             Task { @MainActor in
                 guard let self else { return }
                 let previouslyAllowedVideo = self.canSelectVideo
+                // feat 273: 断网/恢复语义用旧可用态投影后再落新态 (旧
+                // 态必须在写位前捕获); 272 routeChangeTick 同构直驱。
+                let semantic = NetworkChangeSemantic.project(
+                    wasAvailable: self.pathIsAvailable,
+                    isNowAvailable: path.status == .satisfied)
                 self.pathIsExpensive = path.isExpensive
                 self.pathIsConstrained = path.isConstrained
                 self.pathIsAvailable = path.status == .satisfied
                 self.startSmartDownloadsIfAllowed()
                 if previouslyAllowedVideo && self.suppressVideoIfNeeded() { self.requestStreams() }
+                self.networkChangeTick(semantic)
             }
         }
         networkMonitor.start(queue: .global(qos: .utility))
@@ -4194,6 +4209,17 @@ final class MusicPlayerModel {
 
     private(set) var isRouteResumeOn = LocalRouteResumePrefStore.isOn()
 
+    /// feat 273 断网自动恢复播放开关: 仅持久化。三维门裁决在
+    /// NetworkResumePlan, 关闭即刻失效, 不需要逐调用点接线。
+    func setNetworkResume(_ on: Bool) {
+        guard isNetworkResumeOn != on else { return }
+        isNetworkResumeOn = on
+        LocalNetworkResumePrefStore.save(on)
+        note(on ? "断网自动恢复播放开" : "断网自动恢复播放关")
+    }
+
+    private(set) var isNetworkResumeOn = LocalNetworkResumePrefStore.isOn()
+
     /// feat 155 tick 门体抽出: syncFromPlayer 的真路径与 smoke 尾窗 probe
     /// 走同一裁决 (免挂流 CI 无真实播放时钟, probe 以种子窗+显式位置直驱
     /// 同一函数)。命中 = seek 到窗尾+0.25 余量并 note, 返回是否跳了。
@@ -4240,6 +4266,20 @@ final class MusicPlayerModel {
     /// /parking 不吃残留播放态)。
     func smokeDisarmDeviceLossResumeFixture() {
         autoPausedByDeviceLoss = false
+        playbackState.pause()
+    }
+
+    /// feat 273 探针武装面: 与 272 同构——免挂流 CI 无真实断网事件, 直
+    /// 种自动暂停旗并点亮 playbackState (remotePlay 随之 no-op, 挂载腿
+    /// 不启), 让 networkChangeTick(.recovered) 确定性过门产出 note 面。
+    func smokeArmNetworkResumeFixture() {
+        autoPausedByNetworkLoss = true
+        playbackState.play()
+    }
+
+    /// feat 273 探针还原面: 清旗 + playbackState 回暂停 (净零)。
+    func smokeDisarmNetworkResumeFixture() {
+        autoPausedByNetworkLoss = false
         playbackState.pause()
     }
 
@@ -6287,6 +6327,33 @@ extension MusicPlayerModel {
             autoPausedByDeviceLoss = false
             remotePlay()
             note("耳机回连, 恢复播放")
+        case .unrelated:
+            break
+        }
+    }
+
+    /// feat 273 因断网解析失败而自动暂停的旗: 只在 failPlayback 收尾且
+    /// 当时离线时武装 (线上失败走熔断腿), 供网络恢复续播消费;
+    /// startPlayback (单一启动漏斗) 清旗。
+    private var autoPausedByNetworkLoss = false
+
+    /// feat 273 网络状态语义分流。断网面由 failPlayback 收尾 (暂停+旗,
+    /// 走既有腿), 此处 no-op; 恢复 → NetworkResumePlan 三维门, 过门清旗
+    /// 后 remotePlay (isResolveFailed 重试面由 togglePlayback 既有 retry
+    /// 腿处理, 不在此重复); 其余语义 no-op。internal: smoke 尾窗 probe
+    /// 跨文件直驱同一裁决 (272 routeChangeTick 同判据同构)。
+    func networkChangeTick(_ semantic: NetworkChangeSemantic) {
+        switch semantic {
+        case .wentOffline:
+            break
+        case .recovered:
+            guard NetworkResumePlan.shouldResumeOnNetworkRecovery(
+                isOn: isNetworkResumeOn,
+                autoPausedByNetworkLoss: autoPausedByNetworkLoss,
+                isPlaying: isPlaying) else { return }
+            autoPausedByNetworkLoss = false
+            remotePlay()
+            note("网络恢复, 恢复播放")
         case .unrelated:
             break
         }

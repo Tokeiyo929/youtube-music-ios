@@ -1416,6 +1416,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
             print("HARNESS routeResumeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runRouteResumeProbe() }
+        }, networkResumeProbe: {
+            // 273-network-resume (feat 273 断网恢复自动续播) 尾窗: 272 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
+            print("HARNESS networkResumeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runNetworkResumeProbe() }
         })
     }
 
@@ -10315,7 +10320,58 @@ extension MusicHomeView {
         print("HARNESS routeResumeProbe probe: restored flag=\(player.isRouteResumeOn) expected=\(preRouteResume)"); fflush(stdout)
         player.note("route resume probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "272-route-resume-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 270 移交 272。
+        // 链尾 finishSmoke 已移交 273-network-resume (摘调用不是写注释)。
+    }
+
+    /// 273-network-resume (feat 273 断网恢复自动续播) 尾窗: 272 承接
+    /// 链尾, finishSmoke 单点兜底随本窗完成路径。全免挂流零网络窗: 不动
+    /// 队列, 只走 note 面三维门裁决——smokeArmNetworkResumeFixture 种
+    /// 旗+点亮 playbackState (remotePlay 在 playbackState.isPlaying=true
+    /// 下 no-op, 挂载腿不启), 探针直驱 networkChangeTick(.recovered)
+    /// 与真观察者同一裁决 (272 routeChangeTick 同构)。
+    /// 拍1 过门: 判据 = note 链顶含 tick 文案「网络恢复, 恢复播放」
+    /// (setNetworkResume 的「断网自动恢复播放开/关」不含此子串, 判据不
+    /// 撞自家开关 note)。拍2 消费即清旗: 同参数二次 tick 必被 rule2
+    /// (无旗) 拦成静默 no-op——判据 = diagnostics 与拍前逐字节相等
+    /// (路径抖动重复 recovered 事件不双触发)。
+    /// 还原: 旗/playbackState 净零 (disarm fixture) + 开关回拍前原值。
+    func runNetworkResumeProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("272-route-resume-restored", retries: 7200) { cont.resume() }
+        }
+        let preNetworkResume = player.isNetworkResumeOn
+        player.setNetworkResume(true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.smokeArmNetworkResumeFixture()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.networkChangeTick(.recovered)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let ok1 = player.diagnostics.contains("网络恢复, 恢复播放")
+        print("HARNESS networkResumeProbe probe: tickFired=\(ok1), writing marker"); fflush(stdout)
+        player.note("network resume probe tick=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "273-network-resume")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("273-network-resume") { cont.resume() }
+        }
+        // 拍2: 旗已被拍1消费清空, 二次 tick 静默 no-op (rule2 拦截)。
+        let diagBefore = player.diagnostics
+        player.networkChangeTick(.recovered)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let ok2 = player.diagnostics == diagBefore
+        print("HARNESS networkResumeProbe probe: repeatRejected=\(ok2), writing marker"); fflush(stdout)
+        player.note("network resume probe repeat=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "273-network-resume-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("273-network-resume-2") { cont.resume() }
+        }
+        // 还原净零: 旗清空 + playbackState 回暂停 + 开关回拍前原值。
+        player.smokeDisarmNetworkResumeFixture()
+        if player.isNetworkResumeOn != preNetworkResume { player.setNetworkResume(preNetworkResume) }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS networkResumeProbe probe: restored flag=\(player.isNetworkResumeOn) expected=\(preNetworkResume)"); fflush(stdout)
+        player.note("network resume probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "273-network-resume-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 272 移交 273。
         TestHarness.finishSmoke()
     }
 

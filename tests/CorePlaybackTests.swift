@@ -200,6 +200,7 @@ struct CorePlaybackTests {
         favSyncScheduleChecks()
         songMatchPlanChecks()
         routeResumeChecks()
+        networkResumeChecks()
         karaokeSweepChecks()
         netEaseLyricsChecks()
         print("CORE PLAYBACK PASS")
@@ -258,6 +259,66 @@ struct CorePlaybackTests {
                      "on choice must roundtrip")
         LocalRouteResumePrefStore.save(false, defaults: defaults)
         precondition(LocalRouteResumePrefStore.isOn(defaults: defaults) == false,
+                     "off choice must roundtrip")
+    }
+
+    /// feat 273 断网恢复自动续播门: 272 家族第四成员, 三维逐维单例钉
+    /// (开关关/无旗/已在播放) + 全过正例; 旗武装面三维 (不在播/在线/
+    /// stop-after 武装) 逐维不武装 + 全过武装正例; 语义投影三向 (断网/
+    /// 恢复/同侧抖动)。isPlaying 是布尔二值面无恰等值风险 (pin-boundary
+    /// 判例), store 钉默认关 + 往返 (isolated suite, defer 清理沿族)。
+    static func networkResumeChecks() {
+        precondition(NetworkResumePlan.shouldResumeOnNetworkRecovery(
+            isOn: false, autoPausedByNetworkLoss: true, isPlaying: false) == false,
+                     "gate off must never resume")
+        precondition(NetworkResumePlan.shouldResumeOnNetworkRecovery(
+            isOn: true, autoPausedByNetworkLoss: false, isPlaying: false) == false,
+                     "no network-loss flag must not resume")
+        precondition(NetworkResumePlan.shouldResumeOnNetworkRecovery(
+            isOn: true, autoPausedByNetworkLoss: true, isPlaying: true) == false,
+                     "already playing must not resume")
+        precondition(NetworkResumePlan.shouldResumeOnNetworkRecovery(
+            isOn: true, autoPausedByNetworkLoss: true, isPlaying: false) == true,
+                     "armed flag + on + paused must resume")
+
+        precondition(NetworkResumePlan.shouldArmNetworkLossPause(
+            wasPlaying: false, isNetworkAvailable: false, isStopAfterArmed: false) == false,
+                     "not playing must not arm")
+        precondition(NetworkResumePlan.shouldArmNetworkLossPause(
+            wasPlaying: true, isNetworkAvailable: true, isStopAfterArmed: false) == false,
+                     "online failure is the fuse domain, must not arm")
+        precondition(NetworkResumePlan.shouldArmNetworkLossPause(
+            wasPlaying: true, isNetworkAvailable: false, isStopAfterArmed: true) == false,
+                     "stop-after armed must not arm")
+        precondition(NetworkResumePlan.shouldArmNetworkLossPause(
+            wasPlaying: true, isNetworkAvailable: false, isStopAfterArmed: false) == true,
+                     "playing + offline + no stop-after must arm")
+
+        precondition(NetworkChangeSemantic.project(
+            wasAvailable: true, isNowAvailable: false) == .wentOffline,
+                     "available→unavailable projects wentOffline")
+        precondition(NetworkChangeSemantic.project(
+            wasAvailable: false, isNowAvailable: true) == .recovered,
+                     "unavailable→available projects recovered")
+        precondition(NetworkChangeSemantic.project(
+            wasAvailable: true, isNowAvailable: true) == .unrelated,
+                     "same-side posture change projects unrelated")
+        precondition(NetworkChangeSemantic.project(
+            wasAvailable: false, isNowAvailable: false) == .unrelated,
+                     "double-offline projects unrelated")
+
+        let suite = "coretest.networkresume.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalNetworkResumePrefStore.isOn(defaults: defaults) == false,
+                     "network resume must default off")
+        LocalNetworkResumePrefStore.save(true, defaults: defaults)
+        precondition(LocalNetworkResumePrefStore.isOn(defaults: defaults) == true,
+                     "on choice must roundtrip")
+        LocalNetworkResumePrefStore.save(false, defaults: defaults)
+        precondition(LocalNetworkResumePrefStore.isOn(defaults: defaults) == false,
                      "off choice must roundtrip")
     }
 
