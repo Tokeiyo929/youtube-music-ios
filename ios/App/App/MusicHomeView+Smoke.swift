@@ -1456,6 +1456,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
             print("HARNESS seasonShelfMoreProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeasonShelfMoreProbe() }
+        }, lyricsCacheProbe: {
+            // 281-lyrics-cache (feat 281 歌词载荷缓存) 尾窗: 280 承接链尾。
+            // 免挂流零网络窗 (缓存命中腿全通), finishSmoke 单点兜底随本窗。
+            print("HARNESS lyricsCacheProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLyricsCacheProbe() }
         })
     }
 
@@ -10999,6 +11004,104 @@ extension MusicHomeView {
         player.note("season shelf more probe done restored")
         TestHarness.writeMarker(mode: "smoke", name: "280-season-shelf-more-restored")
         // 链尾 finishSmoke: 单点兜底铁律, 279 移交 280。
+        TestHarness.finishSmoke()
+    }
+
+    /// 281-lyrics-cache (feat 281 歌词载荷缓存) 尾窗: 280 承接链尾。免挂流
+    /// 零网络窗——缓存命中腿全通: 种 LocalLyricsStore 载荷 (bvid/cid 合成,
+    /// 曲也合成 lyrics 空), 同步换曲 (track=+resetTimeline 零挂载契约,
+    /// harnessShowSampleHead 判例——play 路径的 WAF/CDN 掷骰禁入) 后
+    /// player.loadSubtitlesIfNeeded() (歌词 sheet onAppear 的同一产品入口)
+    /// 命中缓存即 loaded, 网络腿零触发。拍1 全词面: 3 cue+3 行+2 段译文
+    /// (词面回填+双面译文+CC 时间轴 text(at:) 直读), 呈现歌词 sheet 冻结
+    /// 词面截图; 拍2 纯 CC: 第二曲载荷 lines 空——track.lyrics 空但词面不
+    /// 回填、CC 面照出、state 照 loaded (LRC 网络回退不触发=零网络的证明
+    /// 面, translations 段数 0 钉), CC text(at:) 换曲换词验证载荷键各归
+    /// 各位。判据全走 note 链 (跨机判据铁律), 报告在呈现前装好 (280 模板
+    /// 挂载报告先行的同款时序)。还原: 收 sheet+reset(keepLanguages:)+
+    /// 两个载荷键 remove (烟窗种子残留跨 launch 判例)+曲面回样例头。本体
+    /// 零网络腿。
+    func runLyricsCacheProbe() async {
+        // Two-gate handoff: the +3s dispatch fires while 280 still holds its
+        // ack, so this probe gates on 280's restored marker before seeding.
+        print("HARNESS lyricsCacheProbe: waiting for 280 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("280-season-shelf-more-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 载荷键先清再种 (烟窗种子覆盖赋值禁 += 判例), 呈现面/
+        // 会话面先归零 (重呈现前先置 false 再唤起判例)。
+        LocalLyricsStore.remove(bvid: "BV1probeLyr01", cid: 281_001)
+        LocalLyricsStore.remove(bvid: "BV1probeLyr02", cid: 281_002)
+        player.subtitles.reset()
+        player.isLyricsPresented = false
+        let base = DemoTrack.bilibiliSample
+        // 拍1: 全词面载荷 (cue 3 段 + LRC 3 行 + 译文 2 段)。合成曲 lyrics
+        // 空, 缓存分支的词面回填门 (track.lyrics.isEmpty) 因此打开。
+        LocalLyricsStore.save(bvid: "BV1probeLyr01", cid: 281_001, payload: .make(
+            cues: [SubtitleCue(from: 0.5, to: 2.0, text: "CC0"),
+                   SubtitleCue(from: 2.0, to: 4.0, text: "CC1"),
+                   SubtitleCue(from: 4.0, to: 6.0, text: "CC2")],
+            lyrics: [LyricLine(time: "00:01.00", text: "cache hit one"),
+                     LyricLine(time: "00:02.00", text: "cache hit two"),
+                     LyricLine(time: "00:03.00", text: "cache hit three")],
+            translations: [1.0: "一", 2.0: "二"]))
+        let hitTrack = DemoTrack(title: "probe cache hit", artist: base.artist, artworkURL: base.artworkURL,
+                                 lyrics: [], bilibiliURL: base.bilibiliURL, bvid: "BV1probeLyr01",
+                                 cid: 281_001, duration: base.duration, version: base.version,
+                                 lyricsTranslation: nil)
+        print("HARNESS lyricsCacheProbe: beat1 seeding full payload, switching track"); fflush(stdout)
+        player.harnessShowTrack(hitTrack)
+        await player.loadSubtitlesIfNeeded()
+        let s1 = player.subtitles
+        let beat1OK = s1.state == .loaded && s1.lyrics.count == 3 && s1.translations.count == 2
+            && s1.timeline.text(at: 1.0) == "CC0"
+        print("HARNESS lyricsCacheProbe: beat1 state=\(s1.state) lyrics=\(s1.lyrics.count) translations=\(s1.translations.count) cueText=\(s1.timeline.text(at: 1.0) ?? "nil") ok=\(beat1OK)"); fflush(stdout)
+        player.note("lyrics cache probe full face lyrics=3 translations=2 cc=CC0 ok=" + String(beat1OK))
+        // 词面报告先装好再呈现 (280 挂载报告先行的同款时序), sheet onAppear
+        // 的幂等 load (state==.loaded 直接 return) 不二次触腿。
+        player.harnessPresentLyrics()
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "281-lyrics-cache")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("281-lyrics-cache") { cont.resume() }
+        }
+        // 拍2: 纯 CC 载荷第二曲 (lines 空)——reset 后重走 load, 词面不回填
+        // 而 CC 时间轴生效、state 照 loaded; 译文段数 0 钉死 LRC 网络回退
+        // 未触发 (零网络保证的证明面)。
+        player.isLyricsPresented = false
+        player.subtitles.reset()
+        LocalLyricsStore.save(bvid: "BV1probeLyr02", cid: 281_002, payload: .make(
+            cues: [SubtitleCue(from: 0.0, to: 1.0, text: "CCB0"),
+                   SubtitleCue(from: 1.0, to: 3.0, text: "CCB1")],
+            lyrics: [], translations: [:]))
+        let ccTrack = DemoTrack(title: "probe cache cc", artist: base.artist, artworkURL: base.artworkURL,
+                                lyrics: [], bilibiliURL: base.bilibiliURL, bvid: "BV1probeLyr02",
+                                cid: 281_002, duration: base.duration, version: base.version,
+                                lyricsTranslation: nil)
+        print("HARNESS lyricsCacheProbe: beat2 seeding cues-only payload"); fflush(stdout)
+        player.harnessShowTrack(ccTrack)
+        await player.loadSubtitlesIfNeeded()
+        let s2 = player.subtitles
+        let beat2OK = s2.state == .loaded && s2.lyrics.isEmpty && s2.translations.isEmpty
+            && s2.timeline.text(at: 1.5) == "CCB1"
+        print("HARNESS lyricsCacheProbe: beat2 state=\(s2.state) lyrics=\(s2.lyrics.count) translations=\(s2.translations.count) cueText=\(s2.timeline.text(at: 1.5) ?? "nil") ok=\(beat2OK)"); fflush(stdout)
+        player.note("lyrics cache probe cues-only face lyrics=0 translations=0 cc=CCB1 ok=" + String(beat2OK))
+        player.harnessPresentLyrics()
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "281-lyrics-cache-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("281-lyrics-cache-2") { cont.resume() }
+        }
+        // 还原净零: 收 sheet + 会话 reset + 载荷键双 remove + 曲面回样例头。
+        player.isLyricsPresented = false
+        player.subtitles.reset(keepLanguages: true)
+        LocalLyricsStore.remove(bvid: "BV1probeLyr01", cid: 281_001)
+        LocalLyricsStore.remove(bvid: "BV1probeLyr02", cid: 281_002)
+        player.harnessShowTrack(.bilibiliSample)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("lyrics cache probe done restored")
+        TestHarness.writeMarker(mode: "smoke", name: "281-lyrics-cache-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 280 移交 281。
         TestHarness.finishSmoke()
     }
 

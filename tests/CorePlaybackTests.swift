@@ -163,6 +163,7 @@ struct CorePlaybackTests {
         downloadNotifyBodyChecks()
         orphanCacheBvidsChecks()
         lyricsSearchChecks()
+        lyricsPayloadChecks()
         statsCSVChecks()
         historyCSVChecks()
         hourHistogramChecks()
@@ -2922,6 +2923,86 @@ struct CorePlaybackTests {
                      "a middle hit is ellipsized on both sides")
         precondition(LyricsSearch.snippet(line: line, query: "zzz", max: 4) == "abcd…",
                      "a miss trims from the head with a trailing ellipsis")
+    }
+
+    /// feat 281 歌词载荷缓存: LocalLyricsPayload 纯函数面 (make 映射与
+    /// 译文排序/joinedText 空行丢弃/roundtrip 等值) + 双写语义 (text 键
+    /// 同源/空载荷静默丢弃/坏串落 miss) + mergeTranslations 立档与换段 +
+    /// remove/removeAll 双键齐清邻键幸存。store 走隔离 suite 与
+    /// lyricsSearchChecks 同门。
+    static func lyricsPayloadChecks() {
+        let suite = "coretest.lyricspayload.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let made = LocalLyricsPayload.make(
+            cues: [SubtitleCue(from: 0.5, to: 2.0, text: "CC0")],
+            lyrics: [LyricLine(time: "00:01.50", text: "first"),
+                     LyricLine(time: "00:02.75", text: "second")],
+            translations: [3.0: "三", 1.5: "一", 2.0: "二"]
+        )
+        precondition(made.cues.count == 1 && made.cues[0].from == 0.5 && made.cues[0].to == 2.0 && made.cues[0].text == "CC0",
+                     "make maps each cue's endpoints and text verbatim")
+        precondition(made.lines.map { $0.time } == ["00:01.50", "00:02.75"],
+                     "make keeps the LRC time strings for seconds re-derivation")
+        precondition(made.translations.map { $0.seconds } == [1.5, 2.0, 3.0],
+                     "make sorts translations by seconds for stable encoding")
+        precondition(made.joinedText == "first\nsecond", "joinedText joins the non-blank lines")
+        precondition(LocalLyricsPayload(cues: made.cues, lines: made.lines, translations: made.translations) == made,
+                     "payload equality is memberwise")
+
+        // 双写: payload JSON 与 text 键同键落盘, roundtrip 等值; text 孪生
+        // 沿 joinedText, 搜索面 entries() 无感。
+        LocalLyricsStore.save(bvid: "BVX", cid: 42, payload: made, defaults: defaults)
+        let round = LocalLyricsStore.payload(bvid: "BVX", cid: 42, defaults: defaults)
+        precondition(round == made, "a saved payload roundtrips verbatim")
+        precondition(LocalLyricsStore.text(bvid: "BVX", cid: 42, defaults: defaults) == "first\nsecond",
+                     "the text twin carries the joined non-blank lines")
+        LocalLyricsStore.save(bvid: "BVX", cid: 43, payload: LocalLyricsPayload(), defaults: defaults)
+        precondition(LocalLyricsStore.payload(bvid: "BVX", cid: 43, defaults: defaults) == nil,
+                     "an empty payload is silently discarded as a miss")
+        precondition(LocalLyricsStore.text(bvid: "BVX", cid: 43, defaults: defaults) == nil,
+                     "an empty payload writes no text twin either")
+        var corrupt = defaults.dictionary(forKey: LocalLyricsStore.payloadKey) ?? [:]
+        corrupt[LocalLyricsStore.key(bvid: "BVX", cid: 44)] = "{not json"
+        defaults.set(corrupt, forKey: LocalLyricsStore.payloadKey)
+        precondition(LocalLyricsStore.payload(bvid: "BVX", cid: 44, defaults: defaults) == nil,
+                     "a corrupt snapshot decodes as a miss, not a crash")
+
+        // mergeTranslations: 无载荷以当前词行立档, 有载荷只换译文段,
+        // 译文按秒排序落盘; 邻轨不受牵连。
+        LocalLyricsStore.mergeTranslations(bvid: "BVX", cid: 45,
+                                           translations: [2.0: "二"],
+                                           lyrics: [LyricLine(time: "00:01.00", text: "only")],
+                                           defaults: defaults)
+        let fresh = LocalLyricsStore.payload(bvid: "BVX", cid: 45, defaults: defaults)
+        precondition(fresh?.cues.isEmpty == true && fresh?.lines.map { $0.time } == ["00:01.00"],
+                     "a merge without a prior payload records the current lyrics")
+        precondition(fresh?.translations.map { $0.text } == ["二"],
+                     "the merged translations land verbatim")
+        LocalLyricsStore.mergeTranslations(bvid: "BVX", cid: 45,
+                                           translations: [3.0: "三", 1.5: "一"],
+                                           lyrics: [],
+                                           defaults: defaults)
+        let merged = LocalLyricsStore.payload(bvid: "BVX", cid: 45, defaults: defaults)
+        precondition(merged?.lines.map { $0.time } == ["00:01.00"]
+                     && merged?.translations.map { $0.text } == ["一", "二", "三"],
+                     "a merge on an existing payload keeps the lyrics and replaces translations sorted by seconds")
+        precondition(LocalLyricsStore.payload(bvid: "BVX", cid: 42, defaults: defaults)?.translations.map { $0.text } == ["一", "二", "三"],
+                     "a merge touches only its own track")
+
+        // remove 双键齐清 (payload + text 孪生), 邻键幸存。
+        LocalLyricsStore.remove(bvid: "BVX", cid: 42, defaults: defaults)
+        precondition(LocalLyricsStore.payload(bvid: "BVX", cid: 42, defaults: defaults) == nil
+                     && LocalLyricsStore.text(bvid: "BVX", cid: 42, defaults: defaults) == nil,
+                     "a remove clears both twins")
+        precondition(LocalLyricsStore.payload(bvid: "BVX", cid: 45, defaults: defaults) != nil,
+                     "a remove keeps the neighbouring track")
+        LocalLyricsStore.removeAll(defaults: defaults)
+        precondition(LocalLyricsStore.payload(bvid: "BVX", cid: 45, defaults: defaults) == nil
+                     && LocalLyricsStore.text(bvid: "BVX", cid: 45, defaults: defaults) == nil,
+                     "removeAll clears both stores")
     }
 
     /// feat 226 统计 CSV 导出: StatsCSV 纯函数面 (field 转义四形态——

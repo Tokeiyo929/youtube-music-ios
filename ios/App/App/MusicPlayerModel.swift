@@ -4742,6 +4742,17 @@ final class MusicPlayerModel {
         print("HARNESS showSampleHead: track=\(track.title) lyrics=\(track.lyrics.count) index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// feat 281 烟窗侧门: 免挂流换曲到任意外部曲 — track+resetTimeline
+    /// 同步面 (harnessShowSampleHead 同款契约, play 路径的 WAF/CDN 掷骰
+    /// 禁入), 缓存命中加载由调用方 loadSubtitlesIfNeeded 驱动。track/
+    /// resetTimeline 均 private, View 扩展层烟窗 (runLyricsCacheProbe)
+    /// 只能经此桥进入, 281-lyrics-cache 专用。
+    func harnessShowTrack(_ t: DemoTrack) {
+        track = t
+        resetTimeline(for: t)
+        print("HARNESS showTrack: track=\(t.title) bvid=\(t.mediaID.bvid) cid=\(t.mediaID.cid) lyrics=\(t.lyrics.count)"); fflush(stdout)
+    }
+
     /// feat 38 evidence lane (-autoIpadShot): the pane's List only renders
     /// the rows after the playing one, and a fresh launch holds a
     /// single-row queue, so 47644795990's 31-ipad-split capture showed a

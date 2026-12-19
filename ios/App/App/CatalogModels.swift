@@ -2995,9 +2995,53 @@ enum LocalNetworkResumePrefStore {
     }
 }
 
+/// feat 281 歌词载荷缓存: 时间轴字幕 + 带时值词行 + 译文表的完整快照,
+/// 会话读侧缓存命中零网络腿出词 (离线可读/重复播放即时)。text 键继续由
+/// save(payload:) 双写, 搜索面 (feat 225) entries() 无感。译文在
+/// translate() 时点合并回填, 缓存命中也带双语。CC 签名 URL 过期只伤
+/// 新鲜度不伤缓存面——载荷存的是词与时间戳, 不是 URL。
+struct LocalLyricsPayload: Codable, Equatable {
+    struct Cue: Codable, Equatable {
+        let from: Double
+        let to: Double
+        let text: String
+    }
+
+    struct Line: Codable, Equatable {
+        let time: String
+        let text: String
+    }
+
+    struct Translation: Codable, Equatable {
+        let seconds: Double
+        let text: String
+    }
+
+    var cues: [Cue] = []
+    var lines: [Line] = []
+    var translations: [Translation] = []
+
+    var isEmpty: Bool { cues.isEmpty && lines.isEmpty }
+
+    static func make(cues: [SubtitleCue], lyrics: [LyricLine], translations: [Double: String]) -> LocalLyricsPayload {
+        LocalLyricsPayload(
+            cues: cues.map { Cue(from: $0.from, to: $0.to, text: $0.text) },
+            lines: lyrics.map { Line(time: $0.time, text: $0.text) },
+            translations: translations.map { Translation(seconds: $0.key, text: $0.value) }.sorted { $0.seconds < $1.seconds }
+        )
+    }
+
+    /// 与 save(lines:) 同 trim/空丢弃语义——纯空白行不进搜索面。
+    var joinedText: String {
+        lines.map(\.text).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n")
+    }
+}
+
 /// 按 bvid 和 cid 缓存字幕或曲目自带的歌词，供离线全文搜索。
 enum LocalLyricsStore {
     static let storageKey = "local_lyrics_text"
+    /// feat 281 载荷键: JSON 快照与 text 键同生命周期, remove/removeAll 双清。
+    static let payloadKey = "local_lyrics_payload"
 
     static func key(bvid: String, cid: UInt64) -> String {
         "\(bvid)-\(cid)"
@@ -3021,16 +3065,60 @@ enum LocalLyricsStore {
         defaults.set(all, forKey: storageKey)
     }
 
-    /// 缓存条目删除联动挂点 (与 LocalLoudnessStore.remove 同门)。
-    static func remove(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) {
-        var all = defaults.dictionary(forKey: storageKey) ?? [:]
-        guard all.removeValue(forKey: key(bvid: bvid, cid: cid)) != nil else { return }
-        defaults.set(all, forKey: storageKey)
+    /// feat 281 读侧: 载荷反序列化失败按缺缓存处理 (下次网络腿自然重写),
+    /// 缺键/坏串都落 miss, miss 语义与既有加载路径零交叉。
+    static func payload(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) -> LocalLyricsPayload? {
+        guard let raw = defaults.dictionary(forKey: payloadKey)?[key(bvid: bvid, cid: cid)] as? String,
+              let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(LocalLyricsPayload.self, from: data)
     }
 
-    /// 全清 (clearStreamCache 联动)。
+    /// 双写: payload JSON + text 键 (与 save(lines:) 同 trim/空丢弃语义,
+    /// 搜索面 entries() 无感)。空载荷静默丢弃——缺键=缓存 miss=网络腿。
+    /// 各自幂等, 内容未变不落盘 (同 save(lines:) 的无谓写防护)。
+    static func save(bvid: String, cid: UInt64, payload: LocalLyricsPayload, defaults: UserDefaults = .standard) {
+        guard !payload.isEmpty, let data = try? JSONEncoder().encode(payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        let text = payload.joinedText
+        var texts = defaults.dictionary(forKey: storageKey) ?? [:]
+        if !text.isEmpty, text != (texts[key(bvid: bvid, cid: cid)] as? String) {
+            texts[key(bvid: bvid, cid: cid)] = text
+            defaults.set(texts, forKey: storageKey)
+        }
+        var payloads = defaults.dictionary(forKey: payloadKey) ?? [:]
+        guard payloads[key(bvid: bvid, cid: cid)] as? String != json else { return }
+        payloads[key(bvid: bvid, cid: cid)] = json
+        defaults.set(payloads, forKey: payloadKey)
+    }
+
+    /// translate() 回填: 有载荷只换译文段, 无载荷以当前词行建档 (词非空
+    /// 是 translate() 既有门, 词行必可立档)。译文排序保证编码字节稳定。
+    static func mergeTranslations(bvid: String, cid: UInt64, translations: [Double: String], lyrics: [LyricLine], defaults: UserDefaults = .standard) {
+        guard !translations.isEmpty else { return }
+        let base = payload(bvid: bvid, cid: cid, defaults: defaults) ?? .make(cues: [], lyrics: lyrics, translations: [:])
+        let merged = LocalLyricsPayload(
+            cues: base.cues,
+            lines: base.lines,
+            translations: translations.map { LocalLyricsPayload.Translation(seconds: $0.key, text: $0.value) }.sorted { $0.seconds < $1.seconds }
+        )
+        save(bvid: bvid, cid: cid, payload: merged, defaults: defaults)
+    }
+
+    /// 缓存条目删除联动挂点 (与 LocalLoudnessStore.remove 同门), 双键齐清。
+    static func remove(bvid: String, cid: UInt64, defaults: UserDefaults = .standard) {
+        var all = defaults.dictionary(forKey: storageKey) ?? [:]
+        if all.removeValue(forKey: key(bvid: bvid, cid: cid)) != nil {
+            defaults.set(all, forKey: storageKey)
+        }
+        var payloads = defaults.dictionary(forKey: payloadKey) ?? [:]
+        guard payloads.removeValue(forKey: key(bvid: bvid, cid: cid)) != nil else { return }
+        defaults.set(payloads, forKey: payloadKey)
+    }
+
+    /// 全清 (clearStreamCache 联动), 双键齐清。
     static func removeAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
+        defaults.removeObject(forKey: payloadKey)
     }
 
     /// 搜索面一次性读出全部条目 (以曲计, 体量小)。

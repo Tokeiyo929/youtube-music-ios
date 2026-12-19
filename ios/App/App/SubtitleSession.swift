@@ -16,6 +16,8 @@ final class SubtitleSession {
     @ObservationIgnored private var translationURL: String?
     @ObservationIgnored private var entries: [BiliDirectClient.SubtitleEntry]?
     @ObservationIgnored private var request: Task<Void, Never>?
+    /// feat 281: 本次会话已回填缓存的曲 (translate() 译文合并的目标键)。
+    @ObservationIgnored private var cachedMedia: (bvid: String, cid: UInt64)?
 
     var pickerLanguage: String {
         languages.contains { $0.lan == preferredLanguage } ? preferredLanguage : ""
@@ -30,6 +32,7 @@ final class SubtitleSession {
         lyrics = []
         translations = [:]
         translationURL = nil
+        cachedMedia = nil
         if !keepLanguages {
             entries = nil
             languages = []
@@ -46,6 +49,22 @@ final class SubtitleSession {
         guard media.bvid != "0", media.cid != 0, timeline.isEmpty, state != .loaded else { return }
         if let request {
             await request.value
+            return
+        }
+        // feat 281 缓存命中零网络腿: 载荷快照直接出词, 离线可读且重复播放
+        // 即时; miss 才落清单/CC/LRC 网络腿。命中即 loaded, 词面与时间轴
+        // 同源重建 (LyricLine(time:) 从 LRC 串重解秒数, 与首次加载等值)。
+        if let payload = LocalLyricsStore.payload(bvid: media.bvid, cid: media.cid), !payload.isEmpty {
+            timeline = SubtitleTimeline(payload.cues.map { SubtitleCue(from: $0.from, to: $0.to, text: $0.text) })
+            if track.lyrics.isEmpty {
+                lyrics = payload.lines.map { LyricLine(time: $0.time, text: $0.text) }
+                translations = Dictionary(payload.translations.map { ($0.seconds, $0.text) }, uniquingKeysWith: { first, _ in first })
+                if !lyrics.isEmpty { onLyrics() }
+            }
+            // CC 对照轨 URL 不缓存 (签名会过期); 译文已有缓存段时 translate() 自然免腿。
+            translationURL = nil
+            cachedMedia = (media.bvid, media.cid)
+            state = .loaded
             return
         }
         let id = revision
@@ -85,7 +104,8 @@ final class SubtitleSession {
                     }
                 }
                 let effective = track.lyrics.isEmpty ? lyrics : track.lyrics
-                LocalLyricsStore.save(bvid: media.bvid, cid: media.cid, lines: effective.map(\.text))
+                LocalLyricsStore.save(bvid: media.bvid, cid: media.cid, payload: .make(cues: cues, lyrics: effective, translations: [:]))
+                cachedMedia = (media.bvid, media.cid)
                 state = .loaded
             } catch {
                 guard !Task.isCancelled, revision == id else { return }
@@ -117,7 +137,8 @@ final class SubtitleSession {
         guard !Task.isCancelled, revision == id else { return false }
         lyrics = result.lines
         translations = result.translations
-        LocalLyricsStore.save(bvid: track.mediaID.bvid, cid: track.mediaID.cid, lines: result.lines.map(\.text))
+        LocalLyricsStore.save(bvid: track.mediaID.bvid, cid: track.mediaID.cid, payload: .make(cues: [], lyrics: result.lines, translations: result.translations))
+        cachedMedia = (track.mediaID.bvid, track.mediaID.cid)
         onLyrics()
         return true
     }
@@ -130,6 +151,11 @@ final class SubtitleSession {
               !Task.isCancelled, revision == id else { return }
         let aligned = LyricLine.alignTranslationLines(primary: lyrics, translation: LyricLine.lines(fromSubtitleCues: cues))
         translations = Self.index(aligned)
+        // feat 281 译文回填缓存: 下次缓存命中直接带双语, 不再依赖会过期的
+        // CC 对照轨 URL (缓存命中的会话 translationURL 为 nil, 回填是唯一出口)。
+        if let media = cachedMedia {
+            LocalLyricsStore.mergeTranslations(bvid: media.bvid, cid: media.cid, translations: translations, lyrics: lyrics)
+        }
     }
 
     private static func index(_ lines: [LyricLine]) -> [Double: String] {
