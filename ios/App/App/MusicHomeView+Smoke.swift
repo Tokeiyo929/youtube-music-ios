@@ -1498,9 +1498,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runGroupDeleteGateProbe() }
         }, searchHistoryClearGateProbe: {
             // 289-search-history-clear-gate (feat 289 清除搜索记录二次确认) 尾窗:
-            // 288 承接链尾, finishSmoke 单点兜底随本窗 (store 域纯本地窗, 零网络腿)。
+            // 承接 288, finishSmoke 已移交 290 窗 (摘调用不是写注释, fa90ceb 判例)。
             print("HARNESS searchHistoryClearGateProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchHistoryClearGateProbe() }
+        }, downloadQueueClearProbe: {
+            // 290-download-queue-clear-gate (feat 290 清空下载队列二次确认) 尾窗:
+            // 289 承接链尾, finishSmoke 单点兜底随本窗 (队列域纯本地窗, 零网络腿)。
+            print("HARNESS downloadQueueClearProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDownloadQueueClearGateProbe() }
         })
     }
 
@@ -11807,7 +11812,97 @@ extension MusicHomeView {
         print("HARNESS searchHistoryClearGateProbe probe: restored rows=\(LocalSearchHistory.all().count) ok=\(restored)"); fflush(stdout)
         player.note("search history clear gate restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate-restored")
-        // 链尾 finishSmoke: 单点兜底随本窗 (288 移交至此)。
+        // 链尾 finishSmoke 已移交 290 窗 (摘调用不是写注释, fa90ceb 教训)。
+    }
+
+    /// 288 窗同构 284 pending 闸三拍, 换下载队列清空域: 290 清空下载队列
+    /// 二次确认。域住在 model smartQueue (275 downloadQueue 直投影), 免 UI
+    /// 腿免网络腿——种子 bvid "0"/cid 0 永不挂载 (275 判例), 排水循环不踢
+    /// (smokeSeedDownloadQueue 只写不 kick)。begin/cancel/confirm 全走
+    /// model 闸门, 判据读 pending 旗与队列计数。种子全合成 ASCII。
+    /// confirm 后队列空 = 破坏面成立; 还原净零 = smokeSeed 空集幂等收尾。
+    func runDownloadQueueClearGateProbe() async {
+        print("HARNESS downloadQueueClearProbe: waiting for 289 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("289-search-history-clear-gate-restored", retries: 7200) { cont.resume() }
+        }
+        // 跨 launch 残留净化 + 闸旗复位 (probeSortSet/289 同构)。
+        player.pendingDownloadQueueClear = false
+        let base = DemoTrack.bilibiliSample
+        let dlTitles = ["dlqone", "dlqtwo", "dlqthree"]
+        let seedRows: [DemoTrack] = (1...3).map { i in
+            let title = dlTitles[i - 1]
+            return DemoTrack(title: title,
+                      artist: base.artist,
+                      artworkURL: base.artworkURL,
+                      lyrics: base.lyrics,
+                      bilibiliURL: base.bilibiliURL,
+                      bvid: "0", cid: UInt64(i),
+                      duration: base.duration,
+                      version: base.version,
+                      lyricsTranslation: base.lyricsTranslation)
+        }
+        player.smokeSeedDownloadQueue(seedRows)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let seededCount = player.downloadQueue.count
+        guard seededCount == 3 else {
+            // Parking contract (72 同构): a degenerate seed still owes the
+            // restored marker and, as chain tail, the finalizer.
+            player.smokeSeedDownloadQueue([])
+            player.note("download queue clear gate probe seed short rows=\(seededCount)")
+            print("HARNESS downloadQueueClearProbe: seed short=\(seededCount), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "290-download-queue-clear-gate")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("290-download-queue-clear-gate") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "290-download-queue-clear-gate-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 菜单同款真路径 begin——闸挂起, 队列三行存活。
+        player.beginDownloadQueueClear()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let gateUp = player.pendingDownloadQueueClear
+            && player.downloadQueue.count == 3
+        print("HARNESS downloadQueueClearProbe probe: gate=\(gateUp) pending=\(player.pendingDownloadQueueClear), writing marker"); fflush(stdout)
+        player.note("download queue clear gate begin ok=" + String(gateUp))
+        TestHarness.writeMarker(mode: "smoke", name: "290-download-queue-clear-gate")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("290-download-queue-clear-gate") { cont.resume() }
+        }
+        // 拍2 cancel: 闸体退场, 队列原样保留。
+        player.cancelDownloadQueueClear()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cancelOk = player.pendingDownloadQueueClear == false
+            && player.downloadQueue.count == 3
+        print("HARNESS downloadQueueClearProbe probe: cancel pending=\(player.pendingDownloadQueueClear) rows=\(player.downloadQueue.count) ok=\(cancelOk), writing marker"); fflush(stdout)
+        player.note("download queue clear gate cancel ok=" + String(cancelOk))
+        TestHarness.writeMarker(mode: "smoke", name: "290-download-queue-clear-gate-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("290-download-queue-clear-gate-2") { cont.resume() }
+        }
+        // 拍3 confirm: 闸先摘再清 (284 判例)——整段排队消散。
+        player.confirmDownloadQueueClear()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let confirmed = player.pendingDownloadQueueClear == false
+            && player.downloadQueue.isEmpty
+        print("HARNESS downloadQueueClearProbe probe: confirm pending=\(player.pendingDownloadQueueClear) rows=\(player.downloadQueue.count) ok=\(confirmed), writing marker"); fflush(stdout)
+        player.note("download queue clear gate confirm ok=" + String(confirmed))
+        TestHarness.writeMarker(mode: "smoke", name: "290-download-queue-clear-gate-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("290-download-queue-clear-gate-3") { cont.resume() }
+        }
+        // 还原净零: 队列已空, 空集 smokeSeed 幂等收尾 (paused 复位 false);
+        // 本窗零 UI 腿无需关页。收窗 → -restored marker + 链尾 finishSmoke
+        // 单点 (289 移交至此)。
+        player.smokeSeedDownloadQueue([])
+        let restored = player.pendingDownloadQueueClear == false
+            && player.downloadQueue.isEmpty
+        print("HARNESS downloadQueueClearProbe probe: restored rows=\(player.downloadQueue.count) ok=\(restored)"); fflush(stdout)
+        player.note("download queue clear gate restored ok=" + String(restored))
+        TestHarness.writeMarker(mode: "smoke", name: "290-download-queue-clear-gate-restored")
+        // 链尾 finishSmoke: 单点兜底随本窗 (289 移交至此)。
         TestHarness.finishSmoke()
     }
 

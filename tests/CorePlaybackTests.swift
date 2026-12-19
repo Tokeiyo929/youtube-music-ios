@@ -45,6 +45,7 @@ struct CorePlaybackTests {
         playlistDeletePromptChecks()
         groupDeletePromptChecks()
         searchHistoryClearPromptChecks()
+        downloadQueueClearPromptChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -1769,6 +1770,16 @@ struct CorePlaybackTests {
         precondition(PlaybackState.SearchHistoryClearPrompt.confirmTitle() == "清除全部搜索记录？", "the title asks the fixed question")
         precondition(PlaybackState.SearchHistoryClearPrompt.confirmMessage(count: 3) == "将清除 3 条搜索记录，不可恢复。", "the message states the real destruction scope with the count")
         precondition(PlaybackState.SearchHistoryClearPrompt.actionLabel() == "清除搜索记录", "the confirm button echoes the menu wording")
+    }
+
+    /// feat 290 清空下载队列二次确认文案 (284 pending 闸范式第七应用,
+    /// CacheWipePrompt/SearchHistoryClearPrompt 同族)。标题固定问句, 说明
+    /// 带条数且只讲真实销毁面 (整段排队不可恢复, 正在下载的不在此列, 与
+    /// 左滑单条取消的轻破坏面分开), 确认键回显菜单措辞。
+    static func downloadQueueClearPromptChecks() {
+        precondition(PlaybackState.DownloadQueueClearPrompt.confirmTitle() == "清空下载队列？", "the title asks the fixed question")
+        precondition(PlaybackState.DownloadQueueClearPrompt.confirmMessage(count: 3) == "将清空 3 条排队曲目，正在下载的曲目不受影响。", "the message states the real destruction scope with the count")
+        precondition(PlaybackState.DownloadQueueClearPrompt.actionLabel() == "清空队列", "the confirm button echoes the menu wording")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary

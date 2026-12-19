@@ -974,6 +974,23 @@ struct PlaybackState {
         }
     }
 
+    enum DownloadQueueClearPrompt {
+        /// feat 290 清空下载队列二次确认的弹窗文案单源 (284 范式同族)。左滑
+        /// 单条取消只动一条，这里一键清空整段排队；正在下载的曲目不受影响。
+        static func confirmTitle() -> String {
+            return "清空下载队列？"
+        }
+
+        static func confirmMessage(count: Int) -> String {
+            return "将清空 \(count) 条排队曲目，正在下载的曲目不受影响。"
+        }
+
+        /// 确认键文案与菜单项同词，单入口的词汇一致。
+        static func actionLabel() -> String {
+            return "清空队列"
+        }
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never

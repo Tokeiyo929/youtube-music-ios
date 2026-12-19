@@ -3947,6 +3947,29 @@ final class MusicPlayerModel {
         LocalSearchHistory.clearAll()
     }
 
+    /// feat 290 清空下载队列二次确认：挂起待执行的整段排队清空 (284 pending
+    /// 闸同范式)。生产唯一入口是缓存页下载队列菜单的「清空队列」——一键
+    /// 清空整段排队，而更轻的左滑取消只动选中的一条——破坏梯度倒挂。挂在
+    /// model 而非视图本地，烟测探针可直驱同一闸门。
+    var pendingDownloadQueueClear = false
+
+    func beginDownloadQueueClear() {
+        pendingDownloadQueueClear = true
+    }
+
+    func cancelDownloadQueueClear() {
+        pendingDownloadQueueClear = false
+    }
+
+    /// 确认执行：先摘闸再清队列 (284 判例: confirm 先摘闸, 弹窗随
+    /// isPresented 消失, 真清理随后)。清空本体 clearDownloadQueue 一字不动
+    /// ——275 现役窗还原段等内部直调点继续走本体，闸只挂 UI 唯一调用面。
+    func confirmDownloadQueueClear() {
+        guard pendingDownloadQueueClear else { return }
+        pendingDownloadQueueClear = false
+        clearDownloadQueue()
+    }
+
     // MARK: Cache orphans (feat 224)
 
     /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——

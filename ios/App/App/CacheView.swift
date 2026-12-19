@@ -78,7 +78,7 @@ struct CacheView: View {
                             }
                         }
                         Button(role: .destructive) {
-                            player.clearDownloadQueue()
+                            player.beginDownloadQueueClear()
                         } label: {
                             Label("清空队列", systemImage: "trash")
                         }
@@ -191,6 +191,29 @@ struct CacheView: View {
                         usedLabel: kind == .all ? StreamCache.formattedSize(player.cacheBytesUsed) : nil,
                         count: kind == .all ? summaries.count : orphanBvids.count))
                 }
+            }
+            // feat 290 清空下载队列二次确认弹窗: 标题/文案走
+            // DownloadQueueClearPrompt 纯函数, 计数同菜单口径 (整段排队数)。
+            // isPresented 绑 pendingDownloadQueueClear, 取消经
+            // cancelDownloadQueueClear 回 false, 不动任何排队条目。
+            .confirmationDialog(
+                Text(player.pendingDownloadQueueClear
+                    ? PlaybackState.DownloadQueueClearPrompt.confirmTitle() : ""),
+                isPresented: Binding(
+                    get: { player.pendingDownloadQueueClear },
+                    set: { if !$0 { player.cancelDownloadQueueClear() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(role: .destructive) {
+                    player.confirmDownloadQueueClear()
+                } label: {
+                    Text(PlaybackState.DownloadQueueClearPrompt.actionLabel())
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(PlaybackState.DownloadQueueClearPrompt.confirmMessage(
+                    count: player.downloadQueue.count))
             }
         }
         .appColorScheme()
