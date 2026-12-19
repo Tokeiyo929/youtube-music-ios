@@ -11003,8 +11003,8 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("season shelf more probe done restored")
         TestHarness.writeMarker(mode: "smoke", name: "280-season-shelf-more-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 279 移交 280。
-        TestHarness.finishSmoke()
+        // 链尾移交 281: finishSmoke 单点兜底由 281-lyrics-cache 承接
+        // (摘调用不是写注释)。
     }
 
     /// 281-lyrics-cache (feat 281 歌词载荷缓存) 尾窗: 280 承接链尾。免挂流
