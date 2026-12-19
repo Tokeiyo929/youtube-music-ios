@@ -1486,6 +1486,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
             print("HARNESS historyClearGateProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHistoryClearGateProbe() }
+        }, playlistDeleteGateProbe: {
+            // 287-playlist-delete-gate (feat 287 删除歌单二次确认) 尾窗: 286 承接链尾,
+            // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
+            print("HARNESS playlistDeleteGateProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistDeleteGateProbe() }
         })
     }
 
@@ -11520,7 +11525,98 @@ extension MusicHomeView {
         print("HARNESS historyClearGateProbe probe: restored ok=\(restored)"); fflush(stdout)
         player.note("history clear gate restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "286-history-gate-restored")
-        // 链尾 finishSmoke: 单点兜底随本窗 (285 移交至此)。
+        // 链尾 finishSmoke 已移交 287-playlist-delete-gate (摘调用, 不是写注释)。
+    }
+
+    /// 287-playlist-delete-gate (feat 287 删除歌单二次确认) 尾窗: 286 承接链尾。
+    func runPlaylistDeleteGateProbe() async {
+        print("HARNESS playlistDeleteGateProbe: waiting for 286 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("286-history-gate-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御 + 种子净化 (probeSortSet 同构): 先删同名残留再种,
+        // createPlaylist 的 uniqueName 改名侧门才不触发, 名字精确落表。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        player.isLibraryPresented = false
+        player.pendingPlaylistDelete = nil
+        player.deletePlaylist("probeDeleteGate")
+        let preCount = player.playlists.count
+        let gateItems = [
+            BiliSearchItem(bvid: "BV1FT30PGate0", title: "Gate Track Zero", author: "probe uploader",
+                           durationSeconds: 305, pic: nil, play: 12000),
+            BiliSearchItem(bvid: "BV1FT30PGate1", title: "Gate Track One", author: "probe uploader",
+                           durationSeconds: 642, pic: nil, play: 8000),
+        ]
+        let gateEntries = gateItems.enumerated().map { BiliPlaylistEntry(item: $0.element, cid: UInt64(9301 + $0.offset)) }
+        let gateTracks = player.playlistTracks(gateEntries)
+        let seeded = player.createPlaylist(named: "probeDeleteGate", tracks: gateTracks)
+        guard seeded == 2 else {
+            // Parking contract (72 同构): a degenerate seed still owes the
+            // restored marker and, as chain tail, the finalizer.
+            player.deletePlaylist("probeDeleteGate")
+            player.note("playlist delete gate probe seed short rows=\(seeded)")
+            print("HARNESS playlistDeleteGateProbe: seed short=\(seeded), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "287-playlist-delete-gate")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("287-playlist-delete-gate") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "287-playlist-delete-gate-restored")
+            // 链尾 finishSmoke 已移交后续尾窗: parking 分支不再兜底
+            // (摘调用不是写注释, fa90ceb 教训)。
+            return
+        }
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 拍1: 菜单同款真路径 begin——闸挂起、歌单仍活。
+        player.beginPlaylistDelete("probeDeleteGate")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let gateUp = player.pendingPlaylistDelete == "probeDeleteGate"
+            && player.playlists.contains { $0.name == "probeDeleteGate" }
+        print("HARNESS playlistDeleteGateProbe probe: gate=\(gateUp) pending=\(String(describing: player.pendingPlaylistDelete)), writing marker"); fflush(stdout)
+        player.note("playlist delete gate begin ok=" + String(gateUp))
+        TestHarness.writeMarker(mode: "smoke", name: "287-playlist-delete-gate")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("287-playlist-delete-gate") { cont.resume() }
+        }
+        // 拍2 cancel: 闸体退场, 歌单原样保留 (preCount+1)。
+        player.cancelPlaylistDelete()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cancelOk = player.pendingPlaylistDelete == nil
+            && player.playlists.contains { $0.name == "probeDeleteGate" }
+            && player.playlists.count == preCount + 1
+        print("HARNESS playlistDeleteGateProbe probe: cancel pending=\(String(describing: player.pendingPlaylistDelete)) rows=\(player.playlists.count) expected=\(preCount + 1) ok=\(cancelOk), writing marker"); fflush(stdout)
+        player.note("playlist delete gate cancel ok=" + String(cancelOk))
+        TestHarness.writeMarker(mode: "smoke", name: "287-playlist-delete-gate-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("287-playlist-delete-gate-2") { cont.resume() }
+        }
+        // 拍3 confirm: 闸先摘再删 (284 判例)——歌单退场, 计数回 preCount。
+        player.confirmPlaylistDelete()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cleared = player.pendingPlaylistDelete == nil
+            && !player.playlists.contains { $0.name == "probeDeleteGate" }
+            && player.playlists.count == preCount
+        print("HARNESS playlistDeleteGateProbe probe: confirm pending=\(String(describing: player.pendingPlaylistDelete)) rows=\(player.playlists.count) expected=\(preCount) ok=\(cleared), writing marker"); fflush(stdout)
+        player.note("playlist delete gate confirm ok=" + String(cleared))
+        TestHarness.writeMarker(mode: "smoke", name: "287-playlist-delete-gate-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("287-playlist-delete-gate-3") { cont.resume() }
+        }
+        // 还原净零: probe 歌单本就合成——confirm 已删净, 计数回 preCount
+        // 即净零; 关页收窗 → -restored marker + 链尾 finishSmoke 单点。
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = player.pendingPlaylistDelete == nil
+            && player.isLibraryPresented == false
+            && !player.playlists.contains { $0.name == "probeDeleteGate" }
+            && player.playlists.count == preCount
+        print("HARNESS playlistDeleteGateProbe probe: restored rows=\(player.playlists.count) expected=\(preCount) ok=\(restored)"); fflush(stdout)
+        player.note("playlist delete gate restored ok=" + String(restored))
+        TestHarness.writeMarker(mode: "smoke", name: "287-playlist-delete-gate-restored")
+        // 链尾 finishSmoke: 单点兜底随本窗 (286 移交至此)。
         TestHarness.finishSmoke()
     }
 

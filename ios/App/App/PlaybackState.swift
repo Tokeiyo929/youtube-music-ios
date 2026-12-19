@@ -920,6 +920,24 @@ struct PlaybackState {
         }
     }
 
+    enum PlaylistDeletePrompt {
+        /// feat 287 删除歌单二次确认的弹窗文案单源 (HistoryClearPrompt
+        /// 同族)。标题带歌单名让用户确认删的是哪份；说明只讲真实销毁面
+        /// (歌单本体+全部曲目+页序)，封面/排序键按名留存不连带，不夸大。
+        static func confirmTitle(name: String) -> String {
+            return "删除歌单「\(name)」？"
+        }
+
+        static func confirmMessage() -> String {
+            return "将删除这份歌单及其全部曲目，不可恢复。"
+        }
+
+        /// 确认键文案与菜单项同词，单入口的词汇一致。
+        static func actionLabel() -> String {
+            return "删除歌单"
+        }
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never

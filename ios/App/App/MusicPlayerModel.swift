@@ -3868,6 +3868,32 @@ final class MusicPlayerModel {
         clearPlayHistory()
     }
 
+    // MARK: Playlist delete confirmation (feat 287)
+
+    /// feat 287 删除歌单二次确认: 挂起待删歌单名 (284 pending 闸同范式,
+    /// 名字型与 284 的 CacheWipeKind 同形)。生产唯一入口是歌单行菜单的
+    /// 「删除歌单」——一键毁掉整个歌单+全部曲目+页序, 而更轻的行级移除都
+    /// 是明确选中的目标——破坏梯度倒挂。挂在 model 而非视图本地, 烟测探
+    /// 针可直驱同一闸门; 闸携带名字, 弹窗标题能回显具体歌单。
+    var pendingPlaylistDelete: String?
+
+    func beginPlaylistDelete(_ name: String) {
+        pendingPlaylistDelete = name
+    }
+
+    func cancelPlaylistDelete() {
+        pendingPlaylistDelete = nil
+    }
+
+    /// 确认执行: 先摘闸再删 (284 判例: confirm 先摘闸, 弹窗随
+    /// isPresented 消失, 真删除随后)。deletePlaylist 本体一字不动, 只换
+    /// 触发点——最小化行为改动面。
+    func confirmPlaylistDelete() {
+        guard let name = pendingPlaylistDelete else { return }
+        pendingPlaylistDelete = nil
+        deletePlaylist(name)
+    }
+
     // MARK: Cache orphans (feat 224)
 
     /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——

@@ -42,6 +42,7 @@ struct CorePlaybackTests {
         cacheUsageMeterChecks()
         cacheWipePromptChecks()
         historyClearPromptChecks()
+        playlistDeletePromptChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -1739,6 +1740,14 @@ struct CorePlaybackTests {
         precondition(PlaybackState.HistoryClearPrompt.confirmTitle() == "清除全部最近播放？", "the title is a fixed question")
         precondition(PlaybackState.HistoryClearPrompt.confirmMessage(count: 12) == "将清除 12 条最近播放记录（含分 P 定位），不可恢复。", "the message names the record count")
         precondition(PlaybackState.HistoryClearPrompt.actionLabel() == "清除最近播放", "the confirm button echoes the menu wording")
+    }
+
+    /// feat 287: 删除歌单二次确认的文案单源 (HistoryClearPrompt 同族)。
+    /// 标题回显歌单名, 说明只讲真实销毁面, 确认键回显菜单措辞。
+    static func playlistDeletePromptChecks() {
+        precondition(PlaybackState.PlaylistDeletePrompt.confirmTitle(name: "深夜电台") == "删除歌单「深夜电台」？", "the title echoes the playlist name")
+        precondition(PlaybackState.PlaylistDeletePrompt.confirmMessage() == "将删除这份歌单及其全部曲目，不可恢复。", "the message states the real destruction scope")
+        precondition(PlaybackState.PlaylistDeletePrompt.actionLabel() == "删除歌单", "the confirm button echoes the menu wording")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary

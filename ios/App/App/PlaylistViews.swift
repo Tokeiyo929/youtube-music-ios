@@ -249,7 +249,8 @@ private struct PlaylistRow: View {
             if player.playlistGroup(for: name) != nil {
                 Button("移出分组") { player.unassignPlaylist(name) }
             }
-            Button("删除歌单", role: .destructive) { player.deletePlaylist(name) }
+            // feat 287: 只挂起确认闸, 真删除在确认键 confirmPlaylistDelete。
+            Button("删除歌单", role: .destructive) { player.beginPlaylistDelete(name) }
         }
         .alert("新建分组", isPresented: $isCreatingGroup) {
             TextField("分组名称", text: $groupDraft)
@@ -282,6 +283,25 @@ private struct PlaylistRow: View {
         }
         .sheet(isPresented: $isMerging) {
             MergePlaylistSheet(source: name)
+        }
+        // feat 287 删除歌单二次确认 (284 pending 闸同范式): 破坏性倒挂
+        // 修复——一键毁整个歌单+全部曲目的动作此前零确认, 弹窗挂 pending
+        // 闸, cancel 只落闸, confirm 才走真删除。
+        .confirmationDialog(
+            Text(player.pendingPlaylistDelete.map {
+                PlaybackState.PlaylistDeletePrompt.confirmTitle(name: $0)
+            } ?? ""),
+            isPresented: Binding(
+                get: { player.pendingPlaylistDelete != nil },
+                set: { if !$0 { player.cancelPlaylistDelete() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(PlaybackState.PlaylistDeletePrompt.actionLabel(), role: .destructive) {
+                player.confirmPlaylistDelete()
+            }
+        } message: {
+            Text(PlaybackState.PlaylistDeletePrompt.confirmMessage())
         }
     }
 }
