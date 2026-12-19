@@ -6627,6 +6627,7 @@ extension MusicPlayerModel {
 #if DEBUG
 extension MusicPlayerModel {
     func runPlaybackRegression() async -> Bool {
+        print("AUTOTEST playback regression start")
         let savedRows = queue
         let savedIndex = queueIndex
         let savedTrack = track
@@ -6651,9 +6652,15 @@ extension MusicPlayerModel {
             try? FileManager.default.removeItem(at: url)
         }
         do {
-            guard let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1),
-                  let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
-                  let channel = samples.floatChannelData?[0] else { return false }
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1) else {
+                print("AUTOTEST could not create fixture AVAudioFormat")
+                return false
+            }
+            guard let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
+                  let channel = samples.floatChannelData?[0] else {
+                print("AUTOTEST could not allocate fixture PCM buffer")
+                return false
+            }
             samples.frameLength = samples.frameCapacity
             channel.initialize(repeating: 0, count: Int(samples.frameLength))
             let file = try AVAudioFile(forWriting: url, settings: format.settings)

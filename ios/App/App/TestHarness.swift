@@ -9,6 +9,7 @@ enum TestHarness {
             Task { @MainActor in
                 let passed = await playbackRegression()
                 writeResult(mode: "autotest", passed: passed)
+                fflush(stdout)
                 exit(passed ? 0 : 1)
             }
         } else if arguments.contains("-autoSmoke") {
