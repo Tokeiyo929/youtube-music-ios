@@ -2970,8 +2970,8 @@ struct CorePlaybackTests {
         precondition(LocalLyricsStore.payload(bvid: "BVX", cid: 44, defaults: defaults) == nil,
                      "a corrupt snapshot decodes as a miss, not a crash")
 
-        // mergeTranslations: 无载荷以当前词行立档, 有载荷只换译文段,
-        // 译文按秒排序落盘; 邻轨不受牵连。
+        // mergeTranslations: 无载荷以当前词行立档, 有载荷并段回填 (存量段
+        // 保留+新段并入), 译文按秒排序落盘; 邻轨不受牵连。
         LocalLyricsStore.mergeTranslations(bvid: "BVX", cid: 45,
                                            translations: [2.0: "二"],
                                            lyrics: [LyricLine(time: "00:01.00", text: "only")],

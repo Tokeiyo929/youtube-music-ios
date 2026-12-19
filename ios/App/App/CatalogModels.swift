@@ -3091,15 +3091,18 @@ enum LocalLyricsStore {
         defaults.set(payloads, forKey: payloadKey)
     }
 
-    /// translate() 回填: 有载荷只换译文段, 无载荷以当前词行建档 (词非空
-    /// 是 translate() 既有门, 词行必可立档)。译文排序保证编码字节稳定。
+    /// translate() 回填: 无载荷以当前词行建档 (词非空是 translate() 既有门,
+    /// 词行必可立档); 有载荷并入译文段 (存量段保留, 新段同键覆盖)。译文
+    /// 排序保证编码字节稳定。
     static func mergeTranslations(bvid: String, cid: UInt64, translations: [Double: String], lyrics: [LyricLine], defaults: UserDefaults = .standard) {
         guard !translations.isEmpty else { return }
         let base = payload(bvid: bvid, cid: cid, defaults: defaults) ?? .make(cues: [], lyrics: lyrics, translations: [:])
+        let unioned = Dictionary(base.translations.map { ($0.seconds, $0.text) }, uniquingKeysWith: { first, _ in first })
+            .merging(translations) { _, new in new }
         let merged = LocalLyricsPayload(
             cues: base.cues,
             lines: base.lines,
-            translations: translations.map { LocalLyricsPayload.Translation(seconds: $0.key, text: $0.value) }.sorted { $0.seconds < $1.seconds }
+            translations: unioned.map { LocalLyricsPayload.Translation(seconds: $0.key, text: $0.value) }.sorted { $0.seconds < $1.seconds }
         )
         save(bvid: bvid, cid: cid, payload: merged, defaults: defaults)
     }
