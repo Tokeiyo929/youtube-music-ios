@@ -1508,9 +1508,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runDownloadQueueClearGateProbe() }
         }, downloadFailureRetryProbe: {
             // 291-download-failure-retry (feat 291 下载失败清单与重试) 尾窗:
-            // 290 承接链尾, finishSmoke 单点兜底随本窗 (队列域纯本地窗, 零网络腿)。
+            // finishSmoke 已移交 292 窗 (摘调用不是写注释, fa90ceb 判例)。
             print("HARNESS downloadFailureRetryProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDownloadFailureRetryProbe() }
+        }, mergeDeleteGateProbe: {
+            // 292-merge-delete-gate (feat 292 合并歌单删除确认) 尾窗:
+            // 291 承接链尾, finishSmoke 单点兜底随本窗 (store 域纯本地窗, 零网络腿)。
+            print("HARNESS mergeDeleteGateProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runMergeDeleteGateProbe() }
         })
     }
 
@@ -11861,7 +11866,7 @@ extension MusicHomeView {
                 TestHarness.waitForAck("290-download-queue-clear-gate") { cont.resume() }
             }
             TestHarness.writeMarker(mode: "smoke", name: "290-download-queue-clear-gate-restored")
-            TestHarness.finishSmoke()
+            // 链尾移交 292: parking 分支不再兜底 (fa90ceb 判例——摘调用)。
             return
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -11960,7 +11965,7 @@ extension MusicHomeView {
                 TestHarness.waitForAck("291-download-failure-retry") { cont.resume() }
             }
             TestHarness.writeMarker(mode: "smoke", name: "291-download-failure-retry-restored")
-            TestHarness.finishSmoke()
+            // 链尾移交 292: parking 分支不再兜底 (fa90ceb 判例——摘调用)。
             return
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -12002,7 +12007,118 @@ extension MusicHomeView {
         print("HARNESS downloadFailureRetryProbe probe: restored fails=\(player.downloadFailures.count) queue=\(player.downloadQueue.count) ok=\(restored)"); fflush(stdout)
         player.note("download failure retry restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "291-download-failure-retry-restored")
-        // 链尾 finishSmoke: 单点兜底随本窗 (290 移交至此)。
+        // 链尾 finishSmoke 已移交 292-merge-delete-gate (摘调用, 不是写注释)。
+    }
+
+    /// 292-merge-delete-gate (feat 292 合并歌单删除确认) 尾窗: 291 承接链尾。
+    /// 域住在 model pendingMergeDelete 闸 + 合并 sheet 确认键挂闸路径,
+    /// 免 UI 腿免网络腿——种子两份 ASCII 合成歌单 (createPlaylist 直落
+    /// store, 287 同构防残留先删同名), bvid 互异 (源 Src0/Src1, 目标
+    /// Tgt0)。三拍: 拍1 begin 闸挂起 (gate 携带源/目标名, 两份本体存活);
+    /// 拍2 cancel 闸退场两份原样; 拍3 begin+confirm 真合并——源退场、
+    /// 目标 3 行、歌单总数 -1。还原删目标歌单回到 preCount 净零。
+    func runMergeDeleteGateProbe() async {
+        print("HARNESS mergeDeleteGateProbe: waiting for 291 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("291-download-failure-retry-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御 + 种子净化 (287 同构): 先删同名残留再种, 闸旗净零。
+        player.pendingMergeDelete = nil
+        player.deletePlaylist("probeMergeSrc")
+        player.deletePlaylist("probeMergeTgt")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preCount = player.playlists.count
+        let base = DemoTrack.bilibiliSample
+        func gateRow(_ bvid: String, _ cid: UInt64, _ title: String) -> DemoTrack {
+            DemoTrack(title: title,
+                      artist: base.artist,
+                      artworkURL: base.artworkURL,
+                      lyrics: base.lyrics,
+                      bilibiliURL: base.bilibiliURL,
+                      bvid: bvid, cid: cid,
+                      duration: base.duration,
+                      version: base.version,
+                      lyricsTranslation: base.lyricsTranslation)
+        }
+        let srcRows = [
+            gateRow("BV1FT30MSrc0", 9301, "Merge Gate Source Zero"),
+            gateRow("BV1FT30MSrc1", 9302, "Merge Gate Source One"),
+        ]
+        let tgtRows = [gateRow("BV1FT30MTgt0", 9303, "Merge Gate Target Zero")]
+        let seededSrc = player.createPlaylist(named: "probeMergeSrc", tracks: srcRows)
+        let seededTgt = player.createPlaylist(named: "probeMergeTgt", tracks: tgtRows)
+        guard seededSrc == 2 && seededTgt == 1 else {
+            // Parking contract (72 同构): a degenerate seed still owes the
+            // restored marker and, as chain tail, the finalizer.
+            player.deletePlaylist("probeMergeSrc")
+            player.deletePlaylist("probeMergeTgt")
+            player.note("merge delete gate probe seed short src=\(seededSrc) tgt=\(seededTgt)")
+            print("HARNESS mergeDeleteGateProbe: seed short=\(seededSrc)/\(seededTgt), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "292-merge-delete-gate")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("292-merge-delete-gate") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "292-merge-delete-gate-restored")
+            // 链尾 finishSmoke 随本窗 parking: 单点兜底 (284 判例链尾归属)。
+            TestHarness.finishSmoke()
+            return
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 本窗零 UI 腿无需关页。
+        // 拍1: 合并 sheet 确认键真路径 begin——闸挂起, 携带源/目标名。
+        player.beginMergeDelete(from: "probeMergeSrc", into: "probeMergeTgt")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let gate = player.pendingMergeDelete
+        let gateUp = gate != nil
+            && gate?.from == "probeMergeSrc"
+            && gate?.into == "probeMergeTgt"
+            && player.playlistTracks(name: "probeMergeSrc").count == 2
+            && player.playlistTracks(name: "probeMergeTgt").count == 1
+        print("HARNESS mergeDeleteGateProbe probe: gate=\(gateUp) pending=\(String(describing: gate)), writing marker"); fflush(stdout)
+        player.note("merge delete gate begin ok=" + String(gateUp))
+        TestHarness.writeMarker(mode: "smoke", name: "292-merge-delete-gate")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("292-merge-delete-gate") { cont.resume() }
+        }
+        // 拍2 cancel: 闸退场, 两份歌单原样。
+        player.cancelMergeDelete()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cancelOk = player.pendingMergeDelete == nil
+            && player.playlistTracks(name: "probeMergeSrc").count == 2
+            && player.playlistTracks(name: "probeMergeTgt").count == 1
+        print("HARNESS mergeDeleteGateProbe probe: cancel pending=\(String(describing: player.pendingMergeDelete)) src=\(player.playlistTracks(name: "probeMergeSrc").count) tgt=\(player.playlistTracks(name: "probeMergeTgt").count) ok=\(cancelOk), writing marker"); fflush(stdout)
+        player.note("merge delete gate cancel ok=" + String(cancelOk))
+        TestHarness.writeMarker(mode: "smoke", name: "292-merge-delete-gate-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("292-merge-delete-gate-2") { cont.resume() }
+        }
+        // 拍3 begin+confirm: 闸先摘再真合并 (284 判例)——源退场、目标
+        // 吞并 3 行、歌单总数 -1。
+        player.beginMergeDelete(from: "probeMergeSrc", into: "probeMergeTgt")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let mergedRows = player.confirmMergeDelete()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let confirmed = player.pendingMergeDelete == nil
+            && player.playlists.contains { $0.name == "probeMergeSrc" } == false
+            && player.playlistTracks(name: "probeMergeTgt").count == 3
+            && player.playlists.count == preCount - 1
+        print("HARNESS mergeDeleteGateProbe probe: confirm rows=\(mergedRows) src=\(player.playlists.contains { $0.name == "probeMergeSrc" }) tgt=\(player.playlistTracks(name: "probeMergeTgt").count) count=\(player.playlists.count)/\(preCount - 1) ok=\(confirmed), writing marker"); fflush(stdout)
+        player.note("merge delete gate confirm ok=" + String(confirmed))
+        TestHarness.writeMarker(mode: "smoke", name: "292-merge-delete-gate-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("292-merge-delete-gate-3") { cont.resume() }
+        }
+        // 还原净零: 删目标歌单回到 preCount (源已随合并退场), 闸旗兜底
+        // 净零; 本窗零 UI 腿无需关页。收窗 → -restored marker + 链尾
+        // finishSmoke 单点 (291 移交至此)。
+        player.deletePlaylist("probeMergeTgt")
+        player.pendingMergeDelete = nil
+        let restored = player.pendingMergeDelete == nil
+            && player.playlists.count == preCount
+        print("HARNESS mergeDeleteGateProbe probe: restored count=\(player.playlists.count)/\(preCount) ok=\(restored)"); fflush(stdout)
+        player.note("merge delete gate restored ok=" + String(restored))
+        TestHarness.writeMarker(mode: "smoke", name: "292-merge-delete-gate-restored")
+        // 链尾 finishSmoke 单点兜底随本窗 (291 移交至此)。
         TestHarness.finishSmoke()
     }
 

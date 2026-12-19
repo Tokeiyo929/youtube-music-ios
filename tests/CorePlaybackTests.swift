@@ -46,6 +46,7 @@ struct CorePlaybackTests {
         groupDeletePromptChecks()
         searchHistoryClearPromptChecks()
         downloadQueueClearPromptChecks()
+        mergeDeletePromptChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -1781,6 +1782,17 @@ struct CorePlaybackTests {
         precondition(PlaybackState.DownloadQueueClearPrompt.confirmTitle() == "清空下载队列？", "the title asks the fixed question")
         precondition(PlaybackState.DownloadQueueClearPrompt.confirmMessage(count: 3) == "将清空 3 条排队曲目，正在下载的曲目不受影响。", "the message states the real destruction scope with the count")
         precondition(PlaybackState.DownloadQueueClearPrompt.actionLabel() == "清空队列", "the confirm button echoes the menu wording")
+    }
+
+    /// feat 292 合并删除二次确认: the prompt's title echoes the source
+    /// playlist name (the destructive clause is「删除该歌单」, not「删除目标」),
+    /// the message states the real destruction scope (曲目先并入再毁源,
+    /// 不可恢复), and the confirm button echoes the switch wording so the
+    /// two-word vocabulary stays single-source.
+    static func mergeDeletePromptChecks() {
+        precondition(PlaybackState.MergeDeletePrompt.confirmTitle(name: "晚上听") == "合并「晚上听」并删除该歌单？", "the title echoes the source playlist name with the destructive clause")
+        precondition(PlaybackState.MergeDeletePrompt.confirmMessage() == "将把它的全部曲目并入目标歌单，然后删除源歌单，不可恢复。", "the message states merge-then-delete as the real destruction scope")
+        precondition(PlaybackState.MergeDeletePrompt.actionLabel() == "合并并删除", "the confirm button echoes the merge-delete switch wording")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary

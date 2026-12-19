@@ -991,6 +991,33 @@ struct PlaybackState {
         }
     }
 
+    /// feat 292 合并删除二次确认的 pending 闸载体。闸带源/目标两个字段，
+    /// 用 struct 而非元组：可选元组不能裸比较（c31cb6b 判例），nil 之外
+    /// 的判等无谓地难写；struct 的字段名还能进日志。
+    struct MergeDeleteGate {
+        let from: String
+        let into: String
+    }
+
+    enum MergeDeletePrompt {
+        /// feat 292 合并歌单「合并后删除本歌单」二次确认的弹窗文案单源
+        /// (284 范式同族)。不勾删除的合并是纯建设性动作不挂闸；勾上后
+        /// 确认即毁掉源歌单本体，破坏面才出现。标题回显源歌单名让用户
+        /// 确认删的是哪份。
+        static func confirmTitle(name: String) -> String {
+            return "合并「\(name)」并删除该歌单？"
+        }
+
+        static func confirmMessage() -> String {
+            return "将把它的全部曲目并入目标歌单，然后删除源歌单，不可恢复。"
+        }
+
+        /// 确认键与开关「合并后删除本歌单」同词族，单入口的词汇一致。
+        static func actionLabel() -> String {
+            return "合并并删除"
+        }
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never

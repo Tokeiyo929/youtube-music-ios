@@ -497,11 +497,35 @@ private struct MergePlaylistSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("合并") {
                         guard let target else { return }
-                        player.mergePlaylist(from: source, into: target, deleteSource: deleteSource)
-                        dismiss()
+                        if deleteSource {
+                            // feat 292: 勾了「合并后删除本歌单」= 确认即毁
+                            // 源歌单本体, 破坏面挂 284 pending 闸, 弹窗确认
+                            // 才真做。不勾的合并是纯建设性动作, 直接执行。
+                            player.beginMergeDelete(from: source, into: target)
+                        } else {
+                            player.mergePlaylist(from: source, into: target, deleteSource: false)
+                            dismiss()
+                        }
                     }
                     .disabled(target == nil)
                 }
+            }
+            // feat 292 合并删除确认闸: isPresented 绑 pendingMergeDelete,
+            // 取消边经 cancel 回 nil; 确认键走 confirmMergeDelete 摘闸后再
+            // 真合并 (284 判例)。文案三面全走 MergeDeletePrompt 单源。
+            .confirmationDialog(
+                PlaybackState.MergeDeletePrompt.confirmTitle(name: source),
+                isPresented: Binding(
+                    get: { player.pendingMergeDelete != nil },
+                    set: { if !$0 { player.cancelMergeDelete() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(PlaybackState.MergeDeletePrompt.actionLabel(), role: .destructive) {
+                    player.confirmMergeDelete()
+                }
+            } message: {
+                Text(PlaybackState.MergeDeletePrompt.confirmMessage())
             }
         }
     }

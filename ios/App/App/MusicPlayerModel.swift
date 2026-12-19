@@ -3894,6 +3894,35 @@ final class MusicPlayerModel {
         deletePlaylist(name)
     }
 
+    // MARK: Merge-delete confirmation (feat 292)
+
+    /// feat 292 合并删除二次确认: 合并 sheet 勾上「合并后删除本歌单」时,
+    /// 确认键先挂闸 (284 pending 闸同范式, 与 287 的 pendingPlaylistDelete
+    /// 同形), 真合并走弹窗确认。不勾删除的合并不经过这里——那是纯建设
+    /// 性动作 (291 判例: 目标态比现态更有用→建设), 直接执行不摩擦。
+    /// 闸携带源/目标名 (PlaybackState.MergeDeleteGate, struct 避可选元组
+    /// 裸比较), 弹窗标题能回显具体源歌单。
+    var pendingMergeDelete: PlaybackState.MergeDeleteGate?
+
+    func beginMergeDelete(from source: String, into target: String) {
+        pendingMergeDelete = PlaybackState.MergeDeleteGate(from: source, into: target)
+    }
+
+    func cancelMergeDelete() {
+        pendingMergeDelete = nil
+    }
+
+    /// 确认执行: 先摘闸再合并 (284 判例: confirm 先摘闸, 弹窗随
+    /// isPresented 消失, 真动作随后)。mergePlaylist(from:into:
+    /// deleteSource: true) 本体一字不动, 只换触发点——最小化行为改动面。
+    /// 返回合并落表行数, 烟测判据可读。
+    @discardableResult
+    func confirmMergeDelete() -> Int {
+        guard let gate = pendingMergeDelete else { return 0 }
+        pendingMergeDelete = nil
+        return mergePlaylist(from: gate.from, into: gate.into, deleteSource: true)
+    }
+
     // MARK: Group delete confirmation (feat 288)
 
     /// feat 288 删除分组二次确认: 挂起待删分组名 (284 pending 闸同范式,
