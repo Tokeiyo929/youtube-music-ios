@@ -4115,6 +4115,8 @@ struct CorePlaybackTests {
         precondition(PlaybackState.queueDurationSummary(order: [0, 1, 2], durations: durations, currentIndex: 1).total == 255, "a mid-row cursor leaves the total whole")
         precondition(PlaybackState.queueDurationSummary(order: [], durations: [], currentIndex: 0).total == 0, "an empty queue sums to zero")
         precondition(PlaybackState.queueDurationSummary(order: [1, 0], durations: [10, 20], currentIndex: 0).total == 30, "a shuffled order still covers every row")
+        precondition(PlaybackState.queueDurationSummary(order: [0, 1, 2], durations: [.nan, 60, .infinity], currentIndex: 0).total == 60, "non-finite durations contribute nothing to the total")
+        precondition(PlaybackState.queueDurationSummary(order: [0, 1, 2], durations: [.nan, 60, .infinity], currentIndex: 0).remaining == 60, "non-finite durations contribute nothing to the remaining side")
         precondition(PlaybackState.queueDurationLabel(count: 3, total: 255, remaining: 165) == "共 3 首 · 总时长 4:15 · 剩余 2:45", "the label speaks count, total and remaining through the app clock")
         precondition(PlaybackState.queueDurationLabel(count: 2, total: 3780, remaining: 120).contains("1:03:00"), "a total past an hour rolls into h:mm:ss")
         precondition(PlaybackState.queueDurationLabel(count: 0, total: 0, remaining: 0).isEmpty, "an empty count speaks nothing")
@@ -7224,6 +7226,8 @@ struct CorePlaybackTests {
                      "fractional seconds truncate toward zero")
         precondition(PlaybackState.playlistDurationLabel(count: 2, durations: [.nan, 30]) == "共 2 首 · 总时长 0:30",
                      "NaN entries contribute nothing, never a crash")
+        precondition(PlaybackState.playlistDurationLabel(count: 2, durations: [.infinity, 30]) == "共 2 首 · 总时长 0:30",
+                     "infinite durations contribute nothing and never poison the total")
     }
 
     // The track command accepts a whole-second timestamp and ignores malformed values.

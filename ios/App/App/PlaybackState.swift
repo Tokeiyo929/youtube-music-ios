@@ -122,16 +122,18 @@ struct PlaybackState {
     }
 
     /// feat 165 队列时长统计: 沿播放顺序 order 汇总全量与剩余(含当前曲)
-    /// 时长。durations 按 queue 下标取值, 越界下标按 0 跳过; currentIndex
-    /// 不在 order 内(空队列或游标越出)按剩余 0 处理。语义全部由纯函数
-    /// 钉测背书, UI 只渲染 label。
+    /// 时长。durations 按 queue 下标取值, 越界下标按 0 跳过; 非有限值
+    /// (NaN/±inf)不入和(与 277 同门, max(NaN, 0) 实测返回 NaN); 
+    /// currentIndex 不在 order 内(空队列或游标越出)按剩余 0 处理。语义
+    /// 全部由纯函数钉测背书, UI 只渲染 label。
     static func queueDurationSummary(order: [Int], durations: [Double], currentIndex: Int)
         -> (total: Double, remaining: Double) {
         var total = 0.0
         var remaining = 0.0
         var seenCurrent = false
         for index in order {
-            let seconds = durations.indices.contains(index) ? max(durations[index], 0) : 0
+            let raw = durations.indices.contains(index) ? durations[index] : 0
+            let seconds = raw.isFinite ? max(0, raw) : 0
             total += seconds
             if index == currentIndex { seenCurrent = true }
             if seenCurrent { remaining += seconds }
@@ -151,12 +153,17 @@ struct PlaybackState {
 
     /// feat 277 歌单详情副行文案: "共 N 首 · 总时长 m:ss"。count 为 0
     /// 返回空串(UI 侧空歌单本就整行隐藏, 双保险); 负值时长按 0 过滤
-    /// (165 同语义); 全部时长 ≤0(未挂载/未知)不发明时长段, 回落纯
-    /// 首数行。小时段沿 clockText 的 h:mm:ss 滚动(与 165 共用真源)。
+    /// (165 同语义); 非有限值(NaN/±inf)不入和——CI 实锤 max(NaN, 0)
+    /// 返回 NaN 毒化 total, 必须先 isFinite 再夹逼; 全部时长 ≤0(未挂
+    /// 载/未知)不发明时长段, 回落纯首数行。小时段沿 clockText 的
+    /// h:mm:ss 滚动(与 165 共用真源)。
     static func playlistDurationLabel(count: Int, durations: [Double]) -> String {
         guard count > 0 else { return "" }
         var total = 0.0
-        for seconds in durations { total += max(seconds, 0) }
+        for seconds in durations {
+            guard seconds.isFinite else { continue }
+            total += max(0, seconds)
+        }
         return total > 0 ? "共 \(count) 首 · 总时长 \(clockText(total))" : "共 \(count) 首"
     }
 
