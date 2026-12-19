@@ -1421,6 +1421,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
             print("HARNESS networkResumeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runNetworkResumeProbe() }
+        }, homeFeedRefreshProbe: {
+            // 274-home-refresh (feat 274 首页下拉刷新) 尾窗: 273 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
+            print("HARNESS homeFeedRefreshProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHomeFeedRefreshProbe() }
         })
     }
 
@@ -10371,7 +10376,54 @@ extension MusicHomeView {
         print("HARNESS networkResumeProbe probe: restored flag=\(player.isNetworkResumeOn) expected=\(preNetworkResume)"); fflush(stdout)
         player.note("network resume probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "273-network-resume-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 272 移交 273。
+        // 链尾 finishSmoke 已移交 274-home-refresh (摘调用不是写注释)。
+    }
+
+    /// 274-home-refresh (feat 274 首页下拉刷新) 尾窗: 273 承接链尾,
+    /// finishSmoke 单点兜底随本窗完成路径。纯接线零网络窗: 探针直驱
+    /// refreshHomeFeed (与 refreshable 手势同一入口, 253 瓦片级换一批
+    /// 是定点刷新, 本窗是整页语义), 判据走 note 面——拍1: 双种子
+    /// (mixReshuffles/supermixRolls) 各 +1 且 note 顶含「home feed
+    /// refreshed」; 拍2: 同手势再拍再 +1 (刷新是幂等重复拍面, 重复下拉
+    /// 不被否决, 故无字节对比诉求——与 272/273 的消费型拍2 不同)。
+    /// 还原: 计数器回拍前原值 (内存态覆盖赋值, 幂等, 非字典种子面)。
+    func runHomeFeedRefreshProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("273-network-resume-restored", retries: 7200) { cont.resume() }
+        }
+        let preMix = player.mixReshuffles
+        let preRolls = player.supermixRolls
+        player.showTab(.home)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.refreshHomeFeed()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let ok1 = player.diagnostics.contains("home feed refreshed")
+            && player.mixReshuffles == preMix + 1
+            && player.supermixRolls == preRolls + 1
+        print("HARNESS homeFeedRefreshProbe probe: refreshed=\(ok1), writing marker"); fflush(stdout)
+        player.note("home feed refresh probe refreshed=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "274-home-refresh")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("274-home-refresh") { cont.resume() }
+        }
+        // 拍2: 同一手势再拍, 计数器再 +1。
+        player.refreshHomeFeed()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let ok2 = player.mixReshuffles == preMix + 2 && player.supermixRolls == preRolls + 2
+        print("HARNESS homeFeedRefreshProbe probe: repeatBumped=\(ok2), writing marker"); fflush(stdout)
+        player.note("home feed refresh probe repeat=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "274-home-refresh-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("274-home-refresh-2") { cont.resume() }
+        }
+        // 还原净零: 计数器回拍前原值。
+        player.mixReshuffles = preMix
+        player.supermixRolls = preRolls
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS homeFeedRefreshProbe probe: restored mix=\(player.mixReshuffles) expected=\(preMix) rolls=\(player.supermixRolls) expected=\(preRolls)"); fflush(stdout)
+        player.note("home feed refresh probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "274-home-refresh-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 273 移交 274。
         TestHarness.finishSmoke()
     }
 

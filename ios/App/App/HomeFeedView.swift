@@ -20,6 +20,9 @@ struct HomeFeedView: View {
             }
             .navigationTitle("首页")
             .navigationBarTitleDisplayMode(.large)
+            // feat 274: 整页下拉刷新——双种子一拍 (253 的瓦片级换一批
+            // 保留为定点刷新, 这是整页手势)。
+            .refreshable { player.refreshHomeFeed() }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {

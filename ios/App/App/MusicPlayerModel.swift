@@ -2511,6 +2511,17 @@ final class MusicPlayerModel {
         note("mix reshuffle \(mixReshuffles)")
     }
 
+    /// feat 274 pull-to-refresh (YTM's home feed refresh): one gesture
+    /// reseeds both mix surfaces (daily mix + supermix). 253's per-tile
+    /// reroll stays as the targeted refresh; this is the whole-page one.
+    /// In-memory counters only — history/playlist shelves derive from
+    /// state that has nothing to reload, so there is no fetch leg.
+    func refreshHomeFeed() {
+        mixReshuffles += 1
+        supermixRolls += 1
+        note("home feed refreshed")
+    }
+
     /// 每日混合's play action: the same queue takeover as a playlist — the
     /// mix becomes Up Next in its scored order.
     func playDailyMix() async {
