@@ -1397,6 +1397,16 @@ struct SmokeFireGates: ViewModifier {
                 player.harnessCSVOut = player.harnessCSVOutcome(fire)
                 player.harnessCSVFire = ""
             }
+            .onChange(of: player.harnessHistoryCSVFire) { _, fire in
+                // 276 火种同门:「historycsvplain」/「historycsvesc」对
+                // historyCSV 真源逐字 contains 写 Out=plain:N/esc:N。挂
+                // 根层——历史页导出面无页可开, 探针不开页也能命中 (226
+                // 同门)。Fired 回显后同刻清空防重复。
+                guard !fire.isEmpty else { return }
+                player.harnessHistoryCSVFired = fire
+                player.harnessHistoryCSVOut = player.harnessHistoryCSVOutcome(fire)
+                player.harnessHistoryCSVFire = ""
+            }
             .onChange(of: player.harnessHeatmapFire) { _, fire in
                 // 227 火种同门:「heathot」/「heatone」对 listenStatsHourBins
                 // 真源判非零格数与计数, 写 Out=hh:格:枚。挂根层——统计页面

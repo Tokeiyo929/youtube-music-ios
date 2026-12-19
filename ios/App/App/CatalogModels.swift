@@ -3138,6 +3138,30 @@ enum StatsCSV {
     }
 }
 
+/// feat 276 播放历史导出 CSV: 每条历史一行 (标题, 艺人, 最近播放 epoch 秒,
+/// BV号) 四元组, 行序沿用 recentBvids 顺序 (最近在前), 此处不重排。列形与
+/// StatsCSV 同构但时间戳是 epoch 秒数字直出——CSV 面钉测零时区歧义, 可读
+/// 化是消费方职责。转义复用 StatsCSV.field。
+enum HistoryCSV {
+    struct Row: Hashable {
+        let title: String
+        let artist: String
+        let lastPlayed: Int
+        let bvid: String
+    }
+
+    static let header = "标题,艺人,最近播放,BV号"
+
+    static func document(rows: [Row]) -> String {
+        let lines = [header] + rows.map { row in
+            [StatsCSV.field(row.title), StatsCSV.field(row.artist),
+             String(row.lastPlayed), StatsCSV.field(row.bvid)]
+                .joined(separator: ",")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// Counts span the device's lifetime. History holds only the latest timestamp per video.
 /// 186bbba 从 ListeningReport.swift 挪进本文件: 住 core 车道白名单, 钉测可锁组合映射不串位。
 struct ListeningReport {

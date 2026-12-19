@@ -5197,6 +5197,107 @@ final class MusicPlayerModel {
         lastPlayedTable = LocalPlayHistory.all()
     }
 
+    // MARK: feat 276 播放历史导出 CSV
+    /// 行序沿用 recentBvids 顺序 (最近在前), 标题/艺人走 historyTrack,
+    /// 缺曲库行时回退 titleSnapshots (HistoryPage 显示同款回退), 艺人空串;
+    /// 时间戳 epoch 秒 Int 直出。
+    var historyCSV: String {
+        HistoryCSV.document(rows: recentBvids.compactMap { bvid in
+            guard let playedAt = lastPlayedTable[bvid] else { return nil }
+            let track = historyTrack(bvid: bvid)
+            let title = track.map { displayName(for: $0) }
+                ?? LocalPlayHistory.title(for: bvid)
+                ?? bvid
+            return HistoryCSV.Row(title: title, artist: track?.artist ?? "",
+                                  lastPlayed: Int(playedAt), bvid: bvid)
+        })
+    }
+
+    /// harnessHistoryCSVFire: 烟窗写入的火种,「historycsvplain」/
+    /// 「historycsvesc」对 historyCSV 真源逐字 contains 判。挂根层——
+    /// HistoryPage 探针不依赖页面呈现 (226 火种同门)。
+    var harnessHistoryCSVFire = ""
+
+    var harnessHistoryCSVFired = ""
+
+    var harnessHistoryCSVOut = ""
+
+    func harnessHistoryCSVOutcome(_ fire: String) -> String {
+        let text = historyCSV
+        switch fire {
+        case "historycsvplain":
+            return text.contains("hist276one,,1,BV1FT30CSVa1") ? "plain:1" : "plain:0"
+        case "historycsvesc":
+            return text.contains("\"hist,276\"\"two\"\"\",,2,BV1FT30CSVb2") ? "esc:1" : "esc:0"
+        default:
+            return "unknown"
+        }
+    }
+
+    /// 276 烟窗种子: 把 LocalPlayHistory 整库换成两枚合成行 (epoch 1/2
+    /// 固定值——Int(playedAt) 直出判据常量, 零时钟依赖), 标题快照一枚
+    /// 纯 ASCII 一枚带逗号+引号 (CSV 转义面), 艺人走缺曲库回退空串。
+    /// 真历史/真标题先快照进 capture 键 (nil 才写, 跨 launch 幂等),
+    /// restore 原样写回。直写 defaults 不走 record——record 有上报链与
+    /// isPaused 门副作用, 探针绕开 (227 同因)。合成 bvid 12 字 BV 不在
+    /// 任何曲库, historyTrack 必 nil, 判据行形状完全确定。
+    func harnessSeedHistoryCSV() {
+        defer {
+            recentBvids = LocalPlayHistory.recentBvids()
+            recentParts = LocalPlayHistory.partSnapshots()
+            lastPlayedTable = LocalPlayHistory.all()
+        }
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "harness_historycsv_capture") == nil,
+           let data = try? JSONEncoder().encode(LocalPlayHistory.all()) {
+            defaults.set(data, forKey: "harness_historycsv_capture")
+        }
+        if defaults.object(forKey: "harness_historycsv_titles_capture") == nil,
+           let data = try? JSONEncoder().encode(LocalPlayHistory.titleSnapshots()) {
+            defaults.set(data, forKey: "harness_historycsv_titles_capture")
+        }
+        defaults.set(["BV1FT30CSVa1": 1.0, "BV1FT30CSVb2": 2.0],
+                     forKey: LocalPlayHistory.storageKey)
+        defaults.set(["BV1FT30CSVa1": "hist276one",
+                      "BV1FT30CSVb2": "hist,276\"two\""],
+                     forKey: LocalPlayHistory.titlesKey)
+    }
+
+    /// 276 跨 launch 残留防御: capture 写回两表 (缺失走单删兜底), 三键
+    /// 清零, 三镜像刷新。无 sheet 呈现面, 页面零触碰。
+    func harnessRestoreHistoryCSV() {
+        defer {
+            recentBvids = LocalPlayHistory.recentBvids()
+            recentParts = LocalPlayHistory.partSnapshots()
+            lastPlayedTable = LocalPlayHistory.all()
+        }
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: "harness_historycsv_capture"),
+           let snapshot = try? JSONDecoder().decode([String: Double].self, from: data) {
+            defaults.set(snapshot, forKey: LocalPlayHistory.storageKey)
+        } else {
+            // capture 缺失 (同 launch 前窗崩在 seed 前): 单删两枚合成键。
+            var tally = LocalPlayHistory.all()
+            tally.removeValue(forKey: "BV1FT30CSVa1")
+            tally.removeValue(forKey: "BV1FT30CSVb2")
+            defaults.set(tally, forKey: LocalPlayHistory.storageKey)
+        }
+        defaults.removeObject(forKey: "harness_historycsv_capture")
+        if let data = defaults.data(forKey: "harness_historycsv_titles_capture"),
+           let titles = try? JSONDecoder().decode([String: String].self, from: data) {
+            defaults.set(titles, forKey: LocalPlayHistory.titlesKey)
+        } else {
+            var table = LocalPlayHistory.titleSnapshots()
+            table.removeValue(forKey: "BV1FT30CSVa1")
+            table.removeValue(forKey: "BV1FT30CSVb2")
+            defaults.set(table, forKey: LocalPlayHistory.titlesKey)
+        }
+        defaults.removeObject(forKey: "harness_historycsv_titles_capture")
+        harnessHistoryCSVFire = ""
+        harnessHistoryCSVOut = ""
+        harnessHistoryCSVFired = ""
+    }
+
     /// Test-only supermix seeding: writes the like store and the play
     /// tally through the same paths the UI uses, then refreshes every
     /// mirror supermixBvids reads (likes, counts, recency). Restoring is

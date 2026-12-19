@@ -1431,6 +1431,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
             print("HARNESS downloadQueueProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDownloadQueueProbe() }
+        }, historyCSVProbe: {
+            // 276-history-csv (feat 276 播放历史导出 CSV) 尾窗: 275 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
+            print("HARNESS historyCSVProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistoryCSVProbe() }
         })
     }
 
@@ -10495,7 +10500,56 @@ extension MusicHomeView {
         print("HARNESS downloadQueueProbe probe: restored queue=\(player.downloadQueue.count) paused=\(player.isDownloadQueuePaused)"); fflush(stdout)
         player.note("download queue probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "275-download-queue-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 274 移交 275。
+        // 链尾 finishSmoke 已移交 276 (摘调用不是写注释)。
+    }
+
+    /// 276-history-csv (feat 276 播放历史导出 CSV) 尾窗: 275 承接链尾。
+    /// 免挂流零网络窗: harnessSeedHistoryCSV 种两条合成历史 (bvid
+    /// BV1FT30CSVa1/BV1FT30CSVb2 合成键不入库, historyTrack 恒 nil→
+    /// 行形确定; 标题一裸一含逗号+引号), 走 226 fire-gate 族三键
+    /// (Fire/Fired/Out) 根层 onChange 消费: 拍1 plain 出行判
+    /// Out=="plain:1", 拍2 esc 验 CSV 引号翻倍逃逸判 Out=="esc:1";
+    /// 还原 harnessRestoreHistoryCSV 捕获回写+三 fire 键清零净零,
+    /// finishSmoke 单点兜底随本窗 (275 移交——摘调用不是写注释)。
+    func runHistoryCSVProbe() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("275-download-queue-restored", retries: 7200) { cont.resume() }
+        }
+        // 残余呈现防御: 系列窗卸载面竞态时顶住 sheet 栈。
+        player.presentedSheet = nil
+        player.harnessRestoreHistoryCSV()
+        player.harnessSeedHistoryCSV()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: plain 行直出。
+        player.harnessHistoryCSVFire = "historycsvplain"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let ok1 = player.harnessHistoryCSVOut == "plain:1"
+        print("HARNESS historyCSVProbe probe: plain=\(ok1), writing marker"); fflush(stdout)
+        player.note("history csv probe plain=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "276-history-csv")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("276-history-csv") { cont.resume() }
+        }
+        // 拍2: 逗号+引号标题包引号翻倍逃逸。
+        player.harnessHistoryCSVFire = "historycsvesc"
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let ok2 = player.harnessHistoryCSVOut == "esc:1"
+        print("HARNESS historyCSVProbe probe: esc=\(ok2), writing marker"); fflush(stdout)
+        player.note("history csv probe esc=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "276-history-csv-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("276-history-csv-2") { cont.resume() }
+        }
+        // 还原净零: 捕获回写 + 三 fire 键清零。
+        player.harnessRestoreHistoryCSV()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let ok3 = player.harnessHistoryCSVFire.isEmpty
+            && player.harnessHistoryCSVFired.isEmpty
+            && player.harnessHistoryCSVOut.isEmpty
+        print("HARNESS historyCSVProbe probe: restored allCleared=\(ok3)"); fflush(stdout)
+        player.note("history csv probe restored allCleared=" + String(ok3))
+        TestHarness.writeMarker(mode: "smoke", name: "276-history-csv-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 275 移交 276。
         TestHarness.finishSmoke()
     }
 

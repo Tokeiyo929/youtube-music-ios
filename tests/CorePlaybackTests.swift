@@ -163,6 +163,7 @@ struct CorePlaybackTests {
         orphanCacheBvidsChecks()
         lyricsSearchChecks()
         statsCSVChecks()
+        historyCSVChecks()
         hourHistogramChecks()
         dayTrendChecks()
         weekdayHistogramChecks()
@@ -2916,6 +2917,31 @@ struct CorePlaybackTests {
             StatsCSV.document(rows: [StatsCSV.Row(title: "曲,名", artist: "", plays: 3, bvid: "BVID1")]) ==
                 "标题,艺人,播放次数,BV号\n\"曲,名\",,3,BVID1",
                 "an escaping title quotes itself while bare columns stay unquoted")
+    }
+
+    /// feat 276 播放历史导出 CSV: HistoryCSV 纯函数面。表头四列契约、
+    /// 空行集仍出表头、行序沿入参不重排 (recentBvids 的最近在前序由
+    /// 调用方保证, 此处不重排)、epoch 秒 Int 直出 (数字列零时区歧义)、
+    /// 逗号+引号标题包引号翻倍而裸列不引。
+    static func historyCSVChecks() {
+        precondition(HistoryCSV.header == "标题,艺人,最近播放,BV号",
+                     "the header is the four-column history contract")
+        precondition(HistoryCSV.document(rows: []) == HistoryCSV.header,
+                     "an empty row set still emits the header")
+        precondition(
+            HistoryCSV.document(rows: [HistoryCSV.Row(title: "T", artist: "A", lastPlayed: 1, bvid: "BV1")]) ==
+                "标题,艺人,最近播放,BV号\nT,A,1,BV1",
+            "one plain row joins all four columns with the epoch seconds raw")
+        let ordered = HistoryCSV.document(rows: [
+            HistoryCSV.Row(title: "T1", artist: "", lastPlayed: 900, bvid: "BV1"),
+            HistoryCSV.Row(title: "T2", artist: "", lastPlayed: 60, bvid: "BV2"),
+        ])
+        precondition(ordered == "标题,艺人,最近播放,BV号\nT1,,900,BV1\nT2,,60,BV2",
+                     "rows keep input order — recency ordering belongs to the caller")
+        precondition(
+            HistoryCSV.document(rows: [HistoryCSV.Row(title: "hist,276\"two\"", artist: "", lastPlayed: 2, bvid: "BV2")]) ==
+                "标题,艺人,最近播放,BV号\n\"hist,276\"\"two\"\"\",,2,BV2",
+                "a comma-and-quote title quotes and doubles while bare columns stay unquoted")
     }
 
     /// feat 227 收听时段热力图: 24 格小时直方图与最常听时段。注入固定

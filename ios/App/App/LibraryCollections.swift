@@ -124,6 +124,13 @@ struct HistoryPage: View {
                                 }
                             }
                             .pickerStyle(.inline)
+                            // feat 276 播放历史导出 CSV: 文本经系统分享面板
+                            // 出去, 与 226 统计导出同门; 内容真源
+                            // player.historyCSV (recentBvids 序, epoch 秒)。
+                            ShareLink(item: player.historyCSV) {
+                                Label("导出 CSV", systemImage: "square.and.arrow.up")
+                            }
+                            .disabled(entries.isEmpty)
                             Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
                                 .disabled(entries.isEmpty)
                         } label: {
