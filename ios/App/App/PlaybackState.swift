@@ -864,6 +864,45 @@ struct PlaybackState {
         }
     }
 
+    /// feat 284 缓存清除二次确认: 「清除缓存」「清理孤儿缓存」都是一键
+    /// 不可逆 (文件直删无撤销)，识曲历史清空却有 confirmationDialog——
+    /// 破坏性倒挂。确认弹窗文案在此纯拼装: 全清带首数与用量，孤儿带首数。
+    /// Pure so the core test layer pins the wording.
+    enum CacheWipeKind {
+        case all
+        case orphans
+    }
+
+    enum CacheWipePrompt {
+        /// 弹窗标题。全清固定问句；孤儿带首数让用户知道要删几首。
+        static func confirmTitle(kind: CacheWipeKind, count: Int) -> String {
+            switch kind {
+            case .all: return "清除全部缓存？"
+            case .orphans: return "清理 \(count) 首孤儿缓存？"
+            }
+        }
+
+        /// 弹窗说明。全清列出首数与总用量（usedLabel 由调用方经
+        /// StreamCache.formattedSize 预格式化，nil 兜底「未知大小」）；
+        /// 孤儿解释判定来源。Pure so the core test layer pins the wording.
+        static func confirmMessage(kind: CacheWipeKind, usedLabel: String?, count: Int) -> String {
+            switch kind {
+            case .all:
+                return "将删除 \(count) 首已下载缓存（\(usedLabel ?? "未知大小")），不可恢复。"
+            case .orphans:
+                return "这些视频已不在曲库、歌单或历史中，删除后不可恢复。"
+            }
+        }
+
+        /// 确认键文案与菜单项同词，让两处入口的词汇一致。
+        static func actionLabel(kind: CacheWipeKind) -> String {
+            switch kind {
+            case .all: return "清除缓存"
+            case .orphans: return "清理孤儿缓存"
+            }
+        }
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never

@@ -136,17 +136,16 @@ struct CacheView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        // feat 284 破坏性倒挂修复: 菜单项只挂起确认闸, 真正
+                        // 的清理在确认键触发 (confirmCacheWipe)。
                         Button(role: .destructive) {
-                            let cleaned = player.cleanOrphanCache()
-                            player.showAppendToast(cleaned > 0
-                                ? "已清理 \(cleaned) 首孤儿缓存"
-                                : "未能清理缓存，请稍后重试")
+                            player.beginCacheWipe(.orphans)
                         } label: {
                             Label("清理孤儿缓存", systemImage: "sparkles")
                         }
                         .disabled(orphanBvids.isEmpty)
                         Button(role: .destructive) {
-                            player.clearStreamCache()
+                            player.beginCacheWipe(.all)
                         } label: {
                             Label("清除缓存", systemImage: "trash")
                         }
@@ -161,6 +160,38 @@ struct CacheView: View {
                 }
             }
             .onAppear { player.refreshCacheStats() }
+            // feat 284 二次确认弹窗: 标题/文案走 CacheWipePrompt 纯函数,
+            // 计数与大小同菜单口径 (全部=曲库行数+总字节, 孤儿=孤儿集)。
+            // isPresented 绑 pendingCacheWipe != nil, 取消经 cancelCacheWipe
+            // 回 nil, 不动任何文件。
+            .confirmationDialog(
+                Text(player.pendingCacheWipe.map {
+                    PlaybackState.CacheWipePrompt.confirmTitle(
+                        kind: $0,
+                        count: $0 == .all ? summaries.count : orphanBvids.count)
+                } ?? ""),
+                isPresented: Binding(
+                    get: { player.pendingCacheWipe != nil },
+                    set: { if !$0 { player.cancelCacheWipe() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let kind = player.pendingCacheWipe {
+                    Button(role: .destructive) {
+                        player.confirmCacheWipe()
+                    } label: {
+                        Text(PlaybackState.CacheWipePrompt.actionLabel(kind: kind))
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                if let kind = player.pendingCacheWipe {
+                    Text(PlaybackState.CacheWipePrompt.confirmMessage(
+                        kind: kind,
+                        usedLabel: kind == .all ? StreamCache.formattedSize(player.cacheBytesUsed) : nil,
+                        count: kind == .all ? summaries.count : orphanBvids.count))
+                }
+            }
         }
         .appColorScheme()
     }

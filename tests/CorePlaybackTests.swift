@@ -40,6 +40,7 @@ struct CorePlaybackTests {
         sleepFadeChecks()
         stopAfterQueueFiresChecks()
         cacheUsageMeterChecks()
+        cacheWipePromptChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -1714,6 +1715,19 @@ struct CorePlaybackTests {
         precondition(PlaybackState.CacheUsageMeter.fillRatio(usedBytes: 2_147_483_648, quotaBytes: 1_073_741_824) == 1, "an over-quota cache clamps full")
         precondition(PlaybackState.CacheUsageMeter.caption(usedLabel: "12.3 MB", quotaLabel: nil) == "已用 12.3 MB", "the unlimited caption omits the cap")
         precondition(PlaybackState.CacheUsageMeter.caption(usedLabel: "512.0 MB", quotaLabel: "1024.0 MB") == "已用 512.0 MB / 1024.0 MB", "the capped caption reads used over cap")
+    }
+
+    /// feat 284 缓存清除二次确认: the dialog copy is enumerated one per
+    /// kind — the full wipe names the track count and total size (with a
+    /// nil-label fallback), the orphan sweep names its count and the
+    /// keep-set provenance.
+    static func cacheWipePromptChecks() {
+        precondition(PlaybackState.CacheWipePrompt.confirmTitle(kind: .all, count: 4) == "清除全部缓存？", "the full wipe title is a fixed question")
+        precondition(PlaybackState.CacheWipePrompt.confirmMessage(kind: .all, usedLabel: "100.0 MB", count: 4) == "将删除 4 首已下载缓存（100.0 MB），不可恢复。", "the full wipe message names count and size")
+        precondition(PlaybackState.CacheWipePrompt.confirmMessage(kind: .all, usedLabel: nil, count: 1) == "将删除 1 首已下载缓存（未知大小），不可恢复。", "a missing byte label falls back to unknown")
+        precondition(PlaybackState.CacheWipePrompt.confirmTitle(kind: .orphans, count: 2) == "清理 2 首孤儿缓存？", "the orphan title names the count")
+        precondition(PlaybackState.CacheWipePrompt.confirmMessage(kind: .orphans, usedLabel: "100.0 MB", count: 2) == "这些视频已不在曲库、歌单或历史中，删除后不可恢复。", "the orphan message explains the keep-set provenance")
+        precondition(PlaybackState.CacheWipePrompt.actionLabel(kind: .all) == "清除缓存" && PlaybackState.CacheWipePrompt.actionLabel(kind: .orphans) == "清理孤儿缓存", "the confirm button echoes the menu wording")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary

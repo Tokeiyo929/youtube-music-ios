@@ -1467,10 +1467,15 @@ extension MusicHomeView {
             print("HARNESS sleepQueueProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSleepQueueProbe() }
         }, cacheMeterProbe: {
-            // 283-cache-meter (feat 283 缓存用量仪表) 尾窗: 282 承接链尾,
-            // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
+            // 283-cache-meter (feat 283 缓存用量仪表) 尾窗: 282 承接,
+            // finishSmoke 单点已移交 284 (本地种子零网络窗)。
             print("HARNESS cacheMeterProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCacheMeterProbe() }
+        }, cacheWipeProbe: {
+            // 284-cache-wipe (feat 284 缓存清除二次确认) 尾窗: 283 承接链尾,
+            // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
+            print("HARNESS cacheWipeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCacheWipeProbe() }
         })
     }
 
@@ -11235,7 +11240,78 @@ extension MusicHomeView {
         let restored = player.cacheBytesUsed == 0 && player.cacheQuotaChoice == .mb200 && player.presentedSheet == nil
         player.note("cachemeter probe restored restored=" + String(restored) + " expected restored=true")
         TestHarness.writeMarker(mode: "smoke", name: "283-cache-meter-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 282 移交 283。
+        // 链尾移交 284-cache-wipe (摘调用不是写注释, fa90ceb 判例)。
+    }
+
+    /// 284-cache-wipe (feat 284 缓存清除二次确认) 尾窗: 283 承接链尾,
+    /// finishSmoke 单点兜底随本窗。本地种子零网络窗: 播种 2×26 MB 合成
+    /// 孤儿文件, 两拍 note 判据——拍1 begin 只挂闸字节不动 (倒挂修复判
+    /// 据), 拍2 取消回 nil + 确认 .orphans 真清归零, 还原净零写 marker。
+    private func runCacheWipeProbe() async {
+        // Serializes with 283's probe (two-gate handoff): the +3s dispatch
+        // fires while 283 still holds its ack, so this probe gates on 283's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS cacheWipeProbe probe: waiting for 283 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("283-cache-meter-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 缓存 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
+        player.isCacheManagerPresented = false
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // 种子 2×26_214_400 合成文件 (StreamCache.parsed 契约: 末段 dash
+        // 分 bvid/cid); bvid 不在任何播放面 = 必然孤儿集。先 createDirectory
+        // (281 判例: 目录全仓唯一创建点是 AudioCache.download)。
+        var seeded = 0
+        do {
+            try FileManager.default.createDirectory(at: StreamCache.directory, withIntermediateDirectories: true)
+            for i in 0..<2 {
+                let name = "BV1wipe28" + String(i) + "-28400" + String(i) + ".audio"
+                try Data(count: 26_214_400).write(to: StreamCache.directory.appendingPathComponent(name))
+                seeded += 1
+            }
+        } catch {
+            player.note("cachewipe seed failure seeded=" + String(seeded) + " error=" + String(describing: error))
+        }
+        player.refreshCacheStats()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let usedSeed = player.cacheBytesUsed
+        // 拍1: begin 只挂闸——pendingCacheWipe 置位且字节不动 (倒挂修复
+        // 判据: 旧菜单路径此刻已清空)。
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.beginCacheWipe(.all)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let pending = player.pendingCacheWipe == .all && player.cacheBytesUsed == usedSeed && seeded == 2
+        player.note("cachewipe beat1 pending=" + String(player.pendingCacheWipe == .all) + " bytesUnchanged=" + String(player.cacheBytesUsed == usedSeed) + " used=" + String(player.cacheBytesUsed) + " expected used=" + String(usedSeed) + " seeded=" + String(seeded) + " ok=" + String(pending))
+        TestHarness.writeMarker(mode: "smoke", name: "284-cache-wipe")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("284-cache-wipe") { cont.resume() }
+        }
+        // 拍2: 取消回 nil 不动文件; 再挂 .orphans 走确认真清——孤儿集含
+        // 两个种子 bvid, confirmCacheWipe 摘闸后归零。
+        player.cancelCacheWipe()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let cancelled = player.pendingCacheWipe == nil && player.cacheBytesUsed == usedSeed
+        player.beginCacheWipe(.orphans)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.confirmCacheWipe()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let wiped = cancelled && player.pendingCacheWipe == nil && player.cacheBytesUsed == 0
+        player.note("cachewipe beat2 cancelled=" + String(cancelled) + " used=" + String(player.cacheBytesUsed) + " expected used=0 ok=" + String(wiped))
+        TestHarness.writeMarker(mode: "smoke", name: "284-cache-wipe-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("284-cache-wipe-2") { cont.resume() }
+        }
+        // 还原净零: 收 sheet; 闸门已空, 字节已被 confirm 清零。
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let restored = player.presentedSheet == nil && player.pendingCacheWipe == nil && player.cacheBytesUsed == 0 && player.cacheQuotaChoice == .mb200
+        player.note("cachewipe probe restored restored=" + String(restored) + " expected restored=true")
+        TestHarness.writeMarker(mode: "smoke", name: "284-cache-wipe-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 283 移交 284。
         TestHarness.finishSmoke()
     }
 

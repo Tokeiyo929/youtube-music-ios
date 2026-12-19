@@ -3810,6 +3810,39 @@ final class MusicPlayerModel {
         note("cache cleared")
     }
 
+    // MARK: Cache wipe confirmation (feat 284)
+
+    /// feat 284 缓存清除二次确认: 弹窗挂起的清除动作。nil = 无弹窗；
+    /// 确认才走对应清理路径，取消只回 nil 不动任何文件。挂在 model
+    /// 而非视图本地，烟测探针可直驱同一闸门。
+    var pendingCacheWipe: PlaybackState.CacheWipeKind?
+
+    func beginCacheWipe(_ kind: PlaybackState.CacheWipeKind) {
+        pendingCacheWipe = kind
+    }
+
+    func cancelCacheWipe() {
+        pendingCacheWipe = nil
+    }
+
+    /// 确认执行: 先摘闸再清理 (弹窗随 isPresented 消失)，.all 走全清并
+    /// 给回执 (原菜单路径静默清空，倒挂修复后补话)；.orphans 沿用 224
+    /// 的清理加回执文案。
+    func confirmCacheWipe() {
+        guard let kind = pendingCacheWipe else { return }
+        pendingCacheWipe = nil
+        switch kind {
+        case .all:
+            clearStreamCache()
+            showAppendToast("已清除全部缓存")
+        case .orphans:
+            let cleaned = cleanOrphanCache()
+            showAppendToast(cleaned > 0
+                ? "已清理 \(cleaned) 首孤儿缓存"
+                : "未能清理缓存，请稍后重试")
+        }
+    }
+
     // MARK: Cache orphans (feat 224)
 
     /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——
