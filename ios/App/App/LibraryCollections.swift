@@ -104,39 +104,7 @@ struct HistoryPage: View {
                 }
                 if !isSelecting {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Button {
-                                playVisible(Array(playable), shuffle: false)
-                            } label: {
-                                Label("播放全部", systemImage: "play.circle")
-                            }
-                            .disabled(playable.isEmpty)
-                            Button {
-                                playVisible(Array(playable), shuffle: true)
-                            } label: {
-                                Label("随机播放全部", systemImage: "shuffle")
-                            }
-                            .disabled(playable.isEmpty)
-                            Picker("聚合粒度", selection: $bucket) {
-                                ForEach(LocalPlayHistory.HistoryBucket.allCases, id: \.self) { mode in
-                                    Text(mode == .day ? "按天" : mode == .week ? "按周" : "按月")
-                                        .tag(mode)
-                                }
-                            }
-                            .pickerStyle(.inline)
-                            // feat 276 播放历史导出 CSV: 文本经系统分享面板
-                            // 出去, 与 226 统计导出同门; 内容真源
-                            // player.historyCSV (recentBvids 序, epoch 秒)。
-                            ShareLink(item: player.historyCSV) {
-                                Label("导出 CSV", systemImage: "square.and.arrow.up")
-                            }
-                            .disabled(entries.isEmpty)
-                            Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
-                                .disabled(entries.isEmpty)
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                        }
-                        .accessibilityLabel("历史记录操作")
+                        historyOverflowMenu(playable: Array(playable), entriesEmpty: entries.isEmpty)
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -172,6 +140,45 @@ struct HistoryPage: View {
             }
             #endif
         }
+    }
+
+    // 276 cliff ladder: 菜单块从 body 单表达式摘出——ShareLink 行加入后
+    // 整个 body 超出 type-check 预算, 编译器锚在 body 头 (:17:25)。
+    // body 局部值以参数传入, 帮助函数不再引用 matches 派生链。
+    private func historyOverflowMenu(playable: [DemoTrack], entriesEmpty: Bool) -> some View {
+        Menu {
+            Button {
+                playVisible(playable, shuffle: false)
+            } label: {
+                Label("播放全部", systemImage: "play.circle")
+            }
+            .disabled(playable.isEmpty)
+            Button {
+                playVisible(playable, shuffle: true)
+            } label: {
+                Label("随机播放全部", systemImage: "shuffle")
+            }
+            .disabled(playable.isEmpty)
+            Picker("聚合粒度", selection: $bucket) {
+                ForEach(LocalPlayHistory.HistoryBucket.allCases, id: \.self) { mode in
+                    Text(mode == .day ? "按天" : mode == .week ? "按周" : "按月")
+                        .tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+            // feat 276 播放历史导出 CSV: 文本经系统分享面板
+            // 出去, 与 226 统计导出同门; 内容真源
+            // player.historyCSV (recentBvids 序, epoch 秒)。
+            ShareLink(item: player.historyCSV) {
+                Label("导出 CSV", systemImage: "square.and.arrow.up")
+            }
+            .disabled(entriesEmpty)
+            Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
+                .disabled(entriesEmpty)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("历史记录操作")
     }
 
     private func playVisible(_ tracks: [DemoTrack], shuffle: Bool) {
