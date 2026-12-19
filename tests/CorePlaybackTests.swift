@@ -4921,7 +4921,7 @@ struct CorePlaybackTests {
 
         // 重复行透传: CacheListRow 由 groupedSummaries 按 TrackID 分组产出, 结构上
         // 不会出现重复身份; 计划对重复形状保持透明, 去重所有权在 groupedSummaries。
-        precondition(PlaybackState.cachePlaybackPlan([first, first], playable: [first]) == [first, first], "duplicate rows pass through: dedupe ownership lives in groupedSummaries, not the plan")
+        precondition(PlaybackState.cachePlaybackPlan([rows[0], rows[0]], playable: [first]) == [first, first], "duplicate rows pass through: dedupe ownership lives in groupedSummaries, not the plan")
     }
 
     /// feat 185: B站点赞列表合入本地序 (LocalLikeStore.merging): the
