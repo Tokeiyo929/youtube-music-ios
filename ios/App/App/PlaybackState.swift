@@ -820,16 +820,26 @@ struct PlaybackState {
     /// the remaining time up so the caption stays stable for a whole
     /// minute; a deadline that already passed but whose tick has not fired
     /// yet (suspended app catching up) says 即将停止; the 播完本曲 arm has
-    /// its own wording; nothing armed shows nothing. Pure so the core test
-    /// layer pins the wording.
-    static func sleepArmedCaption(deadline: Date?, stopAfterTrack: Bool, now: Date) -> String? {
+    /// its own wording; the feat 282 播完队列 arm likewise; nothing armed
+    /// shows nothing. Pure so the core test layer pins the wording.
+    static func sleepArmedCaption(deadline: Date?, stopAfterTrack: Bool, stopAfterQueue: Bool = false, now: Date) -> String? {
         if let deadline {
             let remaining = deadline.timeIntervalSince(now)
             if remaining > 0 { return "剩余 \(Int(ceil(remaining / 60))) 分钟" }
             return "即将停止"
         }
         if stopAfterTrack { return "播完本曲停止" }
+        if stopAfterQueue { return "播完队列停止" }
         return nil
+    }
+
+    /// feat 282 播完队列 arm's firing rule: it only stops playback when
+    /// the queue has truly run out. Loop modes never exhaust the queue —
+    /// repeat-one circles the current track and repeat-all wraps around —
+    /// so the flag simply stays armed while a loop mode runs. Pure so the
+    /// core test layer pins the decision without a player stack.
+    static func stopAfterQueueFires(repeatMode: RepeatMode, hasNext: Bool) -> Bool {
+        repeatMode == .off && !hasNext
     }
 
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain

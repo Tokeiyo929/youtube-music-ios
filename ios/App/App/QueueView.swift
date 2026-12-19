@@ -1023,6 +1023,11 @@ struct QueueRow: View {
             } else {
                 Button("播完本曲停止") { player.setStopAfterTrack(true) }
             }
+            if player.isStopAfterQueueArmed {
+                Button("播完队列停止 ✓") { player.setStopAfterQueue(false) }
+            } else {
+                Button("播完队列停止") { player.setStopAfterQueue(true) }
+            }
         } label: {
             Label("睡眠定时器", systemImage: "moon.zzz")
         }

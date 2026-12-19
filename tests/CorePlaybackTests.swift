@@ -38,6 +38,7 @@ struct CorePlaybackTests {
         queueReorderChecks()
         sleepTimerChecks()
         sleepFadeChecks()
+        stopAfterQueueFiresChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -1682,6 +1683,21 @@ struct CorePlaybackTests {
         precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(0), stopAfterTrack: false, now: now) == "即将停止", "a deadline already at now says the firing is imminent")
         precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(-90), stopAfterTrack: false, now: now) == "即将停止", "a passed deadline the tick has not caught up with says imminent")
         precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(600), stopAfterTrack: true, now: now) == "剩余 10 分钟", "the minute timer's caption wins over the stop-after flag")
+        // feat 282 播完队列 arm's caption: its own wording, priority below
+        // the stop-after track flag (checked above at the deadline level).
+        precondition(PlaybackState.sleepArmedCaption(deadline: nil, stopAfterTrack: false, stopAfterQueue: true, now: now) == "播完队列停止", "the stop-after queue arm shows its own wording")
+        precondition(PlaybackState.sleepArmedCaption(deadline: nil, stopAfterTrack: true, stopAfterQueue: true, now: now) == "播完本曲停止", "the stop-after track flag outranks the queue flag")
+    }
+
+    /// feat 282 播完队列 arm's firing rule: only the exhausted repeat-off
+    /// shape stops playback. Every loop-mode or has-more neighbor stays
+    /// quiet — the boundary values are enumerated one per shape so no
+    /// single pin can hide a flipped branch.
+    static func stopAfterQueueFiresChecks() {
+        precondition(PlaybackState.stopAfterQueueFires(repeatMode: .off, hasNext: false), "the exhausted repeat-off queue is the firing shape")
+        precondition(!PlaybackState.stopAfterQueueFires(repeatMode: .off, hasNext: true), "a queue with more rows keeps playing")
+        precondition(!PlaybackState.stopAfterQueueFires(repeatMode: .one, hasNext: false), "repeat one never exhausts the queue")
+        precondition(!PlaybackState.stopAfterQueueFires(repeatMode: .all, hasNext: false), "repeat all wraps instead of exhausting")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary

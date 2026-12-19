@@ -1457,10 +1457,15 @@ extension MusicHomeView {
             print("HARNESS seasonShelfMoreProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeasonShelfMoreProbe() }
         }, lyricsCacheProbe: {
-            // 281-lyrics-cache (feat 281 歌词载荷缓存) 尾窗: 280 承接链尾。
-            // 免挂流零网络窗 (缓存命中腿全通), finishSmoke 单点兜底随本窗。
+            // 281-lyrics-cache (feat 281 歌词载荷缓存) 尾窗: 280 承接,
+            // 链尾移交 282-sleep-queue (摘调用不是写注释)。
             print("HARNESS lyricsCacheProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLyricsCacheProbe() }
+        }, sleepQueueProbe: {
+            // 282-sleep-queue (feat 282 睡眠定时第三档播完队列停止) 尾窗:
+            // 281 承接链尾, finishSmoke 单点兜底随本窗 (免挂流零网络窗)。
+            print("HARNESS sleepQueueProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSleepQueueProbe() }
         })
     }
 
@@ -11101,7 +11106,55 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("lyrics cache probe done restored")
         TestHarness.writeMarker(mode: "smoke", name: "281-lyrics-cache-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 280 移交 281。
+        // 链尾移交 282-sleep-queue: finishSmoke 单点兜底由 282 承接。
+        // (摘调用不是写注释, fa90ceb 教训。)
+    }
+
+    // 282-sleep-queue (feat 282 睡眠定时第三档播完队列停止) 尾窗:
+    // 281 承接链尾。睡眠定时双拍净零 (同族 244-sleeptimer 样板):
+    // 拍1 武装播完队列旗——第三臂文案 "播完队列停止" + deadline 归
+    // nil 互斥面 (_core setSleepTimer/setStopAfterTrack 已钉, 此窗钉
+    // 第三臂的武装方向); 拍2 分钟制定时器接管 (内部清旗)——caption
+    // 回 "剩余 30 分钟" + 旗已摘的反向互斥面; 指示行住播放页
+    // upNextStrip 上方 (主视图常驻, 免 sheet 呈现), 判据走 note 链。
+    // 还原净零 (三臂全摘 + deadline 归 nil); 免挂流零网络窗。
+    func runSleepQueueProbe() async {
+        // 链门: 281 的 restored marker (双门分离契约, 不吃前一窗 ack)。
+        print("HARNESS sleepQueueProbe: waiting for 281 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("281-lyrics-cache-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 拍1: 武装播完队列旗——第三臂文案 + deadline 已被互斥清空。
+        player.setStopAfterQueue(true)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let caption1 = PlaybackState.sleepArmedCaption(deadline: player.sleepDeadline, stopAfterTrack: player.isStopAfterTrackArmed, stopAfterQueue: player.isStopAfterQueueArmed, now: Date())
+        player.note("sleepqueue armed caption=" + (caption1 ?? "nil") + " deadlineNil=" + String(player.sleepDeadline == nil) + " expected=播完队列停止 deadlineNil=true")
+        TestHarness.writeMarker(mode: "smoke", name: "282-sleep-queue")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("282-sleep-queue") { cont.resume() }
+        }
+        // 拍2: 分钟制定时器接管 (内部清旗)——caption 回分钟面 + 旗已摘。
+        player.setSleepTimer(minutes: 30)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let caption2 = PlaybackState.sleepArmedCaption(deadline: player.sleepDeadline, stopAfterTrack: player.isStopAfterTrackArmed, stopAfterQueue: player.isStopAfterQueueArmed, now: Date())
+        player.note("sleepqueue minutes caption=" + (caption2 ?? "nil") + " queueFlag=" + String(player.isStopAfterQueueArmed) + " expected=剩余 30 分钟 queueFlag=false")
+        TestHarness.writeMarker(mode: "smoke", name: "282-sleep-queue-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("282-sleep-queue-2") { cont.resume() }
+        }
+        // 还原净零: 三臂全摘, deadline 归 nil, 指示行消失。
+        player.setSleepTimer(minutes: nil)
+        player.setStopAfterQueue(false)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let allRestored = player.sleepDeadline == nil && player.isStopAfterQueueArmed == false && !player.isSleepTimerArmed && player.presentedSheet == nil
+        player.note("sleepqueue probe restored allRestored=" + String(allRestored) + " expected allRestored=true")
+        TestHarness.writeMarker(mode: "smoke", name: "282-sleep-queue-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 281 移交 282。
         TestHarness.finishSmoke()
     }
 

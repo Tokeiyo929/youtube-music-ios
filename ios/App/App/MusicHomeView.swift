@@ -317,10 +317,14 @@ struct MusicHomeView: View {
                     Button("播完本曲停止", systemImage: player.isStopAfterTrackArmed ? "checkmark" : "stop.circle") {
                         player.setStopAfterTrack(!player.isStopAfterTrackArmed)
                     }
+                    Button("播完队列停止", systemImage: player.isStopAfterQueueArmed ? "checkmark" : "stop.circle") {
+                        player.setStopAfterQueue(!player.isStopAfterQueueArmed)
+                    }
                     if player.isSleepTimerArmed {
                         Button("关闭定时器") {
                             player.setSleepTimer(minutes: nil)
                             player.setStopAfterTrack(false)
+                            player.setStopAfterQueue(false)
                         }
                     }
                 } label: {
@@ -920,6 +924,7 @@ struct MusicHomeView: View {
                             let caption = PlaybackState.sleepArmedCaption(
                                 deadline: player.sleepDeadline,
                                 stopAfterTrack: player.isStopAfterTrackArmed,
+                                stopAfterQueue: player.isStopAfterQueueArmed,
                                 now: context.date)
                             HStack(spacing: 4) {
                                 Image(systemName: "moon.zzz")

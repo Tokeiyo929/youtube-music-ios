@@ -3439,6 +3439,16 @@ final class MusicPlayerModel {
             guard progress >= 1 else { return }
             if let next = playbackOrder.automaticNext(repeatMode) {
                 await play(at: next, fadeIn: fadeIn)
+            } else if isStopAfterQueueArmed,
+                      PlaybackState.stopAfterQueueFires(repeatMode: repeatMode, hasNext: false) {
+                // feat 282 播完队列: 自动推进真的到头即停, 电台不再续
+                // (InnerTune 的 stop when queue ends 压制 endless queue)。
+                // 本分支只在 automaticNext 返 nil 后可达 = repeat .off 且
+                // 无下曲, 故 hasNext 恒 false (注释背书, 非硬编码猜测);
+                // repeat .one 在 handleTrackEnd 早退, .all 在 repeatAdvance
+                // 内回环, 都到不了这里。
+                isStopAfterQueueArmed = false
+                note("stopped after queue")
             } else if isRadioOn, repeatMode == .off {
                 await extendQueueWithRadio()
                 guard pendingPlayback == request, progress >= 1, isRadioOn, repeatMode == .off,
@@ -4162,6 +4172,12 @@ final class MusicPlayerModel {
     /// the minute-based timer — arming one disarms the other.
     private(set) var isStopAfterTrackArmed = false
 
+    /// feat 282 InnerTune's end-of-queue option: no fixed deadline, playback
+    /// pauses when the queue truly runs out (repeat-off, no next track).
+    /// Mutually exclusive with the other two arms; loop modes never fire it,
+    /// the flag just rides along.
+    private(set) var isStopAfterQueueArmed = false
+
     /// Arms (minutes > 0) or cancels (nil) the sleep timer. The final
     /// `sleepFadeSpan` seconds fade the players to silence before the
     /// deadline pauses playback, matching YouTube Music's sleep timer; the
@@ -4171,6 +4187,9 @@ final class MusicPlayerModel {
         sleepTimer = nil
         if minutes != nil, isStopAfterTrackArmed {
             isStopAfterTrackArmed = false
+        }
+        if minutes != nil, isStopAfterQueueArmed {
+            isStopAfterQueueArmed = false
         }
         guard let minutes, minutes > 0 else {
             guard sleepDeadline != nil else { return }
@@ -4202,13 +4221,30 @@ final class MusicPlayerModel {
     func setStopAfterTrack(_ on: Bool) {
         guard isStopAfterTrackArmed != on else { return }
         isStopAfterTrackArmed = on
-        if on { setSleepTimer(minutes: nil) }
+        if on {
+            setSleepTimer(minutes: nil)
+            if isStopAfterQueueArmed { isStopAfterQueueArmed = false }
+        }
         note(on ? "stop after track" : "stop-after off")
     }
 
+    /// feat 282 InnerTune's 播完队列 arm/cancel; true pauses when the queue
+    /// truly runs out. Arming disarms the other two arms.
+    func setStopAfterQueue(_ on: Bool) {
+        guard isStopAfterQueueArmed != on else { return }
+        isStopAfterQueueArmed = on
+        if on {
+            setSleepTimer(minutes: nil)
+            if isStopAfterTrackArmed { isStopAfterTrackArmed = false }
+        }
+        note(on ? "stop after queue" : "stop-after queue off")
+    }
+
     /// Menu-side readiness: the 关闭 entry only appears while a timer or
-    /// the stop-after-track flag runs.
-    var isSleepTimerArmed: Bool { sleepDeadline != nil || isStopAfterTrackArmed }
+    /// one of the stop-after flags runs.
+    var isSleepTimerArmed: Bool {
+        sleepDeadline != nil || isStopAfterTrackArmed || isStopAfterQueueArmed
+    }
 
     private let playbackClock = PlaybackClock()
     private let activityPublisher = PlaybackActivityPublisher()
