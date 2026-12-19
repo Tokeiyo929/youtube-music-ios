@@ -3231,6 +3231,30 @@ final class MusicPlayerModel {
         likeSync.enqueue(plan, liked: true)
     }
 
+    /// feat 294 喜欢页多选的批量移出 (unlikeBvids): applyBatchLikePlan
+    /// 的 only-remove 对偶——计划过 batchUnlikePlan 纯函数 (只收已赞键),
+    /// store 一次落盘 + 标题快照剥离、smartQueue 摘除、账目摘除、B站
+    /// 推送一次 enqueue (liked: false) 全走整批, 不逐条 toggle (逐条
+    /// toggle 每条一次落盘+一次 note, 与 applyBatchLikePlan 的整批
+    /// 卫生语义相悖)。空计划也回执, 与批量点赞空面同判例。
+    func unlikeBvids(_ bvids: [String]) {
+        let plan = PlaybackState.batchUnlikePlan(bvids: bvids, liked: likedBvids)
+        guard !plan.isEmpty else {
+            note("所选曲目都未点赞")
+            showAppendToast("所选曲目都未点赞")
+            return
+        }
+        LocalLikeStore.remove(plan)
+        likedBvids = LocalLikeStore.liked()
+        for bvid in plan { LocalLikeStore.dropSynced(bvid) }
+        smartQueue.removeAll { plan.contains($0.bvid) }
+        let unlikeToast = "已移出 \(plan.count) 首"
+        note(unlikeToast)
+        showAppendToast(unlikeToast)
+        syncFeedbackActive()
+        likeSync.enqueue(plan, liked: false)
+    }
+
     func refreshLikedFromBilibili() async {
         do {
             guard let updated = try await likeSync.refresh() else { return }
@@ -4344,6 +4368,12 @@ final class MusicPlayerModel {
     func smokeSeedDownloadFailures(_ tracks: [DemoTrack]) {
         downloadFailures = tracks
     }
+
+    /// 烟测种子: 直写喜欢的歌曲绕过 toggleLike/批量路径, 不推 B站同步;
+    /// 空集幂等收尾还原 (liked 会话级内存态)。
+    func smokeSeedLikedBvids(_ bvids: [String]) {
+        likedBvids = Set(bvids)
+    }
     #endif
 
     /// Capture the generation at tap time, before the first task is scheduled.
@@ -4901,6 +4931,10 @@ final class MusicPlayerModel {
     /// into the presented sheet, so it arms the flag before presenting).
     /// The history-search probe clears it during the net-zero restore.
     var harnessHistorySearchQuery: String?
+    /// Test-only: 294's SavedTracksPage onAppear reads this into its
+    /// local search query (same 06 pattern as the history hook above);
+    /// the liked-search probe clears it during the net-zero restore.
+    var harnessLikedSearchQuery: String?
 
     /// Test-only: 31-playlist-select's drill pair. The probe names the
     /// seeded playlist and arms the drill before the harness sheet
@@ -4958,6 +4992,12 @@ final class MusicPlayerModel {
     /// as the bar's 点赞 button) — the probe can't reach the page-local
     /// selection state, and the drill flag above already preselects.
     var harnessHistoryLikeFire = false
+    /// 294-liked-batch-unlike's test-only pair (203-history 同构):
+    /// SavedTracksPage 的 onAppear consumes the drill into 多选 (the
+    /// probe can't reach the page-local selection), onChange consumes
+    /// the fire to run unlikeBvids (the same path as the bar).
+    var harnessLikedBatchDrill = false
+    var harnessLikedUnlikeFire = false
     /// 60-library-multiselect's test-only drill: LibraryView's onAppear
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).

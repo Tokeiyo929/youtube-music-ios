@@ -47,6 +47,7 @@ struct CorePlaybackTests {
         searchHistoryClearPromptChecks()
         downloadQueueClearPromptChecks()
         mergeDeletePromptChecks()
+        unlikePlanChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -4796,6 +4797,27 @@ struct CorePlaybackTests {
         let emptyToast = PlaybackState.batchLikeToast(count: 0)
         precondition(emptyToast == "已点赞 0 首", "the batch-like toast names the size even at zero")
         precondition(PlaybackState.batchLikeToast(count: 3) == "已点赞 3 首", "the batch-like toast counts the fresh likes")
+    }
+
+    /// feat 294 喜欢页多选的批量移出 (PlaybackState.batchUnlikePlan):
+    /// the only-remove plan names just the already-liked keys, in the
+    /// caller's order, deduped; unliked keys drop instead of being
+    /// counted (a batch unlike over fresh rows is a no-op, never a flip).
+    static func unlikePlanChecks() {
+        let empty = PlaybackState.batchUnlikePlan(bvids: [], liked: [])
+        precondition(empty.isEmpty, "an empty candidate list plans nothing")
+
+        let allLiked = PlaybackState.batchUnlikePlan(bvids: ["A", "B", "C"], liked: ["A", "B", "C"])
+        precondition(allLiked == ["A", "B", "C"], "a full liked set plans every key in caller order")
+
+        let mixed = PlaybackState.batchUnlikePlan(bvids: ["A", "B", "A", "C"], liked: ["A", "C"])
+        precondition(mixed == ["A", "C"], "the mixed batch keeps caller order, deduped; the unliked B drops silently")
+
+        let freshOnly = PlaybackState.batchUnlikePlan(bvids: ["A", "B"], liked: [])
+        precondition(freshOnly.isEmpty, "a batch over fresh rows plans nothing — only-remove, never an accidental flip")
+
+        let duplicateLike = PlaybackState.batchUnlikePlan(bvids: ["A", "A", "A"], liked: ["A"])
+        precondition(duplicateLike == ["A"], "repeated liked keys plan once")
     }
 
     /// feat 185: B站点赞列表合入本地序 (LocalLikeStore.merging): the

@@ -1335,6 +1335,19 @@ struct PlaybackState {
         return plan
     }
 
+    /// feat 294 喜欢页多选的批量移出计划 (batchUnlikePlan): batchLikePlan
+    /// 的 only-remove 对偶——计划只收已赞的选中键, 未赞键与重复键静默
+    /// 掉 (批量移出对未赞行是 no-op, 不是反向翻转), 顺序沿传入序保序
+    /// (行投影已按列表序排过)。纯函数, core 车道钉 only-remove 规则。
+    static func batchUnlikePlan(bvids: [String], liked: Set<String>) -> [String] {
+        var seen = Set<String>()
+        var plan: [String] = []
+        for bvid in bvids where liked.contains(bvid) && seen.insert(bvid).inserted {
+            plan.append(bvid)
+        }
+        return plan
+    }
+
     /// 86's brightness drag (Bilibili's 视频封面左半纵向滑动): a drag
     /// qualifies only from the stage's left half with vertical dominance,
     /// so 73's horizontal skip (which guards dx > dy at its own end) and

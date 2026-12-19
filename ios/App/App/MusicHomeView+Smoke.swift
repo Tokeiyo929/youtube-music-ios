@@ -1521,6 +1521,11 @@ extension MusicHomeView {
             // 292 承接链尾, finishSmoke 单点兜底随本窗 (纯 model 域本地窗, 零网络腿)。
             print("HARNESS failureManualClearProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFailureManualClearProbe() }
+        }, likedBatchUnlikeProbe: {
+            // 294-liked-batch-unlike (feat 294 喜欢页搜索+批量移出) 尾窗:
+            // 293 承接链尾, finishSmoke 单点兜底随本窗 (纯 model 域本地窗, 零网络腿)。
+            print("HARNESS likedBatchUnlikeProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLikedBatchUnlikeProbe() }
         })
     }
 
@@ -12166,8 +12171,7 @@ extension MusicHomeView {
                 TestHarness.waitForAck("293-failure-manual-clear") { cont.resume() }
             }
             TestHarness.writeMarker(mode: "smoke", name: "293-failure-manual-clear-restored")
-            // 链尾 finishSmoke 随本窗 parking: 单点兜底 (284 判例链尾归属)。
-            TestHarness.finishSmoke()
+            // 链尾 finishSmoke 已移交 294 窗 (摘调用不是写注释, fa90ceb 判例)。
             return
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -12210,7 +12214,106 @@ extension MusicHomeView {
         print("HARNESS failureManualClearProbe probe: restored fails=\(player.downloadFailures.count) ok=\(restored)"); fflush(stdout)
         player.note("failure manual clear restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "293-failure-manual-clear-restored")
-        // 链尾 finishSmoke 单点兜底随本窗 (292 移交至此)。
+        // 链尾 finishSmoke 已移交 294 窗 (摘调用不是写注释, fa90ceb 判例)。
+    }
+
+    /// 294-liked-batch-unlike (feat 294 喜欢页搜索+批量移出) 尾窗: 293 承接
+    /// 链尾。66 喜欢页同构种子 (清赞 → 队列快照 → harnessSeedLikedQueue 3 行
+    /// 真 cid → toggleLike 0→1→2 最新在前), 呈现前布 harnessLikedSearchQuery
+    /// "like" + harnessLikedBatchDrill, onAppear 一次吃下 (query 筛选 +
+    /// isSelecting 多选 + matches.prefix(2) 预选 BVlike2/BVlike1)。拍1 冻结
+    /// 筛选+多选面; 拍2 fire unlikeBvids(checked) 批量摘 2 行, 模型面 assert
+    /// 幸存 ["BVlike0"] (likedBvids 是 Set, count/contains 判据) + 磁盘镜像
+    /// LocalLikeStore.ordered(); 拍3 sheet 旗 false→sleep→true 重呈现净页
+    /// (query 旗先行 nil 化防 onAppear 二次吃, 幸存行无筛选无多选)。还原 66
+    /// 同构: harnessClearLikes + harnessRestoreQueue 快照净零, restore 不走
+    /// recordPlay (计数污染判例)。本体零网络腿 (页内 refreshLikedFromBilibili
+    /// 在 CI 恒空转, 66 判例)。退化种子 parking 契约兜底; 链尾 finishSmoke
+    /// 单点 (293 移交至此, fa90ceb 摘调用判例)。
+    func runLikedBatchUnlikeProbe() async {
+        print("HARNESS likedBatchUnlikeProbe probe: waiting for 293 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("293-failure-manual-clear-restored", retries: 7200) { cont.resume() }
+        }
+        player.harnessClearLikes()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // Toggle in 0→1→2 order: the store is newest-first, so matches.prefix(2)
+        // preselects BVlike2/BVlike1 (the drill arms exactly those two).
+        player.toggleLike(bvid: "BVlike0")
+        player.toggleLike(bvid: "BVlike1")
+        player.toggleLike(bvid: "BVlike2")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let likesOK = player.likedBvids.count == 3
+            && LocalLikeStore.ordered() == ["BVlike2", "BVlike1", "BVlike0"]
+        // 呈现前布旗: onAppear 一次吃下 query + drill (isSelecting + 前缀 2 预选)。
+        player.harnessLikedSearchQuery = "like"
+        player.harnessLikedBatchDrill = true
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.isLikedPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.note("liked batch unlike probe likes=\(likesOK) page=\(player.isLikedPresented)")
+        print("HARNESS likedBatchUnlikeProbe probe: likes=\(likesOK), drilled, writing marker"); fflush(stdout)
+        guard likesOK, player.isLikedPresented else {
+            // Parking contract (72 同构): a degenerate seed still owes the
+            // restored marker and, as chain tail, the finalizer.
+            player.harnessClearLikes()
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "294-liked-batch-unlike")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("294-liked-batch-unlike") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "294-liked-batch-unlike-restored")
+            // 链尾 finishSmoke 随本窗 parking: 单点兜底 (284 判例链尾归属)。
+            TestHarness.finishSmoke()
+            return
+        }
+        TestHarness.writeMarker(mode: "smoke", name: "294-liked-batch-unlike")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("294-liked-batch-unlike") { cont.resume() }
+        }
+        // 拍2: fire → onChange unlikeBvids(checked) 批量摘出预选 2 行
+        // (checked = matches ∩ selection = BVlike2/BVlike1), 只留 BVlike0。
+        player.harnessLikedUnlikeFire = true
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let unlikeOK = player.likedBvids.count == 1
+            && player.likedBvids.contains("BVlike0")
+            && LocalLikeStore.ordered() == ["BVlike0"]
+        player.note("liked batch unlike fired ok=\(unlikeOK) remain=\(LocalLikeStore.ordered().joined(separator: ","))")
+        print("HARNESS likedBatchUnlikeProbe probe: unlike=\(unlikeOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "294-liked-batch-unlike-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("294-liked-batch-unlike-2") { cont.resume() }
+        }
+        // 拍3: sheet 旗 false→sleep→true 重呈现净页 (sheet 独立呈现上下文
+        // 判例); query 旗先行 nil 化防 onAppear 二次吃, 幸存行无筛选无多选。
+        player.harnessLikedSearchQuery = nil
+        player.isLikedPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.isLikedPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        let survivorOK = player.likedBvids.count == 1
+            && player.likedBvids.contains("BVlike0")
+            && player.harnessLikedBatchDrill == false
+            && player.harnessLikedUnlikeFire == false
+        player.note("liked batch unlike survivor ok=\(survivorOK)")
+        print("HARNESS likedBatchUnlikeProbe probe: survivor=\(survivorOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "294-liked-batch-unlike-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("294-liked-batch-unlike-3") { cont.resume() }
+        }
+        // 还原净零: 清赞 + 队列快照复原 (66 同构, restore 不走 recordPlay)。
+        player.harnessClearLikes()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        let restored = player.likedBvids.isEmpty
+        player.note("liked batch unlike restored ok=\(restored)")
+        print("HARNESS likedBatchUnlikeProbe probe: restored likes=\(player.likedBvids.count) ok=\(restored)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "294-liked-batch-unlike-restored")
+        // 链尾 finishSmoke 单点兜底随本窗 (293 移交至此)。
         TestHarness.finishSmoke()
     }
 

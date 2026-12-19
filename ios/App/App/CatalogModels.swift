@@ -530,6 +530,26 @@ enum LocalLikeStore {
         upgradeTitles(additions.map { ($0.bvid, $0.title ?? "") }, defaults: defaults)
     }
 
+    /// feat 294 喜欢页多选的批量移出落盘: 与 add 对称的一次写形状——
+    /// 逐键套 removing 纯函数折叠出新表后落一次盘, 标题快照同步剥离
+    /// (单条 toggle 的成对语义在批量面保持: 移出的行不留孤儿快照)。
+    static func remove(_ bvids: [String], defaults: UserDefaults = .standard) {
+        var entries = ordered(defaults: defaults)
+        var dropped = Set<String>()
+        for bvid in bvids {
+            let before = entries
+            entries = removing(bvid, from: entries)
+            if entries != before { dropped.insert(bvid) }
+        }
+        guard !dropped.isEmpty else { return }
+        defaults.set(entries, forKey: storageKey)
+        if !dropped.isEmpty {
+            var titles = defaults.object(forKey: titlesKey) as? [String: String] ?? [:]
+            for bvid in dropped { titles[bvid] = nil }
+            defaults.set(titles, forKey: titlesKey)
+        }
+    }
+
     static func liked(defaults: UserDefaults = .standard) -> Set<String> {
         Set(ordered(defaults: defaults))
     }

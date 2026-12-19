@@ -252,15 +252,31 @@ struct HistoryPage: View {
 struct SavedTracksPage: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
+    // 294: search + multi-select ride the HistoryPage template — rows
+    // toggle checkmarks in selection mode instead of playing, and the
+    // bottom bar sweeps the checked rows out of the likes in one batch.
+    @State private var query = ""
+    @State private var isSelecting = false
+    @State private var selection: Set<String> = []
 
     var body: some View {
         let entries = player.orderedLikedBvids
-        let tracks = player.libraryIndices(for: entries).map { player.libraryTracks[$0] }.filter(\.hasPlaybackSource)
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = LocalPlayHistory.filtering(bvids: entries, query: term) { bvid in
+            let track = player.libraryTrack(bvid: bvid)
+            let title = track.map { player.displayName(for: $0) } ?? LocalLikeStore.title(for: bvid) ?? bvid
+            return (title: title, artist: track?.artist ?? "")
+        }
+        let tracks = player.libraryIndices(for: matches).map { player.libraryTracks[$0] }.filter(\.hasPlaybackSource)
+        let checked = isSelecting ? matches.filter { selection.contains($0) } : []
         NavigationStack {
             List {
-                ForEach(entries, id: \.self) { bvid in
+                ForEach(matches, id: \.self) { bvid in
                     savedRow(bvid, tracks: tracks)
                 }
+            }
+            .onChange(of: matches) { _, visible in
+                if isSelecting { selection.formIntersection(visible) }
             }
             .listStyle(.plain)
             .task {
@@ -271,24 +287,80 @@ struct SavedTracksPage: View {
             .overlay {
                 if entries.isEmpty {
                     ContentUnavailableView("还没有喜欢的歌曲", systemImage: "heart")
+                } else if !term.isEmpty && matches.isEmpty {
+                    ContentUnavailableView.search(text: term)
                 }
             }
+            .searchable(text: $query, prompt: "搜索喜欢的歌曲")
             .navigationTitle("喜欢的歌曲")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        Task { await player.playTracks(tracks, origin: "喜欢的歌曲") }
-                    } label: {
-                        Label(tracks.count == entries.count ? "播放全部" : "播放已加载曲目", systemImage: "play.circle")
+            .safeAreaInset(edge: .bottom) {
+                if isSelecting {
+                    HStack {
+                        Text("已选 \(checked.count)")
+                            .font(.subheadline.weight(.medium))
+                            .monospacedDigit()
+                        Spacer()
+                        Button(role: .destructive) {
+                            player.unlikeBvids(checked)
+                            exitSelection()
+                        } label: {
+                            Label("移出", systemImage: "heart.slash")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(checked.isEmpty)
                     }
-                    .disabled(tracks.isEmpty)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(.bar)
                 }
             }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if isSelecting {
+                        Button("取消") { exitSelection() }
+                    } else {
+                        Button("选择") { isSelecting = true }
+                            .disabled(matches.isEmpty)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if !isSelecting {
+                        Button {
+                            Task { await player.playTracks(tracks, origin: "喜欢的歌曲") }
+                        } label: {
+                            Label(tracks.count == entries.count ? "播放全部" : "播放已加载曲目", systemImage: "play.circle")
+                        }
+                        .disabled(tracks.isEmpty)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if !isSelecting { Button("完成") { dismiss() } }
+                }
+            }
+            #if DEBUG
+            .onAppear {
+                if let seeded = player.harnessLikedSearchQuery { query = seeded }
+                if !isSelecting { selection = [] }
+                if player.harnessLikedBatchDrill, selection.isEmpty {
+                    isSelecting = true
+                    selection = Set(matches.prefix(2))
+                    player.harnessLikedBatchDrill = false
+                }
+            }
+            .onChange(of: player.harnessLikedUnlikeFire) { _, fire in
+                if fire, isSelecting {
+                    player.unlikeBvids(checked)
+                    player.harnessLikedUnlikeFire = false
+                }
+            }
+            #endif
         }
+    }
+
+    private func exitSelection() {
+        isSelecting = false
+        selection = []
     }
 
     private func savedRow(_ bvid: String, tracks: [DemoTrack]) -> some View {
