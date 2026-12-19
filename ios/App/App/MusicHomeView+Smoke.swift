@@ -8958,8 +8958,8 @@ extension MusicHomeView {
     /// 净零双拍——206 批量同构走播放序空间: 快照 (harnessSnapshotQueue)
     /// 后 harnessSeedIpadPane 种 5 行免挂流队列 (playing=0), 开队列 sheet,
     /// moveQueueIndicesToEnd{1,3} 相对序整段沉到队尾 (count 仍 5, 行不删,
-    /// 撤销 pill 就地武装), 拍1 冻结换序面; ack 后 undoQueueChange 整段
-    /// 复原 (原序回位), 拍2 冻结复原面; 还原走 harnessRestoreQueue 净零
+    /// 撤销 pill 就地武装), 拍1 冻结换序面; 5s 快照窗内先 undoQueueChange
+    /// 整段复原再等 ack (过期窗击穿判例), 拍2 冻结复原面; 还原走 harnessRestoreQueue 净零
     /// (52 契约, 不赌 undo 结果)。本体无网络腿 (31/32 免挂流契约)。
     func runQueueMoveProbe() async {
         // Serializes with 249's probe (two-gate handoff): the +3s dispatch
@@ -8972,28 +8972,40 @@ extension MusicHomeView {
         }
         // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
         player.isQueuePresented = false
+        // 随机态残留防御 (264 同款): isShuffle 跨窗/跨 launch 持久, 前面
+        // shuffle 种子窗的 harnessRestoreQueue 不清它——50205936107 实测
+        // 250 跑在 shuffle-ON 下, plan 在 shuffledOrder 空间折叠出 [0,2,4,3,1]。
+        // 先条件拨关 (清残留而非造残留), 再快照。
+        if player.isShuffle { player.toggleShuffle() }
         try? await Task.sleep(nanoseconds: 500_000_000)
         let preState = player.harnessSnapshotQueue()
         print("HARNESS queueMoveProbe probe: snapshot rows=\(player.queue.count) index=\(player.queueIndex), seeding 5-row pane queue"); fflush(stdout)
         player.harnessSeedIpadPane()
         try? await Task.sleep(nanoseconds: 1_500_000_000)
+        // 种序投影锚: 各行 cid 互异 (harnessSeedIpadPane cid=base+i), 把活
+        // 队列投影回种子下标空间——queuePlaybackOrder 在非随机态恒返
+        // identity (死读面, 数组重排读不出), 必须走 cid 投影。
+        let seededCids = player.queue.map(\.cid)
         player.isQueuePresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // 批量移到底部 {1,3}: 相对序整段沉尾, 行数不变。
         player.moveQueueIndicesToEnd(indices: [1, 3])
         try? await Task.sleep(nanoseconds: 600_000_000)
-        let order1 = player.queuePlaybackOrder
+        let order1 = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
         let ok1 = order1 == [0, 2, 4, 1, 3] && player.queue.count == 5 && player.queueIndex == 0 && player.queueUndoOffer != nil
         print("HARNESS queueMoveProbe probe: moveEnd order=\(order1) expected=[0, 2, 4, 1, 3] count=\(player.queue.count) expected=5 index=\(player.queueIndex) expected=0 armed=\(player.queueUndoOffer != nil) ok=\(ok1), writing marker"); fflush(stdout)
         player.note("queue move probe order=" + order1.map(String.init).joined(separator: ",") + " ok=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "250-queue-move")
+        // 拍2 撤销必须落在 5s 快照窗内: undoQueueChange 的快照带 5s 过期
+        // Task (MusicPlayerModel undoDismissal), waitForAck 往返可能超窗
+        // (50205936107 实测 undo=false 即 ack 延迟击穿)——先撤销再等 ack,
+        // 两拍语义由 ok 事实承载于 note, 不赌 runner 截图时机。
+        let undone = player.undoQueueChange()
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("250-queue-move") { cont.resume() }
         }
-        // 拍2: 撤销走与 pill 同一 undoQueueChange——换序整段复原。
-        let undone = player.undoQueueChange()
         try? await Task.sleep(nanoseconds: 800_000_000)
-        let order2 = player.queuePlaybackOrder
+        let order2 = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
         let ok2 = undone && order2 == [0, 1, 2, 3, 4] && player.queue.count == 5 && player.queueIndex == 0 && player.queueUndoOffer == nil
         print("HARNESS queueMoveProbe probe: undo=\(undone) order=\(order2) expected=[0, 1, 2, 3, 4] count=\(player.queue.count) index=\(player.queueIndex) ok=\(ok2), writing marker"); fflush(stdout)
         player.note("queue move probe undo order=" + order2.map(String.init).joined(separator: ",") + " ok=" + String(ok2))
@@ -10765,8 +10777,8 @@ extension MusicHomeView {
     /// 后 harnessSeedIpadPane 种 5 行免挂流队列 (playing=0), 开队列 sheet,
     /// moveQueueIndicesToTop{1,3} 相对序整段升到队首 (count 仍 5, 行不删,
     /// 撤销 pill 就地武装; applyQueueOrder 重映射在播游标——老 0 行落新
-    /// index 2, 与 250 的游标不动不同), 拍1 冻结换序面; ack 后
-    /// undoQueueChange 整段复原 (原序回位, 游标回 0), 拍2 冻结复原面;
+    /// index 2, 与 250 的游标不动不同), 拍1 冻结换序面; 5s 快照窗内先
+    /// undoQueueChange 整段复原再等 ack (过期窗击穿判例), 拍2 冻结复原面;
     /// 还原走 harnessRestoreQueue 净零 (52 契约, 不赌 undo 结果)。
     /// 本体无网络腿 (31/32 免挂流契约)。
     func runQueueTopProbe() async {
@@ -10780,29 +10792,38 @@ extension MusicHomeView {
         }
         // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训)。
         player.isQueuePresented = false
+        // 随机态残留防御 (264 同款): isShuffle 跨窗/跨 launch 持久, 前面
+        // shuffle 种子窗的 harnessRestoreQueue 不清它——先条件拨关 (清残留
+        // 而非造残留), 再快照, plan 才在原序空间合同。
+        if player.isShuffle { player.toggleShuffle() }
         try? await Task.sleep(nanoseconds: 500_000_000)
         let preState = player.harnessSnapshotQueue()
         print("HARNESS queueTopProbe probe: snapshot rows=\(player.queue.count) index=\(player.queueIndex), seeding 5-row pane queue"); fflush(stdout)
         player.harnessSeedIpadPane()
         try? await Task.sleep(nanoseconds: 1_500_000_000)
+        // 种序投影锚: 各行 cid 互异 (harnessSeedIpadPane cid=base+i), 把活
+        // 队列投影回种子下标空间——queuePlaybackOrder 在非随机态恒返
+        // identity (死读面, 数组重排读不出), 必须走 cid 投影。
+        let seededCids = player.queue.map(\.cid)
         player.isQueuePresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // 批量移到顶部 {1,3}: 相对序整段升顶, 行数不变; 在播游标被
         // applyQueueOrder 重映射 (老 0 行落新 index 2)。
         player.moveQueueIndicesToTop(indices: [1, 3])
         try? await Task.sleep(nanoseconds: 600_000_000)
-        let order1 = player.queuePlaybackOrder
+        let order1 = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
         let ok1 = order1 == [1, 3, 0, 2, 4] && player.queue.count == 5 && player.queueIndex == 2 && player.queueUndoOffer != nil
         print("HARNESS queueTopProbe probe: moveTop order=\(order1) expected=[1, 3, 0, 2, 4] count=\(player.queue.count) expected=5 index=\(player.queueIndex) expected=2 armed=\(player.queueUndoOffer != nil) ok=\(ok1), writing marker"); fflush(stdout)
         player.note("queue top probe order=" + order1.map(String.init).joined(separator: ",") + " ok=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "263-queue-top")
+        // 拍2 撤销必须落在 5s 快照窗内 (undoDismissal 过期 Task,
+        // 50205936107 实测 ack 往返击穿 undo=false)——先撤销再等 ack。
+        let undone = player.undoQueueChange()
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("263-queue-top") { cont.resume() }
         }
-        // 拍2: 撤销走与 pill 同一 undoQueueChange——换序整段复原。
-        let undone = player.undoQueueChange()
         try? await Task.sleep(nanoseconds: 800_000_000)
-        let order2 = player.queuePlaybackOrder
+        let order2 = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
         let ok2 = undone && order2 == [0, 1, 2, 3, 4] && player.queue.count == 5 && player.queueIndex == 0 && player.queueUndoOffer == nil
         print("HARNESS queueTopProbe probe: undo=\(undone) order=\(order2) expected=[0, 1, 2, 3, 4] count=\(player.queue.count) index=\(player.queueIndex) ok=\(ok2), writing marker"); fflush(stdout)
         player.note("queue top probe undo order=" + order2.map(String.init).joined(separator: ",") + " ok=" + String(ok2))
