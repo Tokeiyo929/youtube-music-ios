@@ -12910,7 +12910,7 @@ extension MusicHomeView {
         // 被搬运后 queueIndex 不可信, 反查当前曲行号 (track ∈ queue,
         // firstIndex 必命中); 缺席降级只留 note 不让本拍哑火成红链。
         let prePlaying = player.isPlaying
-        if let cur = player.queue.firstIndex(where: { $0.mediaID == player.track?.mediaID }) {
+        if let cur = player.queue.firstIndex(where: { $0.mediaID == player.track.mediaID }) {
             await player.selectListRow(at: cur, in: queueTracks, origin: "缓存播放")
             try? await Task.sleep(nanoseconds: 2_000_000_000)
         } else {
