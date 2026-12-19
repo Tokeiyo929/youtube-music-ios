@@ -48,6 +48,8 @@ struct CorePlaybackTests {
         downloadQueueClearPromptChecks()
         mergeDeletePromptChecks()
         unlikePlanChecks()
+        cacheRemovePlanChecks()
+        cacheDeletePromptChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -4818,6 +4820,41 @@ struct CorePlaybackTests {
 
         let duplicateLike = PlaybackState.batchUnlikePlan(bvids: ["A", "A", "A"], liked: ["A"])
         precondition(duplicateLike == ["A"], "repeated liked keys plan once")
+    }
+
+    /// feat 295 缓存页多选的批量删除计划 (batchCacheRemovePlan): the
+    /// only-cached plan names just the on-disk keys, in the caller's
+    /// order, deduped; stale keys (cleared or evicted after selection)
+    /// drop instead of inflating the confirmation count.
+    static func cacheRemovePlanChecks() {
+        let first = StreamCache.TrackID(bvid: "BV1", cid: 1)
+        let second = StreamCache.TrackID(bvid: "BV2", cid: 2)
+        let third = StreamCache.TrackID(bvid: "BV3", cid: 3)
+
+        let empty = PlaybackState.batchCacheRemovePlan([], cached: [])
+        precondition(empty.isEmpty, "an empty candidate list plans nothing")
+
+        let allCached = PlaybackState.batchCacheRemovePlan([first, second, third], cached: [first, second, third])
+        precondition(allCached == [first, second, third], "a full cached set plans every key in caller order")
+
+        let mixed = PlaybackState.batchCacheRemovePlan(
+            [first, second, first, third], cached: [first, third])
+        precondition(mixed == [first, third], "the mixed batch keeps caller order, deduped; the stale second drops silently")
+
+        let staleOnly = PlaybackState.batchCacheRemovePlan([second], cached: [])
+        precondition(staleOnly.isEmpty, "a batch over evicted rows plans nothing — only-cached, never a phantom deletion")
+
+        let duplicateCached = PlaybackState.batchCacheRemovePlan([first, first, first], cached: [first])
+        precondition(duplicateCached == [first], "repeated cached keys plan once")
+    }
+
+    /// feat 295 批量删除弹窗文案 (CacheSelectionDeletePrompt, mergeDeletePromptChecks
+    /// 同族): 标题回显所选数让用户确认删多少, 说明讲清落盘缓存不可恢复的
+    /// 真实销毁面, 确认键与行左滑菜单同词。
+    static func cacheDeletePromptChecks() {
+        precondition(PlaybackState.CacheSelectionDeletePrompt.confirmTitle(count: 3) == "删除 3 首所选缓存？", "the title echoes the batch size")
+        precondition(PlaybackState.CacheSelectionDeletePrompt.confirmMessage(count: 3) == "将删除所选 3 首已下载缓存，不可恢复。", "the message states the real destruction surface")
+        precondition(PlaybackState.CacheSelectionDeletePrompt.actionLabel() == "删除缓存", "the confirm key matches the row-swipe menu wording")
     }
 
     /// feat 185: B站点赞列表合入本地序 (LocalLikeStore.merging): the

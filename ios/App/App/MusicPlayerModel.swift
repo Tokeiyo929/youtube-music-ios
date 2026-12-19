@@ -3828,6 +3828,43 @@ final class MusicPlayerModel {
         }
     }
 
+    // MARK: Cache selection delete (feat 295)
+
+    /// feat 295 缓存页多选的批量删除: 与 275/294 多选同族的破坏面,
+    /// 走 284 pending-gate 范式第九应用——工具条按钮只挂闸, 真删在
+    /// 确认键; 取消回 nil 不动任何文件。挂在 model 而非视图本地,
+    /// 烟测探针可直驱同一闸门 (284 判例)。
+    var pendingCacheSelectionDelete: [StreamCache.TrackID]?
+
+    /// 挂闸前先过批量删除计划: 只收真正在盘的选中键, 计划为空不挂
+    /// 闸 (多选态下缓存被并发清完, 弹窗没有可讲的真实销毁面)。
+    func beginCacheSelectionDelete(_ ids: [StreamCache.TrackID]) {
+        let cached = Set(audioCache.tracks.map(\.id))
+        let plan = PlaybackState.batchCacheRemovePlan(ids, cached: cached)
+        guard !plan.isEmpty else { return }
+        pendingCacheSelectionDelete = plan
+    }
+
+    func cancelCacheSelectionDelete() {
+        pendingCacheSelectionDelete = nil
+    }
+
+    func confirmCacheSelectionDelete() {
+        guard let ids = pendingCacheSelectionDelete else { return }
+        pendingCacheSelectionDelete = nil
+        removeCachedTracks(ids)
+    }
+
+    /// 批量删除本体: 一次 removeTracks 过谓词集合, 计数语义与单条
+    /// removeCachedTrack 同源 (零命中回执)。选择清理由视图在确认后
+    /// 经 exitSelection 统一退场。
+    func removeCachedTracks(_ ids: [StreamCache.TrackID]) {
+        let target = Set(ids)
+        if audioCache.removeTracks(where: { target.contains($0) }) == 0 {
+            showAppendToast("缓存未能删除，请稍后重试")
+        }
+    }
+
     func clearStreamCache() {
         stopSmartDownloads()
         audioCache.clear()
@@ -4998,6 +5035,10 @@ final class MusicPlayerModel {
     /// the fire to run unlikeBvids (the same path as the bar).
     var harnessLikedBatchDrill = false
     var harnessLikedUnlikeFire = false
+    /// 295-cache-batch-delete's test-only drill: CacheView's onAppear
+    /// consumes the drill into 多选 with the first two cached rows checked
+    /// (the probe can't reach the view-local selection state, 60/294 同构).
+    var harnessCacheSelectDrill = false
     /// 60-library-multiselect's test-only drill: LibraryView's onAppear
     /// consumes the drill into 多选 with the first two visible rows checked
     /// (the probe can't reach the view's local selection state).

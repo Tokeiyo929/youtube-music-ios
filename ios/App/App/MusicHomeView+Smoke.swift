@@ -1526,6 +1526,11 @@ extension MusicHomeView {
             // 293 承接链尾, finishSmoke 单点兜底随本窗 (纯 model 域本地窗, 零网络腿)。
             print("HARNESS likedBatchUnlikeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLikedBatchUnlikeProbe() }
+        }, cacheBatchDeleteProbe: {
+            // 295-cache-batch-delete (feat 295 缓存页多选+批量删除) 尾窗:
+            // 294 承接链尾, finishSmoke 单点兜底随本窗 (纯 model 域本地窗, 零网络腿)。
+            print("HARNESS cacheBatchDeleteProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCacheBatchDeleteProbe() }
         })
     }
 
@@ -12268,8 +12273,7 @@ extension MusicHomeView {
                 TestHarness.waitForAck("294-liked-batch-unlike") { cont.resume() }
             }
             TestHarness.writeMarker(mode: "smoke", name: "294-liked-batch-unlike-restored")
-            // 链尾 finishSmoke 随本窗 parking: 单点兜底 (284 判例链尾归属)。
-            TestHarness.finishSmoke()
+            // 链尾移交 295-cache-batch-delete (摘调用不是写注释, fa90ceb 判例)。
             return
         }
         TestHarness.writeMarker(mode: "smoke", name: "294-liked-batch-unlike")
@@ -12313,7 +12317,117 @@ extension MusicHomeView {
         player.note("liked batch unlike restored ok=\(restored)")
         print("HARNESS likedBatchUnlikeProbe probe: restored likes=\(player.likedBvids.count) ok=\(restored)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "294-liked-batch-unlike-restored")
-        // 链尾 finishSmoke 单点兜底随本窗 (293 移交至此)。
+        // 链尾移交 295-cache-batch-delete (摘调用不是写注释, fa90ceb 判例)。
+    }
+
+    /// 295-cache-batch-delete (feat 295 缓存页多选+批量删除) 尾窗: 294
+    /// 承接链尾, finishSmoke 单点兜底随本窗。284-cache-wipe 同构本地窗
+    /// (文件域零网络腿): 三份 1MB 合成缓存经 StreamCache 落盘后
+    /// refreshCacheStats 进 summaries, 呈现前布 harnessCacheSelectDrill
+    /// (CacheView onAppear 一次吃下: 多选+前两行预选), 四 marker 三拍
+    /// 双门——拍1 冻结多选面 (checked 口径=2); 拍2 begin 只挂闸字节不动
+    /// (284 判据) → cancel 回 nil 字节不动 → begin→confirm 真删 (bytes
+    /// 只剩第三份 1MB); 拍3 sheet 旗 false→sleep→true 重呈现净页
+    /// (sheet 独立呈现上下文判例), pending 恒空+drill 旗不复活。还原
+    /// 净零: clearStreamCache 清盘+限额回 mb200 (种子进门前先清盘,
+    /// 284 同构 residual 防御)。
+    private func runCacheBatchDeleteProbe() async {
+        // Serializes with 294's probe (two-gate handoff): the +3s dispatch
+        // fires while 294 still holds its ack, so this probe gates on 294's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS cacheBatchDeleteProbe probe: waiting for 294 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("294-liked-batch-unlike-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御 + 种子门前清盘 (284 同构): 配额回 mb200 保证自动淘汰
+        // 腿不吃种子, 清盘只动文件域零网络腿。
+        player.isCacheManagerPresented = false
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // 种子三份 1MB 合成缓存 (StreamCache.parsed 契约: 文件名末段
+        // dash 分 bvid/cid)。先 createDirectory (281 判例: 目录全仓唯一
+        // 创建点是 AudioCache.download)。
+        var seeded = 0
+        do {
+            try FileManager.default.createDirectory(at: StreamCache.directory, withIntermediateDirectories: true)
+            for i in 1...3 {
+                let name = "BV1sel29" + String(i) + "-2950" + String(i) + ".audio"
+                try Data(count: 1_048_576).write(to: StreamCache.directory.appendingPathComponent(name))
+                seeded += 1
+            }
+        } catch {
+            player.note("cachebatchdelete seed failure seeded=" + String(seeded) + " error=" + String(describing: error))
+        }
+        player.refreshCacheStats()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seededOK = player.cachedTracks.count == 3 && player.cacheBytesUsed == 3 * 1_048_576
+        // 呈现前布 drill 旗 (60/294 同构): CacheView onAppear 一次吃下
+        // 多选+前两行预选, 吃完自清旗。
+        player.harnessCacheSelectDrill = true
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let checkedOK = player.isCacheManagerPresented && player.harnessCacheSelectDrill == false
+        player.note("cache batch delete seeded count=\(player.cachedTracks.count) bytes=\(player.cacheBytesUsed) seededOK=\(seededOK) checkedOK=\(checkedOK)")
+        print("HARNESS cacheBatchDeleteProbe probe: seeded=\(seededOK) drilled=\(checkedOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "295-cache-batch-delete")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("295-cache-batch-delete") { cont.resume() }
+        }
+        // 拍2a: begin(前两行) 只挂闸——计划=在盘的选中键, 本体字节不动。
+        let preBytes = player.cacheBytesUsed
+        let cachedIDs = Set(player.cachedTracks.map(\.id))
+        let frontTwo = Array(player.cachedTracks.prefix(2).map(\.id))
+        player.beginCacheSelectionDelete(frontTwo)
+        let gateOK = player.pendingCacheSelectionDelete?.count == 2
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let gateBytesOK = player.cacheBytesUsed == preBytes
+        player.note("cache batch delete begin gate=\(gateOK) bytesHold=\(gateBytesOK)")
+        // 拍2b: cancel 回 nil 字节不动 (倒挂修复判据)。
+        player.cancelCacheSelectionDelete()
+        let cancelOK = player.pendingCacheSelectionDelete == nil
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let cancelBytesOK = player.cacheBytesUsed == preBytes
+        player.note("cache batch delete cancel gate=\(cancelOK) bytesHold=\(cancelBytesOK)")
+        print("HARNESS cacheBatchDeleteProbe probe: gate=\(gateOK) cancel=\(cancelOK && cancelBytesOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "295-cache-batch-delete-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("295-cache-batch-delete-2") { cont.resume() }
+        }
+        // 拍3: begin→confirm 摘闸后真删——前两份文件蒸发, 字节只剩
+        // 第三份 1MB, 第三行无伤 (checked 口径=frontTwo)。
+        player.beginCacheSelectionDelete(frontTwo)
+        player.confirmCacheSelectionDelete()
+        let confirmOK = player.pendingCacheSelectionDelete == nil
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let afterBytes = player.cacheBytesUsed
+        let afterRows = player.cachedTracks.count
+        let survivorOK = afterBytes == 1_048_576 && afterRows == 1
+            && cachedIDs.count == 3
+        player.note("cache batch delete confirm rows=\(afterRows) bytes=\(afterBytes) survivorOK=\(survivorOK)")
+        print("HARNESS cacheBatchDeleteProbe probe: confirm rows=\(afterRows) bytes=\(afterBytes), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "295-cache-batch-delete-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("295-cache-batch-delete-3") { cont.resume() }
+        }
+        // 还原净零: 收 sheet (sheet 独立呈现上下文判例, false→sleep→true
+        // 重呈现净页) → 清盘 + 限额回 mb200 → 复位 idle 旗。
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let restored = player.cacheBytesUsed == 0 && player.cachedTracks.isEmpty
+            && player.pendingCacheSelectionDelete == nil && player.presentedSheet == nil
+        player.note("cache batch delete restored ok=\(restored)")
+        print("HARNESS cacheBatchDeleteProbe probe: restored bytes=\(player.cacheBytesUsed) ok=\(restored)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "295-cache-batch-delete-restored")
+        // 链尾 finishSmoke 单点兜底随本窗 (294 移交至此, 284 判例链尾归属)。
         TestHarness.finishSmoke()
     }
 

@@ -4,12 +4,28 @@ struct CacheView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
 
+    // feat 295 缓存页多选 (275 下载多选 / 294 喜欢页多选同族): 行级
+    // 选择集合住视图本地, 批量删除的破坏面走 284 pending-gate 闸
+    // (beginCacheSelectionDelete→确认键→confirmCacheSelectionDelete)。
+    @State private var isSelecting = false
+    @State private var selection = Set<StreamCache.TrackID>()
+
+    /// 多选统一退场: 清选择再收旗, 确认删除后也走这里 (294 判例)。
+    private func exitSelection() {
+        selection = []
+        isSelecting = false
+    }
+
     var body: some View {
         let summaries = player.cachedTracks
         let loudness = LocalLoudnessStore.lufs()
         // feat 224 孤儿标记: 管理页一次性算孤儿集, 行级只做查集——
         // 与菜单计数同一真源 (cacheOrphanBvids), 不逐行重算 keep 并。
         let orphanBvids = Set(player.cacheOrphanBvids)
+        // 批量删除计划在视图侧先折出确认口径: 只收在盘的选中键, 弹窗
+        // 标题/按钮讲的都是真实删除面 (计划为空时按钮退化为禁用)。
+        let cachedIDs = Set(summaries.map(\.id))
+        let checked = PlaybackState.batchCacheRemovePlan(summaries.map(\.id), cached: cachedIDs).filter { selection.contains($0) }
         NavigationStack {
             List {
                 // feat 283 缓存用量仪表: YTM Downloads 页的用量面——「已用
@@ -38,8 +54,24 @@ struct CacheView: View {
                             let id = summary.id
                             let track = player.libraryTrack(bvid: id.bvid, cid: id.cid)
                             let measured = loudness[LocalLoudnessStore.key(bvid: id.bvid, cid: id.cid)]
-                            cacheRow(summary, track: track, loudness: measured,
-                                     isOrphan: orphanBvids.contains(id.bvid))
+                            HStack {
+                                if isSelecting {
+                                    Image(systemName: selection.contains(id) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(selection.contains(id) ? Color.accentColor : Color.secondary)
+                                }
+                                cacheRow(summary, track: track, loudness: measured,
+                                         isOrphan: orphanBvids.contains(id.bvid))
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { toggleSelection(id) }
+                        }
+                        if isSelecting {
+                            Button(role: .destructive) {
+                                player.beginCacheSelectionDelete(checked)
+                            } label: {
+                                Label("删除所选缓存 (\(checked.count))", systemImage: "trash")
+                            }
+                            .disabled(checked.isEmpty)
                         }
                     } header: {
                         HStack {
@@ -186,6 +218,16 @@ struct CacheView: View {
             .navigationTitle("离线缓存")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // feat 295 多选入口/退场: 与行左滑删除同族的批量面入口。
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(isSelecting ? "退出多选" : "多选") {
+                        if isSelecting {
+                            exitSelection()
+                        } else {
+                            isSelecting = true
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         // feat 284 破坏性倒挂修复: 菜单项只挂起确认闸, 真正
@@ -211,7 +253,17 @@ struct CacheView: View {
                     Button("完成") { dismiss() }
                 }
             }
-            .onAppear { player.refreshCacheStats() }
+            .onAppear {
+                player.refreshCacheStats()
+                // 295-cache-batch-delete 的测试驱动面 (60/294 同构): 探针
+                // 呈现前布旗, 本处一次吃下 (多选 + 前两行预选), 吃完清旗
+                // 防重呈现二次消费。
+                if player.harnessCacheSelectDrill {
+                    player.harnessCacheSelectDrill = false
+                    selection = Set(player.cachedTracks.prefix(2).map(\.id))
+                    isSelecting = true
+                }
+            }
             // feat 284 二次确认弹窗: 标题/文案走 CacheWipePrompt 纯函数,
             // 计数与大小同菜单口径 (全部=曲库行数+总字节, 孤儿=孤儿集)。
             // isPresented 绑 pendingCacheWipe != nil, 取消经 cancelCacheWipe
@@ -267,6 +319,33 @@ struct CacheView: View {
                 Text(PlaybackState.DownloadQueueClearPrompt.confirmMessage(
                     count: player.downloadQueue.count))
             }
+            // feat 295 批量删除二次确认弹窗: 标题/文案走
+            // CacheSelectionDeletePrompt 纯函数, 口径=在盘的选中键数
+            // (begin 挂闸时已过计划)。isPresented 绑
+            // pendingCacheSelectionDelete != nil, 取消经
+            // cancelCacheSelectionDelete 回 nil 不动任何文件。
+            .confirmationDialog(
+                Text(player.pendingCacheSelectionDelete.map {
+                    PlaybackState.CacheSelectionDeletePrompt.confirmTitle(count: $0.count)
+                } ?? ""),
+                isPresented: Binding(
+                    get: { player.pendingCacheSelectionDelete != nil },
+                    set: { if !$0 { player.cancelCacheSelectionDelete() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(role: .destructive) {
+                    player.confirmCacheSelectionDelete()
+                    exitSelection()
+                } label: {
+                    Text(PlaybackState.CacheSelectionDeletePrompt.actionLabel())
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                if let ids = player.pendingCacheSelectionDelete {
+                    Text(PlaybackState.CacheSelectionDeletePrompt.confirmMessage(count: ids.count))
+                }
+            }
         }
         .appColorScheme()
     }
@@ -303,10 +382,24 @@ struct CacheView: View {
         }
         .frame(minHeight: 44)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            removeAction(id)
+            if !isSelecting {
+                removeAction(id)
+            }
         }
         .contextMenu {
-            removeAction(id)
+            if !isSelecting {
+                removeAction(id)
+            }
+        }
+    }
+
+    /// feat 295 多选态行点: 勾选/去勾单行 (294 喜欢页同构)。
+    private func toggleSelection(_ id: StreamCache.TrackID) {
+        guard isSelecting else { return }
+        if selection.contains(id) {
+            selection.remove(id)
+        } else {
+            selection.insert(id)
         }
     }
 

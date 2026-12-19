@@ -903,6 +903,25 @@ struct PlaybackState {
         }
     }
 
+    enum CacheSelectionDeletePrompt {
+        /// feat 295 缓存页多选的批量删除弹窗文案单源 (CacheWipePrompt
+        /// 同族)。标题带首数让用户确认删多少; 说明只讲真实销毁面
+        /// (所选曲目落盘缓存), 不夸大到配额或队列。Pure so the core
+        /// test layer pins the wording.
+        static func confirmTitle(count: Int) -> String {
+            return "删除 \(count) 首所选缓存？"
+        }
+
+        static func confirmMessage(count: Int) -> String {
+            return "将删除所选 \(count) 首已下载缓存，不可恢复。"
+        }
+
+        /// 确认键文案与行左滑菜单项同词 (删除缓存), 两处入口的词汇一致。
+        static func actionLabel() -> String {
+            return "删除缓存"
+        }
+    }
+
     enum HistoryClearPrompt {
         /// feat 286 清除播放历史二次确认的弹窗文案单源 (CacheWipePrompt
         /// 同族)。标题固定问句; 说明带条数让用户知道要丢多少记录。
@@ -1344,6 +1363,19 @@ struct PlaybackState {
         var plan: [String] = []
         for bvid in bvids where liked.contains(bvid) && seen.insert(bvid).inserted {
             plan.append(bvid)
+        }
+        return plan
+    }
+
+    /// feat 295 缓存页多选的批量删除计划 (batchUnlikePlan 同族): 只收
+    /// 真正还在盘上的选中键, 不在盘的静默掉 (选择后又被并发清理/自动
+    /// 配额淘汰的行是 no-op, 不计入确认弹窗口径), 顺序沿传入序保序
+    /// (行投影已按列表序排过)。纯函数, core 车道钉 only-cached 规则。
+    static func batchCacheRemovePlan(_ ids: [StreamCache.TrackID], cached: Set<StreamCache.TrackID>) -> [StreamCache.TrackID] {
+        var seen = Set<StreamCache.TrackID>()
+        var plan: [StreamCache.TrackID] = []
+        for id in ids where cached.contains(id) && seen.insert(id).inserted {
+            plan.append(id)
         }
         return plan
     }
