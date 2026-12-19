@@ -6702,8 +6702,32 @@ extension MusicPlayerModel {
         let cacheSeeds = [fixture[1], fixture[2]].map {
             StreamCache.fileURL(for: $0.bvid, cid: $0.cid, kind: "audio")
         }
+        // Caches/streams only exists once a production download has landed:
+        // AudioCache.download's createDirectory is the sole creator, and the
+        // smart-drain download that reaches it is network/WAF dice on CI
+        // (feat 221 liked-only queue, -autoSmoke early return keeps autotest
+        // boots from seeding it deterministically). A bare try? copyItem
+        // below silently drops both seeds when the directory is absent, and
+        // check3 then cascades down the cid gate (runs 50477098748 /
+        // 50471804418 attempt1: track=id-2, item=nil, paused on a clean
+        // boot — refuting the "boot stall" classification in the 5f45d75
+        // message). Create the directory so seeding is boot-dice
+        // independent; a copy failure after this point is still loud, not
+        // swallowed.
+        do {
+            try FileManager.default.createDirectory(
+                at: StreamCache.directory, withIntermediateDirectories: true)
+        } catch {
+            print("AUTOTEST check3 cache seed directory create failed: \(error)")
+            return false
+        }
         for seed in cacheSeeds {
-            try? FileManager.default.copyItem(at: url, to: seed)
+            do {
+                try FileManager.default.copyItem(at: url, to: seed)
+            } catch {
+                print("AUTOTEST check3 cache seed copy failed: \(error)")
+                return false
+            }
         }
         defer { for seed in cacheSeeds { try? FileManager.default.removeItem(at: seed) } }
         repeatMode = .off
