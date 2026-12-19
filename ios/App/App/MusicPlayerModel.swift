@@ -3843,6 +3843,31 @@ final class MusicPlayerModel {
         }
     }
 
+    // MARK: History clear confirmation (feat 286)
+
+    /// feat 286 清除播放历史二次确认: 弹窗挂起的清除动作 (284 pending 闸
+    /// 同范式)。「清除最近播放」两个菜单一键清空整个最近播放记录, 而更轻
+    /// 的单条/批量删除都是明确选中的行——破坏梯度倒挂。挂在 model 而非
+    /// 视图本地, 烟测探针可直驱同一闸门, 两个菜单入口共用一把闸。
+    var pendingHistoryClear = false
+
+    func beginHistoryClear() {
+        pendingHistoryClear = true
+    }
+
+    func cancelHistoryClear() {
+        pendingHistoryClear = false
+    }
+
+    /// 确认执行: 先摘闸再清史 (284 判例: confirm 先摘闸, 弹窗随
+    /// isPresented 消失, 真清理随后)。clearPlayHistory 本体一字不动,
+    /// 只换触发点——最小化行为改动面。
+    func confirmHistoryClear() {
+        guard pendingHistoryClear else { return }
+        pendingHistoryClear = false
+        clearPlayHistory()
+    }
+
     // MARK: Cache orphans (feat 224)
 
     /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——

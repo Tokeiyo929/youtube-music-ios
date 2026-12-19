@@ -903,6 +903,23 @@ struct PlaybackState {
         }
     }
 
+    enum HistoryClearPrompt {
+        /// feat 286 清除播放历史二次确认的弹窗文案单源 (CacheWipePrompt
+        /// 同族)。标题固定问句; 说明带条数让用户知道要丢多少记录。
+        static func confirmTitle() -> String {
+            return "清除全部最近播放？"
+        }
+
+        static func confirmMessage(count: Int) -> String {
+            return "将清除 \(count) 条最近播放记录（含分 P 定位），不可恢复。"
+        }
+
+        /// 确认键文案与菜单项同词，两处入口的词汇一致。
+        static func actionLabel() -> String {
+            return "清除最近播放"
+        }
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never

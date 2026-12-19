@@ -179,12 +179,33 @@ struct HistoryPage: View {
                 Label("导出 CSV", systemImage: "square.and.arrow.up")
             }
             .disabled(entriesEmpty)
-            Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
+            // feat 286 清除播放历史二次确认: 菜单项只挂起闸, 真清理在
+            // 确认键触发 (284 范式——重破坏动作摩擦必须≥轻的行级删除)。
+            Button("清除最近播放", role: .destructive) { player.beginHistoryClear() }
                 .disabled(entriesEmpty)
         } label: {
             Image(systemName: "ellipsis.circle")
         }
         .accessibilityLabel("历史记录操作")
+        // isPresented 绑 pendingHistoryClear, 取消经 cancelHistoryClear
+        // 回 false, 不动任何记录 (284 CacheView 弹窗同构)。
+        .confirmationDialog(
+            Text(PlaybackState.HistoryClearPrompt.confirmTitle()),
+            isPresented: Binding(
+                get: { player.pendingHistoryClear },
+                set: { if !$0 { player.cancelHistoryClear() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(role: .destructive) {
+                player.confirmHistoryClear()
+            } label: {
+                Text(PlaybackState.HistoryClearPrompt.actionLabel())
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(PlaybackState.HistoryClearPrompt.confirmMessage(count: player.recentBvids.count))
+        }
     }
 
     private func playVisible(_ tracks: [DemoTrack], shuffle: Bool) {

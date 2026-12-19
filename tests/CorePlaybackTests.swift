@@ -41,6 +41,7 @@ struct CorePlaybackTests {
         stopAfterQueueFiresChecks()
         cacheUsageMeterChecks()
         cacheWipePromptChecks()
+        historyClearPromptChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -1728,6 +1729,16 @@ struct CorePlaybackTests {
         precondition(PlaybackState.CacheWipePrompt.confirmTitle(kind: .orphans, count: 2) == "清理 2 首孤儿缓存？", "the orphan title names the count")
         precondition(PlaybackState.CacheWipePrompt.confirmMessage(kind: .orphans, usedLabel: "100.0 MB", count: 2) == "这些视频已不在曲库、歌单或历史中，删除后不可恢复。", "the orphan message explains the keep-set provenance")
         precondition(PlaybackState.CacheWipePrompt.actionLabel(kind: .all) == "清除缓存" && PlaybackState.CacheWipePrompt.actionLabel(kind: .orphans) == "清理孤儿缓存", "the confirm button echoes the menu wording")
+    }
+
+    /// 284 范式 (286): the wipe-history prompt pins. The dialog builder is
+    /// single-source for both menus (曲库历史页 + 播放偏好), so the title
+    /// is a fixed question, the message names the record count, and the
+    /// confirm button echoes the menu wording the user tapped.
+    static func historyClearPromptChecks() {
+        precondition(PlaybackState.HistoryClearPrompt.confirmTitle() == "清除全部最近播放？", "the title is a fixed question")
+        precondition(PlaybackState.HistoryClearPrompt.confirmMessage(count: 12) == "将清除 12 条最近播放记录（含分 P 定位），不可恢复。", "the message names the record count")
+        precondition(PlaybackState.HistoryClearPrompt.actionLabel() == "清除最近播放", "the confirm button echoes the menu wording")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary

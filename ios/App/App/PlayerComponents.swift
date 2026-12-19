@@ -576,13 +576,32 @@ struct PlayerPreferencesView: View {
 
     private var historyPreferences: some View {
         Section("播放记录") {
-            Button("清除最近播放", role: .destructive) { player.clearPlayHistory() }
+            // feat 286 清除播放历史二次确认: 菜单项只挂起闸, 真清理在
+            // 确认键触发 (284 范式, 与曲库历史页菜单共用一把闸)。
+            Button("清除最近播放", role: .destructive) { player.beginHistoryClear() }
             Button("查看我的回顾") { destination = .recap }
             LabeledContent("累计播放", value: "\(player.listenStatsTotal) 次")
             LabeledContent("最近 7 天收听", value: "\(player.listenStatsActiveDays(window: 7)) 天")
             ForEach(player.listenStatsTop, id: \.bvid) { entry in
                 LabeledContent(player.displayName(for: entry.bvid, fallback: entry.bvid), value: "\(entry.count) 次")
             }
+        }
+        .confirmationDialog(
+            Text(PlaybackState.HistoryClearPrompt.confirmTitle()),
+            isPresented: Binding(
+                get: { player.pendingHistoryClear },
+                set: { if !$0 { player.cancelHistoryClear() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(role: .destructive) {
+                player.confirmHistoryClear()
+            } label: {
+                Text(PlaybackState.HistoryClearPrompt.actionLabel())
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(PlaybackState.HistoryClearPrompt.confirmMessage(count: player.recentBvids.count))
         }
     }
 }

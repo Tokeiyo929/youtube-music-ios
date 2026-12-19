@@ -1477,10 +1477,15 @@ extension MusicHomeView {
             print("HARNESS cacheWipeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCacheWipeProbe() }
         }, queueUndoTripleProbe: {
-            // 285-queue-undo (feat 285 队列三破坏动作可撤销) 尾窗: 284 承接链尾,
-            // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
+            // 285-queue-undo (feat 285 队列三破坏动作可撤销) 尾窗: 284 承接,
+            // finishSmoke 单点已移交 286 (本地种子零网络窗)。
             print("HARNESS queueUndoTripleProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueUndoTripleProbe() }
+        }, historyClearGateProbe: {
+            // 286-history-gate (feat 286 清除播放历史二次确认) 尾窗: 285 承接链尾,
+            // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
+            print("HARNESS historyClearGateProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistoryClearGateProbe() }
         })
     }
 
@@ -11430,7 +11435,92 @@ extension MusicHomeView {
         print("HARNESS queueUndoTripleProbe probe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1) ok=\(restored)"); fflush(stdout)
         player.note("queue undo probe restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "285-queue-undo-restored")
-        // 链尾 finishSmoke: 单点兜底随本窗 (284 移交至此)。
+        // 链尾 finishSmoke 已移交 286-history-gate (摘调用, 不是写注释)。
+    }
+
+    /// 286-history-gate (feat 286 清除播放历史二次确认) 尾窗: 285 承接链尾。
+    func runHistoryClearGateProbe() async {
+        print("HARNESS historyClearGateProbe: waiting for 285 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("285-queue-undo-restored", retries: 7200) { cont.resume() }
+        }
+        player.isHistoryPresented = false
+        player.isLibraryPresented = false
+        player.pendingHistoryClear = false
+        let oldHistory = UserDefaults.standard.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = UserDefaults.standard.object(forKey: LocalPlayHistory.picsKey)
+        let oldTitles = UserDefaults.standard.object(forKey: LocalPlayHistory.titlesKey)
+        let oldRecent = player.recentBvids
+        let entries: [String: Double] = [
+            "BV1FT30HGate0": Date(timeIntervalSinceNow: 0).timeIntervalSince1970,
+            "BV1FT30HGate1": Date(timeIntervalSinceNow: -3600).timeIntervalSince1970,
+            "BV1FT30HGate2": Date(timeIntervalSinceNow: -2 * 86400).timeIntervalSince1970
+        ]
+        LocalPlayHistory.saveTitle("Gate Track Zero", for: "BV1FT30HGate0")
+        LocalPlayHistory.saveTitle("Gate Track One", for: "BV1FT30HGate1")
+        LocalPlayHistory.saveTitle("Gate Track Two", for: "BV1FT30HGate2")
+        player.harnessSeedHistoryPage(entries: entries)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        player.isHistoryPresented = true
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        player.beginHistoryClear()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let gateUp = player.pendingHistoryClear && player.isHistoryPresented
+        print("HARNESS historyClearGateProbe probe: gate=\(gateUp) pending=\(String(describing: player.pendingHistoryClear)), writing marker"); fflush(stdout)
+        player.note("history clear gate begin ok=" + String(gateUp))
+        TestHarness.writeMarker(mode: "smoke", name: "286-history-gate")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("286-history-gate") { cont.resume() }
+        }
+        // 拍2 cancel: 闸体退场 (confirmationDialog dismiss), 历史页原样保留。
+        player.cancelHistoryClear()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cancelOk = !player.pendingHistoryClear && player.isHistoryPresented
+            && LocalPlayHistory.recentBvids().count == 3
+        print("HARNESS historyClearGateProbe probe: cancel pending=\(String(describing: player.pendingHistoryClear)) page=\(player.isHistoryPresented) rows=\(LocalPlayHistory.recentBvids().count) ok=\(cancelOk), writing marker"); fflush(stdout)
+        player.note("history clear gate cancel ok=" + String(cancelOk))
+        TestHarness.writeMarker(mode: "smoke", name: "286-history-gate-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("286-history-gate-2") { cont.resume() }
+        }
+        // 拍3 confirm: 历史全清 + 闸归零 + recentBvids 镜像同步清空。
+        player.confirmHistoryClear()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cleared = !player.pendingHistoryClear
+            && LocalPlayHistory.recentBvids().isEmpty
+            && player.recentBvids.isEmpty
+            && player.isHistoryPresented
+        print("HARNESS historyClearGateProbe probe: confirm rows=\(LocalPlayHistory.recentBvids().count) expected=0 recent=\(player.recentBvids.count) expected=0 pending=\(String(describing: player.pendingHistoryClear)) ok=\(cleared), writing marker"); fflush(stdout)
+        player.note("history clear gate confirm ok=" + String(cleared))
+        TestHarness.writeMarker(mode: "smoke", name: "286-history-gate-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("286-history-gate-3") { cont.resume() }
+        }
+        // 还原净零: 关页 → defaults 三个键回写 → harnessRestoreHistoryPage
+        // (镜像快照 + recentBvids 回种) → -restored marker。
+        player.isHistoryPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        if let oldTitles {
+            UserDefaults.standard.set(oldTitles, forKey: LocalPlayHistory.titlesKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: LocalPlayHistory.titlesKey)
+        }
+        if let oldPics {
+            UserDefaults.standard.set(oldPics, forKey: LocalPlayHistory.picsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: LocalPlayHistory.picsKey)
+        }
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = player.pendingHistoryClear == false
+            && player.isHistoryPresented == false
+            && player.isLibraryPresented == false
+            && player.recentBvids == oldRecent
+        print("HARNESS historyClearGateProbe probe: restored ok=\(restored)"); fflush(stdout)
+        player.note("history clear gate restored ok=" + String(restored))
+        TestHarness.writeMarker(mode: "smoke", name: "286-history-gate-restored")
+        // 链尾 finishSmoke: 单点兜底随本窗 (285 移交至此)。
         TestHarness.finishSmoke()
     }
 
