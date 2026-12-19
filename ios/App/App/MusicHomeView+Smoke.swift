@@ -1492,10 +1492,15 @@ extension MusicHomeView {
             print("HARNESS playlistDeleteGateProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistDeleteGateProbe() }
         }, groupDeleteGateProbe: {
-            // 288-group-delete-gate (feat 288 删除分组二次确认) 尾窗: 287 承接链尾,
-            // finishSmoke 单点兜底随本窗 (分组域纯本地窗, 零网络腿)。
+            // 288-group-delete-gate (feat 288 删除分组二次确认) 尾窗: 承接 287,
+            // finishSmoke 已移交 289 窗 (摘调用不是写注释, fa90ceb 判例)。
             print("HARNESS groupDeleteGateProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runGroupDeleteGateProbe() }
+        }, searchHistoryClearGateProbe: {
+            // 289-search-history-clear-gate (feat 289 清除搜索记录二次确认) 尾窗:
+            // 288 承接链尾, finishSmoke 单点兜底随本窗 (store 域纯本地窗, 零网络腿)。
+            print("HARNESS searchHistoryClearGateProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSearchHistoryClearGateProbe() }
         })
     }
 
@@ -11727,7 +11732,82 @@ extension MusicHomeView {
         print("HARNESS groupDeleteGateProbe probe: restored rows=\(player.playlists.count) expected=\(preCount) ok=\(restored)"); fflush(stdout)
         player.note("group delete gate restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "288-group-delete-gate-restored")
-        // 链尾 finishSmoke: 单点兜底随本窗 (287 移交至此)。
+        // 链尾 finishSmoke 已移交 289 窗 (摘调用不是写注释, fa90ceb 教训)。
+    }
+
+    /// 288 窗同构 284 pending 闸三拍, 换搜索历史域: 289 清除搜索记录二
+    /// 次确认。域住在 LocalSearchHistory 静态 store (UserDefaults), 免 UI
+    /// 腿——begin/cancel/confirm 全走 model 闸门, 判据读 store 行数。跨
+    /// launch 残留防御: 开头 clearAll 再种 (smoke-seed-userdefaults 判
+    /// 例), 种子词全合成。confirm 后 store 空 = 破坏面成立; 还原净零 =
+    /// clearAll 幂等收尾。
+    func runSearchHistoryClearGateProbe() async {
+        print("HARNESS searchHistoryClearGateProbe: waiting for 288 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("288-group-delete-gate-restored", retries: 7200) { cont.resume() }
+        }
+        // 跨 launch 残留净化 + 闸旗复位 (probeSortSet/288 同构)。
+        player.pendingSearchHistoryClear = false
+        LocalSearchHistory.clearAll()
+        LocalSearchHistory.save(["probeGateAlpha", "probeGateBeta", "probeGateGamma"])
+        let seededCount = LocalSearchHistory.all().count
+        guard seededCount == 3 else {
+            // Parking contract (72 同构): a degenerate seed still owes the
+            // restored marker and, as chain tail, the finalizer.
+            LocalSearchHistory.clearAll()
+            player.note("search history clear gate probe seed short rows=\(seededCount)")
+            print("HARNESS searchHistoryClearGateProbe: seed short=\(seededCount), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("289-search-history-clear-gate") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate-restored")
+            return
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 菜单同款真路径 begin——闸挂起, 历史三行存活。
+        player.beginSearchHistoryClear()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let gateUp = player.pendingSearchHistoryClear
+            && LocalSearchHistory.all().count == 3
+        print("HARNESS searchHistoryClearGateProbe probe: gate=\(gateUp) pending=\(player.pendingSearchHistoryClear), writing marker"); fflush(stdout)
+        player.note("search history clear gate begin ok=" + String(gateUp))
+        TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("289-search-history-clear-gate") { cont.resume() }
+        }
+        // 拍2 cancel: 闸体退场, 历史原样保留。
+        player.cancelSearchHistoryClear()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cancelOk = player.pendingSearchHistoryClear == false
+            && LocalSearchHistory.all().count == 3
+        print("HARNESS searchHistoryClearGateProbe probe: cancel pending=\(player.pendingSearchHistoryClear) rows=\(LocalSearchHistory.all().count) ok=\(cancelOk), writing marker"); fflush(stdout)
+        player.note("search history clear gate cancel ok=" + String(cancelOk))
+        TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("289-search-history-clear-gate-2") { cont.resume() }
+        }
+        // 拍3 confirm: 闸先摘再清 (284 判例)——整段历史消散。
+        player.confirmSearchHistoryClear()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let confirmed = player.pendingSearchHistoryClear == false
+            && LocalSearchHistory.all().isEmpty
+        print("HARNESS searchHistoryClearGateProbe probe: confirm pending=\(player.pendingSearchHistoryClear) rows=\(LocalSearchHistory.all().count) ok=\(confirmed), writing marker"); fflush(stdout)
+        player.note("search history clear gate confirm ok=" + String(confirmed))
+        TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("289-search-history-clear-gate-3") { cont.resume() }
+        }
+        // 还原净零: store 已空, clearAll 幂等收尾; 无 UI 页需要关——
+        // 本窗零 UI 腿。收窗 → -restored marker + 链尾 finishSmoke 单点
+        // (288 移交至此)。
+        LocalSearchHistory.clearAll()
+        let restored = player.pendingSearchHistoryClear == false
+            && LocalSearchHistory.all().isEmpty
+        print("HARNESS searchHistoryClearGateProbe probe: restored rows=\(LocalSearchHistory.all().count) ok=\(restored)"); fflush(stdout)
+        player.note("search history clear gate restored ok=" + String(restored))
+        TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate-restored")
+        // 链尾 finishSmoke: 单点兜底随本窗 (288 移交至此)。
         TestHarness.finishSmoke()
     }
 

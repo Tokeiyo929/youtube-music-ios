@@ -956,6 +956,24 @@ struct PlaybackState {
         }
     }
 
+    enum SearchHistoryClearPrompt {
+        /// feat 289 清除搜索记录二次确认的弹窗文案单源 (HistoryClearPrompt
+        /// 同族)。标题固定问句；说明带条数让用户知道要丢多少记录——单条
+        /// ✕ (swipe 删除) 只动一条，这里一键清空整段。
+        static func confirmTitle() -> String {
+            return "清除全部搜索记录？"
+        }
+
+        static func confirmMessage(count: Int) -> String {
+            return "将清除 \(count) 条搜索记录，不可恢复。"
+        }
+
+        /// 确认键文案与菜单项同词，单入口的词汇一致。
+        static func actionLabel() -> String {
+            return "清除搜索记录"
+        }
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never

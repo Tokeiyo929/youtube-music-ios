@@ -3921,6 +3921,32 @@ final class MusicPlayerModel {
         deletePlaylistGroup(group)
     }
 
+    // MARK: Search history clear confirmation (feat 289)
+
+    /// feat 289 清除搜索记录二次确认：挂起待执行的搜索历史清空 (284 pending
+    /// 闸同范式，与 286 的 pendingHistoryClear 同形，只是这个域住在
+    /// LocalSearchHistory 静态 store)。生产唯一入口是搜索页历史清单底部的
+    /// 「清除搜索记录」——一键清空整段历史，而更轻的单条 ✕ 只删选中的一
+    /// 条——破坏梯度倒挂。挂在 model 而非视图本地，烟测探针可直驱同一闸门。
+    var pendingSearchHistoryClear = false
+
+    func beginSearchHistoryClear() {
+        pendingSearchHistoryClear = true
+    }
+
+    func cancelSearchHistoryClear() {
+        pendingSearchHistoryClear = false
+    }
+
+    /// 确认执行：先摘闸再清史 (284 判例: confirm 先摘闸, 弹窗随 isPresented
+    /// 消失, 真清理随后)。清空本体 (LocalSearchHistory.clearAll) 一字不动，
+    /// 只换触发点——最小化行为改动面。
+    func confirmSearchHistoryClear() {
+        guard pendingSearchHistoryClear else { return }
+        pendingSearchHistoryClear = false
+        LocalSearchHistory.clearAll()
+    }
+
     // MARK: Cache orphans (feat 224)
 
     /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——

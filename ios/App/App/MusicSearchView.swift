@@ -823,8 +823,27 @@ struct MusicSearchView: View {
                         }
                     }
                     Button("清除搜索记录", role: .destructive) {
-                        searchHistory = []
-                        LocalSearchHistory.clearAll()
+                        // feat 289: 菜单项只挂起确认闸，真正的清空在确认键。
+                        player.beginSearchHistoryClear()
+                    }
+                    .confirmationDialog(
+                        PlaybackState.SearchHistoryClearPrompt.confirmTitle(),
+                        isPresented: Binding(
+                            get: { player.pendingSearchHistoryClear },
+                            set: { if !$0 { player.cancelSearchHistoryClear() } }
+                        ),
+                        titleVisibility: .visible
+                    ) {
+                        Button(PlaybackState.SearchHistoryClearPrompt.actionLabel(), role: .destructive) {
+                            // 闸先摘再清 (284 判例)；视图侧数组由 store 重读。
+                            player.confirmSearchHistoryClear()
+                            searchHistory = LocalSearchHistory.all()
+                        }
+                        Button("取消", role: .cancel) {
+                            player.cancelSearchHistoryClear()
+                        }
+                    } message: {
+                        Text(PlaybackState.SearchHistoryClearPrompt.confirmMessage(count: searchHistory.count))
                     }
                 }
             } else {

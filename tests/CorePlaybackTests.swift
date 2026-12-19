@@ -44,6 +44,7 @@ struct CorePlaybackTests {
         historyClearPromptChecks()
         playlistDeletePromptChecks()
         groupDeletePromptChecks()
+        searchHistoryClearPromptChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -1758,6 +1759,16 @@ struct CorePlaybackTests {
         precondition(PlaybackState.GroupDeletePrompt.confirmTitle(name: "通勤") == "删除分组「通勤」？", "the title echoes the group name")
         precondition(PlaybackState.GroupDeletePrompt.confirmMessage() == "将删除这个分组，组内歌单移回未分组，分组结构不可恢复。", "the message states the real destruction scope")
         precondition(PlaybackState.GroupDeletePrompt.actionLabel() == "删除分组", "the confirm button echoes the menu wording")
+    }
+
+    /// feat 289 清除搜索记录二次确认文案 (284 pending 闸范式第六应用,
+    /// HistoryClearPrompt/GroupDeletePrompt 同族)。标题固定问句, 说明带条
+    /// 数且只讲真实销毁面 (整段搜索记录不可恢复, 与单条 ✕ 的轻破坏面分
+    /// 开), 确认键回显菜单措辞。
+    static func searchHistoryClearPromptChecks() {
+        precondition(PlaybackState.SearchHistoryClearPrompt.confirmTitle() == "清除全部搜索记录？", "the title asks the fixed question")
+        precondition(PlaybackState.SearchHistoryClearPrompt.confirmMessage(count: 3) == "将清除 3 条搜索记录，不可恢复。", "the message states the real destruction scope with the count")
+        precondition(PlaybackState.SearchHistoryClearPrompt.actionLabel() == "清除搜索记录", "the confirm button echoes the menu wording")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary
