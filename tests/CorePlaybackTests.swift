@@ -4914,7 +4914,14 @@ struct CorePlaybackTests {
         let mixed = PlaybackState.cachePlaybackPlan(rows, playable: [first, second])
         precondition(mixed == [first, second], "the unresolvable row drops silently and the playable pair keeps its relative order")
 
-        precondition(PlaybackState.cachePlaybackPlan(rows, playable: [orphan]).isEmpty, "an all-orphan cache never seeds a phantom queue")
+        // all-orphan 面 = 三行全孤儿 = playable 集为空 (首拍误传 [orphan] 把孤儿
+        // 宣告为可播, 计划按契约吐 [orphan] 恰证 filter 镜像无恙——错在钉与钉名
+        // 自相矛盾, 不在实现)。
+        precondition(PlaybackState.cachePlaybackPlan(rows, playable: []).isEmpty, "an all-orphan cache never seeds a phantom queue")
+
+        // 重复行透传: CacheListRow 由 groupedSummaries 按 TrackID 分组产出, 结构上
+        // 不会出现重复身份; 计划对重复形状保持透明, 去重所有权在 groupedSummaries。
+        precondition(PlaybackState.cachePlaybackPlan([first, first], playable: [first]) == [first, first], "duplicate rows pass through: dedupe ownership lives in groupedSummaries, not the plan")
     }
 
     /// feat 185: B站点赞列表合入本地序 (LocalLikeStore.merging): the
