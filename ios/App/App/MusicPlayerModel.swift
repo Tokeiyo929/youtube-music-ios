@@ -3894,6 +3894,33 @@ final class MusicPlayerModel {
         deletePlaylist(name)
     }
 
+    // MARK: Group delete confirmation (feat 288)
+
+    /// feat 288 删除分组二次确认: 挂起待删分组名 (284 pending 闸同范式,
+    /// 与 287 的 pendingPlaylistDelete 同形)。生产唯一入口是分组节菜单的
+    /// 「删除分组」——一键散掉整组的全部成员绑定, 而同菜单的邻居 (上移/
+    /// 下移/恢复默认顺序) 都是单步可逆动作——破坏梯度倒挂。挂在 model
+    /// 而非视图本地, 烟测探针可直驱同一闸门; 闸携带名字, 弹窗标题能回显
+    /// 具体分组。
+    var pendingGroupDelete: String?
+
+    func beginGroupDelete(_ group: String) {
+        pendingGroupDelete = group
+    }
+
+    func cancelGroupDelete() {
+        pendingGroupDelete = nil
+    }
+
+    /// 确认执行: 先摘闸再删 (284 判例: confirm 先摘闸, 弹窗随
+    /// isPresented 消失, 真删除随后)。deletePlaylistGroup 本体一字不动,
+    /// 只换触发点——最小化行为改动面。
+    func confirmGroupDelete() {
+        guard let group = pendingGroupDelete else { return }
+        pendingGroupDelete = nil
+        deletePlaylistGroup(group)
+    }
+
     // MARK: Cache orphans (feat 224)
 
     /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——

@@ -43,6 +43,7 @@ struct CorePlaybackTests {
         cacheWipePromptChecks()
         historyClearPromptChecks()
         playlistDeletePromptChecks()
+        groupDeletePromptChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -1748,6 +1749,15 @@ struct CorePlaybackTests {
         precondition(PlaybackState.PlaylistDeletePrompt.confirmTitle(name: "深夜电台") == "删除歌单「深夜电台」？", "the title echoes the playlist name")
         precondition(PlaybackState.PlaylistDeletePrompt.confirmMessage() == "将删除这份歌单及其全部曲目，不可恢复。", "the message states the real destruction scope")
         precondition(PlaybackState.PlaylistDeletePrompt.actionLabel() == "删除歌单", "the confirm button echoes the menu wording")
+    }
+
+    /// feat 288 删除分组二次确认的文案形状 (playlistDeletePromptChecks 同
+    /// 族)。标题回显分组名, 说明只讲真实销毁面 (分组散架、歌单存活移回未
+    /// 分组), 确认键回显菜单措辞。
+    static func groupDeletePromptChecks() {
+        precondition(PlaybackState.GroupDeletePrompt.confirmTitle(name: "通勤") == "删除分组「通勤」？", "the title echoes the group name")
+        precondition(PlaybackState.GroupDeletePrompt.confirmMessage() == "将删除这个分组，组内歌单移回未分组，分组结构不可恢复。", "the message states the real destruction scope")
+        precondition(PlaybackState.GroupDeletePrompt.actionLabel() == "删除分组", "the confirm button echoes the menu wording")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary

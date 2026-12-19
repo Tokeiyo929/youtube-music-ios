@@ -390,8 +390,9 @@ private struct PlaylistsSection: View {
                                 }
                             }
                             Divider()
+                            // feat 288: 只挂起确认闸, 真删除在确认键 confirmGroupDelete。
                             Button(role: .destructive) {
-                                player.deletePlaylistGroup(block.group)
+                                player.beginGroupDelete(block.group)
                             } label: {
                                 Label("删除分组", systemImage: "folder.badge.minus")
                             }
@@ -429,6 +430,25 @@ private struct PlaylistsSection: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("重命名不改分组里的歌单")
+        }
+        // feat 288 删除分组二次确认 (284 pending 闸同范式): 破坏性倒挂
+        // 修复——一键散掉整组成员绑定的动作此前零确认, 弹窗挂 pending 闸,
+        // cancel 只落闸, confirm 才走真删除。
+        .confirmationDialog(
+            Text(player.pendingGroupDelete.map {
+                PlaybackState.GroupDeletePrompt.confirmTitle(name: $0)
+            } ?? ""),
+            isPresented: Binding(
+                get: { player.pendingGroupDelete != nil },
+                set: { if !$0 { player.cancelGroupDelete() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(PlaybackState.GroupDeletePrompt.actionLabel(), role: .destructive) {
+                player.confirmGroupDelete()
+            }
+        } message: {
+            Text(PlaybackState.GroupDeletePrompt.confirmMessage())
         }
     }
 }

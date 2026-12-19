@@ -938,6 +938,24 @@ struct PlaybackState {
         }
     }
 
+    enum GroupDeletePrompt {
+        /// feat 288 删除分组二次确认的弹窗文案单源 (PlaylistDeletePrompt
+        /// 同族)。标题带分组名让用户确认删的是哪个组；说明只讲真实销毁面
+        /// (分组本体+成员绑定)，组内歌单本体存活只是移回未分组，不夸大。
+        static func confirmTitle(name: String) -> String {
+            return "删除分组「\(name)」？"
+        }
+
+        static func confirmMessage() -> String {
+            return "将删除这个分组，组内歌单移回未分组，分组结构不可恢复。"
+        }
+
+        /// 确认键文案与菜单项同词，单入口的词汇一致。
+        static func actionLabel() -> String {
+            return "删除分组"
+        }
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never

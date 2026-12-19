@@ -1491,6 +1491,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
             print("HARNESS playlistDeleteGateProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistDeleteGateProbe() }
+        }, groupDeleteGateProbe: {
+            // 288-group-delete-gate (feat 288 删除分组二次确认) 尾窗: 287 承接链尾,
+            // finishSmoke 单点兜底随本窗 (分组域纯本地窗, 零网络腿)。
+            print("HARNESS groupDeleteGateProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runGroupDeleteGateProbe() }
         })
     }
 
@@ -11616,9 +11621,117 @@ extension MusicHomeView {
         print("HARNESS playlistDeleteGateProbe probe: restored rows=\(player.playlists.count) expected=\(preCount) ok=\(restored)"); fflush(stdout)
         player.note("playlist delete gate restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "287-playlist-delete-gate-restored")
-        // 链尾 finishSmoke: 单点兜底随本窗 (286 移交至此)。
+        // 链尾 finishSmoke 已移交 288-group-delete-gate (摘调用, 不是写注释)。
+    }
+
+    /// 288-group-delete-gate (feat 288 删除分组二次确认) 尾窗: 287 承接链尾。
+    /// 287 窗同构 284 pending 闸三拍, 换分组域: 种 probe 歌单+绑定分组
+    /// (assignPlaylist), begin 证实闸挂起分组与绑定存活, cancel 证实闸摘
+    /// 而绑定原样, confirm 证实绑定瓦解但歌单本体存活 (82 分组域判据:
+    /// deletePlaylistGroup 只动绑定不动歌单)。组内歌单本体是合成物, 还原
+    /// 净零 = 删 probe 歌单回 preCount。全链免挂流 (82 同判: 删分组不碰
+    /// 播放)。
+    func runGroupDeleteGateProbe() async {
+        print("HARNESS groupDeleteGateProbe: waiting for 287 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("287-playlist-delete-gate-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御 + 种子净化 (probeSortSet/287 同构): 分组绑定、probe 歌单
+        // 的同名残留先清, createPlaylist 的 uniqueName 改名侧门才不触发。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        player.isLibraryPresented = false
+        player.pendingGroupDelete = nil
+        player.unassignPlaylist("probeGroupGatePlaylist")
+        player.deletePlaylist("probeGroupGatePlaylist")
+        player.deletePlaylistGroup("probeGroupGate")
+        let preCount = player.playlists.count
+        let gateItems = [
+            BiliSearchItem(bvid: "BV1FT30GGate0", title: "Gate Track Zero", author: "probe uploader",
+                           durationSeconds: 305, pic: nil, play: 12000),
+        ]
+        let gateEntries = gateItems.enumerated().map { BiliPlaylistEntry(item: $0.element, cid: UInt64(9401 + $0.offset)) }
+        let gateTracks = player.playlistTracks(gateEntries)
+        let seeded = player.createPlaylist(named: "probeGroupGatePlaylist", tracks: gateTracks)
+        guard seeded == 1 else {
+            // Parking contract (72 同构): a degenerate seed still owes the
+            // restored marker and, as chain tail, the finalizer.
+            player.deletePlaylist("probeGroupGatePlaylist")
+            player.deletePlaylistGroup("probeGroupGate")
+            player.note("group delete gate probe seed short rows=\(seeded)")
+            print("HARNESS groupDeleteGateProbe: seed short=\(seeded), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "288-group-delete-gate")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("288-group-delete-gate") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "288-group-delete-gate-restored")
+            // 链尾 finishSmoke 已移交后续尾窗: parking 分支不再兜底
+            // (摘调用不是写注释, fa90ceb 教训)。
+            return
+        }
+        player.assignPlaylist("probeGroupGatePlaylist", to: "probeGroupGate")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let boundUp = player.playlistGroups["probeGroupGatePlaylist"] == "probeGroupGate"
+        // 拍1: 菜单同款真路径 begin——闸挂起, 分组绑定与歌单本体存活。
+        player.beginGroupDelete("probeGroupGate")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let gateUp = player.pendingGroupDelete == "probeGroupGate" && boundUp
+            && player.playlists.contains { $0.name == "probeGroupGatePlaylist" }
+        print("HARNESS groupDeleteGateProbe probe: gate=\(gateUp) pending=\(String(describing: player.pendingGroupDelete)), writing marker"); fflush(stdout)
+        player.note("group delete gate begin ok=" + String(gateUp))
+        TestHarness.writeMarker(mode: "smoke", name: "288-group-delete-gate")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("288-group-delete-gate") { cont.resume() }
+        }
+        // 拍2 cancel: 闸体退场, 分组绑定原样保留。
+        player.cancelGroupDelete()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cancelOk = player.pendingGroupDelete == nil
+            && player.playlistGroups["probeGroupGatePlaylist"] == "probeGroupGate"
+            && player.playlists.count == preCount + 1
+        print("HARNESS groupDeleteGateProbe probe: cancel pending=\(String(describing: player.pendingGroupDelete)) bound=\(player.playlistGroups["probeGroupGatePlaylist"] ?? "nil") ok=\(cancelOk), writing marker"); fflush(stdout)
+        player.note("group delete gate cancel ok=" + String(cancelOk))
+        TestHarness.writeMarker(mode: "smoke", name: "288-group-delete-gate-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("288-group-delete-gate-2") { cont.resume() }
+        }
+        // 拍3 confirm: 闸先摘再删 (284 判例)——绑定瓦解、组退场,
+        // 但歌单本体存活 (分组域与 287 歌单域的分界判据)。
+        player.confirmGroupDelete()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let confirmed = player.pendingGroupDelete == nil
+            && player.playlistGroups["probeGroupGatePlaylist"] == nil
+            && !LocalPlaylistGroupStore.names().contains("probeGroupGate")
+            && player.playlists.contains { $0.name == "probeGroupGatePlaylist" }
+            && player.playlists.count == preCount + 1
+        print("HARNESS groupDeleteGateProbe probe: confirm pending=\(String(describing: player.pendingGroupDelete)) bound=\(player.playlistGroups["probeGroupGatePlaylist"] ?? "nil") rows=\(player.playlists.count) expected=\(preCount + 1) ok=\(confirmed), writing marker"); fflush(stdout)
+        player.note("group delete gate confirm ok=" + String(confirmed))
+        TestHarness.writeMarker(mode: "smoke", name: "288-group-delete-gate-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("288-group-delete-gate-3") { cont.resume() }
+        }
+        // 还原净零: probe 歌单是合成物, 删净回 preCount; 关页收窗
+        // → -restored marker + 链尾 finishSmoke 单点 (287 移交至此)。
+        player.deletePlaylist("probeGroupGatePlaylist")
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = player.pendingGroupDelete == nil
+            && player.isLibraryPresented == false
+            && !player.playlists.contains { $0.name == "probeGroupGatePlaylist" }
+            && player.playlists.count == preCount
+            && !LocalPlaylistGroupStore.names().contains("probeGroupGate")
+        print("HARNESS groupDeleteGateProbe probe: restored rows=\(player.playlists.count) expected=\(preCount) ok=\(restored)"); fflush(stdout)
+        player.note("group delete gate restored ok=" + String(restored))
+        TestHarness.writeMarker(mode: "smoke", name: "288-group-delete-gate-restored")
+        // 链尾 finishSmoke: 单点兜底随本窗 (287 移交至此)。
         TestHarness.finishSmoke()
     }
+
+    /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部
 
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部
     /// 净零双拍——250 移到底部同构走播放序空间: 快照 (harnessSnapshotQueue)
