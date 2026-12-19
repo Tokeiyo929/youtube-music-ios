@@ -4879,10 +4879,11 @@ struct CorePlaybackTests {
         precondition(hit == [apple], "a case-insensitive query keeps only the title hit")
 
         let byTitle = PlaybackState.cacheListPlan(rows, query: "", sort: .title)
-        precondition(byTitle == [apple, banana, twin, qilixiang], "the title tier sorts Latin ahead of CJK, ties keeping input order")
+        precondition(byTitle == [apple, banana, qilixiang, twin], "the title tier fronts Latin, then zh_CN pinyin (七 qī before 同 tóng)")
 
-        let tie = PlaybackState.cacheListPlan([twin, twin, apple], query: "", sort: .title)
-        precondition(tie == [twin, twin, apple], "equal titles stay in input order ahead of the distinct ones")
+        let twinB = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV5", cid: 5), title: "同曲", bytes: 500)
+        let tie = PlaybackState.cacheListPlan([twin, twinB, apple], query: "", sort: .title)
+        precondition(tie == [apple, twin, twinB], "Latin fronts, and the equal-title pair keeps input order (BV4 before BV5)")
 
         let noHit = PlaybackState.cacheListPlan(rows, query: "不存在", sort: .title)
         precondition(noHit.isEmpty, "a query matching nothing projects the empty shape")
