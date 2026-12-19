@@ -37,7 +37,7 @@ struct CacheView: View {
                 // 队列空时不渲染整节, 已在途下载不在此列(isDownloading 面)。
                 if !player.downloadQueue.isEmpty {
                     Section {
-                        ForEach(player.downloadQueue) { track in
+                        ForEach(player.downloadQueue, id: \.mediaID) { track in
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(player.displayName(for: track))
