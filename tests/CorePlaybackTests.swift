@@ -185,6 +185,7 @@ struct CorePlaybackTests {
         widgetCommandChecks()
         trackLinkChecks()
         queueRemainderChecks()
+        playlistDurationChecks()
         trackTimestampChecks()
         voiceQueryCleanupChecks()
         deepLinkBrowseParseChecks()
@@ -7198,6 +7199,31 @@ struct CorePlaybackTests {
                      "NaN seconds clamp to zero, never a crash at Int(NaN)")
         precondition(PlaybackState.queueRemainder(count: 1, totalSeconds: .infinity) == "接下来 1 首 · 不足 1 分钟",
                      "infinite seconds clamp to zero")
+    }
+
+    // feat 277: the playlist detail summary line — exact m:ss total (the
+    // 165 label without the remainder segment), negatives filtered before
+    // the sum, all-zero durations falling back to the bare count line and
+    // the hour roll sharing clockText's source of truth.
+    static func playlistDurationChecks() {
+        precondition(PlaybackState.playlistDurationLabel(count: 0, durations: [60]) == "",
+                     "zero tracks collapse to an empty label")
+        precondition(PlaybackState.playlistDurationLabel(count: 3, durations: []) == "共 3 首",
+                     "missing durations fall back to the bare count line")
+        precondition(PlaybackState.playlistDurationLabel(count: 2, durations: [-5, -6]) == "共 2 首",
+                     "an all-negative sum never invents a duration segment")
+        precondition(PlaybackState.playlistDurationLabel(count: 1, durations: [65]) == "共 1 首 · 总时长 1:05",
+                     "a single track reads as m:ss")
+        precondition(PlaybackState.playlistDurationLabel(count: 2, durations: [125, 45]) == "共 2 首 · 总时长 2:50",
+                     "two tracks sum before formatting")
+        precondition(PlaybackState.playlistDurationLabel(count: 2, durations: [-10, 60]) == "共 2 首 · 总时长 1:00",
+                     "negative entries filter out before the sum")
+        precondition(PlaybackState.playlistDurationLabel(count: 2, durations: [3600, 1]) == "共 2 首 · 总时长 1:00:01",
+                     "an hour rolls into h:mm:ss exactly like clockText")
+        precondition(PlaybackState.playlistDurationLabel(count: 1, durations: [65.9]) == "共 1 首 · 总时长 1:05",
+                     "fractional seconds truncate toward zero")
+        precondition(PlaybackState.playlistDurationLabel(count: 2, durations: [.nan, 30]) == "共 2 首 · 总时长 0:30",
+                     "NaN entries contribute nothing, never a crash")
     }
 
     // The track command accepts a whole-second timestamp and ignores malformed values.

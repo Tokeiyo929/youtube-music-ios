@@ -972,7 +972,7 @@ struct PlaylistDetailView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(name)
                     .font(.title3.bold())
-                Text(PlaybackState.queueSummary(count: tracks.count, totalSeconds: tracks.reduce(0) { $0 + $1.duration }))
+                Text(PlaybackState.playlistDurationLabel(count: tracks.count, durations: tracks.map(\.duration)))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 if !description.isEmpty {

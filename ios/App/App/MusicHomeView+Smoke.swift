@@ -1436,6 +1436,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
             print("HARNESS historyCSVProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHistoryCSVProbe() }
+        }, playlistDurationProbe: {
+            // 277-playlist-duration (feat 277 歌单详情总时长) 尾窗: 276 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
+            print("HARNESS playlistDurationProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistDurationProbe() }
         })
     }
 
@@ -10549,7 +10554,70 @@ extension MusicHomeView {
         print("HARNESS historyCSVProbe probe: restored allCleared=\(ok3)"); fflush(stdout)
         player.note("history csv probe restored allCleared=" + String(ok3))
         TestHarness.writeMarker(mode: "smoke", name: "276-history-csv-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 275 移交 276。
+        // 链尾 finishSmoke 移交 277: 由 runPlaylistDurationProbe 的完成
+        // 路径单点兜底(摘调用不是写注释, 95/96 判例)。
+    }
+
+    /// 277-playlist-duration (feat 277 歌单详情总时长) 尾窗: 276 承接
+    /// 链尾。行形双拍——harnessSeedIpadPane 种 5 行样例(每行 181s),
+    /// saveQueueAsPlaylist 存成歌单, PlaylistDetailView 头部经
+    /// playlistDurationLabel 走精确 m:ss(181×5=905s→15:05,
+    /// queueSummary 的分钟取整 15 会漂到 15:45), 拍2
+    /// removePlaylistTracks 抽一行验证行数联动(181×4=724s→12:04)。
+    /// 还原净零: 关 sheet+deletePlaylist+harnessRestoreQueue 回写
+    /// 快照; 链尾 finishSmoke 单点兜底随本窗(276 移交)。
+    func runPlaylistDurationProbe() async {
+        print("HARNESS playlistDurationProbe probe: waiting for 276 restored"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("276-history-csv-restored", retries: 7200) { cont.resume() }
+        }
+        // 残余呈现防御 + 残歌单防御: 跨 launch 残留会破坏行数镜像。
+        player.presentedSheet = nil
+        player.deletePlaylist("probe 总时长歌单")
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedIpadPane()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let saved = player.saveQueueAsPlaylist(named: "probe 总时长歌单")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let rows = player.playlistTracks(name: "probe 总时长歌单")
+        let ok1 = saved == 5 && rows.count == 5
+            && rows.map(\.duration) == [181.0, 181.0, 181.0, 181.0, 181.0]
+            && PlaybackState.playlistDurationLabel(count: rows.count, durations: rows.map(\.duration)) == "共 5 首 · 总时长 15:05"
+        player.harnessPlaylistDetailName = "probe 总时长歌单"
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        player.note("playlist duration probe beat1 rows=\(rows.count) ok1=\(ok1)")
+        print("HARNESS playlistDurationProbe probe: beat1=\(ok1), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "277-playlist-duration")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("277-playlist-duration") { cont.resume() }
+        }
+        // 拍2: removePlaylistTracks 抽首行, 行数与总时长联动降级。
+        let target = Set(rows.map(\.mediaID).prefix(1))
+        let removed = player.removePlaylistTracks(name: "probe 总时长歌单", ids: target)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let rows2 = player.playlistTracks(name: "probe 总时长歌单")
+        let ok2 = removed == 1 && rows2.count == 4
+            && PlaybackState.playlistDurationLabel(count: rows2.count, durations: rows2.map(\.duration)) == "共 4 首 · 总时长 12:04"
+        player.note("playlist duration probe beat2 removed=\(removed) rows=\(rows2.count) ok2=\(ok2)")
+        print("HARNESS playlistDurationProbe probe: beat2=\(ok2), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "277-playlist-duration-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("277-playlist-duration-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet + 删 probe 歌单 + 队列快照回写。
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.deletePlaylist("probe 总时长歌单")
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let playlistGone = player.playlistTracks(name: "probe 总时长歌单").isEmpty
+        print("HARNESS playlistDurationProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistGone=\(playlistGone)"); fflush(stdout)
+        player.note("playlist duration probe restored playlistGone=" + String(playlistGone))
+        TestHarness.writeMarker(mode: "smoke", name: "277-playlist-duration-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 276 移交 277。
         TestHarness.finishSmoke()
     }
 
