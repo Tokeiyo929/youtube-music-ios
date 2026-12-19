@@ -4315,6 +4315,23 @@ final class MusicPlayerModel {
         note("响度目标 → \(Int(value)) LUFS")
     }
 
+    // MARK: feat 276 播放历史导出 CSV
+    /// 行序沿用 recentBvids 顺序 (最近在前), 标题/艺人走 historyTrack,
+    /// 缺曲库行时回退 titleSnapshots (HistoryPage 显示同款回退), 艺人空串;
+    /// 时间戳 epoch 秒 Int 直出。Release 面——LibraryCollections ShareLink
+    /// 直呼 player.historyCSV (曾裹 #if DEBUG 被 CI Release 整块编译掉)。
+    var historyCSV: String {
+        HistoryCSV.document(rows: recentBvids.compactMap { bvid in
+            guard let playedAt = lastPlayedTable[bvid] else { return nil }
+            let track = historyTrack(bvid: bvid)
+            let title = track.map { displayName(for: $0) }
+                ?? LocalPlayHistory.title(for: bvid)
+                ?? bvid
+            return HistoryCSV.Row(title: title, artist: track?.artist ?? "",
+                                  lastPlayed: Int(playedAt), bvid: bvid)
+        })
+    }
+
     #if DEBUG
     // MARK: - Smoke fixtures
 
@@ -5195,22 +5212,6 @@ final class MusicPlayerModel {
         recentBvids = mirrorRecent
         recentParts = LocalPlayHistory.partSnapshots()
         lastPlayedTable = LocalPlayHistory.all()
-    }
-
-    // MARK: feat 276 播放历史导出 CSV
-    /// 行序沿用 recentBvids 顺序 (最近在前), 标题/艺人走 historyTrack,
-    /// 缺曲库行时回退 titleSnapshots (HistoryPage 显示同款回退), 艺人空串;
-    /// 时间戳 epoch 秒 Int 直出。
-    var historyCSV: String {
-        HistoryCSV.document(rows: recentBvids.compactMap { bvid in
-            guard let playedAt = lastPlayedTable[bvid] else { return nil }
-            let track = historyTrack(bvid: bvid)
-            let title = track.map { displayName(for: $0) }
-                ?? LocalPlayHistory.title(for: bvid)
-                ?? bvid
-            return HistoryCSV.Row(title: title, artist: track?.artist ?? "",
-                                  lastPlayed: Int(playedAt), bvid: bvid)
-        })
     }
 
     /// harnessHistoryCSVFire: 烟窗写入的火种,「historycsvplain」/
