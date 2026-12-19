@@ -51,6 +51,7 @@ struct CorePlaybackTests {
         cacheRemovePlanChecks()
         cacheDeletePromptChecks()
         cacheListPlanChecks()
+        cachePlaybackPlanChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -4889,6 +4890,31 @@ struct CorePlaybackTests {
 
         let noHit = PlaybackState.cacheListPlan(rows, query: "不存在", sort: .title)
         precondition(noHit.isEmpty, "a query matching nothing projects the empty shape")
+    }
+
+    /// feat 297 缓存页播放全部的成队计划 (cachePlaybackPlan,
+    /// batchCacheRemovePlan 同族 only-cached 纪律): 只收曲库可解析的行,
+    /// 孤儿/库中已删的键静默掉 (绝不入队假身份), 顺序沿传入序保序
+    /// (播放全部吃当前搜索+排序投影, 投影已定序), 空集空出。
+    static func cachePlaybackPlanChecks() {
+        let first = StreamCache.TrackID(bvid: "BV1", cid: 1)
+        let second = StreamCache.TrackID(bvid: "BV2", cid: 2)
+        let orphan = StreamCache.TrackID(bvid: "BVo", cid: 3)
+        let rows = [
+            PlaybackState.CacheListRow(id: first, title: "01", bytes: 100),
+            PlaybackState.CacheListRow(id: orphan, title: "BVo", bytes: 300),
+            PlaybackState.CacheListRow(id: second, title: "02", bytes: 200),
+        ]
+
+        precondition(PlaybackState.cachePlaybackPlan([], playable: [first]).isEmpty, "an empty cache seeds the empty queue")
+
+        let all = PlaybackState.cachePlaybackPlan([rows[0], rows[2]], playable: [first, second])
+        precondition(all == [first, second], "fully playable rows queue in projection order exactly")
+
+        let mixed = PlaybackState.cachePlaybackPlan(rows, playable: [first, second])
+        precondition(mixed == [first, second], "the unresolvable row drops silently and the playable pair keeps its relative order")
+
+        precondition(PlaybackState.cachePlaybackPlan(rows, playable: [orphan]).isEmpty, "an all-orphan cache never seeds a phantom queue")
     }
 
     /// feat 185: B站点赞列表合入本地序 (LocalLikeStore.merging): the

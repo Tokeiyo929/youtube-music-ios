@@ -1420,6 +1420,15 @@ struct PlaybackState {
         return plan
     }
 
+    /// feat 297 缓存页播放全部的成队计划 (batchCacheRemovePlan 同族
+    /// only-cached 纪律): 只收曲库可解析的缓存行——孤儿/已在库中删除
+    /// 的行没有可用的曲目身份, 静默跳过 (绝不入队假身份), 顺序沿传入
+    /// 序保序 (播放全部吃当前搜索+排序投影, 投影已定序)。空集空出。
+    /// 纯函数, core 车道钉 only-playable 规则。
+    static func cachePlaybackPlan(_ rows: [CacheListRow], playable: Set<StreamCache.TrackID>) -> [StreamCache.TrackID] {
+        rows.filter { playable.contains($0.id) }.map { $0.id }
+    }
+
     /// 86's brightness drag (Bilibili's 视频封面左半纵向滑动): a drag
     /// qualifies only from the stage's left half with vertical dominance,
     /// so 73's horizontal skip (which guards dx > dy at its own end) and

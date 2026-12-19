@@ -1533,9 +1533,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runCacheBatchDeleteProbe() }
         }, cacheSearchSortProbe: {
             // 296-cache-search-sort (feat 296 缓存页搜索+排序) 尾窗:
-            // 295 承接链尾, finishSmoke 单点兜底随本窗 (纯 model 域本地窗, 零网络腿)。
+            // 295 承接链尾 (纯 model 域本地窗, 零网络腿)。
             print("HARNESS cacheSearchSortProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCacheSearchSortProbe() }
+        }, cachePlayAllProbe: {
+            // 297-cache-play-all (feat 297 缓存页播放全部+随机播放) 尾窗:
+            // 296 承接链尾, finishSmoke 单点兜底随本窗 (免挂流播种窗)。
+            print("HARNESS cachePlayAllProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCachePlayAllProbe() }
         })
     }
 
@@ -12559,7 +12564,143 @@ extension MusicHomeView {
         player.note("cache search sort restored ok=\(restored)")
         print("HARNESS cacheSearchSortProbe probe: restored bytes=\(player.cacheBytesUsed) ok=\(restored)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "296-cache-search-sort-restored")
-        // 链尾 finishSmoke 单点兜底随本窗 (295 移交至此, 284 判例链尾归属)。
+        // 链尾移交 297-cache-play-all (摘调用不是写注释, fa90ceb 判例)。
+    }
+
+    /// 297-cache-play-all (feat 297 缓存页播放全部+随机播放) 尾窗:
+    /// 296 承接链尾, finishSmoke 单点兜底随本窗。免挂流播种窗 (cid 0 =
+    /// 零网络挂载门): 211 家族曲库种子 (harnessSeedLibraryLetters, 32 行
+    /// 全 cid 0) + 三份合成缓存——A0/A1 两份对准曲库行 (bvid+cid 双命中,
+    /// 文件名契约 "bvid-cid.kind"), 孤儿 bvid/cid 均不命中走 only-playable
+    /// 纪律摘除。字节 1/2/3MB 互异锁死 cachedTracks 字节降序 (296 绿钉
+    /// 实证) 投影行序 [孤儿, A1, A0]。四 marker 三拍双门: 拍1 冻结成队
+    /// 计划 (cachePlaybackPlan 只收 playable 两行); 拍2 播放全部真
+    /// playTracks 路径 (270 判据收 [0,1]: failureAdvance 搬运假cid 游标,
+    /// 队列接管面 count/序/origin/非随机才是判据); 拍3 随机播放 (origin
+    /// 换随机档 + isShuffle 翻 true, 队列行序不重排——shuffle 是播放序
+    /// 不是行序)。还原净零: 队列快照复原 (harnessRestoreQueue 顺带归还
+    /// libraryBeforeFixture) + 清盘 + 限额 + isShuffle/origin 复位。
+    private func runCachePlayAllProbe() async {
+        // Serializes with 296's probe (two-gate handoff): the +3s dispatch
+        // fires while 296 still holds its ack, so this probe gates on 296's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60 cross-probe race, CI 47941000118).
+        print("HARNESS cachePlayAllProbe probe: waiting for 296 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("296-cache-search-sort-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: isShuffle 是持久化档 (播放路径落盘), 种子门前强制回
+        // 非随机; sheet 归零 + 清盘 + 限额回 mb200 (295/296 同构)。
+        let preShuffle = player.isShuffle
+        if preShuffle { player.toggleShuffle() }
+        let preOrigin = player.queueOrigin
+        player.isCacheManagerPresented = false
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // 队列快照 (52 契约): 拍2/拍3 走真播放路径, 游标/track 不还原
+        // 赌注, 快照全交 harnessRestoreQueue。
+        let preState = player.harnessSnapshotQueue()
+        // 曲库种子: 211 家族 32 行全 cid 0, A0/A1 就是队列目标行。
+        player.harnessSeedLibraryLetters()
+        // 种三份合成缓存: A0 1MB / A1 2MB / 孤儿 3MB, 字节互异锁死
+        // cachedTracks 字节降序行序; 先 createDirectory (281 判例: 目录
+        // 全仓唯一创建点是 AudioCache.download)。
+        var seeded = 0
+        do {
+            try FileManager.default.createDirectory(at: StreamCache.directory, withIntermediateDirectories: true)
+            for (name, mb) in [("BV1FT30HLetterA0-0.audio", 1),
+                               ("BV1FT30HLetterA1-0.audio", 2),
+                               ("BV1sel2970x-999.audio", 3)] {
+                try Data(count: mb * 1_048_576).write(to: StreamCache.directory.appendingPathComponent(name))
+                seeded += 1
+            }
+        } catch {
+            player.note("cacheplayall seed failure seeded=" + String(seeded) + " error=" + String(describing: error))
+        }
+        player.refreshCacheStats()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let seededOK = player.cachedTracks.count == 3 && player.cacheBytesUsed == 6 * 1_048_576
+        // 行标题真源与 CacheView 逐字同构 (296 同款镜像)。
+        let rows = player.cachedTracks.map { summary in
+            PlaybackState.CacheListRow(
+                id: summary.id,
+                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid,
+                bytes: summary.bytes
+            )
+        }
+        let listPlan = PlaybackState.cacheListPlan(rows, query: player.cacheSearchQuery, sort: player.cacheSortMode)
+        let playable = Set(rows.compactMap { row -> StreamCache.TrackID? in
+            player.libraryTrack(bvid: row.id.bvid, cid: row.id.cid).map { _ in row.id }
+        })
+        let queueIDs = PlaybackState.cachePlaybackPlan(listPlan, playable: playable)
+        let queueTracks = queueIDs.compactMap { id in player.libraryTrack(bvid: id.bvid, cid: id.cid) }
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // 拍1: 冻结面——成队计划只收曲库命中两行 (孤儿走 only-playable
+        // 纪律摘除), 行序沿字节降序投影 [A1, A0] 确定性。
+        let frozenOK = seededOK && queueIDs.count == 2 && queueTracks.count == 2
+            && queueIDs.map(\.bvid) == ["BV1FT30HLetterA1", "BV1FT30HLetterA0"]
+            && Set(queueIDs.map(\.bvid)).contains("BV1sel2970x") == false
+        player.note("cache play all seeded=\(seededOK) queue=\(queueIDs.count) frozenOK=\(frozenOK)")
+        print("HARNESS cachePlayAllProbe probe: seeded=\(seededOK) frozen=\(frozenOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "297-cache-play-all")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("297-cache-play-all") { cont.resume() }
+        }
+        // 拍2: 播放全部——真 playTracks 路径 (cid 0 = 零网络挂载门)。
+        // 270 判据收 [0,1]: 非 shuffle 时 playTracks 原样接管队列 (序/
+        // count/origin 与挂载命运无关), 游标被 failureAdvance 掷骰搬运。
+        await player.playCachedAll(queueTracks, shuffle: false)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let took = player.queue.map(\.bvid)
+        let playOK = player.queue.count == 2
+            && took == ["BV1FT30HLetterA1", "BV1FT30HLetterA0"]
+            && player.queueIndex <= 1
+            && player.queueOrigin == "缓存播放"
+            && player.isShuffle == false
+        player.note("cache play all playOK=\(playOK) index=\(player.queueIndex) origin=\(player.queueOrigin ?? "nil")")
+        print("HARNESS cachePlayAllProbe probe: play=\(playOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "297-cache-play-all-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("297-cache-play-all-2") { cont.resume() }
+        }
+        // 拍3: 随机播放——同一条成队计划走 shuffle 档: queueOrigin 换
+        // "缓存随机播放" + isShuffle 翻 true; 队列行序不重排 (shuffle 是
+        // 播放序不是行序, 62 家族同构), 游标落 order.first ∈ [0,1]。
+        await player.playCachedAll(queueTracks, shuffle: true)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let shuffleOK = player.queue.count == 2
+            && Set(player.queue.map(\.bvid)) == Set(["BV1FT30HLetterA1", "BV1FT30HLetterA0"])
+            && player.queueIndex <= 1
+            && player.queueOrigin == "缓存随机播放"
+            && player.isShuffle
+        player.note("cache play all shuffleOK=\(shuffleOK) index=\(player.queueIndex) origin=\(player.queueOrigin ?? "nil")")
+        print("HARNESS cachePlayAllProbe probe: shuffle=\(shuffleOK), writing marker"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "297-cache-play-all-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("297-cache-play-all-3") { cont.resume() }
+        }
+        // 还原净零: 收 sheet → 清盘 + 限额 → isShuffle/queueOrigin 复位
+        // → 队列快照回写 (52 契约; libraryBeforeFixture 顺带归还原库)。
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        if player.isShuffle != preShuffle { player.toggleShuffle() }
+        // queueOrigin 是 private(set), 还原走 seed 方法当赋值通道 (262
+        // 契约: 只写内存不碰 originKey 存储)。
+        player.harnessSeedQueueOrigin(origin: preOrigin)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        player.harnessRestoreLibraryLetters()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let restored = player.cacheBytesUsed == 0 && player.cachedTracks.isEmpty
+            && player.queueOrigin == preOrigin
+            && player.presentedSheet == nil
+        player.note("cache play all restored ok=\(restored)")
+        print("HARNESS cachePlayAllProbe probe: restored bytes=\(player.cacheBytesUsed) ok=\(restored)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "297-cache-play-all-restored")
+        // 链尾 finishSmoke 单点兜底随本窗 (296 移交至此, 284 判例链尾归属)。
         TestHarness.finishSmoke()
     }
 

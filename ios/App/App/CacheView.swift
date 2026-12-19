@@ -16,6 +16,36 @@ struct CacheView: View {
         isSelecting = false
     }
 
+    /// 行标题真源 (296 判例): 曲库命中 displayName, 未收录行回退 bvid。
+    /// 行构造与播放成队共用同一解析门。
+    private func cacheRowTitle(_ summary: StreamCache.TrackSummary) -> String {
+        player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid
+    }
+
+    /// feat 296/297 清单投影折出面 (type-check ladder): body 的重折叠
+    /// 搬独立方法——行构造 (CacheListRow 真源标题) + 搜索排序投影
+    /// (cacheListPlan) + 播放成队 (cachePlaybackPlan 只收曲库可解析的
+    /// 行, 孤儿/库中已删的键静默掉, 行序沿当前投影——列表看到什么顺
+    /// 序就播什么顺序) 一次折完, 视图体只吃结果。296 排序实现切换改变
+    /// 推断后 CacheView:19 悬崖实证, body 表达式必须瘦身。
+    private func cacheProjection() -> (list: [PlaybackState.CacheListRow], queue: [DemoTrack]) {
+        let rows: [PlaybackState.CacheListRow] = player.cachedTracks.map { summary in
+            PlaybackState.CacheListRow(
+                id: summary.id,
+                title: cacheRowTitle(summary),
+                bytes: summary.bytes
+            )
+        }
+        let list = PlaybackState.cacheListPlan(rows, query: player.cacheSearchQuery, sort: player.cacheSortMode)
+        let playableSet = Set(rows.compactMap { row -> StreamCache.TrackID? in
+            player.libraryTrack(bvid: row.id.bvid, cid: row.id.cid).map { _ in row.id }
+        })
+        let queue: [DemoTrack] = PlaybackState.cachePlaybackPlan(list, playable: playableSet).compactMap { trackID in
+            player.libraryTrack(bvid: trackID.bvid, cid: trackID.cid)
+        }
+        return (list, queue)
+    }
+
     var body: some View {
         @Bindable var player = player
         let summaries = player.cachedTracks
@@ -27,16 +57,13 @@ struct CacheView: View {
         // 标题/按钮讲的都是真实删除面 (计划为空时按钮退化为禁用)。
         let cachedIDs = Set(summaries.map(\.id))
         let checked = PlaybackState.batchCacheRemovePlan(summaries.map(\.id), cached: cachedIDs).filter { selection.contains($0) }
-        // feat 296 缓存页搜索+排序投影: 行标题与 cacheRow 同一真源 (曲库
-        // 命中 displayName, 未收录行回退 bvid), 投影视图侧一次折出, 列表
-        // 只吃投影结果 (296 面单一真源)。
-        let listPlan = PlaybackState.cacheListPlan(summaries.map { summary in
-            PlaybackState.CacheListRow(
-                id: summary.id,
-                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid,
-                bytes: summary.bytes
-            )
-        }, query: player.cacheSearchQuery, sort: player.cacheSortMode)
+        // feat 296/297 清单投影: 行标题真源+搜索排序投影+播放成队一次
+        // 折完 (cacheProjection), 视图体只吃结果——body 重折叠搬独立
+        // 方法 (296 排序实现切换改变推断后 CacheView:19 type-check 悬崖
+        // 实证, 重折叠独立方法即 struct ladder 判例)。
+        let projection = cacheProjection()
+        let listPlan = projection.list
+        let queueTracks = projection.queue
         NavigationStack {
             List {
                 // feat 283 缓存用量仪表: YTM Downloads 页的用量面——「已用
@@ -273,6 +300,30 @@ struct CacheView: View {
                             isSelecting = true
                         }
                     }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    // feat 297 缓存页播放全部/随机播放: playHistoryAll 同族,
+                    // 只吃 cachePlaybackPlan 折出的可解析队列, 随机档复用
+                    // playTracks 既有随机面; 可解析队列为空时禁用 (孤儿缓存
+                    // 只有管理面没有播放面)。
+                    Menu {
+                        Button {
+                            Task { await player.playCachedAll(queueTracks, shuffle: false) }
+                        } label: {
+                            Label("播放全部", systemImage: "play.circle")
+                        }
+                        .disabled(queueTracks.isEmpty)
+                        Button {
+                            Task { await player.playCachedAll(queueTracks, shuffle: true) }
+                        } label: {
+                            Label("随机播放全部", systemImage: "shuffle")
+                        }
+                        .disabled(queueTracks.isEmpty)
+                    } label: {
+                        Image(systemName: "play.circle")
+                    }
+                    .disabled(queueTracks.isEmpty)
+                    .accessibilityLabel("播放缓存")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {

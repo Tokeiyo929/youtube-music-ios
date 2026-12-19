@@ -1419,6 +1419,13 @@ final class MusicPlayerModel {
         await playTracks(tracks, shuffle: shuffle, origin: shuffle ? "历史随机播放" : "历史播放")
     }
 
+    // feat 297 缓存页播放全部: playHistoryAll 同族——调用侧只喂已经
+    // 解析好的可播曲目 (cachePlaybackPlan 已把孤儿/库中已删的行摘净),
+    // shuffle 直接复用 playTracks 的既有随机面, 零新增洗牌逻辑。
+    func playCachedAll(_ tracks: [DemoTrack], shuffle: Bool) async {
+        await playTracks(tracks, shuffle: shuffle, origin: shuffle ? "缓存随机播放" : "缓存播放")
+    }
+
     /// Local playlists (YouTube Music's Save to playlist): the observed
     /// mirror of LocalPlaylistStore, so the Save menu's ✓ marks and the
     /// queue sheet's 歌单 section follow every mutation.
