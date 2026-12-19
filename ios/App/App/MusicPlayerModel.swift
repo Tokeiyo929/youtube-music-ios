@@ -4126,6 +4126,14 @@ final class MusicPlayerModel {
     // Lock-screen integration state; behavior lives in the extension below.
     private var interruptionToken: NSObjectProtocol?
     private var interruptedSelection: UUID?
+    // feat 272 因拔出而自动暂停的旗: 只在路由变化腿真停了播放时武装,
+    // 供回连自动恢复消费; startPlayback (单一启动漏斗) 清旗。类体持有
+    // (extension 不容存储属性, CI 50416735280 首曝)。
+    private var autoPausedByDeviceLoss = false
+    // feat 273 因断网解析失败而自动暂停的旗: 只在 failPlayback 收尾且
+    // 当时离线时武装 (线上失败走熔断腿), 供网络恢复续播消费;
+    // startPlayback (单一启动漏斗) 清旗。类体持有, 同上判例。
+    private var autoPausedByNetworkLoss = false
     private var routeChangeToken: NSObjectProtocol?
     private var cachedArtwork: MPMediaItemArtwork?
     private var artworkSource: URL?
@@ -6316,14 +6324,11 @@ extension MusicPlayerModel {
         }
     }
 
-    /// feat 272 因拔出而自动暂停的旗: 只在路由变化腿真停了播放时武装,
-    /// 供回连自动恢复消费; startPlayback (单一启动漏斗) 清旗。
-    private var autoPausedByDeviceLoss = false
-
     /// feat 272 路由变化语义分流。旧设备消失 → 既有自动暂停腿 (合同
     /// 不变); 新设备到达 (耳机/蓝牙回连) → DeviceResumePlan 四维门,
     /// 过门清旗后 remotePlay; 其余语义 no-op。internal: smoke 尾窗 probe
     /// 跨文件直驱同一裁决 (155 skipSilenceGateTick 契约)。
+    /// (旗 autoPausedByDeviceLoss 住类体, extension 不容存储属性。)
     func routeChangeTick(_ semantic: RouteChangeSemantic) {
         switch semantic {
         case .oldDeviceUnavailable:
@@ -6343,15 +6348,11 @@ extension MusicPlayerModel {
         }
     }
 
-    /// feat 273 因断网解析失败而自动暂停的旗: 只在 failPlayback 收尾且
-    /// 当时离线时武装 (线上失败走熔断腿), 供网络恢复续播消费;
-    /// startPlayback (单一启动漏斗) 清旗。
-    private var autoPausedByNetworkLoss = false
-
     /// feat 273 网络状态语义分流。断网面由 failPlayback 收尾 (暂停+旗,
     /// 走既有腿), 此处 no-op; 恢复 → NetworkResumePlan 三维门, 过门清旗
     /// 后 remotePlay (isResolveFailed 重试面由 togglePlayback 既有 retry
     /// 腿处理, 不在此重复); 其余语义 no-op。internal: smoke 尾窗 probe
+    /// (旗 autoPausedByNetworkLoss 住类体, extension 不容存储属性。)
     /// 跨文件直驱同一裁决 (272 routeChangeTick 同判据同构)。
     func networkChangeTick(_ semantic: NetworkChangeSemantic) {
         switch semantic {
