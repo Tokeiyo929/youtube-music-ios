@@ -116,7 +116,8 @@ struct CacheView: View {
                     }
                 }
                 cacheListSection(listPlan: listPlan, loudness: loudness,
-                                 orphanBvids: orphanBvids, checked: checked)
+                                 orphanBvids: orphanBvids, checked: checked,
+                                 queueTracks: queueTracks)
                 downloadQueueSection
                 downloadFailuresSection
                 settingsSections
@@ -171,7 +172,8 @@ struct CacheView: View {
 
     /// 主清单节: 空态两形 (无缓存 / 查询无命中) + 行列表 + 多选删除键。
     @ViewBuilder private func cacheListSection(listPlan: [PlaybackState.CacheListRow], loudness: [String: Double],
-                                               orphanBvids: Set<String>, checked: [StreamCache.TrackID]) -> some View {
+                                               orphanBvids: Set<String>, checked: [StreamCache.TrackID],
+                                               queueTracks: [DemoTrack]) -> some View {
         if player.cachedTracks.isEmpty {
             ContentUnavailableView("还没有缓存", systemImage: "arrow.down.circle")
                 .listRowSeparator(.hidden)
@@ -194,7 +196,7 @@ struct CacheView: View {
                                  isOrphan: orphanBvids.contains(id.bvid))
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { toggleSelection(id) }
+                    .onTapGesture { isSelecting ? toggleSelection(id) : playCacheRow(id, in: queueTracks) }
                 }
                 if isSelecting {
                     Button(role: .destructive) {
@@ -465,6 +467,19 @@ struct CacheView: View {
         } else {
             selection.insert(id)
         }
+    }
+
+    /// feat 299 缓存页行级播放: 非多选态点行立即播该行 (曲库行
+    /// `Button(action: isSelecting ? onToggle : onPlay)` 同构)。队列接管
+    /// cachePlaybackPlan 折出的可解析队列 (过滤+排序后的可播清单, 与 297
+    /// 播放全部同一条), origin 对齐 297 playCachedAll 的「缓存播放」——
+    /// 行级与播放全部在同一清单下不互抢接管。孤儿行不在 queueTracks,
+    /// firstIndex 未命中即 no-op (管理面在, 播放面无源可挂)。
+    private func playCacheRow(_ id: StreamCache.TrackID, in queueTracks: [DemoTrack]) {
+        guard let index = queueTracks.firstIndex(where: {
+            $0.mediaID.bvid == id.bvid && $0.mediaID.cid == id.cid
+        }) else { return }
+        Task { await player.selectListRow(at: index, in: queueTracks, origin: "缓存播放") }
     }
 
     private func removeAction(_ id: StreamCache.TrackID) -> some View {
