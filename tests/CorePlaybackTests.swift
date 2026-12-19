@@ -4861,7 +4861,9 @@ struct CorePlaybackTests {
     /// feat 296 缓存页清单投影 (cacheListPlan, LibrarySort 同族): 查询只收
     /// 标题命中 (大小写不敏感, 空白剥净后空串不过滤), size 档保持输入序
     /// (groupedSummaries 已按字节降序, 投影不再重排), title 档标题升序且
-    /// 平局沿输入序稳定。
+    /// 平局沿输入序稳定。title 档随家族走 localizedCaseInsensitiveCompare
+    /// (50509457413 判例: 显式 zh_CN compare 是汉字先于拉丁的 ICU 脚本重排,
+    /// [七里香, 同曲, Apple, banana], 与绿钉的拉丁前排两面相反, 已废除)。
     static func cacheListPlanChecks() {
         let apple = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV1", cid: 1), title: "Apple", bytes: 100)
         let banana = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV2", cid: 2), title: "banana", bytes: 200)
@@ -4879,7 +4881,7 @@ struct CorePlaybackTests {
         precondition(hit == [apple], "a case-insensitive query keeps only the title hit")
 
         let byTitle = PlaybackState.cacheListPlan(rows, query: "", sort: .title)
-        precondition(byTitle == [apple, banana, qilixiang, twin], "the title tier fronts Latin, then zh_CN pinyin (七 qī before 同 tóng)")
+        precondition(byTitle == [apple, banana, qilixiang, twin], "the title tier fronts Latin (family localizedCaseInsensitiveCompare, runner collation), CJK trailing 七 qī < 同 tóng")
 
         let twinB = PlaybackState.CacheListRow(id: StreamCache.TrackID(bvid: "BV5", cid: 5), title: "同曲", bytes: 500)
         let tie = PlaybackState.cacheListPlan([twin, twinB, apple], query: "", sort: .title)
