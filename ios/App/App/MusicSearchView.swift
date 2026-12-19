@@ -1205,6 +1205,11 @@ struct SpaceVideosView: View {
     // 页同契，关内层回投稿页不回根）。
     @State private var seasons: [BiliSeasonSummary] = []
     @State private var seasonDetail: BiliSeason?
+    // feat 280 货架翻页：当前页号（首页=1）、「更多合集」chip 旗、
+    // 翻页防重入。hasMore 由 SeasonShelfPlan 判定，种子侧门可覆写。
+    @State private var seasonPageNum = 1
+    @State private var seasonsHasMore = false
+    @State private var isLoadingMoreSeasons = false
 
     private enum SpaceVideoSort: String, CaseIterable {
         case pubdate
@@ -1346,10 +1351,46 @@ struct SpaceVideosView: View {
                         }
                         #endif
                     }
+                    // feat 280「更多合集」chip：满页才有（hasMore），
+                    // 点按拉下一页经 SeasonShelfPlan 并入；翻页中转
+                    // ProgressView。probe 走 onAppear 注册的 trigger
+                    // 真点按路径（138 seasonShelfTrigger 同形状）。
+                    if seasonsHasMore {
+                        Button {
+                            Task { await loadMoreSeasons() }
+                        } label: {
+                            VStack(spacing: 4) {
+                                if isLoadingMoreSeasons {
+                                    ProgressView()
+                                } else {
+                                    Image(systemName: "square.grid.2x2")
+                                        .font(.title3)
+                                    Text("更多合集")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            .frame(width: 64, height: 68)
+                            .background(Color.secondary.opacity(0.12),
+                                        in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                        #if DEBUG
+                        .onAppear {
+                            if TestHarness.seasonShelfMoreTrigger == nil {
+                                TestHarness.seasonShelfMoreTrigger = { Task { await loadMoreSeasons() } }
+                            }
+                            TestHarness.seasonShelfReport?("more-chip on")
+                        }
+                        #endif
+                    }
                 }
             }
             #if DEBUG
-            .onDisappear { TestHarness.seasonShelfTrigger = nil }
+            .onDisappear {
+                TestHarness.seasonShelfTrigger = nil
+                TestHarness.seasonShelfMoreTrigger = nil
+            }
             #endif
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
@@ -1374,16 +1415,67 @@ struct SpaceVideosView: View {
         #endif
     }
 
-    /// 货架加载：CI 侧门种子优先；失败归空数组不挡投稿页。
+    /// 货架加载：CI 侧门种子优先；失败归空数组不挡投稿页。feat 280：
+    /// 同时落首页续页旗（满页 pageSize 才有点「更多合集」，种子侧门
+    /// 用 harnessSpaceSeasonsHasMore 覆写让烟窗免造 20 行满页）。
     private func loadSeasonShelf(mid: UInt64) async -> [BiliSeasonSummary] {
         #if DEBUG
-        if let seeded = TestHarness.harnessSpaceSeasons { return seeded }
+        if let seeded = TestHarness.harnessSpaceSeasons {
+            seasonsHasMore = TestHarness.harnessSpaceSeasonsHasMore
+                ?? (seeded.count >= BiliDirect.SeasonShelfPlan.pageSize)
+            return seeded
+        }
         #endif
         do {
-            return try await BiliDirectClient.shared.seasonsList(mid: mid)
+            let rows = try await BiliDirectClient.shared.seasonsList(mid: mid)
+            let first = BiliDirect.SeasonShelfPlan.append(current: [], next: rows)
+            seasonsHasMore = first.hasMore
+            return rows
         } catch {
+            seasonsHasMore = false
             return []
         }
+    }
+
+    /// feat 280 货架翻页加载更多：拉下一页经 SeasonShelfPlan 并进货架
+    /// （keep-first 去重，重叠页/重复合集不产生重复 chip）；短页即末
+    /// 页，hasMore=false 收掉「更多合集」chip。翻页失败静默保留 chip
+    /// 可重试——货架并行可失败姿态，绝不挡投稿页。
+    private func loadMoreSeasons() async {
+        guard !isLoadingMoreSeasons, seasonsHasMore, let mid else { return }
+        isLoadingMoreSeasons = true
+        defer { isLoadingMoreSeasons = false }
+        let next: [BiliSeasonSummary]?
+        #if DEBUG
+        next = TestHarness.harnessSpaceSeasonsNext
+        #else
+        next = nil
+        #endif
+        let rows: [BiliSeasonSummary]
+        if let next {
+            rows = next
+        } else {
+            do {
+                rows = try await BiliDirectClient.shared.seasonsList(mid: mid, pageNum: seasonPageNum + 1)
+            } catch {
+                return
+            }
+        }
+        applySeasonPage(next: rows)
+    }
+
+    /// 翻页应用：plan 合并落货架/续页旗/页号。DEBUG 回报合并面（烟
+    /// 窗判据走 seasonShelfReport 同一通道：完整 id 序 + hasMore 定谳）。
+    private func applySeasonPage(next: [BiliSeasonSummary]) {
+        let plan = BiliDirect.SeasonShelfPlan.append(current: seasons, next: next,
+                                                     pageSize: BiliDirect.SeasonShelfPlan.pageSize)
+        seasons = plan.merged
+        seasonsHasMore = plan.hasMore
+        seasonPageNum += 1
+        #if DEBUG
+        TestHarness.seasonShelfReport?(
+            "merged [\(plan.merged.map { String($0.seasonId) }.joined(separator: ","))] hasMore=\(plan.hasMore)")
+        #endif
     }
 
     private func resolveAndLoad() async {

@@ -203,6 +203,7 @@ struct CorePlaybackTests {
         playbackInfoSnapshotChecks()
         favSyncScheduleChecks()
         songMatchPlanChecks()
+        seasonShelfPlanChecks()
         routeResumeChecks()
         networkResumeChecks()
         karaokeSweepChecks()
@@ -344,6 +345,38 @@ struct CorePlaybackTests {
         precondition(SongMatchPlan.verdictText(failure) == "识别失败：网络中断", "失败带说明")
         precondition(SongMatchPlan.verdictText(noMatch) == "没听出这是什么歌", "无 match 落未识别")
         precondition(SongMatchPlan.verdictText(SongMatchPlan.parseSeed("err|  ")) == "识别失败：服务不可用", "err 空说明落兜底文案")
+    }
+
+    /// feat 280 合集货架翻页纯计划：keep-first seasonId 去重盖重叠页
+    /// 与同页内重复两支（计数按原始页算续页判定，去重不减输入）；
+    /// hasMore >= 语义三边钉——短页(pageSize-1)假、恰等满页真、超满
+    /// 页真（满页=API 末页信号只看下一页行数，与去重无关）；空页货
+    /// 架原样判无更多；pageSize 参数穿透钉（种子侧门覆写小页容量）。
+    static func seasonShelfPlanChecks() {
+        func row(_ id: Int64, _ title: String) -> BiliSeasonSummary {
+            BiliSeasonSummary(seasonId: id, title: title, total: 1, bvid: "BV\(id)")
+        }
+        let base = [row(1, "A"), row(2, "B")]
+        let fullPage = Array(0..<BiliDirect.SeasonShelfPlan.pageSize).map { row(Int64($0), "s\($0)") }
+        precondition(BiliDirect.SeasonShelfPlan.append(current: [], next: fullPage).hasMore,
+                     "恰等满页判续页（>= 语义）")
+        precondition(BiliDirect.SeasonShelfPlan.append(current: [], next: Array(fullPage.dropLast())).hasMore == false,
+                     "短页即末页信号")
+        precondition(BiliDirect.SeasonShelfPlan.append(current: [], next: fullPage + [row(99, "x")]).hasMore,
+                     "超满页判续页")
+        let overlap = BiliDirect.SeasonShelfPlan.append(
+            current: base, next: [row(2, "B"), row(3, "C"), row(4, "D")])
+        precondition(overlap.merged.map(\.seasonId) == [1, 2, 3, 4], "重叠页 keep-first 去重保序")
+        precondition(!overlap.hasMore, "短页并入不判续页")
+        let dupInside = BiliDirect.SeasonShelfPlan.append(
+            current: [], next: [row(7, "X"), row(7, "Y")], pageSize: 5)
+        precondition(dupInside.merged.map(\.seasonId) == [7], "同页重复留首")
+        precondition(!dupInside.hasMore, "续页判定按原始页行数（去重不减输入）")
+        let empty = BiliDirect.SeasonShelfPlan.append(current: base, next: [])
+        precondition(empty.merged.map(\.seasonId) == [1, 2], "空页货架原样")
+        precondition(!empty.hasMore, "空页判无更多")
+        precondition(BiliDirect.SeasonShelfPlan.append(current: [], next: fullPage, pageSize: 2).hasMore,
+                     "小页容量覆写生效")
     }
 
     /// feat 184 逐字歌词卡拉OK扫光：行窗=下一行起点(LRC 语义)，尾行

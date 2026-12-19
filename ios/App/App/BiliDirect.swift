@@ -1837,14 +1837,15 @@ final class BiliDirectClient {
 
     /// UP主合集货架（feat 138）：x/polymer/web-space/home/seasons_list。
     /// 免签名端点（同 ranking 族，wbi 不拦），referer 挂
-    /// space 域对齐 web 前台。一页 page_size=20（货架横滚，绝大多数
-    /// UP 主一页装下；翻页属后续）。行解析失败归空货架由调用侧降级。
-    func seasonsList(mid: UInt64) async throws -> [BiliSeasonSummary] {
+    /// space 域对齐 web 前台。每页 page_size=20（feat 280 翻页：调用
+    /// 侧传 pageNum 拉后续页，页 1 缺省兼容旧调用面）。行解析失败归
+    /// 空货架由调用侧降级。
+    func seasonsList(mid: UInt64, pageNum: Int = 1) async throws -> [BiliSeasonSummary] {
         var comps = URLComponents(string: "https://api.bilibili.com/x/polymer/web-space/home/seasons_list")!
         comps.queryItems = [
             URLQueryItem(name: "mid", value: String(mid)),
-            URLQueryItem(name: "page_num", value: "1"),
-            URLQueryItem(name: "page_size", value: "20"),
+            URLQueryItem(name: "page_num", value: String(max(1, pageNum))),
+            URLQueryItem(name: "page_size", value: String(SeasonShelfPlan.pageSize)),
         ]
         guard let url = comps.url else { throw BiliDirectError.badSpaceResponse }
         let (data, _) = try await fetch(
@@ -1855,6 +1856,33 @@ final class BiliDirectClient {
             print("SEASONS empty: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         }
         return rows
+    }
+
+    /// feat 280 合集货架翻页纯计划（同 BestMatchPlan 家族）：下一页
+    /// 并进货架的合并与续页判定。seasonId keep-first 去重——重叠页/
+    /// 重复合集不产生重复 chip（ForEach id: \.seasonId 面已天然防
+    /// 重渲染，本层管数据面）；续页判定 = 下一页满页（count ≥
+    /// page_size）才有更多，短页即 API 末页信号，空页归无更多且货
+    /// 架原样。loadSeasonShelf 首页侧同用此判定。
+    enum SeasonShelfPlan {
+        /// 与 seasonsList 的 page_size 同一真源。
+        static let pageSize = 20
+
+        struct Append: Equatable {
+            let merged: [BiliSeasonSummary]
+            let hasMore: Bool
+        }
+
+        static func append(current: [BiliSeasonSummary], next: [BiliSeasonSummary],
+                           pageSize: Int = SeasonShelfPlan.pageSize) -> Append {
+            var seen = Set(current.map(\.seasonId))
+            var fresh: [BiliSeasonSummary] = []
+            for row in next where !seen.contains(row.seasonId) {
+                seen.insert(row.seasonId)
+                fresh.append(row)
+            }
+            return Append(merged: current + fresh, hasMore: next.count >= pageSize)
+        }
     }
 
     /// finger/spi 领真 buvid 对并缓存。返回 cookie 头串。

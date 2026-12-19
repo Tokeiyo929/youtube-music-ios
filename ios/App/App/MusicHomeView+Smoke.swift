@@ -1451,6 +1451,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
             print("HARNESS playlistPickerProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistPickerProbe() }
+        }, seasonShelfMoreProbe: {
+            // 280-season-shelf-more (feat 280 货架翻页) 尾窗: 279 承接链尾,
+            // finishSmoke 单点兜底随本窗完成路径(免挂流零网络窗, 单点兜底铁律)。
+            print("HARNESS seasonShelfMoreProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSeasonShelfMoreProbe() }
         })
     }
 
@@ -10878,7 +10883,122 @@ extension MusicHomeView {
         print("HARNESS playlistPickerProbe probe: restored lists=\(player.playlists.count)/\(preCount) ok=\(restoredOK)"); fflush(stdout)
         player.note("playlist picker probe restored ok=" + String(restoredOK))
         TestHarness.writeMarker(mode: "smoke", name: "279-playlist-picker-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 278 移交 279。
+        // finishSmoke 移交 280 (摘调用不是写注释——fa90ceb 判例)。
+    }
+
+    /// 280-season-shelf-more (feat 280 货架翻页) 尾窗: 279 承接链尾。免挂流
+    /// 零网络窗——「更多合集」chip 挂载 + 真点按翻页通路: 种 2 行合成
+    /// summary + 侧门 harnessSpaceSeasonsHasMore=true 点亮 chip (2<20 但
+    /// 种子覆写优先, 正是覆写契约的证明面), chip onAppear 注册
+    /// seasonShelfMoreTrigger 并回报; 拍1 冻结挂载面 (报告+trigger 注册);
+    /// 拍2 真调 trigger 走 loadMoreSeasons 同一通路——侧门
+    /// harnessSpaceSeasonsNext 直注 1 行短页, SeasonShelfPlan 并入 (keep-
+    /// first 去重) 后 hasMore=false 收 chip, 判据走 seasonShelfReport 同
+    /// 通道的 "merged [...] hasMore=false" 报告 (报告由 applySeasonPage
+    /// 同步发, hasMore=false 本身即 chip 收掉的证据; 容器 onDisappear 不
+    /// 触发所以 trigger 归 nil 只进 note 不进门)。报告在 chip 挂载瞬间
+    /// 发——seasonShelfReport 必须在呈现前装好, 挂载报告才接得住 (138 模
+    /// 板装在后, 本窗判据依赖报告故收紧时序)。本体零网络腿。
+    func runSeasonShelfMoreProbe() async {
+        // Serializes with 279's probe (two-gate handoff): the +3s dispatch
+        // fires while 279 still holds its ack, so this probe gates on 279's
+        // restored marker — ack would resume both windows at the same
+        // instant (57→60's cross-probe race, CI 47941000118).
+        print("HARNESS seasonShelfMoreProbe: waiting for 279 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("279-playlist-picker-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 侧门/registry 先归零再种 (烟窗种子覆盖赋值禁 += 判
+        // 例), sheet 同理先归零再呈现 (重呈现前先置 nil 再唤起判例)。
+        TestHarness.harnessSpaceSeasonsNext = nil
+        TestHarness.harnessSpaceSeasonsHasMore = nil
+        TestHarness.seasonShelfTrigger = nil
+        TestHarness.seasonShelfMoreTrigger = nil
+        player.presentedSheet = nil
+        // 拍1: chip 挂载——2 行 summary + hasMore 侧门覆写点亮「更多合
+        // 集」。report 闭包在呈现前装好 (chip onAppear 挂载瞬间发报告)。
+        print("HARNESS seasonShelfMoreProbe: presenting spaceVideos sheet with more chip"); fflush(stdout)
+        let shelf = [
+            BiliSeasonSummary(seasonId: 401, title: "probe more one", total: 3, bvid: "BV1probeMore01"),
+            BiliSeasonSummary(seasonId: 402, title: "probe more two", total: 5, bvid: "BV1probeMore02"),
+        ]
+        TestHarness.harnessSpaceSeasons = shelf
+        TestHarness.harnessSpaceSeason = nil
+        TestHarness.harnessSpaceSeasonsHasMore = true
+        TestHarness.harnessSpaceSeasonsNext = [BiliSeasonSummary(seasonId: 403, title: "probe more three", total: 2, bvid: "BV1probeMore03")]
+        var mountReports: [String] = []
+        var mountResumed = false
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.seasonShelfReport = { text in
+                if text.contains("more-chip") {
+                    mountReports.append(text)
+                    if !mountResumed { mountResumed = true; cont.resume(returning: ()) }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if !mountResumed {
+                    mountResumed = true
+                    mountReports.append("more-chip-missing-fallback")
+                    cont.resume(returning: ())
+                }
+            }
+            player.presentedSheet = .spaceVideos("Seed Artist", 2)
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let triggerRegistered = TestHarness.seasonShelfMoreTrigger != nil
+        let mountJoined = mountReports.joined(separator: " | ")
+        let chipOK = mountJoined.contains("more-chip on") && triggerRegistered
+        print("HARNESS seasonShelfMoreProbe: beat1 reports=[\(mountJoined)] trigger=\(triggerRegistered) ok=\(chipOK)"); fflush(stdout)
+        player.note("season shelf more probe chip report=" + (mountJoined.contains("more-chip on") ? "on" : "missing") + " trigger=" + String(triggerRegistered) + " ok=" + String(chipOK))
+        TestHarness.writeMarker(mode: "smoke", name: "280-season-shelf-more")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("280-season-shelf-more") { cont.resume() }
+        }
+        // 拍2: 真点按——trigger 调用走 chip 注册的同一 loadMoreSeasons 通
+        // 路, 侧门短页 (1 行 < pageSize 20) 直注免网络; plan 并入后货架
+        // [401,402,403] + hasMore=false 收 chip (applySeasonPage 同步报
+        // 告, 报告文本即判据)。
+        print("HARNESS seasonShelfMoreProbe: tapping more chip"); fflush(stdout)
+        var mergeReport = "merge-missing"
+        var mergeResumed = false
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.seasonShelfReport = { text in
+                if text.contains("merged") {
+                    mergeReport = text
+                    if !mergeResumed { mergeResumed = true; cont.resume(returning: ()) }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if !mergeResumed {
+                    mergeResumed = true
+                    mergeReport = "merge-missing-fallback"
+                    cont.resume(returning: ())
+                }
+            }
+            TestHarness.seasonShelfMoreTrigger?()
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let triggerCleared = TestHarness.seasonShelfMoreTrigger == nil
+        let mergedOK = mergeReport.contains("merged [401,402,403] hasMore=false")
+        print("HARNESS seasonShelfMoreProbe: beat2 merge=\(mergeReport) triggerCleared=\(triggerCleared) ok=\(mergedOK), restoring"); fflush(stdout)
+        player.note("season shelf more probe merged=" + (mergedOK ? "3" : "missing") + " hasMore=false triggerCleared=" + String(triggerCleared) + " ok=" + String(mergedOK))
+        TestHarness.writeMarker(mode: "smoke", name: "280-season-shelf-more-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("280-season-shelf-more-2") { cont.resume() }
+        }
+        // 还原净零: 关 sheet → 清全部货架种子/侧门/registry 空值前提重建。
+        player.presentedSheet = nil
+        TestHarness.harnessSpaceSeasons = nil
+        TestHarness.harnessSpaceSeason = nil
+        TestHarness.harnessSpaceSeasonsNext = nil
+        TestHarness.harnessSpaceSeasonsHasMore = nil
+        TestHarness.seasonShelfTrigger = nil
+        TestHarness.seasonShelfMoreTrigger = nil
+        TestHarness.seasonShelfReport = nil
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("season shelf more probe done restored")
+        TestHarness.writeMarker(mode: "smoke", name: "280-season-shelf-more-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 279 移交 280。
         TestHarness.finishSmoke()
     }
 
