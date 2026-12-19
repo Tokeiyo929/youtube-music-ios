@@ -10447,8 +10447,10 @@ extension MusicHomeView {
         // 残余呈现防御: 系列窗卸载面竞态时顶住 sheet 栈。
         player.presentedSheet = nil
         let base = DemoTrack.bilibiliSample
+        let dlTitles = ["dlone", "dltwo", "dlthree"]
         let seedRows: [DemoTrack] = (1...3).map { i in
-            DemoTrack(title: i == 1 ? "dlone" : (i == 2 ? "dltwo" : "dlthree"),
+            let title = dlTitles[i - 1]
+            return DemoTrack(title: title,
                       artist: base.artist,
                       artworkURL: base.artworkURL,
                       lyrics: base.lyrics,
