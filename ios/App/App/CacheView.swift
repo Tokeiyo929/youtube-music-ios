@@ -12,6 +12,23 @@ struct CacheView: View {
         let orphanBvids = Set(player.cacheOrphanBvids)
         NavigationStack {
             List {
+                // feat 283 缓存用量仪表: YTM Downloads 页的用量面——「已用
+                // X / 上限 Y」文案加比例条。不限档没有可视上限,只读文案不
+                // 画条;文案与比例都走核心纯函数,字节标签单一真源。
+                Section {
+                    let quota = player.cacheQuotaChoice
+                    let usedLabel = StreamCache.formattedSize(player.cacheBytesUsed)
+                    let quotaLabel: String? = quota.rawValue == 0 ? nil : quota.label
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(PlaybackState.CacheUsageMeter.caption(usedLabel: usedLabel, quotaLabel: quotaLabel))
+                            .font(.subheadline.monospacedDigit())
+                        if let ratio = PlaybackState.CacheUsageMeter.fillRatio(usedBytes: player.cacheBytesUsed, quotaBytes: quota.bytes) {
+                            ProgressView(value: ratio)
+                        }
+                    }
+                } header: {
+                    Text("用量")
+                }
                 if summaries.isEmpty {
                     ContentUnavailableView("还没有缓存", systemImage: "arrow.down.circle")
                         .listRowSeparator(.hidden)

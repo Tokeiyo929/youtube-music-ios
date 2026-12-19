@@ -842,6 +842,28 @@ struct PlaybackState {
         repeatMode == .off && !hasNext
     }
 
+    /// feat 283 缓存用量仪表: YTM Downloads 页的用量面 —「已用 X / 上限 Y」
+    /// 文案加 0...1 进度比。字节标签由调用方经 StreamCache.formattedSize
+    /// 单一真源预格式化，核心层只做拼装与比例，不持 formatter。
+    enum CacheUsageMeter {
+        /// 有上限时返回 used/quota（超限截满 1），空缓存 0；不限（quota<=0）
+        /// 没有可视上限，返回 nil 让界面不画条。Pure so the core test layer
+        /// pins the ratio and the boundary shapes.
+        static func fillRatio(usedBytes: Int, quotaBytes: Int) -> Double? {
+            guard quotaBytes > 0 else { return nil }
+            guard usedBytes > 0 else { return 0 }
+            return min(Double(usedBytes) / Double(quotaBytes), 1)
+        }
+
+        /// 文案形态：不限→「已用 X」；有上限→「已用 X / Y」。nil 上限与不
+        /// 限同形，调用方省得再判一遍。Pure so the core test layer pins the
+        /// wording.
+        static func caption(usedLabel: String, quotaLabel: String?) -> String {
+            if let quotaLabel { return "已用 \(usedLabel) / \(quotaLabel)" }
+            return "已用 \(usedLabel)"
+        }
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never

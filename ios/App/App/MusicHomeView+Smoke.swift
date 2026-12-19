@@ -1466,6 +1466,11 @@ extension MusicHomeView {
             // 281 承接链尾, finishSmoke 单点兜底随本窗 (免挂流零网络窗)。
             print("HARNESS sleepQueueProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSleepQueueProbe() }
+        }, cacheMeterProbe: {
+            // 283-cache-meter (feat 283 缓存用量仪表) 尾窗: 282 承接链尾,
+            // finishSmoke 单点兜底随本窗 (本地种子零网络窗)。
+            print("HARNESS cacheMeterProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCacheMeterProbe() }
         })
     }
 
@@ -11154,7 +11159,83 @@ extension MusicHomeView {
         let allRestored = player.sleepDeadline == nil && player.isStopAfterQueueArmed == false && !player.isSleepTimerArmed && player.presentedSheet == nil
         player.note("sleepqueue probe restored allRestored=" + String(allRestored) + " expected allRestored=true")
         TestHarness.writeMarker(mode: "smoke", name: "282-sleep-queue-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 281 移交 282。
+        // 链尾移交 283-cache-meter (摘调用不是写注释, fa90ceb 判例)。
+    }
+
+    /// 283-cache-meter (feat 283) 尾窗: 282 承接链尾, finishSmoke 单点兜底
+    /// 随本窗。本地种子零网络窗: 清流缓存后播种 4×25 MB 合成文件, 仪表节拍
+    /// 走 caption/fillRatio note 判据, 还原删文件回净零。
+    private func runCacheMeterProbe() async {
+        // 双门深锚: 等 282 的 restored marker (重试预算按链长定标)。
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("282-sleep-queue-restored", retries: 7200) { cont.resume() }
+        }
+        // 残余 sheet 防御。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 净零: 清流缓存 (62 真挂载等旧窗残留), 档位回默认, 种子面确定性。
+        player.clearStreamCache()
+        player.setCacheQuota(.mb200)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // 播种 4×26,214,400 B (25 MB)。Caches/streams 全仓唯一创建点是
+        // AudioCache.download, 播种前必须自建目录 (281 判例)。
+        var seeded = 0
+        do {
+            try FileManager.default.createDirectory(at: StreamCache.directory, withIntermediateDirectories: true)
+            for i in 0..<4 {
+                let data = Data(count: 26_214_400)
+                let name = "BV1cacheM8" + String(i) + "-28300" + String(i) + ".audio"
+                try data.write(to: StreamCache.directory.appendingPathComponent(name))
+                seeded += 1
+            }
+        } catch {
+            player.note("cachemeter seed failed seeded=" + String(seeded) + " error=" + String(describing: error))
+        }
+        player.refreshCacheStats()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        // 拍1: 200 MB 档半满仪表 (caption+比例条都在)。
+        player.isCacheManagerPresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let used1 = player.cacheBytesUsed
+        let quota1 = player.cacheQuotaChoice
+        let ratio1 = PlaybackState.CacheUsageMeter.fillRatio(usedBytes: used1, quotaBytes: quota1.bytes)
+        let cap1 = PlaybackState.CacheUsageMeter.caption(
+            usedLabel: StreamCache.formattedSize(used1),
+            quotaLabel: quota1.rawValue == 0 ? nil : quota1.label)
+        player.note("cachemeter beat1 used=" + String(used1) + " caption=" + cap1 + " ratio=" + String(format: "%.3f", ratio1 ?? -1) + " expected=已用 100.0 MB / 200 MB ratio=0.500 seeded=" + String(seeded))
+        TestHarness.writeMarker(mode: "smoke", name: "283-cache-meter")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("283-cache-meter") { cont.resume() }
+        }
+        // 拍2: 不限档——caption 去上限段, fillRatio nil 不画条 (note 落 -1.000)。
+        player.setCacheQuota(.unlimited)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let quota2 = player.cacheQuotaChoice
+        let ratio2 = PlaybackState.CacheUsageMeter.fillRatio(usedBytes: player.cacheBytesUsed, quotaBytes: quota2.bytes)
+        let cap2 = PlaybackState.CacheUsageMeter.caption(
+            usedLabel: StreamCache.formattedSize(player.cacheBytesUsed),
+            quotaLabel: quota2.rawValue == 0 ? nil : quota2.label)
+        player.note("cachemeter beat2 caption=" + cap2 + " ratio=" + String(format: "%.3f", ratio2 ?? -1) + " expected=已用 100.0 MB ratio=-1.000")
+        TestHarness.writeMarker(mode: "smoke", name: "283-cache-meter-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("283-cache-meter-2") { cont.resume() }
+        }
+        // 还原净零: 档位回默认, 删种子文件, 收 sheet。
+        player.setCacheQuota(.mb200)
+        for i in 0..<4 {
+            let name = "BV1cacheM8" + String(i) + "-28300" + String(i) + ".audio"
+            try? FileManager.default.removeItem(at: StreamCache.directory.appendingPathComponent(name))
+        }
+        player.refreshCacheStats()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.isCacheManagerPresented = false
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let restored = player.cacheBytesUsed == 0 && player.cacheQuotaChoice == .mb200 && player.presentedSheet == nil
+        player.note("cachemeter probe restored restored=" + String(restored) + " expected restored=true")
+        TestHarness.writeMarker(mode: "smoke", name: "283-cache-meter-restored")
+        // 链尾 finishSmoke: 单点兜底铁律, 282 移交 283。
         TestHarness.finishSmoke()
     }
 

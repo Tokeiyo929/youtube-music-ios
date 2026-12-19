@@ -39,6 +39,7 @@ struct CorePlaybackTests {
         sleepTimerChecks()
         sleepFadeChecks()
         stopAfterQueueFiresChecks()
+        cacheUsageMeterChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -1698,6 +1699,21 @@ struct CorePlaybackTests {
         precondition(!PlaybackState.stopAfterQueueFires(repeatMode: .off, hasNext: true), "a queue with more rows keeps playing")
         precondition(!PlaybackState.stopAfterQueueFires(repeatMode: .one, hasNext: false), "repeat one never exhausts the queue")
         precondition(!PlaybackState.stopAfterQueueFires(repeatMode: .all, hasNext: false), "repeat all wraps instead of exhausting")
+    }
+
+    /// feat 283 缓存用量仪表: the ratio's boundary shapes are enumerated one
+    /// per rule — unlimited (no bar), empty cache (zero bar), an ordinary
+    /// quarter, an exact binary half, and the over-quota clamp. The caption
+    /// pins both wordings against preformatted byte labels.
+    static func cacheUsageMeterChecks() {
+        precondition(PlaybackState.CacheUsageMeter.fillRatio(usedBytes: 0, quotaBytes: 0) == nil, "an unlimited quota draws no bar")
+        precondition(PlaybackState.CacheUsageMeter.fillRatio(usedBytes: 0, quotaBytes: -1) == nil, "a negative quota reads as unlimited too")
+        precondition(PlaybackState.CacheUsageMeter.fillRatio(usedBytes: 0, quotaBytes: 500) == 0, "an empty cache under a cap sits at zero")
+        precondition(PlaybackState.CacheUsageMeter.fillRatio(usedBytes: 268_435_456, quotaBytes: 1_073_741_824) == 0.25, "a quarter of the quota reads a quarter")
+        precondition(PlaybackState.CacheUsageMeter.fillRatio(usedBytes: 536_870_912, quotaBytes: 1_073_741_824) == 0.5, "an exact binary half reads one half")
+        precondition(PlaybackState.CacheUsageMeter.fillRatio(usedBytes: 2_147_483_648, quotaBytes: 1_073_741_824) == 1, "an over-quota cache clamps full")
+        precondition(PlaybackState.CacheUsageMeter.caption(usedLabel: "12.3 MB", quotaLabel: nil) == "已用 12.3 MB", "the unlimited caption omits the cap")
+        precondition(PlaybackState.CacheUsageMeter.caption(usedLabel: "512.0 MB", quotaLabel: "1024.0 MB") == "已用 512.0 MB / 1024.0 MB", "the capped caption reads used over cap")
     }
 
     /// 曲间过渡 (crossfade): the ladder and its chip, the arming boundary
