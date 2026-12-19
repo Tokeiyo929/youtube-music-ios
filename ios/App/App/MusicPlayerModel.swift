@@ -4172,7 +4172,9 @@ final class MusicPlayerModel {
             while !Task.isCancelled, !smartQueue.isEmpty, smartDownloadsAllowed, !downloadQueuePaused {
                 let item = smartQueue.removeFirst()
                 guard likedBvids.contains(item.bvid), !audioCache.contains(item) else { continue }
-                _ = await downloadAudio(for: item)
+                if await downloadAudio(for: item) == false {
+                    recordDownloadFailure(item)
+                }
                 if !smartQueue.isEmpty { try? await Task.sleep(for: .seconds(2)) }
             }
         }
@@ -4240,11 +4242,62 @@ final class MusicPlayerModel {
         note("download queue cleared")
     }
 
+    // MARK: feat 291 下载失败清单与重试
+
+    /// 会话级失败清单(与智能队列同为不持久语义): 智能下载排水腿与批量下载
+    /// 真实失败的落账面, CacheView 下载失败节消费。worker 的未收藏/已缓存
+    /// 守卫是有意跳过不算失败。最新失败排最前, 上限封顶防无限增长。
+    private(set) var downloadFailures: [DemoTrack] = []
+
+    private static let downloadFailureLimit = 20
+
+    /// 失败落账: 同条目重失败置顶刷新最新位, 超上限从最旧裁掉。不动队列/缓存。
+    private func recordDownloadFailure(_ track: DemoTrack) {
+        downloadFailures.removeAll { $0.mediaID == track.mediaID }
+        downloadFailures.insert(track, at: 0)
+        if downloadFailures.count > MusicPlayerModel.downloadFailureLimit {
+            downloadFailures.removeLast(downloadFailures.count - MusicPlayerModel.downloadFailureLimit)
+        }
+        note("download failure recorded \(track.title)")
+    }
+
+    /// 单条重试: 左滑重新排队入口, 全量重试路径的同门单条版。
+    func retryFailedDownload(_ track: DemoTrack) {
+        retryFailedDownloads([track])
+    }
+
+    /// 重试失败条目: 经纯函数门去掉已在队列/已落盘/在途的条目, 剩余按失败
+    /// 原顺序回队并踢排水腿; 排队/落盘/在途的条目已有着落一并摘出失败清单,
+    /// 合成 cid-0 行无处可去留在原地(生产行恒有 cid)。
+    func retryFailedDownloads(_ selection: [DemoTrack]? = nil) {
+        let candidates = selection ?? downloadFailures
+        guard !candidates.isEmpty else { return }
+        var busy = Set(smartQueue.map(\.mediaID))
+        for row in candidates where audioCache.contains(row) || audioCache.isDownloading(row) {
+            busy.insert(row.mediaID)
+        }
+        let plan = StreamCache.downloadRetryPlan(failed: candidates.map(\.mediaID), busy: busy)
+        let targets = Dictionary(candidates.map { ($0.mediaID, $0) }, uniquingKeysWith: { first, _ in first })
+        let queued = plan.compactMap { targets[$0] }.filter { $0.cid != 0 }
+        if !queued.isEmpty {
+            smartQueue.append(contentsOf: queued)
+            startSmartDownloadsIfAllowed()
+            note("download retry enqueued \(queued.count)")
+        }
+        let handled = Set(queued.map(\.mediaID)).union(busy)
+        downloadFailures.removeAll { handled.contains($0.mediaID) }
+    }
+
     #if DEBUG
     /// 烟测种子: 直写队列绕过 cid!=0 过滤(种子 bvid "0"/cid 0 永不挂载), 不重踢排水腿。
     func smokeSeedDownloadQueue(_ tracks: [DemoTrack]) {
         smartQueue = tracks
         downloadQueuePaused = false
+    }
+
+    /// 烟测种子: 直写失败清单绕过落账路径, 不重踢排水腿; 空集幂等收尾还原。
+    func smokeSeedDownloadFailures(_ tracks: [DemoTrack]) {
+        downloadFailures = tracks
     }
     #endif
 
@@ -4270,7 +4323,9 @@ final class MusicPlayerModel {
                     continue
                 }
                 attempted.append(row)
-                _ = await downloadAudio(for: row)
+                if await downloadAudio(for: row) == false {
+                    recordDownloadFailure(row)
+                }
             }
             guard !Task.isCancelled, generation == audioCache.generation else { return }
             guard !attempted.isEmpty else {

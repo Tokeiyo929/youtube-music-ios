@@ -96,6 +96,19 @@ enum StreamCache {
         !paused && allowed && queueCount > 0
     }
 
+    /// feat 291 下载失败重试的纯函数计划: 失败清单里既不在途排队、也未落盘的
+    /// 条目按失败原顺序回队; 已在队列/已落盘的条目不重复回队, 失败清单自身的
+    /// 重复也取首次提及。无上限——失败条目当初就是排队过的, 回队不该有新闸。
+    /// Pure so the core test layer pins the retry surface.
+    static func downloadRetryPlan<ID: Hashable>(failed: [ID], busy: Set<ID>) -> [ID] {
+        var seen = busy
+        var order: [ID] = []
+        for id in failed where seen.insert(id).inserted {
+            order.append(id)
+        }
+        return order
+    }
+
     /// feat 222 下载完成通知文案: 批下载收尾的人话 body, 与前台 toast 同一
     /// 真源——通知与 toast 不会漂移成两套措辞。零完成(失败面)返回 nil 留给
     /// 调用侧, 成功与部分成功面由纯函数出文案: 单行全成带题名, 多行全成

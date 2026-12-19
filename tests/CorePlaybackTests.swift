@@ -168,6 +168,7 @@ struct CorePlaybackTests {
         playlistGridColumnsChecks()
         smartDownloadPlanChecks()
         downloadQueueResumeChecks()
+        downloadRetryPlanChecks()
         downloadNotifyBodyChecks()
         orphanCacheBvidsChecks()
         lyricsSearchChecks()
@@ -2853,6 +2854,31 @@ struct CorePlaybackTests {
         precondition(
             StreamCache.shouldResumeDownloadQueue(queueCount: 1, paused: false, allowed: true) == true,
             "all three gates passing re-kicks the drain loop"
+        )
+    }
+
+    /// feat 291 失败重试计划逐规则钉: busy 面拦在途/落盘, 失败序保真,
+    /// 清单内重复取首现; 无上限——失败条目当初就是排队过的, 回队不设新闸。
+    static func downloadRetryPlanChecks() {
+        precondition(
+            StreamCache.downloadRetryPlan(failed: ["B1", "B2"], busy: ["B1"]) == ["B2"],
+            "an already-busy id never re-queues"
+        )
+        precondition(
+            StreamCache.downloadRetryPlan(failed: ["B3", "B1", "B2"], busy: []) == ["B3", "B1", "B2"],
+            "the failure order survives the plan"
+        )
+        precondition(
+            StreamCache.downloadRetryPlan(failed: ["B1", "B2", "B1"], busy: []) == ["B1", "B2"],
+            "an in-list duplicate keeps its first mention"
+        )
+        precondition(
+            StreamCache.downloadRetryPlan(failed: ["B1", "B2", "B3"], busy: ["B2"]) == ["B1", "B3"],
+            "a busy id drops out without disturbing the order of the rest"
+        )
+        precondition(
+            StreamCache.downloadRetryPlan(failed: ["B1", "B2"], busy: ["B1", "B2"]) == [],
+            "a fully-busy failure list plans nothing"
         )
     }
 

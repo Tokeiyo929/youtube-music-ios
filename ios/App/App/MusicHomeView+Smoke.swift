@@ -1503,9 +1503,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runSearchHistoryClearGateProbe() }
         }, downloadQueueClearProbe: {
             // 290-download-queue-clear-gate (feat 290 清空下载队列二次确认) 尾窗:
-            // 289 承接链尾, finishSmoke 单点兜底随本窗 (队列域纯本地窗, 零网络腿)。
+            // finishSmoke 已移交 291 窗 (摘调用不是写注释, fa90ceb 判例)。
             print("HARNESS downloadQueueClearProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDownloadQueueClearGateProbe() }
+        }, downloadFailureRetryProbe: {
+            // 291-download-failure-retry (feat 291 下载失败清单与重试) 尾窗:
+            // 290 承接链尾, finishSmoke 单点兜底随本窗 (队列域纯本地窗, 零网络腿)。
+            print("HARNESS downloadFailureRetryProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDownloadFailureRetryProbe() }
         })
     }
 
@@ -11902,7 +11907,102 @@ extension MusicHomeView {
         print("HARNESS downloadQueueClearProbe probe: restored rows=\(player.downloadQueue.count) ok=\(restored)"); fflush(stdout)
         player.note("download queue clear gate restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "290-download-queue-clear-gate-restored")
-        // 链尾 finishSmoke: 单点兜底随本窗 (289 移交至此)。
+        // 链尾移交 291: finishSmoke 单点随 291 尾窗 (fa90ceb 判例——只写
+        // 注释不摘调用会抢跑杀链)。
+    }
+
+    /// 290 窗同构换失败重试域: 291 下载失败清单与重试。域住在 model
+    /// downloadFailures (291 会话级落账), 免 UI 腿免网络腿——种子 bvid
+    /// "0" 合成行零挂载, 且重试前先 setDownloadQueuePaused(true) 门住
+    /// 排水腿 (retryFailedDownloads 会踢 startSmartDownloadsIfAllowed,
+    /// 暂停旗使 guard 零声息返回, 队列计数照样推进 = 建设性回队判据),
+    /// 还原走 smokeSeedDownloadQueue([]) 复位暂停旗。三拍: 拍1 种 3 行
+    /// 失败清单存活; 拍2 单条重试 1 行回队清单剩 2; 拍3 重试全部清单
+    /// 清空队列 3 行。种子全合成 ASCII。
+    func runDownloadFailureRetryProbe() async {
+        print("HARNESS downloadFailureRetryProbe: waiting for 290 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("290-download-queue-clear-gate-restored", retries: 7200) { cont.resume() }
+        }
+        // 跨 launch 残留净化 (probeSortSet/290 同构): 清单/队列/闸旗全净零。
+        player.smokeSeedDownloadFailures([])
+        player.smokeSeedDownloadQueue([])
+        player.pendingDownloadQueueClear = false
+        // 门住排水腿: 重试回队会踢排水循环, 暂停旗使其零声息返回。
+        player.setDownloadQueuePaused(true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let base = DemoTrack.bilibiliSample
+        let failTitles = ["dfailone", "dfailtwo", "dfailthree"]
+        let seedRows: [DemoTrack] = (1...3).map { i in
+            let title = failTitles[i - 1]
+            return DemoTrack(title: title,
+                      artist: base.artist,
+                      artworkURL: base.artworkURL,
+                      lyrics: base.lyrics,
+                      bilibiliURL: base.bilibiliURL,
+                      bvid: "0", cid: UInt64(i),
+                      duration: base.duration,
+                      version: base.version,
+                      lyricsTranslation: base.lyricsTranslation)
+        }
+        player.smokeSeedDownloadFailures(seedRows)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let seededCount = player.downloadFailures.count
+        guard seededCount == 3 else {
+            // Parking contract (72 同构): a degenerate seed still owes the
+            // restored marker and, as chain tail, the finalizer.
+            player.smokeSeedDownloadFailures([])
+            player.smokeSeedDownloadQueue([])
+            player.note("download failure retry probe seed short rows=\(seededCount)")
+            print("HARNESS downloadFailureRetryProbe: seed short=\(seededCount), parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "291-download-failure-retry")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("291-download-failure-retry") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "291-download-failure-retry-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 失败清单 3 行存活, 队列空。
+        let seeded = player.downloadFailures.count == 3 && player.downloadQueue.isEmpty
+        print("HARNESS downloadFailureRetryProbe probe: seed fails=\(player.downloadFailures.count) queue=\(player.downloadQueue.count) ok=\(seeded), writing marker"); fflush(stdout)
+        player.note("download failure retry seed ok=" + String(seeded))
+        TestHarness.writeMarker(mode: "smoke", name: "291-download-failure-retry")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("291-download-failure-retry") { cont.resume() }
+        }
+        // 拍2: 单条重试——1 行回队 (暂停旗门住真下载), 清单剩 2。
+        let first = player.downloadFailures[0]
+        player.retryFailedDownload(first)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let singleOk = player.downloadQueue.count == 1 && player.downloadFailures.count == 2
+        print("HARNESS downloadFailureRetryProbe probe: single queue=\(player.downloadQueue.count) fails=\(player.downloadFailures.count) ok=\(singleOk), writing marker"); fflush(stdout)
+        player.note("download failure retry single ok=" + String(singleOk))
+        TestHarness.writeMarker(mode: "smoke", name: "291-download-failure-retry-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("291-download-failure-retry-2") { cont.resume() }
+        }
+        // 拍3: 重试全部——清单清空, 队列 3 行 (单条拍那行已有着落被摘)。
+        player.retryFailedDownloads()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let allOk = player.downloadFailures.isEmpty && player.downloadQueue.count == 3
+        print("HARNESS downloadFailureRetryProbe probe: all fails=\(player.downloadFailures.count) queue=\(player.downloadQueue.count) ok=\(allOk), writing marker"); fflush(stdout)
+        player.note("download failure retry all ok=" + String(allOk))
+        TestHarness.writeMarker(mode: "smoke", name: "291-download-failure-retry-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("291-download-failure-retry-3") { cont.resume() }
+        }
+        // 还原净零: 清单空集 + 空队列 smokeSeed 幂等收尾 (复位暂停旗);
+        // 本窗零 UI 腿无需关页。收窗 → -restored marker + 链尾 finishSmoke
+        // 单点 (290 移交至此)。
+        player.smokeSeedDownloadFailures([])
+        player.smokeSeedDownloadQueue([])
+        let restored = player.downloadFailures.isEmpty && player.downloadQueue.isEmpty
+        print("HARNESS downloadFailureRetryProbe probe: restored fails=\(player.downloadFailures.count) queue=\(player.downloadQueue.count) ok=\(restored)"); fflush(stdout)
+        player.note("download failure retry restored ok=" + String(restored))
+        TestHarness.writeMarker(mode: "smoke", name: "291-download-failure-retry-restored")
+        // 链尾 finishSmoke: 单点兜底随本窗 (290 移交至此)。
         TestHarness.finishSmoke()
     }
 

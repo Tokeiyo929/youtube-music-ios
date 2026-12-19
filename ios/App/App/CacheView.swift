@@ -94,6 +94,46 @@ struct CacheView: View {
                         Text("左滑取消单条排队;暂停只停在队列,不影响正在下载的曲目。")
                     }
                 }
+                // feat 291 下载失败清单与重试: 排水腿/批下载真实失败的落账面。
+                // 重试是建设性动作 (回队重下), 与清空/取消的破坏面不同, 不走
+                // 确认闸; 已有着落 (排队/落盘/在途) 的条目重试时一并摘出清单。
+                if !player.downloadFailures.isEmpty {
+                    Section {
+                        ForEach(player.downloadFailures, id: \.mediaID) { track in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(player.displayName(for: track))
+                                        .lineLimit(2)
+                                    Text(track.artist.isEmpty ? track.bvid : track.artist)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                Text("下载失败")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 44)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button {
+                                    player.retryFailedDownload(track)
+                                } label: {
+                                    Label("重新排队", systemImage: "arrow.clockwise")
+                                }
+                                .tint(.blue)
+                            }
+                        }
+                        Button {
+                            player.retryFailedDownloads()
+                        } label: {
+                            Label("重试全部", systemImage: "arrow.clockwise")
+                        }
+                    } header: {
+                        Text("下载失败")
+                    } footer: {
+                        Text("失败条目左滑可重新排队;重试时已在队列或已缓存的条目会自动移出。")
+                    }
+                }
                 Section {
                     Picker("缓存上限", selection: Binding(
                         get: { player.cacheQuotaChoice },
