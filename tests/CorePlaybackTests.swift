@@ -646,6 +646,11 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistCoverStore.all(defaults: defaults).count == 2, "renaming a coverless playlist is a no-op")
         LocalPlaylistCoverStore.clearAll(defaults: defaults)
         precondition(LocalPlaylistCoverStore.all(defaults: defaults).isEmpty, "clearAll empties the table")
+        let caches = URL(fileURLWithPath: "/tmp/cache-sandbox", isDirectory: true)
+        let coverURL = LocalPlaylistCoverStore.photoCoverFileURL(in: caches, uuid: "abc-123")
+        precondition(coverURL == caches.appendingPathComponent("playlist-covers", isDirectory: true).appendingPathComponent("abc-123.png"), "photo cover lands under playlist-covers/<uuid>.png")
+        precondition(coverURL.lastPathComponent == "abc-123.png" && coverURL.deletingLastPathComponent().lastPathComponent == "playlist-covers", "the folder is playlist-covers and the file keeps the uuid")
+        precondition(LocalPlaylistCoverStore.photoCoverFileURL(in: caches, uuid: "def-456") != coverURL, "a second uuid gets its own path")
     }
 
     /// feat 257 LocalPlaylistSortStore: the per-playlist sort menu's memory

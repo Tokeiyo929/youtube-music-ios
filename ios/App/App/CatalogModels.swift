@@ -908,6 +908,13 @@ enum LocalPlaylistCoverStore {
     static func clearAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
     }
+
+    /// feat 316: 相册封面落盘路径——Caches/playlist-covers/<uuid>.png。
+    /// 纯路径派生, 写盘与 UIImage 解码留 UI 侧。
+    static func photoCoverFileURL(in caches: URL, uuid: String) -> URL {
+        caches.appendingPathComponent("playlist-covers", isDirectory: true)
+            .appendingPathComponent("\(uuid).png")
+    }
 }
 
 /// 歌单排序键的按歌单持久化（feat 257，YouTube Music 歌单页「排序方式」

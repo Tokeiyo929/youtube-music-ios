@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import PhotosUI
 
 struct PlaylistsView: View {
     @Environment(MusicPlayerModel.self) private var player
@@ -174,6 +176,9 @@ private struct PlaylistRow: View {
     @State private var renameDraft = ""
     @State private var isEditingCover = false
     @State private var coverDraft = ""
+    // feat 316 相册封面: PhotosPicker 呈现旗 + 选中项, 同行本地族。
+    @State private var isPhotoPicking = false
+    @State private var photoItem: PhotosPickerItem?
     @State private var isMerging = false
     // feat 80's row-local group prompt: 新建分组 uses the same alert
     // shape as the rename prompt so the queue List carries zero extra
@@ -235,6 +240,8 @@ private struct PlaylistRow: View {
                 coverDraft = player.playlistCovers[name] ?? ""
                 isEditingCover = true
             }
+            // feat 316: 相册图源走同一封面管道, 与 URL 版并列为姊妹行。
+            Button("从相册选封面") { isPhotoPicking = true }
             if player.playlistCovers[name] != nil {
                 Button("恢复默认封面") { player.removePlaylistCover(for: name) }
             }
@@ -378,6 +385,39 @@ private struct PlaylistRow: View {
         } message: {
             Text(PlaybackState.FavUnsubscribePrompt.confirmMessage())
         }
+        // feat 316 相册封面: PhotosPicker 选图 → PNG 落 Caches → 复用 68
+        // 的 file:// 封面管道 (ArtworkImageLoader isFileURL 腿既有)。
+        .photosPicker(isPresented: $isPhotoPicking, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            photoItem = nil
+            Task { await applyPhotoCover(item) }
+        }
+    }
+
+    /// feat 316: 相册图 → PNG 落 Caches/playlist-covers/<uuid>.png →
+    /// 复用 68 的 setPlaylistCover file:// 管道。读图/写盘失败给人话
+    /// toast, 不落半张封面。
+    private func applyPhotoCover(_ item: PhotosPickerItem) async {
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let image = UIImage(data: data),
+              let png = image.pngData() else {
+            player.showAppendToast("相册封面读取失败")
+            return
+        }
+        let file = LocalPlaylistCoverStore.photoCoverFileURL(
+            in: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0],
+            uuid: UUID().uuidString)
+        do {
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try png.write(to: file)
+        } catch {
+            player.showAppendToast("相册封面读取失败")
+            return
+        }
+        player.setPlaylistCover("file://" + file.path, for: name)
+        player.showAppendToast("已设置相册封面")
     }
 }
 
