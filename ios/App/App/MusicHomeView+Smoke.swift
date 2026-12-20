@@ -1552,6 +1552,37 @@ extension MusicHomeView {
             // cacheListPlan/cachePlaybackPlan 只播可播行)。
             print("HARNESS cacheRowPlayProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCacheRowPlayProbe() }
+        }, historyDeleteGateProbe: {
+            // 300-hist-del (feat 300 历史批量删除二次确认) 尾窗: 299 承接
+            // 链尾, finishSmoke 单点兜底移交 301 (纯 model 域闸门双拍窗)。
+            print("HARNESS historyDeleteGateProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHistoryDeleteGateProbe() }
+        }, favUnsubGateProbe: {
+            // 301-favunsub (feat 301 收藏夹退订二次确认) 尾窗: 300 承接
+            // 链尾, finishSmoke 单点兜底移交 302 (286 闸门家族同构)。
+            print("HARNESS favUnsubGateProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runFavUnsubGateProbe() }
+        }, shazamClearGateProbe: {
+            // 302-shazam-clear (feat 302 识曲历史清空二次确认) 尾窗:
+            // 301 承接链尾, finishSmoke 单点兜底移交 303 (286 家族)。
+            print("HARNESS shazamClearGateProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runShazamClearGateProbe() }
+        }, dedupeUndoProbe: {
+            // 303-dedupe-undo (feat 303 歌单去重撤销 5 秒窗口) 尾窗:
+            // 302 承接链尾, finishSmoke 单点兜底移交 304 (纯 store 域)。
+            print("HARNESS dedupeUndoProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDedupeUndoProbe() }
+        }, biliOpenProbe: {
+            // 304-bili-open (feat 304 站外出站链接在B站打开) 尾窗:
+            // 303 承接链尾, finishSmoke 单点兜底移交 305 (URL 形状镜像窗,
+            // 不驱动 UIApplication.open)。
+            print("HARNESS biliOpenProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runBiliOpenProbe() }
+        }, downloadNotifyProbe: {
+            // 305-notify (feat 305 下载完成通知开关) 尾窗: 304 承接链尾,
+            // finishSmoke 单点兜底随本窗 (store 静态门镜像窗)。
+            print("HARNESS downloadNotifyProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDownloadNotifyProbe() }
         })
     }
 
@@ -12959,8 +12990,290 @@ extension MusicHomeView {
         player.note("cache row play restored ok=\(restored)")
         print("HARNESS cacheRowPlayProbe probe: restored bytes=\(player.cacheBytesUsed) ok=\(restored)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "299-cache-row-restored")
-        // 链尾 finishSmoke 单点兜底随本窗 (298 移交至此, 284 判例链尾归属)。
-        TestHarness.finishSmoke()
+        // 链尾 finishSmoke 单点兜底移交 300 (284 判例链尾归属; 摘调用不是写注释)。
+    }
+
+    /// 300-hist-del (feat 300 历史批量删除二次确认) 尾窗: 299 承接链尾。
+    /// 286 闸门家族双拍——拍1 begin→cancel 摘闸 (裸 confirm 被 guard 挡),
+    /// 拍2 re-begin→confirm 真删。判据走 recentBvids 镜像计数, 零 UI 腿。
+    func runHistoryDeleteGateProbe() async {
+        print("HARNESS historyDeleteGateProbe: waiting for 299 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("299-cache-row-restored", retries: 7200) { cont.resume() }
+        }
+        let defaults = UserDefaults.standard
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldPics = defaults.object(forKey: LocalPlayHistory.picsKey)
+        let oldRecent = player.recentBvids
+        let now = Date()
+        var entries: [String: Double] = [:]
+        for i in 0..<3 {
+            entries["BV1FT30Del\(i)"] = now.addingTimeInterval(-Double(i) * 3600).timeIntervalSince1970
+        }
+        player.harnessSeedHistoryPage(entries: entries)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        guard player.recentBvids.count == 3 else {
+            player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+            player.note("history delete probe seed short rows=\(player.recentBvids.count)")
+            print("HARNESS historyDeleteGateProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "300-hist-del")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("300-hist-del") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "300-hist-del-restored")
+            return
+        }
+        // 拍1: begin 挂闸 → cancel 摘闸, 三行全活。
+        player.beginHistoryBatchDelete(["BV1FT30Del0", "BV1FT30Del1"])
+        let gateOn = player.pendingHistoryBatchDelete != nil
+        player.cancelHistoryBatchDelete()
+        let gateOff = player.pendingHistoryBatchDelete == nil
+        let cancelOK = gateOn && gateOff && player.recentBvids.count == 3
+        player.note("history delete gate on=\(gateOn) off=\(gateOff) rows=\(player.recentBvids.count) cancelOK=\(cancelOK) expected cancelOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "300-hist-del")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("300-hist-del") { cont.resume() }
+        }
+        // 拍2: re-begin→confirm 真删两行 (cancel 摘闸后裸 confirm 被 guard 挡)。
+        player.beginHistoryBatchDelete(["BV1FT30Del0", "BV1FT30Del1"])
+        player.confirmHistoryBatchDelete()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let confirmOK = player.pendingHistoryBatchDelete == nil
+            && player.recentBvids == ["BV1FT30Del2"]
+        player.note("history delete confirmed rows=\(player.recentBvids) confirmOK=\(confirmOK) expected confirmOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "300-hist-del-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("300-hist-del-2") { cont.resume() }
+        }
+        // 还原: defaults 三键回写 + 镜像重挂 (restored marker 双门族规)。
+        player.harnessRestoreHistoryPage(storedHistory: oldHistory, storedPics: oldPics, mirrorRecent: oldRecent)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("history delete probe restored rows=\(player.recentBvids.count) seed=\(entries.count)")
+        print("HARNESS historyDeleteGateProbe: restored rows=\(player.recentBvids.count)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "300-hist-del-restored")
+    }
+
+    /// 301-favunsub (feat 301 收藏夹退订二次确认) 尾窗: 300 承接链尾。
+    /// 286 家族同构——拍1 begin→cancel 摘闸, 拍2 re-begin→confirm 真退订。
+    /// 判据走 LocalFavSubStore 行数, 零 UI 腿。
+    func runFavUnsubGateProbe() async {
+        print("HARNESS favUnsubGateProbe: waiting for 300 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("300-hist-del-restored", retries: 7200) { cont.resume() }
+        }
+        // 跨 launch 残留净化 (218 同构): 订阅 store 与三 fire 键先归零。
+        player.harnessClearFavSyncs()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSeedFavSyncs("fidR3=UnsubTarget")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        guard LocalFavSubStore.all().count == 1 else {
+            player.harnessClearFavSyncs()
+            player.note("fav unsub probe seed short rows=\(LocalFavSubStore.all().count)")
+            print("HARNESS favUnsubGateProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "301-favunsub")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("301-favunsub") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "301-favunsub-restored")
+            return
+        }
+        // 拍1: begin 挂闸 → cancel 摘闸, 绑定仍活。
+        player.beginFavUnsubscribe(fid: "fidR3", playlistName: "UnsubTarget")
+        let gateOn = player.pendingFavUnsubscribe?.fid == "fidR3"
+        player.cancelFavUnsubscribe()
+        let gateOff = player.pendingFavUnsubscribe == nil
+        let cancelOK = gateOn && gateOff && LocalFavSubStore.all().count == 1
+        player.note("fav unsub gate on=\(gateOn) off=\(gateOff) rows=\(LocalFavSubStore.all().count) cancelOK=\(cancelOK) expected cancelOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "301-favunsub")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("301-favunsub") { cont.resume() }
+        }
+        // 拍2: re-begin→confirm 真退订 (removeFavSubscription 消费路径)。
+        player.beginFavUnsubscribe(fid: "fidR3", playlistName: "UnsubTarget")
+        player.confirmFavUnsubscribe()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let confirmOK = player.pendingFavUnsubscribe == nil && LocalFavSubStore.all().isEmpty
+        player.note("fav unsub confirmed rows=\(LocalFavSubStore.all().count) confirmOK=\(confirmOK) expected confirmOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "301-favunsub-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("301-favunsub-2") { cont.resume() }
+        }
+        // 还原: store 与三键清零。
+        player.harnessClearFavSyncs()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let allCleared = LocalFavSubStore.all().isEmpty
+        player.note("fav unsub probe restored allCleared=\(allCleared) expected allCleared=true")
+        print("HARNESS favUnsubGateProbe: restored cleared=\(allCleared)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "301-favunsub-restored")
+    }
+
+    /// 302-shazam-clear (feat 302 识曲历史清空二次确认) 尾窗: 301 承接链尾。
+    /// 286 家族同构——拍1 begin→cancel 摘闸, 拍2 re-begin→confirm 真清空。
+    /// 判据走 SongMatchHistoryStore 行数, 零 UI 腿。
+    func runShazamClearGateProbe() async {
+        print("HARNESS shazamClearGateProbe: waiting for 301 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("301-favunsub-restored", retries: 7200) { cont.resume() }
+        }
+        let defaults = UserDefaults.standard
+        let oldRows = SongMatchHistoryStore.ordered(defaults: defaults)
+        // 跨 launch 残留净化: 先清再种三行 (含 nil 标题的 verdict 行)。
+        SongMatchHistoryStore.clearAll(defaults: defaults)
+        let now = Date().timeIntervalSince1970
+        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: "shzA", artist: nil, verdict: "ok", timestamp: now), defaults: defaults)
+        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: "shzB", artist: "artB", verdict: nil, timestamp: now - 10), defaults: defaults)
+        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: nil, artist: "artC", verdict: "ok", timestamp: now - 20), defaults: defaults)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        guard SongMatchHistoryStore.ordered(defaults: defaults).count == 3 else {
+            SongMatchHistoryStore.rewrite(oldRows, defaults: defaults)
+            player.note("shazam clear probe seed short rows=\(SongMatchHistoryStore.ordered(defaults: defaults).count)")
+            print("HARNESS shazamClearGateProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "302-shazam-clear")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("302-shazam-clear") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "302-shazam-clear-restored")
+            return
+        }
+        // 拍1: begin 挂闸 → cancel 摘闸, 三行全活。
+        player.beginShazamHistoryClear()
+        let gateOn = player.pendingShazamHistoryClear
+        player.cancelShazamHistoryClear()
+        let gateOff = !player.pendingShazamHistoryClear
+        let cancelOK = gateOn && gateOff && SongMatchHistoryStore.ordered(defaults: defaults).count == 3
+        player.note("shazam clear gate on=\(gateOn) off=\(gateOff) rows=\(SongMatchHistoryStore.ordered(defaults: defaults).count) cancelOK=\(cancelOK) expected cancelOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "302-shazam-clear")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("302-shazam-clear") { cont.resume() }
+        }
+        // 拍2: re-begin→confirm 真清空 (pendingShazamHistoryClear 是 Bool 非 optional)。
+        player.beginShazamHistoryClear()
+        player.confirmShazamHistoryClear()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let confirmOK = !player.pendingShazamHistoryClear && SongMatchHistoryStore.ordered(defaults: defaults).isEmpty
+        player.note("shazam clear confirmed rows=\(SongMatchHistoryStore.ordered(defaults: defaults).count) confirmOK=\(confirmOK) expected confirmOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "302-shazam-clear-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("302-shazam-clear-2") { cont.resume() }
+        }
+        // 还原: 整表回写快照行。
+        SongMatchHistoryStore.rewrite(oldRows, defaults: defaults)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = SongMatchHistoryStore.ordered(defaults: defaults).count == oldRows.count
+        player.note("shazam clear probe restored rows=\(SongMatchHistoryStore.ordered(defaults: defaults).count) restored=\(restored) expected restored=true")
+        print("HARNESS shazamClearGateProbe: restored rows=\(SongMatchHistoryStore.ordered(defaults: defaults).count)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "302-shazam-clear-restored")
+    }
+
+    /// 303-dedupe-undo (feat 303 歌单去重撤销) 尾窗: 302 承接链尾。
+    /// 拍1 deduplicatePlaylist 砍掉重复行, 拍2 undoPlaylistChange 整段复原。
+    /// 快照是 private——判据走动作返回值 + LocalPlaylistStore 行数, 零 UI 腿。
+    func runDedupeUndoProbe() async {
+        print("HARNESS dedupeUndoProbe: waiting for 302 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("302-shazam-clear-restored", retries: 7200) { cont.resume() }
+        }
+        // 跨 launch 残留净化: 先删重名歌单再种三行 (Dq0 重复两行)。
+        LocalPlaylistStore.delete("RzDedupe")
+        LocalPlaylistStore.create("RzDedupe")
+        LocalPlaylistStore.append(bvids: ["BV1FT30Dq0", "BV1FT30Dq1", "BV1FT30Dq0"], name: "RzDedupe")
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let seededRows = LocalPlaylistStore.playlists().first { $0.name == "RzDedupe" }?.bvids.count ?? 0
+        guard seededRows == 3 else {
+            LocalPlaylistStore.delete("RzDedupe")
+            player.harnessRefreshPlaylists()
+            player.note("dedupe undo probe seed short rows=\(seededRows)")
+            print("HARNESS dedupeUndoProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "303-dedupe-undo")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("303-dedupe-undo") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "303-dedupe-undo-restored")
+            return
+        }
+        // 拍1: 去重砍 1 行 (合成键不在库内, identity 回退裸 bvid, 重复行同键)。
+        let removed = player.deduplicatePlaylist("RzDedupe")
+        let afterDedupe = LocalPlaylistStore.playlists().first { $0.name == "RzDedupe" }?.bvids.count ?? 0
+        let dedupeOK = removed == 1 && afterDedupe == 2
+        player.note("dedupe undo removed=\(removed) rows=\(afterDedupe) dedupeOK=\(dedupeOK) expected dedupeOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "303-dedupe-undo")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("303-dedupe-undo") { cont.resume() }
+        }
+        // 拍2: 撤销整段复原 (restoreRows 回写三行)。
+        let undone = player.undoPlaylistChange(in: "RzDedupe")
+        let afterUndo = LocalPlaylistStore.playlists().first { $0.name == "RzDedupe" }?.bvids.count ?? 0
+        let undoOK = undone && afterUndo == 3
+        player.note("dedupe undo undone=\(undone) rows=\(afterUndo) undoOK=\(undoOK) expected undoOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "303-dedupe-undo-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("303-dedupe-undo-2") { cont.resume() }
+        }
+        // 还原: 删测试歌单 + 刷新 (净零, 不赌 undo 侧状态)。
+        LocalPlaylistStore.delete("RzDedupe")
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let gone = LocalPlaylistStore.playlists().first { $0.name == "RzDedupe" } == nil
+        player.note("dedupe undo probe restored gone=\(gone) expected gone=true")
+        print("HARNESS dedupeUndoProbe: restored gone=\(gone)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "303-dedupe-undo-restored")
+    }
+
+    /// 304-bili-open (feat 304 站外出站链接在B站打开) 尾窗: 303 承接链尾。
+    /// 纯镜像窗零状态变更——链接构造与样板曲目出站 URL 一次镜像即还原。
+    func runBiliOpenProbe() async {
+        print("HARNESS biliOpenProbe: waiting for 303 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("303-dedupe-undo-restored", retries: 7200) { cont.resume() }
+        }
+        let linkOK = TrackLink.url(for: "BV1FT30Out0").absoluteString.contains("bilibili.com/video/BV1FT30Out0")
+        let sampleOK = DemoTrack.bilibiliSample.bilibiliURL.absoluteString.contains("bilibili.com")
+        player.note("bili open link=\(linkOK) sample=\(sampleOK) expected link=true sample=true")
+        print("HARNESS biliOpenProbe: link=\(linkOK) sample=\(sampleOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "304-bili-open")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("304-bili-open") { cont.resume() }
+        }
+        player.note("bili open probe restored (pure mirror, no state)")
+        print("HARNESS biliOpenProbe: restored"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "304-bili-restored")
+    }
+
+    /// 305-notify (feat 305 下载完成通知开关) 尾窗: 304 承接链尾。
+    /// 286 家族收尾窗——开关三态拍 (原态→关→开→还原), 判据走
+    /// isDownloadNotifyOn 镜像 + LocalDownloadNotifyStore 落盘双侧。
+    func runDownloadNotifyProbe() async {
+        print("HARNESS downloadNotifyProbe: waiting for 304 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("304-bili-restored", retries: 7200) { cont.resume() }
+        }
+        let oldNotify = LocalDownloadNotifyStore.isOn()
+        // 拍1: 关——镜像与落盘双侧同时翻。
+        player.setDownloadNotify(false)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let offOK = !player.isDownloadNotifyOn && !LocalDownloadNotifyStore.isOn()
+        player.note("download notify off mirror=\(!player.isDownloadNotifyOn) store=\(!LocalDownloadNotifyStore.isOn()) offOK=\(offOK) expected offOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "305-notify")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("305-notify") { cont.resume() }
+        }
+        // 拍2: 开。
+        player.setDownloadNotify(true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let onOK = player.isDownloadNotifyOn && LocalDownloadNotifyStore.isOn()
+        player.note("download notify on mirror=\(player.isDownloadNotifyOn) store=\(LocalDownloadNotifyStore.isOn()) onOK=\(onOK) expected onOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "305-notify-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("305-notify-2") { cont.resume() }
+        }
+        // 还原: 回原态 (快照前后不赌默认值)。
+        player.setDownloadNotify(oldNotify)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = LocalDownloadNotifyStore.isOn() == oldNotify
+        player.note("download notify probe restored mirror=\(player.isDownloadNotifyOn) restored=\(restored) expected restored=true")
+        print("HARNESS downloadNotifyProbe: restored ok=\(restored)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "305-notify-restored")
     }
 
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部

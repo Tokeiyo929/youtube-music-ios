@@ -347,6 +347,9 @@ final class MusicPlayerModel {
     /// feat 167 触感反馈开关 (LocalHapticsPrefStore 持久化, 默认开)。
     /// Haptics 动作位静态门读同一存储, 模型态只承载设置面呈现。
     private(set) var isHapticsOn = LocalHapticsPrefStore.isOn()
+    /// feat 305 下载完成通知开关 (LocalDownloadNotifyStore 持久化, 默认开)。
+    /// DownloadNotifier.post 静态门读同一存储, 模型态只承载设置面呈现。
+    private(set) var isDownloadNotifyOn = LocalDownloadNotifyStore.isOn()
     private(set) var libraryTracks: [DemoTrack] = []
     @ObservationIgnored private var libraryOffsets: [DemoTrack.MediaID: Int] = [:]
 
@@ -1663,9 +1666,19 @@ final class MusicPlayerModel {
     /// valid.
     @discardableResult
     func deduplicatePlaylist(_ name: String) -> Int {
+        let before = playlistKeys(name)
         let removed = LocalPlaylistStore.deduplicate(name, identity: playlistIdentity)
         refreshPlaylists()
         note("playlist \(name) deduplicated -\(removed)")
+        if removed > 0, !before.isEmpty {
+            // feat 303: same undo pill as 251, deduped shape. The keys
+            // set holds exactly the duplicated identities (keep-first),
+            // so the offer gate's playlistDedupeEligible can verify the
+            // surviving shape and the write-back replays `before`.
+            let keys = PlaybackState.playlistDedupeRemovedKeys(before: before, identity: playlistIdentity)
+            let message = PlaybackState.playlistDedupeToast(removed: removed)
+            playlistUndoSnapshot = PlaylistUndo(message: message, name: name, rows: before, removed: keys, deduped: true)
+        }
         return removed
     }
 
@@ -3069,6 +3082,10 @@ final class MusicPlayerModel {
         fileprivate let name: String
         fileprivate let rows: [String]
         fileprivate let removed: Set<String>
+        /// feat 303: 去重形状旗——removed 键保首删尾 (playlistDedupeEligible
+        /// 门) 而非 251 的全删 (playlistUndoEligible 门)。var+默认值：带默认
+        /// 值的 let 不进 memberwise init，新构造点会炸。
+        fileprivate var deduped: Bool = false
     }
 
     // Same 5-second window as the queue undo; closing and reopening the
@@ -3094,7 +3111,7 @@ final class MusicPlayerModel {
     func playlistUndoOffer(for name: String) -> PlaylistUndo? {
         guard let undo = playlistUndoSnapshot, undo.name == name,
               let current = playlists.first(where: { $0.name == undo.name })?.bvids,
-              PlaybackState.playlistUndoEligible(current: current, before: undo.rows, removed: undo.removed)
+              PlaybackState.playlistUndoOfferEligible(current: current, before: undo.rows, removed: undo.removed, deduped: undo.deduped)
         else { return nil }
         return undo
     }
@@ -4067,6 +4084,85 @@ final class MusicPlayerModel {
         clearDownloadQueue()
     }
 
+    // MARK: History batch-delete confirmation (feat 300)
+
+    /// feat 300 历史批量删除二次确认：挂起待删的选中 bvid 集 (284 pending
+    /// 闸同范式，数组型与 287 的名字型同形)。生产唯一入口是历史页多选条
+    /// 的「删除」——一键毁掉全部选中行的最近播放记录，而同域的「清除最近
+    /// 播放」早已挂闸 (286)——破坏梯度倒挂。挂在 model 而非视图本地，烟测
+    /// 探针可直驱同一闸门；闸携带选中集，批量删除本体一行不复制。
+    var pendingHistoryBatchDelete: [String]?
+
+    func beginHistoryBatchDelete(_ bvids: [String]) {
+        pendingHistoryBatchDelete = bvids
+    }
+
+    func cancelHistoryBatchDelete() {
+        pendingHistoryBatchDelete = nil
+    }
+
+    /// 确认执行：先摘闸再删 (284 判例: confirm 先摘闸, 弹窗随 isPresented
+    /// 消失, 真删除随后)。removePlayHistoryBatch 本体一字不动，只换触发点
+    /// ——最小化行为改动面。
+    func confirmHistoryBatchDelete() {
+        guard let bvids = pendingHistoryBatchDelete, !bvids.isEmpty else { return }
+        pendingHistoryBatchDelete = nil
+        removePlayHistoryBatch(bvids)
+    }
+
+    // MARK: Fav unsubscribe confirmation (feat 301)
+
+    /// feat 301 收藏夹退订二次确认：挂起待退订的 fid (284 pending 闸同范式，
+    /// struct 型与 292 的 MergeDeleteGate 同形——闸携带 fid+歌单名，弹窗标题
+    /// 能回显退的是哪份同步)。生产入口有两个同门 (订阅页行侧滑 + 歌单菜单
+    /// 取消订阅行)——退订即级联瓦解 (解绑+清除盖戳，重订阅要重新配对)，
+    /// 而同族的删歌单/删分组早已挂闸 (287/288)——破坏梯度倒挂。挂在
+    /// model 而非视图本地，烟测探针可直驱同一闸门。
+    var pendingFavUnsubscribe: PlaybackState.FavUnsubscribeGate?
+
+    func beginFavUnsubscribe(fid: String, playlistName: String) {
+        pendingFavUnsubscribe = PlaybackState.FavUnsubscribeGate(fid: fid, playlistName: playlistName)
+    }
+
+    func cancelFavUnsubscribe() {
+        pendingFavUnsubscribe = nil
+    }
+
+    /// 确认执行：先摘闸再退订 (284 判例: confirm 先摘闸, 弹窗随 isPresented
+    /// 消失, 真退订随后)。removeFavSubscription 本体一字不动，只换触发点
+    /// ——最小化行为改动面。
+    func confirmFavUnsubscribe() {
+        guard let gate = pendingFavUnsubscribe else { return }
+        pendingFavUnsubscribe = nil
+        removeFavSubscription(fid: gate.fid)
+    }
+
+    // MARK: Shazam history clear confirmation (feat 302)
+
+    /// feat 302 识曲历史清空二次确认：挂起待执行的识曲历史清空 (284 pending
+    /// 闸同范式，Bool 型与 286/289 同形，只是这个域住在 SongMatchHistoryStore
+    /// 静态 store，闸仍挂 model 供探针直驱)。生产唯一入口是识曲历史 sheet
+    /// 底部的「清空」——一键清空整段识曲记录，而更轻的单条滑动只删选中的
+    /// 一条——破坏梯度倒挂。
+    var pendingShazamHistoryClear = false
+
+    func beginShazamHistoryClear() {
+        pendingShazamHistoryClear = true
+    }
+
+    func cancelShazamHistoryClear() {
+        pendingShazamHistoryClear = false
+    }
+
+    /// 确认执行：先摘闸再清史 (284 判例: confirm 先摘闸, 弹窗随 isPresented
+    /// 消失, 真清理随后)。清空本体 (SongMatchHistoryStore.clearAll) 一字不动，
+    /// 只换触发点——最小化行为改动面。
+    func confirmShazamHistoryClear() {
+        guard pendingShazamHistoryClear else { return }
+        pendingShazamHistoryClear = false
+        SongMatchHistoryStore.clearAll()
+    }
+
     // MARK: Cache orphans (feat 224)
 
     /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——
@@ -4693,6 +4789,15 @@ final class MusicPlayerModel {
         isHapticsOn = on
         LocalHapticsPrefStore.save(on)
         note(on ? "触感反馈开" : "触感反馈关")
+    }
+
+    /// feat 305 下载完成通知开关: 仅持久化。post 静态门在
+    /// DownloadNotifier (读同一存储), 关闭即刻静默, 无需逐调用点接线。
+    func setDownloadNotify(_ on: Bool) {
+        guard isDownloadNotifyOn != on else { return }
+        isDownloadNotifyOn = on
+        LocalDownloadNotifyStore.save(on)
+        note(on ? "下载完成通知开" : "下载完成通知关")
     }
 
     /// feat 272 耳机回连自动恢复开关: 仅持久化。四维门裁决在

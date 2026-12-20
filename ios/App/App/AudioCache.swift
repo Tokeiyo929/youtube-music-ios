@@ -217,6 +217,9 @@ private struct AudioMeasurement {
 enum DownloadNotifier {
     /// title 带默认值：既有调用侧（下载完成）零改动。
     static func post(body: String, title: String = "下载完成") {
+        // feat 305 静态首道门: 开关即关即静默, 与触感反馈 (167) 同语义,
+        // 逐调用点零接线。授权申请也一并跳过, 关闭时不打扰系统弹窗。
+        guard LocalDownloadNotifyStore.isOn() else { return }
         let center = UNUserNotificationCenter.current()
         Task {
             let granted = (try? await center.requestAuthorization(options: [.alert])) ?? false

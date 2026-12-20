@@ -78,8 +78,10 @@ struct HistoryPage: View {
                         .buttonStyle(.bordered)
                         .disabled(checked.isEmpty)
                         Button(role: .destructive) {
-                            player.removePlayHistoryBatch(checked)
-                            exitSelection()
+                            // feat 300 批量删除挂闸: 按钮只挂起闸, 真删除
+                            // 在确认键触发 (284 范式——同域清除最近播放早已
+                            // 挂闸, 批量行删除摩擦必须≥它)。确认前不退选择。
+                            player.beginHistoryBatchDelete(checked)
                         } label: {
                             Label("删除", systemImage: "trash")
                         }
@@ -90,6 +92,27 @@ struct HistoryPage: View {
                     .padding(.vertical, 8)
                     .background(.bar)
                 }
+            }
+            // feat 300 批量删除弹窗: isPresented 绑 pendingHistoryBatchDelete
+            // (286 弹窗同构), 取消经 cancelHistoryBatchDelete 回 nil, 选择
+            // 原样保留; 确认键真删除后退出选择。
+            .confirmationDialog(
+                Text(PlaybackState.HistoryBatchDeletePrompt.confirmTitle(count: checked.count)),
+                isPresented: Binding(
+                    get: { player.pendingHistoryBatchDelete != nil },
+                    set: { if !$0 { player.cancelHistoryBatchDelete() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(role: .destructive) {
+                    player.confirmHistoryBatchDelete()
+                    exitSelection()
+                } label: {
+                    Text(PlaybackState.HistoryBatchDeletePrompt.actionLabel())
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(PlaybackState.HistoryBatchDeletePrompt.confirmMessage())
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -127,7 +150,10 @@ struct HistoryPage: View {
             }
             .onChange(of: player.harnessHistoryBatchFire) { _, fire in
                 if fire, isSelecting {
-                    player.removePlayHistoryBatch(checked)
+                    // feat 300: 直驱腿走真闸 (begin+confirm 同刻)——批量
+                    // 删除本体只经闸门执行, 烟测与生产同门。
+                    player.beginHistoryBatchDelete(checked)
+                    player.confirmHistoryBatchDelete()
                     player.harnessHistoryBatchFire = false
                 }
             }

@@ -62,6 +62,7 @@ struct CorePlaybackTests {
         removalToastChecks()
         queueRemovalPlanChecks()
         playlistUndoEligibleChecks()
+        playlistDedupeUndoChecks()
         queuePlayNextPlanChecks()
         queueBatchMovePlanChecks()
         queueBatchMoveTopPlanChecks()
@@ -1948,6 +1949,53 @@ struct CorePlaybackTests {
         // Wording pin: the playlist domain names the removal site, unlike
         // the queue family's 已移出.
         precondition(PlaybackState.playlistRemoveToast(removed: 3) == "已从歌单移除 3 首", "the playlist removal toast names the site")
+    }
+
+    /// feat 303's dedupe undo: the keep-first gate, the removed-set
+    /// derivation and the two-shape dispatch. Expectations enumerate the
+    /// keep-first rule and the untouched-duplicate rule as separate pins
+    /// (the 63 mixed-key lesson), and one contrast pin proves the 251
+    /// full-delete gate disagrees with this one on the same input.
+    static func playlistDedupeUndoChecks() {
+        // Keep-first: the removed key's first sighting survives, every
+        // later one drops. The 251 gate on the same input demands the
+        // first sighting gone too — the two shapes disagree by design.
+        let before = ["a", "b", "a", "c"]
+        precondition(PlaybackState.playlistDedupeEligible(current: ["a", "b", "c"], before: before, removed: ["a"]), "the keep-first survivor projection passes the dedupe gate")
+        precondition(!PlaybackState.playlistUndoEligible(current: ["a", "b", "c"], before: before, removed: ["a"]), "the 251 full-delete gate disarms the same shape")
+        // Untouched keys keep their duplicate rows: the store never
+        // dedupes rows the plan did not name.
+        precondition(PlaybackState.playlistDedupeEligible(current: ["x", "x", "b"], before: ["x", "x", "b", "b"], removed: ["b"]), "duplicate rows of untouched keys survive whole")
+        // Any other edit breaks the shape the same way 251 does.
+        precondition(!PlaybackState.playlistDedupeEligible(current: ["c", "b", "a"], before: before, removed: ["a"]), "a reordered list disarms the dedupe undo")
+        precondition(!PlaybackState.playlistDedupeEligible(current: ["a", "b", "c", "d"], before: before, removed: ["a"]), "an appended row disarms the dedupe undo")
+        precondition(!PlaybackState.playlistDedupeEligible(current: ["b", "c"], before: before, removed: ["a"]), "deleting the kept sighting disarms the dedupe undo")
+
+        // The removed-set derivation: only duplicated identities, first
+        // sight survives, unresolvable keys are untouchable.
+        precondition(PlaybackState.playlistDedupeRemovedKeys(before: ["k1", "k2", "k1", "k3", "k2"], identity: { $0 }) == ["k1", "k2"], "only the later sightings of duplicated identities land in the set")
+        precondition(PlaybackState.playlistDedupeRemovedKeys(before: ["k1"], identity: { _ in nil as String? }).isEmpty, "a key without a resolvable identity is untouchable")
+
+        // The dispatch: the flag picks the gate, not the caller.
+        precondition(PlaybackState.playlistUndoOfferEligible(current: ["a", "b", "c"], before: before, removed: ["a"], deduped: true), "the deduped flag routes to the keep-first gate")
+        precondition(!PlaybackState.playlistUndoOfferEligible(current: ["a", "b", "c"], before: before, removed: ["a"], deduped: false), "the plain flag routes to the full-delete gate")
+
+        // Wording pin: the playlist domain keeps 移除 wording.
+        precondition(PlaybackState.playlistDedupeToast(removed: 2) == "去重完成：移除 2 首重复", "the dedupe toast names the removal count")
+
+        // Store round-trip: deduplicate keeps the first sighting, the
+        // undo writes the pre-dedupe rows back wholesale.
+        let suite = "coretest.playlistdedupe.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalPlaylistStore.create("晨读", defaults: defaults)
+        LocalPlaylistStore.append(bvids: ["A", "B", "A", "C"], name: "晨读", defaults: defaults)
+        precondition(LocalPlaylistStore.deduplicate("晨读", identity: { $0 }, defaults: defaults) == 1, "the dedupe drops one later sighting")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["A", "B", "C"], "the first sighting survives")
+        LocalPlaylistStore.restoreRows(["A", "B", "A", "C"], name: "晨读", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["A", "B", "A", "C"], "the undo writes the pre-dedupe rows back")
     }
 
     /// 206's batch play-next plan (PlaybackState.queuePlayNextPlan): the

@@ -999,6 +999,13 @@ struct QueueRow: View {
         } label: {
             Label("复制链接", systemImage: "link")
         }
+        // feat 304's outbound hop (the playlist row's peer): Safari takes
+        // the same URL 复制链接 already carries.
+        Button {
+            UIApplication.shared.open(item.bilibiliURL)
+        } label: {
+            Label("在B站打开", systemImage: "safari")
+        }
         // 复制进度链接 (feat 97, YTM's copy link at current time): the
         // playing row's clock rides the share link, so the recipient
         // lands mid-song; the paused/bare clock keeps the plain link.

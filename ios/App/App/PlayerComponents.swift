@@ -510,6 +510,11 @@ struct PlayerPreferencesView: View {
             // feat 221 智能下载: 点赞把行排进离线暖身 (182 引擎), 关掉
             // 则点赞停在收藏域。
             Toggle("智能下载点赞歌曲", isOn: $player.isSmartDownloadsOn)
+            // feat 305 下载完成通知: post 静态门读同一存储, 关闭即刻静默。
+            Toggle("下载完成通知", isOn: Binding(
+                get: { player.isDownloadNotifyOn },
+                set: { player.setDownloadNotify($0) }
+            ))
             LabeledContent("已缓存", value: StreamCache.formattedSize(player.cacheBytesUsed))
             Button("管理缓存") { destination = .cache }
         }

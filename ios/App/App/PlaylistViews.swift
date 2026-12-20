@@ -1321,6 +1321,14 @@ struct PlaylistDetailView: View {
                 } label: {
                     Label("多选", systemImage: "checkmark.circle")
                 }
+                // feat 304's outbound hop: the same TrackLink face the
+                // link-building side already uses — bvid URL, no cid, the
+                // web player picks the page itself.
+                Button {
+                    UIApplication.shared.open(TrackLink.url(for: item.mediaID.bvid))
+                } label: {
+                    Label("在B站打开", systemImage: "safari")
+                }
                 Button(role: .destructive) {
                     player.removePlaylistTracks(name: name, ids: [item.mediaID])
                 } label: {

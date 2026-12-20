@@ -403,6 +403,50 @@ struct PlaybackState {
         current == before.filter { !removed.contains($0) }
     }
 
+    /// feat 303 去重撤销的形状门: 与 251 的键集全删不同, 去重保首个出现
+    /// 删掉后面的 — removed 键在 before 里的第一次出现必须活下来。未删除
+    /// 键的重复行照旧全保留 (store 从不擅自去重)。重排/追加/二次改动同
+    /// 样落空。Pure so the core test layer pins it.
+    static func playlistDedupeEligible(current: [String], before: [String], removed: Set<String>) -> Bool {
+        var seen: Set<String> = []
+        var expected: [String] = []
+        for key in before {
+            if removed.contains(key) && !seen.insert(key).inserted { continue }
+            expected.append(key)
+        }
+        return current == expected
+    }
+
+    /// feat 303's removed set: exactly the keys whose identity already
+    /// appeared earlier in `before` — keep-first means the first sight
+    /// survives and every later sighting is dropped. Keys without a
+    /// resolvable identity are untouchable (the store skips them too).
+    /// Generic so the model can hand its MediaID resolver without
+    /// dragging DemoTrack into the pure layer.
+    static func playlistDedupeRemovedKeys<ID: Hashable>(before: [String], identity: (String) -> ID?) -> Set<String> {
+        var seen: Set<ID> = []
+        var removed: Set<String> = []
+        for key in before {
+            guard let id = identity(key) else { continue }
+            if !seen.insert(id).inserted { removed.insert(key) }
+        }
+        return removed
+    }
+
+    /// feat 303 去重撤销 pill 的措辞 (toast 文案与 pill message 同源, 251
+    /// 的 playlistRemoveToast 同族 — 歌单域说 移除, 不说 已移出)。
+    static func playlistDedupeToast(removed: Int) -> String {
+        "去重完成：移除 \(removed) 首重复"
+    }
+
+    /// 251 门与 303 门的调度: deduped 旗选门, 调用侧 (playlistUndoOffer)
+    /// 不感知形状。纯函数, 双门各自被 core 钉测。
+    static func playlistUndoOfferEligible(current: [String], before: [String], removed: Set<String>, deduped: Bool) -> Bool {
+        deduped
+            ? playlistDedupeEligible(current: current, before: before, removed: removed)
+            : playlistUndoEligible(current: current, before: before, removed: removed)
+    }
+
     /// feat 206's batch play-next plan (the queue multiselect 下一首播放
     /// pill): the selected rows keep their relative order and land right
     /// after the playing row, everything else holding their positions. The
@@ -1034,6 +1078,65 @@ struct PlaybackState {
         /// 确认键与开关「合并后删除本歌单」同词族，单入口的词汇一致。
         static func actionLabel() -> String {
             return "合并并删除"
+        }
+    }
+
+    /// feat 301 收藏夹退订二次确认的闸载体 (MergeDeleteGate 同族 struct
+    /// 避可选元组裸比较——fid+歌单名两字段打包)。闸携带名字，弹窗标题能
+    /// 回显退的是哪份同步。
+    struct FavUnsubscribeGate {
+        let fid: String
+        let playlistName: String
+    }
+
+    enum HistoryBatchDeletePrompt {
+        /// feat 300 历史批量删除二次确认的弹窗文案单源 (HistoryClearPrompt
+        /// 同族)。说明带条数让用户知道要丢多少行。
+        static func confirmTitle(count: Int) -> String {
+            return "删除 \(count) 条最近播放记录？"
+        }
+
+        static func confirmMessage() -> String {
+            return "将删除选中的全部记录（含分 P 定位），不可恢复。"
+        }
+
+        /// 确认键与多选条删除按钮同词，两处入口的词汇一致。
+        static func actionLabel() -> String {
+            return "删除"
+        }
+    }
+
+    enum FavUnsubscribePrompt {
+        /// feat 301 收藏夹退订二次确认的弹窗文案单源。标题回显歌单名，
+        /// 说明讲真实销毁面 (绑定映射+盖戳，重订阅要重新配对)，不夸大。
+        static func confirmTitle(name: String) -> String {
+            return "取消订阅「\(name)」的收藏夹同步？"
+        }
+
+        static func confirmMessage() -> String {
+            return "将解除绑定并清除同步状态，再次订阅需重新配对，不可恢复。"
+        }
+
+        /// 确认键与行侧滑/菜单取消订阅行同词，两处入口的词汇一致。
+        static func actionLabel() -> String {
+            return "取消订阅"
+        }
+    }
+
+    enum ShazamHistoryClearPrompt {
+        /// feat 302 识曲历史清空二次确认的弹窗文案单源 (HistoryClearPrompt
+        /// 同族)。说明带条数让用户知道要丢多少条。
+        static func confirmTitle() -> String {
+            return "清空识曲历史？"
+        }
+
+        static func confirmMessage(count: Int) -> String {
+            return "将清空 \(count) 条识曲记录，不可恢复。"
+        }
+
+        /// 确认键与「清空」按钮同词，单入口的词汇一致。
+        static func actionLabel() -> String {
+            return "清空"
         }
     }
 

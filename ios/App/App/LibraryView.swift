@@ -483,8 +483,10 @@ struct FavSyncsPage: View {
                     }
                     .swipeActions {
                         Button(role: .destructive) {
-                            // 真路径: 歌单菜单取消订阅行同门。
-                            player.removeFavSubscription(fid: row.fid)
+                            // feat 301 退订挂闸: 侧滑只挂起闸, 真退订在确认
+                            // 键触发 (284 范式——同族删歌单/删分组早已挂闸,
+                            // 级联瓦解的退订摩擦必须≥它们)。
+                            player.beginFavUnsubscribe(fid: row.fid, playlistName: row.playlistName)
                         } label: {
                             Label("取消订阅", systemImage: "xmark.circle")
                         }
@@ -499,6 +501,26 @@ struct FavSyncsPage: View {
             }
             .navigationTitle("收藏夹订阅")
             .navigationBarTitleDisplayMode(.inline)
+            // feat 301 退订弹窗: isPresented 绑 pendingFavUnsubscribe (286
+            // 弹窗同构), 取消经 cancelFavUnsubscribe 回 nil; 确认键真退订。
+            .confirmationDialog(
+                Text(PlaybackState.FavUnsubscribePrompt.confirmTitle(
+                    name: player.pendingFavUnsubscribe?.playlistName ?? "")),
+                isPresented: Binding(
+                    get: { player.pendingFavUnsubscribe != nil },
+                    set: { if !$0 { player.cancelFavUnsubscribe() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(role: .destructive) {
+                    player.confirmFavUnsubscribe()
+                } label: {
+                    Text(PlaybackState.FavUnsubscribePrompt.actionLabel())
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(PlaybackState.FavUnsubscribePrompt.confirmMessage())
+            }
             #if DEBUG
             .onAppear {
                 // 218 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
@@ -508,9 +530,12 @@ struct FavSyncsPage: View {
             }
             .onChange(of: player.harnessFavSyncFire) { fire in
                 // 211/212 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
+                // feat 301: 直驱腿走真闸 (begin+confirm 同刻)——退订本体
+                // 只经闸门执行, 烟测与生产同门。
                 guard !fire.isEmpty else { return }
                 if let target = rows.first(where: { $0.fid == fire }) {
-                    player.removeFavSubscription(fid: target.fid)
+                    player.beginFavUnsubscribe(fid: target.fid, playlistName: target.playlistName)
+                    player.confirmFavUnsubscribe()
                 }
                 player.harnessFavSyncFired = fire
                 player.harnessFavSyncOut = rowsOut

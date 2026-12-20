@@ -1940,7 +1940,7 @@ struct SongMatchHistoryView: View {
     let onSearch: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var confirmClear = false
+    @EnvironmentObject private var player: MusicPlayerModel
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -1965,13 +1965,27 @@ struct SongMatchHistoryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("清空") { confirmClear = true }
+                // feat 302: 既有确认闸从视图本地 @State 升级走 model pending
+                // 闸 (284 族统一门)——烟测探针直驱同一闸门, 文案走 prompt
+                // 纯函数单源。
+                Button("清空") { player.beginShazamHistoryClear() }
                     .disabled(rows.isEmpty)
             }
         }
-        .confirmationDialog("清空识曲历史？", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("清空", role: .destructive) { SongMatchHistoryStore.clearAll() }
+        .confirmationDialog(
+            Text(PlaybackState.ShazamHistoryClearPrompt.confirmTitle()),
+            isPresented: Binding(
+                get: { player.pendingShazamHistoryClear },
+                set: { if !$0 { player.cancelShazamHistoryClear() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(PlaybackState.ShazamHistoryClearPrompt.actionLabel(), role: .destructive) {
+                player.confirmShazamHistoryClear()
+            }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text(PlaybackState.ShazamHistoryClearPrompt.confirmMessage(count: rows.count))
         }
         .overlay {
             if rows.isEmpty {
