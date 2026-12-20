@@ -111,6 +111,7 @@ struct CorePlaybackTests {
         searchClearUndoChecks()
         searchRowDeleteUndoChecks()
         aliasDeleteUndoChecks()
+        likedBatchUnlikeRestoreTitlesChecks()
         playlistCoverUndoChecks()
         orphanCoverFileNameChecks()
         groupDeleteUndoChecks()
@@ -4075,6 +4076,40 @@ struct CorePlaybackTests {
         // Copy pinned.
         precondition(PlaybackState.aliasDeleteUndoMessage(name: "晴天") == "已移除别名「晴天」",
                      "the pill copy stays pinned")
+    }
+
+    /// feat 327 批量移出撤销（撤销族第十九成员）：318 批量移出挂闸的破坏
+    /// 面补齐。钉 restoreTitles 映射的三级回退：队列摘除行优先, 曲库次之,
+    /// 两头缺席回 nil；plan 驱动输出顺序。元组数组不可裸 ==, 逐字段钉。
+    static func likedBatchUnlikeRestoreTitlesChecks() {
+        let base = DemoTrack.bilibiliSample
+        func row(_ bvid: String, _ title: String) -> DemoTrack {
+            DemoTrack(title: title, artist: base.artist,
+                      artworkURL: base.artworkURL, lyrics: base.lyrics,
+                      bilibiliURL: base.bilibiliURL, bvid: bvid, cid: 1,
+                      duration: base.duration, version: "",
+                      lyricsTranslation: base.lyricsTranslation)
+        }
+        let queueRow = row("BV1undoQ", "队列标题")
+        let restored = PlaybackState.likedBatchUnlikeRestoreTitles(
+            plan: [queueRow.bvid, "BV1undoL", "BV1undoGone"],
+            queueRows: [queueRow],
+            libraryTitles: [queueRow.bvid: "曲库被盖", "BV1undoL": "曲库标题"])
+        precondition(restored.count == 3,
+                     "the mapping keeps every planned row, in plan order")
+        precondition(restored[0].bvid == queueRow.bvid && restored[0].title == "队列标题",
+                     "a queue row outranks the library title for the same bvid")
+        precondition(restored[1].bvid == "BV1undoL" && restored[1].title == "曲库标题",
+                     "a library title fills rows the queue no longer holds")
+        precondition(restored[2].bvid == "BV1undoGone" && restored[2].title == nil,
+                     "a row absent from both sources restores to the original title")
+        // Plan order drives the output, not the queue/library shapes.
+        let reordered = PlaybackState.likedBatchUnlikeRestoreTitles(
+            plan: ["BV1undoL", queueRow.bvid],
+            queueRows: [queueRow],
+            libraryTitles: ["BV1undoL": "曲库标题"])
+        precondition(reordered[0].title == "曲库标题" && reordered[1].title == "队列标题",
+                     "the plan order drives the restored titles, not the queue order")
     }
 
     /// 歌单自定义封面移除撤销（feat 325, 撤销族第十八成员）：324 同构

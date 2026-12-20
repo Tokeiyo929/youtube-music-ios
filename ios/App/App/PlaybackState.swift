@@ -1507,6 +1507,18 @@ struct PlaybackState {
         return merged.count > limit ? Array(merged.prefix(limit)) : merged
     }
 
+    /// feat 327 批量移出撤销的标题恢复映射: 队列摘除行优先 (多选页行带
+    /// 标题), 曲库次之, 两头缺席回 nil——store 的标题快照已被 remove 剥离,
+    /// 五秒窗内尽力而为。与 294 批量点赞的行优先解析同形反向。Pure so
+    /// the core test layer pins the fallback order.
+    static func likedBatchUnlikeRestoreTitles(
+        plan: [String], queueRows: [DemoTrack], libraryTitles: [String: String]
+    ) -> [(bvid: String, title: String?)] {
+        plan.map { bvid in
+            (bvid, queueRows.first { $0.bvid == bvid }?.title ?? libraryTitles[bvid])
+        }
+    }
+
     /// 每日混合 (YTM's Daily Mix): a personal mix over the catalog built
     /// from local signals only — play counts (capped so one replayed
     /// track can't dominate), likes and listening recency — ranked by

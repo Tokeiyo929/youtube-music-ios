@@ -368,6 +368,27 @@ struct SavedTracksPage: View {
                     .padding(.horizontal)
                     .padding(.vertical, 8)
                     .background(.bar)
+                } else if let undo = player.likedBatchUnlikeUndoOffer() {
+                    // feat 327 批量移出撤销 pill: 确认移出退出选择后亮五秒,
+                    // 同 CacheView 312 pill 样式 (message + 撤销键), 快照住
+                    // model——离页重进不重置窗口。
+                    HStack(spacing: 12) {
+                        Text(undo.message)
+                            .font(.footnote.weight(.semibold))
+                            .lineLimit(2)
+                        Spacer(minLength: 8)
+                        Button("撤销") {
+                            player.undoLikedBatchUnlike()
+                        }
+                            .font(.footnote.weight(.bold))
+                            .padding(.vertical, 8)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.bottom, 12)
                 }
             }
             // feat 318 批量移出弹窗: isPresented 绑 pendingLikedBatchUnlike

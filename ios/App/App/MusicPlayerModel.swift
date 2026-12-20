@@ -3612,15 +3612,29 @@ final class MusicPlayerModel {
             showAppendToast("所选曲目都未点赞")
             return
         }
+        // feat 327 撤销快照: 摘除面在 remove/removeAll 之前捕——智能队列
+        // 里将被摘掉的行 (标题恢复的优先源) 与整段 plan。标题映射走纯
+        // 函数 (队列行优先、曲库次之), store 标题快照已被 remove 剥离,
+        // 撤销窗内按这份映射尽力恢复。
+        let removedQueueRows = smartQueue.filter { plan.contains($0.bvid) }
+        let restoreTitles = PlaybackState.likedBatchUnlikeRestoreTitles(
+            plan: plan, queueRows: removedQueueRows,
+            libraryTitles: Dictionary(libraryTracks.map { ($0.bvid, $0.title) },
+                                       uniquingKeysWith: { first, _ in first }))
         LocalLikeStore.remove(plan)
         likedBvids = LocalLikeStore.liked()
         for bvid in plan { LocalLikeStore.dropSynced(bvid) }
         smartQueue.removeAll { plan.contains($0.bvid) }
-        let unlikeToast = "已移出 \(plan.count) 首"
+        let unlikeToast = PlaybackState.batchRemovalToast(count: plan.count)
         note(unlikeToast)
         showAppendToast(unlikeToast)
         syncFeedbackActive()
         likeSync.enqueue(plan, liked: false)
+        likedBatchUnlikeUndoSnapshot = LikedBatchUnlikeUndo(
+            message: unlikeToast,
+            bvids: plan,
+            titles: restoreTitles,
+            queueSnapshot: removedQueueRows)
     }
 
     func refreshLikedFromBilibili() async {
@@ -4636,6 +4650,61 @@ final class MusicPlayerModel {
         guard let bvids = pendingLikedBatchUnlike, !bvids.isEmpty else { return }
         pendingLikedBatchUnlike = nil
         unlikeBvids(bvids)
+    }
+
+    // MARK: Liked batch-unlike undo (feat 327)
+
+    /// 撤销族第十九成员: 喜欢页批量移出 (294/318) 的五秒窗口。快照三面
+    /// ——plan 键、标题恢复映射 (store 标题快照已被 remove 剥离)、智能
+    /// 队列摘除行。门退化 plan 非空 (unlikeBvids 已 guard), 快照恒非空。
+    struct LikedBatchUnlikeUndo {
+        let message: String
+        let bvids: [String]
+        let titles: [(bvid: String, title: String?)]
+        let queueSnapshot: [DemoTrack]
+    }
+
+    // Same 5-second window as the 251/303/309/311/312 pills; leaving the
+    // liked page must not restart it.
+    @ObservationIgnored private var likedBatchUnlikeUndoDismissal: Task<Void, Never>?
+    private var likedBatchUnlikeUndoSnapshot: LikedBatchUnlikeUndo? {
+        didSet {
+            likedBatchUnlikeUndoDismissal?.cancel()
+            likedBatchUnlikeUndoDismissal = nil
+            guard likedBatchUnlikeUndoSnapshot != nil else { return }
+            likedBatchUnlikeUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.likedBatchUnlikeUndoSnapshot = nil
+            }
+        }
+    }
+
+    func likedBatchUnlikeUndoOffer() -> LikedBatchUnlikeUndo? {
+        likedBatchUnlikeUndoSnapshot
+    }
+
+    /// 恢复三面: LocalLikeStore.add 一次写回键置顶+标题升级 (294 批量
+    /// 点赞同门, 移出后这些键全缺, add 全收); 智能队列走 312 的合并计划
+    /// (在途/已落盘的行不回队, 窗内新排进的条目站前排), 撤销后按 275 重
+    /// 踢惯例补起排水腿; B 站腿 enqueue(liked: true) 推回——synced 盖戳
+    /// 被 dropSynced 摘掉, 推腿成功后同步引擎重记, 不手工补戳。
+    @discardableResult
+    func undoLikedBatchUnlike() -> Bool {
+        guard let undo = likedBatchUnlikeUndoSnapshot else { return false }
+        LocalLikeStore.add(undo.titles)
+        likedBvids = LocalLikeStore.liked()
+        let restorable = undo.queueSnapshot.filter {
+            !audioCache.contains($0) && !audioCache.isDownloading($0)
+        }
+        smartQueue = PlaybackState.downloadQueueRestorePlan(
+            snapshot: restorable, current: smartQueue)
+        likedBatchUnlikeUndoSnapshot = nil
+        likeSync.enqueue(undo.bvids, liked: true)
+        syncFeedbackActive()
+        startSmartDownloadsIfAllowed()
+        note("liked batch unlike undone")
+        return true
     }
 
     // MARK: Fav unsubscribe confirmation (feat 301)
