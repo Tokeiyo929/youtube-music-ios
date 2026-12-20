@@ -7583,7 +7583,7 @@ extension MusicPlayerModel {
         let savedCounts = playCounts
         let savedRecent = recentBvids
         let id = UUID().uuidString
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).wav")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).m4a")
         defer {
             isShuffle = savedShuffle
             replaceQueue(with: savedRows, at: savedIndex, shuffled: savedShuffleOrder)
@@ -7594,19 +7594,38 @@ extension MusicPlayerModel {
                 mirrorCounts: savedCounts, mirrorRecent: savedRecent)
             try? FileManager.default.removeItem(at: url)
         }
+        // Run 50583521208: the fixture was written as WAV and copied to
+        // the `.audio` seed names. Production cache files under `.audio`
+        // hold M4A (DASH audio) bytes, and AVURLAsset opens a local file
+        // by extension — `.audio` + WAV bytes yields an item that fails
+        // to open, while the f0 mount on the `.wav` temp name kept the
+        // seek/scrub checks green. Each advance target's failed item ran
+        // handleItemFailure → recoverCachedAudio, which deletes the seed
+        // and routes through the cid gate → failure-advance walk →
+        // end-of-queue stop (track=id-2, item=nil, progress=0, paused —
+        // same fingerprint as before seeding, and both seeds gone).
+        // Encode AAC-in-M4A so the seeds are byte-family identical to
+        // production cache files. 48 kHz, not 8: AAC frames are 1024
+        // samples, so 8 kHz lands at 2.048 s — 2 ms from the duration
+        // gate below; 48 kHz quantizes to 2.005 s, well inside it.
         do {
-            guard let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1) else {
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
                 print("AUTOTEST could not create fixture AVAudioFormat")
                 return false
             }
-            guard let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
+            guard let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96_000),
                   let channel = samples.floatChannelData?[0] else {
                 print("AUTOTEST could not allocate fixture PCM buffer")
                 return false
             }
             samples.frameLength = samples.frameCapacity
             channel.initialize(repeating: 0, count: Int(samples.frameLength))
-            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            let fileSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 48_000,
+                AVNumberOfChannelsKey: 1
+            ]
+            let file = try AVAudioFile(forWriting: url, settings: fileSettings)
             try file.write(from: samples)
         } catch {
             print("AUTOTEST could not write playback fixture: \(error)")
