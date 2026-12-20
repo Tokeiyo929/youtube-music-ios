@@ -126,7 +126,7 @@ struct QuickPlayWidget: Widget {
 }
 
 /// 播放控制面板 (YTM's media controls widget): 上一首/播放暂停/下一首
-/// 三个 transport 按钮。feat 121 交互化——按钮从 youtubemusic://command
+/// 三个 transport 按钮加点赞 (feat 329, 与控制中心控件同词)。feat 121 交互化——按钮从 youtubemusic://command
 /// 的 Link 换成 AudioPlaybackIntent 的真 Button: 点击在 App 进程内后台
 /// 执行, 不再前台化; 命令走 ActivityCommandBus 同一条线串, 与 Live
 /// Activity 播控按钮 (feat 120) 共面。没有 App Group 可用, 按钮不知道
@@ -160,6 +160,7 @@ struct PlaybackControlWidgetRootView: View {
                 WidgetCommandButton(icon: "backward.fill", command: "prev")
                 WidgetCommandButton(icon: "playpause.fill", command: "playPause")
                 WidgetCommandButton(icon: "forward.fill", command: "next")
+                WidgetCommandButton(icon: "heart.fill", command: "like")
             }
         }
         .containerBackground(for: .widget) { Color(red: 0.08, green: 0.08, blue: 0.10) }
@@ -172,7 +173,7 @@ struct PlaybackControlWidget: Widget {
             PlaybackControlWidgetRootView(entry: entry)
         }
         .configurationDisplayName("播放控制")
-        .description("上一首、播放暂停与下一首直达控制")
+        .description("上一首、播放暂停、下一首与点赞直达控制")
         .supportedFamilies([.systemMedium])
     }
 }
@@ -211,6 +212,23 @@ struct NextTrackControlWidget: ControlWidget {
     }
 }
 
+/// feat 329 控制中心点赞控件：同一 intent 补第三个命令面——"like" 经
+/// ActivityCommand.route (feat 128 已钉) 折到 toggleLike, 语义是切换
+/// (再点一次取消收藏, 与 Siri 收藏面同案), 控件不读播放状态 (无 App
+/// Group, 同 PlayPause/NextTrack 案), 字形固定实心心。
+@available(iOS 18.0, *)
+struct LikeTrackControlWidget: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "LikeTrackControlWidget") {
+            ControlWidgetButton(action: PlaybackControlIntent(command: "like")) {
+                Image(systemName: "heart.fill")
+            }
+        }
+        .displayName("点赞当前曲")
+        .description("控制中心直达点赞当前播放曲")
+    }
+}
+
 /// 一个 extension 只能有一个 @main 入口: bundle 把桌面小组件和
 /// Live Activity 注册进同一个进程。body 的返回类型按 SDK 签名写
 /// some Widget——@WidgetBundleBuilder 在此生成 bundle 内容。
@@ -224,6 +242,7 @@ struct QuickPlayWidgetBundle: WidgetBundle {
         if #available(iOS 18.0, *) {
             PlayPauseControlWidget()
             NextTrackControlWidget()
+            LikeTrackControlWidget()
         }
     }
 }
