@@ -450,8 +450,9 @@ struct AliasesPage: View {
 
 /// feat 218 收藏夹订阅同步管理页：绑定 store 的列举面。此前订阅绑定
 /// 唯一出口在歌单菜单（取消订阅行），绑定本身（哪个 fid、多久没同步）
-/// 没有列举面——本页把列举与取消订阅（行侧滑，走 removeFavSubscription
-/// 真路径）变成随时可及的动作。行面 = 歌单名 + 相对同步时间小字，消失
+/// 没有列举面——本页把列举与取消订阅（行侧滑挂 301 pending 闸，真路径
+/// removeFavSubscription 由确认键消费）变成随时可及的动作；歌单菜单的
+/// 取消订阅行同闸（306 归族）。行面 = 歌单名 + 相对同步时间小字，消失
 /// 的歌单仍列出（flag 提示）。
 struct FavSyncsPage: View {
     @Environment(MusicPlayerModel.self) private var player

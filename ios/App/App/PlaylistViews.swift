@@ -213,7 +213,9 @@ private struct PlaylistRow: View {
                     Label("同步收藏夹新增", systemImage: "arrow.triangle.2.circlepath")
                 }
                 Button(role: .destructive) {
-                    player.removeFavSubscription(fid: sub.fid)
+                    // feat 306 菜单面同闸归族: 301 只闸了 FavSyncsPage 侧滑,
+                    // 歌单菜单这行还裸呼真路径; 与 287 删歌单行同形改挂闸。
+                    player.beginFavUnsubscribe(fid: sub.fid, playlistName: name)
                 } label: {
                     Label("取消订阅收藏夹", systemImage: "bell.slash")
                 }
@@ -302,6 +304,24 @@ private struct PlaylistRow: View {
             }
         } message: {
             Text(PlaybackState.PlaylistDeletePrompt.confirmMessage())
+        }
+        // feat 306 菜单面退订闸弹窗: 与 287 弹窗同挂本 row, isPresented 绑
+        // pendingFavUnsubscribe (301 FavSyncsPage 侧滑同构), cancel 只落闸。
+        .confirmationDialog(
+            Text(player.pendingFavUnsubscribe.map {
+                PlaybackState.FavUnsubscribePrompt.confirmTitle(name: $0.playlistName)
+            } ?? ""),
+            isPresented: Binding(
+                get: { player.pendingFavUnsubscribe != nil },
+                set: { if !$0 { player.cancelFavUnsubscribe() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(PlaybackState.FavUnsubscribePrompt.actionLabel(), role: .destructive) {
+                player.confirmFavUnsubscribe()
+            }
+        } message: {
+            Text(PlaybackState.FavUnsubscribePrompt.confirmMessage())
         }
     }
 }
