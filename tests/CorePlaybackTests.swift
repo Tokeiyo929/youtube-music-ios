@@ -110,6 +110,7 @@ struct CorePlaybackTests {
         searchClearUndoChecks()
         groupDeleteUndoChecks()
         shazamClearUndoChecks()
+        downloadQueueClearUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
@@ -3998,6 +3999,51 @@ struct CorePlaybackTests {
 
         // Copy pinned.
         precondition(PlaybackState.shazamClearUndoMessage(count: 3) == "已清除 3 条识曲记录",
+                     "the pill copy stays pinned")
+    }
+
+    /// 清空下载队列撤销（feat 312, 251/303/307/308/309/310/311 撤销族第八
+    /// 成员）：队列是会话级单份, 整段清空无缺口可言, 门退化为快照非空;
+    /// 合并语义窗口重新排进的条目站前排, 快照行只补缺席, mediaID 判同
+    /// (bvid+cid 结构, 标题漂移不换身份), 仍守 20 容量上限。
+    static func downloadQueueClearUndoChecks() {
+        let base = DemoTrack.bilibiliSample
+        func row(_ bvid: String, _ cid: UInt64) -> DemoTrack {
+            DemoTrack(title: "t\(cid)", artist: base.artist,
+                      artworkURL: base.artworkURL, lyrics: base.lyrics,
+                      bilibiliURL: base.bilibiliURL, bvid: bvid, cid: cid,
+                      duration: base.duration, version: "",
+                      lyricsTranslation: base.lyricsTranslation)
+        }
+        let snapA = row("BV1FT30QSrhA", 1)
+        let snapC = row("BV1FT30QSrhC", 3)
+        // Merge onto an empty queue: the snapshot returns in its own order.
+        precondition(PlaybackState.downloadQueueRestorePlan(snapshot: [snapA, snapC], current: []).map(\.bvid) == ["BV1FT30QSrhA", "BV1FT30QSrhC"],
+                     "the snapshot fills an empty queue in its own order")
+        // Window re-queues lead; snapshot rows fill what is absent.
+        let window = row("BV1FT30QSrhW", 9)
+        precondition(PlaybackState.downloadQueueRestorePlan(snapshot: [snapA], current: [window]).map(\.bvid) == ["BV1FT30QSrhW", "BV1FT30QSrhA"],
+                     "window re-queues keep their newer standing, ahead of the snapshot")
+        // mediaID is the identity: the same bvid+cid re-queued in the window
+        // is owned by the current queue even when the title drifted.
+        let rematch = row("BV1FT30QSrhA", 1)
+        let driftedTitle = DemoTrack(title: "标题漂移", artist: base.artist,
+                                     artworkURL: base.artworkURL, lyrics: base.lyrics,
+                                     bilibiliURL: base.bilibiliURL, bvid: "BV1FT30QSrhA", cid: 1,
+                                     duration: base.duration, version: "",
+                                     lyricsTranslation: base.lyricsTranslation)
+        precondition(PlaybackState.downloadQueueRestorePlan(snapshot: [driftedTitle, snapC], current: [rematch]).map(\.bvid) == ["BV1FT30QSrhA", "BV1FT30QSrhC"],
+                     "a mediaID rematch is owned by the current queue, the snapshot only fills the gap")
+        // Cap: 智能队列 20 容量照旧, 快照长尾只保前 20, 序不乱。
+        let many = (0..<25).map { row("BV1FT30QSrhX\($0)", UInt64($0) + 100) }
+        let capped = PlaybackState.downloadQueueRestorePlan(snapshot: many, current: [])
+        precondition(capped.count == 20 && capped[0].bvid == "BV1FT30QSrhX0" && capped[19].bvid == "BV1FT30QSrhX19",
+                     "a long snapshot tail caps at 20 rows, keeping snapshot order")
+        precondition(PlaybackState.downloadQueueRestorePlan(snapshot: [], current: [snapA]).map(\.bvid) == ["BV1FT30QSrhA"],
+                     "an empty snapshot leaves the live queue untouched")
+
+        // Copy pinned.
+        precondition(PlaybackState.downloadQueueClearUndoMessage(count: 3) == "已清空 3 条排队下载",
                      "the pill copy stays pinned")
     }
 

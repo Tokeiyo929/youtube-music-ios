@@ -484,6 +484,12 @@ struct PlaybackState {
         "已清除 \(count) 条识曲记录"
     }
 
+    /// feat 312 清空下载队列撤销的文案: 撤销族第八成员, 309/311 同构——
+    /// 队列是会话级单份, 整段清空无缺口可言, 门退化为快照非空。
+    static func downloadQueueClearUndoMessage(count: Int) -> String {
+        "已清空 \(count) 条排队下载"
+    }
+
     /// feat 310 删除分组撤销的门: 被删分组名仍缺席 (5 秒窗口内用户重建
     /// 了同名分组, 快照即过期, 不亮条) 才认。与 308 歌单门同构——撤销只
     /// 补缺口。纯函数, 调用侧 (groupDeleteUndoOffer) 传现役组名集。
@@ -1356,6 +1362,22 @@ struct PlaybackState {
             }
         }
         return out
+    }
+
+    /// feat 312 清空下载队列撤销的合并计划: 5 秒窗口内重新排进的条目
+    /// (用户手动加歌或 291 重试回队) 站前排, 快照条目只补当前缺席的。
+    /// mediaID 判同 (队列唯一 id), 仍守 20 上限 (智能队列容量)。Pure so
+    /// the core test layer pins the fold-outs, the dedupe and the cap.
+    static func downloadQueueRestorePlan(
+        snapshot: [DemoTrack], current: [DemoTrack], limit: Int = 20
+    ) -> [DemoTrack] {
+        var seen = Set(current.map(\.mediaID))
+        var merged = current
+        for row in snapshot where !seen.contains(row.mediaID) {
+            seen.insert(row.mediaID)
+            merged.append(row)
+        }
+        return merged.count > limit ? Array(merged.prefix(limit)) : merged
     }
 
     /// 每日混合 (YTM's Daily Mix): a personal mix over the catalog built

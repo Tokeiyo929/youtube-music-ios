@@ -4322,10 +4322,63 @@ final class MusicPlayerModel {
     /// 确认执行：先摘闸再清队列 (284 判例: confirm 先摘闸, 弹窗随
     /// isPresented 消失, 真清理随后)。清空本体 clearDownloadQueue 一字不动
     /// ——275 现役窗还原段等内部直调点继续走本体，闸只挂 UI 唯一调用面。
+    /// feat 312 删前捕整段快照挂撤销 (309 同构), 空队列无物可撤销不亮条。
     func confirmDownloadQueueClear() {
         guard pendingDownloadQueueClear else { return }
         pendingDownloadQueueClear = false
+        let snapshot = smartQueue
         clearDownloadQueue()
+        guard !snapshot.isEmpty else { return }
+        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+            message: PlaybackState.downloadQueueClearUndoMessage(count: snapshot.count),
+            snapshot: snapshot)
+    }
+
+    // MARK: Download queue clear undo (feat 312)
+
+    struct DownloadQueueClearUndo {
+        let message: String
+        fileprivate let snapshot: [DemoTrack]
+    }
+
+    // Same 5-second window as the 251/303/307/308/309/310/311 pills;
+    // leaving the cache page must not restart it.
+    @ObservationIgnored private var downloadQueueClearUndoDismissal: Task<Void, Never>?
+    private var downloadQueueClearUndoSnapshot: DownloadQueueClearUndo? {
+        didSet {
+            downloadQueueClearUndoDismissal?.cancel()
+            downloadQueueClearUndoDismissal = nil
+            guard downloadQueueClearUndoSnapshot != nil else { return }
+            downloadQueueClearUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.downloadQueueClearUndoSnapshot = nil
+            }
+        }
+    }
+
+    /// An empty cleared queue has nothing to undo — the pill only lights
+    /// for a real wipe (family gate degenerates to snapshot non-empty).
+    func downloadQueueClearUndoOffer() -> DownloadQueueClearUndo? {
+        downloadQueueClearUndoSnapshot
+    }
+
+    /// 合并语义 (downloadQueueRestorePlan): 窗口内重新排进的条目站前排,
+    /// 快照条目只补当前缺席的。在途/已落盘的行不回队 (与 4688 加歌侧
+    /// 同款 unavailable 过滤), 撤销后按 275 的重踢惯例补起排水腿——
+    /// 活着排水任务时该调用是守卫拦下的 no-op, 已退出的才重生。
+    @discardableResult
+    func undoDownloadQueueClear() -> Bool {
+        guard let undo = downloadQueueClearUndoSnapshot else { return false }
+        let restorable = undo.snapshot.filter {
+            !audioCache.contains($0) && !audioCache.isDownloading($0)
+        }
+        smartQueue = PlaybackState.downloadQueueRestorePlan(
+            snapshot: restorable, current: smartQueue)
+        downloadQueueClearUndoSnapshot = nil
+        startSmartDownloadsIfAllowed()
+        note("download queue clear undone")
+        return true
     }
 
     // MARK: History batch-delete confirmation (feat 300)

@@ -163,6 +163,9 @@ struct CacheView: View {
             // feat 290 清空下载队列二次确认弹窗: 标题/文案走
             // DownloadQueueClearPrompt 纯函数, 计数同菜单口径 (整段排队数)。
             .downloadQueueClearDialog(player: player)
+            // feat 312 清空下载队列撤销条: 290 确认清空后页底 5 秒窗口,
+            // 同 pill 族样式, 撤销走 undoDownloadQueueClear (快照补缺合并)。
+            .safeAreaInset(edge: .bottom, spacing: 0) { downloadQueueClearUndoPill }
             // feat 295 批量删除二次确认弹窗: 标题/文案走
             // CacheSelectionDeletePrompt 纯函数, 口径=在盘的选中键数
             // (begin 挂闸时已过计划)。
@@ -561,6 +564,31 @@ private extension View {
         } message: {
             Text(PlaybackState.DownloadQueueClearPrompt.confirmMessage(
                 count: player.downloadQueue.count))
+        }
+    }
+
+    /// feat 312 清空下载队列撤销条 (251/303/307/308/309/310/311 pill 同族
+    /// 样式): 门在 model (快照非空才亮), 这里只渲染。downloadQueue 是
+    /// smartQueue 的计算投影, 撤销写回模型即重渲染, 无本地数组要刷。
+    private var downloadQueueClearUndoPill: some View {
+        if let undo = player.downloadQueueClearUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") {
+                    player.undoDownloadQueueClear()
+                }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
         }
     }
 
