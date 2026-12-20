@@ -170,6 +170,9 @@ struct CacheView: View {
             // CacheSelectionDeletePrompt 纯函数, 口径=在盘的选中键数
             // (begin 挂闸时已过计划)。
             .cacheSelectionDeleteDialog(player: player, onConfirmed: exitSelection)
+            // feat 330 配额调整二次确认弹窗: picker 选到会驱逐的档先挂闸,
+            // 取消经 cancelCacheQuotaChange 不动文件; 确认清快照回种撤销。
+            .cacheQuotaChangeDialog(player: player)
         }
         .appColorScheme()
     }
@@ -333,7 +336,17 @@ struct CacheView: View {
             Section {
                 Picker("缓存上限", selection: Binding(
                     get: { player.cacheQuotaChoice },
-                    set: { player.setCacheQuota($0) }
+                    // feat 330: 调档不再直改——预演有驱逐行先挂闸弹窗确认
+                    // (破坏性倒挂), 零驱逐照旧直改。闸门住 model 与烟测
+                    // 探针同走一条路 (284 判例)。
+                    set: {
+                        guard $0 != player.cacheQuotaChoice else { return }
+                        if player.quotaChangeEvictionCount($0) > 0 {
+                            player.beginCacheQuotaChange($0)
+                        } else {
+                            player.setCacheQuota($0)
+                        }
+                    }
                 )) {
                     ForEach(CacheQuotaChoice.allCases) { choice in
                         Text(choice.label).tag(choice)
@@ -623,6 +636,38 @@ private extension View {
         } message: {
             if let ids = player.pendingCacheSelectionDelete {
                 Text(PlaybackState.CacheSelectionDeletePrompt.confirmMessage(count: ids.count))
+            }
+        }
+    }
+
+    /// feat 330 配额调整二次确认弹窗: 同 295 骨架 (isPresented 绑
+    /// pendingCacheQuotaChange != nil, 取消经 cancelCacheQuotaChange)。
+    /// 确认走 confirmCacheQuotaChange——摘闸、抓快照、setCacheQuota、
+    /// 撤销条挂快照一条链; 弹窗自身不落任何破坏动作。
+    func cacheQuotaChangeDialog(player: MusicPlayerModel) -> some View {
+        confirmationDialog(
+            Text(player.pendingCacheQuotaChange.map {
+                PlaybackState.CacheQuotaChangePrompt.confirmTitle()
+            } ?? ""),
+            isPresented: Binding(
+                get: { player.pendingCacheQuotaChange != nil },
+                set: { if !$0 { player.cancelCacheQuotaChange() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let choice = player.pendingCacheQuotaChange {
+                Button(role: .destructive) {
+                    player.confirmCacheQuotaChange()
+                } label: {
+                    Text(PlaybackState.CacheQuotaChangePrompt.actionLabel(newLabel: choice.label))
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let choice = player.pendingCacheQuotaChange {
+                Text(PlaybackState.CacheQuotaChangePrompt.confirmMessage(
+                    newLabel: choice.label,
+                    count: player.quotaChangeEvictionCount(choice)))
             }
         }
     }

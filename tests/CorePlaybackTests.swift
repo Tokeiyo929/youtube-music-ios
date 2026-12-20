@@ -47,6 +47,7 @@ struct CorePlaybackTests {
         searchHistoryClearPromptChecks()
         downloadQueueClearPromptChecks()
         mergeDeletePromptChecks()
+        cacheQuotaChangePromptChecks()
         unlikePlanChecks()
         cacheRemovePlanChecks()
         cacheDeletePromptChecks()
@@ -123,6 +124,7 @@ struct CorePlaybackTests {
         downloadFailureUndoChecks()
         cacheBatchDeleteUndoChecks()
         cacheWipeUndoChecks()
+        cacheQuotaChangeUndoChecks()
         favUnsubscribeUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
@@ -1816,6 +1818,16 @@ struct CorePlaybackTests {
         precondition(PlaybackState.DownloadQueueClearPrompt.actionLabel() == "清空队列", "the confirm button echoes the menu wording")
     }
 
+    /// feat 330 配额调整二次确认文案 (284 pending 闸范式第八应用,
+    /// CacheWipePrompt/DownloadQueueClearPrompt 同族)。标题固定问句, 说明
+    /// 带新档 label 与真实驱逐行数 (销面讲行不讲队列), 确认键回显所选档
+    /// 措辞 (284 判例: 确认键与入口词汇一致)。
+    static func cacheQuotaChangePromptChecks() {
+        precondition(PlaybackState.CacheQuotaChangePrompt.confirmTitle() == "调整缓存上限？", "the title asks the fixed question")
+        precondition(PlaybackState.CacheQuotaChangePrompt.confirmMessage(newLabel: "200 MB", count: 3) == "新配额 200 MB 下将移出 3 首已下载缓存，超出部分从最旧开始。", "the message states the new tier and the real eviction count")
+        precondition(PlaybackState.CacheQuotaChangePrompt.actionLabel(newLabel: "200 MB") == "调整到 200 MB", "the confirm button echoes the chosen tier wording")
+    }
+
     /// feat 292 合并删除二次确认: the prompt's title echoes the source
     /// playlist name (the destructive clause is「删除该歌单」, not「删除目标」),
     /// the message states the real destruction scope (曲目先并入再毁源,
@@ -2852,7 +2864,38 @@ struct CorePlaybackTests {
         // 149 cache-quota: the 不限 choice (cap 0) is inert — eviction must
         // not read "everything exceeds zero" and wipe the directory.
         precondition(StreamCache.evictionPlan(files, capBytes: 0) == [], "an unlimited cap evicts nothing")
+        quotaChangeEvictionChecks()
         cacheQuotaChecks()
+    }
+
+    /// feat 330 配额调整破坏面预演 (StreamCache.quotaChangeEvictionCount):
+    /// 驱逐文件折回曲目行数——双文件组部分驱逐与整组俱灭同记一行, 未解析
+    /// 文件折零行, cap 0 (不限) 与装得下都零驱逐零弹窗。钉测边界沿 2853
+    /// 同款: 140 总量对 100/70/30/25 四档, 每档销面手工镜像 (257 判例:
+    /// 期望必须逐档独立推)。
+    static func quotaChangeEvictionChecks() {
+        func entry(_ name: String, _ size: Int, _ minutesAgo: Int) -> StreamCache.Entry {
+            StreamCache.Entry(name: name, size: size, modified: Date(timeIntervalSinceNow: Double(-minutesAgo * 60)))
+        }
+        let files = [
+            entry("BV1a-10.audio", 40, 60), entry("BV1a-11.audio", 40, 50),
+            entry("BV2b-20.audio", 30, 40), entry("BV3c-30.audio", 30, 30)]
+        precondition(StreamCache.quotaChangeEvictionCount(entries: files, newCapBytes: 0) == 0,
+                     "downgrading to unlimited never evicts (cap 0 stays inert)")
+        precondition(StreamCache.quotaChangeEvictionCount(entries: files, newCapBytes: 200) == 0,
+                     "a fitting directory prompts nothing")
+        precondition(StreamCache.quotaChangeEvictionCount(entries: files, newCapBytes: 100) == 1,
+                     "a partial eviction of a two-file row still counts that one row")
+        precondition(StreamCache.quotaChangeEvictionCount(entries: files, newCapBytes: 70) == 1,
+                     "a fully evicted row folds its two files back to one row")
+        precondition(StreamCache.quotaChangeEvictionCount(entries: files, newCapBytes: 30) == 2,
+                     "eviction across rows counts each hit row once")
+        precondition(StreamCache.quotaChangeEvictionCount(entries: files, newCapBytes: 25) == 3,
+                     "every hit row is counted when all are evicted")
+        precondition(StreamCache.quotaChangeEvictionCount(entries: [], newCapBytes: 50) == 0,
+                     "an empty cache prompts nothing")
+        precondition(StreamCache.quotaChangeEvictionCount(entries: [entry("garbage.bin", 100, 80)], newCapBytes: 50) == 0,
+                     "unparsed files evict bytes but fold to zero library rows")
     }
 
     /// Cache quota choice + store (feat 149): the byte/label mapping for

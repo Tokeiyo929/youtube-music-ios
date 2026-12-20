@@ -592,6 +592,15 @@ struct PlaybackState {
         "已清除全部缓存"
     }
 
+    /// feat 330 配额调整撤销的文案: 撤销族第二十一成员, 与 312/317/319/
+    /// 320/321/328 共用同一槽与 pill (307 单槽多写同构)。配额下调的确认
+    /// 驱逐讲计数形 (320 同构)——被驱逐行折回库源快照可少于弹窗计数 (孤
+    /// 儿文件无库源, 俱灭是终局)。撤销 = 快照回种重下载, 恢复即重入 275
+    /// 排水腿。
+    static func cacheQuotaChangeUndoMessage(count: Int) -> String {
+        "已按新配额移出 \(count) 首缓存"
+    }
+
     /// feat 328 失败记录移出撤销的文案: 撤销族第二十成员, 与 312/317/319/
     /// 320/321 共用同一槽与 pill (307 单槽多写同构), 回显面 317 同构——
     /// 单行回显曲目名, 整段清空走计数形。失败清单是会话级账面, 撤销 =
@@ -1139,6 +1148,28 @@ struct PlaybackState {
         /// 确认键文案与行左滑菜单项同词 (删除缓存), 两处入口的词汇一致。
         static func actionLabel() -> String {
             return "删除缓存"
+        }
+    }
+
+    enum CacheQuotaChangePrompt {
+        /// feat 330 配额调整二次确认的弹窗文案单源 (CacheWipePrompt 同族,
+        /// 284 范式破坏性倒挂再应用): 配额 picker 直选小档 = 同步驱逐超出
+        /// 新上限的全部下载 (refresh(enforceQuota:) 旧序直删), 而更轻的
+        /// 行左滑删除/批量删除/全清都挂闸可撤——破坏梯度倒挂。标题固定
+        /// 问句 (284 全清同款单态); 说明带新档 label 与驱逐行数讲真实销
+        /// 面不夸大到队列; 确认键回显选择措辞「调整到 <label>」(284
+        /// 判例: 确认键与入口词汇一致)。Pure so the core test layer
+        /// pins the wording.
+        static func confirmTitle() -> String {
+            return "调整缓存上限？"
+        }
+
+        static func confirmMessage(newLabel: String, count: Int) -> String {
+            return "新配额 \(newLabel) 下将移出 \(count) 首已下载缓存，超出部分从最旧开始。"
+        }
+
+        static func actionLabel(newLabel: String) -> String {
+            return "调整到 \(newLabel)"
         }
     }
 

@@ -4975,6 +4975,63 @@ final class MusicPlayerModel {
         note("cache quota \(choice.label)")
     }
 
+    // MARK: Cache quota change confirmation (feat 330)
+
+    /// feat 330 配额调整二次确认: 284 pending 闸同范式。picker 直选小档
+    /// 会经 setCacheQuota 的 didSet 同步驱逐超出新上限的下载文件 (旧序
+    /// 直删无撤销), 而更轻的行左滑/批量/全清删除都挂闸——破坏性倒挂。
+    /// 挂闸门 = 预演驱逐数 > 0 (升档/无损换档直改零摩擦); 弹窗计数取
+    /// StreamCache.quotaChangeEvictionCount, 与 refresh 的 evictionPlan
+    /// 同一真源 (directoryEntries)。挂在 model 而非视图本地, 烟测探针
+    /// 可直驱同一闸门 (284 判例)。
+    var pendingCacheQuotaChange: CacheQuotaChoice?
+
+    /// 挂闸前的破坏面预演: 新上限下将被驱逐的曲目行数。0 = 无驱逐,
+    /// picker 直改不弹窗 (升档是纯建设性动作)。
+    func quotaChangeEvictionCount(_ choice: CacheQuotaChoice) -> Int {
+        StreamCache.quotaChangeEvictionCount(
+            entries: StreamCache.directoryEntries(includeDates: true),
+            newCapBytes: choice.bytes)
+    }
+
+    func beginCacheQuotaChange(_ choice: CacheQuotaChoice) {
+        pendingCacheQuotaChange = choice
+    }
+
+    func cancelCacheQuotaChange() {
+        pendingCacheQuotaChange = nil
+    }
+
+    /// 确认执行: 先摘闸再换档 (284 判例: confirm 先摘闸, 弹窗随
+    /// isPresented 消失)。换档的驱逐发生在 setCacheQuota 的 didSet
+    /// (refresh(enforceQuota: true) 同步直删), 快照必须在它之前抓——
+    /// 321 悬崖拆解 (chained filter+compactMap type-check 超时) 沿袭,
+    /// 行折叠拆 for 循环。孤儿行无库源跳过 (文件与库行俱灭是终局),
+    /// 快照可少于弹窗计数; 快照空则无物可撤, 只走静默换档。
+    func confirmCacheQuotaChange() {
+        guard let choice = pendingCacheQuotaChange else { return }
+        pendingCacheQuotaChange = nil
+        let doomed = Set(StreamCache.evictionPlan(
+            StreamCache.directoryEntries(includeDates: true),
+            capBytes: choice.bytes))
+        var snapshot: [DemoTrack] = []
+        if !doomed.isEmpty {
+            let hitRows = audioCache.tracks.filter { row in
+                row.entries.contains { doomed.contains($0.name) }
+            }
+            for row in hitRows {
+                if let track = libraryTrack(bvid: row.id.bvid, cid: row.id.cid) {
+                    snapshot.append(track)
+                }
+            }
+        }
+        setCacheQuota(choice)
+        guard !snapshot.isEmpty else { return }
+        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+            message: PlaybackState.cacheQuotaChangeUndoMessage(count: snapshot.count),
+            snapshot: snapshot)
+    }
+
     // feat 296 缓存页搜索+排序: 查询词与排序档挂模型而非视图 @State,
     // 行投影 (cacheListPlan) 在 CacheView 内取这两个字段折面。feat 298:
     // 两面经 LocalCacheListStore 冷启动记忆 (257 排序持久化同族)——初值
@@ -7960,6 +8017,15 @@ extension MusicPlayerModel {
 extension MusicPlayerModel {
     func runPlaybackRegression() async -> Bool {
         print("AUTOTEST playback regression start")
+        // Run 50600027260: the whole regression finished in 120 ms while
+        // its wait budgets rate ≥ 18 s, so every Task.sleep returned
+        // instantly. One probe decides between real cancellation
+        // (Task.isCancelled) and a clock/scheduling illusion: a 50 ms
+        // sleep measured from both sides, printed with the cancellation
+        // flag the try? in waitForPlaybackCheck would swallow.
+        let probeStart = Date()
+        try? await Task.sleep(for: .milliseconds(50))
+        print("AUTOTEST sleep probe: \(Int(Date().timeIntervalSince(probeStart) * 1000))ms cancelled=\(Task.isCancelled)")
         let savedRows = queue
         let savedIndex = queueIndex
         let savedTrack = track
@@ -8142,7 +8208,7 @@ extension MusicPlayerModel {
             handleTrackEnd()
         }
         guard await waitForPlaybackCheck({ self.track.mediaID == fixture[2].mediaID }, iterations: 300) else {
-            print("AUTOTEST natural end did not follow the edited queue (track=\(track.bvid), progress=\(progress), isPlaying=\(isPlaying), status=\(String(describing: audioPlayer.timeControlStatus)), item=\(String(describing: audioPlayer.currentItem?.status)))")
+            print("AUTOTEST natural end did not follow the edited queue (track=\(track.bvid), cid=\(track.cid), want=\(fixture[2].bvid)#\(fixture[2].cid), progress=\(progress), isPlaying=\(isPlaying), status=\(String(describing: audioPlayer.timeControlStatus)), item=\(String(describing: audioPlayer.currentItem?.status)), cancelled=\(Task.isCancelled), failures=\(consecutiveResolveFailures), queue=\(queue.map { String($0.bvid.suffix(2)) }), index=\(queueIndex))")
             return false
         }
 

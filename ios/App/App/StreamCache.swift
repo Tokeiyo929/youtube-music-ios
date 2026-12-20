@@ -236,4 +236,20 @@ enum StreamCache {
         }
         return doomed
     }
+
+    /// feat 330 配额调整破坏面预演: 新上限下会被驱逐的文件折回不同曲目
+    /// 行数——整组俱灭与部分驱逐 (双文件组只丢一头) 都算一行。计数给
+    /// 确认弹窗讲真实销毁面 (284 CacheWipePrompt 同族), 快照回种撤销
+    /// 只认库源行, 计数不设快照上界。Pure so the core test layer pins
+    /// the ordered/partial/inert matrix.
+    static func quotaChangeEvictionCount(entries: [Entry], newCapBytes: Int) -> Int {
+        let doomed = Set(evictionPlan(entries, capBytes: newCapBytes))
+        guard !doomed.isEmpty else { return 0 }
+        var hit: Set<TrackID> = []
+        for entry in entries where doomed.contains(entry.name) {
+            guard let key = parsed(entry.name) else { continue }
+            hit.insert(TrackID(bvid: key.bvid, cid: key.cid))
+        }
+        return hit.count
+    }
 }
