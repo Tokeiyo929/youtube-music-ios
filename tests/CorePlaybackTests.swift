@@ -113,6 +113,7 @@ struct CorePlaybackTests {
         shazamClearUndoChecks()
         downloadQueueClearUndoChecks()
         downloadQueueCancelUndoChecks()
+        cacheRowDeleteUndoChecks()
         favUnsubscribeUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
@@ -4079,6 +4080,16 @@ struct CorePlaybackTests {
                      "an empty title falls back to the count form")
         precondition(PlaybackState.downloadQueueCancelUndoMessage(count: 3, title: "晴天") == "已取消 3 条排队下载",
                      "a multi-row cancel falls back to the count form, title ignored")
+    }
+
+    /// 单行缓存删除撤销（feat 319, 撤销族第十二成员）：与 312/317 共用同
+    /// 一快照槽与 pill (307 单槽多写同构), 本钉只守措辞——回显曲目名。
+    /// 恢复语义复用 312 全套 (!contains 过滤对已删文件放行→回种重下载)。
+    static func cacheRowDeleteUndoChecks() {
+        precondition(PlaybackState.cacheRowDeleteUndoMessage(title: "晴天") == "已删除「晴天」的缓存",
+                     "a deleted cache row echoes the track title")
+        precondition(PlaybackState.cacheRowDeleteUndoMessage(title: "金玉良缘 DJ 降调版") == "已删除「金玉良缘 DJ 降调版」的缓存",
+                     "CJK + ASCII mixed titles survive the interpolation unstripped")
     }
 
     /// 收藏夹退订撤销（feat 313, 251/303/307/308/309/310/311/312 撤销族第

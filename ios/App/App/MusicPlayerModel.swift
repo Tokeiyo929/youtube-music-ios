@@ -4070,6 +4070,23 @@ final class MusicPlayerModel {
         }
     }
 
+    /// feat 319 单行缓存删除撤销: 删前经 libraryTrack 抓全量行快照, 成功
+    /// 落盘删除才写撤销槽——零命中回执路径 (toast) 不产生可撤销面。孤儿行
+    /// 无库源 (libraryTrack nil), 文件与库行俱灭是终局, 不亮撤销。撤销 =
+    /// 快照回种重下载, 与 312/317 共槽; undoDownloadQueueClear 的
+    /// !contains 过滤对已删文件恰放行, 恢复即重入 275 排水腿。
+    func removeCachedTrackWithUndo(_ id: StreamCache.TrackID) {
+        let track = libraryTrack(bvid: id.bvid, cid: id.cid)
+        guard audioCache.removeTracks(where: { $0 == id }) > 0 else {
+            showAppendToast("缓存未能删除，请稍后重试")
+            return
+        }
+        guard let track else { return }
+        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+            message: PlaybackState.cacheRowDeleteUndoMessage(title: track.title),
+            snapshot: [track])
+    }
+
     // MARK: Cache selection delete (feat 295)
 
     /// feat 295 缓存页多选的批量删除: 与 275/294 多选同族的破坏面,

@@ -494,7 +494,7 @@ struct CacheView: View {
 
     private func removeAction(_ id: StreamCache.TrackID) -> some View {
         Button(role: .destructive) {
-            player.removeCachedTrack(id)
+            player.removeCachedTrackWithUndo(id)
         } label: {
             Label("删除缓存", systemImage: "trash")
         }
