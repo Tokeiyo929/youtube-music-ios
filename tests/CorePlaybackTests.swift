@@ -111,6 +111,7 @@ struct CorePlaybackTests {
         groupDeleteUndoChecks()
         shazamClearUndoChecks()
         downloadQueueClearUndoChecks()
+        favUnsubscribeUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
@@ -4044,6 +4045,52 @@ struct CorePlaybackTests {
 
         // Copy pinned.
         precondition(PlaybackState.downloadQueueClearUndoMessage(count: 3) == "已清空 3 条排队下载",
+                     "the pill copy stays pinned")
+    }
+
+    /// 收藏夹退订撤销（feat 313, 251/303/307/308/309/310/311/312 撤销族第
+    /// 九成员）：退订是单绑定级联 (fid→歌单名), 门退化为绑定快照非空——退
+    /// 订了空表 = 无可撤销。恢复 = record 重绑原语义: fid+歌单名原样写回并
+    /// 盖 now 戳, 下轮按正常间隔重拉。绑定缺席的 confirm 无物可撤销。
+    static func favUnsubscribeUndoChecks() {
+        let suite = "coretest.favunsubscribeundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // The gate snapshot: confirm consumes the pending gate, then the
+        // undo model captures the live binding before removing it.
+        LocalFavSubStore.record(fid: "fidA", playlistName: "慶歌單", defaults: defaults)
+        let before = Date().timeIntervalSince1970
+        precondition(LocalFavSubStore.all(defaults: defaults) == [LocalFavSubStore.Binding(fid: "fidA", playlistName: "慶歌單", syncedAt: LocalFavSubStore.all(defaults: defaults).first!.syncedAt)],
+                     "the seeded binding reads back whole")
+        let binding = LocalFavSubStore.all(defaults: defaults).first { $0.fid == "fidA" }
+        precondition(binding != nil, "a live binding offers an undo snapshot")
+
+        // Unsubscribe removes the row; the snapshot outlives it.
+        LocalFavSubStore.remove("fidA", defaults: defaults)
+        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty,
+                     "the unsubscribe leaves no live binding")
+        precondition(binding != nil, "the snapshot outlives the removed row")
+
+        // Undo = rebind via record's own semantics: fid + name come back
+        // whole with a fresh now stamp (sync cadence restarts).
+        LocalFavSubStore.record(fid: binding!.fid, playlistName: binding!.playlistName, defaults: defaults)
+        let restored = LocalFavSubStore.all(defaults: defaults)
+        precondition(restored.count == 1 && restored[0].fid == "fidA" && restored[0].playlistName == "慶歌單",
+                     "the undo restores the binding whole")
+        precondition(restored[0].syncedAt.timeIntervalSince1970 >= before,
+                     "the restored binding carries a fresh sync stamp")
+
+        // A blank fid rebind stays inert (record's guard holds for undo too).
+        LocalFavSubStore.remove("fidA", defaults: defaults)
+        LocalFavSubStore.record(fid: "", playlistName: "慶歌單", defaults: defaults)
+        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty,
+                     "an empty-fid rebind is inert, no zombie binding")
+
+        // Copy pinned.
+        precondition(PlaybackState.favUnsubscribeUndoMessage(name: "夜跑歌单") == "已取消订阅「夜跑歌单」的收藏夹同步",
                      "the pill copy stays pinned")
     }
 

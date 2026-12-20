@@ -490,6 +490,13 @@ struct PlaybackState {
         "已清空 \(count) 条排队下载"
     }
 
+    /// feat 313 收藏夹退订撤销的文案: 撤销族第九成员, 309/311/312 同构——
+    /// 退订是单绑定级联 (fid→歌单名), 门退化为绑定快照非空, 归调用侧
+    /// guard; 文案回显被退订的收藏夹挂在哪份歌单下。
+    static func favUnsubscribeUndoMessage(name: String) -> String {
+        "已取消订阅「\(name)」的收藏夹同步"
+    }
+
     /// feat 310 删除分组撤销的门: 被删分组名仍缺席 (5 秒窗口内用户重建
     /// 了同名分组, 快照即过期, 不亮条) 才认。与 308 歌单门同构——撤销只
     /// 补缺口。纯函数, 调用侧 (groupDeleteUndoOffer) 传现役组名集。

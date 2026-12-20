@@ -4427,11 +4427,56 @@ final class MusicPlayerModel {
 
     /// 确认执行：先摘闸再退订 (284 判例: confirm 先摘闸, 弹窗随 isPresented
     /// 消失, 真退订随后)。removeFavSubscription 本体一字不动，只换触发点
-    /// ——最小化行为改动面。
+    /// ——最小化行为改动面。feat 313: 删前捕绑定快照挂撤销 (312 同构);
+    /// 绑定缺席 (重复退订竞态) 无物可撤销, 不亮条。
     func confirmFavUnsubscribe() {
         guard let gate = pendingFavUnsubscribe else { return }
         pendingFavUnsubscribe = nil
+        let binding = LocalFavSubStore.all().first(where: { $0.fid == gate.fid })
         removeFavSubscription(fid: gate.fid)
+        guard let binding else { return }
+        favUnsubscribeUndoSnapshot = FavUnsubscribeUndo(
+            message: PlaybackState.favUnsubscribeUndoMessage(name: binding.playlistName),
+            binding: binding)
+    }
+
+    // MARK: Fav unsubscribe undo (feat 313)
+
+    struct FavUnsubscribeUndo {
+        let message: String
+        fileprivate let binding: LocalFavSubStore.Binding
+    }
+
+    // Same 5-second window as the 251/303/307/308/309/310/311/312 pills;
+    // leaving the subscription page must not restart it.
+    @ObservationIgnored private var favUnsubscribeUndoDismissal: Task<Void, Never>?
+    private var favUnsubscribeUndoSnapshot: FavUnsubscribeUndo? {
+        didSet {
+            favUnsubscribeUndoDismissal?.cancel()
+            favUnsubscribeUndoDismissal = nil
+            guard favUnsubscribeUndoSnapshot != nil else { return }
+            favUnsubscribeUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.favUnsubscribeUndoSnapshot = nil
+            }
+        }
+    }
+
+    func favUnsubscribeUndoOffer() -> FavUnsubscribeUndo? {
+        favUnsubscribeUndoSnapshot
+    }
+
+    /// 恢复 = 重绑 (record 原语义): fid+歌单名原样写回并盖 now 戳——同步
+    /// 节奏回到刚同步, 下轮按正常间隔重拉。窗口内歌单被删时绑定按 76 既有
+    /// 语义在下次同步折叠掉, 这里只管恢复绑定本身。
+    @discardableResult
+    func undoFavUnsubscribe() -> Bool {
+        guard let undo = favUnsubscribeUndoSnapshot else { return false }
+        recordFavSubscription(fid: undo.binding.fid, title: undo.binding.playlistName)
+        favUnsubscribeUndoSnapshot = nil
+        note("fav unsubscribe undone")
+        return true
     }
 
     // MARK: Shazam history clear confirmation (feat 302)

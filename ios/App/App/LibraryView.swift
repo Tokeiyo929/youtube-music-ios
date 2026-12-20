@@ -467,6 +467,31 @@ struct FavSyncsPage: View {
         rows.map { "\($0.playlistName):\($0.syncedText):\($0.listExists ? 1 : 0)" }.joined(separator: "|")
     }
 
+    /// feat 313 退订撤销条 (251/303/307/308/309/310/311/312 pill 同族
+    /// 样式): 门在 model (快照非空才亮), 这里只渲染; 恢复走
+    /// undoFavUnsubscribe (record 重绑原语义)。
+    private var favUnsubscribeUndoPill: some View {
+        if let undo = player.favUnsubscribeUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") {
+                    player.undoFavUnsubscribe()
+                }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, 18)
+            .padding(.bottom, 12)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -522,6 +547,7 @@ struct FavSyncsPage: View {
             } message: {
                 Text(PlaybackState.FavUnsubscribePrompt.confirmMessage())
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) { favUnsubscribeUndoPill }
             #if DEBUG
             .onAppear {
                 // 218 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
