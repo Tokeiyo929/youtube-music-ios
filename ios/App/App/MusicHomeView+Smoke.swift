@@ -11550,7 +11550,10 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("286-history-gate-2") { cont.resume() }
         }
-        // 拍3 confirm: 历史全清 + 闸归零 + recentBvids 镜像同步清空。
+        // 拍3 begin+confirm: 重挂闸再确认 (292 绿样板)——cancel 拍已摘
+        // 闸, 裸 confirm 被 guard 挡住删除永不执行 (50547534765 判例)。
+        player.beginHistoryClear()
+        try? await Task.sleep(nanoseconds: 500_000_000)
         player.confirmHistoryClear()
         try? await Task.sleep(nanoseconds: 800_000_000)
         let cleared = !player.pendingHistoryClear
@@ -11654,7 +11657,10 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("287-playlist-delete-gate-2") { cont.resume() }
         }
-        // 拍3 confirm: 闸先摘再删 (284 判例)——歌单退场, 计数回 preCount。
+        // 拍3 begin+confirm: 重挂闸再删 (292 绿样板)——cancel 拍已摘
+        // 闸, 裸 confirm 被 guard 挡住删除永不执行 (50547534765 判例)。
+        player.beginPlaylistDelete("probeDeleteGate")
+        try? await Task.sleep(nanoseconds: 500_000_000)
         player.confirmPlaylistDelete()
         try? await Task.sleep(nanoseconds: 800_000_000)
         let cleared = player.pendingPlaylistDelete == nil
@@ -11755,8 +11761,11 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("288-group-delete-gate-2") { cont.resume() }
         }
-        // 拍3 confirm: 闸先摘再删 (284 判例)——绑定瓦解、组退场,
-        // 但歌单本体存活 (分组域与 287 歌单域的分界判据)。
+        // 拍3 begin+confirm: 重挂闸再删 (292 绿样板)——cancel 拍已摘
+        // 闸, 裸 confirm 被 guard 挡住删除永不执行 (50547534765 判例)。
+        // 绑定瓦解、组退场, 但歌单本体存活 (分组域与 287 歌单域的分界判据)。
+        player.beginGroupDelete("probeGroupGate")
+        try? await Task.sleep(nanoseconds: 500_000_000)
         player.confirmGroupDelete()
         try? await Task.sleep(nanoseconds: 800_000_000)
         let confirmed = player.pendingGroupDelete == nil
@@ -11838,7 +11847,10 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("289-search-history-clear-gate-2") { cont.resume() }
         }
-        // 拍3 confirm: 闸先摘再清 (284 判例)——整段历史消散。
+        // 拍3 begin+confirm: 重挂闸再清 (292 绿样板)——cancel 拍已摘
+        // 闸, 裸 confirm 被 guard 挡住清空永不执行 (50547534765 判例)。
+        player.beginSearchHistoryClear()
+        try? await Task.sleep(nanoseconds: 500_000_000)
         player.confirmSearchHistoryClear()
         try? await Task.sleep(nanoseconds: 800_000_000)
         let confirmed = player.pendingSearchHistoryClear == false
@@ -11928,7 +11940,10 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("290-download-queue-clear-gate-2") { cont.resume() }
         }
-        // 拍3 confirm: 闸先摘再清 (284 判例)——整段排队消散。
+        // 拍3 begin+confirm: 重挂闸再清 (292 绿样板)——cancel 拍已摘
+        // 闸, 裸 confirm 被 guard 挡住清空永不执行 (50547534765 判例)。
+        player.beginDownloadQueueClear()
+        try? await Task.sleep(nanoseconds: 500_000_000)
         player.confirmDownloadQueueClear()
         try? await Task.sleep(nanoseconds: 800_000_000)
         let confirmed = player.pendingDownloadQueueClear == false
