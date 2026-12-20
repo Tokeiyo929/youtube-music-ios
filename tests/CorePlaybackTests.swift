@@ -4450,6 +4450,17 @@ struct CorePlaybackTests {
                      "the wipe-all echo keeps the original toast wording verbatim")
     }
 
+    /// 配额调整撤销（feat 330, 307 单槽多写撤销族第二十一成员）：文案计数形
+    /// (320 同构)——快照只认库源行，可少于弹窗计数 (孤儿文件俱灭是终局)，
+    /// 计数取快照数。330 无 328 的单数特形：单行也走计数形，措辞不回显曲
+    /// 目名 (配额面没有单行触发语境)。
+    static func cacheQuotaChangeUndoChecks() {
+        precondition(PlaybackState.cacheQuotaChangeUndoMessage(count: 2) == "已按新配额移出 2 首缓存",
+                     "the quota-change echo keeps the plural count shape verbatim")
+        precondition(PlaybackState.cacheQuotaChangeUndoMessage(count: 1) == "已按新配额移出 1 首缓存",
+                     "the single-count echo keeps the count shape without a title form")
+    }
+
     /// 收藏夹退订撤销（feat 313, 251/303/307/308/309/310/311/312 撤销族第
     /// 九成员）：退订是单绑定级联 (fid→歌单名), 门退化为绑定快照非空——退
     /// 订了空表 = 无可撤销。恢复 = record 重绑原语义: fid+歌单名原样写回并
