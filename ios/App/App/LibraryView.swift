@@ -304,13 +304,59 @@ private struct LibraryRowButton: View {
         .accessibilityAddTraits((isSelecting ? isChecked : isCurrent) ? [.isSelected] : [])
         .contextMenu {
             if !isSelecting {
-                Button(action: onEnterSelection) {
-                    Label("多选", systemImage: "checkmark.circle")
+                // feat 339 行菜单补全: 队列行精选面对齐 (336 家族第八成员,
+                // 337 缓存行/338 搜索行之后)。从头播放/复制进度链接/睡眠定时
+                // 器挂播放位置或播放器级语义不搬, 同 336/338 逐页判例。
+                if !isCurrent {
+                    Button {
+                        player.enqueueNext(track)
+                    } label: {
+                        Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                    }
                 }
+                Button {
+                    player.presentPlaylistPicker(.toggle(item: track))
+                } label: {
+                    Label("加入歌单", systemImage: "music.note.list")
+                }
+                Button {
+                    player.appendToQueue([track])
+                } label: {
+                    Label("加入队列", systemImage: "text.badge.plus")
+                }
+                Button {
+                    player.toggleLike(bvid: track.bvid, item: track)
+                } label: {
+                    Label(player.likedBvids.contains(track.bvid) ? "取消点赞" : "点赞",
+                          systemImage: player.likedBvids.contains(track.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                }
+                Button {
+                    player.favToBilibili(bvid: track.bvid)
+                } label: {
+                    Label(player.bilibiliFavBvids.contains(track.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
+                          systemImage: player.bilibiliFavBvids.contains(track.bvid) ? "star.fill" : "star")
+                }
+                let cached = player.isAudioCached(track)
+                let downloading = player.isDownloading(track)
+                Button {
+                    player.downloadTracks([track])
+                } label: {
+                    Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
+                          systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+                }
+                .disabled(cached || downloading)
                 Button {
                     player.copyTrackLink(track.bilibiliURL)
                 } label: {
                     Label("复制链接", systemImage: "link")
+                }
+                Button {
+                    UIApplication.shared.open(track.bilibiliURL)
+                } label: {
+                    Label("在B站打开", systemImage: "safari")
+                }
+                Button(action: onEnterSelection) {
+                    Label("多选", systemImage: "checkmark.circle")
                 }
             }
         }
