@@ -3928,7 +3928,9 @@ struct CorePlaybackTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         precondition(LocalSearchHistory.all(defaults: defaults).isEmpty, "a fresh suite starts empty")
         var history = LocalSearchHistory.updated([], with: "晴天")
+        LocalSearchHistory.save(history, defaults: defaults)
         history = LocalSearchHistory.updated(history, with: "七里香")
+        LocalSearchHistory.save(history, defaults: defaults)
         precondition(history == ["七里香", "晴天"], "the seeded history is newest first")
         let snapshot = LocalSearchHistory.all(defaults: defaults)
         precondition(!snapshot.isEmpty, "the clear is about to take a real wipe")
