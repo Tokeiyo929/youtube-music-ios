@@ -13274,6 +13274,7 @@ extension MusicHomeView {
         player.note("download notify probe restored mirror=\(player.isDownloadNotifyOn) restored=\(restored) expected restored=true")
         print("HARNESS downloadNotifyProbe: restored ok=\(restored)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "305-notify-restored")
+        TestHarness.finishSmoke()
     }
 
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部
