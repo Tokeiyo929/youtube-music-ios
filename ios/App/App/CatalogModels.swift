@@ -763,6 +763,16 @@ enum SongMatchHistoryStore {
     static func clearAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: storageKey)
     }
+
+    /// feat 311 清空撤销的还原语义(309 合并同族)：窗口内识别过的新行是
+    /// 最新事实站前排，快照行只补当前缺席的。无稳定 ID 的表用整行
+    /// Hashable 判同，仍截 maxEntries。
+    static func restored(_ snapshot: [SongMatchHistoryEntry],
+                         onto current: [SongMatchHistoryEntry],
+                         limit: Int = maxEntries) -> [SongMatchHistoryEntry] {
+        let merged = current + snapshot.filter { !current.contains($0) }
+        return merged.count > limit ? Array(merged.prefix(limit)) : merged
+    }
 }
 
 /// Bilibili-fav echo set (feat 179): the star chip on the playing page

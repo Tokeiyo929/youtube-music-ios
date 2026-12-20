@@ -4404,7 +4404,54 @@ final class MusicPlayerModel {
     func confirmShazamHistoryClear() {
         guard pendingShazamHistoryClear else { return }
         pendingShazamHistoryClear = false
+        // feat 311: 删前捕快照, 非空才挂撤销条 (309 同构)。
+        let snapshot = SongMatchHistoryStore.ordered()
         SongMatchHistoryStore.clearAll()
+        guard !snapshot.isEmpty else { return }
+        shazamClearUndoSnapshot = ShazamClearUndo(
+            message: PlaybackState.shazamClearUndoMessage(count: snapshot.count),
+            snapshot: snapshot)
+    }
+
+    // MARK: Shazam history clear undo (feat 311)
+
+    struct ShazamClearUndo {
+        let message: String
+        fileprivate let snapshot: [SongMatchHistoryEntry]
+    }
+
+    // Same 5-second window as the 251/303/307/308/309 pills; reopening the
+    // Shazam history sheet must not restart it.
+    @ObservationIgnored private var shazamClearUndoDismissal: Task<Void, Never>?
+    private var shazamClearUndoSnapshot: ShazamClearUndo? {
+        didSet {
+            shazamClearUndoDismissal?.cancel()
+            shazamClearUndoDismissal = nil
+            guard shazamClearUndoSnapshot != nil else { return }
+            shazamClearUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.shazamClearUndoSnapshot = nil
+            }
+        }
+    }
+
+    /// An empty cleared table has nothing to undo — the pill only lights
+    /// for a real wipe (family gate degenerates to snapshot non-empty).
+    func shazamClearUndoOffer() -> ShazamClearUndo? {
+        shazamClearUndoSnapshot
+    }
+
+    /// Merge semantics (SongMatchHistoryStore.restored): window matches keep
+    /// their newer standing, snapshot rows only fill what is absent now.
+    @discardableResult
+    func undoShazamClear() -> Bool {
+        guard let undo = shazamClearUndoSnapshot else { return false }
+        let current = SongMatchHistoryStore.ordered()
+        SongMatchHistoryStore.rewrite(SongMatchHistoryStore.restored(undo.snapshot, onto: current))
+        shazamClearUndoSnapshot = nil
+        note("shazam history clear undone")
+        return true
     }
 
     // MARK: Cache orphans (feat 224)

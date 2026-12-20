@@ -2022,6 +2022,34 @@ struct SongMatchHistoryView: View {
                                        description: Text("点识曲按钮识别过的歌会出现在这里"))
             }
         }
+        // feat 311 清除识曲记录撤销条: 309 同族 pill, 页底 5 秒窗口。
+        // 撤销走 undoShazamClear (快照补缺合并), 行面由 model 可观察变化
+        // 触发 rows 计算属性重读 store 带回。
+        .safeAreaInset(edge: .bottom, spacing: 0) { shazamClearUndoPill }
+    }
+
+    /// feat 311 清除识曲记录撤销条 (251/303/307/308/309 pill 同族样式):
+    /// 门在 model (快照非空才亮), 这里只渲染。
+    private var shazamClearUndoPill: some View {
+        if let undo = player.shazamClearUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") {
+                    player.undoShazamClear()
+                }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
     }
 
     @ViewBuilder private func historyRow(_ entry: SongMatchHistoryEntry) -> some View {

@@ -478,6 +478,12 @@ struct PlaybackState {
         "已清除 \(count) 条搜索记录"
     }
 
+    /// feat 311 清除识曲记录撤销的文案: 撤销族第七成员, 309 同构——整段
+    /// 清空无缺口可言, 门退化为快照非空, 归调用侧 guard。
+    static func shazamClearUndoMessage(count: Int) -> String {
+        "已清除 \(count) 条识曲记录"
+    }
+
     /// feat 310 删除分组撤销的门: 被删分组名仍缺席 (5 秒窗口内用户重建
     /// 了同名分组, 快照即过期, 不亮条) 才认。与 308 歌单门同构——撤销只
     /// 补缺口。纯函数, 调用侧 (groupDeleteUndoOffer) 传现役组名集。

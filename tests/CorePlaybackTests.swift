@@ -109,6 +109,7 @@ struct CorePlaybackTests {
         playlistDeleteUndoChecks()
         searchClearUndoChecks()
         groupDeleteUndoChecks()
+        shazamClearUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
@@ -3943,6 +3944,60 @@ struct CorePlaybackTests {
 
         // Copy pinned.
         precondition(PlaybackState.searchClearUndoMessage(count: 3) == "已清除 3 条搜索记录",
+                     "the pill copy stays pinned")
+    }
+
+    /// 清除识曲记录撤销（feat 311, 251/303/307/308/309/310 撤销族第七
+    /// 成员）：309 同构——整段清空无缺口可言, 门退化为快照非空; 合并
+    /// 语义窗口识别的新行站前排, 快照行只补缺席; 无稳定 ID 的表用整行
+    /// Hashable 判同。
+    static func shazamClearUndoChecks() {
+        func entry(_ title: String?, _ artist: String?, _ ts: Double) -> SongMatchHistoryEntry {
+            SongMatchHistoryEntry(title: title, artist: artist, verdict: title == nil ? "ok" : nil, timestamp: ts)
+        }
+        // Merge onto an empty current table: the snapshot returns in order.
+        precondition(SongMatchHistoryStore.restored([entry("旧一", nil, 10), entry("旧二", nil, 5)], onto: []).map(\.title) == ["旧一", "旧二"],
+                     "the snapshot fills an empty table in its own order")
+        // Window matches lead; snapshot rows fill what is absent.
+        precondition(SongMatchHistoryStore.restored([entry("旧一", nil, 10)], onto: [entry("新词", nil, 99)]).map(\.title) == ["新词", "旧一"],
+                     "window matches keep their newer standing, ahead of the snapshot")
+        // An identical window re-match is owned by the current table —
+        // whole-row Hashable identity, no duplicate, no reorder.
+        let rematch = entry("旧一", nil, 10)
+        precondition(SongMatchHistoryStore.restored([rematch, entry("旧二", nil, 5)], onto: [rematch]).map(\.title) == ["旧一", "旧二"],
+                     "the re-matched row is owned by the current table, the snapshot only fills the gap")
+        // A timestamp-only drift is a different row and still fills the gap
+        // (no stable ID means whole-row equality is the identity).
+        let drifted = SongMatchHistoryEntry(title: "旧一", artist: nil, verdict: nil, timestamp: 12)
+        precondition(SongMatchHistoryStore.restored([drifted], onto: [rematch]).count == 2,
+                     "a drifted snapshot row is a distinct row by whole-row identity")
+
+        // Store round trip on an isolated defaults suite: capture, clear,
+        // window match, undo-rewrite merges back through the real store.
+        let suite = "coretest.shazamclearundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(SongMatchHistoryStore.ordered(defaults: defaults).isEmpty, "a fresh suite starts empty")
+        SongMatchHistoryStore.record(entry("晴天", nil, 30), defaults: defaults)
+        SongMatchHistoryStore.record(entry("七里香", nil, 40), defaults: defaults)
+        precondition(SongMatchHistoryStore.ordered(defaults: defaults).map(\.title) == ["七里香", "晴天"],
+                     "the seeded history is newest first")
+        let snapshot = SongMatchHistoryStore.ordered(defaults: defaults)
+        precondition(!snapshot.isEmpty, "the clear is about to take a real wipe")
+        SongMatchHistoryStore.clearAll(defaults: defaults)
+        precondition(SongMatchHistoryStore.ordered(defaults: defaults).isEmpty, "the clear empties the store")
+        // A window match happens after the wipe.
+        SongMatchHistoryStore.record(entry("新词", nil, 50), defaults: defaults)
+        SongMatchHistoryStore.rewrite(SongMatchHistoryStore.restored(snapshot, onto: SongMatchHistoryStore.ordered(defaults: defaults)), defaults: defaults)
+        let undone = SongMatchHistoryStore.ordered(defaults: defaults)
+        precondition(undone.map(\.title) == ["新词", "七里香", "晴天"],
+                     "the undo merges the snapshot back under the window match: \(undone.map(\.title))")
+        precondition(snapshot.count == 2, "the pill copy counts snapshot rows")
+
+        // Copy pinned.
+        precondition(PlaybackState.shazamClearUndoMessage(count: 3) == "已清除 3 条识曲记录",
                      "the pill copy stays pinned")
     }
 
