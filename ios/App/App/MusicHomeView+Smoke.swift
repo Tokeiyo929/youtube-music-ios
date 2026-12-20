@@ -13663,7 +13663,7 @@ extension MusicHomeView {
         // 镜像 off (菜单动作直呼净零), 缓存页仍开着。
         let frozenOK = !player.isPlaylistPickerPresented
             && player.isCacheManagerPresented
-            && player.queue.count == preState.rows.count + 1
+            && player.queue.count == ((preState.rows as? [DemoTrack])?.count ?? 0) + 1
             && !player.likedBvids.contains("BV1FT30HLetterA0")
         player.note("cache row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
         TestHarness.writeMarker(mode: "smoke", name: "337-cache-row-menu-2")
@@ -14046,7 +14046,7 @@ extension MusicHomeView {
         // 禁令)。cid 取 999921..999923 独数族 (338 判例)。队列空 (前置窗
         // 异常) 时走 parking, base png 照还 (parking 契约: base marker →
         // ack → restored, 01c27aa)。
-        guard !preState.rows.isEmpty else {
+        guard let seededRows = preState.rows as? [DemoTrack], !seededRows.isEmpty else {
             player.note("related row menu probe seed short")
             print("HARNESS relatedRowMenuProbe: seed short, parking chain"); fflush(stdout)
             TestHarness.writeMarker(mode: "smoke", name: "341-related-row-menu")
