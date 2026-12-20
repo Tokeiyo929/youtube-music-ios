@@ -1614,6 +1614,11 @@ extension MusicHomeView {
             // 过继链尾, finishSmoke 单点兜底随本窗 (267/338 混合样板镜像窗)。
             print("HARNESS relatedRowMenuProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runRelatedRowMenuProbe() }
+        }, homeFeedCardMenuProbe: {
+            // 342-homefeed-card-menu (feat 342 首页 shelf 卡片菜单八项) 尾窗:
+            // 341 过继链尾, finishSmoke 单点兜底随本窗 (339/341 混合样板镜像窗)。
+            print("HARNESS homeFeedCardMenuProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runHomeFeedCardMenuProbe() }
         })
     }
 
@@ -13994,7 +13999,7 @@ extension MusicHomeView {
         print("HARNESS playlistRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
         player.note("playlist row menu probe restored ok=\(restored)")
         TestHarness.writeMarker(mode: "smoke", name: "340-playlist-row-menu-restored")
-        // 链尾移交 341: finishSmoke 单点兜底由 341-related-row-menu 承接
+        // 链尾移交 342: finishSmoke 单点兜底由 342-homefeed-card-menu 承接
         // (摘调用不是写注释)。
     }
 
@@ -14121,6 +14126,142 @@ extension MusicHomeView {
         print("HARNESS relatedRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
         player.note("related row menu probe restored ok=\(restored)")
         TestHarness.writeMarker(mode: "smoke", name: "341-related-row-menu-restored")
+        // 342 链尾移交: finishSmoke 随 342 首页 shelf 卡片菜单窗单点兜底。
+    }
+
+    /// 342-homefeed-card-menu (feat 342 首页 shelf 卡片菜单八项) 尾窗: 341
+    /// 承接链尾, finishSmoke 单点兜底随本窗 (339/341 混合样板镜像窗)。双门
+    /// 等 341 restored marker; 种子走 339 同款曲库字母锚行 BV1FT30HLetterA0
+    /// (libraryTrack 免网络命中) + toggleLike 种 liked + 26 契约
+    /// harnessSeedHistoryPage 旧时间戳种久未听门槛 (now-90d >= 30d 必进,
+    /// ForgottenFavoritesPlan 纯函数复核种子形状), 久未听/最近播放两 shelf
+    /// 由同一锚行双面命中 (recentBvids 镜像随 seed 刷新)。拍1 直呼菜单
+    /// label 同款动作证接线形状 (HomeFeedView trackCardMenu 342 新增面):
+    /// presentPlaylistPicker (.toggle(item:) DemoTrack 直锚——卡片本体即
+    /// track 免 searchTrack 合成, 342 补挂 HomeFeed 死接线门族第九处)、
+    /// appendToQueue next 双向 (「下一首播放/加入队列」原生队列 API 逐字
+    /// 同款)、点赞 toggleLike 逐字同款 on/off; favToBilibili 写腿不直呼
+    /// (170 安全门); downloadTracks 不直呼 (免网络契约)。
+    /// Menu 无程序化展开 CI 盲 (113 降级面判例同族)。拍2 冻结面 (picker 无
+    /// +队列 +2+未点赞); 还原净零 (history 存储快照回写+点赞清+shuffle/
+    /// origin 复位+队列快照回写+曲库种子还原)。本体无网络腿。
+    private func runHomeFeedCardMenuProbe() async {
+        print("HARNESS homeFeedCardMenuProbe: waiting for 341 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("341-related-row-menu-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 四枚种子门清空 (156 契约同构) + 点赞镜像清空 (336 契约);
+        // isShuffle 持久化档强制回非随机 (299)。
+        let preShuffle = player.isShuffle
+        if preShuffle { player.toggleShuffle() }
+        let preOrigin = player.queueOrigin
+        player.presentedSheet = nil
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+        player.harnessBestMatchRows = nil
+        player.harnessBestMatchQuery = nil
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let preState = player.harnessSnapshotQueue()
+        let baseQueueCount = (preState.rows as? [DemoTrack])?.count ?? 0
+        let preHistory = UserDefaults.standard.object(forKey: LocalPlayHistory.storageKey)
+        let preRecent = player.recentBvids
+        player.harnessClearLikes()
+        // 曲库种子: 339 同款字母种子, 锚行 A0 命中零网络。
+        player.harnessSeedLibraryLetters()
+        guard let anchorTrack = player.libraryTrack(bvid: "BV1FT30HLetterA0", cid: 0) else {
+            player.note("homefeed card menu probe seed short")
+            print("HARNESS homeFeedCardMenuProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("342-homefeed-card-menu") { cont.resume() }
+            }
+            player.harnessClearLikes()
+            player.harnessSeedQueueOrigin(origin: preOrigin)
+            player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+            player.harnessRestoreLibraryLetters()
+            TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu-restored")
+            return
+        }
+        // 久未听门槛种子: toggleLike 种 liked (菜单点赞动作同款直呼) + 26
+        // 契约 harnessSeedHistoryPage 旧时间戳; recentParts 走空表 =
+        // historyTrack 落 libraryFirstIndex 兜底命中 (2783 判例)。形状
+        // 复核走 ForgottenFavoritesPlan 纯函数 (298 面同源)。
+        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
+        player.harnessSeedHistoryPage(
+            entries: ["BV1FT30HLetterA0": Date().timeIntervalSince1970 - 90 * 86_400],
+            parts: [:])
+        let planOK = ForgottenFavoritesPlan.forgottenBvids(
+            liked: player.likedBvids, lastPlayed: player.lastPlayedTable,
+            now: Date().timeIntervalSince1970).contains("BV1FT30HLetterA0")
+            && player.historyTrack(bvid: "BV1FT30HLetterA0") != nil
+        guard planOK else {
+            player.note("homefeed card menu probe plan short")
+            print("HARNESS homeFeedCardMenuProbe: plan short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("342-homefeed-card-menu") { cont.resume() }
+            }
+            player.harnessClearLikes()
+            player.harnessRestoreHistoryPage(storedHistory: preHistory, mirrorRecent: preRecent)
+            player.harnessSeedQueueOrigin(origin: preOrigin)
+            player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+            player.harnessRestoreLibraryLetters()
+            TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu-restored")
+            return
+        }
+        // 拍1: 菜单 label 同款动作接线面——picker 旗面 (DemoTrack 直锚
+        // 同款)、appendToQueue next 双向 (「下一首播放/加入队列」逐字同款)、
+        // 点赞 toggleLike(bvid:item:) 与菜单逐字同款。卡片 isCurrent 门挂
+        // 「下一首播放」: 锚行 A0 非在播 bvid, 面上恒显示, next 直呼合法。
+        player.presentPlaylistPicker(.toggle(item: anchorTrack))
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
+        player.dismissPlaylistPicker()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let queueBeforeNext = player.queue.count
+        player.appendToQueue([anchorTrack], next: true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let nextOK = player.queue.count == queueBeforeNext + 1
+            && player.queue.contains { $0.bvid == "BV1FT30HLetterA0" }
+        let queueBeforeAppend = player.queue.count
+        player.appendToQueue([anchorTrack])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let appendOK = player.queue.count == queueBeforeAppend + 1
+        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
+        let likeOffOK = !player.likedBvids.contains("BV1FT30HLetterA0")
+        let actionsOK = pickerOK && pickerResetOK && nextOK && appendOK && likeOffOK
+        player.note("homefeed card menu probe picker=\(pickerOK) reset=\(pickerResetOK) next=\(nextOK) append=\(appendOK) likeOff=\(likeOffOK)")
+        print("HARNESS homeFeedCardMenuProbe: actions=\(actionsOK) picker=\(pickerOK) reset=\(pickerResetOK) next=\(nextOK) append=\(appendOK) likeOff=\(likeOffOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("342-homefeed-card-menu") { cont.resume() }
+        }
+        // 拍2: 冻结面——picker 关死, 队列长度 (快照行+2), 点赞镜像 off
+        // (种子 like 已在拍1 收尾 toggleLike 归零, 菜单动作直呼净零)。
+        let frozenOK = !player.isPlaylistPickerPresented
+            && player.queue.count == baseQueueCount + 2
+            && !player.likedBvids.contains("BV1FT30HLetterA0")
+        player.note("homefeed card menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("342-homefeed-card-menu-2") { cont.resume() }
+        }
+        // 还原净零 (52 契约): history 存储快照回写 (26 契约, absent 清空)
+        // → 点赞清 → shuffle/origin 复位 → 队列快照回写 → 曲库种子还原。
+        player.harnessRestoreHistoryPage(storedHistory: preHistory, mirrorRecent: preRecent)
+        if player.isShuffle != preShuffle { player.toggleShuffle() }
+        player.harnessClearLikes()
+        player.harnessSeedQueueOrigin(origin: preOrigin)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        player.harnessRestoreLibraryLetters()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = !player.likedBvids.contains("BV1FT30HLetterA0")
+            && player.queue.count == baseQueueCount
+            && player.recentBvids == preRecent
+        print("HARNESS homeFeedCardMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
+        player.note("homefeed card menu probe restored ok=\(restored)")
+        TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu-restored")
         TestHarness.finishSmoke()
     }
     }

@@ -171,12 +171,75 @@ struct HomeFeedView: View {
                             .frame(width: 132)
                         }
                         .buttonStyle(.plain)
+                        // feat 342 卡片菜单: 338/341 contextMenu 家族同构,
+                        // DemoTrack 直锚 (卡片本体即 track, cid/bilibiliURL
+                        // 全字段自带, 免 searchTrack 曲库锚)。
+                        .contextMenu { trackCardMenu(track) }
                     }
                 }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("久未听的点赞")
+    }
+
+    // MARK: - 卡片菜单 (feat 342, 338/341 行菜单家族)
+
+    /// 久未听/最近播放两 shelf 卡片共享的八项 contextMenu。DemoTrack
+    /// 直锚: 卡片本体即 track, 「下一首播放」走 appendToQueue(next:)
+    /// 原生队列 API (cid 精确零网络, 不必合成 BiliSearchItem 过
+    /// handleVideo)。从头播放/复制进度链接/睡眠定时器挂播放位置语义
+    /// 不搬 (338 家族判例)。
+    @ViewBuilder
+    private func trackCardMenu(_ track: DemoTrack) -> some View {
+        if track.bvid != player.track.bvid {
+            Button {
+                player.appendToQueue([track], next: true)
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+        }
+        Button {
+            player.presentPlaylistPicker(.toggle(item: track))
+        } label: {
+            Label("加入歌单", systemImage: "music.note.list")
+        }
+        Button {
+            player.appendToQueue([track])
+        } label: {
+            Label("加入队列", systemImage: "text.badge.plus")
+        }
+        Button {
+            player.toggleLike(bvid: track.bvid, item: track)
+        } label: {
+            Label(player.likedBvids.contains(track.bvid) ? "取消点赞" : "点赞",
+                  systemImage: player.likedBvids.contains(track.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+        }
+        Button {
+            player.favToBilibili(bvid: track.bvid)
+        } label: {
+            Label(player.bilibiliFavBvids.contains(track.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
+                  systemImage: player.bilibiliFavBvids.contains(track.bvid) ? "star.fill" : "star")
+        }
+        let cached = player.isAudioCached(track)
+        let downloading = player.isDownloading(track)
+        Button {
+            player.downloadTracks([track])
+        } label: {
+            Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
+                  systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+        }
+        .disabled(cached || downloading)
+        Button {
+            player.copyTrackLink(track.bilibiliURL)
+        } label: {
+            Label("复制链接", systemImage: "link")
+        }
+        Button {
+            UIApplication.shared.open(track.bilibiliURL)
+        } label: {
+            Label("在B站打开", systemImage: "safari")
+        }
     }
 
     // MARK: - 最近播放 shelf
@@ -216,6 +279,9 @@ struct HomeFeedView: View {
                             .frame(width: 132)
                         }
                         .buttonStyle(.plain)
+                        // 342: 最近播放卡片同款菜单 (久未听/最近播放共享
+                        // trackCardMenu, 两 shelf 一次接线)。
+                        .contextMenu { trackCardMenu(track) }
                     }
                 }
             }
