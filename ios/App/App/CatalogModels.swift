@@ -929,6 +929,27 @@ enum LocalPlaylistCoverStore {
         caches.appendingPathComponent("playlist-covers", isDirectory: true)
             .appendingPathComponent("\(uuid).png")
     }
+
+    /// feat 326: 孤儿封面文件扫除——目录里不被任何现役封面行引用的
+    /// 文件 (重设留下的多代旧图、删除撤销过期后的遗孤)。名单走
+    /// PlaybackState.orphanCoverFileNames 纯函数, 这里只管删。只在进程
+    /// 启动跑一次: 撤销快照是内存态不跨进程, 扫除不可能吃掉窗内待恢复
+    /// 的文件; 名单为空零写盘。
+    @discardableResult
+    static func sweepOrphanFiles(in caches: URL, defaults: UserDefaults = .standard,
+                                 fileManager: FileManager = .default) -> [String] {
+        let directory = caches.appendingPathComponent("playlist-covers", isDirectory: true)
+        guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return [] }
+        let orphans = PlaybackState.orphanCoverFileNames(
+            fileNames: names,
+            coverValues: Array(all(defaults: defaults).values),
+            directoryPath: directory.path)
+        guard !orphans.isEmpty else { return [] }
+        for name in orphans {
+            try? fileManager.removeItem(at: directory.appendingPathComponent(name))
+        }
+        return orphans
+    }
 }
 
 /// 歌单排序键的按歌单持久化（feat 257，YouTube Music 歌单页「排序方式」
@@ -1317,11 +1338,14 @@ enum LocalPlaylistStore {
         let group: String?
         let description: String?
         let pageOrderIndex: Int?
+        let coverURL: String?
     }
 
     /// feat 308 删除前采集: 名字必须在行表里 (未知名 nil, 空歌单仍可
     /// 撤销——重建一个空歌单也是撤销)。描述采集走 text(for:) 的 "" 缺省,
     /// 空串折叠成 nil, 恢复时 record("") 本就是 clear 语义的不动作。
+    /// feat 326: 自定义封面行是第八面——deletePlaylist 现在会把封面行
+    /// 一并摘除 (同名重建不吃前世的幽灵封面), 撤销恢复必须带回它。
     static func deleteSnapshot(_ name: String, pageOrder: [String],
                                defaults: UserDefaults = .standard) -> PlaylistDeleteSnapshot? {
         guard let rows = dictionary(defaults: defaults)[name] else { return nil }
@@ -1332,14 +1356,16 @@ enum LocalPlaylistStore {
             favSubFid: LocalFavSubStore.binding(for: name, defaults: defaults)?.fid,
             group: LocalPlaylistGroupStore.group(for: name, defaults: defaults),
             description: { let text = LocalPlaylistDescriptionStore.text(for: name, defaults: defaults); return text.isEmpty ? nil : text }(),
-            pageOrderIndex: pageOrder.firstIndex(of: name))
+            pageOrderIndex: pageOrder.firstIndex(of: name),
+            coverURL: { let raw = LocalPlaylistCoverStore.all(defaults: defaults)[name] ?? ""; return raw.isEmpty ? nil : raw }())
     }
 
     /// feat 308 撤销恢复: 只有被删名仍缺席才动——5 秒窗口内用户重建了
     /// 同名歌单, 快照就成了过期数据, 零写返回 false (门挡 pill, 这层是
     /// 店侧保险)。恢复按快照逐面补写: 行表整表回填, pin/绑定/分组/描述
     /// 只在快照记录过时才写, 缺省面 (没 pin/没分组) 恢复为不写。页序位
-    /// 归 model 域插回, 这里不碰。
+    /// 归 model 域插回, 这里不碰。feat 326: 封面行同面补写 (快照记过才
+    /// 回写, 走 set 原路有效值直写——与 325 撤销恢复同形)。
     static func restore(snapshot: PlaylistDeleteSnapshot, defaults: UserDefaults = .standard) -> Bool {
         var lists = dictionary(defaults: defaults)
         guard !snapshot.name.isEmpty, lists[snapshot.name] == nil else { return false }
@@ -1354,6 +1380,9 @@ enum LocalPlaylistStore {
         }
         if let description = snapshot.description {
             LocalPlaylistDescriptionStore.record(description, for: snapshot.name, defaults: defaults)
+        }
+        if let cover = snapshot.coverURL {
+            LocalPlaylistCoverStore.set(cover, for: snapshot.name, defaults: defaults)
         }
         return true
     }

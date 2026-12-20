@@ -484,6 +484,8 @@ final class MusicPlayerModel {
         bilibiliFavBvids = LocalBiliFavStore.favoured()
         trackAliases = LocalAliasStore.all()
         playlistCovers = LocalPlaylistCoverStore.all()
+        LocalPlaylistCoverStore.sweepOrphanFiles(
+            in: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0])
         playlistSortKeys = LocalPlaylistSortStore.all()
         favoriteComments = LocalFavoriteCommentStore.records()
         recentBvids = LocalPlayHistory.recentBvids()
@@ -1708,6 +1710,11 @@ final class MusicPlayerModel {
 
     func deletePlaylist(_ name: String) {
         LocalPlaylistStore.delete(name)
+        // feat 326: 封面行是 308 快照第八面——删除一并摘除, 同名重建
+        // 不再吃前世的幽灵封面。PNG 文件不动 (撤销窗内恢复要靠它活),
+        // 撤销过期后的遗孤由启动扫除收走。
+        LocalPlaylistCoverStore.remove(for: name)
+        playlistCovers = LocalPlaylistCoverStore.all()
         if playlistPageOrder.contains(name) {
             playlistPageOrder.removeAll { $0 == name }
             persistPlaylistPageOrder()

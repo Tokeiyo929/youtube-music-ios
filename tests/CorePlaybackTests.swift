@@ -112,6 +112,7 @@ struct CorePlaybackTests {
         searchRowDeleteUndoChecks()
         aliasDeleteUndoChecks()
         playlistCoverUndoChecks()
+        orphanCoverFileNameChecks()
         groupDeleteUndoChecks()
         shazamClearUndoChecks()
         shazamRowDeleteUndoChecks()
@@ -4116,6 +4117,33 @@ struct CorePlaybackTests {
         // Copy pinned.
         precondition(PlaybackState.playlistCoverUndoMessage(name: "收藏") == "已移除歌单「收藏」的自定义封面",
                      "the pill copy stays pinned")
+    }
+
+    /// feat 326 孤儿封面文件名单：纯函数四面钉——现役 file:// 行豁免、
+    /// 目录外/嵌套路径行不参与判生死、无行则全扫、目录尾斜杠容忍
+    /// （返回按名字序，确定性供扫除日志）。
+    static func orphanCoverFileNameChecks() {
+        let dir = "/C/playlist-covers"
+        precondition(PlaybackState.orphanCoverFileNames(
+            fileNames: ["a.png", "b.png", "c.png"],
+            coverValues: ["file:///C/playlist-covers/b.png"],
+            directoryPath: dir) == ["a.png", "c.png"],
+                     "the living cover is exempt, the rest are orphans in name order")
+        precondition(PlaybackState.orphanCoverFileNames(
+            fileNames: ["z.png", "y.png"],
+            coverValues: [],
+            directoryPath: dir) == ["y.png", "z.png"],
+                     "an empty cover table sweeps the whole directory sorted")
+        precondition(PlaybackState.orphanCoverFileNames(
+            fileNames: ["a.png", "b.png"],
+            coverValues: ["file:///C/other/b.png", "file:///C/playlist-covers/sub/x.png"],
+            directoryPath: dir) == ["a.png", "b.png"],
+                     "foreign and nested rows grant no exemption")
+        precondition(PlaybackState.orphanCoverFileNames(
+            fileNames: ["a.png", "b.png"],
+            coverValues: ["file:///C/playlist-covers/a.png"],
+            directoryPath: dir + "/") == ["b.png"],
+                     "a trailing-slash directory still exempts the living file")
     }
 
     /// 清除识曲记录撤销（feat 311, 251/303/307/308/309/310 撤销族第七

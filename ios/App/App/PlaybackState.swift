@@ -535,6 +535,25 @@ struct PlaybackState {
         "已移除歌单「\(name)」的自定义封面"
     }
 
+    /// feat 326 孤儿封面文件的应删名单: 相册封面每次重设都写一张新的
+    /// Caches/playlist-covers/<uuid>.png (316), 摘除/歌单删除撤销过期
+    /// 等路径只动行不动文件, 旧代 PNG 由此滞留。此处按「目录清单 + 现役
+    /// 封面行值」求应删文件名: 归属任何现役 file:// 行的文件全部豁免,
+    /// 目录外路径的行不参与判生死, 其余按名字序返回。纯函数, 调用侧
+    /// (store 扫除, 只在进程启动跑) 照单删。
+    static func orphanCoverFileNames(fileNames: [String], coverValues: [String], directoryPath: String) -> [String] {
+        let directoryPrefix = directoryPath.hasSuffix("/") ? directoryPath : directoryPath + "/"
+        var living: Set<String> = []
+        for value in coverValues where value.hasPrefix("file://") {
+            let path = String(value.dropFirst("file://".count))
+            guard path.hasPrefix(directoryPrefix) else { continue }
+            let name = String(path.dropFirst(directoryPrefix.count))
+            guard !name.isEmpty, !name.contains("/") else { continue }
+            living.insert(name)
+        }
+        return fileNames.filter { !living.contains($0) }.sorted()
+    }
+
     /// feat 312 清空下载队列撤销的文案: 撤销族第八成员, 309/311 同构——
     /// 队列是会话级单份, 整段清空无缺口可言, 门退化为快照非空。
     static func downloadQueueClearUndoMessage(count: Int) -> String {
