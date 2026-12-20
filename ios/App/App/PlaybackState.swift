@@ -472,6 +472,12 @@ struct PlaybackState {
         "已删除「\(name)」（\(count) 首）"
     }
 
+    /// feat 309 清除搜索记录撤销的文案: 撤销族第五成员。整段清空无缺口
+    /// 可言, 门退化为快照非空 (清的就是空表 = 无可撤销), 归调用侧 guard。
+    static func searchClearUndoMessage(count: Int) -> String {
+        "已清除 \(count) 条搜索记录"
+    }
+
     /// feat 206's batch play-next plan (the queue multiselect 下一首播放
     /// pill): the selected rows keep their relative order and land right
     /// after the playing row, everything else holding their positions. The

@@ -2905,6 +2905,14 @@ enum LocalSearchHistory {
         let filtered = history.filter { $0 != term }
         return filtered.count == history.count ? history : filtered
     }
+
+    /// feat 309 清除撤销的合并语义: 窗口内搜过的新词是最新事实, 站在前
+    /// 排; 快照里的词只补当前缺席的 (窗口内重搜过的行已被当前表收编, 旧
+    /// 快照不得重复或挪位)。仍是最新在前, 仍截 limit。
+    static func restored(_ snapshot: [String], onto current: [String]) -> [String] {
+        let missing = snapshot.filter { !current.contains($0) }
+        return Array((current + missing).prefix(limit))
+    }
 }
 
 /// 自动连播 (YouTube Music's Start radio) persisted toggle, default off.

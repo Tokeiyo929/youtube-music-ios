@@ -3241,6 +3241,47 @@ final class MusicPlayerModel {
         return true
     }
 
+    // MARK: Search history clear undo (feat 309)
+
+    struct SearchClearUndo {
+        let message: String
+        fileprivate let snapshot: [String]
+    }
+
+    // Same 5-second window as the 251/303/307/308 pills; reopening the
+    // search page must not restart it.
+    @ObservationIgnored private var searchClearUndoDismissal: Task<Void, Never>?
+    private var searchClearUndoSnapshot: SearchClearUndo? {
+        didSet {
+            searchClearUndoDismissal?.cancel()
+            searchClearUndoDismissal = nil
+            guard searchClearUndoSnapshot != nil else { return }
+            searchClearUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.searchClearUndoSnapshot = nil
+            }
+        }
+    }
+
+    /// An empty cleared table has nothing to undo — the pill only lights
+    /// for a real wipe (family gate degenerates to snapshot non-empty).
+    func searchClearUndoOffer() -> SearchClearUndo? {
+        searchClearUndoSnapshot
+    }
+
+    /// Merge semantics (LocalSearchHistory.restored): window searches keep
+    /// their newer standing, snapshot terms only fill what is absent now.
+    @discardableResult
+    func undoSearchClear() -> Bool {
+        guard let undo = searchClearUndoSnapshot else { return false }
+        let current = LocalSearchHistory.all()
+        LocalSearchHistory.save(LocalSearchHistory.restored(undo.snapshot, onto: current))
+        searchClearUndoSnapshot = nil
+        note("search history clear undone")
+        return true
+    }
+
     // MARK: Like toggle (YouTube Music's thumb) + share
 
     /// Mirrors LocalLikeStore so SwiftUI observes changes; the store stays
@@ -4175,12 +4216,19 @@ final class MusicPlayerModel {
     }
 
     /// 确认执行：先摘闸再清史 (284 判例: confirm 先摘闸, 弹窗随 isPresented
-    /// 消失, 真清理随后)。清空本体 (LocalSearchHistory.clearAll) 一字不动，
-    /// 只换触发点——最小化行为改动面。
+    /// 消失, 真清理随后)。feat 309 起确认前先捕快照——非空才挂撤销条。
+    /// 清空本体 (LocalSearchHistory.clearAll) 一字不动，只换触发点——最
+    /// 小化行为改动面。
     func confirmSearchHistoryClear() {
         guard pendingSearchHistoryClear else { return }
         pendingSearchHistoryClear = false
+        let snapshot = LocalSearchHistory.all()
         LocalSearchHistory.clearAll()
+        guard !snapshot.isEmpty else { return }
+        searchClearUndoSnapshot = SearchClearUndo(
+            message: PlaybackState.searchClearUndoMessage(count: snapshot.count),
+            snapshot: snapshot
+        )
     }
 
     /// feat 290 清空下载队列二次确认：挂起待执行的整段排队清空 (284 pending

@@ -362,6 +362,32 @@ struct MusicSearchView: View {
         }
     }
 
+    /// feat 309 清除搜索记录撤销条 (251/303/307/308 pill 同族样式): 门在
+    /// model (快照非空才亮), 这里只渲染。
+    private var searchClearUndoPill: some View {
+        if let undo = player.searchClearUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") {
+                    player.undoSearchClear()
+                    // 视图本地数组由 store 重读 (289 确认后的同款刷新)。
+                    searchHistory = LocalSearchHistory.all()
+                }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -381,6 +407,9 @@ struct MusicSearchView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .scrollDismissesKeyboard(.interactively)
+            // feat 309 清除搜索记录撤销条: 289 确认清空后页底 5 秒窗口,
+            // 同 pill 族样式, 撤销走 undoSearchClear (快照补缺合并不踩新词)。
+            .safeAreaInset(edge: .bottom, spacing: 0) { searchClearUndoPill }
         }
         .appColorScheme()
         .sheet(isPresented: $showSongMatchHistory) {

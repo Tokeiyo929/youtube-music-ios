@@ -107,6 +107,7 @@ struct CorePlaybackTests {
         playHistoryRemoveChecks()
         historyUndoChecks()
         playlistDeleteUndoChecks()
+        searchClearUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
@@ -3831,6 +3832,58 @@ struct CorePlaybackTests {
         precondition(PlaybackState.historyUndoOfferEligible(current: [:], removed: ["BV1d6Et6WE8E"]) == true, "an empty live table lights the pill")
         precondition(PlaybackState.historyUndoOfferEligible(current: live, removed: []) == true, "an empty selection vacuously lights the pill")
         precondition(PlaybackState.historyUndoMessage(count: 2) == "已删除 2 条播放记录", "the pill copy stays pinned")
+    }
+
+    /// 清除搜索记录撤销（feat 309, 251/303/307/308 撤销族第五成员）：
+    /// 合并语义——窗口内搜过的新词是最新事实站前排, 快照词只补当前缺席
+    /// 的（窗口内重搜过的行已被当前表收编, 不重复不挪位）, 仍截 limit；
+    /// 清的就是空表 = 无可撤销（调用侧 guard, 门退化为快照非空）, 文案钉死。
+    static func searchClearUndoChecks() {
+        // Merge onto an empty current table: the snapshot returns in order.
+        precondition(LocalSearchHistory.restored(["旧一", "旧二"], onto: []) == ["旧一", "旧二"],
+                     "the snapshot fills an empty table in its own order")
+        // Window searches lead; snapshot terms fill what is absent.
+        precondition(LocalSearchHistory.restored(["旧一", "旧二"], onto: ["新词"]) == ["新词", "旧一", "旧二"],
+                     "window searches keep their newer standing, ahead of the snapshot")
+        // A re-searched term stays where the window put it — no duplicate,
+        // no reordering by the stale snapshot.
+        precondition(LocalSearchHistory.restored(["旧一", "新词"], onto: ["新词", "旧二"]) == ["新词", "旧二", "旧一"],
+                     "the re-searched term is owned by the current table, the snapshot only fills the gap")
+        // The cap still binds: the merged list never exceeds the limit.
+        let bigSnapshot = (1...10).map { "旧\($0)" }
+        precondition(LocalSearchHistory.restored(bigSnapshot, onto: ["新词"]).count == LocalSearchHistory.limit,
+                     "the merge respects the history cap")
+        precondition(LocalSearchHistory.restored(bigSnapshot, onto: ["新词"]).last == "旧7",
+                     "the cap drops the oldest snapshot tail first")
+
+        // Store round trip on an isolated defaults suite: capture, clear,
+        // window search, undo-save merges back through the real store.
+        let suite = "coretest.searchclearundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalSearchHistory.all(defaults: defaults).isEmpty, "a fresh suite starts empty")
+        var history = LocalSearchHistory.updated([], with: "晴天", defaults: defaults)
+        history = LocalSearchHistory.updated(history, with: "七里香", defaults: defaults)
+        precondition(history == ["七里香", "晴天"], "the seeded history is newest first")
+        let snapshot = LocalSearchHistory.all(defaults: defaults)
+        precondition(!snapshot.isEmpty, "the clear is about to take a real wipe")
+        LocalSearchHistory.clearAll(defaults: defaults)
+        precondition(LocalSearchHistory.all(defaults: defaults).isEmpty, "the clear empties the store")
+        // A window search happens after the wipe.
+        let windowed = LocalSearchHistory.updated(LocalSearchHistory.all(defaults: defaults), with: "新词", defaults: defaults)
+        LocalSearchHistory.save(LocalSearchHistory.restored(snapshot, onto: windowed), defaults: defaults)
+        let undone = LocalSearchHistory.all(defaults: defaults)
+        precondition(undone == ["新词", "七里香", "晴天"], "the undo merges the snapshot back under the window search: \(undone)")
+        // Clearing an already-empty table snapshots nothing — the offer gate.
+        LocalSearchHistory.clearAll(defaults: defaults)
+        precondition(LocalSearchHistory.all(defaults: defaults).isEmpty, "the second clear starts from empty")
+        precondition(snapshot.count == 2, "the pill copy counts snapshot terms")
+
+        // Copy pinned.
+        precondition(PlaybackState.searchClearUndoMessage(count: 3) == "已清除 3 条搜索记录",
+                     "the pill copy stays pinned")
     }
 
     /// 歌单删除撤销（feat 308, 251/303/307 撤销族第四成员）：快照五面
