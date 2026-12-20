@@ -1601,9 +1601,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runSearchRowMenuProbe() }
         }, libraryRowMenuProbe: {
             // 339-library-row-menu (feat 339 曲库行菜单) 尾窗: 338 过继链尾,
-            // finishSmoke 单点兜底随本窗 (337/338 混合样板镜像窗)。
+            // finishSmoke 单点兜底移交 340 (337/338 混合样板镜像窗)。
             print("HARNESS libraryRowMenuProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLibraryRowMenuProbe() }
+        }, playlistRowMenuProbe: {
+            // 340-playlist-row-menu (feat 340 歌单详情行菜单) 尾窗: 339 过继
+            // 链尾, finishSmoke 单点兜底随本窗 (338/339 混合样板镜像窗)。
+            print("HARNESS playlistRowMenuProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlaylistRowMenuProbe() }
         })
     }
 
@@ -13782,7 +13787,7 @@ extension MusicHomeView {
 
 
     /// 339-library-row-menu (feat 339 曲库行菜单) 尾窗: 338 承接链尾,
-    /// finishSmoke 单点兜底随本窗 (337/338 混合样板镜像窗)。双门等 338
+    /// finishSmoke 单点兜底移交 340 (337/338 混合样板镜像窗)。双门等 338
     /// restored marker; 种子走 337/338 同款曲库字母种子锚行 BV1FT30HLetterA0
     /// (libraryTrack(bvid:cid:) 免网络命中, 点赞镜像/队列/字母快照三还原)。
     /// 拍1 直呼菜单 label 同款动作证接线形状 (LibraryRowButton contextMenu
@@ -13874,7 +13879,118 @@ extension MusicHomeView {
         print("HARNESS libraryRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
         player.note("library row menu probe restored ok=\(restored)")
         TestHarness.writeMarker(mode: "smoke", name: "339-library-row-menu-restored")
+        // 340 链尾移交: finishSmoke 随 340 歌单详情行菜单窗单点兜底。
+    }
+
+    /// 340-playlist-row-menu (feat 340 歌单详情行菜单) 尾窗: 339 承接链尾,
+    /// finishSmoke 单点兜底随本窗 (338/339 混合样板镜像窗)。双门等 339
+    /// restored marker; 种子走 31 同款队列本尊演练歌单 (saveQueueAsPlaylist
+    /// 只存队列快照, 碰不到存储里既有歌单) + harnessPlaylistDetailName 详情
+    /// 门, 锚行取 playlistTracks 存储序首行 (免挂流样本行, 零网络);
+    /// insertQueueRows 盲插不去重, 已在队列的锚行 appendToQueue 同样 +1。
+    /// 拍1 直呼菜单 label 同款动作证接线形状 (PlaylistDetailView trackRow
+    /// contextMenu 340 新增面): presentPlaylistPicker (.toggle 同款新挂
+    /// 宿主——340 补挂 PlaylistDetailView 死接线门族第七处)、appendToQueue
+    /// (「加入队列」逐字同款)、点赞 toggleLike 逐字同款 on/off; Menu 无
+    /// 程序化展开 CI 盲 (113 降级面判例同族)。拍2 冻结面 (picker 无+队列
+    /// 快照行+1+未点赞); 还原净零 (详情门关+演练歌单删+点赞清+shuffle/
+    /// origin 复位+队列快照回写)。本体无网络腿。
+    private func runPlaylistRowMenuProbe() async {
+        print("HARNESS playlistRowMenuProbe: waiting for 339 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("339-library-row-menu-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 搜索 tab 关回 (338 残留) + 四枚种子门清空 (156 契约
+        // 同构) + 点赞镜像清空 (336 契约); isShuffle 持久化档强制回非随机。
+        let preShuffle = player.isShuffle
+        if preShuffle { player.toggleShuffle() }
+        let preOrigin = player.queueOrigin
+        player.isSearchPresented = false
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+        player.harnessBestMatchRows = nil
+        player.harnessBestMatchQuery = nil
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let preState = player.harnessSnapshotQueue()
+        let baseQueueCount = (preState.rows as? [DemoTrack])?.count ?? 0
+        player.harnessClearLikes()
+        // 歌单种子: 31 同款队列本尊演练歌单, 详情门 harness 呈现, 锚行取
+        // 存储序首行。队列空 (前置窗异常) 时走 parking, base png 照还
+        // (parking 契约: base marker → ack → restored, 01c27aa)。
+        let seedName = "行菜单演练"
+        player.saveQueueAsPlaylist(named: seedName)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        guard let anchorTrack = player.playlistTracks(name: seedName).first else {
+            player.note("playlist row menu probe seed short")
+            print("HARNESS playlistRowMenuProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "340-playlist-row-menu")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("340-playlist-row-menu") { cont.resume() }
+            }
+            player.harnessClearLikes()
+            player.harnessSeedQueueOrigin(origin: preOrigin)
+            player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+            player.deletePlaylist(seedName)
+            TestHarness.writeMarker(mode: "smoke", name: "340-playlist-row-menu-restored")
+            return
+        }
+        player.harnessPlaylistDetailName = seedName
+        player.isPlaylistDetailHarnessPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        // 拍1: 菜单 label 同款动作接线面——picker 旗面 (340 新挂宿主同款)、
+        // appendToQueue (「加入队列」逐字同款)、点赞 toggleLike(bvid:item:)
+        // 与菜单逐字同款。歌单行 isCurrent 门挂「下一首播放」不直呼
+        // (样本行非播放行, 面上恒不显示)。
+        player.presentPlaylistPicker(.toggle(item: anchorTrack))
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
+        player.dismissPlaylistPicker()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let queueBeforeAppend = player.queue.count
+        player.appendToQueue([anchorTrack])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let appendOK = player.queue.count == queueBeforeAppend + 1
+        player.toggleLike(bvid: anchorTrack.bvid, item: anchorTrack)
+        let likeOnOK = player.likedBvids.contains(anchorTrack.bvid)
+        player.toggleLike(bvid: anchorTrack.bvid, item: anchorTrack)
+        let likeOffOK = !player.likedBvids.contains(anchorTrack.bvid)
+        let actionsOK = pickerOK && pickerResetOK && appendOK && likeOnOK && likeOffOK
+        player.note("playlist row menu probe picker=\(pickerOK) reset=\(pickerResetOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK)")
+        print("HARNESS playlistRowMenuProbe: actions=\(actionsOK) picker=\(pickerOK) reset=\(pickerResetOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "340-playlist-row-menu")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("340-playlist-row-menu") { cont.resume() }
+        }
+        // 拍2: 冻结面——picker 关死, 队列长度 (快照行+1), 点赞镜像 off
+        // (菜单动作直呼净零)。
+        let frozenOK = !player.isPlaylistPickerPresented
+            && player.queue.count == baseQueueCount + 1
+            && !player.likedBvids.contains(anchorTrack.bvid)
+        player.note("playlist row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "340-playlist-row-menu-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("340-playlist-row-menu-2") { cont.resume() }
+        }
+        // 还原净零 (52 契约): 详情门关 → 演练歌单删 → 点赞清 →
+        // shuffle/origin 复位 → 队列快照回写。
+        player.isPlaylistDetailHarnessPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.deletePlaylist(seedName)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        if player.isShuffle != preShuffle { player.toggleShuffle() }
+        player.harnessClearLikes()
+        player.harnessSeedQueueOrigin(origin: preOrigin)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = !player.likedBvids.contains(anchorTrack.bvid)
+            && player.queue.count == baseQueueCount
+            && player.playlistTracks(name: seedName).isEmpty
+        print("HARNESS playlistRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
+        player.note("playlist row menu probe restored ok=\(restored)")
+        TestHarness.writeMarker(mode: "smoke", name: "340-playlist-row-menu-restored")
         TestHarness.finishSmoke()
+    }
     }
 
 
