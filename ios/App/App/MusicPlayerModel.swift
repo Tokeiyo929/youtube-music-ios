@@ -2616,6 +2616,19 @@ final class MusicPlayerModel {
         }
     }
 
+    /// feat 338 搜索结果行长按菜单「立即缓存」: 搜索行 cid 常未知
+    /// (只有收藏夹行带已知 cid), 而 AudioCache.download 的 cid 门对
+    /// 0 恒拒且记失败——先 resolveCID 再落盘, 与 playSearchResult 同
+    /// 一解析链 (库行命中即零网络)。解析失败回执同面。
+    func downloadSearchResult(_ item: BiliSearchItem, cid: UInt64?, page: Int? = nil) async {
+        guard let resolved = await resolveCID(item, knownCID: cid) else {
+            note("no cid for \(item.bvid)")
+            showAppendToast("无法缓存这首歌")
+            return
+        }
+        downloadTracks([searchTrack(item, cid: resolved, page: page)])
+    }
+
     private func resolveCID(_ item: BiliSearchItem, knownCID: UInt64?) async -> UInt64? {
         if let knownCID, knownCID != 0 { return knownCID }
         if let cached = libraryTrack(bvid: item.bvid), cached.cid != 0 { return cached.cid }

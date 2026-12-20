@@ -428,6 +428,12 @@ struct MusicSearchView: View {
                 }
             }
         }
+        // feat 338: 行菜单「加入歌单」宿主补挂——336 定案的死接线门
+        // 族第六成员 (HistoryPage/LibraryView/QueueView/SavedTracksPage/
+        // CacheView 之后), 不挂则 picker 永不呈现。
+        .sheet(isPresented: $player.isPlaylistPickerPresented) {
+            SaveToPlaylistSheet()
+        }
         .onChange(of: player.selectedTab == .search ? player.pendingSearchSeed : nil, initial: true) { _, seed in
             guard let seed else { return }
             player.pendingSearchSeed = nil
@@ -1825,6 +1831,61 @@ private struct RemoteTrackRow: View {
             .buttonStyle(.plain)
             .disabled(isWaiting)
             .accessibilityHint((partCount ?? 0) > 1 ? "打开分 P 播放列表" : (isCurrent && player.isPlaying ? "暂停" : "播放"))
+            // feat 338: 搜索行 contextMenu 对齐队列行精选面 (336 家族)。
+            // 队列动作走本行既有 enqueue 链 (cid 已知走 queueSearchResult,
+            // 未知走 handleVideo 回退), 其余七项与队列行逐字同款; 从头
+            // 播放/复制进度链接/睡眠定时器挂播放位置或播放器级语义不搬。
+            .contextMenu {
+                if !isCurrent {
+                    Button {
+                        enqueue(.next)
+                    } label: {
+                        Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                    }
+                }
+                Button {
+                    player.presentPlaylistPicker(.toggle(item: player.searchTrack(item, cid: cid ?? 0, page: page)))
+                } label: {
+                    Label("加入歌单", systemImage: "music.note.list")
+                }
+                Button {
+                    enqueue(.append)
+                } label: {
+                    Label("加入队列", systemImage: "text.badge.plus")
+                }
+                Button {
+                    player.toggleLike(bvid: item.bvid, item: player.searchTrack(item, cid: cid ?? 0, page: page))
+                } label: {
+                    Label(player.likedBvids.contains(item.bvid) ? "取消点赞" : "点赞",
+                          systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                }
+                Button {
+                    player.favToBilibili(bvid: item.bvid)
+                } label: {
+                    Label(player.bilibiliFavBvids.contains(item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
+                          systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
+                }
+                let cacheTrack = player.searchTrack(item, cid: cid ?? 0, page: page)
+                let cached = player.isAudioCached(cacheTrack)
+                let downloading = player.isDownloading(cacheTrack)
+                Button {
+                    Task { await player.downloadSearchResult(item, cid: cid, page: page) }
+                } label: {
+                    Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
+                          systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+                }
+                .disabled(cached || downloading)
+                Button {
+                    player.copyTrackLink(TrackLink.url(for: item.bvid, page: page))
+                } label: {
+                    Label("复制链接", systemImage: "link")
+                }
+                Button {
+                    UIApplication.shared.open(TrackLink.url(for: item.bvid, page: page))
+                } label: {
+                    Label("在B站打开", systemImage: "safari")
+                }
+            }
 
             if showsMenu {
                 Menu {

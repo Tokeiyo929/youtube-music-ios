@@ -1591,9 +1591,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runLikedRowMenuProbe() }
         }, cacheRowMenuProbe: {
             // 337-cache-row-menu (feat 337 缓存页行菜单) 尾窗: 336 过继链尾,
-            // finishSmoke 单点兜底随本窗 (299/336 混合样板镜像窗)。
+            // finishSmoke 单点兜底移交 338 (299/336 混合样板镜像窗)。
             print("HARNESS cacheRowMenuProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCacheRowMenuProbe() }
+        }, searchRowMenuProbe: {
+            // 338-search-row-menu (feat 338 搜索行菜单) 尾窗: 337 过继链尾,
+            // finishSmoke 单点兜底随本窗 (156/337 混合样板镜像窗)。
+            print("HARNESS searchRowMenuProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSearchRowMenuProbe() }
         })
     }
 
@@ -13598,8 +13603,9 @@ extension MusicHomeView {
             player.harnessSeedQueueOrigin(origin: preOrigin)
             player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
             player.harnessRestoreLibraryLetters()
+            // 338 链尾移交: finishSmoke 随 338 窗单点兜底 (294 判例,
+            // parking 分支同摘防双 finalizer 并发竞争)。
             TestHarness.writeMarker(mode: "smoke", name: "337-cache-row-menu-restored")
-            TestHarness.finishSmoke()
             return
         }
         player.isCacheManagerPresented = true
@@ -13655,6 +13661,117 @@ extension MusicHomeView {
         print("HARNESS cacheRowMenuProbe: restored bytes=\(player.cacheBytesUsed) ok=\(restored) expected=0/true"); fflush(stdout)
         player.note("cache row menu probe restored ok=\(restored)")
         TestHarness.writeMarker(mode: "smoke", name: "337-cache-row-menu-restored")
+        // 338 链尾移交: finishSmoke 随 338 窗单点兜底。
+    }
+
+
+    /// 338-search-row-menu (feat 338 搜索行菜单) 尾窗: 337 承接链尾,
+    /// finishSmoke 单点兜底随本窗 (336/337 混合样板镜像窗)。双门等 337
+    /// restored marker; 种子走 156 harnessBestMatchRows/Query 侧门
+    /// (onAppear 一次消费落 results, 免网络) + 337 同款曲库字母种子锚行
+    /// (queueSearchResult 内 rememberTracks 落库即库行刷新, 还原走字母
+    /// 快照覆盖)。拍1 直呼菜单 label 同款动作证接线形状: picker 旗面
+    /// (338 新挂 MusicSearchView 宿主)、queueSearchResult (行 enqueue
+    /// (.append) cid 已知零网络追加路径同款)、点赞 toggleLike 逐字同款
+    /// on/off; Menu 无程序化展开 CI 盲 (113 降级面判例同族)。拍2 冻结
+    /// 面; 还原净零 (关搜索 tab+点赞清+队列快照回写+曲库种子还原)。
+    private func runSearchRowMenuProbe() async {
+        print("HARNESS searchRowMenuProbe: waiting for 337 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("337-cache-row-menu-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 搜索 tab 关回 (isSearchPresented 计算属性 setter,
+        // tab 语义非 sheet) + 四枚种子门清空 (156 契约同构) + 点赞镜像
+        // 清空 (336 契约); isShuffle 持久化档强制回非随机 (299)。
+        let preShuffle = player.isShuffle
+        if preShuffle { player.toggleShuffle() }
+        let preOrigin = player.queueOrigin
+        player.isSearchPresented = false
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+        player.harnessBestMatchRows = nil
+        player.harnessBestMatchQuery = nil
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let preState = player.harnessSnapshotQueue()
+        let baseQueueCount = (preState.rows as? [DemoTrack])?.count ?? 0
+        player.harnessClearLikes()
+        // 曲库种子: 337 同款字母种子, 锚行 A0 命中零网络。
+        player.harnessSeedLibraryLetters()
+        guard let anchorTrack = player.libraryTrack(bvid: "BV1FT30HLetterA0", cid: 0) else {
+            player.note("search row menu probe seed short")
+            print("HARNESS searchRowMenuProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "338-search-row-menu")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("338-search-row-menu") { cont.resume() }
+            }
+            player.harnessClearLikes()
+            player.harnessSeedQueueOrigin(origin: preOrigin)
+            player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+            player.harnessRestoreLibraryLetters()
+            TestHarness.writeMarker(mode: "smoke", name: "338-search-row-menu-restored")
+            return
+        }
+        // 种子行 + 呈现搜索 tab (156 同构: onAppear 一次消费, 免网络落行)。
+        let anchorItem = BiliSearchItem(bvid: "BV1FT30HLetterA0",
+                                        title: "search row menu probe anchor",
+                                        author: "probe",
+                                        durationSeconds: 120,
+                                        pic: nil,
+                                        play: 100)
+        player.harnessBestMatchRows = [anchorItem]
+        player.harnessBestMatchQuery = "probe"
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let consumedOK = player.harnessBestMatchRows == nil && player.harnessBestMatchQuery == nil
+        // 拍1: 菜单 label 同款动作接线面——picker 旗面 (338 新挂宿主)、
+        // queueSearchResult (行 enqueue(.append) cid 已知路径同款)、点赞
+        // toggleLike(bvid:item:) 与菜单逐字同款。
+        player.presentPlaylistPicker(.toggle(item: anchorTrack))
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
+        player.dismissPlaylistPicker()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let queueBeforeAppend = player.queue.count
+        player.queueSearchResult(anchorItem, cid: 999901, page: nil, next: false)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let appendOK = player.queue.count == queueBeforeAppend + 1
+        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
+        let likeOnOK = player.likedBvids.contains("BV1FT30HLetterA0")
+        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
+        let likeOffOK = !player.likedBvids.contains("BV1FT30HLetterA0")
+        let actionsOK = consumedOK && pickerOK && pickerResetOK && appendOK && likeOnOK && likeOffOK
+        player.note("search row menu probe consumed=\(consumedOK) picker=\(pickerOK) reset=\(pickerResetOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK)")
+        print("HARNESS searchRowMenuProbe: actions=\(actionsOK) consumed=\(consumedOK) picker=\(pickerOK) reset=\(pickerResetOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "338-search-row-menu")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("338-search-row-menu") { cont.resume() }
+        }
+        // 拍2: 冻结面——picker 关死, 搜索 tab 仍开着 (种子行冻结在面上),
+        // 队列长度 (快照行+1), 点赞镜像 off (菜单动作直呼净零)。
+        let frozenOK = !player.isPlaylistPickerPresented
+            && player.isSearchPresented
+            && player.queue.count == baseQueueCount + 1
+            && !player.likedBvids.contains("BV1FT30HLetterA0")
+        player.note("search row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "338-search-row-menu-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("338-search-row-menu-2") { cont.resume() }
+        }
+        // 还原净零 (52 契约): 关搜索 tab → 点赞清 → shuffle/origin 复位 →
+        // 队列快照回写 → 曲库种子还原 (rememberTracks 落库被字母快照覆盖)。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        if player.isShuffle != preShuffle { player.toggleShuffle() }
+        player.harnessClearLikes()
+        player.harnessSeedQueueOrigin(origin: preOrigin)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        player.harnessRestoreLibraryLetters()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = !player.likedBvids.contains("BV1FT30HLetterA0") && player.queue.count == baseQueueCount
+        print("HARNESS searchRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
+        player.note("search row menu probe restored ok=\(restored)")
+        TestHarness.writeMarker(mode: "smoke", name: "338-search-row-menu-restored")
         TestHarness.finishSmoke()
     }
 
