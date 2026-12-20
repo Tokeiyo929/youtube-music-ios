@@ -135,6 +135,7 @@ struct CorePlaybackTests {
         playHistorySearchChecks()
         playHistoryArtistChecks()
         biliDirectChecks()
+        biliHistoryDecodeChecks()
         tagChecks()
         relatedDecodeChecks()
         rankingDecodeChecks()
@@ -8089,6 +8090,63 @@ struct CorePlaybackTests {
         precondition(thread?.comments.count == 2 && thread?.comments[0].id == "888", "thread rows decode in order")
         precondition(thread?.comments[1].message == "第二条", "the second thread row decodes")
         precondition(BiliThreadPage.decode(Data("{\"code\":12006}".utf8)) == nil, "a thread rejection body decodes nil")
+    }
+
+    /// feat 343 B 站账号观看历史:x/v2/history 单页解码(data 直挂数组)、
+    /// 缺键行剔除、游标=本页最小 view_at、code 外壳侧读。
+    static func biliHistoryDecodeChecks() {
+        let full = """
+        {"code":0,"data":[
+          {"bvid":"BVhist","title":"夜跑歌单","cid":7777,"duration":301,
+           "view_at":1800000123,"pic":"https://i0.hdslb.com/h.jpg",
+           "owner":{"name":"阿强"}},
+          {"bvid":"BVnocid","title":"无 cid","cid":0,"duration":60},
+          {"bvid":"BVblank","title":"","cid":99},
+          {"title":"缺 bv","cid":98}]}
+        """.data(using: .utf8)!
+        guard let decoded = BiliHistory.decodePage(full) else {
+            preconditionFailure("a well-formed history payload decodes")
+        }
+        precondition(decoded.count == 1, "rows without bvid/title/cid drop out of the page")
+        precondition(decoded[0].bvid == "BVhist" && decoded[0].title == "夜跑歌单" && decoded[0].author == "阿强", "row fields map by name")
+        precondition(decoded[0].cid == 7777 && decoded[0].durationSeconds == 301, "cid and duration ride inline")
+        precondition(decoded[0].viewAt == 1800000123, "view_at is the cursor source")
+        precondition(decoded[0].pic == "https://i0.hdslb.com/h.jpg", "pic rides verbatim")
+        let item = decoded[0].searchItem
+        precondition(item.bvid == "BVhist" && item.durationSeconds == 301, "searchItem re-exports the row")
+
+        // 缺 view_at 的行不陪葬;全行缺 view_at 游标归 nil=无法续翻。
+        let mixed = """
+        {"data":[{"bvid":"BVone","title":"一线","cid":11,"view_at":300},
+                 {"bvid":"BVtwo","title":"二线","cid":12}]}
+        """.data(using: .utf8)!
+        guard let mixedRows = BiliHistory.decodePage(mixed) else {
+            preconditionFailure("a payload with a view_at-less row still decodes")
+        }
+        precondition(mixedRows.count == 2 && mixedRows[1].viewAt == nil, "a row without view_at survives")
+        precondition(BiliHistory.nextCursor(mixedRows) == 300, "the cursor is the page's minimum view_at")
+        precondition(BiliHistory.nextCursor([]) == nil, "an empty page has no cursor")
+
+        let noStamps = """
+        {"data":[{"bvid":"BVa","title":"a","cid":1},{"bvid":"BVb","title":"b","cid":2}]}
+        """.data(using: .utf8)!
+        guard let stampless = BiliHistory.decodePage(noStamps) else {
+            preconditionFailure("a stamp-less payload still decodes")
+        }
+        precondition(BiliHistory.nextCursor(stampless) == nil, "rows without any view_at cannot page on")
+
+        // 缺 data 块=形状不认归 nil;空数组是合法真空页。
+        precondition(BiliHistory.decodePage(#"{"code":-404}"#.data(using: .utf8)!) == nil, "a payload without data fails decode")
+        precondition(BiliHistory.decodePage(Data("junk".utf8)) == nil, "junk bytes read nil")
+        guard let empty = BiliHistory.decodePage(#"{"code":0,"data":[]}"#.data(using: .utf8)!) else {
+            preconditionFailure("an empty page decodes")
+        }
+        precondition(empty.isEmpty && BiliHistory.nextCursor(empty) == nil, "an empty page is a legal dead end")
+
+        // code 外壳侧读:-101 登录墙与 0 放行都靠它分流。
+        precondition(BiliHistory.decodeCode(#"{"code":-101,"message":"账号未登录"}"#.data(using: .utf8)!) == -101, "the login wall reads -101")
+        precondition(BiliHistory.decodeCode(#"{"code":0,"data":[]}"#.data(using: .utf8)!) == 0, "an accepted envelope reads 0")
+        precondition(BiliHistory.decodeCode(Data("junk".utf8)) == nil, "junk bytes read nil")
     }
 
     /// feat 143 话题标签解码：view 响应的 data.tags[] 走 BiliPage 同款宽容

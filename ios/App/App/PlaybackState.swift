@@ -286,7 +286,7 @@ struct PlaybackState {
         case .badNavResponse, .badSearchResponse, .badPageListResponse, .badSubtitleResponse,
              .badViewResponse, .badStatResponse, .badCommentsResponse, .badSpaceResponse,
              .badRelatedResponse, .badRankingResponse, .badFavResponse, .badLikedResponse,
-             .badBvid, .badQRResponse:
+             .badHistoryResponse, .badBvid, .badQRResponse:
             return "风控可能拦下了这次请求，稍后再试"
         case .qrCookiesMissing: return "登录已确认但凭据保存失败，请重试扫码或改用手动粘贴"
         case nil: return "网络请求失败，请检查网络后重试"

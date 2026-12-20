@@ -13,6 +13,15 @@ struct HistoryPage: View {
     // rows out of the history in one batch.
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
+    // feat 343: B 站账号观看历史分段。String 原生 AppStorage——烟测
+    // probe 直接写 UserDefaults 后重呈现即切换（historyBucket 同款）。
+    // 未登录不渲染 picker,恒走本机段。
+    @AppStorage("historySource") private var source: String = "local"
+    @State private var biliRows: [BiliHistory.Row] = []
+    @State private var biliCursor: Int?
+    @State private var biliDone = false
+    @State private var biliLoading = false
+    @State private var biliError: String?
 
     var body: some View {
         @Bindable var player = player
@@ -31,7 +40,39 @@ struct HistoryPage: View {
 
         NavigationStack {
             List {
-                if term.isEmpty {
+                // feat 343 来源分段:登录态才给 picker;B 站段行没有本机
+                // 搜索/选择/溢出菜单语义（服务端记录,搜索词不适用）。
+                if BiliSessdataKey.value() != nil {
+                    Section {
+                        Picker("来源", selection: $source) {
+                            Text("本机").tag("local")
+                            Text("B 站账号").tag("bili")
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+                if source == "bili" {
+                    ForEach(biliRows.indices, id: \.self) { i in
+                        biliRow(biliRows[i])
+                            // 游标续翻:末行 onAppear 触发下一页（x/v2/history
+                            // 无 is_end,不足一页即到底,biliDone 收口）。
+                            .onAppear {
+                                if i == biliRows.count - 1, !biliDone, !biliLoading {
+                                    Task { await loadBiliHistory(reset: false) }
+                                }
+                            }
+                    }
+                    if biliLoading {
+                        Section { HStack { Spacer(); ProgressView(); Spacer() } }
+                    }
+                    if let err = biliError, biliRows.isEmpty {
+                        Section {
+                            Text(err)
+                                .font(.footnote)
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
+                } else if term.isEmpty {
                     ForEach(groups) { group in
                         Section(group.label) {
                             ForEach(group.bvids, id: \.self) { bvid in
@@ -45,12 +86,23 @@ struct HistoryPage: View {
                     }
                 }
             }
+            .task(id: source) {
+                if source == "bili" && biliRows.isEmpty && !biliLoading {
+                    await loadBiliHistory(reset: true)
+                }
+            }
             .onChange(of: matches) { _, visible in
                 if isSelecting { selection.formIntersection(visible) }
             }
             .listStyle(.plain)
             .overlay {
-                if entries.isEmpty {
+                if source == "bili" {
+                    // 首页拉取成功但零行=服务端真空态;错误行内联在
+                    // List 里,这里只接住干净空。
+                    if biliRows.isEmpty && !biliLoading && biliError == nil {
+                        ContentUnavailableView("B 站没有观看记录", systemImage: "clock")
+                    }
+                } else if entries.isEmpty {
                     ContentUnavailableView("还没有播放记录", systemImage: "clock")
                 } else if !term.isEmpty && matches.isEmpty {
                     ContentUnavailableView.search(text: term)
@@ -128,10 +180,11 @@ struct HistoryPage: View {
                         Button("取消") { exitSelection() }
                     } else {
                         Button("选择") { isSelecting = true }
-                            .disabled(matches.isEmpty)
+                            .disabled(matches.isEmpty || source == "bili")
                     }
                 }
-                if !isSelecting {
+                // 溢出菜单（播放全部/CSV/清除）全是本机语义,B 站段隐藏。
+                if !isSelecting && source != "bili" {
                     ToolbarItem(placement: .topBarTrailing) {
                         historyOverflowMenu(playable: Array(playable), entriesEmpty: entries.isEmpty)
                     }
@@ -277,6 +330,57 @@ struct HistoryPage: View {
     private func exitSelection() {
         isSelecting = false
         selection = []
+    }
+
+    // feat 343 B 站账号段行:服务端记录没有本地移除语义,行尾按钮
+    // 缺省 nil（CollectionTrackRow 343 起 remove 可选）;菜单八项与
+    // 播放链整条复用搜索契约,knownCID 免 pagelist 跳网。
+    @ViewBuilder
+    private func biliRow(_ row: BiliHistory.Row) -> some View {
+        let item = row.searchItem
+        let current = player.track.bvid == row.bvid && row.cid == player.track.cid
+        CollectionTrackRow(item: item, isCurrent: current,
+                           removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
+            await player.playSearchResult(item, knownCID: row.cid)
+        })
+    }
+
+    // 分段加载:x/v2/history 无 is_end,不足一页（ps=20）即到底;
+    // 游标=本页最小 view_at。失败/登录墙即停不无限重试,错误行
+    // 内联在 List 里。
+    private func loadBiliHistory(reset: Bool) async {
+        guard !biliLoading else { return }
+        if reset {
+            biliCursor = nil
+            biliDone = false
+            biliError = nil
+        }
+        guard !biliDone else { return }
+        biliLoading = true
+        defer { biliLoading = false }
+        #if DEBUG
+        if reset, let seeded = TestHarness.harnessBiliHistory {
+            biliRows = seeded
+            biliDone = true
+            return
+        }
+        #endif
+        do {
+            let page = try await BiliDirectClient.shared.historyPage(cursor: reset ? nil : biliCursor)
+            if reset { biliRows = page.rows } else { biliRows += page.rows }
+            if let next = page.cursor, page.rows.count >= 20 {
+                biliCursor = next
+            } else {
+                biliDone = true
+            }
+            biliError = nil
+        } catch BiliDirectError.needLogin {
+            biliError = PlaybackState.biliLoginHint
+            biliDone = true
+        } catch {
+            biliError = PlaybackState.failureText(for: error)
+            biliDone = true
+        }
     }
 
     // feat 307: same pill shape as PlaylistViews.playlistUndoPill —
@@ -500,7 +604,9 @@ private struct CollectionTrackRow: View {
     let removeTitle: String
     let removeIcon: String
     let play: @MainActor () async -> Void
-    let remove: () -> Void
+    // 343: B 站账号历史行没有本地移除语义（服务端记录,行菜单八项
+    // 通用保留）,nil=不渲染行尾按钮与滑删。
+    var remove: (() -> Void)? = nil
 
     var body: some View {
         let title = item.title
@@ -627,9 +733,12 @@ private struct CollectionTrackRow: View {
         }
     }
 
+    @ViewBuilder
     private var removeAction: some View {
-        Button(role: .destructive, action: remove) {
-            Label(removeTitle, systemImage: removeIcon)
+        if let remove {
+            Button(role: .destructive, action: remove) {
+                Label(removeTitle, systemImage: removeIcon)
+            }
         }
     }
 }
