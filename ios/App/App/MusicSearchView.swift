@@ -1940,7 +1940,7 @@ struct SongMatchHistoryView: View {
     let onSearch: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var player: MusicPlayerModel
+    @Environment(MusicPlayerModel.self) private var player
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
