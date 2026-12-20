@@ -503,6 +503,7 @@ struct CacheView: View {
     /// feat 312 清空下载队列撤销条 (251/303/307/308/309/310/311 pill 同族
     /// 样式): 门在 model (快照非空才亮), 这里只渲染。downloadQueue 是
     /// smartQueue 的计算投影, 撤销写回模型即重渲染, 无本地数组要刷。
+    /// feat 317 起单行取消同写此槽 (307 单槽双写同构), 措辞由写入方定。
     /// 住 struct 本体——曾误落 View 扩展, 扩展里无 player 且 private
     /// 对主体不可见 (run 50583008346 双错实证)。
     @ViewBuilder

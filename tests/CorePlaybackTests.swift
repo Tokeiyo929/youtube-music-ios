@@ -111,6 +111,7 @@ struct CorePlaybackTests {
         groupDeleteUndoChecks()
         shazamClearUndoChecks()
         downloadQueueClearUndoChecks()
+        downloadQueueCancelUndoChecks()
         favUnsubscribeUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
@@ -4063,6 +4064,20 @@ struct CorePlaybackTests {
         // Copy pinned.
         precondition(PlaybackState.downloadQueueClearUndoMessage(count: 3) == "已清空 3 条排队下载",
                      "the pill copy stays pinned")
+    }
+
+    /// 单行取消下载撤销（feat 317, 撤销族第十一成员）：与 312 清空共用同
+    /// 一快照槽与 pill (307 单槽双写同构, 后写覆盖先写), 本钉只守措辞——
+    /// 单行回显曲目名; 空名/多行兜底走计数形。恢复语义 (合并计划/20 上限/
+    /// 排水腿补踢) 由 downloadQueueClearUndoChecks 与 cancelQueuedDownload
+    /// 复用 312 全套, 不另起钉。
+    static func downloadQueueCancelUndoChecks() {
+        precondition(PlaybackState.downloadQueueCancelUndoMessage(count: 1, title: "晴天") == "已取消「晴天」的排队下载",
+                     "a single cancelled row echoes the track title")
+        precondition(PlaybackState.downloadQueueCancelUndoMessage(count: 1, title: "") == "已取消 1 条排队下载",
+                     "an empty title falls back to the count form")
+        precondition(PlaybackState.downloadQueueCancelUndoMessage(count: 3, title: "晴天") == "已取消 3 条排队下载",
+                     "a multi-row cancel falls back to the count form, title ignored")
     }
 
     /// 收藏夹退订撤销（feat 313, 251/303/307/308/309/310/311/312 撤销族第

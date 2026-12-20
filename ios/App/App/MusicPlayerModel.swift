@@ -4838,9 +4838,19 @@ final class MusicPlayerModel {
     /// 取消单条排队(只摘队列, 不动已落盘缓存与在途下载)。
     func cancelQueuedDownload(_ track: DemoTrack) {
         let before = smartQueue.count
+        let removed = smartQueue.filter { $0.mediaID == track.mediaID }
         smartQueue.removeAll { $0.mediaID == track.mediaID }
         if smartQueue.count != before {
             note("download queue cancelled \(track.title)")
+            // feat 317 单行取消撤销: 与 312 清空共用同一快照槽与 pill
+            // (307 单槽双写同构)——后写覆盖先写, 清空与取消的最近一次
+            // 破坏动作持有撤销权。恢复走 undoDownloadQueueClear 的合并
+            // 语义 (窗口内重新排进的条目站前排), 撤销后同样补踢排水腿。
+            guard !removed.isEmpty else { return }
+            downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+                message: PlaybackState.downloadQueueCancelUndoMessage(
+                    count: removed.count, title: removed.first?.title),
+                snapshot: removed)
         }
     }
 
