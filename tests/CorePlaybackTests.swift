@@ -2878,7 +2878,7 @@ struct CorePlaybackTests {
             StreamCache.Entry(name: name, size: size, modified: Date(timeIntervalSinceNow: Double(-minutesAgo * 60)))
         }
         let files = [
-            entry("BV1a-10.audio", 40, 60), entry("BV1a-11.audio", 40, 50),
+            entry("BV1a-10.audio", 40, 60), entry("BV1a-10.video", 40, 50),
             entry("BV2b-20.audio", 30, 40), entry("BV3c-30.audio", 30, 30)]
         precondition(StreamCache.quotaChangeEvictionCount(entries: files, newCapBytes: 0) == 0,
                      "downgrading to unlimited never evicts (cap 0 stays inert)")
