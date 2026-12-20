@@ -14264,7 +14264,6 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu-restored")
         TestHarness.finishSmoke()
     }
-    }
 
 
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部

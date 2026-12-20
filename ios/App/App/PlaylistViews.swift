@@ -1100,6 +1100,9 @@ struct PlaylistDetailView: View {
     @State private var descriptionDraft = ""
 
     var body: some View {
+        // 340 行菜单宿主 sheet 的 $player 投影需要本地 @Bindable 遮蔽
+        // (@Environment 直接 $player 不可用, MusicSearchView 395 同款)。
+        @Bindable var player = player
         let storedTracks = player.playlistTracks(name: name)
         let tracks = sortedTracks(storedTracks)
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
