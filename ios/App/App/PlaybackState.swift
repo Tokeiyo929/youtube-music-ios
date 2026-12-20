@@ -485,6 +485,12 @@ struct PlaybackState {
         "已清除 \(count) 条搜索记录"
     }
 
+    /// feat 322 单条删除搜索记录撤销的文案: 撤销族第十五成员, 与 309 共用
+    /// 同一槽与 pill (317 单槽多写同构), 回显被删词条; 撤销保位插回原行。
+    static func searchRowDeleteUndoMessage(term: String) -> String {
+        "已删除搜索记录「\(term)」"
+    }
+
     /// feat 311 清除识曲记录撤销的文案: 撤销族第七成员, 309 同构——整段
     /// 清空无缺口可言, 门退化为快照非空, 归调用侧 guard。
     static func shazamClearUndoMessage(count: Int) -> String {

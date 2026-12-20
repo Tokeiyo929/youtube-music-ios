@@ -2938,6 +2938,17 @@ enum LocalSearchHistory {
         let missing = snapshot.filter { !current.contains($0) }
         return Array((current + missing).prefix(limit))
     }
+
+    /// feat 322 单条删除撤销的保位合并: 词未被窗口内重搜 (当前缺席) 才
+    /// 插回, 且插回原位——单条撤销的语义是「把删掉的那行放回原处」,
+    /// recency 位次并未被新事实推翻, 不走 309 的整体补尾。已被重搜收编
+    /// 的词不动 (309 同构)。索引越界按端点夹取 (count 即追加), 仍截 limit。
+    static func restored(_ term: String, at index: Int, onto current: [String]) -> [String] {
+        guard !current.contains(term) else { return current }
+        var updated = current
+        updated.insert(term, at: min(max(index, 0), updated.count))
+        return Array(updated.prefix(limit))
+    }
 }
 
 /// 自动连播 (YouTube Music's Start radio) persisted toggle, default off.

@@ -847,8 +847,11 @@ struct MusicSearchView: View {
                         }
                         .swipeActions(edge: .trailing) {
                             Button("删除", role: .destructive) {
-                                searchHistory = LocalSearchHistory.removing(term, from: searchHistory)
-                                LocalSearchHistory.save(searchHistory)
+                                // feat 322: 删除走 model 单条写面 (store 真源
+                                // + 撤销条), 视图本地数组由 store 重读——289
+                                // 确认后与 309 撤销键的同款刷新。
+                                player.removeSearchHistoryTerm(term)
+                                searchHistory = LocalSearchHistory.all()
                             }
                         }
                     }

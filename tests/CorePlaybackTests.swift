@@ -109,6 +109,7 @@ struct CorePlaybackTests {
         historyUndoChecks()
         playlistDeleteUndoChecks()
         searchClearUndoChecks()
+        searchRowDeleteUndoChecks()
         groupDeleteUndoChecks()
         shazamClearUndoChecks()
         downloadQueueClearUndoChecks()
@@ -3968,6 +3969,54 @@ struct CorePlaybackTests {
 
         // Copy pinned.
         precondition(PlaybackState.searchClearUndoMessage(count: 3) == "已清除 3 条搜索记录",
+                     "the pill copy stays pinned")
+    }
+
+    /// 单条删除搜索记录撤销（feat 322, 撤销族第十五成员）：保位合并——词
+    /// 未被窗口内重搜才插回且插回原位 (位次未被新事实推翻), 已收编的不动;
+    /// 索引越界夹取端点, cap 仍截尾; store 往返钉「删一行→窗口新词→撤销
+    /// 回原位」全链。文案钉死。
+    static func searchRowDeleteUndoChecks() {
+        // An absent term returns to its original slot, not the tail.
+        precondition(LocalSearchHistory.restored("旧二", at: 1, onto: ["新词", "旧一", "旧三"]) == ["新词", "旧二", "旧一", "旧三"],
+                     "the deleted term returns to its original recency slot")
+        // A term re-searched inside the window is owned by the current
+        // table — the undo is a no-op, no duplicate and no demotion.
+        precondition(LocalSearchHistory.restored("旧一", at: 0, onto: ["旧一", "新词"]) == ["旧一", "新词"],
+                     "the re-searched term keeps its newer standing")
+        // Out-of-range indices clamp to the ends; count means append.
+        precondition(LocalSearchHistory.restored("孤词", at: 99, onto: ["在位词"]) == ["在位词", "孤词"],
+                     "an oversized index clamps to append")
+        precondition(LocalSearchHistory.restored("孤词", at: -3, onto: ["在位词"]) == ["孤词", "在位词"],
+                     "a negative index clamps to the front")
+        // The cap still binds after a positional insert.
+        let full = (1...LocalSearchHistory.limit).map { "词\($0)" }
+        let bumped = LocalSearchHistory.restored("新词", at: 2, onto: full)
+        precondition(bumped.count == LocalSearchHistory.limit, "the positional merge respects the history cap")
+        precondition(bumped[2] == "新词" && !bumped.contains("词8"), "the insert lands and the oldest tail drops first")
+
+        // Store round trip: delete one row, a window search arrives, the
+        // undo restores the deleted term at its original slot under it.
+        let suite = "coretest.searchrowdeleteundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var history = LocalSearchHistory.updated([], with: "晴天")
+        history = LocalSearchHistory.updated(history, with: "七里香")
+        LocalSearchHistory.save(history, defaults: defaults)
+        precondition(history == ["七里香", "晴天"], "the seeded history is newest first")
+        let deletedIndex = history.firstIndex(of: "晴天") ?? 0
+        let after = LocalSearchHistory.removing("晴天", from: history)
+        LocalSearchHistory.save(after, defaults: defaults)
+        precondition(after == ["七里香"], "the row delete drops exactly one term")
+        let windowed = LocalSearchHistory.updated(LocalSearchHistory.all(defaults: defaults), with: "新词")
+        LocalSearchHistory.save(LocalSearchHistory.restored("晴天", at: deletedIndex, onto: windowed), defaults: defaults)
+        let undone = LocalSearchHistory.all(defaults: defaults)
+        precondition(undone == ["新词", "晴天", "七里香"], "the undo restores the deleted term at its original slot under the window search: \(undone)")
+
+        // Copy pinned.
+        precondition(PlaybackState.searchRowDeleteUndoMessage(term: "晴天") == "已删除搜索记录「晴天」",
                      "the pill copy stays pinned")
     }
 

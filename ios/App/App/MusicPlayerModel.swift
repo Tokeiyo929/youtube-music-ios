@@ -3246,6 +3246,15 @@ final class MusicPlayerModel {
     struct SearchClearUndo {
         let message: String
         fileprivate let snapshot: [String]
+        /// feat 322 单条删除面: 撤销按原位插回的索引; 清除面恒 nil (整体
+        /// 补尾合并)。显式 init——带默认值的 let 会被剔出合成 memberwise。
+        fileprivate let deletedTermIndex: Int?
+
+        init(message: String, snapshot: [String], deletedTermIndex: Int? = nil) {
+            self.message = message
+            self.snapshot = snapshot
+            self.deletedTermIndex = deletedTermIndex
+        }
     }
 
     // Same 5-second window as the 251/303/307/308 pills; reopening the
@@ -3272,13 +3281,19 @@ final class MusicPlayerModel {
 
     /// Merge semantics (LocalSearchHistory.restored): window searches keep
     /// their newer standing, snapshot terms only fill what is absent now.
+    /// feat 322 单条删除面走保位合并 (restored(at:)), note 区分两写面供
+    /// 探针取证。
     @discardableResult
     func undoSearchClear() -> Bool {
         guard let undo = searchClearUndoSnapshot else { return false }
         let current = LocalSearchHistory.all()
-        LocalSearchHistory.save(LocalSearchHistory.restored(undo.snapshot, onto: current))
+        if let term = undo.snapshot.first, let index = undo.deletedTermIndex {
+            LocalSearchHistory.save(LocalSearchHistory.restored(term, at: index, onto: current))
+        } else {
+            LocalSearchHistory.save(LocalSearchHistory.restored(undo.snapshot, onto: current))
+        }
         searchClearUndoSnapshot = nil
-        note("search history clear undone")
+        note(undo.deletedTermIndex != nil ? "search history row delete undone" : "search history clear undone")
         return true
     }
 
@@ -4357,6 +4372,25 @@ final class MusicPlayerModel {
         searchClearUndoSnapshot = SearchClearUndo(
             message: PlaybackState.searchClearUndoMessage(count: snapshot.count),
             snapshot: snapshot
+        )
+    }
+
+    /// feat 322 单条删除搜索记录撤销 (撤销族第十五成员): 最近搜索的左滑
+    /// 删除原先在视图里裸删, 而同域清除全部有 289 确认 + 309 撤销——破坏
+    /// 梯度倒挂 (轻面无闸但更易误触)。收编进 model 走 store 真源, 删除本体
+    /// LocalSearchHistory.removing 一字不动, 删后恒挂撤销条 (复用 309 同槽
+    /// pill, 单槽多写), 撤销按原位插回 (restored(at:))。词缺席是 no-op
+    /// (removing 原契约), 不亮条。
+    func removeSearchHistoryTerm(_ term: String) {
+        let before = LocalSearchHistory.all()
+        let after = LocalSearchHistory.removing(term, from: before)
+        guard after != before else { return }
+        let index = before.firstIndex(of: term) ?? 0
+        LocalSearchHistory.save(after)
+        searchClearUndoSnapshot = SearchClearUndo(
+            message: PlaybackState.searchRowDeleteUndoMessage(term: term),
+            snapshot: [term],
+            deletedTermIndex: index
         )
     }
 
