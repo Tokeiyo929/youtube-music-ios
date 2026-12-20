@@ -511,6 +511,18 @@ struct PlaybackState {
         return "已删除 \(count) 条识曲记录"
     }
 
+    /// feat 324 别名单条删除撤销: 亮条谓词与文案——撤销族第十七成员,
+    /// 216 别名页左滑「恢复原名」与队列行菜单恢复原名共用删面。只有真
+    /// 删除 (store 原有行且写后为空) 才值得打断页面: 改名与净零 no-op
+    /// 静默。回显被删别名本身 (别名即行身份, 无需曲目名)。
+    static func aliasDeleteUndoEligible(existing: String?, updated: String?) -> Bool {
+        existing != nil && updated == nil
+    }
+
+    static func aliasDeleteUndoMessage(name: String) -> String {
+        "已移除别名「\(name)」"
+    }
+
     /// feat 312 清空下载队列撤销的文案: 撤销族第八成员, 309/311 同构——
     /// 队列是会话级单份, 整段清空无缺口可言, 门退化为快照非空。
     static func downloadQueueClearUndoMessage(count: Int) -> String {

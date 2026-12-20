@@ -369,6 +369,31 @@ struct AliasesPage: View {
     private var rowsOut: String { rows.map(\.alias).joined(separator: "|") }
     #endif
 
+    /// feat 324 单条删除别名撤销条 (251/309 pill 同族样式): 门在 model
+    /// (真删除才亮), 这里只渲染。
+    @ViewBuilder
+    private var aliasDeleteUndoPill: some View {
+        if let undo = player.aliasDeleteUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") {
+                    player.undoAliasDelete()
+                }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
+    }
+
     var body: some View {
         let rows = self.rows
         return NavigationStack {
@@ -423,6 +448,9 @@ struct AliasesPage: View {
             }
             .navigationTitle("单曲别名")
             .navigationBarTitleDisplayMode(.inline)
+            // feat 324 单条删除别名撤销条: 左滑恢复原名后页底 5 秒窗口,
+            // 撤销走 undoAliasDelete (直写镜像绕 normalized 等名比较)。
+            .safeAreaInset(edge: .bottom, spacing: 0) { aliasDeleteUndoPill }
             #if DEBUG
             .onAppear {
                 // 216 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。

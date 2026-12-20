@@ -628,9 +628,60 @@ final class MusicPlayerModel {
     func setTrackAlias(_ name: String, for id: DemoTrack.MediaID, original: String) {
         let updated = LocalAliasStore.normalized(name, original: original)
         guard trackAliases[id] != updated else { return }
+        let existing = trackAliases[id]
         trackAliases[id] = updated
         LocalAliasStore.save(trackAliases)
         if id == track.mediaID { updateNowPlaying() }
+        // feat 324 单条删除别名撤销: 真删除 (store 原有行且写后为空) 才
+        // 亮条——改名与净零 no-op 静默。左滑恢复原名、队列菜单恢复原名
+        // 与改名面板空保存三面共用这个门。
+        guard PlaybackState.aliasDeleteUndoEligible(existing: existing, updated: updated),
+              let deleted = existing else { return }
+        aliasDeleteUndoSnapshot = AliasDeleteUndo(
+            id: id,
+            name: deleted,
+            message: PlaybackState.aliasDeleteUndoMessage(name: deleted))
+    }
+
+    // MARK: Alias delete undo (feat 324)
+
+    struct AliasDeleteUndo {
+        let id: DemoTrack.MediaID
+        let name: String
+        let message: String
+    }
+
+    // Same 5-second window as the 251/303/309/311 pills; leaving the
+    // alias page must not restart it.
+    @ObservationIgnored private var aliasDeleteUndoDismissal: Task<Void, Never>?
+    private var aliasDeleteUndoSnapshot: AliasDeleteUndo? {
+        didSet {
+            aliasDeleteUndoDismissal?.cancel()
+            aliasDeleteUndoDismissal = nil
+            guard aliasDeleteUndoSnapshot != nil else { return }
+            aliasDeleteUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.aliasDeleteUndoSnapshot = nil
+            }
+        }
+    }
+
+    /// The pill only lights for a real delete — the eligibility gate lives
+    /// in setTrackAlias (PlaybackState.aliasDeleteUndoEligible).
+    func aliasDeleteUndoOffer() -> AliasDeleteUndo? {
+        aliasDeleteUndoSnapshot
+    }
+
+    /// 撤销直写镜像绕 setTrackAlias——normalized(original:) 的空名/等名
+    /// 等值语义会把恢复写法误判成净零删除, 撤销必须绕过比较原路落盘。
+    func undoAliasDelete() {
+        guard let undo = aliasDeleteUndoSnapshot else { return }
+        trackAliases[undo.id] = undo.name
+        LocalAliasStore.save(trackAliases)
+        if undo.id == track.mediaID { updateNowPlaying() }
+        aliasDeleteUndoSnapshot = nil
+        note("alias delete undone")
     }
 
     /// 歌单自定义封面 (feat 68) 单一出口:自定义 URL 优先,缺席回退

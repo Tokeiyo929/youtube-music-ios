@@ -110,6 +110,7 @@ struct CorePlaybackTests {
         playlistDeleteUndoChecks()
         searchClearUndoChecks()
         searchRowDeleteUndoChecks()
+        aliasDeleteUndoChecks()
         groupDeleteUndoChecks()
         shazamClearUndoChecks()
         shazamRowDeleteUndoChecks()
@@ -4018,6 +4019,59 @@ struct CorePlaybackTests {
 
         // Copy pinned.
         precondition(PlaybackState.searchRowDeleteUndoMessage(term: "晴天") == "已删除搜索记录「晴天」",
+                     "the pill copy stays pinned")
+    }
+
+    /// 单条删除别名撤销（feat 324, 撤销族第十七成员）：216 别名页左滑
+    /// 「恢复原名」+ 队列行菜单恢复原名共用删面。亮条门 = 真删除
+    /// (store 原有行且写后为空), 改名与净零 no-op 静默; 恢复必须直写
+    /// 镜像——normalized 把等名写作 nil, 撤销若走改名原路会被吞掉。
+    static func aliasDeleteUndoChecks() {
+        precondition(!PlaybackState.aliasDeleteUndoEligible(existing: nil, updated: nil),
+                     "an empty write on an unaliased row is a no-op, not a delete")
+        precondition(!PlaybackState.aliasDeleteUndoEligible(existing: nil, updated: "新名"),
+                     "naming a previously unaliased row is a rename, not a delete")
+        precondition(!PlaybackState.aliasDeleteUndoEligible(existing: "旧名", updated: "新名"),
+                     "a rename keeps the row alive, so the pill stays dark")
+        precondition(PlaybackState.aliasDeleteUndoEligible(existing: "旧名", updated: nil),
+                     "only a real delete arms the undo pill")
+
+        // The restore must bypass setTrackAlias: normalized reads an
+        // alias equal to the original title as empty, so a 「恢复原名」
+        // undo pushed back through the rename path would normalize to
+        // nil and be silently lost.
+        precondition(LocalAliasStore.normalized("晴天", original: "晴天") == nil,
+                     "an alias equal to the original title normalizes away")
+        precondition(LocalAliasStore.normalized("另一个名", original: "晴天") == "另一个名",
+                     "a distinct alias survives the rename path unchanged")
+
+        // Delete + restore round trip mirrors the runtime: the nil
+        // write removes the row, the undo writes the snapshot back.
+        let suite = "AliasDeleteUndoChecks" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let b1 = DemoTrack.MediaID(bvid: "BV1aliasDel", cid: 1)
+        let b2 = DemoTrack.MediaID(bvid: "BV1aliasKeep", cid: 2)
+        LocalAliasStore.save([b1: "旧别名", b2: "保留行"], defaults: defaults)
+        precondition(LocalAliasStore.all(defaults: defaults) == [b1: "旧别名", b2: "保留行"],
+                     "the store round trips both alias rows")
+
+        var aliases = LocalAliasStore.all(defaults: defaults)
+        let deleted = LocalAliasStore.normalized("", original: "晴天")
+        precondition(deleted == nil, "an empty alias write normalizes to a delete")
+        aliases[b1] = deleted
+        LocalAliasStore.save(aliases, defaults: defaults)
+        precondition(LocalAliasStore.all(defaults: defaults) == [b2: "保留行"],
+                     "the delete drops exactly the deleted row and keeps neighbours")
+
+        aliases = LocalAliasStore.all(defaults: defaults)
+        aliases[b1] = "旧别名"
+        LocalAliasStore.save(aliases, defaults: defaults)
+        precondition(LocalAliasStore.all(defaults: defaults) == [b1: "旧别名", b2: "保留行"],
+                     "the direct write restores the alias beside untouched rows")
+
+        // Copy pinned.
+        precondition(PlaybackState.aliasDeleteUndoMessage(name: "晴天") == "已移除别名「晴天」",
                      "the pill copy stays pinned")
     }
 

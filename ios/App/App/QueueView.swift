@@ -202,6 +202,7 @@ struct QueueView: View {
             VStack(spacing: 0) {
                 if mode == .select { selectionBar }
                 removalUndoPill
+                aliasDeleteUndoPill
             }
         }
     }
@@ -610,6 +611,30 @@ struct QueueView: View {
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 Button("撤销") { player.undoQueueChange() }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
+    }
+
+    /// feat 324 别名删除撤销条与移出撤销共栈 (317 单槽多写): 恢复原名
+    /// 删面在队列行菜单, pill 渲染走同一槽; 撤销直写镜像绕 normalized
+    /// 等名比较 (undoAliasDelete)。
+    @ViewBuilder
+    private var aliasDeleteUndoPill: some View {
+        if let undo = player.aliasDeleteUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") { player.undoAliasDelete() }
                     .font(.footnote.weight(.bold))
                     .padding(.vertical, 8)
             }
