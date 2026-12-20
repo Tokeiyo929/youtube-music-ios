@@ -2595,6 +2595,27 @@ final class MusicPlayerModel {
         }
     }
 
+    /// feat 335 识曲历史行「播放」: 用识别词直接搜+播。搜索与页面查询
+    /// 同源 (BiliDirectClient.search), 行选定走 BestMatchPlan.playPick
+    /// ——评分命中置顶卡, 全零分信任 B 站搜索序首行, 空结果出「没搜
+    /// 到」回执。不落页面结果状态: 识曲历史是 sheet 上下文, 不该改写
+    /// 搜索页的 query/结果列表。
+    func playShazamHistoryText(_ text: String) async {
+        let keyword = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        do {
+            let hits = try await BiliDirectClient.shared.search(keyword: keyword)
+            guard let item = BiliSearch.BestMatchPlan.playPick(items: hits, query: keyword) else {
+                showAppendToast("没搜到这首歌")
+                return
+            }
+            await playSearchResult(item, knownCID: nil, startAt: nil)
+        } catch {
+            note("shazam history play search failed: " + String(describing: error))
+            showAppendToast("播放失败，稍后再试")
+        }
+    }
+
     private func resolveCID(_ item: BiliSearchItem, knownCID: UInt64?) async -> UInt64? {
         if let knownCID, knownCID != 0 { return knownCID }
         if let cached = libraryTrack(bvid: item.bvid), cached.cid != 0 { return cached.cid }

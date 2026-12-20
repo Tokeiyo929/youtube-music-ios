@@ -1576,9 +1576,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runCommentDeleteProbe() }
         }, statsResetProbe: {
             // 334-stats-reset (feat 334 重置收听统计) 尾窗: 307 承接链尾,
-            // finishSmoke 单点兜底随本窗 (计数清零+撤销双拍镜像窗)。
+            // finishSmoke 单点兜底移交 335 (计数清零+撤销双拍镜像窗)。
             print("HARNESS statsResetProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runStatsResetProbe() }
+        }, shazamPlayProbe: {
+            // 335-shazam-play (feat 335 识曲历史行「播放」) 尾窗: 334 承接
+            // 链尾, finishSmoke 单点兜底随本窗 (识别词直放镜像窗, 零网络腿)。
+            print("HARNESS shazamPlayProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runShazamPlayProbe() }
         })
     }
 
@@ -13318,7 +13323,6 @@ extension MusicHomeView {
                 TestHarness.waitForAck("334-stats-reset") { cont.resume() }
             }
             TestHarness.writeMarker(mode: "smoke", name: "334-stats-reset-restored")
-            TestHarness.finishSmoke()
             return
         }
         player.presentedSheet = .stats
@@ -13366,8 +13370,73 @@ extension MusicHomeView {
             + " live=" + String(player.presentedSheet == nil) + " expected live=true")
         print("HARNESS statsResetProbe: restored total=" + String(player.listenStatsTotal)); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "334-stats-reset-restored")
+    }
+    /// 335-shazam-play (feat 335 识曲历史行「播放」) 尾窗: 334 移交链尾,
+    /// finishSmoke 单点兜底随本窗。识别词直放镜像窗 (零网络腿, 302 同构
+    /// 快照识曲历史): 拍1 空白词 guard 面——playShazamHistoryText 空白
+    /// 词 trim 后空必无声 no-op, 轨道/队列/呈现面/搜索页种子四观察面全
+    /// 冻结; 拍2 行存活面——种子两行经 sheet 渲染源 ordered() 投影可见
+    /// 且 no-op 调用不碰 store。真实搜索+选行+挂载腿 CI 免挂流测不到
+    /// (113 降级面判例), playPick 选行纯函数 core 钉测三针。判据走 note 链。
+    func runShazamPlayProbe() async {
+        print("HARNESS shazamPlayProbe: waiting for 334 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("334-stats-reset-restored", retries: 7200) { cont.resume() }
+        }
+        let defaults = UserDefaults.standard
+        let oldRows = SongMatchHistoryStore.ordered(defaults: defaults)
+        let trackBvid = player.currentTrack?.bvid ?? ""
+        let queueCount = player.queue.count
+        // 跨 launch 残留净化: 先清再种两行 (种子名 ASCII 防 CJK 截断)。
+        SongMatchHistoryStore.clearAll(defaults: defaults)
+        let now = Date().timeIntervalSince1970
+        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: "335songA", artist: nil, verdict: "ok", timestamp: now), defaults: defaults)
+        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: "335songB", artist: "artB", verdict: nil, timestamp: now - 10), defaults: defaults)
+        guard SongMatchHistoryStore.ordered(defaults: defaults).count == 2 else {
+            SongMatchHistoryStore.rewrite(oldRows, defaults: defaults)
+            player.note("shazam play probe seed short rows=" + String(SongMatchHistoryStore.ordered(defaults: defaults).count))
+            print("HARNESS shazamPlayProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("335-shazam-play") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // 拍1: 空白词 guard 面——trim 后空串必 no-op, 四观察面全冻结。
+        await player.playShazamHistoryText("   ")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let noopOK = (player.currentTrack?.bvid ?? "") == trackBvid
+            && player.queue.count == queueCount
+            && player.presentedSheet == nil
+            && player.pendingSearchSeed == nil
+        player.note("shazam play noop noopOK=" + String(noopOK)
+            + " track=" + (player.currentTrack?.bvid ?? "")
+            + " queue=" + String(player.queue.count)
+            + " expected noopOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("335-shazam-play") { cont.resume() }
+        }
+        // 拍2: 行存活面——sheet 渲染源 ordered() 投影见两行, no-op 调用
+        // 不碰 store (写侧唯一入口 record/rewrite/clearAll)。
+        let rowsOK = SongMatchHistoryStore.ordered(defaults: defaults).count == 2
+        player.note("shazam play rows rowsOK=" + String(rowsOK) + " expected rowsOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("335-shazam-play-2") { cont.resume() }
+        }
+        // 还原: 整表回写快照行, 净零。
+        SongMatchHistoryStore.rewrite(oldRows, defaults: defaults)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("shazam play probe restored rows=" + String(SongMatchHistoryStore.ordered(defaults: defaults).count)
+            + " expected rows=" + String(oldRows.count))
+        print("HARNESS shazamPlayProbe: restored rows=" + String(SongMatchHistoryStore.ordered(defaults: defaults).count)); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play-restored")
         TestHarness.finishSmoke()
     }
+
 
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部
     /// 净零双拍——250 移到底部同构走播放序空间: 快照 (harnessSnapshotQueue)

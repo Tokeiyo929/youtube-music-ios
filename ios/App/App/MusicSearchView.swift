@@ -420,6 +420,11 @@ struct MusicSearchView: View {
                 SongMatchHistoryView { text in
                     showSongMatchHistory = false
                     acceptTranscript(text)
+                } onPlay: { text in
+                    // feat 335: sheet 先关再直放（sheet-and-cover 铁律：
+                    // 重呈现前先清旗）；Task 包 async 直放链。
+                    showSongMatchHistory = false
+                    Task { await player.playShazamHistoryText(text) }
                 }
             }
         }
@@ -1972,6 +1977,10 @@ struct SongMatchHistoryView: View {
     /// 可搜行的「搜索」动作：父层收口到主查询链（sheet 先关再喂词）。
     let onSearch: (String) -> Void
 
+    /// feat 335 可搜行的「播放」动作：父层先关 sheet 再直放——识别词
+    /// 在 model 侧搜索+playPick 选行（335 纯函数），不回写搜索页状态。
+    let onPlay: (String) -> Void
+
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicPlayerModel.self) private var player
 
@@ -2071,8 +2080,14 @@ struct SongMatchHistoryView: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 4) {
-                    Button("搜索") { onSearch(text) }
-                        .buttonStyle(.bordered).controlSize(.small)
+                    HStack(spacing: 8) {
+                        // feat 335: 播放是主动作（183 结果卡同款
+                        // borderedProminent 主动作 + bordered 次动作）。
+                        Button("播放") { onPlay(text) }
+                            .buttonStyle(.borderedProminent).controlSize(.small)
+                        Button("搜索") { onSearch(text) }
+                            .buttonStyle(.bordered).controlSize(.small)
+                    }
                     Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: entry.timestamp)))
                         .font(.caption2).foregroundStyle(Color.secondary)
                 }

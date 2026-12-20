@@ -7575,6 +7575,19 @@ struct CorePlaybackTests {
             BiliSearch.BestMatchPlan.score(item: punctuated, query: "《晴天》") == 15,
             "punctuation-wrapped query splits to one term hit = 15")
 
+        // feat 335 shazam-history row play: playPick reuses the top-card
+        // ranking but falls back to the first row when nothing scores —
+        // the match word is an identification product, so the search
+        // order is already the relevance order. Empty stays nil.
+        precondition(BiliSearch.BestMatchPlan.playPick(
+            items: [bmItem("BV1lo", "晴天", "人", play: 500), bmItem("BV1hi", "晴天", "人", play: 900)], query: "晴天")?.bvid == "BV1hi",
+            "a scored hit routes through the same top card as search")
+        precondition(BiliSearch.BestMatchPlan.playPick(
+            items: [bmItem("BV1first", "随便一个视频", "阿婆主", play: 999), bmItem("BV1second", "别的视频", "路人", play: 1)], query: "雨天")?.bvid == "BV1first",
+            "all-zero scores fall back to the first row (trust B站 search order)")
+        precondition(BiliSearch.BestMatchPlan.playPick(items: [], query: "晴天") == nil,
+                     "an empty result list still has nothing to play")
+
         // gaia risk-control challenge: code:0 with only v_voucher in data
         // (the exact shape the app's URLSession got on CI). This is the
         // trigger for the unsigned-endpoint fallback in BiliDirectClient.

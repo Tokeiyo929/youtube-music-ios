@@ -376,6 +376,14 @@ enum BiliSearch {
             }) else { return nil }
             return best.item
         }
+
+        /// feat 335 识曲历史行「播放」:最佳匹配置顶卡的直放面。评分命
+        /// 中走 topCard;全部零分(题名/UP 主全不沾)时信任 B 站搜索序
+        /// 回退首行——识曲词本身就是识别产物,结果序已是相关性序;空
+        /// 结果才 nil(调用侧出「没搜到」回执)。
+        static func playPick(items: [BiliSearchItem], query: String) -> BiliSearchItem? {
+            topCard(items: items, query: query) ?? items.first
+        }
     }
 }
 
