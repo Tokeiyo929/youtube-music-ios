@@ -497,6 +497,20 @@ struct PlaybackState {
         "已清除 \(count) 条识曲记录"
     }
 
+    /// feat 323 单条删除识曲记录撤销的文案: 撤销族第十六成员, 与 311 清除
+    /// 共用同一槽与 pill (317 单槽多写同构), 回显行展示名——标题行回显
+    /// 标题, verdict 行 (无标题的失败/没听出) 回显判词; 编辑态多选兜底
+    /// 走计数形 (317 单行/多行同构)。
+    static func shazamRowDeleteUndoMessage(count: Int, title: String?, verdict: String?) -> String {
+        if count == 1 {
+            let title = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let verdict = verdict?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = !title.isEmpty ? title : (!verdict.isEmpty ? verdict : "识曲记录")
+            return "已删除识曲记录「\(name)」"
+        }
+        return "已删除 \(count) 条识曲记录"
+    }
+
     /// feat 312 清空下载队列撤销的文案: 撤销族第八成员, 309/311 同构——
     /// 队列是会话级单份, 整段清空无缺口可言, 门退化为快照非空。
     static func downloadQueueClearUndoMessage(count: Int) -> String {

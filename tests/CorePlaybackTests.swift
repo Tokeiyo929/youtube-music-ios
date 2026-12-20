@@ -112,6 +112,7 @@ struct CorePlaybackTests {
         searchRowDeleteUndoChecks()
         groupDeleteUndoChecks()
         shazamClearUndoChecks()
+        shazamRowDeleteUndoChecks()
         downloadQueueClearUndoChecks()
         downloadQueueCancelUndoChecks()
         cacheRowDeleteUndoChecks()
@@ -4072,6 +4073,75 @@ struct CorePlaybackTests {
         // Copy pinned.
         precondition(PlaybackState.shazamClearUndoMessage(count: 3) == "已清除 3 条识曲记录",
                      "the pill copy stays pinned")
+    }
+
+    /// 单条删除识曲记录撤销（feat 323, 撤销族第十六成员）：识曲历史左滑/
+    /// 多选删除原先裸删, 同域清空有 302 确认 + 311 撤销——梯度倒挂。保位
+    /// 合并同 322 家族：行未被窗口内重识别才插回且插回原位, 越界夹取,
+    /// cap 截尾; 多行升序逐对插回复原原始排布。
+    static func shazamRowDeleteUndoChecks() {
+        func entry(_ title: String?, _ ts: Double) -> SongMatchHistoryEntry {
+            SongMatchHistoryEntry(title: title, artist: nil, verdict: title == nil ? "ok" : nil, timestamp: ts)
+        }
+        let qingtian = entry("晴天", 30)
+        precondition(SongMatchHistoryStore.restored(qingtian, at: 1, onto: [entry("新词", 50), entry("七里香", 40)]).map(\.title) == ["新词", "晴天", "七里香"],
+                     "the deleted row returns to its original slot")
+        precondition(SongMatchHistoryStore.restored(qingtian, at: 1, onto: [entry("新词", 50), qingtian]).map(\.title) == ["新词", "晴天"],
+                     "the re-identified row is owned by the current table")
+        precondition(SongMatchHistoryStore.restored(entry("甲", 1), at: -3, onto: [entry("乙", 2)]).map(\.title) == ["甲", "乙"],
+                     "a negative index clamps to the front")
+        precondition(SongMatchHistoryStore.restored(entry("甲", 1), at: 9, onto: [entry("乙", 2)]).map(\.title) == ["乙", "甲"],
+                     "an oversized index clamps to the append")
+        // Multi-row restore walks pairs in ascending index order and
+        // reproduces the original arrangement exactly.
+        let full = [entry("a", 1), entry("b", 2), entry("c", 3), entry("d", 4)]
+        var rebuilt = [full[1], full[3]]
+        for (row, index) in zip([full[0], full[2]], [0, 2]) {
+            rebuilt = SongMatchHistoryStore.restored(row, at: index, onto: rebuilt)
+        }
+        precondition(rebuilt.map(\.title) == ["a", "b", "c", "d"],
+                     "multi-row restore in ascending index order reproduces the original arrangement")
+        // The cap still binds after a positional insert.
+        var fullTable: [SongMatchHistoryEntry] = []
+        for i in 0..<50 { fullTable.append(entry("词\(i)", Double(i))) }
+        let capped = SongMatchHistoryStore.restored(entry("词50", 100), at: 0, onto: fullTable)
+        precondition(capped.count == 50, "the cap still binds after a positional insert")
+        precondition(capped.first?.title == "词50" && capped.last?.title == "词48",
+                     "the oldest tail drops, not the restored row")
+        // Store round trip on an isolated defaults suite: delete a row,
+        // window match, undo puts the row back at its original standing.
+        let suite = "coretest.shazamrowdeleteundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SongMatchHistoryStore.record(entry("晴天", 30), defaults: defaults)
+        SongMatchHistoryStore.record(entry("七里香", 40), defaults: defaults)
+        precondition(SongMatchHistoryStore.ordered(defaults: defaults).map(\.title) == ["七里香", "晴天"],
+                     "the seeded history is newest first")
+        // Row delete at index 1 (the swipe face): rewrite without the row.
+        let afterDelete = SongMatchHistoryStore.ordered(defaults: defaults).filter { $0 != qingtian }
+        SongMatchHistoryStore.rewrite(afterDelete, defaults: defaults)
+        precondition(SongMatchHistoryStore.ordered(defaults: defaults).map(\.title) == ["七里香"],
+                     "the row delete empties just the deleted row")
+        // A window match happens after the delete, then undo restores the
+        // deleted row at its original index.
+        SongMatchHistoryStore.record(entry("新词", 50), defaults: defaults)
+        let undone = SongMatchHistoryStore.restored(qingtian, at: 1, onto: SongMatchHistoryStore.ordered(defaults: defaults))
+        SongMatchHistoryStore.rewrite(undone, defaults: defaults)
+        precondition(SongMatchHistoryStore.ordered(defaults: defaults).map(\.title) == ["新词", "晴天", "七里香"],
+                     "the undo puts the deleted row back at its original standing")
+        // Copy pinned: title row echoes the title, verdict row echoes the
+        // verdict, blank title falls to the neutral name, multi-row falls
+        // back to the count shape.
+        precondition(PlaybackState.shazamRowDeleteUndoMessage(count: 1, title: "晴天", verdict: nil) == "已删除识曲记录「晴天」",
+                     "a titled row echoes the title")
+        precondition(PlaybackState.shazamRowDeleteUndoMessage(count: 1, title: nil, verdict: "没听出这首歌") == "已删除识曲记录「没听出这首歌」",
+                     "a verdict row echoes the verdict")
+        precondition(PlaybackState.shazamRowDeleteUndoMessage(count: 1, title: "  ", verdict: nil) == "已删除识曲记录「识曲记录」",
+                     "a blank title falls back to the neutral name")
+        precondition(PlaybackState.shazamRowDeleteUndoMessage(count: 3, title: "晴天", verdict: nil) == "已删除 3 条识曲记录",
+                     "multi-row delete falls back to the count shape")
     }
 
     /// 清空下载队列撤销（feat 312, 251/303/307/308/309/310/311 撤销族第八

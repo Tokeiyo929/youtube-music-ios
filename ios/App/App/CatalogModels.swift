@@ -773,6 +773,20 @@ enum SongMatchHistoryStore {
         let merged = current + snapshot.filter { !current.contains($0) }
         return merged.count > limit ? Array(merged.prefix(limit)) : merged
     }
+
+    /// feat 323 单条删除撤销的保位合并：行未被窗口内重新识别 (当前缺席)
+    /// 才插回，且插回原位——单条撤销的语义是「把删掉的那行放回原处」，
+    /// 时序位次并未被新事实推翻，不走 311 的整体补尾。已收编的行不动
+    /// (311 同构)。索引越界按端点夹取 (count 即追加)，仍截 maxEntries。
+    /// 与 311 的 restored(onto:) 是同名重载，参数形状可辨。
+    static func restored(_ entry: SongMatchHistoryEntry, at index: Int,
+                         onto current: [SongMatchHistoryEntry],
+                         limit: Int = maxEntries) -> [SongMatchHistoryEntry] {
+        guard !current.contains(entry) else { return current }
+        var updated = current
+        updated.insert(entry, at: min(max(index, 0), updated.count))
+        return Array(updated.prefix(limit))
+    }
 }
 
 /// Bilibili-fav echo set (feat 179): the star chip on the playing page

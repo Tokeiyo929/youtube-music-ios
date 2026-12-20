@@ -1989,9 +1989,11 @@ struct SongMatchHistoryView: View {
                 historyRow(entry)
             }
             .onDelete { offsets in
-                var remaining = rows
-                remaining.remove(atOffsets: offsets)
-                SongMatchHistoryStore.rewrite(remaining)
+                // feat 323: 删除走 model 写面 (store 真源 + 撤销条)——原先
+                // 裸删，而同域清空有 302 确认 + 311 撤销，破坏梯度倒挂
+                // (轻面无闸但更易误触)。撤销快照挂上即触发 body 重算
+                // (与 pill 同一观察面)，rows 由 store 重读刷新。
+                player.removeShazamHistoryRows(at: offsets)
             }
         }
         .navigationTitle("识曲历史")

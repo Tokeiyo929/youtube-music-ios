@@ -4629,6 +4629,21 @@ final class MusicPlayerModel {
     struct ShazamClearUndo {
         let message: String
         fileprivate let snapshot: [SongMatchHistoryEntry]
+        /// feat 323 单条删除面: 撤销按原位插回的 (行, 索引) 对; 清除面恒
+        /// 空数组 (311 整体补尾合并)。显式 init——带默认值的 let 会被剔出
+        /// 合成 memberwise。
+        fileprivate let deletedRows: [SongMatchHistoryEntry]
+        fileprivate let deletedRowIndices: [Int]
+
+        init(message: String,
+             snapshot: [SongMatchHistoryEntry],
+             deletedRows: [SongMatchHistoryEntry] = [],
+             deletedRowIndices: [Int] = []) {
+            self.message = message
+            self.snapshot = snapshot
+            self.deletedRows = deletedRows
+            self.deletedRowIndices = deletedRowIndices
+        }
     }
 
     // Same 5-second window as the 251/303/307/308/309 pills; reopening the
@@ -4655,14 +4670,50 @@ final class MusicPlayerModel {
 
     /// Merge semantics (SongMatchHistoryStore.restored): window matches keep
     /// their newer standing, snapshot rows only fill what is absent now.
+    /// feat 323 单条删除面走保位合并 (restored(at:)): 行升序逐对插回——
+    /// 升序插回恰好复原原始排布，已收编行/越界索引由纯函数夹取跳过;
+    /// note 区分两写面供探针取证。
     @discardableResult
     func undoShazamClear() -> Bool {
         guard let undo = shazamClearUndoSnapshot else { return false }
         let current = SongMatchHistoryStore.ordered()
-        SongMatchHistoryStore.rewrite(SongMatchHistoryStore.restored(undo.snapshot, onto: current))
+        if !undo.deletedRows.isEmpty {
+            var updated = current
+            for (row, index) in zip(undo.deletedRows, undo.deletedRowIndices) {
+                updated = SongMatchHistoryStore.restored(row, at: index, onto: updated)
+            }
+            SongMatchHistoryStore.rewrite(updated)
+        } else {
+            SongMatchHistoryStore.rewrite(SongMatchHistoryStore.restored(undo.snapshot, onto: current))
+        }
         shazamClearUndoSnapshot = nil
-        note("shazam history clear undone")
+        note(undo.deletedRows.isEmpty ? "shazam history clear undone" : "shazam history row delete undone")
         return true
+    }
+
+    /// feat 323 单条删除识曲记录撤销 (撤销族第十六成员): 识曲历史的左滑/
+    /// 多选删除原先在视图里裸删，而同域清空有 302 确认 + 311 撤销——破坏
+    /// 梯度倒挂 (轻面无闸但更易误触)。收编进 model 走 store 真源，删除
+    /// 本体不换 (摘行后整表回写，rewrite 与 311 落笔共形)，删后恒挂撤销
+    /// 条 (复用 311 同槽 pill, 单槽多写)，撤销按原位插回。offsets 以删前
+    /// 有序列表为锚 (整行 Hashable+timestamp 逐行盖章，同行重复实际不可
+    /// 能)，无命中不亮条。
+    func removeShazamHistoryRows(at offsets: IndexSet) {
+        let before = SongMatchHistoryStore.ordered()
+        guard let maxOffset = offsets.max(), maxOffset < before.count else { return }
+        let indices = offsets.sorted()
+        let rows = indices.map { before[$0] }
+        var after = before
+        for index in indices.reversed() { after.remove(at: index) }
+        SongMatchHistoryStore.rewrite(after)
+        shazamClearUndoSnapshot = ShazamClearUndo(
+            message: PlaybackState.shazamRowDeleteUndoMessage(
+                count: rows.count,
+                title: rows.first?.title,
+                verdict: rows.first?.verdict),
+            snapshot: rows,
+            deletedRows: rows,
+            deletedRowIndices: indices)
     }
 
     // MARK: Cache orphans (feat 224)
