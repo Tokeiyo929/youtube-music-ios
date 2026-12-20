@@ -487,6 +487,12 @@ struct PlaybackState {
         "已清除 \(count) 条识曲记录"
     }
 
+    /// feat 334 重置收听统计的撤销文案: 302 同族计数形——统计页清零后回
+    /// 显撤销条, 快照行数即曲目种数 (uniqueTracks 同口径, 重复播放不虚报)。
+    static func statsResetUndoMessage(count: Int) -> String {
+        "已重置 \(count) 首歌曲的收听统计"
+    }
+
     /// feat 323 单条删除识曲记录撤销的文案: 撤销族第十六成员, 与 311 清除
     /// 共用同一槽与 pill (317 单槽多写同构), 回显行展示名——标题行回显
     /// 标题, verdict 行 (无标题的失败/没听出) 回显判词; 编辑态多选兜底
@@ -1354,6 +1360,24 @@ struct PlaybackState {
         /// 确认键与「清空」按钮同词，单入口的词汇一致。
         static func actionLabel() -> String {
             return "清空"
+        }
+    }
+
+    /// feat 334 重置收听统计二次确认的弹窗文案单源 (ShazamHistoryClearPrompt
+    /// 同族)。说明区分清零对象——只清累计次数, 播放时间戳记录不动 (统计页
+    /// 时段/趋势卡走时间戳, 是播放记录非统计计数)。
+    enum StatsResetPrompt {
+        static func confirmTitle() -> String {
+            return "重置收听统计？"
+        }
+
+        static func confirmMessage(count: Int) -> String {
+            return "将清零 \(count) 首歌曲的累计播放次数，不可恢复（时段与趋势记录保留）。"
+        }
+
+        /// 确认键与菜单按钮同词，单入口的词汇一致 (284 范式)。
+        static func actionLabel() -> String {
+            return "重置收听统计"
         }
     }
 

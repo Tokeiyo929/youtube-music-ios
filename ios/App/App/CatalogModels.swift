@@ -161,6 +161,21 @@ enum LocalPlayCounter {
         }
         return tally
     }
+
+    /// feat 334 重置收听统计: 整表清零, 返回清零前快照供撤销 (302
+    /// SongMatchHistoryStore.clearAll 同族——先捕快照后摘键)。增量真源
+    /// 是本地 tally, 云端 syncPlayCounts 是设备计数镜像, 清零后镜像随
+    /// 下次同步跟随是设计语义不是缺陷。
+    static func clearAll(defaults: UserDefaults = .standard) -> [String: Int] {
+        let snapshot = counts(defaults: defaults)
+        defaults.removeObject(forKey: storageKey)
+        return snapshot
+    }
+
+    /// feat 334 撤销: 合并后的计数写回 (合并语义见 ListenStats.undoStatsMerge)。
+    static func restore(_ merged: [String: Int], defaults: UserDefaults = .standard) {
+        defaults.set(merged, forKey: storageKey)
+    }
 }
 
 /// Listening stats (YouTube Music Recap spirit): pure aggregations over the
@@ -235,6 +250,18 @@ enum ListenStats {
             else { bins[3] += 1 }
         }
         return bins
+    }
+
+    /// feat 334 重置收听统计的撤销合并: 快照行与清零后新增行逐键取大——
+    /// 5 秒撤销窗内曲终 handleTrackEnd 不看闸仍可能 increment, 撤销丢哪
+    /// 边都是真数据 (快照侧=清零前计数, current 侧=清零后新播); 双侧只
+    /// 增不衰, max 即两侧并集的无损合并。空快照退化回 current。
+    static func undoStatsMerge(snapshot: [String: Int], current: [String: Int]) -> [String: Int] {
+        var merged = current
+        for (bvid, count) in snapshot {
+            merged[bvid] = Swift.max(merged[bvid] ?? 0, count)
+        }
+        return merged
     }
 
     /// feat 227 收听时段热力图: 24 格直方图, 每格数一条 history 条目落进

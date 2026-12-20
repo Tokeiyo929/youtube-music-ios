@@ -4852,6 +4852,82 @@ final class MusicPlayerModel {
         return true
     }
 
+    // MARK: Listening stats reset confirmation + undo (feat 334)
+
+    /// feat 334 重置收听统计二次确认：挂起待执行的重置 (284 pending 闸同
+    /// 范式，302 同族——清空域换 LocalPlayCounter)。生产唯一入口是统计页
+    /// 工具栏的「重置收听统计」菜单——一键清零全部累计次数，而更轻的单条
+    /// 历史删除各有各的入口——破坏梯度倒挂。撤销窗内曲终 increment 不看闸
+    /// 是真实的 (handleTrackEnd 无条件计数)，所以撤销走 undoStatsMerge
+    /// 逐键取大而非整表覆盖。只清计数 tally: 时段/趋势等图表走播放时间戳
+    /// (播放记录非统计计数, 且历史页自有管理入口)。
+    var pendingStatsReset = false
+
+    func beginStatsReset() {
+        pendingStatsReset = true
+    }
+
+    func cancelStatsReset() {
+        pendingStatsReset = false
+    }
+
+    /// 确认执行：先摘闸再清零 (284 判例: confirm 先摘闸, 弹窗随 isPresented
+    /// 消失, 真清理随后)。清空本体 (LocalPlayCounter.clearAll) 返回快照,
+    /// 非空才挂撤销条——空表清零无内容可撤, pill 不亮 (家族门退化为快照
+    /// 非空)。uploadedPlayCounts 回执保持不动: 快照值==旧回执时不重传;
+    /// 窗口内上传若改写了回执, 撤销合并后 diff 也会重新补传。
+    func confirmStatsReset() {
+        guard pendingStatsReset else { return }
+        pendingStatsReset = false
+        let snapshot = LocalPlayCounter.clearAll()
+        playCounts = LocalPlayCounter.counts()
+        guard !snapshot.isEmpty else { return }
+        statsResetUndoSnapshot = StatsResetUndo(
+            message: PlaybackState.statsResetUndoMessage(count: snapshot.count),
+            snapshot: snapshot)
+    }
+
+    struct StatsResetUndo {
+        let message: String
+        fileprivate let snapshot: [String: Int]
+    }
+
+    // Same 5-second window as the 302/311 pill; reopening the stats page
+    // must not restart it.
+    @ObservationIgnored private var statsResetUndoDismissal: Task<Void, Never>?
+    private var statsResetUndoSnapshot: StatsResetUndo? {
+        didSet {
+            statsResetUndoDismissal?.cancel()
+            statsResetUndoDismissal = nil
+            guard statsResetUndoSnapshot != nil else { return }
+            statsResetUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.statsResetUndoSnapshot = nil
+            }
+        }
+    }
+
+    /// An empty tally has nothing to undo — the pill only lights for a
+    /// real wipe (family gate degenerates to snapshot non-empty).
+    func statsResetUndoOffer() -> StatsResetUndo? {
+        statsResetUndoSnapshot
+    }
+
+    /// 撤销按 undoStatsMerge 逐键取大合并 (见 ListenStats.undoStatsMerge)——
+    /// 窗口内新播的增量保留, 快照行补回清零空缺; 镜像 refresh 走 store 真源。
+    @discardableResult
+    func undoStatsReset() -> Bool {
+        guard let undo = statsResetUndoSnapshot else { return false }
+        let current = LocalPlayCounter.counts()
+        let merged = ListenStats.undoStatsMerge(snapshot: undo.snapshot, current: current)
+        LocalPlayCounter.restore(merged)
+        playCounts = LocalPlayCounter.counts()
+        statsResetUndoSnapshot = nil
+        note("stats reset undone")
+        return true
+    }
+
     /// feat 323 单条删除识曲记录撤销 (撤销族第十六成员): 识曲历史的左滑/
     /// 多选删除原先在视图里裸删，而同域清空有 302 确认 + 311 撤销——破坏
     /// 梯度倒挂 (轻面无闸但更易误触)。收编进 model 走 store 真源，删除

@@ -1571,9 +1571,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runSubtitleOverlayProbe() }
         }, commentDeleteProbe: {
             // 307-comment-delete (feat 333 删除自己的评论) 尾窗: 306 承接
-            // 链尾, finishSmoke 单点兜底随本窗 (未登录回执镜像窗)。
+            // 链尾, finishSmoke 单点兜底移交 334 (未登录回执镜像窗)。
             print("HARNESS commentDeleteProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCommentDeleteProbe() }
+        }, statsResetProbe: {
+            // 334-stats-reset (feat 334 重置收听统计) 尾窗: 307 承接链尾,
+            // finishSmoke 单点兜底随本窗 (计数清零+撤销双拍镜像窗)。
+            print("HARNESS statsResetProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runStatsResetProbe() }
         })
     }
 
@@ -13282,7 +13287,85 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.note("comment delete probe done restored live=\(player.presentedSheet == nil) expected=true")
         TestHarness.writeMarker(mode: "smoke", name: "307-comment-delete-restored")
-        // 链尾 finishSmoke 单点兜底随本窗。
+        // 链尾 finishSmoke 单点兜底移交 334 (摘调用不是写注释)。
+    }
+
+    /// 334-stats-reset (feat 334 重置收听统计) 尾窗: 307 移交链尾。
+    /// 284 pending 闸真提交双拍: 拍1 begin+confirm 冻结清零面+撤销 pill
+    /// 武装面, 5s 快照窗内先 undo 再等 ack (50205936107 前例, ack 往返
+    /// 可能吃满窗口); 拍2 合并复原面 (快照逐键取大补回)。判据走本地
+    /// 计数镜像+offer 回执, 零网络腿。链尾 finishSmoke 单点兜底随本窗。
+    func runStatsResetProbe() async {
+        print("HARNESS statsResetProbe: waiting for 307 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("307-comment-delete-restored", retries: 7200) { cont.resume() }
+        }
+        let defaults = UserDefaults.standard
+        let oldTally = defaults.object(forKey: LocalPlayCounter.storageKey)
+        let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
+        let oldCounts = player.playCounts
+        let oldRecent = player.recentBvids
+        // 跨 launch 残留净化: 覆盖式种 23-recap 同款计数种子 (合成 bvid 三键)。
+        player.harnessSeedRecap(tally: ["BV334SeedA": 12, "BV334SeedB": 5, "BV334SeedC": 4], history: [:])
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        if player.listenStatsTotal != 21 || player.playCounts.count != 3 {
+            print("HARNESS statsResetProbe: seed short, parking chain"); fflush(stdout)
+            player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
+                                       mirrorCounts: oldCounts, mirrorRecent: oldRecent)
+            player.note("stats reset probe seed short total=" + String(player.listenStatsTotal) + " keys=" + String(player.playCounts.count))
+            TestHarness.writeMarker(mode: "smoke", name: "334-stats-reset")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("334-stats-reset") { cont.resume() }
+            }
+            TestHarness.writeMarker(mode: "smoke", name: "334-stats-reset-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        player.presentedSheet = .stats
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // 拍1: 284 闸真提交——begin 挂闸, confirm 摘闸+清零+武装撤销 pill。
+        player.beginStatsReset()
+        let gateOn = player.pendingStatsReset
+        player.confirmStatsReset()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let cleared = player.listenStatsTotal == 0 && player.playCounts.isEmpty
+        let offer = player.statsResetUndoOffer()
+        player.note("stats reset cleared total=" + String(player.listenStatsTotal)
+            + " keys=" + String(player.playCounts.count)
+            + " gateOn=" + String(gateOn)
+            + " cleared=" + String(cleared)
+            + " offer=" + (offer?.message ?? "nil")
+            + " expected total=0 keys=0 cleared=true offer armed")
+        TestHarness.writeMarker(mode: "smoke", name: "334-stats-reset")
+        // 5s 快照窗内先 undo 再等 ack (50205936107: ack 往返可能吃满窗口)。
+        let undone = player.undoStatsReset()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let afterUndoTotal = player.listenStatsTotal
+        let afterUndoKeys = player.playCounts.count
+        let offerGone = player.statsResetUndoOffer() == nil
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("334-stats-reset") { cont.resume() }
+        }
+        // 拍2: 合并复原面——快照逐键取大补回, 镜像走 store 真源。
+        let mergedOK = undone && afterUndoTotal == 21 && afterUndoKeys == 3 && offerGone
+        player.note("stats reset undone ok=" + String(undone)
+            + " total=" + String(afterUndoTotal) + " keys=" + String(afterUndoKeys)
+            + " offerGone=" + String(offerGone)
+            + " expected total=21 keys=3 offerGone=true mergedOK=" + String(mergedOK))
+        TestHarness.writeMarker(mode: "smoke", name: "334-stats-reset-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("334-stats-reset-2") { cont.resume() }
+        }
+        // 还原: 关 sheet + 快照双向回写 (store 对象原样+镜像快照)。
+        player.presentedSheet = nil
+        player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
+                                   mirrorCounts: oldCounts, mirrorRecent: oldRecent)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.note("stats reset probe restored total=" + String(player.listenStatsTotal)
+            + " keys=" + String(player.playCounts.count)
+            + " live=" + String(player.presentedSheet == nil) + " expected live=true")
+        print("HARNESS statsResetProbe: restored total=" + String(player.listenStatsTotal)); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "334-stats-reset-restored")
         TestHarness.finishSmoke()
     }
 

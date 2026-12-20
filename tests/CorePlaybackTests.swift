@@ -97,6 +97,7 @@ struct CorePlaybackTests {
         cachedAudioCidsChecks()
         trackVersionChecks()
         localPlayCounterChecks()
+        statsResetChecks()
         playCountPullChecks()
         localLikeStoreChecks()
         likeUpsertingChecks()
@@ -496,6 +497,47 @@ struct CorePlaybackTests {
         LocalPlayCounter.increment(bvid: "BV11113zgENH", defaults: defaults)
         precondition(LocalPlayCounter.count(for: "BV1d6Et6WE8E", defaults: defaults) == 2, "counts are per-track")
         precondition(LocalPlayCounter.counts(defaults: defaults)["BV11113zgENH"] == 1, "other track's count stays independent")
+    }
+
+    /// feat 334 重置收听统计: 清零返回快照且摘净, 合并撤销逐键取大
+    /// (两侧只增不衰), 文案单源钉死。混合键组期望按规则逐组枚举。
+    static func statsResetChecks() {
+        let suite = "coretest.statsreset.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // clearAll round-trip: snapshot echoes the pre-wipe tally, store is empty after.
+        LocalPlayCounter.increment(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        LocalPlayCounter.increment(bvid: "BV1d6Et6WE8E", defaults: defaults)
+        LocalPlayCounter.increment(bvid: "BV11113zgENH", defaults: defaults)
+        let snapshot = LocalPlayCounter.clearAll(defaults: defaults)
+        precondition(snapshot == ["BV1d6Et6WE8E": 2, "BV11113zgENH": 1], "the wipe echoes the full pre-reset tally")
+        precondition(LocalPlayCounter.counts(defaults: defaults).isEmpty, "the tally is empty right after the wipe")
+        precondition(LocalPlayCounter.count(for: "BV1d6Et6WE8E", defaults: defaults) == 0, "a wiped track starts back at zero")
+
+        // Merge rules, each enumerated on its own key group:
+        // a = snapshot-only row comes back verbatim (counts() mirror is empty).
+        // b = both sides, snapshot heavier -> snapshot wins.
+        // c = both sides, fresh post-wipe plays heavier -> fresh wins.
+        // d = fresh-only row survives untouched.
+        let merged = ListenStats.undoStatsMerge(
+            snapshot: ["BVa1": 3, "BVb2": 4, "BVc3": 1],
+            current: ["BVb2": 2, "BVc3": 5, "BVd4": 7])
+        precondition(merged == ["BVa1": 3, "BVb2": 4, "BVc3": 5, "BVd4": 7],
+                     "max over the two monotone sides is their lossless union")
+        precondition(ListenStats.undoStatsMerge(snapshot: [:], current: merged) == merged,
+                     "an empty snapshot degenerates to the fresh tally")
+        precondition(ListenStats.undoStatsMerge(snapshot: snapshot, current: [:]) == snapshot,
+                     "an empty post-wipe tally hands back the snapshot whole")
+
+        // Prompt + undo message wordings are single-source pinned.
+        precondition(PlaybackState.StatsResetPrompt.confirmTitle() == "重置收听统计？", "the title is a fixed question")
+        precondition(PlaybackState.StatsResetPrompt.confirmMessage(count: 3) == "将清零 3 首歌曲的累计播放次数，不可恢复（时段与趋势记录保留）。",
+                     "the message names the song count and what survives the wipe")
+        precondition(PlaybackState.StatsResetPrompt.actionLabel() == "重置收听统计", "the confirm key matches the menu wording")
+        precondition(PlaybackState.statsResetUndoMessage(count: 12) == "已重置 12 首歌曲的收听统计", "the undo pill names the song count")
     }
 
     static func playCountPullChecks() {

@@ -274,9 +274,56 @@ struct LibraryStatsPage: View {
                         Label("导出 CSV", systemImage: "square.and.arrow.up")
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    // feat 334: 重置收听统计——284 族 pending 闸, 文案走
+                    // StatsResetPrompt 纯函数单源; 空表无重置对象禁用。
+                    Button("重置") { player.beginStatsReset() }
+                        .disabled(report.total == 0)
+                }
             }
+            .confirmationDialog(
+                Text(PlaybackState.StatsResetPrompt.confirmTitle()),
+                isPresented: Binding(
+                    get: { player.pendingStatsReset },
+                    set: { if !$0 { player.cancelStatsReset() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(PlaybackState.StatsResetPrompt.actionLabel(), role: .destructive) {
+                    player.confirmStatsReset()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(PlaybackState.StatsResetPrompt.confirmMessage(count: player.playCounts.count))
+            }
+            // feat 334 重置收听统计撤销条: 302/311 同族 pill, 页底 5 秒
+            // 窗口。撤销走 undoStatsReset (逐键取大合并), 榜单/卡片由 model
+            // 可观察变化触发 listeningReport 重算带回。
+            .safeAreaInset(edge: .bottom, spacing: 0) { statsResetUndoPill }
         }
         .appColorScheme()
+    }
+
+    /// feat 334 重置收听统计撤销条 (302/311 pill 同族样式): 门在 model
+    /// (快照非空才亮), 这里只渲染。
+    @ViewBuilder
+    private var statsResetUndoPill: some View {
+        if let undo = player.statsResetUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") { player.undoStatsReset() }
+                    .font(.footnote.weight(.bold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
     }
 
     /// Same stat-card family as RecapSheet's recapCard; kept local because
