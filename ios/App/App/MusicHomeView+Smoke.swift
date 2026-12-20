@@ -4552,7 +4552,9 @@ extension MusicHomeView {
         // at rows 0-1, so the deduped order is [b0, b1, b2] and the removal
         // count is 2 — the contract the core plan pins.
         LocalPlaylistStore.create(probeName)
-        LocalPlaylistStore.append(bvids: [seedBvids[0], seedBvids[1], seedBvids[0], seedBvids[2], seedBvids[1]], name: probeName)
+        // restoreRows not append: append's keep-first dedupe would eat the
+        // duplicated rows before the dedupe probe ever runs (303 lesson).
+        LocalPlaylistStore.restoreRows([seedBvids[0], seedBvids[1], seedBvids[0], seedBvids[2], seedBvids[1]], name: probeName)
         player.harnessRefreshPlaylists()
         try? await Task.sleep(nanoseconds: 500_000_000)
         let seededBvids = player.playlists.first(where: { $0.name == probeName })?.bvids ?? []
@@ -13176,9 +13178,11 @@ extension MusicHomeView {
             TestHarness.waitForMarker("302-shazam-clear-restored", retries: 7200) { cont.resume() }
         }
         // 跨 launch 残留净化: 先删重名歌单再种三行 (Dq0 重复两行)。
+        // append 自带 keep-first 去重会吃掉第三个 Dq0 (seed short 跳拍
+        // 的真凶), 必须走 restoreRows 裸覆盖写入。
         LocalPlaylistStore.delete("RzDedupe")
         LocalPlaylistStore.create("RzDedupe")
-        LocalPlaylistStore.append(bvids: ["BV1FT30Dq0", "BV1FT30Dq1", "BV1FT30Dq0"], name: "RzDedupe")
+        LocalPlaylistStore.restoreRows(["BV1FT30Dq0", "BV1FT30Dq1", "BV1FT30Dq0"], name: "RzDedupe")
         player.harnessRefreshPlaylists()
         try? await Task.sleep(nanoseconds: 500_000_000)
         let seededRows = LocalPlaylistStore.playlists().first { $0.name == "RzDedupe" }?.bvids.count ?? 0
