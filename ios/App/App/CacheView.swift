@@ -499,6 +499,34 @@ struct CacheView: View {
             Label("删除缓存", systemImage: "trash")
         }
     }
+
+    /// feat 312 清空下载队列撤销条 (251/303/307/308/309/310/311 pill 同族
+    /// 样式): 门在 model (快照非空才亮), 这里只渲染。downloadQueue 是
+    /// smartQueue 的计算投影, 撤销写回模型即重渲染, 无本地数组要刷。
+    /// 住 struct 本体——曾误落 View 扩展, 扩展里无 player 且 private
+    /// 对主体不可见 (run 50583008346 双错实证)。
+    @ViewBuilder
+    private var downloadQueueClearUndoPill: some View {
+        if let undo = player.downloadQueueClearUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") {
+                    player.undoDownloadQueueClear()
+                }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
+    }
 }
 
 // MARK: - 缓存页三确认弹窗 (feat 284/290/295) —— body 拆梯搬出的
@@ -564,31 +592,6 @@ private extension View {
         } message: {
             Text(PlaybackState.DownloadQueueClearPrompt.confirmMessage(
                 count: player.downloadQueue.count))
-        }
-    }
-
-    /// feat 312 清空下载队列撤销条 (251/303/307/308/309/310/311 pill 同族
-    /// 样式): 门在 model (快照非空才亮), 这里只渲染。downloadQueue 是
-    /// smartQueue 的计算投影, 撤销写回模型即重渲染, 无本地数组要刷。
-    private var downloadQueueClearUndoPill: some View {
-        if let undo = player.downloadQueueClearUndoOffer() {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") {
-                    player.undoDownloadQueueClear()
-                }
-                    .font(.footnote.weight(.bold))
-                    .padding(.vertical, 8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
         }
     }
 

@@ -23,6 +23,7 @@ struct PlaylistsView: View {
 
     /// feat 308 删除歌单撤销条 (251/303/307 pill 同族样式): 门在 model
     /// (被删名缺席才亮), 这里只渲染。
+    @ViewBuilder
     private var playlistDeleteUndoPill: some View {
         if let undo = player.playlistDeleteUndoOffer() {
             HStack(spacing: 12) {
@@ -46,6 +47,7 @@ struct PlaylistsView: View {
     /// feat 310 删除分组撤销条: 308 pill 逐字同构, 门在 model (被删组名
     /// 缺席才亮——窗口内重建同名分组即静默失效), 撤销只折回仍存活且仍
     /// 未分组的成员, 块序位从快照插回。
+    @ViewBuilder
     private var groupDeleteUndoPill: some View {
         if let undo = player.groupDeleteUndoOffer() {
             HStack(spacing: 12) {

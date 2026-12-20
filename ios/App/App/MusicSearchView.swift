@@ -364,6 +364,7 @@ struct MusicSearchView: View {
 
     /// feat 309 清除搜索记录撤销条 (251/303/307/308 pill 同族样式): 门在
     /// model (快照非空才亮), 这里只渲染。
+    @ViewBuilder
     private var searchClearUndoPill: some View {
         if let undo = player.searchClearUndoOffer() {
             HStack(spacing: 12) {
@@ -2030,6 +2031,7 @@ struct SongMatchHistoryView: View {
 
     /// feat 311 清除识曲记录撤销条 (251/303/307/308/309 pill 同族样式):
     /// 门在 model (快照非空才亮), 这里只渲染。
+    @ViewBuilder
     private var shazamClearUndoPill: some View {
         if let undo = player.shazamClearUndoOffer() {
             HStack(spacing: 12) {

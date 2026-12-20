@@ -3312,7 +3312,7 @@ final class MusicPlayerModel {
     /// restore — the pill lives only while the deleted name is still absent.
     func groupDeleteUndoOffer() -> GroupDeleteUndo? {
         guard let undo = groupDeleteUndoSnapshot,
-              PlaybackState.groupDeleteUndoOfferEligible(currentGroups: LocalPlaylistGroupStore.names(), deleted: undo.group)
+              PlaybackState.groupDeleteUndoOfferEligible(currentGroups: Set(LocalPlaylistGroupStore.names()), deleted: undo.group)
         else { return nil }
         return undo
     }
@@ -4273,7 +4273,7 @@ final class MusicPlayerModel {
         let orderIndex = playlistGroupOrder.firstIndex(of: group)
         deletePlaylistGroup(group)
         guard !members.isEmpty,
-              PlaybackState.groupDeleteUndoOfferEligible(currentGroups: LocalPlaylistGroupStore.names(), deleted: group)
+              PlaybackState.groupDeleteUndoOfferEligible(currentGroups: Set(LocalPlaylistGroupStore.names()), deleted: group)
         else { return }
         groupDeleteUndoSnapshot = GroupDeleteUndo(
             message: PlaybackState.groupDeleteUndoMessage(name: group, count: members.count),

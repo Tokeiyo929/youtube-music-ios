@@ -470,6 +470,7 @@ struct FavSyncsPage: View {
     /// feat 313 退订撤销条 (251/303/307/308/309/310/311/312 pill 同族
     /// 样式): 门在 model (快照非空才亮), 这里只渲染; 恢复走
     /// undoFavUnsubscribe (record 重绑原语义)。
+    @ViewBuilder
     private var favUnsubscribeUndoPill: some View {
         if let undo = player.favUnsubscribeUndoOffer() {
             HStack(spacing: 12) {
