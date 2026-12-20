@@ -694,6 +694,9 @@ final class MusicPlayerModel {
         let name: String
         let url: String
         let message: String
+        /// feat 331: false = 325 移除撤销 (行清空才亮); true = 更换撤销
+        /// (行仍非空且不等于快照旧值才亮)。
+        let replaced: Bool
     }
 
     // Same 5-second window as the 324 pill; closing and reopening the
@@ -713,20 +716,28 @@ final class MusicPlayerModel {
     }
 
     func playlistCoverUndoOffer() -> PlaylistCoverUndo? {
-        guard let undo = playlistCoverUndoSnapshot,
-              playlistCovers[undo.name] == nil
-        else { return nil }
+        guard let undo = playlistCoverUndoSnapshot else { return nil }
+        if undo.replaced {
+            // 更换撤销: 行仍非空且不等于快照旧值才算换着——行清空 (被
+            // 再摘) 或被手动改回旧值都不亮条。
+            guard let current = playlistCovers[undo.name], current != undo.url else { return nil }
+        } else {
+            guard playlistCovers[undo.name] == nil else { return nil }
+        }
         return undo
     }
 
     /// 恢复走 setPlaylistCover 原路: store set 对有效值直写, 没有 324
     /// 别名族 normalized 吞写的等值语义, 快照串 (all() 滤空后的有效值)
-    /// 原样回写必落行。
-    func undoPlaylistCoverRemove() {
+    /// 原样回写必落行。feat 331: 更换撤销同一条恢复路, 只有 note 文案
+    /// 按快照种类分。
+    func undoPlaylistCoverChange() {
         guard let undo = playlistCoverUndoOffer() else { return }
         setPlaylistCover(undo.url, for: undo.name)
         playlistCoverUndoSnapshot = nil
-        note("playlist \(undo.name) cover removal undone")
+        note(undo.replaced
+             ? "playlist \(undo.name) cover replace undone"
+             : "playlist \(undo.name) cover removal undone")
     }
 
     /// 歌单自定义封面 (feat 68) 单一出口:自定义 URL 优先,缺席回退
@@ -758,9 +769,27 @@ final class MusicPlayerModel {
             playlistCoverUndoSnapshot = PlaylistCoverUndo(
                 name: name,
                 url: existing,
-                message: PlaybackState.playlistCoverUndoMessage(name: name))
+                message: PlaybackState.playlistCoverUndoMessage(name: name),
+                replaced: false)
         }
         note("playlist \(name) cover reset")
+    }
+
+    /// feat 331 更换封面撤销的单一出口: 表单/相册两条破坏路径都改走此
+    /// 包装。镜像已有自定义封面且写后仍有效且值变化时挂更换快照 (5 秒
+    /// 窗与 325 同槽互斥——同一时刻只保最近一次销毁面)。恢复走 setPlaylistCover
+    /// 原路 (undoPlaylistCoverChange)。
+    func replacePlaylistCover(_ urlString: String, for name: String) {
+        let existing = playlistCovers[name]
+        let updated = setPlaylistCover(urlString, for: name)
+        if let existing, let updated,
+           PlaybackState.playlistCoverReplaceEligible(existing: existing, updated: updated) {
+            playlistCoverUndoSnapshot = PlaylistCoverUndo(
+                name: name,
+                url: existing,
+                message: PlaybackState.playlistCoverReplaceMessage(name: name),
+                replaced: true)
+        }
     }
 
     /// feat 257 歌单「排序方式」菜单选中项:落盘 + 刷镜像。custom 也是

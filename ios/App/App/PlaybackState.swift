@@ -535,6 +535,20 @@ struct PlaybackState {
         "已移除歌单「\(name)」的自定义封面"
     }
 
+    /// feat 331 歌单自定义封面更换撤销: 撤销族第二十二成员, 325 的姊妹
+    /// 面。68 的另两条破坏路径 (手填 URL 表单、相册选图) 直调 setPlaylistCover
+    /// 零撤销——镜像已有自定义封面时换成新图是真实销毁面。资格 = 原有
+    /// 自定义 + 写后仍有效 + 值确实变了; 写空串 (净零移除) 归 325 菜单门
+    /// 不在此灯。
+    static func playlistCoverReplaceEligible(existing: String?, updated: String?) -> Bool {
+        guard let existing, let updated else { return false }
+        return existing != updated
+    }
+
+    static func playlistCoverReplaceMessage(name: String) -> String {
+        "已更换歌单「\(name)」的自定义封面"
+    }
+
     /// feat 326 孤儿封面文件的应删名单: 相册封面每次重设都写一张新的
     /// Caches/playlist-covers/<uuid>.png (316), 摘除/歌单删除撤销过期
     /// 等路径只动行不动文件, 旧代 PNG 由此滞留。此处按「目录清单 + 现役

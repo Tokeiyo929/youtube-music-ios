@@ -81,7 +81,7 @@ struct PlaylistsView: View {
                     .font(.footnote.weight(.semibold))
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                Button("撤销") { player.undoPlaylistCoverRemove() }
+                Button("撤销") { player.undoPlaylistCoverChange() }
                     .font(.footnote.weight(.bold))
                     .padding(.vertical, 8)
             }
@@ -120,8 +120,8 @@ struct PlaylistsView: View {
         // +块序位插回)。
         .safeAreaInset(edge: .bottom, spacing: 0) { groupDeleteUndoPill }
         // feat 325 封面移除撤销条: 同页同族第三入口——行菜单「恢复默认
-        // 封面」的 5 秒窗口, 撤销走 undoPlaylistCoverRemove (快照串原样
-        // 写回 store)。
+        // 封面」的 5 秒窗口, 撤销走 undoPlaylistCoverChange (快照串原样
+        // 写回 store)。feat 331 起同一根条兼挂更换撤销, 按快照种类分门。
         .safeAreaInset(edge: .bottom, spacing: 0) { playlistCoverUndoPill }
         .navigationTitle("歌单")
         .toolbar {
@@ -367,7 +367,7 @@ private struct PlaylistRow: View {
         .alert("自定义封面", isPresented: $isEditingCover) {
             TextField("封面图片 URL", text: $coverDraft)
             Button("保存") {
-                player.setPlaylistCover(coverDraft, for: name)
+                player.replacePlaylistCover(coverDraft, for: name)
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -444,7 +444,7 @@ private struct PlaylistRow: View {
             player.showAppendToast("相册封面读取失败")
             return
         }
-        player.setPlaylistCover("file://" + file.path, for: name)
+        player.replacePlaylistCover("file://" + file.path, for: name)
         player.showAppendToast("已设置相册封面")
     }
 }

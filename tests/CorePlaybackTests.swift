@@ -114,6 +114,7 @@ struct CorePlaybackTests {
         aliasDeleteUndoChecks()
         likedBatchUnlikeRestoreTitlesChecks()
         playlistCoverUndoChecks()
+        playlistCoverReplaceUndoChecks()
         orphanCoverFileNameChecks()
         groupDeleteUndoChecks()
         shazamClearUndoChecks()
@@ -4196,6 +4197,41 @@ struct CorePlaybackTests {
         // Copy pinned.
         precondition(PlaybackState.playlistCoverUndoMessage(name: "收藏") == "已移除歌单「收藏」的自定义封面",
                      "the pill copy stays pinned")
+    }
+
+    /// feat 331 封面更换撤销资格与文案钉：资格四面 (无旧值/移除形/同值
+    /// 复写均不亮，真更换才亮) + 恢复路 store 往返 (新值落行、快照旧值
+    /// 原样回写)。
+    static func playlistCoverReplaceUndoChecks() {
+        precondition(!PlaybackState.playlistCoverReplaceEligible(existing: nil, updated: "https://new/2.jpg"),
+                     "a fresh write with no prior custom cover arms nothing")
+        precondition(!PlaybackState.playlistCoverReplaceEligible(existing: "https://old/1.jpg", updated: nil),
+                     "a removal-shaped write belongs to the 325 menu pill")
+        precondition(!PlaybackState.playlistCoverReplaceEligible(existing: "https://old/1.jpg", updated: "https://old/1.jpg"),
+                     "rewriting the same cover destroys nothing, so the pill stays dark")
+        precondition(PlaybackState.playlistCoverReplaceEligible(existing: "https://old/1.jpg", updated: "https://new/2.jpg"),
+                     "a real overwrite arms the replace pill")
+
+        // Replace + restore round trip: the new value lands, the undo
+        // writes the snapshot (old value) back through the same set path.
+        let suite = "PlaylistCoverReplaceUndoChecks" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaylistCoverStore.set("https://old/1.jpg", for: "收藏", defaults: defaults) == "https://old/1.jpg",
+                     "the seed write lands the old cover")
+        precondition(LocalPlaylistCoverStore.set("https://new/2.jpg", for: "收藏", defaults: defaults) == "https://new/2.jpg",
+                     "the replace write lands the new cover")
+        precondition(LocalPlaylistCoverStore.all(defaults: defaults) == ["收藏": "https://new/2.jpg"],
+                     "the store keeps exactly one row after the replace")
+
+        // Undo: the replace snapshot string goes back through the same
+        // set path.
+        precondition(LocalPlaylistCoverStore.set("https://old/1.jpg", for: "收藏", defaults: defaults) == "https://old/1.jpg",
+                     "the replace undo lands the old cover verbatim")
+
+        // Copy pinned.
+        precondition(PlaybackState.playlistCoverReplaceMessage(name: "收藏") == "已更换歌单「收藏」的自定义封面",
+                     "the replace pill copy stays pinned")
     }
 
     /// feat 326 孤儿封面文件名单：纯函数四面钉——现役 file:// 行豁免、
