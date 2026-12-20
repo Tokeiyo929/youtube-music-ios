@@ -447,6 +447,19 @@ struct PlaybackState {
             : playlistUndoEligible(current: current, before: before, removed: removed)
     }
 
+    /// feat 307 历史删除撤销的门: 撤销只补缺口——被删键仍不在当前表里
+    /// 才认 (窗口内重播过同一行 = 已有更新的记录, 撤销不得用旧时间戳
+    /// 踩掉它)。纯函数, 调用侧 (historyUndoOffer) 传 live 表。
+    static func historyUndoOfferEligible(current: [String: Double], removed: Set<String>) -> Bool {
+        removed.allSatisfy { current[$0] == nil }
+    }
+
+    /// feat 307 撤销条文案: 与 251/303 歌单域的 playlistRemoveToast
+    /// 同族的回执措辞, 历史域说 条播放记录。
+    static func historyUndoMessage(count: Int) -> String {
+        "已删除 \(count) 条播放记录"
+    }
+
     /// feat 206's batch play-next plan (the queue multiselect 下一首播放
     /// pill): the selected rows keep their relative order and land right
     /// after the playing row, everything else holding their positions. The

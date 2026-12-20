@@ -1372,11 +1372,17 @@ final class MusicPlayerModel {
     /// YouTube Music's history management: wipes the local recent-play
     /// list, so the queue sheet's 最近播放 section folds away. Play tallies
     /// and likes stay untouched — this only clears the "when" record.
+    /// feat 307: the wipe arms the same undo pill as a row/batch delete —
+    /// 全清是最大破坏面, 撤销收益最大。
     func clearPlayHistory() {
+        let snaps = LocalPlayHistory.snapshots(for: Set(LocalPlayHistory.recentBvids()))
         LocalPlayHistory.clearAll()
         recentBvids.removeAll()
         lastPlayedTable.removeAll()
         recentParts.removeAll()
+        if !snaps.isEmpty {
+            historyUndoSnapshot = HistoryUndo(message: PlaybackState.historyUndoMessage(count: snaps.count), rows: snaps)
+        }
         note("history cleared")
     }
 
@@ -1387,10 +1393,18 @@ final class MusicPlayerModel {
     func removePlayHistoryBatch(_ bvids: [String]) {
         let ids = Set(bvids)
         guard !ids.isEmpty else { return }
+        // feat 307: capture before remove strips all four tables — only
+        // rows that were live produce a snapshot, so the pill arms with
+        // the real deleted count (284 族的可逆性补齐: 300 闸挡误触,
+        // 撤销挡真手滑)。
+        let snaps = LocalPlayHistory.snapshots(for: ids)
         LocalPlayHistory.remove(bvids: ids)
         recentBvids.removeAll { ids.contains($0) }
         lastPlayedTable = LocalPlayHistory.removing(ids, from: lastPlayedTable)
         recentParts = recentParts.filter { !ids.contains($0.key) }
+        if !snaps.isEmpty {
+            historyUndoSnapshot = HistoryUndo(message: PlaybackState.historyUndoMessage(count: snaps.count), rows: snaps)
+        }
         note("history removed \(ids.count)")
     }
 
@@ -3123,6 +3137,55 @@ final class MusicPlayerModel {
         refreshPlaylists()
         playlistUndoSnapshot = nil
         note("playlist change undone")
+        return true
+    }
+
+    // MARK: History removal undo (feat 307)
+
+    struct HistoryUndo {
+        let message: String
+        fileprivate let rows: [LocalPlayHistory.HistoryRowSnapshot]
+        fileprivate var removedBvids: Set<String> { Set(rows.map(\.bvid)) }
+    }
+
+    // Same 5-second window as the 251/303 pills; closing and reopening
+    // the History page must not restart it.
+    @ObservationIgnored private var historyUndoDismissal: Task<Void, Never>?
+    private var historyUndoSnapshot: HistoryUndo? {
+        didSet {
+            historyUndoDismissal?.cancel()
+            historyUndoDismissal = nil
+            guard historyUndoSnapshot != nil else { return }
+            historyUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.historyUndoSnapshot = nil
+            }
+        }
+    }
+
+    /// Same absent-key gate family as 251/303 (PlaybackState 域函数):
+    /// the pill lives only while every removed key is still absent from
+    /// the live table — a row replayed during the window keeps its newer
+    /// record and silently disarms the restore.
+    func historyUndoOffer() -> HistoryUndo? {
+        guard let undo = historyUndoSnapshot,
+              PlaybackState.historyUndoOfferEligible(current: lastPlayedTable, removed: undo.removedBvids)
+        else { return nil }
+        return undo
+    }
+
+    @discardableResult
+    func undoHistoryRemoval() -> Bool {
+        guard let undo = historyUndoOffer() else { return false }
+        LocalPlayHistory.restore(undo.rows)
+        recentBvids = LocalPlayHistory.recentBvids()
+        lastPlayedTable = LocalPlayHistory.all()
+        for row in undo.rows where recentParts[row.bvid] == nil {
+            if let cid = row.cid, cid > 0 { recentParts[row.bvid] = cid }
+        }
+        historyUndoSnapshot = nil
+        note("history removal undone")
         return true
     }
 

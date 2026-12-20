@@ -105,6 +105,7 @@ struct CorePlaybackTests {
         playlistSortStoreChecks()
         playHistoryChecks()
         playHistoryRemoveChecks()
+        historyUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
@@ -3757,6 +3758,78 @@ struct CorePlaybackTests {
         precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "a partial-hit selection drops only the real entry")
         let titles = defaults.object(forKey: LocalPlayHistory.titlesKey) as? [String: String] ?? [:]
         precondition(titles == ["BV1GtW7pLDs2": "Tz", "BV1absent": "Torphan"], "the absent companion cannot authorize unrelated metadata drops: \(titles)")
+    }
+
+    /// 播放历史删除撤销（feat 307, 251/303 歌单撤销族第三成员）：快照只
+    /// 捕活行；纯合并按缺省键补写，窗口内重播过的新记录各列都不被旧快照
+    /// 踩掉（门已把这类行挡在 pill 外，合并是店侧保险）；店态四表都补回；
+    /// 门要求被删键全部缺席才亮，文案钉死。
+    static func historyUndoChecks() {
+        // Snapshot: only live rows produce entries, and all four tables ride along.
+        let suite = "coretest.historyundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalPlayHistory.record(bvid: "BV1d6Et6WE8E", cid: 7001, at: Date(timeIntervalSince1970: 300), title: "Tx", pic: "p1.jpg", defaults: defaults)
+        LocalPlayHistory.record(bvid: "BV11113zgENH", at: Date(timeIntervalSince1970: 200), title: "Ty", defaults: defaults)
+        let snaps = LocalPlayHistory.snapshots(for: ["BV1d6Et6WE8E", "BV11113zgENH", "BV1absent"], defaults: defaults)
+        precondition(snaps.count == 2, "an absent key produces no snapshot")
+        let snapA = snaps.first { $0.bvid == "BV1d6Et6WE8E" }
+        precondition(snapA?.timestamp == 300.0 && snapA?.title == "Tx" && snapA?.pic == "p1.jpg" && snapA?.cid == 7001,
+                     "a live row snapshots tally, title, cover and part id: \(String(describing: snapA))")
+        precondition(snaps.contains { $0.bvid == "BV11113zgENH" && $0.timestamp == 200.0 && $0.title == "Ty" && $0.pic == nil && $0.cid == nil },
+                     "a row recorded without extras snapshots nils, not invented values")
+        // Pure merge: absent-only write-back. A replayed row keeps every
+        // column of its newer record; an absent row restores its snapshot.
+        let merged = LocalPlayHistory.restoring(snaps,
+                                                into: ["BV1d6Et6WE8E": 900.0],
+                                                titles: ["BV1d6Et6WE8E": "New"],
+                                                pics: ["BV1d6Et6WE8E": "new.jpg"],
+                                                parts: ["BV1d6Et6WE8E": 7002])
+        precondition(merged.tally["BV1d6Et6WE8E"] == 900.0, "a replayed row keeps its newer clock")
+        precondition(merged.titles["BV1d6Et6WE8E"] == "New", "a replayed row keeps its newer title")
+        precondition(merged.pics["BV1d6Et6WE8E"] == "new.jpg", "a replayed row keeps its newer cover")
+        precondition(merged.parts["BV1d6Et6WE8E"] == 7002, "a replayed row keeps its newer part id")
+        precondition(merged.tally["BV11113zgENH"] == 200.0 && merged.titles["BV11113zgENH"] == "Ty",
+                     "an absent row restores its snapshot clock and title")
+        // Store form: capture, remove two rows plus an absent companion,
+        // undo writes all four tables back with the survivor untouched.
+        LocalPlayHistory.record(bvid: "BV1GtW7pLDs2", at: Date(timeIntervalSince1970: 100), defaults: defaults)
+        let before = LocalPlayHistory.snapshots(for: ["BV1d6Et6WE8E", "BV11113zgENH", "BV1absent"], defaults: defaults)
+        precondition(before.count == 2, "the capture still lists only live rows")
+        LocalPlayHistory.remove(bvids: ["BV1d6Et6WE8E", "BV11113zgENH", "BV1absent"], defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1GtW7pLDs2"], "the removal empties two rows and skips the absent key")
+        LocalPlayHistory.restore(before, defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E", "BV11113zgENH", "BV1GtW7pLDs2"],
+                     "the undo puts the deleted rows back most-recent-first")
+        precondition(LocalPlayHistory.titleSnapshots(defaults: defaults)["BV1d6Et6WE8E"] == "Tx", "the undo restores the title")
+        precondition(LocalPlayHistory.partSnapshots(defaults: defaults)["BV1d6Et6WE8E"] == 7001, "the undo restores the part id")
+        precondition(LocalPlayHistory.partSnapshots(defaults: defaults)["BV11113zgENH"] == nil, "a row recorded without a cid restores no invented part")
+        // The clear-all path arms the same undo: snapshot everything, wipe,
+        // restore rebuilds the whole history.
+        let whole = LocalPlayHistory.snapshots(for: Set(LocalPlayHistory.recentBvids(defaults: defaults)), defaults: defaults)
+        LocalPlayHistory.clearAll(defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults).isEmpty, "the wipe empties the store")
+        LocalPlayHistory.restore(whole, defaults: defaults)
+        precondition(LocalPlayHistory.recentBvids(defaults: defaults) == ["BV1d6Et6WE8E", "BV11113zgENH", "BV1GtW7pLDs2"],
+                     "the undo rebuilds the whole history from the clear")
+        // Gate: the pill lights only once every removed key is absent from
+        // the live tally; one still-live key keeps it dark.
+        var live = LocalPlayHistory.all(defaults: defaults)
+        precondition(PlaybackState.historyUndoOfferEligible(current: live, removed: ["BV1d6Et6WE8E", "BV11113zgENH"]) == false,
+                     "a replayed key disarms the pill")
+        LocalPlayHistory.remove(bvids: ["BV1d6Et6WE8E"], defaults: defaults)
+        live = LocalPlayHistory.all(defaults: defaults)
+        precondition(PlaybackState.historyUndoOfferEligible(current: live, removed: ["BV1d6Et6WE8E", "BV11113zgENH"]) == false,
+                     "one still-live removed key keeps the pill dark")
+        LocalPlayHistory.remove(bvids: ["BV11113zgENH"], defaults: defaults)
+        live = LocalPlayHistory.all(defaults: defaults)
+        precondition(PlaybackState.historyUndoOfferEligible(current: live, removed: ["BV1d6Et6WE8E", "BV11113zgENH"]) == true,
+                     "the pill lights once every removed key is absent")
+        precondition(PlaybackState.historyUndoOfferEligible(current: [:], removed: ["BV1d6Et6WE8E"]) == true, "an empty live table lights the pill")
+        precondition(PlaybackState.historyUndoOfferEligible(current: live, removed: []) == true, "an empty selection vacuously lights the pill")
+        precondition(PlaybackState.historyUndoMessage(count: 2) == "已删除 2 条播放记录", "the pill copy stays pinned")
     }
 
     /// 播放失败的自动跳过（YTM's auto-skip on playback failure）：失败曲

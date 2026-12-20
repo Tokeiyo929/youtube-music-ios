@@ -2566,6 +2566,69 @@ enum LocalPlayHistory {
         }
     }
 
+    // feat 307 历史删除撤销: 一条被删行的全量快照。remove 同时剥离
+    // tally/标题/封面/分 P 四张表, 撤销必须每列都能补回。
+    struct HistoryRowSnapshot {
+        let bvid: String
+        let timestamp: Double
+        let title: String?
+        let pic: String?
+        let cid: UInt64?
+    }
+
+    /// Capture the rows about to be removed: each table is read once, and
+    /// only bvids that are live history rows (present in the tally) produce
+    /// a snapshot — absent keys arm nothing to restore.
+    static func snapshots(for bvids: Set<String>, defaults: UserDefaults = .standard) -> [HistoryRowSnapshot] {
+        guard !bvids.isEmpty else { return [] }
+        let entries = all(defaults: defaults)
+        let titles = titleSnapshots(defaults: defaults)
+        let pics = picSnapshots(defaults: defaults)
+        let parts = partSnapshots(defaults: defaults)
+        return bvids.compactMap { bvid in
+            guard let timestamp = entries[bvid] else { return nil }
+            return HistoryRowSnapshot(bvid: bvid, timestamp: timestamp, title: titles[bvid], pic: pics[bvid], cid: parts[bvid])
+        }
+    }
+
+    /// The undo merge, pure for the core lane: each deleted row writes
+    /// back only where the key is still absent — a row replayed inside
+    /// the undo window keeps its newer record instead of being stomped
+    /// by the snapshot's old timestamp.
+    static func restoring(_ rows: [HistoryRowSnapshot],
+                          into tally: [String: Double],
+                          titles: [String: String],
+                          pics: [String: String],
+                          parts: [String: UInt64])
+        -> (tally: [String: Double], titles: [String: String], pics: [String: String], parts: [String: UInt64]) {
+        var tally = tally
+        var titles = titles
+        var pics = pics
+        var parts = parts
+        for row in rows {
+            if tally[row.bvid] == nil { tally[row.bvid] = row.timestamp }
+            if let title = row.title, titles[row.bvid] == nil { titles[row.bvid] = title }
+            if let pic = row.pic, pics[row.bvid] == nil { pics[row.bvid] = pic }
+            if let cid = row.cid, cid > 0, parts[row.bvid] == nil { parts[row.bvid] = cid }
+        }
+        return (tally, titles, pics, parts)
+    }
+
+    /// Applies an undo merge to the store: every table is read and written
+    /// once, and the absent-only rule inside restoring() keeps newer state.
+    static func restore(_ rows: [HistoryRowSnapshot], defaults: UserDefaults = .standard) {
+        guard !rows.isEmpty else { return }
+        let merged = restoring(rows,
+                               into: all(defaults: defaults),
+                               titles: titleSnapshots(defaults: defaults),
+                               pics: picSnapshots(defaults: defaults),
+                               parts: partSnapshots(defaults: defaults))
+        defaults.set(merged.tally, forKey: storageKey)
+        defaults.set(merged.titles, forKey: titlesKey)
+        defaults.set(merged.pics, forKey: picsKey)
+        defaults.set(merged.parts, forKey: partsKey)
+    }
+
     /// Reads the whole map defensively: entries written outside this type
     /// (or an older app version) must not sink unrelated keys.
     static func all(defaults: UserDefaults = .standard) -> [String: Double] {

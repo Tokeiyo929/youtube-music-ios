@@ -91,6 +91,11 @@ struct HistoryPage: View {
                     .padding(.horizontal)
                     .padding(.vertical, 8)
                     .background(.bar)
+                } else if let undo = player.historyUndoOffer() {
+                    // feat 307 删除撤销条: 与 251/303 同族 pill, 无论删除
+                    // 从哪面触发 (行菜单 / 批量条确认 / 清除最近播放) 都
+                    // 挂在页底; 窗口内重播过的行不参与撤销。
+                    historyUndoPill(undo)
                 }
             }
             // feat 300 批量删除弹窗: isPresented 绑 pendingHistoryBatchDelete
@@ -272,6 +277,28 @@ struct HistoryPage: View {
     private func exitSelection() {
         isSelecting = false
         selection = []
+    }
+
+    // feat 307: same pill shape as PlaylistViews.playlistUndoPill —
+    // absolute colors because the page chrome is dark in both schemes
+    // (见 [[hierarch-foreground-resolves-relative-to-tint]])。
+    private func historyUndoPill(_ undo: MusicPlayerModel.HistoryUndo) -> some View {
+        HStack(spacing: 10) {
+            Text(undo.message)
+                .font(.subheadline)
+                .foregroundColor(.white)
+            Spacer(minLength: 8)
+            Button("撤销") {
+                player.undoHistoryRemoval()
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(.yellow)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal)
+        .padding(.bottom, 4)
     }
 }
 
