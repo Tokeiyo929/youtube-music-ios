@@ -414,6 +414,16 @@ struct QueueView: View {
                     .disabled(player.queue.count < 2)
                 Button("保存为歌单", systemImage: "text.badge.plus") { isSaveQueuePrompted = true }
                     .disabled(player.queue.isEmpty)
+                // feat 315: 队列文本导出——纯函数格式化整表后进剪贴板。
+                Button {
+                    let text = PlaybackState.queueExportText(
+                        rows: player.queue.map { "\($0.title) - \($0.artist)" })
+                    UIPasteboard.general.string = text
+                    player.showAppendToast("已复制 \(player.queue.count) 首队列文本")
+                } label: {
+                    Label("复制队列", systemImage: "doc.on.doc")
+                }
+                .disabled(player.queue.isEmpty)
                 Button("移除重复曲目", systemImage: "rectangle.on.rectangle.slash") {
                     if let message = player.deduplicateQueue() {
                         player.showAppendToast(message)

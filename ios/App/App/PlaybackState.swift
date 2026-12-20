@@ -2525,6 +2525,18 @@ extension PlaybackState {
             return keyed.sorted { (rows[$0.index].duration, $0.position) < (rows[$1.index].duration, $1.position) }.map { $0.index }
         }
     }
+
+    /// feat 315: 队列文本导出——首行总览带曲目数, 每行「序号. 行文本」,
+    /// 行文本 (「标题 - 艺人」) 由调用侧拼, 纯函数只管表格式。空队列返
+    /// 空串, 调用侧以 disabled 门挡住。
+    static func queueExportText(rows: [String]) -> String {
+        guard !rows.isEmpty else { return "" }
+        var lines = ["播放队列 (\(rows.count) 首)"]
+        for (i, row) in rows.enumerated() {
+            lines.append("\(i + 1). \(row)")
+        }
+        return lines.joined(separator: "\n")
+    }
 }
 
 // MARK: - feat 113 快捷指令参数化播放的桥路由

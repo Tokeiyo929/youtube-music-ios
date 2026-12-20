@@ -2505,6 +2505,16 @@ struct CorePlaybackTests {
         // 空 order 给空排列。
         precondition(PlaybackState.queueSortOrder(rows: [], order: [], by: .duration) == [],
                      "an empty playback order sorts to empty")
+
+        // feat 315: 队列文本导出——总览行带曲目数, 序号从 1 起, \n 连接。
+        precondition(PlaybackState.queueExportText(rows: ["晴天 - 周杰伦"])
+                     == "播放队列 (1 首)\n1. 晴天 - 周杰伦",
+                     "single-row export carries a count header and 1-based numbering")
+        precondition(PlaybackState.queueExportText(rows: ["A - X", "B - Y"])
+                     == "播放队列 (2 首)\n1. A - X\n2. B - Y",
+                     "multi-row export numbers rows in order")
+        precondition(PlaybackState.queueExportText(rows: []) == "",
+                     "an empty queue exports an empty string")
     }
 
 
