@@ -114,6 +114,7 @@ struct CorePlaybackTests {
         downloadQueueClearUndoChecks()
         downloadQueueCancelUndoChecks()
         cacheRowDeleteUndoChecks()
+        cacheBatchDeleteUndoChecks()
         favUnsubscribeUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
@@ -4090,6 +4091,16 @@ struct CorePlaybackTests {
                      "a deleted cache row echoes the track title")
         precondition(PlaybackState.cacheRowDeleteUndoMessage(title: "金玉良缘 DJ 降调版") == "已删除「金玉良缘 DJ 降调版」的缓存",
                      "CJK + ASCII mixed titles survive the interpolation unstripped")
+    }
+
+    /// 批量删除缓存撤销（feat 320, 撤销族第十三成员）：与 312/317/319 共
+    /// 用同一快照槽与 pill (307 单槽多写同构), 批量面走计数形, 回显讲真
+    /// 实销毁面 (plan 后删除数)。恢复语义复用 312 全套。
+    static func cacheBatchDeleteUndoChecks() {
+        precondition(PlaybackState.cacheBatchDeleteUndoMessage(count: 1) == "已删除 1 首的缓存",
+                     "a single-row batch echoes the singular count form")
+        precondition(PlaybackState.cacheBatchDeleteUndoMessage(count: 5) == "已删除 5 首的缓存",
+                     "a batch echoes the deletion count, not the snapshot size")
     }
 
     /// 收藏夹退订撤销（feat 313, 251/303/307/308/309/310/311/312 撤销族第

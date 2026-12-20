@@ -4111,7 +4111,19 @@ final class MusicPlayerModel {
     func confirmCacheSelectionDelete() {
         guard let ids = pendingCacheSelectionDelete else { return }
         pendingCacheSelectionDelete = nil
+        // feat 320 批量删除撤销: 删前逐行经 libraryTrack 抓全量快照 (孤儿
+        // 行无库源跳过——文件与库行俱灭是终局, 快照可少于回显), 与
+        // 312/317/319 共槽; 全孤儿选集快照为空不亮条。回显讲真实销毁面
+        // (plan 后删除数), 恢复复用 312 合并语义, !contains 过滤对已删文
+        // 件放行 → 整批重入 275 排水腿重下载。
+        let snapshot = ids.compactMap {
+            libraryTrack(bvid: $0.bvid, cid: $0.cid)
+        }
         removeCachedTracks(ids)
+        guard !snapshot.isEmpty else { return }
+        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+            message: PlaybackState.cacheBatchDeleteUndoMessage(count: ids.count),
+            snapshot: snapshot)
     }
 
     /// 批量删除本体: 一次 removeTracks 过谓词集合, 计数语义与单条
