@@ -1990,8 +1990,10 @@ struct CorePlaybackTests {
             preconditionFailure("isolated defaults suite missing")
         }
         defer { defaults.removePersistentDomain(forName: suite) }
-        LocalPlaylistStore.create("晨读", defaults: defaults)
-        LocalPlaylistStore.append(bvids: ["A", "B", "A", "C"], name: "晨读", defaults: defaults)
+        // The repeat must be seeded straight into the storage key: append
+        // dedupes on the way in (the admission gate), so it can never
+        // produce the duplicate row this pin exercises (feat 98's note).
+        defaults.set(["晨读": ["A", "B", "A", "C"]], forKey: LocalPlaylistStore.storageKey)
         precondition(LocalPlaylistStore.deduplicate("晨读", identity: { $0 }, defaults: defaults) == 1, "the dedupe drops one later sighting")
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["A", "B", "C"], "the first sighting survives")
         LocalPlaylistStore.restoreRows(["A", "B", "A", "C"], name: "晨读", defaults: defaults)
