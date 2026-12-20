@@ -684,6 +684,49 @@ final class MusicPlayerModel {
         note("alias delete undone")
     }
 
+    /// feat 325 歌单自定义封面移除撤销: 撤销族第十八成员, 68 菜单
+    /// 「恢复默认封面」破坏面补齐。单槽快照 + 5 秒窗口, 与 324 同族;
+    /// 窗口内重新设置任何封面 (含从相册选图) 会盖掉更新动作, offer 门
+    /// 退化为镜像缺席——镜像里同名又有封面就不亮, 恢复不覆盖新写法。
+    struct PlaylistCoverUndo {
+        let name: String
+        let url: String
+        let message: String
+    }
+
+    // Same 5-second window as the 324 pill; closing and reopening the
+    // playlists page must not restart it.
+    @ObservationIgnored private var playlistCoverUndoDismissal: Task<Void, Never>?
+    private var playlistCoverUndoSnapshot: PlaylistCoverUndo? {
+        didSet {
+            playlistCoverUndoDismissal?.cancel()
+            playlistCoverUndoDismissal = nil
+            guard playlistCoverUndoSnapshot != nil else { return }
+            playlistCoverUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.playlistCoverUndoSnapshot = nil
+            }
+        }
+    }
+
+    func playlistCoverUndoOffer() -> PlaylistCoverUndo? {
+        guard let undo = playlistCoverUndoSnapshot,
+              playlistCovers[undo.name] == nil
+        else { return nil }
+        return undo
+    }
+
+    /// 恢复走 setPlaylistCover 原路: store set 对有效值直写, 没有 324
+    /// 别名族 normalized 吞写的等值语义, 快照串 (all() 滤空后的有效值)
+    /// 原样回写必落行。
+    func undoPlaylistCoverRemove() {
+        guard let undo = playlistCoverUndoOffer() else { return }
+        setPlaylistCover(undo.url, for: undo.name)
+        playlistCoverUndoSnapshot = nil
+        note("playlist \(undo.name) cover removal undone")
+    }
+
     /// 歌单自定义封面 (feat 68) 单一出口:自定义 URL 优先,缺席回退
     /// 自动拼贴(nil = 无自定义)。渲染点不各自查 store,改名迁移后
     /// 镜像刷新让行和 hero 同步重求值。
@@ -701,10 +744,20 @@ final class MusicPlayerModel {
         return effective
     }
 
-    /// 菜单「恢复默认封面」:摘除自定义 + 刷镜像。
+    /// 菜单「恢复默认封面」:摘除自定义 + 刷镜像。feat 325: 只有真摘除
+    /// (镜像原有自定义) 才挂撤销快照——镜像里本就没有封面的调用是
+    /// no-op, 亮条没有可讲的真实销毁面。
     func removePlaylistCover(for name: String) {
+        let existing = playlistCovers[name]
         LocalPlaylistCoverStore.remove(for: name)
         playlistCovers = LocalPlaylistCoverStore.all()
+        if let existing,
+           PlaybackState.playlistCoverUndoEligible(existing: existing, updated: playlistCovers[name]) {
+            playlistCoverUndoSnapshot = PlaylistCoverUndo(
+                name: name,
+                url: existing,
+                message: PlaybackState.playlistCoverUndoMessage(name: name))
+        }
         note("playlist \(name) cover reset")
     }
 
@@ -4238,9 +4291,13 @@ final class MusicPlayerModel {
             // cache 全空 !contains 全放行, 整批重入 275 排水腿重下载, 侧仓
             // (loudness/silence/lyrics) 随下载流重建。smartQueue 不被全清
             // 触碰, 合并时在队行让位、缺席行按字典序补尾。
-            let snapshot = audioCache.tracks.keys
-                .sorted { $0.bvid == $1.bvid ? $0.cid < $1.cid : $0.bvid < $1.bvid }
-                .compactMap { libraryTrack(bvid: $0.bvid, cid: $0.cid) }
+            // 321 悬崖拆解 (run 50587105845): keys.sorted 三元闭包接
+            // compactMap 链式表达式 type-check 超时, 逐段 let 拆开。
+            let trackIDs = audioCache.tracks.keys
+            let orderedIDs = trackIDs.sorted { a, b in
+                a.bvid == b.bvid ? a.cid < b.cid : a.bvid < b.bvid
+            }
+            let snapshot = orderedIDs.compactMap { libraryTrack(bvid: $0.bvid, cid: $0.cid) }
             clearStreamCache()
             guard !snapshot.isEmpty else {
                 showAppendToast("已清除全部缓存")

@@ -523,6 +523,18 @@ struct PlaybackState {
         "已移除别名「\(name)」"
     }
 
+    /// feat 325 歌单自定义封面移除撤销: 撤销族第十八成员, 68 破坏面
+    /// (菜单「恢复默认封面」) 补齐。只有真摘除 (镜像原有自定义、写后
+    /// 为空) 才值得亮条; 窗口内重新设置新封面会让恢复盖掉更新动作,
+    /// 门退化为镜像缺席 (251/303 的 absent-key 同族)。
+    static func playlistCoverUndoEligible(existing: String?, updated: String?) -> Bool {
+        existing != nil && updated == nil
+    }
+
+    static func playlistCoverUndoMessage(name: String) -> String {
+        "已移除歌单「\(name)」的自定义封面"
+    }
+
     /// feat 312 清空下载队列撤销的文案: 撤销族第八成员, 309/311 同构——
     /// 队列是会话级单份, 整段清空无缺口可言, 门退化为快照非空。
     static func downloadQueueClearUndoMessage(count: Int) -> String {

@@ -70,6 +70,30 @@ struct PlaylistsView: View {
         }
     }
 
+    /// feat 325 歌单自定义封面移除撤销条: 310 pill 逐字同构, 门在 model
+    /// (镜像里同名又有封面就不亮——窗口内重设新封面, 恢复不覆盖新写
+    /// 法), 撤销走 setPlaylistCover 把快照串原样写回。
+    @ViewBuilder
+    private var playlistCoverUndoPill: some View {
+        if let undo = player.playlistCoverUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") { player.undoPlaylistCoverRemove() }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
+    }
+
     var body: some View {
         // feat 219 网格列数要真实容器宽:GeometryReader 喂
         // playlistGridColumns(width:) 纯函数,首帧零宽回落两列 (钉测
@@ -95,6 +119,10 @@ struct PlaylistsView: View {
         // 的 288 确认闸后 5 秒窗口, 撤销走 undoGroupDeletion (成员折回
         // +块序位插回)。
         .safeAreaInset(edge: .bottom, spacing: 0) { groupDeleteUndoPill }
+        // feat 325 封面移除撤销条: 同页同族第三入口——行菜单「恢复默认
+        // 封面」的 5 秒窗口, 撤销走 undoPlaylistCoverRemove (快照串原样
+        // 写回 store)。
+        .safeAreaInset(edge: .bottom, spacing: 0) { playlistCoverUndoPill }
         .navigationTitle("歌单")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

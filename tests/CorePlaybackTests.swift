@@ -111,6 +111,7 @@ struct CorePlaybackTests {
         searchClearUndoChecks()
         searchRowDeleteUndoChecks()
         aliasDeleteUndoChecks()
+        playlistCoverUndoChecks()
         groupDeleteUndoChecks()
         shazamClearUndoChecks()
         shazamRowDeleteUndoChecks()
@@ -4072,6 +4073,48 @@ struct CorePlaybackTests {
 
         // Copy pinned.
         precondition(PlaybackState.aliasDeleteUndoMessage(name: "晴天") == "已移除别名「晴天」",
+                     "the pill copy stays pinned")
+    }
+
+    /// 歌单自定义封面移除撤销（feat 325, 撤销族第十八成员）：324 同构
+    /// 双门 + store 往返。真摘除 (镜像原有、写后空) 才亮; 窗口内重设新
+    /// 封面让镜像非空, offer 门静默。恢复走 set 原路——有效值直写, 无
+    /// 324 别名族 normalized 吞写语义。
+    static func playlistCoverUndoChecks() {
+        precondition(!PlaybackState.playlistCoverUndoEligible(existing: nil, updated: nil),
+                     "removing a cover that never existed is a no-op, not a delete")
+        precondition(!PlaybackState.playlistCoverUndoEligible(existing: nil, updated: "https://x/y.jpg"),
+                     "a fresh cover write is a set, not a delete")
+        precondition(!PlaybackState.playlistCoverUndoEligible(existing: "https://old/1.jpg", updated: "https://new/2.jpg"),
+                     "a cover overwrite keeps a custom cover, so the pill stays dark")
+        precondition(PlaybackState.playlistCoverUndoEligible(existing: "https://old/1.jpg", updated: nil),
+                     "only a real removal arms the undo pill")
+
+        // Delete + restore round trip mirrors the runtime: the removal
+        // drops the row, the undo writes the snapshot back through the
+        // same set path.
+        let suite = "PlaylistCoverUndoChecks" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaylistCoverStore.set("https://old/1.jpg ", for: "收藏", defaults: defaults) == "https://old/1.jpg",
+                     "the set path trims the URL and stores the effective value")
+        precondition(LocalPlaylistCoverStore.all(defaults: defaults) == ["收藏": "https://old/1.jpg"],
+                     "the store keeps the effective cover row")
+
+        LocalPlaylistCoverStore.remove(for: "收藏", defaults: defaults)
+        precondition(LocalPlaylistCoverStore.cover(for: "收藏", defaults: defaults) == nil,
+                     "the removal drops the custom cover")
+        precondition(LocalPlaylistCoverStore.all(defaults: defaults) == [:],
+                     "the removal leaves no rows behind")
+
+        // Undo: the snapshot string goes back through the same set path.
+        precondition(LocalPlaylistCoverStore.set("https://old/1.jpg", for: "收藏", defaults: defaults) == "https://old/1.jpg",
+                     "the undo write lands the snapshot verbatim")
+        precondition(LocalPlaylistCoverStore.cover(for: "收藏", defaults: defaults)?.absoluteString == "https://old/1.jpg",
+                     "the restored cover reads back as the same URL")
+
+        // Copy pinned.
+        precondition(PlaybackState.playlistCoverUndoMessage(name: "收藏") == "已移除歌单「收藏」的自定义封面",
                      "the pill copy stays pinned")
     }
 
