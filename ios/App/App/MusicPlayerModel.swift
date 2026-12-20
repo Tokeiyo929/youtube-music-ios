@@ -4165,8 +4165,24 @@ final class MusicPlayerModel {
         pendingCacheWipe = nil
         switch kind {
         case .all:
+            // feat 321 清除全部缓存撤销: 清前把文件面逐行折成库源快照 (孤儿
+            // 行无库源跳过——全清后文件与库源俱灭不可复, 快照可少于实际销毁
+            // 面), 与 312/317/319/320 共槽。快照非空改挂撤销条 (单渠道规则,
+            // toast 只留给无物可撤的终局面); 恢复复用 312 合并语义——清后
+            // cache 全空 !contains 全放行, 整批重入 275 排水腿重下载, 侧仓
+            // (loudness/silence/lyrics) 随下载流重建。smartQueue 不被全清
+            // 触碰, 合并时在队行让位、缺席行按字典序补尾。
+            let snapshot = audioCache.tracks.keys
+                .sorted { $0.bvid == $1.bvid ? $0.cid < $1.cid : $0.bvid < $1.bvid }
+                .compactMap { libraryTrack(bvid: $0.bvid, cid: $0.cid) }
             clearStreamCache()
-            showAppendToast("已清除全部缓存")
+            guard !snapshot.isEmpty else {
+                showAppendToast("已清除全部缓存")
+                return
+            }
+            downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+                message: PlaybackState.cacheWipeUndoMessage(),
+                snapshot: snapshot)
         case .orphans:
             let cleaned = cleanOrphanCache()
             showAppendToast(cleaned > 0

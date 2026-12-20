@@ -115,6 +115,7 @@ struct CorePlaybackTests {
         downloadQueueCancelUndoChecks()
         cacheRowDeleteUndoChecks()
         cacheBatchDeleteUndoChecks()
+        cacheWipeUndoChecks()
         favUnsubscribeUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
@@ -4101,6 +4102,15 @@ struct CorePlaybackTests {
                      "a single-row batch echoes the singular count form")
         precondition(PlaybackState.cacheBatchDeleteUndoMessage(count: 5) == "已删除 5 首的缓存",
                      "a batch echoes the deletion count, not the snapshot size")
+    }
+
+    /// 清除全部缓存撤销（feat 321, 撤销族第十四成员）：与 312/317/319/320
+    /// 共用同一快照槽与 pill (307 单槽多写同构)。全清面无计数可言 (快照只
+    /// 含库源行, 孤儿终局), 静态字面沿用原 toast 措辞。恢复语义复用 312
+    /// 全套——清后 cache 全空, !contains 全放行整批回种重下载。
+    static func cacheWipeUndoChecks() {
+        precondition(PlaybackState.cacheWipeUndoMessage() == "已清除全部缓存",
+                     "the wipe-all echo keeps the original toast wording verbatim")
     }
 
     /// 收藏夹退订撤销（feat 313, 251/303/307/308/309/310/311/312 撤销族第
