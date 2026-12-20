@@ -4417,6 +4417,30 @@ final class MusicPlayerModel {
         removePlayHistoryBatch(bvids)
     }
 
+    // MARK: Liked batch unlike confirmation (feat 318)
+
+    /// feat 318 批量移出喜欢的歌曲二次确认：pending 闸同范式 (300 历史
+    /// 批量删除同形)。单点爱心是即时自逆的 toggle 零摩擦合法；批量移出
+    /// 一次丢 N 首 (本地镜像 + B 站 unlike 队列 + 本地序破坏)，摩擦必须
+    /// ≥ 单点。挂在 model 而非视图本地，烟测探针可直驱同一闸门。
+    var pendingLikedBatchUnlike: [String]?
+
+    func beginLikedBatchUnlike(_ bvids: [String]) {
+        pendingLikedBatchUnlike = bvids
+    }
+
+    func cancelLikedBatchUnlike() {
+        pendingLikedBatchUnlike = nil
+    }
+
+    /// 确认执行：先摘闸再移出 (284 判例同上)。unlikeBvids 本体一字不动，
+    /// 只换触发点——最小化行为改动面。
+    func confirmLikedBatchUnlike() {
+        guard let bvids = pendingLikedBatchUnlike, !bvids.isEmpty else { return }
+        pendingLikedBatchUnlike = nil
+        unlikeBvids(bvids)
+    }
+
     // MARK: Fav unsubscribe confirmation (feat 301)
 
     /// feat 301 收藏夹退订二次确认：挂起待退订的 fid (284 pending 闸同范式，

@@ -355,8 +355,10 @@ struct SavedTracksPage: View {
                             .monospacedDigit()
                         Spacer()
                         Button(role: .destructive) {
-                            player.unlikeBvids(checked)
-                            exitSelection()
+                            // feat 318 批量移出挂闸: 按钮只挂起闸, 真移出在
+                            // 确认键触发 (300 批量删除同范式——单点爱心即时
+                            // 自逆零摩擦, 批量一次丢 N 首摩擦必须≥它)。
+                            player.beginLikedBatchUnlike(checked)
                         } label: {
                             Label("移出", systemImage: "heart.slash")
                         }
@@ -367,6 +369,27 @@ struct SavedTracksPage: View {
                     .padding(.vertical, 8)
                     .background(.bar)
                 }
+            }
+            // feat 318 批量移出弹窗: isPresented 绑 pendingLikedBatchUnlike
+            // (300 弹窗同构), 取消经 cancelLikedBatchUnlike 回 nil, 选择
+            // 原样保留; 确认键真移出后退出选择。
+            .confirmationDialog(
+                Text(PlaybackState.LikedBatchUnlikePrompt.confirmTitle(count: checked.count)),
+                isPresented: Binding(
+                    get: { player.pendingLikedBatchUnlike != nil },
+                    set: { if !$0 { player.cancelLikedBatchUnlike() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(role: .destructive) {
+                    player.confirmLikedBatchUnlike()
+                    exitSelection()
+                } label: {
+                    Text(PlaybackState.LikedBatchUnlikePrompt.actionLabel())
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(PlaybackState.LikedBatchUnlikePrompt.confirmMessage())
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -403,7 +426,10 @@ struct SavedTracksPage: View {
             }
             .onChange(of: player.harnessLikedUnlikeFire) { _, fire in
                 if fire, isSelecting {
-                    player.unlikeBvids(checked)
+                    // feat 318: 直驱腿走真闸 (begin+confirm 同刻)——批量
+                    // 移出本体只经闸门执行, 烟测与生产同门。
+                    player.beginLikedBatchUnlike(checked)
+                    player.confirmLikedBatchUnlike()
                     player.harnessLikedUnlikeFire = false
                 }
             }

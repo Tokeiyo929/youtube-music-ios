@@ -12295,7 +12295,8 @@ extension MusicHomeView {
     /// 真 cid → toggleLike 0→1→2 最新在前), 呈现前布 harnessLikedSearchQuery
     /// "like" + harnessLikedBatchDrill, onAppear 一次吃下 (query 筛选 +
     /// isSelecting 多选 + matches.prefix(2) 预选 BVlike2/BVlike1)。拍1 冻结
-    /// 筛选+多选面; 拍2 fire unlikeBvids(checked) 批量摘 2 行, 模型面 assert
+    /// 筛选+多选面; 拍2 fire 批量移出真闸 (318: begin+confirm 同刻, 本体只
+    /// 经 pendingLikedBatchUnlike 闸门执行) 批量摘 2 行, 模型面 assert
     /// 幸存 ["BVlike0"] (likedBvids 是 Set, count/contains 判据) + 磁盘镜像
     /// LocalLikeStore.ordered(); 拍3 sheet 旗 false→sleep→true 重呈现净页
     /// (query 旗先行 nil 化防 onAppear 二次吃, 幸存行无筛选无多选)。还原 66
@@ -12348,8 +12349,9 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("294-liked-batch-unlike") { cont.resume() }
         }
-        // 拍2: fire → onChange unlikeBvids(checked) 批量摘出预选 2 行
-        // (checked = matches ∩ selection = BVlike2/BVlike1), 只留 BVlike0。
+        // 拍2: fire → onChange 批量移出真闸 (begin+confirm 同刻) 批量摘出
+        // 预选 2 行 (checked = matches ∩ selection = BVlike2/BVlike1),
+        // 只留 BVlike0。
         player.harnessLikedUnlikeFire = true
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let unlikeOK = player.likedBvids.count == 1

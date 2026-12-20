@@ -1186,6 +1186,24 @@ struct PlaybackState {
         }
     }
 
+    enum LikedBatchUnlikePrompt {
+        /// feat 318 喜欢页批量移出二次确认的弹窗文案单源 (HistoryBatchDeletePrompt
+        /// 同族)。标题回显条数让用户知道要丢多少首，说明讲真实销毁面 (本地
+        /// 喜欢镜像与 B 站点赞一起取消，恢复要逐首重新点赞)，不夸大。
+        static func confirmTitle(count: Int) -> String {
+            return "移出 \(count) 首喜欢的歌曲？"
+        }
+
+        static func confirmMessage() -> String {
+            return "将移出选中的全部歌曲并取消对应 B 站点赞，恢复需逐首重新点赞，不可恢复。"
+        }
+
+        /// 确认键与多选条移出按钮同词，两处入口的词汇一致。
+        static func actionLabel() -> String {
+            return "移出"
+        }
+    }
+
     enum FavUnsubscribePrompt {
         /// feat 301 收藏夹退订二次确认的弹窗文案单源。标题回显歌单名，
         /// 说明讲真实销毁面 (绑定映射+盖戳，重订阅要重新配对)，不夸大。

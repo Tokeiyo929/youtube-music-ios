@@ -50,6 +50,7 @@ struct CorePlaybackTests {
         unlikePlanChecks()
         cacheRemovePlanChecks()
         cacheDeletePromptChecks()
+        likedBatchUnlikePromptChecks()
         cacheListPlanChecks()
         cachePlaybackPlanChecks()
         cacheRecentSortChecks()
@@ -5360,6 +5361,16 @@ struct CorePlaybackTests {
         precondition(PlaybackState.CacheSelectionDeletePrompt.confirmTitle(count: 3) == "删除 3 首所选缓存？", "the title echoes the batch size")
         precondition(PlaybackState.CacheSelectionDeletePrompt.confirmMessage(count: 3) == "将删除所选 3 首已下载缓存，不可恢复。", "the message states the real destruction surface")
         precondition(PlaybackState.CacheSelectionDeletePrompt.actionLabel() == "删除缓存", "the confirm key matches the row-swipe menu wording")
+    }
+
+    /// feat 318 喜欢页批量移出弹窗文案 (LikedBatchUnlikePrompt,
+    /// cacheDeletePromptChecks 同族): 标题回显所选数让用户确认移出多少,
+    /// 说明讲清本地镜像+B 站点赞一起取消、恢复要逐首重新点赞的真实
+    /// 销毁面, 确认键与多选条移出按钮同词。
+    static func likedBatchUnlikePromptChecks() {
+        precondition(PlaybackState.LikedBatchUnlikePrompt.confirmTitle(count: 5) == "移出 5 首喜欢的歌曲？", "the title echoes the batch size")
+        precondition(PlaybackState.LikedBatchUnlikePrompt.confirmMessage() == "将移出选中的全部歌曲并取消对应 B 站点赞，恢复需逐首重新点赞，不可恢复。", "the message states the real destruction surface: local mirror and Bilibili likes both go")
+        precondition(PlaybackState.LikedBatchUnlikePrompt.actionLabel() == "移出", "the confirm key matches the multi-select bar button wording")
     }
 
     /// feat 296 缓存页清单投影 (cacheListPlan, LibrarySort 同族): 查询只收
