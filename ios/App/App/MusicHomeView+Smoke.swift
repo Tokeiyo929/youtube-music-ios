@@ -1606,9 +1606,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runLibraryRowMenuProbe() }
         }, playlistRowMenuProbe: {
             // 340-playlist-row-menu (feat 340 歌单详情行菜单) 尾窗: 339 过继
-            // 链尾, finishSmoke 单点兜底随本窗 (338/339 混合样板镜像窗)。
+            // 链尾, finishSmoke 单点兜底移交 341 (338/339 混合样板镜像窗)。
             print("HARNESS playlistRowMenuProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlaylistRowMenuProbe() }
+        }, relatedRowMenuProbe: {
+            // 341-related-row-menu (feat 341 相关歌曲行菜单八项) 尾窗: 340
+            // 过继链尾, finishSmoke 单点兜底随本窗 (267/338 混合样板镜像窗)。
+            print("HARNESS relatedRowMenuProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runRelatedRowMenuProbe() }
         })
     }
 
@@ -13989,6 +13994,133 @@ extension MusicHomeView {
         print("HARNESS playlistRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
         player.note("playlist row menu probe restored ok=\(restored)")
         TestHarness.writeMarker(mode: "smoke", name: "340-playlist-row-menu-restored")
+        // 链尾移交 341: finishSmoke 单点兜底由 341-related-row-menu 承接
+        // (摘调用不是写注释)。
+    }
+
+    /// 341-related-row-menu (feat 341 相关歌曲行菜单八项) 尾窗: 340 承接
+    /// 链尾, finishSmoke 单点兜底随本窗 (267/338 混合样板镜像窗)。双门等
+    /// 340 restored marker; 种子走 267 同款 harnessSetPlayerRelated 直注
+    /// (target 钉在播曲 bvid, .related sheet 短路 loadPlayerRelated 不撕
+    /// 注入) + sheet 呈现, 锚行取注入序首行 (免挂流样本行, 零网络)。
+    /// 拍1 直呼菜单 label 同款动作证接线形状 (RelatedSongsView contextMenu
+    /// 341 新增面): presentPlaylistPicker (.toggle 同款新挂宿主——341 补挂
+    /// RelatedSongsView 死接线门族第八处)、queueSearchResult (「下一首播
+    /// 放/加入队列」cid 已知路径逐字同款, next 双向都钉)、点赞 toggleLike
+    /// 逐字同款 on/off; favToBilibili 写腿不直呼 (170 安全门)。
+    /// Menu 无程序化展开 CI 盲 (113 降级面判例同族)。拍2 冻结面 (picker 无
+    /// +队列 +2+未点赞); 还原净零 (sheet 关+注入归默认+点赞清+shuffle/
+    /// origin 复位+队列快照回写)。本体无网络腿。
+    private func runRelatedRowMenuProbe() async {
+        print("HARNESS relatedRowMenuProbe: waiting for 340 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("340-playlist-row-menu-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: sheet 栈跨窗残留先归零 (267 契约) + 四枚种子门清空
+        // (156 契约同构) + 点赞镜像清空 (336 契约); isShuffle 持久化档
+        // 强制回非随机 (299)。
+        let preShuffle = player.isShuffle
+        if preShuffle { player.toggleShuffle() }
+        let preOrigin = player.queueOrigin
+        player.presentedSheet = nil
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+        player.harnessBestMatchRows = nil
+        player.harnessBestMatchQuery = nil
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let preState = player.harnessSnapshotQueue()
+        let baseQueueCount = (preState.rows as? [DemoTrack])?.count ?? 0
+        player.harnessClearLikes()
+        // 相关种子: 267 同款 harnessSetPlayerRelated 直注, target 钉在播曲
+        // bvid——.related sheet 短路 loadPlayerRelated 才不撕注入 (网络腿
+        // 禁令)。cid 取 999921..999923 独数族 (338 判例)。队列空 (前置窗
+        // 异常) 时走 parking, base png 照还 (parking 契约: base marker →
+        // ack → restored, 01c27aa)。
+        guard !preState.rows.isEmpty else {
+            player.note("related row menu probe seed short")
+            print("HARNESS relatedRowMenuProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "341-related-row-menu")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("341-related-row-menu") { cont.resume() }
+            }
+            player.harnessClearLikes()
+            player.harnessSeedQueueOrigin(origin: preOrigin)
+            player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+            TestHarness.writeMarker(mode: "smoke", name: "341-related-row-menu-restored")
+            return
+        }
+        let seedBvid = player.track.bvid
+        let anchorItem = BiliSearchItem(bvid: "BVrel0", title: "related row menu probe anchor",
+                                        author: "probe", durationSeconds: 120, pic: nil, play: 100)
+        let injected: [BiliRelatedRow] = [
+            BiliRelatedRow(item: anchorItem, cid: 999921),
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel1", title: "rel1", author: "probe",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 999922),
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel2", title: "rel2", author: "probe",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 999923),
+        ]
+        player.harnessSetPlayerRelated(injected, for: seedBvid)
+        player.presentedSheet = .related
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let sheetOK = player.playerRelatedRows?.first?.item.bvid == "BVrel0"
+        // 拍1: 菜单 label 同款动作接线面——picker 旗面 (341 新挂宿主同款)、
+        // queueSearchResult next 双向 (「下一首播放/加入队列」cid 已知路径
+        // 逐字同款)、点赞 toggleLike(bvid:item:) 与菜单逐字同款。相关行
+        // isCurrent 门挂「下一首播放」: 锚行 BVrel0 ≠ 在播 bvid, 面上恒
+        // 显示, next 直呼合法。
+        player.presentPlaylistPicker(.toggle(item: player.searchTrack(anchorItem, cid: 999921, page: nil)))
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
+        player.dismissPlaylistPicker()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let queueBeforeNext = player.queue.count
+        player.queueSearchResult(anchorItem, cid: 999921, page: nil, next: true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let nextOK = player.queue.count == queueBeforeNext + 1
+            && player.queue.contains { $0.bvid == "BVrel0" }
+        let queueBeforeAppend = player.queue.count
+        player.queueSearchResult(anchorItem, cid: 999921, page: nil, next: false)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let appendOK = player.queue.count == queueBeforeAppend + 1
+        player.toggleLike(bvid: "BVrel0", item: player.searchTrack(anchorItem, cid: 999921, page: nil))
+        let likeOnOK = player.likedBvids.contains("BVrel0")
+        player.toggleLike(bvid: "BVrel0", item: player.searchTrack(anchorItem, cid: 999921, page: nil))
+        let likeOffOK = !player.likedBvids.contains("BVrel0")
+        let actionsOK = sheetOK && pickerOK && pickerResetOK && nextOK && appendOK && likeOnOK && likeOffOK
+        player.note("related row menu probe sheet=\(sheetOK) picker=\(pickerOK) reset=\(pickerResetOK) next=\(nextOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK)")
+        print("HARNESS relatedRowMenuProbe: actions=\(actionsOK) sheet=\(sheetOK) picker=\(pickerOK) reset=\(pickerResetOK) next=\(nextOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "341-related-row-menu")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("341-related-row-menu") { cont.resume() }
+        }
+        // 拍2: 冻结面——picker 关死, 队列长度 (快照行+2), 点赞镜像 off
+        // (菜单动作直呼净零)。
+        let frozenOK = !player.isPlaylistPickerPresented
+            && player.queue.count == baseQueueCount + 2
+            && !player.likedBvids.contains("BVrel0")
+        player.note("related row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "341-related-row-menu-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("341-related-row-menu-2") { cont.resume() }
+        }
+        // 还原净零 (52 契约): sheet 关 → 注入归默认 (rows=[] target="",
+        // 267 契约) → 点赞清 → shuffle/origin 复位 → 队列快照回写。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessSetPlayerRelated([], for: "")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        if player.isShuffle != preShuffle { player.toggleShuffle() }
+        player.harnessClearLikes()
+        player.harnessSeedQueueOrigin(origin: preOrigin)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = player.playerRelatedRows == nil
+            && !player.likedBvids.contains("BVrel0")
+            && player.queue.count == baseQueueCount
+        print("HARNESS relatedRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
+        player.note("related row menu probe restored ok=\(restored)")
+        TestHarness.writeMarker(mode: "smoke", name: "341-related-row-menu-restored")
         TestHarness.finishSmoke()
     }
     }

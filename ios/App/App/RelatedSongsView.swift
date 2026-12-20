@@ -39,6 +39,61 @@ struct RelatedSongsView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(opening)
+                    // feat 341 行菜单八项: 338 搜索结果行同构 (cid 精确,
+                    // 队列动作走 handleVideo pages 空数组+fallbackCID 直传,
+                    // Smoke:10233 判例)。从头播放/复制进度链接/睡眠定时器
+                    // 挂播放位置语义不搬。
+                    .contextMenu {
+                        if row.item.bvid != player.track.bvid {
+                            Button {
+                                Task { await player.handleVideo(row.item, pages: [], fallbackCID: row.cid, action: .next) }
+                            } label: {
+                                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                            }
+                        }
+                        Button {
+                            player.presentPlaylistPicker(.toggle(item: player.searchTrack(row.item, cid: row.cid, page: nil)))
+                        } label: {
+                            Label("加入歌单", systemImage: "music.note.list")
+                        }
+                        Button {
+                            Task { await player.handleVideo(row.item, pages: [], fallbackCID: row.cid, action: .append) }
+                        } label: {
+                            Label("加入队列", systemImage: "text.badge.plus")
+                        }
+                        Button {
+                            player.toggleLike(bvid: row.item.bvid, item: player.searchTrack(row.item, cid: row.cid, page: nil))
+                        } label: {
+                            Label(player.likedBvids.contains(row.item.bvid) ? "取消点赞" : "点赞",
+                                  systemImage: player.likedBvids.contains(row.item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        }
+                        Button {
+                            player.favToBilibili(bvid: row.item.bvid)
+                        } label: {
+                            Label(player.bilibiliFavBvids.contains(row.item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
+                                  systemImage: player.bilibiliFavBvids.contains(row.item.bvid) ? "star.fill" : "star")
+                        }
+                        let cacheTrack = player.searchTrack(row.item, cid: row.cid, page: nil)
+                        let cached = player.isAudioCached(cacheTrack)
+                        let downloading = player.isDownloading(cacheTrack)
+                        Button {
+                            Task { await player.downloadSearchResult(row.item, cid: row.cid, page: nil) }
+                        } label: {
+                            Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
+                                  systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+                        }
+                        .disabled(cached || downloading)
+                        Button {
+                            player.copyTrackLink(TrackLink.url(for: row.item.bvid, page: nil))
+                        } label: {
+                            Label("复制链接", systemImage: "link")
+                        }
+                        Button {
+                            UIApplication.shared.open(TrackLink.url(for: row.item.bvid, page: nil))
+                        } label: {
+                            Label("在B站打开", systemImage: "safari")
+                        }
+                    }
                     .listRowBackground(Color.clear)
                 }
                 .listStyle(.plain)
