@@ -173,6 +173,12 @@ struct CacheView: View {
             // feat 330 配额调整二次确认弹窗: picker 选到会驱逐的档先挂闸,
             // 取消经 cancelCacheQuotaChange 不动文件; 确认清快照回种撤销。
             .cacheQuotaChangeDialog(player: player)
+            // feat 337: 行菜单「加入歌单」宿主补挂——336 定案的
+            // 死接线门族第五成员 (HistoryPage/LibraryView/QueueView/
+            // SavedTracksPage 之后), 不挂则 picker 永不呈现。
+            .sheet(isPresented: $player.isPlaylistPickerPresented) {
+                SaveToPlaylistSheet()
+            }
         }
         .appColorScheme()
     }
@@ -476,7 +482,48 @@ struct CacheView: View {
             }
         }
         .contextMenu {
+            // feat 337 行菜单补全: 336 喜欢页七项精选面对齐缓存行——
+            // 轨级四项 (加入歌单/加入队列/点赞/收进收藏夹) 只挂有曲库锚
+            // 的行 (孤儿行 track==nil, 播放面无源可挂, 与 299 行级播放
+            // 同一判定真源); bvid 级两分享腿全体行都在。「立即缓存」不
+            // 搬——本页即缓存管理面, 该项在此语义死循环。
             if !isSelecting {
+                if let track {
+                    Button {
+                        player.presentPlaylistPicker(.toggle(item: track))
+                    } label: {
+                        Label("加入歌单", systemImage: "music.note.list")
+                    }
+                    Button {
+                        player.appendToQueue([track])
+                    } label: {
+                        Label("加入队列", systemImage: "text.badge.plus")
+                    }
+                    Button {
+                        player.toggleLike(bvid: id.bvid, item: track)
+                    } label: {
+                        Label(player.likedBvids.contains(id.bvid) ? "取消点赞" : "点赞",
+                              systemImage: player.likedBvids.contains(id.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    }
+                    Button {
+                        player.favToBilibili(bvid: id.bvid)
+                    } label: {
+                        Label(player.bilibiliFavBvids.contains(id.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
+                              systemImage: player.bilibiliFavBvids.contains(id.bvid) ? "star.fill" : "star")
+                    }
+                }
+                let link = track?.bilibiliURL ?? TrackLink.url(for: id.bvid)
+                Button {
+                    player.copyTrackLink(link)
+                } label: {
+                    Label("复制链接", systemImage: "link")
+                }
+                Button {
+                    UIApplication.shared.open(link)
+                } label: {
+                    Label("在B站打开", systemImage: "safari")
+                }
+                Divider()
                 removeAction(id)
             }
         }
