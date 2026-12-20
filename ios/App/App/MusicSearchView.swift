@@ -390,6 +390,9 @@ struct MusicSearchView: View {
     }
 
     var body: some View {
+        // 338 行菜单宿主 sheet 的 $player 投影需要本地 @Bindable 遮蔽
+        // (@Environment 直接 $player 不可用, LibraryCollections 同款)。
+        @Bindable var player = player
         NavigationStack {
             VStack(spacing: 0) {
                 searchField
