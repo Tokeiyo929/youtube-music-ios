@@ -14,9 +14,6 @@ enum PlayerSheet: Identifiable {
     /// 「相关」钮是唯一入口）。
     case related
     case history, liked, favoritesImport, stats
-    /// feat 216 单曲别名管理页：别名 store 唯一出口在队列行菜单，这里
-    /// 给列举面（改名/恢复原名在此页发生）。
-    case aliases
     /// feat 218 收藏夹订阅同步管理页：绑定 store 唯一出口在歌单菜单
     /// （取消订阅/手动同步行），这里给列举面（取消订阅在此页发生）。
     case favSyncs
@@ -53,7 +50,6 @@ enum PlayerSheet: Identifiable {
         case .liked: "liked"
         case .favoritesImport: "favoritesImport"
         case .stats: "stats"
-        case .aliases: "aliases"
         case .favSyncs: "favSyncs"
         #if DEBUG
         case .fixturePlaylist: "fixturePlaylist"
@@ -480,7 +476,6 @@ final class MusicPlayerModel {
         playCounts = LocalPlayCounter.counts()
         likedBvids = LocalLikeStore.liked()
         bilibiliFavBvids = LocalBiliFavStore.favoured()
-        trackAliases = LocalAliasStore.all()
         playlistCovers = LocalPlaylistCoverStore.all()
         LocalPlaylistCoverStore.sweepOrphanFiles(
             in: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0])
@@ -609,79 +604,13 @@ final class MusicPlayerModel {
         note("bili sign out cleared=" + String(hadAny))
     }
 
-    func alias(for item: DemoTrack) -> String? { trackAliases[item.mediaID] }
-
     func displayName(for item: DemoTrack) -> String {
-        alias(for: item) ?? item.title
+        item.title
     }
 
     func displayName(for bvid: String, fallback: String) -> String {
         guard let item = libraryTrack(bvid: bvid, cid: recentParts[bvid]) else { return fallback }
         return displayName(for: item)
-    }
-
-    func setTrackAlias(_ name: String, for item: DemoTrack) {
-        rememberTracks([item])
-        setTrackAlias(name, for: item.mediaID, original: item.title)
-    }
-
-    func setTrackAlias(_ name: String, for id: DemoTrack.MediaID, original: String) {
-        let updated = LocalAliasStore.normalized(name, original: original)
-        guard trackAliases[id] != updated else { return }
-        let existing = trackAliases[id]
-        trackAliases[id] = updated
-        LocalAliasStore.save(trackAliases)
-        if id == track.mediaID { updateNowPlaying() }
-        // feat 324 单条删除别名撤销: 真删除 (store 原有行且写后为空) 才
-        // 亮条——改名与净零 no-op 静默。左滑恢复原名、队列菜单恢复原名
-        // 与改名面板空保存三面共用这个门。
-        guard PlaybackState.aliasDeleteUndoEligible(existing: existing, updated: updated),
-              let deleted = existing else { return }
-        aliasDeleteUndoSnapshot = AliasDeleteUndo(
-            id: id,
-            name: deleted,
-            message: PlaybackState.aliasDeleteUndoMessage(name: deleted))
-    }
-
-    // MARK: Alias delete undo (feat 324)
-
-    struct AliasDeleteUndo {
-        let id: DemoTrack.MediaID
-        let name: String
-        let message: String
-    }
-
-    // Same 5-second window as the 251/303/309/311 pills; leaving the
-    // alias page must not restart it.
-    @ObservationIgnored private var aliasDeleteUndoDismissal: Task<Void, Never>?
-    private var aliasDeleteUndoSnapshot: AliasDeleteUndo? {
-        didSet {
-            aliasDeleteUndoDismissal?.cancel()
-            aliasDeleteUndoDismissal = nil
-            guard aliasDeleteUndoSnapshot != nil else { return }
-            aliasDeleteUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.aliasDeleteUndoSnapshot = nil
-            }
-        }
-    }
-
-    /// The pill only lights for a real delete — the eligibility gate lives
-    /// in setTrackAlias (PlaybackState.aliasDeleteUndoEligible).
-    func aliasDeleteUndoOffer() -> AliasDeleteUndo? {
-        aliasDeleteUndoSnapshot
-    }
-
-    /// 撤销直写镜像绕 setTrackAlias——normalized(original:) 的空名/等名
-    /// 等值语义会把恢复写法误判成净零删除, 撤销必须绕过比较原路落盘。
-    func undoAliasDelete() {
-        guard let undo = aliasDeleteUndoSnapshot else { return }
-        trackAliases[undo.id] = undo.name
-        LocalAliasStore.save(trackAliases)
-        if undo.id == track.mediaID { updateNowPlaying() }
-        aliasDeleteUndoSnapshot = nil
-        note("alias delete undone")
     }
 
     /// feat 325 歌单自定义封面移除撤销: 撤销族第十八成员, 68 菜单
@@ -725,10 +654,9 @@ final class MusicPlayerModel {
         return undo
     }
 
-    /// 恢复走 setPlaylistCover 原路: store set 对有效值直写, 没有 324
-    /// 别名族 normalized 吞写的等值语义, 快照串 (all() 滤空后的有效值)
-    /// 原样回写必落行。feat 331: 更换撤销同一条恢复路, 只有 note 文案
-    /// 按快照种类分。
+    /// 恢复走 setPlaylistCover 原路: store set 对有效值直写, 快照串
+    /// (all() 滤空后的有效值) 原样回写必落行。feat 331: 更换撤销同一
+    /// 条恢复路, 只有 note 文案按快照种类分。
     func undoPlaylistCoverChange() {
         guard let undo = playlistCoverUndoOffer() else { return }
         setPlaylistCover(undo.url, for: undo.name)
@@ -3502,10 +3430,6 @@ final class MusicPlayerModel {
     /// early self-calls (lock-screen wiring) legal before the load line.
     private(set) var likedBvids: Set<String> = []
     private let likeSync = LikeSync()
-    /// 本地歌曲别名 (feat 67): mirrors LocalAliasStore so SwiftUI observes
-    /// changes; every title render site funnels through displayName(for:)
-    /// which prefers the alias and falls back to the original title.
-    private(set) var trackAliases: [DemoTrack.MediaID: String] = [:]
     /// feat 179 Bilibili-fav echo: bvids this app has pushed into the B站
     /// default favorites folder; the star chip's lit state renders from
     /// this mirror (no read-back endpoint exists, so it can't track the
@@ -6560,14 +6484,6 @@ final class MusicPlayerModel {
         likedBvids = LocalLikeStore.liked()
     }
 
-    /// Test-only: clears aliases before seeding — cross-launch residue must
-    /// not shift the assertions.
-    func harnessClearAliases() {
-        LocalAliasStore.clearAll()
-        trackAliases = LocalAliasStore.all()
-        print("HARNESS aliases cleared: count=\(trackAliases.count)"); fflush(stdout)
-    }
-
     /// Test-only: clears playlist covers before seeding — cross-launch
     /// residue must not shift the assertions.
     func harnessClearPlaylistCovers() {
@@ -6880,39 +6796,6 @@ final class MusicPlayerModel {
         harnessFavTargetOut = ""
         harnessFavTargetFired = ""
         print("HARNESS fav target cleared"); fflush(stdout)
-    }
-
-    // MARK: feat 216 单曲别名管理页 harness 键
-    /// harnessAliasFire: 烟窗写入的「bvid|新别名」，页面 onChange 消费走
-    /// 真回调路径 (setTrackAlias——队列行菜单改名 prompt 同门) 并回报
-    /// Fired=fire 串；Out: 页面 onAppear 行清单回写「alias」竖线连接，
-    /// fire 后重写反映改名后的行面。fire 写入后同刻清空防重复
-    /// (211 火种同门)。
-    var harnessAliasFire = ""
-    var harnessAliasOut = ""
-    var harnessAliasFired = ""
-
-    /// 216 烟窗种子：「bvid=别名」对直落 LocalAliasStore 并刷新模型镜像
-    /// (ASCII 名防 Edit 截断)，不碰曲库——列表面按别名 store 为真源。
-    func harnessSeedAliases(_ csv: String) {
-        for pair in csv.split(separator: ",").map(String.init) where !pair.isEmpty {
-            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
-            trackAliases[.init(bvid: parts[0], cid: 1)] = parts[1]
-        }
-        LocalAliasStore.save(trackAliases)
-        print("HARNESS aliases seeded: \(trackAliases.count)"); fflush(stdout)
-    }
-
-    /// 216 跨 launch 残留防御：store 落盘清空 + 模型镜像归空 + 三键清零
-    /// (67 时代的 harnessClearAliases 不清三键，烟窗用本门)。
-    func harnessClearAliasRows() {
-        LocalAliasStore.clearAll()
-        trackAliases = LocalAliasStore.all()
-        harnessAliasFire = ""
-        harnessAliasOut = ""
-        harnessAliasFired = ""
-        print("HARNESS alias rows cleared"); fflush(stdout)
     }
 
     /// 220 烟窗种子：三歌手 (Aster/Bravo/Charlie, ASCII 名防 Edit 截断)

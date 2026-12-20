@@ -831,44 +831,12 @@ enum LocalBiliFavStore {
     }
 }
 
-/// Aliases and playlists use the same video + part key on disk.
-enum LocalAliasStore {
-    static let storageKey = "local_track_aliases"
-
-    static func normalized(_ name: String, original: String) -> String? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty || trimmed == original ? nil : trimmed
-    }
-
-    static func all(defaults: UserDefaults = .standard) -> [DemoTrack.MediaID: String] {
-        let stored = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
-        var aliases: [DemoTrack.MediaID: String] = [:]
-        for (key, name) in stored {
-            guard let ref = PlaylistTrackReference(key), let cid = ref.cid else { continue }
-            aliases[.init(bvid: ref.bvid, cid: cid)] = name
-        }
-        return aliases
-    }
-
-    static func save(_ aliases: [DemoTrack.MediaID: String], defaults: UserDefaults = .standard) {
-        var stored: [String: String] = [:]
-        for (id, name) in aliases {
-            stored[id.key] = name
-        }
-        defaults.set(stored, forKey: storageKey)
-    }
-
-    static func clearAll(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: storageKey)
-    }
-}
-
 /// 歌单自定义封面 (YouTube Music's playlist cover override): a
 /// name→artwork-URL map that replaces the automatic collage of the
 /// playlist's first rows. Trim-blank entries are removed instead of
 /// stored (净零), so a stray edit never plants an empty row. Kept here
 /// so the Foundation-only core test layer can exercise it with an
-/// isolated defaults suite, exactly like LocalAliasStore.
+/// isolated defaults suite.
 enum LocalPlaylistCoverStore {
     static let storageKey = "local_playlist_covers"
 

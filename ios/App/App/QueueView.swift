@@ -202,7 +202,6 @@ struct QueueView: View {
             VStack(spacing: 0) {
                 if mode == .select { selectionBar }
                 removalUndoPill
-                aliasDeleteUndoPill
             }
         }
     }
@@ -622,30 +621,6 @@ struct QueueView: View {
             .padding(.bottom, 12)
         }
     }
-
-    /// feat 324 别名删除撤销条与移出撤销共栈 (317 单槽多写): 恢复原名
-    /// 删面在队列行菜单, pill 渲染走同一槽; 撤销直写镜像绕 normalized
-    /// 等名比较 (undoAliasDelete)。
-    @ViewBuilder
-    private var aliasDeleteUndoPill: some View {
-        if let undo = player.aliasDeleteUndoOffer() {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") { player.undoAliasDelete() }
-                    .font(.footnote.weight(.bold))
-                    .padding(.vertical, 8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
-        }
-    }
 }
 
 /// feat 38 iPad split layout: the right-hand pane replacing the compact
@@ -782,13 +757,6 @@ struct QueueRow: View {
         return false
     }
 
-    // feat 67 行级重命名 prompt (歌单重命名的 row-local 同款): the alias
-    // edit lives on the row itself, so every host page gets it for free.
-    // (The row's own save-to-playlist prompt retired into the unified
-    // picker sheet — feat 279.)
-    @State private var isRowRenamePresented = false
-    @State private var rowRenameDraft = ""
-
     var body: some View {
         let tracks = isLibraryTrack ? player.libraryTracks : player.queue
         if tracks.indices.contains(index), queueID == nil || player.queueRowIDs[index] == queueID {
@@ -827,18 +795,6 @@ struct QueueRow: View {
                     Label("移出队列", systemImage: "minus.circle")
                 }
             }
-        }
-        .alert("重命名歌曲", isPresented: $isRowRenamePresented) {
-            TextField("歌曲名称", text: $rowRenameDraft)
-            Button("保存") {
-                // The store's 净零 semantics swallow blank drafts and
-                // no-change saves, so the alias never plants an empty row.
-                player.setTrackAlias(rowRenameDraft, for: item)
-                rowRenameDraft = ""
-            }
-            Button("取消", role: .cancel) { rowRenameDraft = "" }
-        } message: {
-            Text("仅在本地显示,原视频标题不变")
         }
     }
 
@@ -1011,24 +967,6 @@ struct QueueRow: View {
                   systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
         }
         .disabled(cached || downloading)
-        // feat 67 重命名 (本地歌曲别名): the row's displayed title
-        // overrides with the alias everywhere; the original title
-        // seeds the draft so a no-change save stays 净零.
-        Button {
-            rowRenameDraft = player.displayName(for: item)
-            isRowRenamePresented = true
-        } label: {
-            Label("重命名", systemImage: "pencil")
-        }
-        // 恢复原名 only shows when an alias exists: dropping the store
-        // row is 净零, so the entry mirrors the override's own presence.
-        if player.alias(for: item) != nil {
-            Button {
-                player.setTrackAlias("", for: item)
-            } label: {
-                Label("恢复原名", systemImage: "arrow.uturn.backward")
-            }
-        }
         Button {
             player.copyTrackLink(item.bilibiliURL)
         } label: {

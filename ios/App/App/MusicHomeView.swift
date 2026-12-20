@@ -199,7 +199,6 @@ struct MusicHomeView: View {
         case .liked: SavedTracksPage()
         case .favoritesImport: FavImportPage()
         case .stats: LibraryStatsPage()
-        case .aliases: AliasesPage()
         case .favSyncs: FavSyncsPage()
         #if DEBUG
         case .fixturePlaylist:

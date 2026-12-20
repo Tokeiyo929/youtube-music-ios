@@ -1214,7 +1214,7 @@ private struct RemotePlaylistRows: View {
     private func rows(_ indices: Range<Int>, current: Int?, queued: Set<DemoTrack.MediaID>) -> some View {
         ForEach(indices, id: \.self) { index in
             let entry = entries[index]
-            let name = player.alias(for: tracks[index]) ?? entry.item.title
+            let name = entry.item.title
             let title = entry.page.map { page in
                 let label = "P\(page)"
                 return showsPageNumbers && name != label ? "\(label)  \(name)" : name

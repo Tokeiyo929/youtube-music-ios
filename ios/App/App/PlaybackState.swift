@@ -501,18 +501,6 @@ struct PlaybackState {
         return "已删除 \(count) 条识曲记录"
     }
 
-    /// feat 324 别名单条删除撤销: 亮条谓词与文案——撤销族第十七成员,
-    /// 216 别名页左滑「恢复原名」与队列行菜单恢复原名共用删面。只有真
-    /// 删除 (store 原有行且写后为空) 才值得打断页面: 改名与净零 no-op
-    /// 静默。回显被删别名本身 (别名即行身份, 无需曲目名)。
-    static func aliasDeleteUndoEligible(existing: String?, updated: String?) -> Bool {
-        existing != nil && updated == nil
-    }
-
-    static func aliasDeleteUndoMessage(name: String) -> String {
-        "已移除别名「\(name)」"
-    }
-
     /// feat 325 歌单自定义封面移除撤销: 撤销族第十八成员, 68 破坏面
     /// (菜单「恢复默认封面」) 补齐。只有真摘除 (镜像原有自定义、写后
     /// 为空) 才值得亮条; 窗口内重新设置新封面会让恢复盖掉更新动作,
@@ -1489,8 +1477,8 @@ struct PlaybackState {
     /// uses, minus every row already in the queue (matched by mediaID — the
     /// add surface never offers duplicates). Returns library indices; an
     /// empty/whitespace query returns nothing so browsing never spills the
-    /// whole catalog into the sheet. The title closure rides alias display
-    /// names, mirroring queueSortOrder. Pure so the core test layer pins
+    /// whole catalog into the sheet. The title closure is the caller's
+    /// display-title override seam, mirroring queueSortOrder. Pure so the core test layer pins
     /// the exclusion and the query gate.
     static func queueLibraryAddCandidates(
         library: [DemoTrack],
@@ -2025,28 +2013,6 @@ struct PlaybackState {
         return letters[min(max(index, 0), letters.count - 1)]
     }
 
-    struct AliasRow: Identifiable, Equatable {
-        let id: DemoTrack.MediaID
-        let alias: String
-        let originalTitle: String
-    }
-
-    static func aliasRows(aliases: [DemoTrack.MediaID: String],
-                          originalTitle: (DemoTrack.MediaID) -> String?) -> [AliasRow] {
-        aliases.sorted {
-            ($0.value, $0.key.bvid, $0.key.cid) < ($1.value, $1.key.bvid, $1.key.cid)
-        }.map { id, alias in
-            AliasRow(id: id, alias: alias, originalTitle: originalTitle(id) ?? "")
-        }
-    }
-
-    /// The management entry's label mirrors 我的关注: the bare title when
-    /// empty, the count badge once anything is aliased. Pure so the entry
-    /// and the page header agree.
-    static func aliasesTitle(count: Int) -> String {
-        count == 0 ? "单曲别名" : "单曲别名 · \(count)"
-    }
-
     /// feat 218 收藏夹订阅同步管理页: fav-folder subscriptions were only
     /// reachable as per-playlist menu rows (取消订阅/手动同步) — the binding
     /// itself (which fid, how stale) had no listing, so the page exists to
@@ -2092,8 +2058,8 @@ struct PlaybackState {
         return "很久未同步"
     }
 
-    /// The management entry's label mirrors 单曲别名: the bare title when
-    /// empty, the count badge once anything is bound. Pure so the entry
+    /// The management entry's label: the bare title when empty, the count
+    /// badge once anything is bound. Pure so the entry
     /// and the page header agree.
     static func favSyncsTitle(count: Int) -> String {
         count == 0 ? "收藏夹订阅" : "收藏夹订阅 · \(count)"

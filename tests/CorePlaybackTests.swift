@@ -23,7 +23,6 @@ struct CorePlaybackTests {
         libraryVisibleIndicesChecks()
         libraryDownloadedChecks()
         libraryIndexChecks()
-        aliasRowChecks()
         favSyncChecks()
         queueDeduplicationChecks()
         biliFavChecks()
@@ -102,7 +101,6 @@ struct CorePlaybackTests {
         likeUpsertingChecks()
         likeOrderChecks()
         localBiliFavStoreChecks()
-        aliasStoreChecks()
         playlistCoverStoreChecks()
         playlistSortStoreChecks()
         playHistoryChecks()
@@ -111,7 +109,6 @@ struct CorePlaybackTests {
         playlistDeleteUndoChecks()
         searchClearUndoChecks()
         searchRowDeleteUndoChecks()
-        aliasDeleteUndoChecks()
         likedBatchUnlikeRestoreTitlesChecks()
         playlistCoverUndoChecks()
         playlistCoverReplaceUndoChecks()
@@ -607,24 +604,6 @@ struct CorePlaybackTests {
         precondition(LocalBiliFavStore.favoured(defaults: defaults).isEmpty, "clearAll empties the echo set")
     }
 
-    static func aliasStoreChecks() {
-        let suite = "coretest.aliases.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let first = DemoTrack.MediaID(bvid: "BV1d6Et6WE8E", cid: 1)
-        let second = DemoTrack.MediaID(bvid: first.bvid, cid: 2)
-        var names: [DemoTrack.MediaID: String] = [:]
-        names[first] = LocalAliasStore.normalized(" 甲 ", original: "P1")
-        names[second] = LocalAliasStore.normalized("乙", original: "P2")
-        LocalAliasStore.save(names, defaults: defaults)
-        precondition(LocalAliasStore.all(defaults: defaults) == [first: "甲", second: "乙"])
-        names[first] = LocalAliasStore.normalized("P1", original: "P1")
-        precondition(names == [second: "乙"])
-        names[second] = LocalAliasStore.normalized(" ", original: "P2")
-        LocalAliasStore.save(names, defaults: defaults)
-        precondition(LocalAliasStore.all(defaults: defaults).isEmpty)
-    }
-
     /// Playlist custom covers (LocalPlaylistCoverStore): a fresh playlist
     /// has no cover, the set URL round-trips, resetting overwrites, a
     /// blank URL removes the entry (净零), remove on a missing key is a
@@ -1054,25 +1033,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.libraryIndexLetter(atY: 10, height: 64, letters: []) == nil, "an empty bar maps nothing")
     }
 
-    static func aliasRowChecks() {
-        let first = DemoTrack.MediaID(bvid: "BV1", cid: 1)
-        let second = DemoTrack.MediaID(bvid: "BV1", cid: 2)
-        let third = DemoTrack.MediaID(bvid: "BV2", cid: 3)
-        let names = [first: "晴天", second: "Aster", third: "Bravo"]
-        let titles = [first: "sun", second: "sol"]
-        let rows = PlaybackState.aliasRows(aliases: names) { titles[$0] }
-        precondition(rows.map(\.alias) == ["Aster", "Bravo", "晴天"])
-        precondition(rows.map(\.originalTitle) == ["sol", "", "sun"])
-        precondition(rows.map(\.id) == [second, third, first])
-        let tied = PlaybackState.aliasRows(aliases: [second: "Echo", first: "Echo"]) { _ in nil }
-        precondition(tied.map(\.id) == [first, second])
-
-        // The entry label: bare when empty, count badge once populated —
-        // the same shape as the 关注 entry.
-        precondition(PlaybackState.aliasesTitle(count: 0) == "单曲别名", "an empty page keeps the bare title")
-        precondition(PlaybackState.aliasesTitle(count: 2) == "单曲别名 · 2", "the title carries the count badge")
-    }
-
     /// 218's 收藏夹订阅管理页 (PlaybackState.favSyncRows): the binding
     /// store lists every fid, the playlist-name set only flags existence,
     /// and the sync stamp renders in coarse buckets against an injected
@@ -1114,8 +1074,7 @@ struct CorePlaybackTests {
         precondition(text(86400 * 29) == "29 天前", "days run up to the month door")
         precondition(text(86400 * 30) == "很久未同步", "exactly a month degrades to the stale bucket")
 
-        // The entry label: bare when empty, count badge once populated —
-        // the same shape as the 别名 entry.
+        // The entry label: bare when empty, count badge once populated.
         precondition(PlaybackState.favSyncsTitle(count: 0) == "收藏夹订阅", "an empty page keeps the bare title")
         precondition(PlaybackState.favSyncsTitle(count: 2) == "收藏夹订阅 · 2", "the title carries the count badge")
     }
@@ -4070,59 +4029,6 @@ struct CorePlaybackTests {
                      "the pill copy stays pinned")
     }
 
-    /// 单条删除别名撤销（feat 324, 撤销族第十七成员）：216 别名页左滑
-    /// 「恢复原名」+ 队列行菜单恢复原名共用删面。亮条门 = 真删除
-    /// (store 原有行且写后为空), 改名与净零 no-op 静默; 恢复必须直写
-    /// 镜像——normalized 把等名写作 nil, 撤销若走改名原路会被吞掉。
-    static func aliasDeleteUndoChecks() {
-        precondition(!PlaybackState.aliasDeleteUndoEligible(existing: nil, updated: nil),
-                     "an empty write on an unaliased row is a no-op, not a delete")
-        precondition(!PlaybackState.aliasDeleteUndoEligible(existing: nil, updated: "新名"),
-                     "naming a previously unaliased row is a rename, not a delete")
-        precondition(!PlaybackState.aliasDeleteUndoEligible(existing: "旧名", updated: "新名"),
-                     "a rename keeps the row alive, so the pill stays dark")
-        precondition(PlaybackState.aliasDeleteUndoEligible(existing: "旧名", updated: nil),
-                     "only a real delete arms the undo pill")
-
-        // The restore must bypass setTrackAlias: normalized reads an
-        // alias equal to the original title as empty, so a 「恢复原名」
-        // undo pushed back through the rename path would normalize to
-        // nil and be silently lost.
-        precondition(LocalAliasStore.normalized("晴天", original: "晴天") == nil,
-                     "an alias equal to the original title normalizes away")
-        precondition(LocalAliasStore.normalized("另一个名", original: "晴天") == "另一个名",
-                     "a distinct alias survives the rename path unchanged")
-
-        // Delete + restore round trip mirrors the runtime: the nil
-        // write removes the row, the undo writes the snapshot back.
-        let suite = "AliasDeleteUndoChecks" + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let b1 = DemoTrack.MediaID(bvid: "BV1aliasDel", cid: 1)
-        let b2 = DemoTrack.MediaID(bvid: "BV1aliasKeep", cid: 2)
-        LocalAliasStore.save([b1: "旧别名", b2: "保留行"], defaults: defaults)
-        precondition(LocalAliasStore.all(defaults: defaults) == [b1: "旧别名", b2: "保留行"],
-                     "the store round trips both alias rows")
-
-        var aliases = LocalAliasStore.all(defaults: defaults)
-        let deleted = LocalAliasStore.normalized("", original: "晴天")
-        precondition(deleted == nil, "an empty alias write normalizes to a delete")
-        aliases[b1] = deleted
-        LocalAliasStore.save(aliases, defaults: defaults)
-        precondition(LocalAliasStore.all(defaults: defaults) == [b2: "保留行"],
-                     "the delete drops exactly the deleted row and keeps neighbours")
-
-        aliases = LocalAliasStore.all(defaults: defaults)
-        aliases[b1] = "旧别名"
-        LocalAliasStore.save(aliases, defaults: defaults)
-        precondition(LocalAliasStore.all(defaults: defaults) == [b1: "旧别名", b2: "保留行"],
-                     "the direct write restores the alias beside untouched rows")
-
-        // Copy pinned.
-        precondition(PlaybackState.aliasDeleteUndoMessage(name: "晴天") == "已移除别名「晴天」",
-                     "the pill copy stays pinned")
-    }
-
     /// feat 327 批量移出撤销（撤销族第十九成员）：318 批量移出挂闸的破坏
     /// 面补齐。钉 restoreTitles 映射的三级回退：队列摘除行优先, 曲库次之,
     /// 两头缺席回 nil；plan 驱动输出顺序。元组数组不可裸 ==, 逐字段钉。
@@ -4157,10 +4063,9 @@ struct CorePlaybackTests {
                      "the plan order drives the restored titles, not the queue order")
     }
 
-    /// 歌单自定义封面移除撤销（feat 325, 撤销族第十八成员）：324 同构
-    /// 双门 + store 往返。真摘除 (镜像原有、写后空) 才亮; 窗口内重设新
-    /// 封面让镜像非空, offer 门静默。恢复走 set 原路——有效值直写, 无
-    /// 324 别名族 normalized 吞写语义。
+    /// 歌单自定义封面移除撤销（feat 325, 撤销族第十八成员）：双门 +
+    /// store 往返。真摘除 (镜像原有、写后空) 才亮; 窗口内重设新
+    /// 封面让镜像非空, offer 门静默。恢复走 set 原路——有效值直写。
     static func playlistCoverUndoChecks() {
         precondition(!PlaybackState.playlistCoverUndoEligible(existing: nil, updated: nil),
                      "removing a cover that never existed is a no-op, not a delete")
@@ -6670,8 +6575,8 @@ struct CorePlaybackTests {
                      "a miss over both fields offers nothing")
         precondition(PlaybackState.queueLibraryAddCandidates(
             library: library, queue: queue, query: "find",
-            title: { $0.title.hasPrefix("Skip") ? "FindAlias" : $0.title }) == [0, 1, 3, 4],
-            "the title closure rides display aliases, and the dedupe still folds the queued twin")
+            title: { $0.title.hasPrefix("Skip") ? "FindRenamed" : $0.title }) == [0, 1, 3, 4],
+            "the title closure overrides display titles, and the dedupe still folds the queued twin")
     }
 
     /// 队列页搜索加歌的站外搜索面 (PlaybackState.queueCatalogAddAdmissions,
