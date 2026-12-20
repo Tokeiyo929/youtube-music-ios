@@ -106,7 +106,6 @@ enum SleepTimer {
 struct PlaybackState {
     private(set) var progress: Double = 0
     private(set) var lyricIndex = 0
-    private(set) var lyricOffset: Double = 0
     private(set) var isPlaying = false
     private(set) var duration: Double
     private var lyricTimes: [Double]
@@ -242,17 +241,8 @@ struct PlaybackState {
         seek(progress: duration > 0 ? min(seconds, duration) / duration : 0)
     }
 
-    /// Lyrics timeline calibration (the 歌词提前/延后 nudge desynced LRC
-    /// files need): a positive offset shifts every line later by that many
-    /// seconds, negative earlier, clamped to ±10. The active index
-    /// recomputes against the adjusted clock immediately.
-    mutating func setLyricOffset(_ seconds: Double) {
-        lyricOffset = min(max(seconds, -10), 10)
-        updateLyricIndex()
-    }
-
     private mutating func updateLyricIndex() {
-        let seconds = progress * duration - lyricOffset
+        let seconds = progress * duration
         var lower = 0
         var upper = lyricTimes.count
         while lower < upper {

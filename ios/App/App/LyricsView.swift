@@ -91,49 +91,10 @@ private struct SweptLyric: View, Equatable {
 struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var translationOn = LyricsTranslationPreference.isOn()
-    @State private var immersive = false
-
-    private var immersiveToggle: some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { immersive.toggle() }
-        } label: {
-            Label(immersive ? "退出沉浸" : "沉浸",
-                  systemImage: immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .font(.caption.weight(.semibold))
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .tint(immersive ? .white : Color.white.opacity(0.42))
-        .accessibilityLabel(immersive ? "退出沉浸歌词" : "沉浸歌词")
-    }
-
-    /// Lyrics calibration (the 提前/延后 nudges): steps the persisted
-    /// per-track offset in half-second increments. ASCII step labels keep
-    /// the row readable at small sizes; a zeroed offset reads as 校准 and
-    /// stores nothing.
-    private var lyricCalibrationRow: some View {
-        HStack(spacing: 10) {
-            Button { player.adjustLyricOffset(-0.5) } label: {
-                Text("-0.5s").font(.caption.monospacedDigit().weight(.semibold))
-            }
-            .accessibilityLabel("歌词提前半秒")
-            Text(player.lyricOffsetLabel).font(.caption.monospacedDigit()).foregroundStyle(PlayerStyle.muted)
-            Button { player.adjustLyricOffset(0.5) } label: {
-                Text("+0.5s").font(.caption.monospacedDigit().weight(.semibold))
-            }
-            .accessibilityLabel("歌词延后半秒")
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .tint(.white)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("歌词校准")
-    }
 
     /// 翻译开关 (YTM 的 lyrics translation toggle): 本曲无翻译数据时整颗
-    /// 不渲染。样式沿用校准行的 bordered 胶囊,active 态同 controlButton
+    /// 不渲染。样式沿用 bordered 胶囊,active 态同 controlButton
     /// (实白 vs 42% 白)。feat 210: CC 双语同颗开关——worker 歌词无翻译
     /// 而字幕轨承载歌词面且清单 ≥2 行时同样露面;打开时若对照行还没拉
     /// (加载时开关是关的)走一次补拉。
@@ -173,7 +134,7 @@ struct LyricsView: View {
             if lines.isEmpty {
                 lyricAvailability
             } else {
-                LyricsTimeline(lines: lines, translations: translations, immersive: immersive)
+                LyricsTimeline(lines: lines, translations: translations, immersive: true)
                     .id(player.trackSelection)
                     .task(id: translationOn && player.subtitleDualAvailable ? player.subtitles.revision : nil) {
                         guard translationOn, player.subtitleDualAvailable else { return }
@@ -185,7 +146,6 @@ struct LyricsView: View {
         .background((player.themeColor ?? PlayerStyle.background).ignoresSafeArea())
         #if DEBUG
         .onAppear {
-            immersive = LyricScale.LyricsImmersiveSeed.consume()
             player.note("lyrics view appeared")
         }
         #endif
@@ -218,28 +178,20 @@ struct LyricsView: View {
     }
 
     private var lyricToolbar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                if !immersive { Text("歌词").font(.title2.bold()) }
-                Spacer()
-                immersiveToggle
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("关闭歌词")
+        HStack(spacing: 8) {
+            Spacer()
+            if !player.lyricsFace.isEmpty,
+               (!player.track.lyricsTranslation.isEmpty || player.subtitleDualAvailable) {
+                translationToggle
             }
-            if !immersive, !player.lyricsFace.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        lyricCalibrationRow
-                        if !player.track.lyricsTranslation.isEmpty || player.subtitleDualAvailable { translationToggle }
-                    }
-                }
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("关闭歌词")
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)

@@ -95,14 +95,12 @@ final class MusicPlayerModel {
             if currentLyricIndex != playbackState.lyricIndex {
                 currentLyricIndex = playbackState.lyricIndex
             }
-            if lyricOffset != playbackState.lyricOffset { lyricOffset = playbackState.lyricOffset }
         }
     }
     private(set) var progress: Double = 0
     private(set) var isPlaying = false
     private(set) var duration = DemoTrack.bilibiliSample.duration
     private(set) var currentLyricIndex = 0
-    private var lyricOffset: Double = 0
     var presentedSheet: PlayerSheet? {
         didSet {
             if !lockScreenLyricsOn, (oldValue?.id == PlayerSheet.lyrics.id) != (presentedSheet?.id == PlayerSheet.lyrics.id) {
@@ -383,7 +381,7 @@ final class MusicPlayerModel {
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
     }
 
-    var liveLyricSeconds: Double { max(0, livePlaybackSeconds - lyricOffset) }
+    var liveLyricSeconds: Double { max(0, livePlaybackSeconds) }
 
     /// feat 53 进度条缓冲段: the active item's loaded ranges compressed
     /// into (start, end) second pairs and fed through the core ratio.
@@ -975,7 +973,6 @@ final class MusicPlayerModel {
 
     private func resetTimeline(for track: DemoTrack) {
         playbackState = PlaybackState(duration: track.duration, lyricTimes: lyricsFace.map(\.seconds))
-        playbackState.setLyricOffset(LocalLyricOffsetStore.offset(bvid: track.bvid))
     }
 
     private func prepareTrack(_ target: DemoTrack, fadeIn: Bool = false) {
@@ -1171,8 +1168,7 @@ final class MusicPlayerModel {
         guard isPlaying, !needsStream else { return }
         let boundary = abLoopStart == nil ? nil : abLoopEnd.map { $0 * duration }
         let followsLyrics = lockScreenLyricsOn || presentedSheet?.id == PlayerSheet.lyrics.id
-        playbackClock.observe(activePlayer, loopEnd: boundary, lyrics: followsLyrics ? lyricsFace : [],
-                              offset: lyricOffset) { [weak self] in
+        playbackClock.observe(activePlayer, loopEnd: boundary, lyrics: followsLyrics ? lyricsFace : []) { [weak self] in
             self?.syncFromPlayer()
         }
     }
@@ -3732,7 +3728,7 @@ final class MusicPlayerModel {
 
 
     func seekToLyric(seconds: Double) {
-        seek(to: seconds + playbackState.lyricOffset)
+        seek(to: seconds)
     }
 
     private func recordAudiblePlay() {
@@ -4088,25 +4084,6 @@ final class MusicPlayerModel {
     func restartTrack() {
         seek(to: 0)
         if !isPlaying { togglePlayback() }
-    }
-
-    /// Lyrics calibration readout: an uncalibrated track shows the neutral
-    /// word, a calibrated one the signed seconds. ASCII digits only.
-    var lyricOffsetLabel: String {
-        guard lyricOffset != 0 else { return "校准" }
-        return String(format: "%+.1fs", lyricOffset)
-    }
-
-    /// Steps the per-track lyrics offset (the 提前/延后 nudges): the state
-    /// recomputes the active line immediately and the choice persists for
-    /// this track, dropping the entry when it lands back on zero.
-    func adjustLyricOffset(_ seconds: Double) {
-        capturePlaybackPosition()
-        playbackState.setLyricOffset(playbackState.lyricOffset + seconds)
-        observePlaybackClock()
-        if lockScreenLyricsOn { syncLiveActivity() }
-        LocalLyricOffsetStore.save(offset: playbackState.lyricOffset, bvid: track.bvid)
-        note("lyric offset \(String(format: "%+.1f", playbackState.lyricOffset))s")
     }
 
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }

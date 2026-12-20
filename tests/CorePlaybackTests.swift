@@ -5061,36 +5061,11 @@ struct CorePlaybackTests {
         defaults.set(1.7, forKey: LocalLyricScaleStore.storageKey)
         precondition(LocalLyricScaleStore.scale(defaults: defaults) == nil, "an off-grid entry reads as unstored")
 
-        // Lyrics timeline calibration: a positive offset delays every line
-        // (the active index recomputes immediately), negative pulls earlier,
-        // the clamp is ±10, and the per-track store drops zero entries.
+        // The plain clock: the active line is the last one at or before the
+        // playhead, picked by binary search over exact seconds.
         var state = PlaybackState(duration: 60, lyricTimes: [5, 15, 25])
         state.seek(progress: 0.25) // exactly 15.0s: binary-exact, no FP drift
         precondition(state.lyricIndex == 1, "the plain clock picks the current line")
-        state.setLyricOffset(10)
-        precondition(state.lyricIndex == 0, "a positive offset delays the line")
-        state.setLyricOffset(-10)
-        precondition(state.lyricIndex == 2, "a negative offset pulls the line earlier")
-        state.setLyricOffset(50)
-        precondition(state.lyricOffset == 10, "the offset clamps at ten seconds")
-        state.setLyricOffset(-50)
-        precondition(state.lyricOffset == -10, "the floor clamps at minus ten")
-        state.setLyricOffset(0)
-        precondition(state.lyricIndex == 1, "a zero offset restores the plain clock")
-
-        let offsetSuite = "coretest.lyricoffset.\(UUID().uuidString)"
-        guard let offsetDefaults = UserDefaults(suiteName: offsetSuite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { offsetDefaults.removePersistentDomain(forName: offsetSuite) }
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: offsetDefaults) == 0, "an uncalibrated track reads zero")
-        LocalLyricOffsetStore.save(offset: 2.5, bvid: "BV1", defaults: offsetDefaults)
-        LocalLyricOffsetStore.save(offset: -1, bvid: "BV2", defaults: offsetDefaults)
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: offsetDefaults) == 2.5, "a calibration persists per track")
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV2", defaults: offsetDefaults) == -1, "a negative calibration persists")
-        LocalLyricOffsetStore.save(offset: 0, bvid: "BV1", defaults: offsetDefaults)
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV1", defaults: offsetDefaults) == 0, "zero drops the entry")
-        precondition(LocalLyricOffsetStore.offset(bvid: "BV2", defaults: offsetDefaults) == -1, "a zero write spares the sibling")
     }
 
     /// Lyrics translation (YTM's lyrics translation): the sample's

@@ -1588,20 +1588,18 @@ extension MusicHomeView {
 
 
 
-    /// 22-lyrics-immersive 的 probe 本体：种入演练键 → 切回队列头样例曲
+    /// 22-lyrics-immersive 的 probe 本体：切回队列头样例曲
     /// （前面的搜索演练把当前播放留在 lyrics:[] 的搜索结果上——
     /// 沉浸行视图只在自带 LRC 的样例曲上可见）→ presentLyrics
-    /// 呈现 sheet（onAppear 消费键进入沉浸态）→ 自驱 marker（沉浸表面必须
-    /// 跨过截图窗口——键还原后 onAppear 已消费、重开退回普通模式，还原-后
-    /// 截图拍不到）→ ack → 净零还原（键移出，覆盖呈现失败不消费的跨轮泄
-    /// 漏；sheet 留至 finish 进程终止，链尾无后续呈现）。时序沿用 03 的
+    /// 呈现 sheet（歌词面恒沉浸）→ 自驱 marker（沉浸表面
+    /// 必须跨过截图窗口，还原-后截图拍不到）→ ack → 还原（收起 sheet，
+    /// 留至 finish 进程终止，链尾无后续呈现）。时序沿用 03 的
     /// 2.5s 呈现 settle；切头走 harnessShowSampleHead 的纯同步侧（47609266479
     /// 铁证: play 的流 mount 在 CI 门禁下 item failed → failureAdvance 连跳
     /// 出样例曲），歌词是 track 上的同步属性，呈现即有词。本体抽离 body 同
     /// 悬崖契约（2823 failed to produce diagnostic, CI 47562661459）。
     private func runLyricsImmersiveProbe() async {
-        LyricScale.LyricsImmersiveSeed.plant(true)
-        print("HARNESS lyricsImmersiveProbe probe: planted"); fflush(stdout)
+        print("HARNESS lyricsImmersiveProbe probe: start"); fflush(stdout)
         // 队列头也不可靠：前面的搜索演练让 index 0 停在 lyrics:[] 的
         // 搜索结果上（47603161461 铁证 TRÍ KHÔN lyrics=0）。直接把自带 LRC
         // 的样例曲塞回队列头再播——队列无需净零还原（23 的 probe 恰恰从
@@ -1612,16 +1610,15 @@ extension MusicHomeView {
         print("HARNESS lyricsImmersiveProbe probe: reset head track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
         player.harnessPresentLyrics()
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        print("HARNESS lyricsImmersiveProbe probe: sheet settle elapsed, seeding consumed by onAppear"); fflush(stdout)
+        print("HARNESS lyricsImmersiveProbe probe: sheet settle elapsed"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "22-lyrics-immersive")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("22-lyrics-immersive") { cont.resume() }
         }
-        LyricScale.LyricsImmersiveSeed.clear()
         // 收起歌词 sheet，把呈现面还给播放器：23 的回顾 sheet 从这里
         // 之后约 15-18s 才呈现，dismissal 动画早已结束，无呈现竞态。
         player.isLyricsPresented = false
-        print("HARNESS lyricsImmersiveProbe probe: restored seed exists=\(UserDefaults.standard.object(forKey: LyricScale.LyricsImmersiveSeed.key) != nil)"); fflush(stdout)
+        print("HARNESS lyricsImmersiveProbe probe: restored"); fflush(stdout)
         player.note("lyrics immersive probe restored")
     }
 

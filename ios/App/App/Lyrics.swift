@@ -155,36 +155,6 @@ extension LyricScale {
     static func immersiveActiveSize(for scale: Double) -> Double { activeSize(for: scale) * 1.45 }
     static func immersiveRestSize(for scale: Double) -> Double { restSize(for: scale) * 1.45 }
 
-    /// One-shot drill seed for smoke 22: the probe plants the flag before
-    /// presenting the lyrics sheet and the sheet's onAppear consumes (and
-    /// clears) it. The view keeps `immersive` as session-local @State — the
-    /// product semantics stay "reopening returns to the plain mode", and
-    /// @State cannot be driven from outside the view, so this UserDefaults
-    /// key is the only reachable entry point for the smoke layer.
-    enum LyricsImmersiveSeed {
-        static let key = "lyricsImmersiveSeed"
-
-        static func plant(_ value: Bool) {
-            UserDefaults.standard.set(value, forKey: key)
-        }
-
-        /// Read-and-clear: the seed is one-shot by design, so a stale key can
-        /// never leak the immersive mode into a later normal launch.
-        static func consume() -> Bool {
-            let value = UserDefaults.standard.bool(forKey: key)
-            if value { UserDefaults.standard.removeObject(forKey: key) }
-            return value
-        }
-
-        /// The probe's net-zero restore. `consume` already clears on a
-        /// successful presentation; this covers the failed-presentation case
-        /// (46869700868) where onAppear never ran and the key would otherwise
-        /// leak across smoke rounds.
-        static func clear() {
-            UserDefaults.standard.removeObject(forKey: key)
-        }
-    }
-
     /// The fade by line distance from the playhead: the active line is
     /// full, neighbors step down, and everything past the second neighbor
     /// rests at the floor. Negative distances are caller bugs (the view
