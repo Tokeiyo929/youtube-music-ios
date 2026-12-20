@@ -1730,7 +1730,10 @@ final class BiliDirectClient {
         guard let sessdata = BiliSessdataKey.value() else {
             throw BiliDirectError.needLogin
         }
-        let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
+        // 认证读腿与写腿同型：真 buvid 对优先（finger/spi 领对，失败回
+        // 退伪造继续走），jct 可选随行。b8daebc 只迁了写腿，收藏读腿
+        // 仍挂伪造 buvid3——space -352 判例：认证端点挑战伪造 buvid。
+        let cookie = await authedCookie(sessdata: sessdata, jct: BiliJctKey.value() ?? "")
         let navURL = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
         let (navData, _) = try await fetch(request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie))
         struct NavPayload: Decodable {
@@ -1745,8 +1748,14 @@ final class BiliDirectClient {
             let code: Int
             let data: NavData?
         }
-        guard let nav = try? JSONDecoder().decode(NavPayload.self, from: navData),
-              nav.code == 0, let mid = nav.data?.mid else {
+        guard let nav = try? JSONDecoder().decode(NavPayload.self, from: navData) else {
+            print("FAV nav decode fail: \(String(data: navData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            throw BiliDirectError.badFavResponse
+        }
+        // nav -101 = 服务端拒认领（SESSDATA 死/被踢）：诚实归 needLogin，
+        // 与 accountMid 同语义；挑战体（decode 失败/风控码）才归 badFav。
+        if nav.code == -101 { throw BiliDirectError.needLogin }
+        guard nav.code == 0, let mid = nav.data?.mid else {
             print("FAV nav mid fail: \(String(data: navData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.badFavResponse
         }
@@ -1922,7 +1931,9 @@ final class BiliDirectClient {
     /// 败不拦写：回退伪造继续走（与旧行为等价，诊断面负责报真腿）。
     private func authedCookie(sessdata: String, jct: String) async -> String {
         let buvid = (try? await realBuvidCookie()) ?? buvidCookie
-        return "\(buvid); SESSDATA=\(sessdata); bili_jct=\(jct)"
+        var cookie = "\(buvid); SESSDATA=\(sessdata)"
+        if !jct.isEmpty { cookie += "; bili_jct=\(jct)" }
+        return cookie
     }
 
     /// signed 走 wbi/search/type（query 自带 w_rid），unsigned 走老接口。
