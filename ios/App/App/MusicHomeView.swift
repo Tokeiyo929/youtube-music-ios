@@ -317,6 +317,24 @@ struct MusicHomeView: View {
                 Button("曲库", systemImage: "books.vertical") { player.showTab(.library) }
             }
             Section {
+                // feat 344 当前曲目域: 加入歌单/立即缓存补齐「更多」菜单
+                // 对行菜单家族 (336-342) 的缺口, API 同款直挂当前曲目。
+                Button {
+                    player.presentPlaylistPicker(.toggle(item: player.track))
+                } label: {
+                    Label("加入歌单", systemImage: "music.note.list")
+                }
+                let cached = player.isAudioCached(player.track)
+                let downloading = player.isDownloading(player.track)
+                Button {
+                    player.downloadTracks([player.track])
+                } label: {
+                    Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
+                          systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+                }
+                .disabled(cached || downloading)
+            }
+            Section {
                 Menu {
                     ForEach(SleepTimer.choices, id: \.self) { minutes in
                         Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }

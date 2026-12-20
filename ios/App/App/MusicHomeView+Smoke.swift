@@ -1621,9 +1621,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runHomeFeedCardMenuProbe() }
         }, biliHistoryProbe: {
             // 343-bili-history (feat 343 B站账号观看历史) 尾窗: 342 过继链尾,
-            // finishSmoke 单点兜底随本窗 (341/342 混合样板镜像窗)。
+            // finishSmoke 单点兜底移交 344 (341/342 混合样板镜像窗)。
             print("HARNESS biliHistoryProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runBiliHistoryProbe() }
+        }, playerMenuAddProbe: {
+            // 344-player-menu (feat 344 播放页菜单当前曲目域) 尾窗: 343 过继
+            // 链尾, finishSmoke 单点兜底随本窗 (342/343 混合样板镜像窗)。
+            print("HARNESS playerMenuAddProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runPlayerMenuAddProbe() }
         })
     }
 
@@ -14332,8 +14337,77 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("bili history probe restored ok")
         TestHarness.writeMarker(mode: "smoke", name: "343-bili-history-restored")
+        // finishSmoke 单点兜底移交 344 (摘调用不是写注释——fa90ceb 判例)。
+    }
+
+    /// 344-player-menu (feat 344 播放页「更多」菜单当前曲目域) 尾窗: 343 承
+    /// 接链尾。免挂流零网络窗——菜单本体是 UIKit Menu 拍不到打开态, 证据面
+    /// 走同款模型合同直驱: presentPlaylistPicker(.toggle(item: player.track))
+    /// 即菜单「加入歌单」按钮的一比一通路, 拍1 冻结 picker 挂载面 (旗+mode
+    /// 载荷 bvid 对齐当前曲目); 拍2 走 picker 行按钮同款 togglePlaylist 合同
+    /// 翻转 membership (279 模板), 判据走数据面; 还原净零 (关 picker → 删
+    /// 种子歌单 → 空值前提重建)。
+    func runPlayerMenuAddProbe() async {
+        // 双门分离 (57→60 跨窗竞速判例): +3s dispatch 时 343 仍握着自己的
+        // ack, 本窗须等 343 restored marker 而非共享同一文件同瞬双放行。
+        print("HARNESS playerMenuAddProbe: waiting for 343 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("343-bili-history-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: picker 旗/查询词先归零 (present 合同本会清, 跨 launch
+        // 残留判例要求空值前提重建)。
+        player.dismissPlaylistPicker()
+        // 种子幂等: 先删同名残留再种 (烟窗种子覆盖赋值禁 += 判例)。
+        let menuNames = ["烟344甲", "烟344乙"]
+        for name in menuNames { player.deletePlaylist(name) }
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preCount = player.playlists.count
+        for name in menuNames { LocalPlaylistStore.create(name) }
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let listsSeeded = player.playlists.count == preCount + 2
+        // 拍1: 菜单「加入歌单」同款通路直挂 picker, mode 载荷对齐当前曲目。
+        player.presentPlaylistPicker(.toggle(item: player.track))
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        var modeOK = false
+        if let mode = player.playlistPickerMode, case .toggle(let item) = mode {
+            modeOK = item.bvid == player.track.bvid
+        }
+        let ok1 = player.isPlaylistPickerPresented && modeOK && listsSeeded
+        print("HARNESS playerMenuAddProbe probe: mounted=" + String(player.isPlaylistPickerPresented) + " mode=" + String(modeOK) + " lists=" + String(player.playlists.count) + "/" + String(preCount + 2) + " ok=" + String(ok1) + ", writing marker"); fflush(stdout)
+        player.note("player menu probe mounted mode=" + String(modeOK) + " ok=" + String(ok1))
+        TestHarness.writeMarker(mode: "smoke", name: "344-player-menu")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("344-player-menu") { cont.resume() }
+        }
+        // 拍2: picker 行按钮同款合同 togglePlaylist——当前曲目入「烟344甲」,
+        // membership 镜像翻转即数据面判据 (279 模板)。
+        let before = player.isInPlaylist("烟344甲", trackID: player.track.mediaID)
+        player.togglePlaylist("烟344甲", item: player.track)
+        let after = player.isInPlaylist("烟344甲", trackID: player.track.mediaID)
+        let ok2 = !before && after
+        print("HARNESS playerMenuAddProbe probe: toggle " + String(before) + "->" + String(after) + " ok=" + String(ok2) + ", writing marker"); fflush(stdout)
+        player.note("player menu probe toggle=" + String(after) + " ok=" + String(ok2))
+        TestHarness.writeMarker(mode: "smoke", name: "344-player-menu-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("344-player-menu-2") { cont.resume() }
+        }
+        // 还原净零: 关 picker → 删 2 歌单 → 空值前提重建。
+        player.dismissPlaylistPicker()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        for name in menuNames { player.deletePlaylist(name) }
+        player.harnessRefreshPlaylists()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredOK = player.playlists.count == preCount && !player.isPlaylistPickerPresented
+            && player.playlistPickerMode == nil && player.pickerSearchQuery.isEmpty
+        print("HARNESS playerMenuAddProbe probe: restored lists=" + String(player.playlists.count) + "/" + String(preCount) + " ok=" + String(restoredOK)); fflush(stdout)
+        player.note("player menu probe restored ok=" + String(restoredOK))
+        TestHarness.writeMarker(mode: "smoke", name: "344-player-menu-restored")
+        // finishSmoke 单点兜底随本窗 (342/343 混合样板镜像窗)。
         TestHarness.finishSmoke()
     }
+
 
 
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部
