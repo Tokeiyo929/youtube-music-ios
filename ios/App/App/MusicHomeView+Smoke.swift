@@ -1584,6 +1584,11 @@ extension MusicHomeView {
             // 链尾, finishSmoke 单点兜底随本窗 (识别词直放镜像窗, 零网络腿)。
             print("HARNESS shazamPlayProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runShazamPlayProbe() }
+        }, likedRowMenuProbe: {
+            // 336-liked-row-menu (feat 336 喜欢页行菜单补全) 尾窗: 335 过继
+            // 链尾, finishSmoke 单点兜底随本窗 (294/66 种子样板镜像窗)。
+            print("HARNESS likedRowMenuProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runLikedRowMenuProbe() }
         })
     }
 
@@ -13371,8 +13376,8 @@ extension MusicHomeView {
         print("HARNESS statsResetProbe: restored total=" + String(player.listenStatsTotal)); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "334-stats-reset-restored")
     }
-    /// 335-shazam-play (feat 335 识曲历史行「播放」) 尾窗: 334 移交链尾,
-    /// finishSmoke 单点兜底随本窗。识别词直放镜像窗 (零网络腿, 302 同构
+    /// 335-shazam-play (feat 335 识曲历史行「播放」) 尾窗: 334 移交后
+    /// 过继 336-liked-row-menu, finishSmoke 单点兜底随 336 窗。识别词直放镜像窗 (零网络腿, 302 同构
     /// 快照识曲历史): 拍1 空白词 guard 面——playShazamHistoryText 空白
     /// 词 trim 后空必无声 no-op, 轨道/队列/呈现面/搜索页种子四观察面全
     /// 冻结; 拍2 行存活面——种子两行经 sheet 渲染源 ordered() 投影可见
@@ -13401,7 +13406,6 @@ extension MusicHomeView {
                 TestHarness.waitForAck("335-shazam-play") { cont.resume() }
             }
             TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play-restored")
-            TestHarness.finishSmoke()
             return
         }
         // 拍1: 空白词 guard 面——trim 后空串必 no-op, 四观察面全冻结。
@@ -13436,6 +13440,96 @@ extension MusicHomeView {
             + " expected rows=" + String(oldRows.count))
         print("HARNESS shazamPlayProbe: restored rows=" + String(SongMatchHistoryStore.ordered(defaults: defaults).count)); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play-restored")
+    }
+
+    /// 336-liked-row-menu (feat 336 喜欢页行菜单补全) 尾窗: 335 过继链尾,
+    /// finishSmoke 单点兜底随本窗。294/66 种子样板镜像窗 (零网络写腿):
+    /// 双门等 335 restored marker, harnessClearLikes 清残留后快照队列,
+    /// harnessSeedLikedQueue 种 3 行真 cid (BVlike0/1/2) 逐条 toggleLike
+    /// 留痕, 开曲库 sheet 叠喜欢 sheet——selection==nil 分支的行尾 Menu
+    /// 七项补全就住这张页。Menu 无程序化展开 API (CI 盲), 拍1 直呼菜单
+    /// label 同款动作证明接线形状: presentPlaylistPicker(.toggle(item:))
+    /// 开统一 picker 面 (336 新挂 SaveToPlaylistSheet 宿主进
+    /// SavedTracksPage, model 旗+模式双非空判据), dismissPlaylistPicker
+    /// 双 nil 净零, appendToQueue([item]) 队列 3→4; 拍2 冻结面; 还原
+    /// harnessClearLikes + harnessRestoreQueue 净零。真实菜单展开与
+    /// 七项逐个点击 CI 免挂流测不到。
+    func runLikedRowMenuProbe() async {
+        print("HARNESS likedRowMenuProbe: waiting for 335 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("335-shazam-play-restored", retries: 7200) { cont.resume() }
+        }
+        player.harnessClearLikes()
+        let preRows = player.queue
+        let preIndex = player.queueIndex
+        let preTrack = player.track
+        player.harnessSeedLikedQueue()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        player.toggleLike(bvid: "BVlike0")
+        player.toggleLike(bvid: "BVlike1")
+        player.toggleLike(bvid: "BVlike2")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.isLibraryPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        player.isLikedPresented = true
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        guard let item = player.queue.first(where: { $0.bvid == "BVlike2" }) else {
+            player.note("liked row menu probe seed short rows=" + String(player.queue.count))
+            print("HARNESS likedRowMenuProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "336-liked-row-menu")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("336-liked-row-menu") { cont.resume() }
+            }
+            player.dismissPlaylistPicker()
+            player.harnessClearLikes()
+            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+            TestHarness.writeMarker(mode: "smoke", name: "336-liked-row-menu-restored")
+            TestHarness.finishSmoke()
+            return
+        }
+        // 拍1: 菜单 label 同款动作接线面——Menu 无程序化展开, 直呼两项
+        // 纯本地动作 (picker 开关/加队列) 证明 item→动作链与 336 新挂
+        // picker 宿主 (SavedTracksPage) 的旗面。
+        player.presentPlaylistPicker(.toggle(item: item))
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
+        player.dismissPlaylistPicker()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let queueBeforeAppend = player.queue.count
+        player.appendToQueue([item])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let appendOK = player.queue.count == queueBeforeAppend + 1
+        let likesOK = player.likedBvids.count == 3
+            && LocalLikeStore.ordered() == ["BVlike2", "BVlike1", "BVlike0"]
+        player.note("liked row menu probe picker=\(pickerOK) reset=\(pickerResetOK) append=\(appendOK) likes=\(likesOK)")
+        print("HARNESS likedRowMenuProbe: picker=\(pickerOK) reset=\(pickerResetOK) append=\(appendOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "336-liked-row-menu")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("336-liked-row-menu") { cont.resume() }
+        }
+        // 拍2: 冻结面——picker 关死, 队列长度 (3 种子行+1 append 行),
+        // 镜像 3 行不变 (菜单动作直呼未碰点赞态)。
+        let frozenOK = !player.isPlaylistPickerPresented
+            && player.queue.count == 4
+            && player.likedBvids.count == 3
+        player.note("liked row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "336-liked-row-menu-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("336-liked-row-menu-2") { cont.resume() }
+        }
+        // 还原: 关页+清点赞+队列快照净零 (66 契约)。
+        player.isLikedPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.isLibraryPresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.dismissPlaylistPicker()
+        player.harnessClearLikes()
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS likedRowMenuProbe: restored rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
+        player.note("liked row menu probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "336-liked-row-menu-restored")
         TestHarness.finishSmoke()
     }
 

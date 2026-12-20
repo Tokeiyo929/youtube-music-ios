@@ -412,6 +412,12 @@ struct SavedTracksPage: View {
             } message: {
                 Text(PlaybackState.LikedBatchUnlikePrompt.confirmMessage())
             }
+            // feat 336: 喜欢页行菜单「加入歌单」的统一 picker 面宿主——
+            // 缺挂点则动作死接线 (sheet-bare-presentation 同族), 与
+            // HistoryPage/LibraryView/QueueView 三宿主同款。
+            .sheet(isPresented: $player.isPlaylistPickerPresented) {
+                SaveToPlaylistSheet()
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if isSelecting {
@@ -555,6 +561,51 @@ private struct CollectionTrackRow: View {
 
             if selection == nil {
                 Menu {
+                    // feat 336 行菜单补全: QueueRow.rowActions 的精选面对齐
+                    // (从头播放/下一首播放/复制进度链接/睡眠定时器不搬——它们
+                    // 挂播放位置或播放器级语义, 回退行没有曲库锚)。喜欢页行
+                    // 必然命中取消点赞=原移出动作, 菜单与行尾按钮并存。
+                    Button {
+                        player.presentPlaylistPicker(.toggle(item: item))
+                    } label: {
+                        Label("加入歌单", systemImage: "music.note.list")
+                    }
+                    Button {
+                        player.appendToQueue([item])
+                    } label: {
+                        Label("加入队列", systemImage: "text.badge.plus")
+                    }
+                    Button {
+                        player.toggleLike(bvid: item.bvid, item: item)
+                    } label: {
+                        Label(player.likedBvids.contains(item.bvid) ? "取消点赞" : "点赞",
+                              systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    }
+                    Button {
+                        player.favToBilibili(bvid: item.bvid)
+                    } label: {
+                        Label(player.bilibiliFavBvids.contains(item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
+                              systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
+                    }
+                    let cached = player.isAudioCached(item)
+                    let downloading = player.isDownloading(item)
+                    Button {
+                        player.downloadTracks([item])
+                    } label: {
+                        Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
+                              systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+                    }
+                    .disabled(cached || downloading)
+                    Button {
+                        player.copyTrackLink(item.bilibiliURL)
+                    } label: {
+                        Label("复制链接", systemImage: "link")
+                    }
+                    Button {
+                        UIApplication.shared.open(item.bilibiliURL)
+                    } label: {
+                        Label("在B站打开", systemImage: "safari")
+                    }
                     removeAction
                 } label: {
                     Image(systemName: "ellipsis")
