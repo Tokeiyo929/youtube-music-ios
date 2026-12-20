@@ -601,6 +601,9 @@ final class MusicPlayerModel {
     /// 退出后烘焙种子被旗门静默, 重新持有凭据只能走 save 非空路径。
     func signOutBiliCredentials() {
         let hadAny = BiliCredentialsSignOut.perform()
+        // feat 333: 登出同时清自评判定的 mid 会话缓存, 防换号后把
+        // 别人评论误判成自评（删除菜单出但远端拒绝）。
+        BiliDirectClient.shared.invalidateAccountMidCache()
         note("bili sign out cleared=" + String(hadAny))
     }
 
@@ -2981,6 +2984,25 @@ final class MusicPlayerModel {
         case .ok: return "已提交举报 · 感谢反馈"
         case .notLoggedIn: return PlaybackState.biliLoginHint
         case .rejected: return "举报失败 · 稍后再试"
+        }
+    }
+
+    /// feat 333 删除自己的评论: 转接 BiliDirect.deleteReply，三态归一
+    /// 人话文案回给 CommentsView 的 sheet 级回执行。删除有本地状态镜像
+    /// （列表行移除在 CommentsView），成功文案不落回执行、行面即是回执；
+    /// 拒单保留行并给人话。note 链保持诊断一致性。
+    func deleteComment(_ comment: BiliComment, bvid: String) async -> String {
+        let outcome: BiliLikeOutcome
+        do {
+            outcome = try await BiliDirectClient.shared.deleteReply(bvid: bvid, rpid: comment.id)
+        } catch {
+            outcome = .rejected
+        }
+        note("comment delete \(comment.id) outcome=\(outcome == .ok ? "ok" : outcome == .notLoggedIn ? "notLoggedIn" : "rejected")")
+        switch outcome {
+        case .ok: return ""
+        case .notLoggedIn: return PlaybackState.biliLoginHint
+        case .rejected: return "删除失败 · 稍后再试"
         }
     }
 
@@ -5888,6 +5910,11 @@ final class MusicPlayerModel {
     /// photograph that pane without tapping the bookmark chip (in-sheet
     /// chips are off the programmatic drive path).
     var harnessCommentsFavoritesMode = false
+    /// 307-comment-delete's test-only drill: the CI runner has no
+    /// SESSDATA, so onLoadLoginMid resolves to nil and no row counts as
+    /// own; the probe seeds the mid directly so the seed row's 删除菜单
+    /// path (isOwn gate) is exercised without credentials.
+    var harnessCommentsLoginMid: UInt64? = nil
     var harnessPlaylistSelectDrill = false
     /// 85-description's test-only drill: the probe arms the flag while the
     /// detail sheet presents; PlaylistDetailView's onAppear consumes it by

@@ -229,6 +229,14 @@ struct MusicHomeView: View {
             // feat 193 举报评论:挑理由上抛 model 转接 BiliDirect,三态
             // 人话文案回 sheet 级回执行。
             await player.reportComment(comment, bvid: bvid, reason: reason)
+        }, onLoadLoginMid: {
+            // feat 333 删除自己的评论:登录 mid 走 client 会话缓存(命中
+            // 零网络),取不到(未登录/风控)回 nil=不做自评判定。
+            await BiliDirectClient.shared.accountMidCached().map(UInt64.init)
+        }, onDelete: { comment in
+            // feat 333 自评删除:成功空串=CommentsView 本地摘行即回执,
+            // 拒单人话落 sheet 级回执行。
+            await player.deleteComment(comment, bvid: bvid)
         })
         }
     }

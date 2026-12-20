@@ -1620,6 +1620,24 @@ final class BiliDirectClient {
         return items
     }
 
+    // feat 333 自评删除判定用会话级 mid 缓存: nav 腿一次成功后本会话
+    // 复用（评论 sheet 每开一次省一条 nav 腿）; 登出走
+    // invalidateAccountMidCache 清位, 防换号后把别人评论误判成自评。
+    private var cachedAccountMid: Int?
+
+    /// feat 333: 命中缓存零网络; miss 才走 nav 腿, 失败回 nil(未登录或
+    /// 风控), 调用侧 nil=不做自评判定（删除菜单不出）。
+    func accountMidCached() async -> Int? {
+        if let cached = cachedAccountMid { return cached }
+        guard let mid = try? await accountMid() else { return nil }
+        cachedAccountMid = mid
+        return mid
+    }
+
+    func invalidateAccountMidCache() {
+        cachedAccountMid = nil
+    }
+
     /// feat 185: nav 取账号 mid(点赞列表 vmid 参数与收藏夹列表同源)。
     /// SESSDATA 缺失先短路 needLogin(未登录零网络腿);code≠0 归
     /// needLogin——过期凭据与未登录同语义:本地继续,云端不动。
@@ -1648,6 +1666,7 @@ final class BiliDirectClient {
             print("LIKED nav mid fail: \(String(data: navData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
             throw BiliDirectError.needLogin
         }
+        cachedAccountMid = mid
         return mid
     }
 
@@ -2476,6 +2495,38 @@ final class BiliDirectClient {
         if code == 0 { return .ok }
         if code == -101 { return .notLoggedIn }
         print("COMMENT-REPORT reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+        return .rejected
+    }
+
+    /// feat 333 删除自己的评论：POST x/v2/reply/del。与 reportComment
+    /// 同一 mutations 门禁（SESSDATA + bili_jct csrf），表单 oid=aid&type=1。
+    /// 拒绝/挑战不抛错返回 outcome，同 likeComment 形状（-101 未登录 /
+    /// 其他 code 风控或服务端拒绝 / 无 code 是 gaia 挑战）。归属校验
+    /// （comment.mid==登录 mid）在 CommentsView，client 不再验。
+    func deleteReply(bvid: String, rpid: String) async throws -> BiliLikeOutcome {
+        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
+            return .notLoggedIn
+        }
+        guard let aid = BiliIDConverter.aid(from: bvid) else {
+            throw BiliDirectError.badBvid
+        }
+        let url = URL(string: "https://api.bilibili.com/x/v2/reply/del")!
+        var r = request(url: url, referer: "https://www.bilibili.com/",
+                        cookie: await authedCookie(sessdata: sessdata, jct: jct))
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.httpBody = "oid=\(aid)&type=1&rpid=\(rpid)&csrf=\(jct)".data(using: .utf8)
+        let (data, _) = try await fetch(r)
+        // 形状 {code: 0, message: "...", ttl: 1}；拒绝体同样形但 code!=0，
+        // gaia 挑战(v_voucher)则完全没有 code。
+        struct Envelope: Decodable { let code: Int? }
+        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
+            print("COMMENT-DELETE challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
+            return .rejected
+        }
+        if code == 0 { return .ok }
+        if code == -101 { return .notLoggedIn }
+        print("COMMENT-DELETE reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         return .rejected
     }
 

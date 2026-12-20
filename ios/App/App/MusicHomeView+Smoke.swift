@@ -1569,6 +1569,11 @@ extension MusicHomeView {
             // 305 承接链尾, finishSmoke 单点兜底随本窗 (overlay 双拍镜像窗)。
             print("HARNESS subtitleOverlayProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSubtitleOverlayProbe() }
+        }, commentDeleteProbe: {
+            // 307-comment-delete (feat 333 删除自己的评论) 尾窗: 306 承接
+            // 链尾, finishSmoke 单点兜底随本窗 (未登录回执镜像窗)。
+            print("HARNESS commentDeleteProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runCommentDeleteProbe() }
         })
     }
 
@@ -13228,6 +13233,55 @@ extension MusicHomeView {
         let modeOK = player.mode == preMode
         player.note("overlay probe done restored mode=\(modeOK) expected mode=true")
         TestHarness.writeMarker(mode: "smoke", name: "306-subtitle-overlay-restored")
+        // done.txt 单点终局承接 (307 承接 306), finishSmoke 移交新链尾。
+    }
+
+    /// 307-comment-delete:删除自己的评论净零单拍——306 移交链尾后开
+    /// 评论 sheet 常规页签 (免挂流种子 smoke-rpid-1 mid=3), 种
+    /// harnessCommentsLoginMid 让首条种子行过 isOwn 门, 经
+    /// TestHarness.commentDeleteTrigger 直取首条 own 行走真提交路径。
+    /// CI 无 SESSDATA → deleteReply .notLoggedIn → biliLoginHint 回执,
+    /// 行不摘除 (种子行留存即判据面), 单次回报接 continuation 落 note。
+    /// 还原=收 sheet+种子门/mid/触发器清零。无网络腿 (未登录本地短路)。
+    /// done.txt 单点终局随本窗, 链尾最后一只 finishSmoke。
+    func runCommentDeleteProbe() async {
+        // 链门: 306 的 restored marker (双门分离契约)。
+        print("HARNESS commentDeleteProbe: waiting for 306 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("306-subtitle-overlay-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        TestHarness.harnessCommentsSeeded = true
+        player.harnessCommentsLoginMid = 3
+        // 拍1: 开评论 sheet 常规页签, 首条 own 种子行过 isOwn 门。
+        player.presentedSheet = .comments(player.track.bvid)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        var receipt = "no-report"
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.commentDeleteReport = { notice in
+                receipt = notice
+                TestHarness.commentDeleteReport = nil
+                cont.resume()
+            }
+            TestHarness.commentDeleteTrigger?()
+        }
+        player.note("comment delete receipt=\(receipt) expected=\(PlaybackState.biliLoginHint)")
+        TestHarness.writeMarker(mode: "smoke", name: "307-comment-delete")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("307-comment-delete") { cont.resume() }
+        }
+        // 还原净零: 收 sheet + 种子门/mid/触发器清零 (每窗自清不靠后窗)。
+        player.presentedSheet = nil
+        TestHarness.harnessCommentsSeeded = false
+        player.harnessCommentsLoginMid = nil
+        TestHarness.commentDeleteTrigger = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.note("comment delete probe done restored live=\(player.presentedSheet == nil) expected=true")
+        TestHarness.writeMarker(mode: "smoke", name: "307-comment-delete-restored")
         // 链尾 finishSmoke 单点兜底随本窗。
         TestHarness.finishSmoke()
     }

@@ -21,6 +21,12 @@ struct CommentsView: View {
     // feat 193 举报评论: 挑理由上抛(呈现侧对 BiliDirect.reportComment),
     // 返回三态人话文案落 sheet 级回执。全部带默认值, 其他呈现语境零改动。
     var onReport: ((BiliComment, CommentReportReason) async -> String)? = nil
+    // feat 333 删除自己的评论: mid 取回闭包(呈现侧走 client 会话缓存,
+    // 命中零网络)+删除上抛(呈现侧对 BiliDirect.deleteReply, 成功返回空
+    // 串=行面回执, 拒单返回人话落回执行)。行菜单只对 comment.mid==
+    // loginMid 的行出「删除」项; mid 取不到(未登录/风控)不判定。
+    var onLoadLoginMid: (() async -> UInt64?)? = nil
+    var onDelete: ((BiliComment) async -> String)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var comments: [BiliComment] = []
     // feat 194 置顶评论：首页 top 节解出的 UP 主置顶行，渲染在列表头
@@ -44,6 +50,9 @@ struct CommentsView: View {
     // feat 193 举报: confirmDialog 的目标行与提交后的人话回执。
     @State private var reportTarget: BiliComment?
     @State private var reportNotice: String?
+    // feat 333 自评删除: 登录 mid(自评判据)、confirmDialog 目标行。
+    @State private var loginMid: UInt64?
+    @State private var deleteTarget: BiliComment?
 
     // feat 195 头像直达空间页：行上报被点的评论，knownMID 用 member.mid
     // （缺失走名字解析兜底）。NavigationStack 是 sheet 自带宿主。
@@ -138,9 +147,28 @@ struct CommentsView: View {
             }
             Button("取消", role: .cancel) {}
         }
+        // feat 333 自评删除 confirmDialog：破坏性动作单键确认，成功
+        // 行面即回执、拒单落 sheet 级回执行。
+        .confirmationDialog("删除这条评论？", isPresented: Binding(
+            get: { deleteTarget != nil },
+            set: { if !$0 { deleteTarget = nil } }
+        ), titleVisibility: .visible, presenting: deleteTarget) { target in
+            Button("删除评论", role: .destructive) {
+                Task { await submitDelete(target) }
+            }
+            Button("取消", role: .cancel) {}
+        }
         .task {
             #if DEBUG
             showFavorites = player.harnessCommentsFavoritesMode
+            #endif
+            if let provider = onLoadLoginMid {
+                loginMid = await provider()
+            }
+            #if DEBUG
+            if let seededMid = player.harnessCommentsLoginMid {
+                loginMid = seededMid
+            }
             #endif
             await load(.first)
         }
@@ -201,6 +229,8 @@ struct CommentsView: View {
                     #if DEBUG
                     .onAppear { TestHarness.commentPostTrigger = { fireProbeSend() } }
                     .onDisappear { TestHarness.commentPostTrigger = nil }
+                    .onAppear { TestHarness.commentDeleteTrigger = { fireProbeDelete() } }
+                    .onDisappear { TestHarness.commentDeleteTrigger = nil }
                     #endif
                     .font(.subheadline)
                     .lineLimit(1...4)
@@ -291,6 +321,19 @@ struct CommentsView: View {
         draft = "smoke probe draft"
         Task { await send() }
     }
+
+    /// smoke 车道的删除触发器：probe 种 loginMid 命中种子行后经此直取
+    /// 首条 own 行走真提交路径（CI 无 SESSDATA，deleteComment 的未登录
+    /// 分支给确定回执并单次回报，行不摘除；真机无人挂载，覆盖写入无害）。
+    private func fireProbeDelete() {
+        guard let mid = loginMid else { return }
+        var target: BiliComment? = comments.first { $0.mid == mid }
+        if target == nil, let pinned = pinnedComment, pinned.mid == mid {
+            target = pinned
+        }
+        guard let target else { return }
+        Task { await submitDelete(target) }
+    }
     #endif
 
     /// feat 193 举报提交：闭包上抛拿三态文案落 sheet 级回执，6 秒自动
@@ -298,11 +341,40 @@ struct CommentsView: View {
     private func submitReport(_ target: BiliComment, reason: CommentReportReason) async {
         guard let onReport else { return }
         reportTarget = nil
-        let notice = await onReport(target, reason)
+        showNotice(await onReport(target, reason))
+    }
+
+    /// sheet 级回执行落字 + 6 秒自动清（同文案命中才清, 新回执可续命）。
+    private func showNotice(_ notice: String) {
         reportNotice = notice
         Task {
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             if reportNotice == notice { reportNotice = nil }
+        }
+    }
+
+    /// feat 333 自评判定：mid 双方都取到才比, 拿不到一律当非自评
+    /// （删除菜单不出, 宁缺勿误删）。
+    private func isOwn(_ comment: BiliComment) -> Bool {
+        guard let mid = loginMid, let ownerMid = comment.mid else { return false }
+        return ownerMid == mid
+    }
+
+    /// feat 333 删除提交：成功即本地移除行（远端 truth + 行面回执），
+    /// 置顶行命中一并摘徽标块；拒单留行落回执行。
+    private func submitDelete(_ target: BiliComment) async {
+        guard let onDelete else { return }
+        deleteTarget = nil
+        let notice = await onDelete(target)
+        #if DEBUG
+        // smoke 车道单次回报 (probe 挂 continuation 接住, 真机为 nil)。
+        TestHarness.commentDeleteReport?(notice.isEmpty ? "deleted" : notice)
+        #endif
+        if notice.isEmpty {
+            comments.removeAll { $0.id == target.id }
+            if pinnedComment?.id == target.id { pinnedComment = nil }
+        } else {
+            showNotice(notice)
         }
     }
 
@@ -339,6 +411,14 @@ struct CommentsView: View {
                         } label: {
                             Label("举报", systemImage: "exclamationmark.bubble")
                         }
+                        // feat 333 自评删除：菜单项只在判得自评时出现。
+                        if isOwn(pin) {
+                            Button(role: .destructive) {
+                                deleteTarget = pin
+                            } label: {
+                                Label("删除评论", systemImage: "trash")
+                            }
+                        }
                     }
                 }
                 ForEach(comments) { comment in
@@ -358,6 +438,14 @@ struct CommentsView: View {
                                 reportTarget = comment
                             } label: {
                                 Label("举报", systemImage: "exclamationmark.bubble")
+                            }
+                            // feat 333 自评删除：菜单项只在判得自评时出现。
+                            if isOwn(comment) {
+                                Button(role: .destructive) {
+                                    deleteTarget = comment
+                                } label: {
+                                    Label("删除评论", systemImage: "trash")
+                                }
                             }
                         }
                     if comment.id != comments.last?.id { Divider().opacity(0.4) }
