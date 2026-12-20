@@ -13385,7 +13385,7 @@ extension MusicHomeView {
         }
         let defaults = UserDefaults.standard
         let oldRows = SongMatchHistoryStore.ordered(defaults: defaults)
-        let trackBvid = player.currentTrack?.bvid ?? ""
+        let trackBvid = player.track.bvid
         let queueCount = player.queue.count
         // 跨 launch 残留净化: 先清再种两行 (种子名 ASCII 防 CJK 截断)。
         SongMatchHistoryStore.clearAll(defaults: defaults)
@@ -13407,12 +13407,14 @@ extension MusicHomeView {
         // 拍1: 空白词 guard 面——trim 后空串必 no-op, 四观察面全冻结。
         await player.playShazamHistoryText("   ")
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let noopOK = (player.currentTrack?.bvid ?? "") == trackBvid
-            && player.queue.count == queueCount
-            && player.presentedSheet == nil
-            && player.pendingSearchSeed == nil
+        let sameTrack = player.track.bvid == trackBvid
+        let sameQueue = player.queue.count == queueCount
+        let noSheet = player.presentedSheet == nil
+        let noSeed = player.pendingSearchSeed == nil
+        let noopOK = sameTrack && sameQueue && noSheet && noSeed
+        let nowBvid = player.track.bvid
         player.note("shazam play noop noopOK=" + String(noopOK)
-            + " track=" + (player.currentTrack?.bvid ?? "")
+            + " track=" + nowBvid
             + " queue=" + String(player.queue.count)
             + " expected noopOK=true")
         TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play")
