@@ -4560,6 +4560,10 @@ final class MusicPlayerModel {
     struct DownloadQueueClearUndo {
         let message: String
         fileprivate let snapshot: [DemoTrack]
+        /// feat 328 失败记录族加入同槽后区分恢复域: false 走队列回队+补踢
+        /// 排水腿 (312/317/319/320/321 原语义), true 走失败账面补缺回账,
+        /// 不回队不踢排水——「不再重试」的撤销 = 记录回清单可再重试。
+        fileprivate let restoresFailures: Bool = false
     }
 
     // Same 5-second window as the 251/303/307/308/309/310/311 pills;
@@ -4591,6 +4595,16 @@ final class MusicPlayerModel {
     @discardableResult
     func undoDownloadQueueClear() -> Bool {
         guard let undo = downloadQueueClearUndoSnapshot else { return false }
+        if undo.restoresFailures {
+            // feat 328 失败记录撤销: 快照条目只补当前缺席的 (合并语义同
+            // 312), 守 20 上限; 只动账面不回队, 排水腿保持安静。
+            downloadFailures = PlaybackState.downloadQueueRestorePlan(
+                snapshot: undo.snapshot, current: downloadFailures,
+                limit: MusicPlayerModel.downloadFailureLimit)
+            downloadQueueClearUndoSnapshot = nil
+            note("download failure removal undone")
+            return true
+        }
         let restorable = undo.snapshot.filter {
             !audioCache.contains($0) && !audioCache.isDownloading($0)
         }
@@ -5249,19 +5263,35 @@ final class MusicPlayerModel {
     }
 
     /// feat 293 失败清单手动清除: 单条摘出 (左滑「不再重试」)。只动失败
-    /// 账面, 不碰队列/缓存; 该曲目下次真实失败仍会重新落账。
+    /// 账面, 不碰队列/缓存; 该曲目下次真实失败仍会重新落账。feat 328 摘出
+    /// 前捕快照挂撤销槽 (317 同构, 与 312 共槽共 pill), 门退化快照非空。
     func removeDownloadFailure(_ track: DemoTrack) {
+        let removed = downloadFailures.filter { $0.mediaID == track.mediaID }
         downloadFailures.removeAll { $0.mediaID == track.mediaID }
         note("download failure dismissed \(track.title)")
+        guard !removed.isEmpty else { return }
+        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+            message: PlaybackState.downloadFailureUndoMessage(
+                count: removed.count, title: track.title),
+            snapshot: removed,
+            restoresFailures: true)
     }
 
     /// feat 293 失败清单手动清除: 清空全部失败记录。轻破坏不走 284 确认
     /// 闸——失败清单是会话级账面 (与智能队列同为不持久语义), 清掉后同
-    /// 曲目失败仍会重新记账, 无不可恢复损失。
+    /// 曲目失败仍会重新记账, 无不可恢复损失。feat 328 清空前捕快照挂撤销
+    /// 槽 (312 同构), 空账面无物可撤销不亮条。
     func clearDownloadFailures() {
         let count = downloadFailures.count
+        let snapshot = downloadFailures
         downloadFailures.removeAll()
         note("download failures cleared (\(count))")
+        guard !snapshot.isEmpty else { return }
+        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+            message: PlaybackState.downloadFailureUndoMessage(
+                count: count, title: nil),
+            snapshot: snapshot,
+            restoresFailures: true)
     }
 
     #if DEBUG

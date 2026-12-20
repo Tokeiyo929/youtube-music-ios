@@ -120,6 +120,7 @@ struct CorePlaybackTests {
         downloadQueueClearUndoChecks()
         downloadQueueCancelUndoChecks()
         cacheRowDeleteUndoChecks()
+        downloadFailureUndoChecks()
         cacheBatchDeleteUndoChecks()
         cacheWipeUndoChecks()
         favUnsubscribeUndoChecks()
@@ -4361,6 +4362,20 @@ struct CorePlaybackTests {
                      "an empty title falls back to the count form")
         precondition(PlaybackState.downloadQueueCancelUndoMessage(count: 3, title: "晴天") == "已取消 3 条排队下载",
                      "a multi-row cancel falls back to the count form, title ignored")
+    }
+
+    /// 失败记录移出撤销（feat 328, 撤销族第二十成员）：293 两腿 (单条摘出/
+    /// 整段清空) 与 312/317/319/320/321 共用同一快照槽与 pill (307 单槽多
+    /// 写同构), 本钉只守措辞——单行回显曲目名, 整段清空走计数形 (317 同
+    /// 构)。恢复语义复用 312 的 downloadQueueRestorePlan 全套 (补缺合并+
+    /// 20 上限), 由 downloadQueueClearUndoChecks 钉住, 不另起钉。
+    static func downloadFailureUndoChecks() {
+        precondition(PlaybackState.downloadFailureUndoMessage(count: 1, title: "晴天") == "已移出「晴天」的失败记录",
+                     "a single dismissed failure row echoes the track title")
+        precondition(PlaybackState.downloadFailureUndoMessage(count: 1, title: "") == "已移出 1 条失败记录",
+                     "an empty title falls back to the count form")
+        precondition(PlaybackState.downloadFailureUndoMessage(count: 4, title: "晴天") == "已移出 4 条失败记录",
+                     "a whole-ledger clear falls back to the count form, title ignored")
     }
 
     /// 单行缓存删除撤销（feat 319, 撤销族第十二成员）：与 312/317 共用同

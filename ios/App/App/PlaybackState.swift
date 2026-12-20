@@ -592,6 +592,17 @@ struct PlaybackState {
         "已清除全部缓存"
     }
 
+    /// feat 328 失败记录移出撤销的文案: 撤销族第二十成员, 与 312/317/319/
+    /// 320/321 共用同一槽与 pill (307 单槽多写同构), 回显面 317 同构——
+    /// 单行回显曲目名, 整段清空走计数形。失败清单是会话级账面, 撤销 =
+    /// 快照补缺回账。
+    static func downloadFailureUndoMessage(count: Int, title: String?) -> String {
+        if count == 1, let title, !title.isEmpty {
+            return "已移出「\(title)」的失败记录"
+        }
+        return "已移出 \(count) 条失败记录"
+    }
+
     /// feat 313 收藏夹退订撤销的文案: 撤销族第九成员, 309/311/312 同构——
     /// 退订是单绑定级联 (fid→歌单名), 门退化为绑定快照非空, 归调用侧
     /// guard; 文案回显被退订的收藏夹挂在哪份歌单下。

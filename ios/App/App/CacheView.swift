@@ -504,6 +504,8 @@ struct CacheView: View {
     /// 样式): 门在 model (快照非空才亮), 这里只渲染。downloadQueue 是
     /// smartQueue 的计算投影, 撤销写回模型即重渲染, 无本地数组要刷。
     /// feat 317 起单行取消同写此槽 (307 单槽双写同构), 措辞由写入方定。
+    /// feat 328 失败记录两腿 (293 单条摘出/整段清空) 同槽加入, 撤销域
+    /// 按槽内 restoresFailures 分流——账面补缺回账, 不回队不踢排水腿。
     /// 住 struct 本体——曾误落 View 扩展, 扩展里无 player 且 private
     /// 对主体不可见 (run 50583008346 双错实证)。
     @ViewBuilder
