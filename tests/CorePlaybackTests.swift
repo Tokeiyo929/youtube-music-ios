@@ -108,6 +108,7 @@ struct CorePlaybackTests {
         historyUndoChecks()
         playlistDeleteUndoChecks()
         searchClearUndoChecks()
+        groupDeleteUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
@@ -3832,6 +3833,65 @@ struct CorePlaybackTests {
         precondition(PlaybackState.historyUndoOfferEligible(current: [:], removed: ["BV1d6Et6WE8E"]) == true, "an empty live table lights the pill")
         precondition(PlaybackState.historyUndoOfferEligible(current: live, removed: []) == true, "an empty selection vacuously lights the pill")
         precondition(PlaybackState.historyUndoMessage(count: 2) == "已删除 2 条播放记录", "the pill copy stays pinned")
+    }
+
+    /// 删除分组撤销（feat 310, 251/303/307/308/309 撤销族第六成员）：
+    /// 折回语义——快照成员里活着的、当前未分组的才能归回被删分组（窗口
+    /// 内被删的歌单没有行可绑, 窗口内被改归别组的留在新家, 最新事实优
+    /// 先）; 门 = 被删组名仍缺席（窗口内重建同名分组即失效, 不亮条）;
+    /// 文案钉死, 分组域说 个歌单。
+    static func groupDeleteUndoChecks() {
+        // Fold-back: deleted-in-window rows drop out, regrouped-in-window
+        // rows keep their newer home, survivors return in snapshot order.
+        let live: Set<String> = ["晴天", "七里香", "夜曲"]
+        let current: [String: String] = ["七里香": "乙组"]
+        let members = ["深海", "晴天", "七里香", "夜曲"]
+        precondition(LocalPlaylistGroupStore.restorable(members, current: current, live: live) == ["晴天", "夜曲"],
+                     "only the live and still-ungrouped members fold back, in snapshot order")
+        precondition(LocalPlaylistGroupStore.restorable(members, current: [:], live: []) == [],
+                     "no live rows means nothing folds back")
+        precondition(LocalPlaylistGroupStore.restorable([], current: current, live: live) == [],
+                     "an empty snapshot has nothing to restore")
+
+        // Gate: a rebuilt same-name group is stale, an absent name lights.
+        let groups: Set<String> = ["我的最爱"]
+        precondition(PlaybackState.groupDeleteUndoOfferEligible(currentGroups: groups, deleted: "我的最爱") == false,
+                     "a rebuilt same-name group disarms the restore")
+        precondition(PlaybackState.groupDeleteUndoOfferEligible(currentGroups: groups, deleted: "旧分组") == true,
+                     "the absent deleted name still lights the pill")
+
+        // Store round trip on an isolated defaults suite: bind three
+        // lists, capture the member snapshot, remove the group, then
+        // window facts land (one regroup, one deletion) and the undo
+        // folds the survivor back through the real store.
+        let suite = "coretest.groupdeleteundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults).isEmpty, "a fresh suite starts ungrouped")
+        LocalPlaylistGroupStore.assign("晴天", to: "甲组", defaults: defaults)
+        LocalPlaylistGroupStore.assign("七里香", to: "甲组", defaults: defaults)
+        LocalPlaylistGroupStore.assign("夜曲", to: "甲组", defaults: defaults)
+        let bindings = LocalPlaylistGroupStore.all(defaults: defaults)
+        let snapshotMembers = bindings.filter { $0.value == "甲组" }.map(\.key).sorted()
+        precondition(snapshotMembers == ["七里香", "夜曲", "晴天"], "the capture sees all three members")
+        LocalPlaylistGroupStore.remove("甲组", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.names(defaults: defaults).isEmpty, "the remove unbinds every member")
+        // Window facts: 七里香 regroups into 乙组, 夜曲 is deleted outright.
+        LocalPlaylistGroupStore.assign("七里香", to: "乙组", defaults: defaults)
+        let afterWindow = LocalPlaylistGroupStore.all(defaults: defaults)
+        let liveNames: Set<String> = ["晴天", "七里香"]
+        let restorable = LocalPlaylistGroupStore.restorable(snapshotMembers, current: afterWindow, live: liveNames)
+        precondition(restorable == ["晴天"], "the regrouped and deleted rows stay out: \(restorable)")
+        LocalPlaylistGroupStore.assign(restorable[0], to: "甲组", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.all(defaults: defaults) == ["晴天": "甲组", "七里香": "乙组"],
+                     "the undo rebuilds the binding without stealing the regrouped row")
+        precondition(snapshotMembers.count == 3, "the pill copy counts snapshot members")
+
+        // Copy pinned.
+        precondition(PlaybackState.groupDeleteUndoMessage(name: "甲组", count: 3) == "已删除分组「甲组」（3 个歌单）",
+                     "the pill copy stays pinned")
     }
 
     /// 清除搜索记录撤销（feat 309, 251/303/307/308 撤销族第五成员）：

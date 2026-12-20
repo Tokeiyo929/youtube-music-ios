@@ -1504,6 +1504,14 @@ enum LocalPlaylistGroupStore {
         }
         defaults.set(groups, forKey: storageKey)
     }
+
+    /// feat 310 删除分组撤销的还原语义: 快照成员里活着的、当前未分组的
+    /// 才能折回——窗口内被删的歌单没有行可绑, 窗口内被改归别组的留在新
+    /// 家 (最新事实优先, 309 合并语义同族)。返回按快照顺序的可还原成员,
+    /// 空表 = 无可撤销 (调用侧不亮条)。
+    static func restorable(_ members: [String], current: [String: String], live: Set<String>) -> [String] {
+        members.filter { live.contains($0) && current[$0] == nil }
+    }
 }
 
 /// Playlist descriptions (feat 85, YTM's playlist page prose blurb): a

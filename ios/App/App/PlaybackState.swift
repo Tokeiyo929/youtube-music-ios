@@ -478,6 +478,19 @@ struct PlaybackState {
         "已清除 \(count) 条搜索记录"
     }
 
+    /// feat 310 删除分组撤销的门: 被删分组名仍缺席 (5 秒窗口内用户重建
+    /// 了同名分组, 快照即过期, 不亮条) 才认。与 308 歌单门同构——撤销只
+    /// 补缺口。纯函数, 调用侧 (groupDeleteUndoOffer) 传现役组名集。
+    static func groupDeleteUndoOfferEligible(currentGroups: Set<String>, deleted: String) -> Bool {
+        !currentGroups.contains(deleted)
+    }
+
+    /// feat 310 撤销条文案: 251/303/307/308/309 撤销回执同族, 分组域说
+    /// 个歌单——散组丢的是成员绑定, 不是行。
+    static func groupDeleteUndoMessage(name: String, count: Int) -> String {
+        "已删除分组「\(name)」（\(count) 个歌单）"
+    }
+
     /// feat 206's batch play-next plan (the queue multiselect 下一首播放
     /// pill): the selected rows keep their relative order and land right
     /// after the playing row, everything else holding their positions. The

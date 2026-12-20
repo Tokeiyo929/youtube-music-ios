@@ -3282,6 +3282,68 @@ final class MusicPlayerModel {
         return true
     }
 
+    // MARK: Group delete undo (feat 310)
+
+    struct GroupDeleteUndo {
+        let message: String
+        fileprivate let group: String
+        fileprivate let members: [String]
+        fileprivate let orderIndex: Int?
+    }
+
+    // Same 5-second window as the 251/303/307/308/309 pills; leaving the
+    // Playlists page must not restart it.
+    @ObservationIgnored private var groupDeleteUndoDismissal: Task<Void, Never>?
+    private var groupDeleteUndoSnapshot: GroupDeleteUndo? {
+        didSet {
+            groupDeleteUndoDismissal?.cancel()
+            groupDeleteUndoDismissal = nil
+            guard groupDeleteUndoSnapshot != nil else { return }
+            groupDeleteUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.groupDeleteUndoSnapshot = nil
+            }
+        }
+    }
+
+    /// Same absent-name gate family as 308 (PlaybackState 域函数): a group
+    /// rebuilt under the same name in the window silently disarms the
+    /// restore — the pill lives only while the deleted name is still absent.
+    func groupDeleteUndoOffer() -> GroupDeleteUndo? {
+        guard let undo = groupDeleteUndoSnapshot,
+              PlaybackState.groupDeleteUndoOfferEligible(currentGroups: LocalPlaylistGroupStore.names(), deleted: undo.group)
+        else { return nil }
+        return undo
+    }
+
+    /// Merge semantics (LocalPlaylistGroupStore.restorable): only members
+    /// still live and still ungrouped fold back into the deleted group —
+    /// rows deleted in the window have nothing to bind, rows regrouped in
+    /// the window keep their newer home. The block order index restores
+    /// from the snapshot, the 308 pageOrderIndex analogue.
+    @discardableResult
+    func undoGroupDeletion() -> Bool {
+        guard let undo = groupDeleteUndoOffer() else { return false }
+        let live = Set(playlists.map(\.name))
+        let members = LocalPlaylistGroupStore.restorable(undo.members, current: LocalPlaylistGroupStore.all(), live: live)
+        for name in members {
+            LocalPlaylistGroupStore.assign(name, to: undo.group)
+        }
+        if !playlistGroupOrder.contains(undo.group) {
+            if let index = undo.orderIndex {
+                playlistGroupOrder.insert(undo.group, at: min(index, playlistGroupOrder.count))
+            } else {
+                playlistGroupOrder.append(undo.group)
+            }
+            persistPlaylistGroupOrder()
+        }
+        groupDeleteUndoSnapshot = nil
+        refreshPlaylists()
+        note("playlist group deletion undone")
+        return !members.isEmpty
+    }
+
     // MARK: Like toggle (YouTube Music's thumb) + share
 
     /// Mirrors LocalLikeStore so SwiftUI observes changes; the store stays
@@ -4191,11 +4253,23 @@ final class MusicPlayerModel {
 
     /// 确认执行: 先摘闸再删 (284 判例: confirm 先摘闸, 弹窗随
     /// isPresented 消失, 真删除随后)。deletePlaylistGroup 本体一字不动,
-    /// 只换触发点——最小化行为改动面。
+    /// 只换触发点——最小化行为改动面。feat 310: 删前捕成员快照与块序
+    /// 位 (字典序排序保证确定性), 非空快照 + 分组名确已消失才挂撤销条
+    /// (成员全灭或删除本身惰性 = 无可撤销)。
     func confirmGroupDelete() {
         guard let group = pendingGroupDelete else { return }
         pendingGroupDelete = nil
+        let members = LocalPlaylistGroupStore.all().filter { $0.value == group }.map(\.key).sorted()
+        let orderIndex = playlistGroupOrder.firstIndex(of: group)
         deletePlaylistGroup(group)
+        guard !members.isEmpty,
+              PlaybackState.groupDeleteUndoOfferEligible(currentGroups: LocalPlaylistGroupStore.names(), deleted: group)
+        else { return }
+        groupDeleteUndoSnapshot = GroupDeleteUndo(
+            message: PlaybackState.groupDeleteUndoMessage(name: group, count: members.count),
+            group: group,
+            members: members,
+            orderIndex: orderIndex)
     }
 
     // MARK: Search history clear confirmation (feat 289)

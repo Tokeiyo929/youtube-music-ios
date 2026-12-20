@@ -43,6 +43,29 @@ struct PlaylistsView: View {
         }
     }
 
+    /// feat 310 删除分组撤销条: 308 pill 逐字同构, 门在 model (被删组名
+    /// 缺席才亮——窗口内重建同名分组即静默失效), 撤销只折回仍存活且仍
+    /// 未分组的成员, 块序位从快照插回。
+    private var groupDeleteUndoPill: some View {
+        if let undo = player.groupDeleteUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") { player.undoGroupDeletion() }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
+    }
+
     var body: some View {
         // feat 219 网格列数要真实容器宽:GeometryReader 喂
         // playlistGridColumns(width:) 纯函数,首帧零宽回落两列 (钉测
@@ -64,6 +87,10 @@ struct PlaylistsView: View {
         // pill 族样式, 撤销走 undoPlaylistDeletion (五面快照回填+页序位
         // 插回)。挂列表页 (删除动作的宿主页), 不是详情页。
         .safeAreaInset(edge: .bottom, spacing: 0) { playlistDeleteUndoPill }
+        // feat 310 删除分组撤销条: 同页同族第二入口——分组菜单删除分组
+        // 的 288 确认闸后 5 秒窗口, 撤销走 undoGroupDeletion (成员折回
+        // +块序位插回)。
+        .safeAreaInset(edge: .bottom, spacing: 0) { groupDeleteUndoPill }
         .navigationTitle("歌单")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
