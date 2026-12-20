@@ -60,6 +60,8 @@
 - 评论、楼中楼、点赞和回复（101、103）、时间戳（187）、表情、图片、收藏、举报、置顶、头像和提及跳转、排序与分页（190–198）、删除自己的评论（333：x/v2/reply/del+SESSDATA，isOwn 门自评菜单+确认框，三态回执，成功仅本地镜像摘行）。
 - 账号信息（112）、登录和凭证提醒（170、177、188）、退出（252）、听歌识曲和识曲历史（183、186）、识曲历史清空二次确认（302）、清除撤销五秒窗口（311）、识曲历史单条删除撤销五秒窗口（323）、识曲历史行「播放」直放（335：BestMatchPlan.playPick=topCard 命中即用+全零分回退 B 站搜索序首行+空结果 nil，playShazamHistoryText 空白词 guard 无声 no-op 直放不弹 sheet）。
 
+- B 站账号观看历史（343：历史页 x/v2/history 读腿，view_at 游标分段加载，无 is_end 不足一页即到底；曲库历史页 source=bili 换源，@AppStorage(historySource) 驱动 .task(id:) 重载；行复用 BiliSearchItem searchItem 映射挂现有播放/菜单链；DEBUG 侧门 harnessBiliHistory 在凭据门前短路，CI 未登录走种子零网络）。
+
 ### 系统入口
 
 - 复制链接和深链（94、132）、站外链接在 B 站打开（304）、主屏快捷动作、Spotlight（119）、快捷指令和 Siri（113、124、128、181）、键盘快捷键（115）。
