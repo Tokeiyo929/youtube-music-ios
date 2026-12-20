@@ -4563,7 +4563,15 @@ final class MusicPlayerModel {
         /// feat 328 失败记录族加入同槽后区分恢复域: false 走队列回队+补踢
         /// 排水腿 (312/317/319/320/321 原语义), true 走失败账面补缺回账,
         /// 不回队不踢排水——「不再重试」的撤销 = 记录回清单可再重试。
-        fileprivate let restoresFailures: Bool = false
+        fileprivate let restoresFailures: Bool
+        /// 带默认值 let 被剔出 memberwise init (extra argument 族案),
+        /// 显式 init 把缺省参收回: 五个既有写入方与 328 的两个新写入方
+        /// 全部零改动。
+        init(message: String, snapshot: [DemoTrack], restoresFailures: Bool = false) {
+            self.message = message
+            self.snapshot = snapshot
+            self.restoresFailures = restoresFailures
+        }
     }
 
     // Same 5-second window as the 251/303/307/308/309/310/311 pills;
