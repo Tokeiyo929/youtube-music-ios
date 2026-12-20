@@ -4300,7 +4300,10 @@ final class MusicPlayerModel {
             // 触碰, 合并时在队行让位、缺席行按字典序补尾。
             // 321 悬崖拆解 (run 50587105845): keys.sorted 三元闭包接
             // compactMap 链式表达式 type-check 超时, 逐段 let 拆开。
-            let trackIDs = audioCache.tracks.keys
+            // 325 复盘 (run 50592523411): 拆解后仍红——真凶是
+            // audioCache.tracks 是 [TrackSummary] 数组不是字典, .keys
+            // no-member 被超时遮罩; 摘 id 修正。
+            let trackIDs = audioCache.tracks.map { $0.id }
             let orderedIDs = trackIDs.sorted { a, b in
                 a.bvid == b.bvid ? a.cid < b.cid : a.bvid < b.bvid
             }
