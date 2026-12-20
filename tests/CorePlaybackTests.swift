@@ -3927,15 +3927,15 @@ struct CorePlaybackTests {
         }
         defer { defaults.removePersistentDomain(forName: suite) }
         precondition(LocalSearchHistory.all(defaults: defaults).isEmpty, "a fresh suite starts empty")
-        var history = LocalSearchHistory.updated([], with: "晴天", defaults: defaults)
-        history = LocalSearchHistory.updated(history, with: "七里香", defaults: defaults)
+        var history = LocalSearchHistory.updated([], with: "晴天")
+        history = LocalSearchHistory.updated(history, with: "七里香")
         precondition(history == ["七里香", "晴天"], "the seeded history is newest first")
         let snapshot = LocalSearchHistory.all(defaults: defaults)
         precondition(!snapshot.isEmpty, "the clear is about to take a real wipe")
         LocalSearchHistory.clearAll(defaults: defaults)
         precondition(LocalSearchHistory.all(defaults: defaults).isEmpty, "the clear empties the store")
         // A window search happens after the wipe.
-        let windowed = LocalSearchHistory.updated(LocalSearchHistory.all(defaults: defaults), with: "新词", defaults: defaults)
+        let windowed = LocalSearchHistory.updated(LocalSearchHistory.all(defaults: defaults), with: "新词")
         LocalSearchHistory.save(LocalSearchHistory.restored(snapshot, onto: windowed), defaults: defaults)
         let undone = LocalSearchHistory.all(defaults: defaults)
         precondition(undone == ["新词", "七里香", "晴天"], "the undo merges the snapshot back under the window search: \(undone)")
