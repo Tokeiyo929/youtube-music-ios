@@ -460,6 +460,18 @@ struct PlaybackState {
         "已删除 \(count) 条播放记录"
     }
 
+    /// feat 308 删除歌单撤销的门: 被删歌单名仍缺席 (5 秒窗口内用户重建
+    /// 了同名歌单, 快照即过期, 不亮条) 才认。与 307 历史门同构——撤销只
+    /// 补缺口。纯函数, 调用侧 (playlistDeleteUndoOffer) 传 live 名集。
+    static func playlistDeleteUndoOfferEligible(currentNames: Set<String>, deleted: String) -> Bool {
+        !currentNames.contains(deleted)
+    }
+
+    /// feat 308 撤销条文案: 251/303/307 撤销回执同族, 歌单域说 首。
+    static func playlistDeleteUndoMessage(name: String, count: Int) -> String {
+        "已删除「\(name)」（\(count) 首）"
+    }
+
     /// feat 206's batch play-next plan (the queue multiselect 下一首播放
     /// pill): the selected rows keep their relative order and land right
     /// after the playing row, everything else holding their positions. The

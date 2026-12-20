@@ -106,6 +106,7 @@ struct CorePlaybackTests {
         playHistoryChecks()
         playHistoryRemoveChecks()
         historyUndoChecks()
+        playlistDeleteUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
@@ -3830,6 +3831,84 @@ struct CorePlaybackTests {
         precondition(PlaybackState.historyUndoOfferEligible(current: [:], removed: ["BV1d6Et6WE8E"]) == true, "an empty live table lights the pill")
         precondition(PlaybackState.historyUndoOfferEligible(current: live, removed: []) == true, "an empty selection vacuously lights the pill")
         precondition(PlaybackState.historyUndoMessage(count: 2) == "已删除 2 条播放记录", "the pill copy stays pinned")
+    }
+
+    /// 歌单删除撤销（feat 308, 251/303/307 撤销族第四成员）：快照五面
+    /// 全捕（行/钉/收藏订阅绑定/分组/描述）外加页序座次；重建守卫把窗口
+    /// 内同名新建的歌单挡在旧快照外；空歌单也值得撤销（名字本身是数据）。
+    static func playlistDeleteUndoChecks() {
+        let suite = "coretest.playlistdeleteundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Seed one live playlist plus every side table it touches.
+        LocalPlaylistStore.create("慶歌單", defaults: defaults)
+        precondition(LocalPlaylistStore.append(bvids: ["b0", "b1", "b2"], name: "慶歌單", defaults: defaults) == 3,
+                     "the seeded list takes all three rows")
+        precondition(PinnedPlaylistStore.toggle("慶歌單", defaults: defaults) == true, "the seed pins the list")
+        LocalFavSubStore.record(fid: "fid123", playlistName: "慶歌單", defaults: defaults)
+        LocalPlaylistGroupStore.assign("慶歌單", to: "夜聽", defaults: defaults)
+        LocalPlaylistDescriptionStore.record("我的夜聽清單", for: "慶歌單", defaults: defaults)
+
+        // Unknown-name capture is nil; the live capture pins every face
+        // plus the page-order seat.
+        precondition(LocalPlaylistStore.deleteSnapshot("不曾存在", pageOrder: [], defaults: defaults) == nil,
+                     "an unknown list snapshots to nothing")
+        let snap = LocalPlaylistStore.deleteSnapshot("慶歌單", pageOrder: ["A", "慶歌單", "B"], defaults: defaults)
+        precondition(snap?.name == "慶歌單" && snap?.rows == ["b0", "b1", "b2"] && snap?.pinned == true
+                     && snap?.favSubFid == "fid123" && snap?.group == "夜聽" && snap?.description == "我的夜聽清單"
+                     && snap?.pageOrderIndex == 1,
+                     "the capture pins every face of the doomed list: \(String(describing: snap))")
+
+        // Delete through the store, then restore rebuilds all five faces.
+        LocalPlaylistStore.delete("慶歌單", defaults: defaults)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "the delete empties the list table")
+        precondition(PinnedPlaylistStore.isPinned("慶歌單", defaults: defaults) == false, "the delete unpins")
+        precondition(LocalFavSubStore.binding(for: "慶歌單", defaults: defaults) == nil, "the delete drops the binding")
+        precondition(LocalPlaylistGroupStore.group(for: "慶歌單", defaults: defaults) == nil, "the delete unassigns the group")
+        precondition(LocalPlaylistDescriptionStore.text(for: "慶歌單", defaults: defaults).isEmpty, "the delete drops the description")
+        precondition(LocalPlaylistStore.restore(snapshot: snap!, defaults: defaults) == true, "the undo restores a deleted list")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["b0", "b1", "b2"],
+                     "the undo puts the rows back in order")
+        precondition(PinnedPlaylistStore.isPinned("慶歌單", defaults: defaults) == true, "the undo re-pins")
+        precondition(LocalFavSubStore.all(defaults: defaults).first?.fid == "fid123", "the undo re-points the binding")
+        precondition(LocalPlaylistGroupStore.group(for: "慶歌單", defaults: defaults) == "夜聽", "the undo re-assigns the group")
+        precondition(LocalPlaylistDescriptionStore.text(for: "慶歌單", defaults: defaults) == "我的夜聽清單", "the undo restores the description")
+
+        // Rebuild guard: a same-name list rebuilt inside the window keeps
+        // its own rows; the stale restore is refused with zero writes.
+        let snapB = LocalPlaylistStore.deleteSnapshot("慶歌單", pageOrder: [], defaults: defaults)
+        precondition(snapB != nil, "the restored list snapshots again")
+        LocalPlaylistStore.delete("慶歌單", defaults: defaults)
+        LocalPlaylistStore.create("慶歌單", defaults: defaults)
+        precondition(LocalPlaylistStore.append(bvids: ["new1"], name: "慶歌單", defaults: defaults) == 1,
+                     "the rebuilt list takes its new row")
+        precondition(LocalPlaylistStore.restore(snapshot: snapB!, defaults: defaults) == false,
+                     "a rebuilt same-name list refuses the stale restore")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["new1"],
+                     "the rebuilt list keeps its own rows")
+
+        // An empty list is undoable too: the name itself is the data.
+        LocalPlaylistStore.create("空歌單", defaults: defaults)
+        let snapEmpty = LocalPlaylistStore.deleteSnapshot("空歌單", pageOrder: [], defaults: defaults)
+        precondition(snapEmpty?.rows == [] && snapEmpty?.pinned == false && snapEmpty?.favSubFid == nil
+                     && snapEmpty?.group == nil && snapEmpty?.description == nil,
+                     "an empty list snapshots nil faces: \(String(describing: snapEmpty))")
+        LocalPlaylistStore.delete("空歌單", defaults: defaults)
+        precondition(LocalPlaylistStore.restore(snapshot: snapEmpty!, defaults: defaults) == true,
+                     "an empty list is restorable")
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).contains { $0.name == "空歌單" && $0.bvids.isEmpty },
+                     "the empty list comes back empty")
+
+        // Gate: the pill lights only while the deleted name is absent.
+        precondition(PlaybackState.playlistDeleteUndoOfferEligible(currentNames: ["慶歌單"], deleted: "慶歌單") == false,
+                     "a rebuilt same-name list keeps the pill dark")
+        precondition(PlaybackState.playlistDeleteUndoOfferEligible(currentNames: [], deleted: "慶歌單") == true,
+                     "an absent deleted name lights the pill")
+        precondition(PlaybackState.playlistDeleteUndoMessage(name: "慶歌單", count: 3) == "已删除「慶歌單」（3 首）",
+                     "the pill copy stays pinned")
     }
 
     /// 播放失败的自动跳过（YTM's auto-skip on playback failure）：失败曲

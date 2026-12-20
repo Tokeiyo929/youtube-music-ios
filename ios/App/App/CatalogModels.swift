@@ -1275,6 +1275,58 @@ enum LocalPlaylistStore {
         defaults.set(lists, forKey: storageKey)
     }
 
+    /// feat 308 删除歌单撤销的快照: 行表之外还盖删除时顺带死的四张子表
+    /// (置顶 70、收藏夹绑定 76、分组归属 80、描述 85) 和页序位 (页序归
+    /// model 域, 这里只记位号)。全部值语义, 恢复器按缺省键补写。
+    struct PlaylistDeleteSnapshot: Equatable {
+        let name: String
+        let rows: [String]
+        let pinned: Bool
+        let favSubFid: String?
+        let group: String?
+        let description: String?
+        let pageOrderIndex: Int?
+    }
+
+    /// feat 308 删除前采集: 名字必须在行表里 (未知名 nil, 空歌单仍可
+    /// 撤销——重建一个空歌单也是撤销)。描述采集走 text(for:) 的 "" 缺省,
+    /// 空串折叠成 nil, 恢复时 record("") 本就是 clear 语义的不动作。
+    static func deleteSnapshot(_ name: String, pageOrder: [String],
+                               defaults: UserDefaults = .standard) -> PlaylistDeleteSnapshot? {
+        guard let rows = dictionary(defaults: defaults)[name] else { return nil }
+        return PlaylistDeleteSnapshot(
+            name: name,
+            rows: rows,
+            pinned: PinnedPlaylistStore.isPinned(name, defaults: defaults),
+            favSubFid: LocalFavSubStore.binding(for: name, defaults: defaults)?.fid,
+            group: LocalPlaylistGroupStore.group(for: name, defaults: defaults),
+            description: { let text = LocalPlaylistDescriptionStore.text(for: name, defaults: defaults); return text.isEmpty ? nil : text }(),
+            pageOrderIndex: pageOrder.firstIndex(of: name))
+    }
+
+    /// feat 308 撤销恢复: 只有被删名仍缺席才动——5 秒窗口内用户重建了
+    /// 同名歌单, 快照就成了过期数据, 零写返回 false (门挡 pill, 这层是
+    /// 店侧保险)。恢复按快照逐面补写: 行表整表回填, pin/绑定/分组/描述
+    /// 只在快照记录过时才写, 缺省面 (没 pin/没分组) 恢复为不写。页序位
+    /// 归 model 域插回, 这里不碰。
+    static func restore(snapshot: PlaylistDeleteSnapshot, defaults: UserDefaults = .standard) -> Bool {
+        var lists = dictionary(defaults: defaults)
+        guard !snapshot.name.isEmpty, lists[snapshot.name] == nil else { return false }
+        lists[snapshot.name] = snapshot.rows
+        defaults.set(lists, forKey: storageKey)
+        if snapshot.pinned { PinnedPlaylistStore.toggle(snapshot.name, defaults: defaults) }
+        if let fid = snapshot.favSubFid {
+            LocalFavSubStore.record(fid: fid, playlistName: snapshot.name, defaults: defaults)
+        }
+        if let group = snapshot.group {
+            LocalPlaylistGroupStore.assign(snapshot.name, to: group, defaults: defaults)
+        }
+        if let description = snapshot.description {
+            LocalPlaylistDescriptionStore.record(description, for: snapshot.name, defaults: defaults)
+        }
+        return true
+    }
+
     /// Dedupe one list (feat 98's 歌单去重 menu action): keeps each track's
     /// first occurrence and drops later repeats in one store write, so the
     /// remaining order is the deduped original order. An unknown list or

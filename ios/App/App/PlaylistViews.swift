@@ -21,6 +21,28 @@ struct PlaylistsView: View {
             order: player.playlistPageOrder)
     }
 
+    /// feat 308 删除歌单撤销条 (251/303/307 pill 同族样式): 门在 model
+    /// (被删名缺席才亮), 这里只渲染。
+    private var playlistDeleteUndoPill: some View {
+        if let undo = player.playlistDeleteUndoOffer() {
+            HStack(spacing: 12) {
+                Text(undo.message)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("撤销") { player.undoPlaylistDeletion() }
+                    .font(.footnote.weight(.bold))
+                    .padding(.vertical, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 12)
+        }
+    }
+
     var body: some View {
         // feat 219 网格列数要真实容器宽:GeometryReader 喂
         // playlistGridColumns(width:) 纯函数,首帧零宽回落两列 (钉测
@@ -38,6 +60,10 @@ struct PlaylistsView: View {
                 }
             }
         }
+        // feat 308 删除歌单撤销条: 287 确认删除后页底 5 秒窗口, 同 251
+        // pill 族样式, 撤销走 undoPlaylistDeletion (五面快照回填+页序位
+        // 插回)。挂列表页 (删除动作的宿主页), 不是详情页。
+        .safeAreaInset(edge: .bottom, spacing: 0) { playlistDeleteUndoPill }
         .navigationTitle("歌单")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

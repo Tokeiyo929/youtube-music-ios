@@ -3189,6 +3189,58 @@ final class MusicPlayerModel {
         return true
     }
 
+    // MARK: Playlist delete undo (feat 308)
+
+    struct PlaylistDeleteUndo {
+        let message: String
+        fileprivate let snapshot: LocalPlaylistStore.PlaylistDeleteSnapshot
+    }
+
+    // Same 5-second window as the 251/303/307 pills; closing and reopening
+    // the Playlists page must not restart it.
+    @ObservationIgnored private var playlistDeleteUndoDismissal: Task<Void, Never>?
+    private var playlistDeleteUndoSnapshot: PlaylistDeleteUndo? {
+        didSet {
+            playlistDeleteUndoDismissal?.cancel()
+            playlistDeleteUndoDismissal = nil
+            guard playlistDeleteUndoSnapshot != nil else { return }
+            playlistDeleteUndoDismissal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.playlistDeleteUndoSnapshot = nil
+            }
+        }
+    }
+
+    /// Same absent-name gate family as 307 (PlaybackState 域函数): the pill
+    /// lives only while the deleted name is still absent from the live
+    /// playlist list — a playlist rebuilt under the same name in the window
+    /// silently disarms the restore.
+    func playlistDeleteUndoOffer() -> PlaylistDeleteUndo? {
+        guard let undo = playlistDeleteUndoSnapshot,
+              PlaybackState.playlistDeleteUndoOfferEligible(currentNames: Set(playlists.map(\.name)), deleted: undo.snapshot.name)
+        else { return nil }
+        return undo
+    }
+
+    @discardableResult
+    func undoPlaylistDeletion() -> Bool {
+        guard let undo = playlistDeleteUndoOffer() else { return false }
+        let snapshot = undo.snapshot
+        guard LocalPlaylistStore.restore(snapshot: snapshot) else {
+            playlistDeleteUndoSnapshot = nil
+            return false
+        }
+        if let index = snapshot.pageOrderIndex, !playlistPageOrder.contains(snapshot.name) {
+            playlistPageOrder.insert(snapshot.name, at: min(index, playlistPageOrder.count))
+            persistPlaylistPageOrder()
+        }
+        refreshPlaylists()
+        playlistDeleteUndoSnapshot = nil
+        note("playlist deletion undone")
+        return true
+    }
+
     // MARK: Like toggle (YouTube Music's thumb) + share
 
     /// Mirrors LocalLikeStore so SwiftUI observes changes; the store stays
@@ -4034,12 +4086,19 @@ final class MusicPlayerModel {
     }
 
     /// 确认执行: 先摘闸再删 (284 判例: confirm 先摘闸, 弹窗随
-    /// isPresented 消失, 真删除随后)。deletePlaylist 本体一字不动, 只换
-    /// 触发点——最小化行为改动面。
+    /// isPresented 消失, 真删除随后)。feat 308: 删除前先采集五面快照
+    /// (行表/pin/收藏夹绑定/分组/描述+页序位), 删除成功即亮 5 秒撤销条;
+    /// 未知名删除 (快照 nil) 不亮——没有东西可撤销。
     func confirmPlaylistDelete() {
         guard let name = pendingPlaylistDelete else { return }
         pendingPlaylistDelete = nil
+        let snapshot = LocalPlaylistStore.deleteSnapshot(name, pageOrder: playlistPageOrder)
         deletePlaylist(name)
+        if let snapshot {
+            playlistDeleteUndoSnapshot = PlaylistDeleteUndo(
+                message: PlaybackState.playlistDeleteUndoMessage(name: name, count: snapshot.rows.count),
+                snapshot: snapshot)
+        }
     }
 
     // MARK: Merge-delete confirmation (feat 292)
