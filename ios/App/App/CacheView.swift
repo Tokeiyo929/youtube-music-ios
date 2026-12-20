@@ -646,7 +646,7 @@ private extension View {
     /// 撤销条挂快照一条链; 弹窗自身不落任何破坏动作。
     func cacheQuotaChangeDialog(player: MusicPlayerModel) -> some View {
         confirmationDialog(
-            Text(player.pendingCacheQuotaChange.map {
+            Text(player.pendingCacheQuotaChange.map { _ in
                 PlaybackState.CacheQuotaChangePrompt.confirmTitle()
             } ?? ""),
             isPresented: Binding(
