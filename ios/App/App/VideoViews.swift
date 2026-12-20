@@ -88,18 +88,32 @@ private struct SubtitleOverlayView: View {
         let timeline = model.subtitles.timeline
         if !timeline.isEmpty {
             VideoOverlayClock(model: model, fps: 15) { seconds in
-                if let text = timeline.text(at: seconds) {
-                    Text(text)
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 86)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .transition(.opacity)
-                        .animation(.easeInOut(duration: 0.2), value: text)
+                // 双语行: 译文开关 (feat 210 同颗偏好) 在帧闭包内直读——
+                // chip 拨动后下一帧 (≤1/15s) 即生效, 无需 @Observable 追踪。
+                // 译文表键 = 主轨 cue.from (加载时已吸附对齐), 同表直查;
+                // 某行缺译只渲染原文。
+                if let cue = timeline.cue(at: seconds) {
+                    let translation = LyricsTranslationPreference.isOn()
+                        ? model.subtitles.translations[cue.from]
+                        : nil
+                    VStack(spacing: 2) {
+                        Text(cue.text)
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                        if let translation {
+                            Text(translation)
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 86)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .transition(.opacity)
+                    .animation(.easeInOut(duration: 0.2), value: cue.text)
                 }
             }
             .ignoresSafeArea(edges: .bottom)
@@ -140,6 +154,9 @@ struct VideoFullscreenView: View {
     @State private var isTimelineScrubbing = false
     @GestureState private var isSurfaceDragging = false
     @State private var lastControlTap = UUID()
+    /// CC 叠加层译文开关 (feat 210 歌词面同颗偏好): 全屏控制条 chip,
+    /// 仅 CC 承载词面且双面可用时露面。
+    @State private var translationOn = LyricsTranslationPreference.isOn()
 
     private var hideControlsRequest: UUID? {
         guard showsControls, model.isPlaying, !model.isBuffering,
@@ -316,6 +333,33 @@ struct VideoFullscreenView: View {
                     .accessibilityLabel("A-B 循环")
                     .accessibilityValue(PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd))
                     .accessibilityHint(model.abLoopEnd != nil ? "取消循环" : model.abLoopStart != nil ? "设置终点" : "设置起点")
+                    // CC 译文 chip: 与歌词面同一颗偏好, 开态白底黑字同
+                    // A-B 激活样式。开时若对照行还没拉走一次补拉 (歌词面
+                    // 同款时序); 已有缓存段只翻转可见性, 零腿。
+                    if model.isSubtitlesOn && model.subtitleDualAvailable {
+                        Button {
+                            let next = !translationOn
+                            LyricsTranslationPreference.set(next)
+                            translationOn = next
+                            if next {
+                                Task { await model.loadSubtitleTranslationIfNeeded() }
+                            }
+                        } label: {
+                            Text("翻译")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(translationOn ? Color.black : .white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background {
+                                    if translationOn {
+                                        Capsule().fill(Color.white)
+                                    } else {
+                                        Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1)
+                                    }
+                                }
+                        }
+                        .accessibilityLabel(translationOn ? "关闭字幕翻译" : "开启字幕翻译")
+                    }
                     Spacer()
                 }
                 ScrubSlider(model: model, touchHeight: 44, showsPlaybackButton: true,

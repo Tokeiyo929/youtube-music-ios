@@ -54,7 +54,12 @@ final class SubtitleSession {
         // feat 281 缓存命中零网络腿: 载荷快照直接出词, 离线可读且重复播放
         // 即时; miss 才落清单/CC/LRC 网络腿。命中即 loaded, 词面与时间轴
         // 同源重建 (LyricLine(time:) 从 LRC 串重解秒数, 与首次加载等值)。
-        if let payload = LocalLyricsStore.payload(bvid: media.bvid, cid: media.cid), !payload.isEmpty {
+        // 可信门: 载荷记 lan 时, ai- 前缀=译文面不可信 (重选主轨);
+        // 无 lan 记录 (旧代际快照) 且曲名拉丁=英文视频老载荷多半压着
+        // ai-zh 译文轨, 同样不可信。只在 miss 路径修复, 免为修旧缓存
+        // 全量重拉中文视频。
+        if let payload = LocalLyricsStore.payload(bvid: media.bvid, cid: media.cid), !payload.isEmpty,
+           BiliDirectClient.cacheLanTrustworthy(payload.lan, title: track.title) {
             timeline = SubtitleTimeline(payload.cues.map { SubtitleCue(from: $0.from, to: $0.to, text: $0.text) })
             if track.lyrics.isEmpty {
                 lyrics = payload.lines.map { LyricLine(time: $0.time, text: $0.text) }
@@ -82,7 +87,8 @@ final class SubtitleSession {
                     entries = list
                     languages = BiliDirectClient.subtitleLangRows(list)
                 }
-                guard let primary = BiliDirectClient.pickSubtitleEntry(list, preferredLan: language) else {
+                let titleLatin = BiliDirectClient.titleIsLatin(track.title)
+                guard let primary = BiliDirectClient.pickSubtitleEntry(list, preferredLan: language, titleIsLatin: titleLatin) else {
                     // 清单空(绝大多数 B 站视频的常态)→ LRC 回退;CC 面
                     // 本身无事,回退成败都收 .loaded。
                     await loadLrcFallback(for: track, revision: id, onLyrics: onLyrics)
@@ -104,7 +110,7 @@ final class SubtitleSession {
                     }
                 }
                 let effective = track.lyrics.isEmpty ? lyrics : track.lyrics
-                LocalLyricsStore.save(bvid: media.bvid, cid: media.cid, payload: .make(cues: cues, lyrics: effective, translations: [:]))
+                LocalLyricsStore.save(bvid: media.bvid, cid: media.cid, payload: .make(cues: cues, lyrics: effective, translations: [:], lan: primary.lan))
                 cachedMedia = (media.bvid, media.cid)
                 state = .loaded
             } catch {
@@ -137,7 +143,8 @@ final class SubtitleSession {
         guard !Task.isCancelled, revision == id else { return false }
         lyrics = result.lines
         translations = result.translations
-        LocalLyricsStore.save(bvid: track.mediaID.bvid, cid: track.mediaID.cid, payload: .make(cues: [], lyrics: result.lines, translations: result.translations))
+        // lan: "lrc" 伪语言标记——LRC 面不是 CC 译文, 缓存可信门放行。
+        LocalLyricsStore.save(bvid: track.mediaID.bvid, cid: track.mediaID.cid, payload: .make(cues: [], lyrics: result.lines, translations: result.translations, lan: "lrc"))
         cachedMedia = (track.mediaID.bvid, track.mediaID.cid)
         onLyrics()
         return true

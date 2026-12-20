@@ -3214,14 +3214,19 @@ struct LocalLyricsPayload: Codable, Equatable {
     var cues: [Cue] = []
     var lines: [Line] = []
     var translations: [Translation] = []
+    /// 主轨语言 (B 站 lan 码, 如 zh-Hans/en/ai-zh): 缓存可信门判据。
+    /// 可选+默认 nil=旧代际快照缺键照常解码 (宽容解码判例), nil 时由
+    /// 标题拉丁性仲裁。LRC 回退面 (无 CC) 同样 nil。
+    var lan: String? = nil
 
     var isEmpty: Bool { cues.isEmpty && lines.isEmpty }
 
-    static func make(cues: [SubtitleCue], lyrics: [LyricLine], translations: [Double: String]) -> LocalLyricsPayload {
+    static func make(cues: [SubtitleCue], lyrics: [LyricLine], translations: [Double: String], lan: String? = nil) -> LocalLyricsPayload {
         LocalLyricsPayload(
             cues: cues.map { Cue(from: $0.from, to: $0.to, text: $0.text) },
             lines: lyrics.map { Line(time: $0.time, text: $0.text) },
-            translations: translations.map { Translation(seconds: $0.key, text: $0.value) }.sorted { $0.seconds < $1.seconds }
+            translations: translations.map { Translation(seconds: $0.key, text: $0.value) }.sorted { $0.seconds < $1.seconds },
+            lan: lan
         )
     }
 
@@ -3296,7 +3301,8 @@ enum LocalLyricsStore {
         let merged = LocalLyricsPayload(
             cues: base.cues,
             lines: base.lines,
-            translations: unioned.map { LocalLyricsPayload.Translation(seconds: $0.key, text: $0.value) }.sorted { $0.seconds < $1.seconds }
+            translations: unioned.map { LocalLyricsPayload.Translation(seconds: $0.key, text: $0.value) }.sorted { $0.seconds < $1.seconds },
+            lan: base.lan
         )
         save(bvid: bvid, cid: cid, payload: merged, defaults: defaults)
     }

@@ -2061,11 +2061,39 @@ final class BiliDirectClient {
     /// feat 209: 字幕条目挑选纯函数。用户所选语言精确匹配优先, 其次
     /// zh 族(人工 zh-Hans 与 AI ai-zh 都算), 没有就第一条; 清单空=nil。
     /// core 测试 fixture 走同一入口。
-    static func pickSubtitleEntry(_ list: [SubtitleEntry], preferredLan: String?) -> SubtitleEntry? {
+    static func pickSubtitleEntry(_ list: [SubtitleEntry], preferredLan: String?, titleIsLatin: Bool = false) -> SubtitleEntry? {
         if let preferred = preferredLan, !preferred.isEmpty, let hit = list.first(where: { $0.lan == preferred }) {
             return hit
         }
+        if titleIsLatin {
+            // 拉丁标题视频: zh 族轨道几乎必是 AI 译文轨而非原文——先取
+            // 非 AI 非 zh 的原文轨, 缺席才退人工轨, 再落 zh 族/第一条。
+            if let foreign = list.first(where: { !$0.lan.hasPrefix("ai-") && !$0.lan.contains("zh") }) { return foreign }
+            if let manual = list.first(where: { !$0.lan.hasPrefix("ai-") }) { return manual }
+        }
         return list.first(where: { $0.lan.contains("zh") }) ?? list.first
+    }
+
+    /// 拉丁标题判据 (纯函数): 标题不含 CJK 表意/假名/谚文标量即拉丁。
+    /// 空串与纯 ASCII 同判拉丁——英文视频标题缺省形状。用户手动选过
+    /// 语言时该判据不参与 (preferredLan 精确匹配先于一切)。
+    static func titleIsLatin(_ title: String) -> Bool {
+        !title.unicodeScalars.contains { scalar in
+            (0x4E00...0x9FFF).contains(scalar.value)          // CJK 统一表意
+                || (0x3400...0x4DBF).contains(scalar.value)   // CJK 扩展 A
+                || (0x3040...0x30FF).contains(scalar.value)   // 日文假名
+                || (0xAC00...0xD7AF).contains(scalar.value)   // 韩文音节
+        }
+    }
+
+    /// 载荷 lan 可信门 (纯函数): 载荷快照里记下的主轨语言决定缓存词面
+    /// 是否就是想要的原文。ai- 前缀=当时压了机翻轨, 必须重走网络腿;
+    /// 旧代际快照没有 lan 记录 (nil/空), 只对拉丁标题视频判不可信 (英文
+    /// 视频的老载荷多半压着 ai-zh 译文), 中文视频老缓存照常命中免重拉;
+    /// "lrc" 伪语言标记=LRC 回退面, 同样可信。core 测试 fixture 走同一入口。
+    static func cacheLanTrustworthy(_ lan: String?, title: String) -> Bool {
+        guard let lan, !lan.isEmpty else { return !titleIsLatin(title) }
+        return !lan.hasPrefix("ai-")
     }
 
     /// feat 210: 对照轨挑选纯函数——清单里 lan ≠ 主轨 lan 的第一条。

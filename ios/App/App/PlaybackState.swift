@@ -2455,6 +2455,21 @@ struct SubtitleTimeline {
         guard low < cues.count, cues[low].from <= seconds else { return nil }
         return cues[low].text
     }
+
+    /// 整条 cue 版 text(at:): 叠加层双语行需要 cue.from 作译文表键
+    /// (译文行秒数在 Model 加载时已吸附到主轨行秒=cue.from, 同表直查)。
+    func cue(at seconds: Double) -> SubtitleCue? {
+        guard seconds.isFinite else { return nil }
+        guard sequential else { return cues.last { $0.from <= seconds && seconds < $0.to } }
+        var low = 0
+        var high = cues.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if cues[mid].to <= seconds { low = mid + 1 } else { high = mid }
+        }
+        guard low < cues.count, cues[low].from <= seconds else { return nil }
+        return cues[low]
+    }
 }
 
 // MARK: - feat 59 响度归一化

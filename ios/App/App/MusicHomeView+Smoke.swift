@@ -1561,9 +1561,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runBiliOpenProbe() }
         }, downloadNotifyProbe: {
             // 305-notify (feat 305 下载完成通知开关) 尾窗: 304 承接链尾,
-            // finishSmoke 单点兜底随本窗 (store 静态门镜像窗)。
+            // finishSmoke 单点兜底移交 306 (store 静态门镜像窗)。
             print("HARNESS downloadNotifyProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDownloadNotifyProbe() }
+        }, subtitleOverlayProbe: {
+            // 306-subtitle-overlay (feat 332 字幕原文优先+翻译开关) 尾窗:
+            // 305 承接链尾, finishSmoke 单点兜底随本窗 (overlay 双拍镜像窗)。
+            print("HARNESS subtitleOverlayProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSubtitleOverlayProbe() }
         })
     }
 
@@ -11011,7 +11016,7 @@ extension MusicHomeView {
             lyrics: [LyricLine(time: "00:01.00", text: "cache hit one"),
                      LyricLine(time: "00:02.00", text: "cache hit two"),
                      LyricLine(time: "00:03.00", text: "cache hit three")],
-            translations: [1.0: "一", 2.0: "二"]))
+            translations: [1.0: "一", 2.0: "二"], lan: "en"))
         let hitTrack = DemoTrack(title: "probe cache hit", artist: base.artist, artworkURL: base.artworkURL,
                                  lyrics: [], bilibiliURL: base.bilibiliURL, bvid: "BV1probeLyr01",
                                  cid: 281_001, duration: base.duration, version: base.version,
@@ -11040,7 +11045,7 @@ extension MusicHomeView {
         LocalLyricsStore.save(bvid: "BV1probeLyr02", cid: 281_002, payload: .make(
             cues: [SubtitleCue(from: 0.0, to: 1.0, text: "CCB0"),
                    SubtitleCue(from: 1.0, to: 3.0, text: "CCB1")],
-            lyrics: [], translations: [:]))
+            lyrics: [], translations: [:], lan: "en"))
         let ccTrack = DemoTrack(title: "probe cache cc", artist: base.artist, artworkURL: base.artworkURL,
                                 lyrics: [], bilibiliURL: base.bilibiliURL, bvid: "BV1probeLyr02",
                                 cid: 281_002, duration: base.duration, version: base.version,
@@ -13123,6 +13128,107 @@ extension MusicHomeView {
         player.note("download notify probe restored mirror=\(player.isDownloadNotifyOn) restored=\(restored) expected restored=true")
         print("HARNESS downloadNotifyProbe: restored ok=\(restored)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "305-notify-restored")
+        // 链尾 finishSmoke 已移交 306-subtitle-overlay (摘调用不是写注释)。
+    }
+
+    /// 306-subtitle-overlay (feat 332 字幕原文优先+翻译开关) 尾窗: 305
+    /// 移交链尾后的视频全屏字幕 overlay 双拍净零探测 (免挂流契约)。等
+    /// 305 restored marker (双门分离铁律, 不吃 305 的 ack); 快照队列→
+    /// 换种 bvid=0/cid=0/lyrics:[] 的合成轨 (duration 12s, CC 种子按
+    /// 2.5s 步进出 CC00..CC04), 切 video 模式进全屏。种字幕时间轴+
+    /// 已吸附译文行 (秒键对齐 cue.from 0/2.5/5), 拍1 钉门双读: 暂停态
+    /// livePlaybackSeconds=0 命中 CC00、译文表 0.0 键直读 t zero、双语
+    /// 门开 (mode==.video+isSubtitlesOn) → overlay 面 CC00 上层 t zero;
+    /// 拍2 关翻译偏好 (feat 210 存储腿同颗), overlay 面只剩主轨行。
+    /// 还原=偏好复位+全屏退出+mode 回原+全量 reset 清时间轴+队列快照
+    /// 回写。无网络腿。
+    func runSubtitleOverlayProbe() async {
+        print("HARNESS subtitleOverlayProbe: waiting for 305 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("305-notify-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
+        if player.presentedSheet != nil {
+            player.presentedSheet = nil
+            try? await Task.sleep(nanoseconds: 800_000_000)
+        }
+        // 快照→换轨: 合成单行 (bvid=0/cid=0/lyrics 空), 曲名 ASCII。
+        let (preRows, preIndex, preTrack) = player.harnessSnapshotQueue()
+        let preMode = player.mode
+        let base = DemoTrack.bilibiliSample
+        let synthetic = DemoTrack(
+            title: "ovl",
+            artist: base.artist,
+            artworkURL: base.artworkURL,
+            lyrics: [LyricLine](),
+            bilibiliURL: base.bilibiliURL,
+            bvid: "0",
+            cid: 0,
+            duration: 12.0,
+            version: base.version,
+            lyricsTranslation: base.lyricsTranslation
+        )
+        player.harnessRestoreQueue(storedRows: [synthetic], storedIndex: 0, storedTrack: synthetic)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 进视频全屏: mode 先切 (subtitleDualAvailable 的 video 腿),
+        // isVideoFullscreen 是宿主 @State (4139 同款直接赋值先例)。
+        player.mode = .video
+        isVideoFullscreen = true
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 种子: 时间轴先 (harnessSeedSubtitles 内含 reset), 译文行秒键
+        // 对齐 cue.from (0/2.5/5 → 直读命中), 翻译偏好开。
+        player.subtitles.harnessSeedSubtitles(duration: 12.0)
+        // subtitleDualAvailable 门要求词行非空 (translations 非空只是
+        // 第二条腿), 种单行主轨喂词面; overlay 渲染门 (VideoViews) 同查。
+        player.subtitles.harnessSeedSubtitleLyrics([
+            LyricLine(time: "00:00.00", text: "CC00"),
+            LyricLine(time: "00:02.50", text: "CC01"),
+            LyricLine(time: "00:05.00", text: "CC02"),
+        ])
+        player.subtitles.harnessSeedSubtitleTranslationLines([
+            LyricLine(time: "00:00.00", text: "t zero"),
+            LyricLine(time: "00:02.50", text: "t two five"),
+            LyricLine(time: "00:05.00", text: "t five"),
+        ])
+        LyricsTranslationPreference.set(true)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // 拍1: 钉门双读——暂停态命中 CC00 (livePlaybackSeconds=0 免挂流),
+        // 译文表 0.0 键直读, 双语门开。
+        let cue1 = player.subtitles.timeline.cue(at: 0.0)
+        let hit = player.subtitles.translations[0.0] ?? "nil"
+        let dual = player.subtitleDualAvailable
+        player.note("overlay baseline cue=\(cue1?.text ?? "nil") trans0=\(hit) dual=\(dual) expected cue=CC00 trans0=t zero dual=true")
+        TestHarness.writeMarker(mode: "smoke", name: "306-subtitle-overlay")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("306-subtitle-overlay") { cont.resume() }
+        }
+        // 拍2: 关翻译偏好——overlay 面只剩主轨行, 开关存储腿翻转。
+        LyricsTranslationPreference.set(false)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let prefOff = LyricsTranslationPreference.isOn()
+        player.note("overlay translation off pref=\(prefOff) expected pref=false")
+        TestHarness.writeMarker(mode: "smoke", name: "306-subtitle-overlay-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("306-subtitle-overlay-2") { cont.resume() }
+        }
+        // 还原净零: 偏好复位 (feat 210 默认真) → 全屏退出+mode 回原 →
+        // 全量 reset 清时间轴 (残留会挡真实曲目下次 load 的 isEmpty 门)
+        // + 译文/语言行清空 → 队列快照回写 (播表+在播曲原样)。
+        LyricsTranslationPreference.set(true)
+        isVideoFullscreen = false
+        player.mode = preMode
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.subtitles.harnessSeedSubtitles(duration: 0)
+        player.subtitles.harnessSeedSubtitleLyrics([])
+        player.subtitles.harnessSeedSubtitleTranslationLines([])
+        player.subtitles.harnessSeedSubtitleLans([])
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let modeOK = player.mode == preMode
+        player.note("overlay probe done restored mode=\(modeOK) expected mode=true")
+        TestHarness.writeMarker(mode: "smoke", name: "306-subtitle-overlay-restored")
+        // 链尾 finishSmoke 单点兜底随本窗。
         TestHarness.finishSmoke()
     }
 

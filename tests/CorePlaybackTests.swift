@@ -91,6 +91,7 @@ struct CorePlaybackTests {
         subtitleChecks()
         subtitlePickChecks()
         subtitleTranslationChecks()
+        subtitleOriginalLanChecks()
         subtitleLyricLinesChecks()
         streamCacheChecks()
         cachedAudioCidsChecks()
@@ -2768,6 +2769,72 @@ struct CorePlaybackTests {
         let threshold = LyricLine.alignTranslationLines(
             primary: primary, translation: [LyricLine(time: "00:08.50", text: "edge")])
         precondition(threshold.isEmpty, "exactly at the 0.5s window stays unbound")
+    }
+
+    /// feat 332 (字幕原文优先): the latin-title primary pick, the cached
+    /// payload's lan trust gate, and the whole-cue lookup the overlay uses
+    /// for its translation key. A latin-titled video's zh-family rows are
+    /// AI translations, so the pick reaches for a foreign original first
+    /// and only falls back to manual zh, then ai-zh; the explicit user
+    /// preference still outranks the heuristic. The cache gate keeps old
+    /// Chinese-video snapshots valid while forcing a fresh network leg on
+    /// snapshots that most likely captured the ai-zh face.
+    static func subtitleOriginalLanChecks() {
+        precondition(BiliDirectClient.titleIsLatin("Hello World"), "pure ASCII spells latin")
+        precondition(BiliDirectClient.titleIsLatin(""), "an empty title defaults to latin")
+        precondition(!BiliDirectClient.titleIsLatin("晴天"), "a CJK ideograph breaks the latin run")
+        precondition(!BiliDirectClient.titleIsLatin("㐀"), "CJK extension A breaks the latin run too")
+        precondition(!BiliDirectClient.titleIsLatin("アニメ"), "kana breaks the latin run")
+        precondition(!BiliDirectClient.titleIsLatin("한국어"), "hangul breaks the latin run")
+        precondition(!BiliDirectClient.titleIsLatin("Hello 你好"), "one CJK scalar in a latin run breaks it")
+
+        let rows: [BiliDirectClient.SubtitleEntry] = [
+            (lan: "zh-Hans", lanDoc: "简体中文", subtitleURL: "//z"),
+            (lan: "en", lanDoc: "English", subtitleURL: "//e"),
+            (lan: "ai-zh", lanDoc: "AI 中文", subtitleURL: "//a"),
+        ]
+        precondition(BiliDirectClient.pickSubtitleEntry(rows, preferredLan: nil, titleIsLatin: true)?.subtitleURL == "//e",
+                     "a latin video reaches past the zh family for the foreign original")
+        precondition(BiliDirectClient.pickSubtitleEntry([rows[0]], preferredLan: nil, titleIsLatin: true)?.subtitleURL == "//z",
+                     "a manual zh row is the latin fallback when no foreign track exists")
+        precondition(BiliDirectClient.pickSubtitleEntry([rows[2]], preferredLan: nil, titleIsLatin: true)?.subtitleURL == "//a",
+                     "an ai-only list still reads the ai track rather than nothing")
+        precondition(BiliDirectClient.pickSubtitleEntry(rows, preferredLan: "ai-zh", titleIsLatin: true)?.subtitleURL == "//a",
+                     "the user's explicit pick outranks the latin heuristic")
+        precondition(BiliDirectClient.pickSubtitleEntry(rows, preferredLan: nil, titleIsLatin: false)?.subtitleURL == "//z",
+                     "a CJK title keeps the old zh-family default (regression)")
+
+        precondition(!BiliDirectClient.cacheLanTrustworthy("ai-zh", title: "Hello"),
+                     "an ai snapshot never passes the gate")
+        precondition(BiliDirectClient.cacheLanTrustworthy("en", title: "Hello"),
+                     "a recorded original lan passes")
+        precondition(!BiliDirectClient.cacheLanTrustworthy(nil, title: "Hello"),
+                     "an old latin-title snapshot most likely holds the ai face")
+        precondition(BiliDirectClient.cacheLanTrustworthy(nil, title: "晴天"),
+                     "an old CJK-title snapshot stays cache-hit cheap")
+        precondition(BiliDirectClient.cacheLanTrustworthy("lrc", title: "Hello"),
+                     "the LRC fallback marker reads trustworthy")
+        precondition(!BiliDirectClient.cacheLanTrustworthy("", title: "Hello"),
+                     "a blank record behaves like a missing one")
+
+        let sequential = SubtitleTimeline([
+            SubtitleCue(from: 0, to: 2, text: "A"),
+            SubtitleCue(from: 3, to: 5, text: "B"),
+        ])
+        precondition(sequential.cue(at: 1.5)?.text == "A", "an in-window second reads its cue")
+        precondition(sequential.cue(at: 1.5)?.from == 0, "the returned cue carries from for the translation key")
+        precondition(sequential.cue(at: 0)?.text == "A", "the from boundary is inclusive")
+        precondition(sequential.cue(at: 2) == nil, "the to boundary is exclusive")
+        precondition(sequential.cue(at: 2.5) == nil, "a gap reads nil")
+        precondition(sequential.cue(at: 4)?.text == "B", "the second window reads its own cue")
+        precondition(sequential.cue(at: -1) == nil, "a negative playhead reads nil")
+        precondition(sequential.cue(at: 5) == nil, "past the last window reads nil")
+        precondition(sequential.cue(at: .nan) == nil, "a non-finite playhead reads nil")
+        let overlapping = SubtitleTimeline([
+            SubtitleCue(from: 0, to: 2, text: "A"),
+            SubtitleCue(from: 1, to: 3, text: "B"),
+        ])
+        precondition(overlapping.cue(at: 1.5)?.text == "B", "a non-sequential archive takes the last covering cue")
     }
 
     /// feat 100 (B站 CC 字幕当歌词): the cue → lyric-line conversion
