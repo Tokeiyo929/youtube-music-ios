@@ -472,6 +472,13 @@ struct PlaybackState {
         "已删除「\(name)」（\(count) 首）"
     }
 
+    /// feat 314 合并删源撤销条文案: 撤销族第十成员。数的是并入目标的落表
+    /// 行数, 撤销恢复的是源歌单本体 (已并入目标的行保留——合并是建设性
+    /// 复制, 撤销只管破坏面)。
+    static func mergeDeleteUndoMessage(source: String, target: String, count: Int) -> String {
+        "已合并「\(source)」进「\(target)」（并入 \(count) 首），源歌单已删除"
+    }
+
     /// feat 309 清除搜索记录撤销的文案: 撤销族第五成员。整段清空无缺口
     /// 可言, 门退化为快照非空 (清的就是空表 = 无可撤销), 归调用侧 guard。
     static func searchClearUndoMessage(count: Int) -> String {

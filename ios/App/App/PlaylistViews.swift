@@ -596,6 +596,9 @@ private struct MergePlaylistSheet: View {
             ) {
                 Button(PlaybackState.MergeDeletePrompt.actionLabel(), role: .destructive) {
                     player.confirmMergeDelete()
+                    // feat 314: 合并删源后收掉 sheet 回歌单页, 露出底部
+                    // 撤销条 (不勾删除的建设性路径同款 dismiss)。
+                    dismiss()
                 }
             } message: {
                 Text(PlaybackState.MergeDeletePrompt.confirmMessage())

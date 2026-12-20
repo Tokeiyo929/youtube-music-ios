@@ -4225,12 +4225,22 @@ final class MusicPlayerModel {
     /// 确认执行: 先摘闸再合并 (284 判例: confirm 先摘闸, 弹窗随
     /// isPresented 消失, 真动作随后)。mergePlaylist(from:into:
     /// deleteSource: true) 本体一字不动, 只换触发点——最小化行为改动面。
-    /// 返回合并落表行数, 烟测判据可读。
+    /// 返回合并落表行数, 烟测判据可读。feat 314: 源歌单本体随合并销毁
+    /// (292 破坏面), 删前捕 308 同构快照, 合并后源名确已消失才挂撤销条
+    /// (快照空表 = 无可撤销, 与 308 写侧 guard 同形); 撤销复用 308 的
+    /// restore+页序回插机器, 已并入目标的行保留——撤销只管破坏面。
     @discardableResult
     func confirmMergeDelete() -> Int {
         guard let gate = pendingMergeDelete else { return 0 }
         pendingMergeDelete = nil
-        return mergePlaylist(from: gate.from, into: gate.into, deleteSource: true)
+        let snapshot = LocalPlaylistStore.deleteSnapshot(gate.from, pageOrder: playlistPageOrder)
+        let merged = mergePlaylist(from: gate.from, into: gate.into, deleteSource: true)
+        if let snapshot {
+            playlistDeleteUndoSnapshot = PlaylistDeleteUndo(
+                message: PlaybackState.mergeDeleteUndoMessage(source: gate.from, target: gate.into, count: merged),
+                snapshot: snapshot)
+        }
+        return merged
     }
 
     // MARK: Group delete confirmation (feat 288)

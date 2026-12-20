@@ -4170,6 +4170,12 @@ struct CorePlaybackTests {
                      "an absent deleted name lights the pill")
         precondition(PlaybackState.playlistDeleteUndoMessage(name: "慶歌單", count: 3) == "已删除「慶歌單」（3 首）",
                      "the pill copy stays pinned")
+
+        // feat 314 合并删源撤销: 撤销族第十成员, 复用 308 的快照/恢复机器,
+        // 新面只有文案。数的是并入目标的落表行数, 撤销只恢复源歌单本体。
+        precondition(PlaybackState.mergeDeleteUndoMessage(source: "舊歌單", target: "慶歌單", count: 5)
+                     == "已合并「舊歌單」进「慶歌單」（并入 5 首），源歌单已删除",
+                     "the merge-delete pill copy stays pinned")
     }
 
     /// 播放失败的自动跳过（YTM's auto-skip on playback failure）：失败曲
