@@ -1,6 +1,3 @@
-import AVFoundation
-import ShazamKit
-import Speech
 import SwiftUI
 import UIKit
 
@@ -82,21 +79,8 @@ struct MusicSearchView: View {
     @State private var charts: [Chart: [ChartRow]] = [:]
     @State private var failedChart: Chart?
     @FocusState private var fieldFocused: Bool
-    /// feat 147 语音搜索面：麦克风按钮 → 识别会话 → cleanup 落词的同片
-    /// 三个状态。CI 模拟器没有麦克风，种子走 harnessVoiceTranscript 在
-    /// 按钮点直进 acceptTranscript，不碰真识别腿。
-    @State private var isListening = false
-    @State private var liveTranscript = ""
-    @State private var voiceFailure: String?
-    @State private var voiceEngine: VoiceSearchEngine?
-
-    /// feat 183 听歌识曲面：识曲按钮 → SHManagedSession → 结果卡。
-    /// CI 模拟器没有麦克风也没有 Shazam 服务，种子走 harnessSongMatch
-    /// 在按钮点直落结果卡，与真识别腿同路（同一 parse→verdict 裁定）。
-    @State private var isIdentifying = false
-    @State private var songMatchOutcome: SongMatchPlan.Outcome?
-    @State private var identifyTask: Task<Void, Never>?
-    /// feat 186 识曲历史：入口在识曲按钮旁的历史按钮，sheet 呈现。
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var capture = SearchCapture()
     @State private var showSongMatchHistory = false
 
     private func recordSearch() {
@@ -125,6 +109,8 @@ struct MusicSearchView: View {
     private func runSearch(_ term: String) {
         let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
+        capture.stop()
+        capture.match = nil
         resetSearchResults()
         query = keyword
         fieldFocused = false
@@ -221,6 +207,7 @@ struct MusicSearchView: View {
 
     private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?) -> (VideoAction) async -> Void {
         { action in
+            capture.stop()
             fieldFocused = false
             let generation = searchGeneration
             guard let pages = await videoLookup.pages(for: item.bvid, using: player, action: action,
@@ -261,6 +248,7 @@ struct MusicSearchView: View {
     }
 
     private func endVideoLookup() {
+        capture.stop()
         fieldFocused = false
         videoLookup.cancel()
     }
@@ -296,12 +284,9 @@ struct MusicSearchView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 searchField
-                if isListening || voiceFailure != nil {
-                    voiceStatus
-                }
-                if isIdentifying {
-                    identifyStatus
-                } else if let outcome = songMatchOutcome {
+                if capture.mode != nil || capture.failure != nil {
+                    captureStatus
+                } else if let outcome = capture.match {
                     songMatchCard(outcome)
                 }
                 if submittedQuery != nil {
@@ -322,7 +307,7 @@ struct MusicSearchView: View {
             NavigationStack {
                 SongMatchHistoryView { text in
                     showSongMatchHistory = false
-                    acceptTranscript(text)
+                    runSearch(text)
                 } onPlay: { text in
                     // feat 335: sheet 先关再直放（sheet-and-cover 铁律：
                     // 重呈现前先清旗）；Task 包 async 直放链。
@@ -345,15 +330,19 @@ struct MusicSearchView: View {
         }
         .onChange(of: player.isPlayerPresented) { _, isPresented in
             if isPresented {
-                fieldFocused = false
-                videoLookup.cancel()
+                endVideoLookup()
             }
+        }
+        .onChange(of: fieldFocused) { _, focused in
+            if focused { capture.stop() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { capture.stop() }
         }
         .onDisappear {
             videoLookup.cancel()
             if linkQuery != nil && isSearching { resetSearchResults() }
-            stopVoiceSearch()
-            stopIdentification()
+            capture.stop()
         }
         #if DEBUG
         .onAppear {
@@ -397,47 +386,31 @@ struct MusicSearchView: View {
             }
             // feat 147 语音搜索：mic 钮入口注册给尾窗 probe（106-follow-up
             // 同构），probe 经此触发与真点麦克风完全同径的种子消费。
-            TestHarness.voiceSearchTrigger = { startVoiceSearch() }
+            TestHarness.voiceSearchTrigger = { toggleCapture(.voice) }
         }
         #endif
     }
 
-    /// feat 147 聆听态条：实时转写或失败文案，单行不高亮，随结果列下移。
-    private var voiceStatus: some View {
-        HStack(spacing: 6) {
-            Image(systemName: isListening ? "waveform" : "exclamationmark.triangle")
-            Text(isListening ? (liveTranscript.isEmpty ? "正在聆听…" : liveTranscript)
-                             : (voiceFailure ?? "识别失败,请重试"))
-                .lineLimit(1)
-            Spacer()
-            if isListening {
-                Button("停止") { stopVoiceSearch() }
-                    .foregroundStyle(Color.accentColor)
+    private var captureStatus: some View {
+        HStack(spacing: 8) {
+            if let failure = capture.failure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+            } else if capture.mode == .song {
+                Label("正在聆听环境音…", systemImage: "music.mic")
+            } else {
+                Label(capture.transcript.isEmpty ? "正在聆听…" : capture.transcript, systemImage: "waveform")
+                    .lineLimit(1)
             }
-        }
-        .font(.footnote)
-        .foregroundStyle(Color.secondary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-    }
-
-    /// feat 183 识曲态条：同构 147 聆听条，单行不高亮。
-    private var identifyStatus: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "music.mic")
-            Text("正在聆听环境音…")
-                .lineLimit(1)
             Spacer()
-            Button("停止") { stopIdentification() }
+            Button(capture.mode == nil ? "关闭" : "停止") { capture.stop() }
+                .frame(minHeight: 44)
                 .foregroundStyle(Color.accentColor)
         }
         .font(.footnote)
-        .foregroundStyle(Color.secondary)
+        .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
-        .padding(.vertical, 6)
     }
 
-    /// feat 183 结果卡：可搜=标题/艺人+「搜索这首歌」；不可搜=判词
     /// 文案只留关闭。识别产物只给确认不直接落词（可能不准）。
     private func songMatchCard(_ outcome: SongMatchPlan.Outcome) -> some View {
         VStack(spacing: 8) {
@@ -463,11 +436,11 @@ struct MusicSearchView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
-                if SongMatchPlan.searchText(outcome) != nil {
-                    Button("搜索这首歌") { songMatchSearch(outcome) }
+                if let text = SongMatchPlan.searchText(outcome) {
+                    Button("搜索这首歌") { runSearch(text) }
                         .buttonStyle(.borderedProminent).controlSize(.small)
                 }
-                Button("关闭") { songMatchOutcome = nil }
+                Button("关闭") { capture.match = nil }
                     .buttonStyle(.bordered).controlSize(.small)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -488,26 +461,29 @@ struct MusicSearchView: View {
                 .onSubmit { runSearch(query) }
                 .autocorrectionDisabled()
             Button {
-                if isListening { stopVoiceSearch() } else { startVoiceSearch() }
+                toggleCapture(.voice)
             } label: {
-                Image(systemName: isListening ? "waveform.circle.fill" : "mic.circle")
-                    .foregroundStyle(isListening ? Color.accentColor : Color.secondary)
+                Image(systemName: capture.mode == .voice ? "waveform.circle.fill" : "mic.circle")
+                    .foregroundStyle(capture.mode == .voice ? Color.accentColor : Color.secondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("语音搜索")
+            .accessibilityLabel(capture.mode == .voice ? "停止语音搜索" : "语音搜索")
             Button {
-                if isIdentifying { stopIdentification() } else { startSongIdentification() }
+                toggleCapture(.song)
             } label: {
                 Image(systemName: "music.mic")
-                    .foregroundStyle(isIdentifying ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(capture.mode == .song ? Color.accentColor : Color.secondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("听歌识曲")
+            .accessibilityLabel(capture.mode == .song ? "停止听歌识曲" : "听歌识曲")
             // feat 186: 识曲历史入口——列表为空时按钮置灰但仍在（占位
             // 保布局稳定，与识曲按钮同族 44pt 圆形图标钮）。
-            Button { showSongMatchHistory = true } label: {
+            Button {
+                endVideoLookup()
+                showSongMatchHistory = true
+            } label: {
                 Image(systemName: "clock.arrow.circlepath")
                     .foregroundStyle(SongMatchHistoryStore.ordered().isEmpty
                                      ? Color.secondary.opacity(0.4) : Color.secondary)
@@ -540,111 +516,26 @@ struct MusicSearchView: View {
         .padding(.top, 8)
     }
 
-    // MARK: feat 147 语音搜索
-
-    private func startVoiceSearch() {
+    private func toggleCapture(_ mode: SearchCapture.Mode) {
+        if capture.mode == mode {
+            capture.stop()
+            return
+        }
+        fieldFocused = false
+        videoLookup.cancel()
         #if DEBUG
-        if let seed = player.harnessVoiceTranscript {
+        if mode == .voice, let seed = player.harnessVoiceTranscript {
             player.harnessVoiceTranscript = nil
-            acceptTranscript(seed)
+            runSearch(VoiceQuery.cleanup(seed))
             return
         }
-        #endif
-        guard voiceEngine == nil, !isListening else { return }
-        voiceFailure = nil
-        SFSpeechRecognizer.requestAuthorization { status in
-            Task { @MainActor in
-                guard status == .authorized else {
-                    voiceFailure = "语音识别未授权"
-                    return
-                }
-                AVAudioSession.sharedInstance().requestRecordPermission { granted in
-                    Task { @MainActor in
-                        guard granted else {
-                            voiceFailure = "麦克风未授权"
-                            return
-                        }
-                        beginListening()
-                    }
-                }
-            }
-        }
-    }
-
-    private func beginListening() {
-        isListening = true
-        liveTranscript = ""
-        let engine = VoiceSearchEngine()
-        engine.onPartial = { text in liveTranscript = text }
-        engine.onFinal = { text in
-            stopVoiceSearch()
-            acceptTranscript(text)
-        }
-        engine.onFailure = { _ in
-            guard isListening else { return }
-            stopVoiceSearch()
-            voiceFailure = "识别失败,请重试"
-        }
-        voiceEngine = engine
-        engine.start(locale: Locale(identifier: "zh-CN"))
-    }
-
-    private func stopVoiceSearch() {
-        voiceEngine?.stop()
-        voiceEngine = nil
-        isListening = false
-        liveTranscript = ""
-    }
-
-    /// final 转写的统一收口：cleanup 落词进真搜索；纯噪声转写（剥完
-    /// 只剩符号）不落词，保持当前查询不动。
-    private func acceptTranscript(_ raw: String) {
-        let cleaned = VoiceQuery.cleanup(raw)
-        guard !cleaned.isEmpty else { return }
-        query = cleaned
-        runSearch(cleaned)
-    }
-
-    // MARK: feat 183 听歌识曲
-
-    private func startSongIdentification() {
-        guard !isListening, !isIdentifying else { return }  // 与语音搜索互斥
-        songMatchOutcome = nil
-        #if DEBUG
-        if let seed = player.harnessSongMatch {
+        if mode == .song, let seed = player.harnessSongMatch {
             player.harnessSongMatch = nil
-            presentSongMatch(SongMatchPlan.parseSeed(seed))
+            capture.finishMatch(SongMatchPlan.parseSeed(seed))
             return
         }
         #endif
-        isIdentifying = true
-        identifyTask = Task {
-            let outcome = await SongRecognizer.identify()
-            guard isIdentifying else { return }
-            isIdentifying = false
-            presentSongMatch(outcome)
-        }
-    }
-
-    /// feat 186: 识别产出落卡前先入历史(成功与失败都是事件)，种子腿
-    /// 与真腿共用同一记录点，判词面与卡片完全同源。
-    private func presentSongMatch(_ outcome: SongMatchPlan.Outcome) {
-        SongMatchHistoryStore.record(SongMatchPlan.historyEntry(outcome))
-        songMatchOutcome = outcome
-    }
-
-    private func stopIdentification() {
-        identifyTask?.cancel()
-        identifyTask = nil
-        isIdentifying = false
-    }
-
-    /// 结果卡的「搜索这首歌」：核心纯函数出词，cleanup 承重同语音
-    /// 搜索收口；词为空（识别产物不可搜）只关卡不动查询。
-    private func songMatchSearch(_ outcome: SongMatchPlan.Outcome) {
-        songMatchOutcome = nil
-        guard let text = SongMatchPlan.searchText(outcome) else { return }
-        acceptTranscript(text)
+        capture.start(mode, onTranscript: runSearch)
     }
 
     @ViewBuilder private var resultsList: some View {
@@ -1744,94 +1635,6 @@ private struct RemoteTrackRow: View {
     }
 }
 
-// feat 147 语音识别引擎：一次听写会话的封装——音频 tap 把 PCM 喂给
-// SFSpeechRecognizer，首段 final 结果即收口交给 onFinal，部分结果走
-// onPartial。引擎与音频会话只在会话内存活，stop 后整体丢弃；结果闭
-// 包统一跳回主线程再上报。
-final class VoiceSearchEngine {
-    var onPartial: ((String) -> Void)?
-    var onFinal: ((String) -> Void)?
-    var onFailure: ((String) -> Void)?
-
-    private let audioEngine = AVAudioEngine()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-
-    /// zh-CN 识别器不可用或音频会话起不来都算 unavailable，由调用侧
-    /// 决定提示面，不静默吞掉。
-    func start(locale: Locale) {
-        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
-            onFailure?("unavailable")
-            return
-        }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            // playAndRecord 不打断本 app 正在播的歌；duckOthers 压低别家。
-            try session.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
-            try session.setActive(true)
-        } catch {
-            onFailure?("audio")
-            return
-        }
-        let req = SFSpeechAudioBufferRecognitionRequest()
-        req.shouldReportPartialResults = true
-        request = req
-        audioEngine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: audioEngine.inputNode.outputFormat(forBus: 0)) { buffer, _ in
-            req.append(buffer)
-        }
-        audioEngine.prepare()
-        do {
-            try audioEngine.start()
-        } catch {
-            audioEngine.inputNode.removeTap(onBus: 0)
-            onFailure?("audio")
-            return
-        }
-        task = recognizer.recognitionTask(with: req) { [weak self] result, error in
-            guard let self else { return }
-            if let result {
-                let text = result.bestTranscription.formattedString
-                DispatchQueue.main.async {
-                    self.onPartial?(text)
-                    if result.isFinal {
-                        self.onFinal?(text)
-                        self.stop()
-                    }
-                }
-            }
-            if error != nil {
-                DispatchQueue.main.async {
-                    self.onFailure?("recognition")
-                    self.stop()
-                }
-            }
-        }
-    }
-
-    func stop() {
-        request?.endAudio()
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine.stop()
-        task?.cancel()
-        task = nil
-        request = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    }
-}
-
-/// feat 183 ShazamKit 包装：类型面封死在这里，core 只见 SongMatchPlan
-/// 三元。SHManagedSession 是 iOS 17+ 的托管识别会话（免 entitlement
-/// 免 delegate 样板），result() async throws 的返回类型静态拼法是
-/// SHSession.Result——Apple 文档 JSON 铁证（shsession/result 页）：
-/// @frozen enum，三 case match(_:) / noMatch(_:) / error(_:_:)。
-/// .match 载荷是 SHMatch（mediaItems 按匹配质量有序），SHMediaItem
-/// .title/.artist 可空字符串。noMatch/error 的关联值不绑（裸 case
-/// 模式匹配任意 arity），绕开文档页外的类型面。15s 竞争兜底——超时
-/// 先到按「没听出」收口，后台腿随取消/会话销毁自然结束。CI 模拟器
-/// 无 Shazam 服务，真腿盲区由种子契约覆盖。
-/// feat 186 识曲历史页：成功行=标题+艺人+「搜索」动作；失败/没听出
-/// 行=判词文案+不可搜（无动作钮，历史的意义是记录识别过什么）。
-/// 每次呈现时从 store 现读（记录点写侧同域，无独立状态要同步）。
 struct SongMatchHistoryView: View {
     /// 可搜行的「搜索」动作：父层收口到主查询链（sheet 先关再喂词）。
     let onSearch: (String) -> Void
@@ -1958,40 +1761,6 @@ struct SongMatchHistoryView: View {
                 Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: entry.timestamp)))
                     .font(.caption2).foregroundStyle(Color.secondary)
             }
-        }
-    }
-}
-
-struct SongRecognizer {
-    static func identify() async -> SongMatchPlan.Outcome {
-        let session = SHManagedSession()
-        return await withTaskGroup(of: SongMatchPlan.Outcome.self) { group in
-            group.addTask {
-                do {
-                    let result = try await session.result()
-                    switch result {
-                    case .match(let match):
-                        let item = match.mediaItems.first
-                        return SongMatchPlan.Outcome(title: item?.title, artist: item?.artist,
-                                                     errorMessage: nil)
-                    case .noMatch:
-                        return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil)
-                    case .error:
-                        return SongMatchPlan.Outcome(title: nil, artist: nil,
-                                                     errorMessage: "识别出错，稍后再试")
-                    }
-                } catch {
-                    return SongMatchPlan.Outcome(title: nil, artist: nil,
-                                                 errorMessage: error.localizedDescription)
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                return SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil)
-            }
-            let first = await group.next() ?? SongMatchPlan.Outcome(title: nil, artist: nil, errorMessage: nil)
-            group.cancelAll()
-            return first
         }
     }
 }
