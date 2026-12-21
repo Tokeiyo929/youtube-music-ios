@@ -7427,7 +7427,7 @@ extension MusicPlayerModel {
             return starts.count >= 2 && starts[0] == wantF2 && starts[1] == wantF1
                 && mounts.count >= 2 && mounts[0] == mountF2 && mounts[1] == mountF1
         }
-        guard await waitForPlaybackCheck({ self.editedWalkOK() }, iterations: 300) else {
+        guard await waitForPlaybackCheck({ editedWalkOK() }, iterations: 300) else {
             let walk = Array(harnessAdvanceLog[advanceBoundary...])
             print("AUTOTEST natural end did not follow the edited queue (walk=\(walk), track=\(track.bvid), cid=\(track.cid), want=\(fixture[2].bvid)#\(fixture[2].cid), progress=\(progress), isPlaying=\(isPlaying), status=\(String(describing: audioPlayer.timeControlStatus)), item=\(String(describing: audioPlayer.currentItem?.status)), cancelled=\(Task.isCancelled), failures=\(consecutiveResolveFailures), queue=\(queue.map { String($0.bvid.suffix(2)) }), index=\(queueIndex))")
             return false
