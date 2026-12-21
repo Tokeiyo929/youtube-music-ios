@@ -136,8 +136,7 @@ extension MusicPlayerModel {
         }
         guard let pages = try? await videoPages(item.bvid), let first = pages.first else { return [] }
         if pages.count == 1 { return [searchTrack(item, cid: first.cid, page: nil)] }
-        return PagesSheetData(bvid: item.bvid, title: item.title, author: item.author,
-                              pic: item.pic, pages: pages).tracks(using: self)
+        return PagesSheetData(item: item, pages: pages).tracks(using: self)
     }
 
     func appendVideo(_ item: BiliSearchItem) async {
@@ -150,8 +149,7 @@ extension MusicPlayerModel {
                      showPages: ((PagesSheetData) -> Void)? = nil) async {
         guard !Task.isCancelled else { return }
         if pages.count > 1 {
-            let sheet = PagesSheetData(bvid: item.bvid, title: item.title, author: item.author,
-                                       pic: item.pic, pages: pages)
+            let sheet = PagesSheetData(item: item, pages: pages)
             switch action {
             case .open:
                 if let page = link?.page, let index = pages.firstIndex(where: { $0.page == page }) {
@@ -224,6 +222,12 @@ struct PagesSheetData: Hashable {
 
     @MainActor func tracks(using player: MusicPlayerModel) -> [DemoTrack] {
         player.playlistTracks(entries)
+    }
+}
+
+extension PagesSheetData {
+    init(item: BiliSearchItem, pages: [BiliPage]) {
+        self.init(bvid: item.bvid, title: item.title, author: item.author, pic: item.pic, pages: pages)
     }
 }
 

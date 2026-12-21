@@ -439,9 +439,8 @@ final class MusicPlayerModel {
     @ObservationIgnored private var previousSources: [PlaybackMode: (asset: AVAsset, stream: MountedStream?)] = [:]
     private var mountedStreams: [PlaybackMode: MountedStream] = [:]
     private(set) var trackSelection = UUID()
-    // Search and automatic transitions share one pending play request.
-    @ObservationIgnored private var pendingPlayback: UUID?
-    @ObservationIgnored private var playbackSearch: Task<[BiliSearchItem], Error>?
+    @ObservationIgnored private var pendingRadioAdvance: UUID?
+    @ObservationIgnored private var cancelLookup: (() -> Void)?
     private struct StreamIntent: Equatable {
         let selection: UUID
         let mode: PlaybackMode
@@ -819,7 +818,7 @@ final class MusicPlayerModel {
         let resumeOnRecovery = isNetworkResumeOn && !pathIsAvailable && sleepTimer != .afterTrack
         if isPlaying { pausePlayback(resumeOn: resumeOnRecovery ? .network : nil) }
         isResolveFailed = true
-        guard shouldAdvance, pendingPlayback == nil else { return }
+        guard shouldAdvance, pendingRadioAdvance == nil else { return }
         consecutiveResolveFailures += 1
         if let next = playbackOrder.nextAfterFailure(consecutiveResolveFailures) {
             startTrack(at: next)
@@ -2321,40 +2320,52 @@ final class MusicPlayerModel {
     }
 
     private func cancelPlaybackRequest() {
-        pendingPlayback = nil
-        playbackSearch?.cancel()
-        playbackSearch = nil
+        pendingRadioAdvance = nil
+        cancelLookup?()
+        cancelLookup = nil
     }
 
-    // Keep a text lookup cancellable without blocking natural queue advancement.
-    private func searchForPlayback(_ keyword: String) async throws -> [BiliSearchItem]? {
+    private func lookupForPlayback<T: Sendable>(_ operation: @escaping @MainActor () async throws -> T) async throws -> T? {
         cancelPlaybackRequest()
-        let search = Task { try await BiliDirectClient.shared.search(keyword: keyword) }
-        playbackSearch = search
-        let result = await search.result
-        guard !search.isCancelled else { return nil }
-        playbackSearch = nil
+        let task = Task { try await operation() }
+        cancelLookup = { task.cancel() }
+        let result = await task.result
+        guard !task.isCancelled else { return nil }
+        cancelLookup = nil
         guard !Task.isCancelled else { return nil }
         return try result.get()
     }
 
+    private func searchForPlayback(_ keyword: String) async throws -> [BiliSearchItem]? {
+        try await lookupForPlayback { try await BiliDirectClient.shared.search(keyword: keyword) }
+    }
+
     func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, startAt: Double? = nil) async {
-        cancelPlaybackRequest()
-        let request = UUID()
-        pendingPlayback = request
-        defer { if pendingPlayback == request { pendingPlayback = nil } }
-        if let existing = searchResultIndex(item, cid: knownCID) {
-            await play(at: existing, startAt: startAt)
-            return
+        let cid: UInt64
+        if let knownCID, knownCID != 0 {
+            cid = knownCID
+        } else {
+            let pages: [BiliPage]
+            do {
+                guard let result = try await lookupForPlayback({ try await self.videoPages(item.bvid) }) else { return }
+                pages = result
+            } catch {
+                pages = []
+            }
+            if pages.count > 1 {
+                let playlist = PagesSheetData(item: item, pages: pages)
+                await playTracks(playlist.tracks(using: self), startingAt: 0,
+                                 keepCurrentItem: true, origin: playlist.title, startAt: startAt)
+                return
+            }
+            guard let resolved = pages.first?.cid ?? libraryTrack(bvid: item.bvid)?.cid
+                    ?? queue.first(where: { $0.bvid == item.bvid })?.cid, resolved != 0 else {
+                showAppendToast("无法加载这首歌")
+                return
+            }
+            cid = resolved
         }
-        let cid = await resolveCID(item, knownCID: knownCID)
-        guard !Task.isCancelled, pendingPlayback == request else { return }
-        guard let cid else {
-            note("no cid for \(item.bvid)")
-            showAppendToast("无法加载这首歌")
-            return
-        }
-        if let existing = searchResultIndex(item, cid: cid) {
+        if let existing = queue.firstIndex(where: { $0.bvid == item.bvid && $0.cid == cid }) {
             await play(at: existing, startAt: startAt)
         } else {
             insertQueueRows([searchTrack(item, cid: cid, page: nil)], selectInserted: true)
@@ -2376,22 +2387,11 @@ final class MusicPlayerModel {
                 showAppendToast("没搜到这首歌")
                 return
             }
-            await playSearchResult(item, knownCID: nil, startAt: nil)
+            await playSearchResult(item)
         } catch {
             note("shazam history play search failed: " + String(describing: error))
             showAppendToast("播放失败，稍后再试")
         }
-    }
-
-    private func resolveCID(_ item: BiliSearchItem, knownCID: UInt64?) async -> UInt64? {
-        if let knownCID, knownCID != 0 { return knownCID }
-        if let cached = libraryTrack(bvid: item.bvid), cached.cid != 0 { return cached.cid }
-        guard let cid = try? await BiliDirectClient.shared.firstCID(bvid: item.bvid), cid != 0 else { return nil }
-        return cid
-    }
-
-    private func searchResultIndex(_ item: BiliSearchItem, cid: UInt64?) -> Int? {
-        queue.firstIndex { $0.bvid == item.bvid && $0.cid != 0 && (cid == nil || cid == 0 || $0.cid == cid) }
     }
 
     #if DEBUG
@@ -3410,7 +3410,7 @@ final class MusicPlayerModel {
             setSleepTimer(.off)
             return
         }
-        guard pendingPlayback == nil else { return }
+        guard pendingRadioAdvance == nil else { return }
         if repeatMode == .one {
             seek(to: 0)
             if fadeIn {
@@ -3430,12 +3430,12 @@ final class MusicPlayerModel {
 
     private func continueWithRadio(fadeIn: Bool) {
         let request = UUID()
-        pendingPlayback = request
+        pendingRadioAdvance = request
         Task {
-            guard pendingPlayback == request else { return }
+            guard pendingRadioAdvance == request else { return }
             await extendQueueWithRadio()
-            guard pendingPlayback == request else { return }
-            pendingPlayback = nil
+            guard pendingRadioAdvance == request else { return }
+            pendingRadioAdvance = nil
             guard progress >= 1 else { return }
             advanceAfterTrack(fadeIn: fadeIn, allowRadio: false)
         }
