@@ -25,6 +25,7 @@ final class MusicSearchSession {
     var pageLists: [String: [BiliPage]] = [:]
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var page = 0
+    @ObservationIgnored var autoOpenLink = false
 
     init(term: String = "", filters: MusicSearchFilters = .init()) {
         self.term = term
@@ -67,6 +68,7 @@ final class MusicSearchSession {
 
     func openLink(using player: MusicPlayerModel, resolve: @escaping () async throws -> SearchVideoLink) {
         isLink = true
+        autoOpenLink = true
         phase = .loading
         let selection = player.trackSelection
         request = Task {
@@ -82,7 +84,7 @@ final class MusicSearchSession {
                 videos = [item]
                 pageLists[item.bvid] = pages
                 phase = .complete
-                guard player.trackSelection == selection, player.selectedTab == .search,
+                guard autoOpenLink, player.trackSelection == selection, player.selectedTab == .search,
                       !player.isPlayerPresented, player.presentedSheet == nil else { return }
                 await player.handleVideo(item, pages: pages, fallbackCID: nil, action: .open, link: link)
             } catch {

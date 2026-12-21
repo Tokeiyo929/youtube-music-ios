@@ -1,6 +1,42 @@
 import SwiftUI
 import UIKit
 
+private struct SearchSuggestions: View {
+    let term: String
+    let submit: (String) -> Void
+    @State private var suggestions: [String] = []
+
+    var body: some View {
+        List {
+            if !suggestions.isEmpty {
+                Section("搜索联想") {
+                    ForEach(suggestions, id: \.self) { suggestion in
+                        Button { submit(suggestion) } label: {
+                            Label(suggestion, systemImage: "magnifyingglass")
+                        }
+                    }
+                }
+            }
+        }
+        .task {
+            guard SearchVideoLink(term) == nil, BiliShortCodeProbe.detect(term) == nil else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+                let items = try await BiliDirectClient.shared.suggestions(term: term)
+                try Task.checkCancellation()
+                suggestions = items
+            } catch {
+                // Submitting the typed query remains available.
+            }
+        }
+        .overlay {
+            if suggestions.isEmpty {
+                ContentUnavailableView("输入关键词后搜索", systemImage: "magnifyingglass")
+            }
+        }
+    }
+}
+
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var videoLookup = VideoLookup()
@@ -9,10 +45,6 @@ struct MusicSearchView: View {
     @State private var filters = MusicSearchFilters()
     /// Recent terms: the same persisted store the queue search feeds.
     @State private var searchHistory = LocalSearchHistory.all()
-    /// 打字中的实时联想（YTM 的 suggestions row）：防抖 250ms 拉一次
-    /// suggest 端点；提交后清空，让位给结果列表。
-    @State private var suggestions: [String] = []
-    @State private var suggestTask: Task<Void, Never>?
     private enum Chart: String, CaseIterable {
         case hot = "热门榜"
         case region = "音乐区榜"
@@ -51,8 +83,7 @@ struct MusicSearchView: View {
         capture.match = nil
         query = keyword
         fieldFocused = false
-        suggestTask?.cancel()
-        suggestions = []
+        videoLookup.cancel()
         if results.term == keyword, results.filters == filters, !results.isLink, results.phase != .failed {
             return
         }
@@ -110,6 +141,7 @@ struct MusicSearchView: View {
     }
 
     private func endVideoLookup() {
+        results.autoOpenLink = false
         capture.stop()
         fieldFocused = false
         videoLookup.cancel()
@@ -151,10 +183,7 @@ struct MusicSearchView: View {
                 } else if let outcome = capture.match {
                     songMatchCard(outcome)
                 }
-                if !results.term.isEmpty && !results.isLink {
-                    searchFilters
-                }
-                resultsList
+                searchContent
             }
             .toolbar(.hidden, for: .navigationBar)
             .scrollDismissesKeyboard(.interactively)
@@ -183,29 +212,21 @@ struct MusicSearchView: View {
             player.pendingSearchSeed = nil
             runSearch(seed)
         }
-        .onChange(of: query) { _, newValue in
-            videoLookup.cancel()
-            if !results.term.isEmpty, results.term != newValue.trimmingCharacters(in: .whitespacesAndNewlines) {
-                resetSearchResults()
-            }
-            refreshSuggestions(newValue)
-        }
-        .onChange(of: player.isPlayerPresented) { _, isPresented in
-            if isPresented {
-                endVideoLookup()
-            }
+        .onChange(of: player.isPlayerPresented) { _, presented in
+            if presented { endVideoLookup() }
         }
         .onChange(of: fieldFocused) { _, focused in
-            if focused { capture.stop() }
+            if focused {
+                capture.stop()
+                capture.match = nil
+                results.autoOpenLink = false
+                videoLookup.cancel()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { capture.stop() }
+            if phase == .background { endVideoLookup() }
         }
-        .onDisappear {
-            videoLookup.cancel()
-            if results.isLink && results.phase == .loading { resetSearchResults() }
-            capture.stop()
-        }
+        .onDisappear { endVideoLookup() }
         #if DEBUG
         .onAppear {
             // feat 156 最佳匹配置顶卡: harness 侧门直注行集+query
@@ -311,69 +332,100 @@ struct MusicSearchView: View {
         .padding(.vertical, 8)
     }
 
+    private var editing: Bool { fieldFocused || query != results.term }
+
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(Color.secondary)
-            TextField("搜索歌曲或 UP 主", text: $query)
-                .focused($fieldFocused)
-                .submitLabel(.search)
-                .onSubmit { runSearch(query) }
-                .autocorrectionDisabled()
-            Button {
-                toggleCapture(.voice)
-            } label: {
-                Image(systemName: capture.mode == .voice ? "waveform.circle.fill" : "mic.circle")
-                    .foregroundStyle(capture.mode == .voice ? Color.accentColor : Color.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(capture.mode == .voice ? "停止语音搜索" : "语音搜索")
-            Button {
-                toggleCapture(.song)
-            } label: {
-                Image(systemName: "music.mic")
-                    .foregroundStyle(capture.mode == .song ? Color.accentColor : Color.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(capture.mode == .song ? "停止听歌识曲" : "听歌识曲")
-            // feat 186: 识曲历史入口——列表为空时按钮置灰但仍在（占位
-            // 保布局稳定，与识曲按钮同族 44pt 圆形图标钮）。
-            Button {
-                endVideoLookup()
-                showSongMatchHistory = true
-            } label: {
-                Image(systemName: "clock.arrow.circlepath")
-                    .foregroundStyle(SongMatchHistoryStore.ordered().isEmpty
-                                     ? Color.secondary.opacity(0.4) : Color.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("识曲历史")
-            if !query.isEmpty {
-                Button {
-                    resetSearchResults()
-                    suggestTask?.cancel()
-                    suggestions = []
-                    query = ""
-                    fieldFocused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Color.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+            HStack(spacing: 0) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 8)
+                TextField("搜索歌曲或 UP 主", text: $query)
+                    .focused($fieldFocused)
+                    .submitLabel(.search)
+                    .onSubmit { runSearch(query) }
+                    .autocorrectionDisabled()
+                if !editing {
+                    captureButtons
                 }
-                .accessibilityLabel("清空搜索")
+                if !query.isEmpty {
+                    Button {
+                        resetSearchResults()
+                        query = ""
+                        fieldFocused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("清空搜索")
+                }
+            }
+            .frame(minHeight: 44)
+            .padding(.leading, 14)
+            .background(.quaternary, in: Capsule())
+            if editing {
+                Button("取消") {
+                    fieldFocused = false
+                    query = results.term
+                }
+                .frame(minWidth: 44, minHeight: 44)
             }
         }
-        .font(.body)
-        .frame(minHeight: 44)
-        .padding(.leading, 14)
-        .background(.quaternary, in: Capsule())
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .padding(.top, 8)
+    }
+
+    @ViewBuilder private var captureButtons: some View {
+        Button { toggleCapture(.voice) } label: {
+            Image(systemName: capture.mode == .voice ? "waveform.circle.fill" : "mic.circle")
+                .foregroundStyle(capture.mode == .voice ? Color.accentColor : .secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(capture.mode == .voice ? "停止语音搜索" : "语音搜索")
+        Button { toggleCapture(.song) } label: {
+            Image(systemName: "music.mic")
+                .foregroundStyle(capture.mode == .song ? Color.accentColor : .secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(capture.mode == .song ? "停止听歌识曲" : "听歌识曲")
+        Button {
+            endVideoLookup()
+            showSongMatchHistory = true
+        } label: {
+            Image(systemName: "clock.arrow.circlepath")
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("识曲历史")
+    }
+
+    private var searchContent: some View {
+        let draft = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showDraft = draft != results.term
+        return ZStack {
+            VStack(spacing: 0) {
+                if !results.term.isEmpty && !results.isLink {
+                    searchFilters
+                }
+                resultsList
+            }
+            .opacity(showDraft ? 0 : 1)
+            .allowsHitTesting(!showDraft)
+            .accessibilityHidden(showDraft)
+            if showDraft {
+                if draft.isEmpty {
+                    historyList
+                } else {
+                    SearchSuggestions(term: draft, submit: runSearch)
+                        .id(draft)
+                }
+            }
+        }
     }
 
     private func toggleCapture(_ mode: SearchCapture.Mode) {
@@ -382,6 +434,7 @@ struct MusicSearchView: View {
             return
         }
         fieldFocused = false
+        results.autoOpenLink = false
         videoLookup.cancel()
         #if DEBUG
         if mode == .voice, let seed = player.harnessVoiceTranscript {
@@ -409,15 +462,11 @@ struct MusicSearchView: View {
                 Button("重试") { runSearch(query) }
                     .buttonStyle(.bordered)
             }
-        } else if !suggestions.isEmpty {
-            suggestionList
-        } else if query.isEmpty {
+        } else if results.term.isEmpty {
             historyList
         } else if results.isLink, let item = results.videos.first {
             List { searchRow(item) }
                 .listStyle(.plain)
-        } else if results.term.isEmpty {
-            ContentUnavailableView("输入关键词后搜索", systemImage: "magnifyingglass")
         } else if filters.kind == .users && !results.users.isEmpty {
             List {
                 ForEach(results.users, id: \.mid) { user in userRow(user) }
@@ -615,39 +664,6 @@ struct MusicSearchView: View {
         } catch {
             guard !Task.isCancelled else { return }
             failedChart = requested
-        }
-    }
-
-    private var suggestionList: some View {
-        List {
-            Section("搜索联想") {
-                ForEach(suggestions, id: \.self) { term in
-                    Button {
-                        runSearch(term)
-                    } label: {
-                        Label(term, systemImage: "magnifyingglass")
-                    }
-                }
-            }
-        }
-    }
-
-    /// 防抖拉联想：每次键入取消上一次的拉取，静默 250ms 后再打
-    /// suggest 端点；传输失败静默吞掉——联想失败不值得打扰搜索主流程。
-    private func refreshSuggestions(_ term: String) {
-        suggestTask?.cancel()
-        let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty, keyword != results.term else {
-            suggestions = []
-            return
-        }
-        suggestions = []
-        suggestTask = Task {
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            let fetched = (try? await BiliDirectClient.shared.suggestions(term: keyword)) ?? []
-            guard !Task.isCancelled else { return }
-            suggestions = fetched
         }
     }
 
