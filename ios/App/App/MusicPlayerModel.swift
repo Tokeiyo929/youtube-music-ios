@@ -7645,10 +7645,8 @@ extension MusicPlayerModel {
         updateNowPlaying()
         let source = track.artworkURL
         artworkLoad = Task { [weak self] in
-            guard let (data, response) = try? await URLSession.shared.data(from: source),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  !Task.isCancelled, let self, artworkSource == source,
-                  let image = UIImage(data: data) else { return }
+            guard let image = await ArtworkImageLoader.image(for: source),
+                  !Task.isCancelled, let self, artworkSource == source else { return }
             let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             let average = Self.artworkAverageColor(image)
             // Downsample once so the ambient backdrop's blur rasterizes a

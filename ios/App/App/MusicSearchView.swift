@@ -1247,21 +1247,13 @@ struct SpaceVideosView: View {
                         Button { openSeason(summary) } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 ZStack(alignment: .bottomTrailing) {
-                                    if let cover = summary.cover, let url = URL(string: cover) {
-                                        CachedArtworkPhase(url: url) { phase in
-                                            if let image = phase.image {
-                                                image.resizable().scaledToFill()
-                                            } else {
-                                                Color.secondary.opacity(0.12)
-                                            }
-                                        }
-                                        .frame(width: 120, height: 68)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    } else {
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .fill(Color.secondary.opacity(0.12))
-                                            .frame(width: 120, height: 68)
+                                    CachedArtwork(url: summary.cover.flatMap { URL(string: $0) }) { image in
+                                        image.resizable().scaledToFill()
+                                    } placeholder: {
+                                        Color.secondary.opacity(0.12)
                                     }
+                                    .frame(width: 120, height: 68)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
                                     Text("\(summary.total) 集")
                                         .font(.caption2.weight(.semibold))
                                         .foregroundColor(.white)
