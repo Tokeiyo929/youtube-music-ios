@@ -54,8 +54,7 @@ struct QueueView: View {
         let term = keyword
         return player.queuePlaybackOrder.filter { index in
             let item = player.queue[index]
-            let title = player.displayName(for: item)
-            return PlaybackState.searchPasses(scope: searchScope, title: title, artist: item.artist, query: term)
+            return PlaybackState.searchPasses(scope: searchScope, title: item.title, artist: item.artist, query: term)
                 && PlaybackState.versionPasses(version: item.version, filter: versionFilter)
         }
     }
@@ -72,8 +71,7 @@ struct QueueView: View {
             queue: player.queue,
             query: keyword,
             scope: searchScope,
-            versionFilter: versionFilter,
-            title: { player.displayName(for: $0) })
+            versionFilter: versionFilter)
     }
 
     private var searchAddCandidates: [BiliSearchItem] {
@@ -103,7 +101,7 @@ struct QueueView: View {
 
     private func addRow(_ index: Int) -> some View {
         let item = player.libraryTracks[index]
-        let title = player.displayName(for: item)
+        let title = item.title
         return Button {
             player.appendToQueue([item])
         } label: {
@@ -689,7 +687,7 @@ struct PlayerQueuePane: View {
                     .font(.footnote)
                     .foregroundStyle(PlayerStyle.muted)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(player.displayName(for: track))
+                    Text(track.title)
                         .font(.body)
                         .lineLimit(1)
                         .foregroundStyle(Color.white)
@@ -843,7 +841,7 @@ struct QueueRow: View {
                     // title line; fixed font and no scale-to-fit — squeezed
                     // CJK glyphs vanish (minimumScaleFactor lesson).
                     HStack(spacing: 6) {
-                        Text(player.displayName(for: item))
+                        Text(item.title)
                             .font(isCurrent ? .body.bold() : .body)
                             .foregroundStyle(Color.primary)
                             .lineLimit(2)

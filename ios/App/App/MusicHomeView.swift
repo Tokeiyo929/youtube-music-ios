@@ -576,7 +576,7 @@ struct MusicHomeView: View {
     private var titleBlock: some View {
         let track = player.track
         return VStack(alignment: .leading, spacing: 4) {
-            Text(player.displayName(for: player.track))
+            Text(player.track.title)
                 .font(.title2.bold())
                 .lineLimit(2)
                 .foregroundStyle(.white)
@@ -928,7 +928,7 @@ struct MusicHomeView: View {
                        player.queue.indices.contains(next) {
                         let item = player.queue[next]
                         Text("·")
-                        Text(player.displayName(for: item))
+                        Text(item.title)
                             .lineLimit(1)
                     }
                     if player.isSleepTimerArmed {

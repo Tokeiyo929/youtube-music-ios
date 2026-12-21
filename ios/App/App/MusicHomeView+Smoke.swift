@@ -10731,7 +10731,7 @@ extension MusicHomeView {
         // 视图 sortedTracks 的内联组合逐字镜像(标题走 displayName 同源)。
         func statsSorted(_ key: PlaylistSortKey) -> [String] {
             let rows = sortStatsTracks.enumerated().map { index, item in
-                (index: index, title: player.displayName(for: item), artist: item.artist, duration: item.duration)
+                (index: index, title: item.title, artist: item.artist, duration: item.duration)
             }
             return PlaybackState.playlistSorted(
                 rows, key: key,
@@ -12430,7 +12430,7 @@ extension MusicHomeView {
         let rows = player.cachedTracks.map { summary in
             PlaybackState.CacheListRow(
                 id: summary.id,
-                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid,
+                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid)?.title ?? summary.id.bvid,
                 bytes: summary.bytes
             )
         }
@@ -12562,7 +12562,7 @@ extension MusicHomeView {
         let rows = player.cachedTracks.map { summary in
             PlaybackState.CacheListRow(
                 id: summary.id,
-                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid,
+                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid)?.title ?? summary.id.bvid,
                 bytes: summary.bytes
             )
         }
@@ -12693,7 +12693,7 @@ extension MusicHomeView {
         let rows = player.cachedTracks.map { summary in
             PlaybackState.CacheListRow(
                 id: summary.id,
-                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid,
+                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid)?.title ?? summary.id.bvid,
                 bytes: summary.bytes,
                 modified: summary.modified
             )
@@ -12800,7 +12800,7 @@ extension MusicHomeView {
         let rows = player.cachedTracks.map { summary in
             PlaybackState.CacheListRow(
                 id: summary.id,
-                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid,
+                title: player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid)?.title ?? summary.id.bvid,
                 bytes: summary.bytes
             )
         }

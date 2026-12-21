@@ -289,7 +289,7 @@ struct VideoFullscreenView: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("退出全屏")
-                Text(model.displayName(for: model.track))
+                Text(model.track.title)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)

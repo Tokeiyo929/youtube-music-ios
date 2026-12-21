@@ -613,15 +613,6 @@ final class MusicPlayerModel {
         note("bili sign out cleared=" + String(hadAny))
     }
 
-    func displayName(for item: DemoTrack) -> String {
-        item.title
-    }
-
-    func displayName(for bvid: String, fallback: String) -> String {
-        guard let item = libraryTrack(bvid: bvid, cid: recentParts[bvid]) else { return fallback }
-        return displayName(for: item)
-    }
-
     /// feat 325 歌单自定义封面移除撤销: 撤销族第十八成员, 68 菜单
     /// 「恢复默认封面」破坏面补齐。单槽快照 + 5 秒窗口, 与 324 同族;
     /// 窗口内重新设置任何封面 (含从相册选图) 会盖掉更新动作, offer 门
@@ -1213,8 +1204,7 @@ final class MusicPlayerModel {
     /// 时按菜单按钮的禁用语义空转。
     func sortQueue(by key: QueueSortKey) {
         guard queue.count > 1 else { return }
-        applyQueueOrder(PlaybackState.queueSortOrder(rows: queue, order: queuePlaybackOrder, by: key,
-                                                    title: { self.displayName(for: $0) }))
+        applyQueueOrder(PlaybackState.queueSortOrder(rows: queue, order: queuePlaybackOrder, by: key))
     }
 
 
@@ -1332,7 +1322,7 @@ final class MusicPlayerModel {
                                downloadedOnly: Bool = false, sort: PlaybackState.LibrarySort = .title) -> [Int] {
         return PlaybackState.libraryVisibleIndices(
             rows: libraryTracks.enumerated().map { index, track in
-                (index: index, title: displayName(for: track), artist: track.artist, duration: track.duration)
+                (index: index, title: track.title, artist: track.artist, duration: track.duration)
             },
             bvids: libraryTracks.map(\.bvid),
             counts: sort == .plays ? playCounts : [:],
@@ -2017,7 +2007,7 @@ final class MusicPlayerModel {
         } else {
             rememberTracks([item])
             insertQueueRows([item], next: true)
-            showAppendToast(PlaybackState.nextUpToast(title: displayName(for: item)))
+            showAppendToast(PlaybackState.nextUpToast(title: item.title))
         }
     }
 
@@ -2773,7 +2763,7 @@ final class MusicPlayerModel {
     func playNext(at index: Int) {
         guard let plan = PlaybackState.queuePlayNextPlan(order: queuePlaybackOrder, playing: queueIndex,
                                                         selection: [index]) else { return }
-        let title = displayName(for: queue[index])
+        let title = queue[index].title
         applyQueueOrder(plan.order)
         showAppendToast(PlaybackState.nextUpToast(title: title))
     }
@@ -3905,7 +3895,7 @@ final class MusicPlayerModel {
             note("radio found nothing new")
             return
         }
-        setRadioSeed(displayName(for: source))
+        setRadioSeed(source.title)
         radioBvids.formUnion(fresh.map(\.bvid))
         rememberTracks(fresh)
         insertQueueRows(fresh)
@@ -5237,7 +5227,7 @@ final class MusicPlayerModel {
         smartQueue.append(contentsOf: queued)
         startSmartDownloadsIfAllowed()
         if showReceipt {
-            let label = queued.count == 1 ? "「\(displayName(for: first))」" : "\(queued.count) 首歌曲"
+            let label = queued.count == 1 ? "「\(first.title)」" : "\(queued.count) 首歌曲"
             let status = smartDownloadsAllowed ? "已加入下载队列" : (pathIsAvailable ? "等待 Wi-Fi 下载" : "等待网络连接")
             showAppendToast("\(label)\(status)")
         }
@@ -5702,7 +5692,7 @@ final class MusicPlayerModel {
         HistoryCSV.document(rows: recentBvids.compactMap { bvid in
             guard let playedAt = lastPlayedTable[bvid] else { return nil }
             let track = historyTrack(bvid: bvid)
-            let title = track.map { displayName(for: $0) }
+            let title = track?.title
                 ?? LocalPlayHistory.title(for: bvid)
                 ?? bvid
             return HistoryCSV.Row(title: title, artist: track?.artist ?? "",
@@ -7692,7 +7682,7 @@ extension MusicPlayerModel {
         let elapsed = isPlaying ? livePlaybackSeconds : elapsedSeconds
         let rate = nowPlayingRate
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: displayName(for: track),
+            MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
@@ -7702,7 +7692,7 @@ extension MusicPlayerModel {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         // feat 181 快照落盘：快捷指令查询意图的读数源。updateNowPlaying
         // 的全事件覆盖（播/停/seek/切歌/模式翻转）让快照永远跟走播放态。
-        LocalNowPlayingInfo.save(title: displayName(for: track), artist: track.artist, isPlaying: isPlaying)
+        LocalNowPlayingInfo.save(title: track.title, artist: track.artist, isPlaying: isPlaying)
         syncLiveActivity(allowStart: true, elapsed: elapsed)
         syncFeedbackActive()
         // Screen stays awake while video is sounding (every player app's
@@ -7720,7 +7710,7 @@ extension MusicPlayerModel {
     private func syncLiveActivity(allowStart: Bool = false, elapsed: Double? = nil) {
         activityPublisher.publish(allowStart: allowStart) {
             PlaybackActivityAttributes.ContentState(
-                title: displayName(for: track), artist: track.artist, artworkURL: track.artworkURL,
+                title: track.title, artist: track.artist, artworkURL: track.artworkURL,
                 isVideo: mode == .video, rateStart: Date(),
                 elapsed: elapsed ?? (isPlaying ? livePlaybackSeconds : elapsedSeconds),
                 rate: nowPlayingRate, duration: duration, isPlaying: isPlaying,

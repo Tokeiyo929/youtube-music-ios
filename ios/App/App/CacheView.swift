@@ -19,7 +19,7 @@ struct CacheView: View {
     /// 行标题真源 (296 判例): 曲库命中 displayName, 未收录行回退 bvid。
     /// 行构造与播放成队共用同一解析门。
     private func cacheRowTitle(_ summary: StreamCache.TrackSummary) -> String {
-        player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid).map { player.displayName(for: $0) } ?? summary.id.bvid
+        player.libraryTrack(bvid: summary.id.bvid, cid: summary.id.cid)?.title ?? summary.id.bvid
     }
 
     /// feat 296/297 清单投影折出面 (type-check ladder): body 的重折叠
@@ -236,7 +236,7 @@ struct CacheView: View {
                 ForEach(player.downloadQueue, id: \.mediaID) { track in
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(player.displayName(for: track))
+                            Text(track.title)
                                 .lineLimit(2)
                             Text(track.artist.isEmpty ? track.bvid : track.artist)
                                 .font(.caption)
@@ -286,7 +286,7 @@ struct CacheView: View {
                 ForEach(player.downloadFailures, id: \.mediaID) { track in
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(player.displayName(for: track))
+                            Text(track.title)
                                 .lineLimit(2)
                             Text(track.artist.isEmpty ? track.bvid : track.artist)
                                 .font(.caption)
@@ -441,7 +441,7 @@ struct CacheView: View {
     // 不再承担整个 TrackSummary; 调用侧从 CacheListRow 摘字段, 摘除
     // CacheListRow→TrackSummary 的跨类型转换 (cannot convert 首拍)。
     private func cacheRow(_ id: StreamCache.TrackID, bytes: Int, track: DemoTrack?, loudness: Double?, isOrphan: Bool) -> some View {
-        let title = track.map { player.displayName(for: $0) } ?? id.bvid
+        let title = track?.title ?? id.bvid
         let artist = track?.artist ?? ""
         return HStack {
             VStack(alignment: .leading, spacing: 3) {

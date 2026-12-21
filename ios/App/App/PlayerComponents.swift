@@ -372,7 +372,7 @@ struct MiniPlayerBar: View {
                     .clipShape(RoundedRectangle(cornerRadius: 4))
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(player.displayName(for: player.track))
+                        Text(player.track.title)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                         Text(player.track.artist)
@@ -588,7 +588,7 @@ struct PlayerPreferencesView: View {
             LabeledContent("累计播放", value: "\(player.listenStatsTotal) 次")
             LabeledContent("最近 7 天收听", value: "\(player.listenStatsActiveDays(window: 7)) 天")
             ForEach(player.listenStatsTop, id: \.bvid) { entry in
-                LabeledContent(player.displayName(for: entry.bvid, fallback: entry.bvid), value: "\(entry.count) 次")
+                LabeledContent(player.historyTrack(bvid: entry.bvid)?.title ?? entry.bvid, value: "\(entry.count) 次")
             }
         }
         .confirmationDialog(

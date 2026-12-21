@@ -14,13 +14,9 @@ struct LibraryView: View {
         let visible = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
                                                    downloadedOnly: downloadedOnly, sort: sort)
         let tracks = visible.map { player.libraryTracks[$0] }
-        let displayTitles = tracks.map { player.displayName(for: $0) }
-        // feat 211 曲库字母索引条: only in the title sort with no filters
-        // and enough rows to scroll — recency/plays sorts order by other
-        // keys, and a filtered or tiny list has nowhere to jump to.
-        let letters = (sort == .title && query.isEmpty && !isSelecting && displayTitles.count > 1)
-            ? PlaybackState.libraryIndexLetters(for: displayTitles)
-            : []
+        let showsIndex = sort == .title && query.isEmpty && !isSelecting && tracks.count > 1
+        let displayTitles = showsIndex ? tracks.map(\.title) : []
+        let letters = PlaybackState.libraryIndexLetters(for: displayTitles)
         let visibleIDs = isSelecting ? Set(tracks.map(\.mediaID)) : []
         let checked = selection.intersection(visibleIDs)
         NavigationStack {
@@ -278,7 +274,7 @@ private struct LibraryRowButton: View {
                         .foregroundStyle(isChecked ? Color.primary : Color.secondary)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(player.displayName(for: track))
+                    Text(track.title)
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                     Text("\(track.artist) · \(PlaybackState.clockText(track.duration)) · \(player.playCount(for: track.bvid)) 次")
