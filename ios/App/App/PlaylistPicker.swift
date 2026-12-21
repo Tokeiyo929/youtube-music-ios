@@ -182,8 +182,7 @@ private struct SaveToPlaylistSheet: View {
         guard let target else { return }
         switch transfer.action {
         case .move:
-            player.addTracksToPlaylist(target, tracks: transfer.tracks)
-            player.removePlaylistTracks(name: transfer.source, ids: Set(transfer.tracks.map(\.mediaID)))
+            player.movePlaylistTracks(transfer.tracks, from: transfer.source, to: target)
         case .copy:
             add(transfer.tracks, to: target)
         }

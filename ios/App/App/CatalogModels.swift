@@ -1294,32 +1294,68 @@ enum LocalPlaylistStore {
         defaults.set(lists, forKey: storageKey)
     }
 
-    /// Batch removal (the playlist multi-select's 移除): drops every
-    /// selected track from the list in one store write, keeping the
-    /// remaining order intact. An unknown list, an empty selection, or a
-    /// selection nothing matches are all inert. Returns how many entries
-    /// actually left, for the toast.
-    @discardableResult
-    static func remove(bvids: Set<String>, name: String, defaults: UserDefaults = .standard) -> Int {
-        var lists = dictionary(defaults: defaults)
-        guard !name.isEmpty, var joined = lists[name], !bvids.isEmpty else { return 0 }
-        let before = joined.count
-        joined.removeAll { bvids.contains($0) }
-        guard joined.count != before else { return 0 }
-        lists[name] = joined
-        defaults.set(lists, forKey: storageKey)
-        return before - joined.count
+    struct RowEdit {
+        let name: String
+        let before: [String]
+        let after: [String]
+        var destination: (name: String, before: [String], after: [String])?
+
+        var removedCount: Int { before.count - after.count }
+
+        func matches(_ rows: (String) -> [String]?) -> Bool {
+            guard rows(name) == after else { return false }
+            guard let destination else { return true }
+            return rows(destination.name) == destination.after
+        }
     }
 
-    /// feat 251's undo write-back: restores one list's rows wholesale.
-    /// The caller gates it through PlaybackState.playlistUndoEligible, so
-    /// the overwrite never swallows a concurrent edit. An unknown list or
-    /// a blank name is inert — undo never conjures a list into being.
-    static func restoreRows(_ rows: [String], name: String, defaults: UserDefaults = .standard) {
+    // A move writes both playlists together. The input order is the order shown in the list.
+    @discardableResult
+    static func remove(_ keys: [String], from name: String, movingTo target: String? = nil,
+                       identity: (String) -> String = { $0 }, defaults: UserDefaults = .standard) -> RowEdit? {
         var lists = dictionary(defaults: defaults)
-        guard !name.isEmpty, lists[name] != nil else { return }
-        lists[name] = rows
+        guard let before = lists[name] else { return nil }
+        let selected = Set(keys.map(identity))
+        var removed = Set<String>()
+        let after = before.filter { row in
+            let id = identity(row)
+            if !selected.contains(id) { return true }
+            removed.insert(id)
+            return false
+        }
+        guard !removed.isEmpty else { return nil }
+        var edit = RowEdit(name: name, before: before, after: after)
+        if let target {
+            guard target != name, let existing = lists[target] else { return nil }
+            var seen = Set(existing.map(identity))
+            let additions = keys.filter { key in
+                let id = identity(key)
+                return removed.contains(id) && seen.insert(id).inserted
+            }
+            let joined = existing + additions
+            lists[target] = joined
+            edit.destination = (target, existing, joined)
+        }
+        lists[name] = after
         defaults.set(lists, forKey: storageKey)
+        return edit
+    }
+
+    #if DEBUG
+    static func seedRows(_ rows: [String], name: String) {
+        var lists = dictionary(defaults: .standard)
+        lists[name] = rows
+        UserDefaults.standard.set(lists, forKey: storageKey)
+    }
+    #endif
+
+    static func restoreRows(_ edit: RowEdit, defaults: UserDefaults = .standard) -> Bool {
+        var lists = dictionary(defaults: defaults)
+        guard edit.matches({ lists[$0] }) else { return false }
+        lists[edit.name] = edit.before
+        if let target = edit.destination { lists[target.name] = target.before }
+        defaults.set(lists, forKey: storageKey)
+        return true
     }
 
     /// feat 308 删除歌单撤销的快照: 行表之外还盖删除时顺带死的四张子表
@@ -1382,24 +1418,16 @@ enum LocalPlaylistStore {
         return true
     }
 
-    /// Dedupe one list (feat 98's 歌单去重 menu action): keeps each track's
-    /// first occurrence and drops later repeats in one store write, so the
-    /// remaining order is the deduped original order. An unknown list or
-    /// a blank name is inert; a list with no repeats is inert too — the
-    /// write only lands when something actually left. Returns how many
-    /// rows left, for the toast (the same deduplicationToast the queue
-    /// sheet uses).
-    @discardableResult
     static func deduplicate(_ name: String, identity: (String) -> String = { $0 },
-                            defaults: UserDefaults = .standard) -> Int {
+                            defaults: UserDefaults = .standard) -> RowEdit? {
         var lists = dictionary(defaults: defaults)
-        guard !name.isEmpty, var joined = lists[name] else { return 0 }
-        let plan = PlaybackState.playlistDeduplicationPlan(bvids: joined.map(identity))
-        guard !plan.isEmpty else { return 0 }
-        joined = joined.indices.filter { !plan.contains($0) }.map { joined[$0] }
-        lists[name] = joined
+        guard let before = lists[name] else { return nil }
+        let duplicates = PlaybackState.playlistDeduplicationPlan(bvids: before.map(identity))
+        guard !duplicates.isEmpty else { return nil }
+        let after = before.indices.compactMap { duplicates.contains($0) ? nil : before[$0] }
+        lists[name] = after
         defaults.set(lists, forKey: storageKey)
-        return plan.count
+        return RowEdit(name: name, before: before, after: after)
     }
 
     /// Merges one list into another (the 歌单合并 flow): joins every

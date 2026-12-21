@@ -1634,21 +1634,14 @@ final class MusicPlayerModel {
 
     @discardableResult
     func removePlaylistTracks(name: String, ids: Set<DemoTrack.MediaID>) -> Int {
-        let before = playlistKeys(name)
-        let keys = Set(before.filter { key in
-            playlistMediaID(key).map { ids.contains($0) } ?? false
-        })
-        let removed = LocalPlaylistStore.remove(bvids: keys, name: name)
-        if removed > 0 {
-            // feat 251: arms the playlist undo pill. The snapshot keeps
-            // the pre-removal rows; the offer gate re-checks the live
-            // store, so any later edit silently disarms the write-back.
-            let message = PlaybackState.playlistRemoveToast(removed: removed)
-            playlistUndo.snapshot = PlaylistUndo(message: message, name: name, rows: before, removed: keys)
-            refreshPlaylists()
-            note(message)
-        }
-        return removed
+        guard let edit = LocalPlaylistStore.remove(ids.map(\.key), from: name, identity: playlistIdentity) else { return 0 }
+        return recordPlaylistEdit(edit, message: PlaybackState.playlistRemoveToast(removed: edit.removedCount))
+    }
+
+    func movePlaylistTracks(_ tracks: [DemoTrack], from source: String, to target: String) {
+        guard let edit = LocalPlaylistStore.remove(tracks.map(\.mediaID.key), from: source, movingTo: target,
+                                                  identity: playlistIdentity) else { return }
+        recordPlaylistEdit(edit, message: "已移到「\(target)」")
     }
 
     /// Playlist edit's 合并: moves every source track into the target in
@@ -1667,27 +1660,10 @@ final class MusicPlayerModel {
         return added
     }
 
-    /// Playlist edit's 去重: runs the core plan (feat 98) through the
-    /// store — first occurrence wins, later duplicates dropped — and
-    /// returns the removal count for the toast. The queue never
-    /// reorders; only stored rows shrink, so refreshed indices stay
-    /// valid.
     @discardableResult
     func deduplicatePlaylist(_ name: String) -> Int {
-        let before = playlistKeys(name)
-        let removed = LocalPlaylistStore.deduplicate(name, identity: playlistIdentity)
-        refreshPlaylists()
-        note("playlist \(name) deduplicated -\(removed)")
-        if removed > 0, !before.isEmpty {
-            // feat 303: same undo pill as 251, deduped shape. The keys
-            // set holds exactly the duplicated identities (keep-first),
-            // so the offer gate's playlistDedupeEligible can verify the
-            // surviving shape and the write-back replays `before`.
-            let keys = PlaybackState.playlistDedupeRemovedKeys(before: before, identity: playlistIdentity)
-            let message = PlaybackState.playlistDedupeToast(removed: removed)
-            playlistUndo.snapshot = PlaylistUndo(message: message, name: name, rows: before, removed: keys, deduped: true)
-        }
-        return removed
+        guard let edit = LocalPlaylistStore.deduplicate(name, identity: playlistIdentity) else { return 0 }
+        return recordPlaylistEdit(edit, message: PlaybackState.playlistDedupeToast(removed: edit.removedCount))
     }
 
     /// Reads one list's pin flag straight from the store: the row menu's
@@ -2808,41 +2784,34 @@ final class MusicPlayerModel {
         return true
     }
 
-    // MARK: Playlist removal undo (feat 251)
-
     struct PlaylistUndo {
         let message: String
-        fileprivate let name: String
-        fileprivate let rows: [String]
-        fileprivate let removed: Set<String>
-        /// feat 303: 去重形状旗——removed 键保首删尾 (playlistDedupeEligible
-        /// 门) 而非 251 的全删 (playlistUndoEligible 门)。var+默认值：带默认
-        /// 值的 let 不进 memberwise init，新构造点会炸。
-        fileprivate var deduped: Bool = false
+        fileprivate let edit: LocalPlaylistStore.RowEdit
     }
 
     private let playlistUndo = UndoWindow<PlaylistUndo>()
 
-    /// The offer survives the snapshot only while the live store still
-    /// matches "snapshot minus removed" (the subsequence gate) — any other
-    /// edit to the playlist in the window silently disarms the pill so the
-    /// restore never swallows it.
+    @discardableResult
+    private func recordPlaylistEdit(_ edit: LocalPlaylistStore.RowEdit, message: String) -> Int {
+        refreshPlaylists()
+        playlistUndo.snapshot = PlaylistUndo(message: message, edit: edit)
+        note(message)
+        return edit.removedCount
+    }
+
     func playlistUndoOffer(for name: String) -> PlaylistUndo? {
-        guard let undo = playlistUndo.snapshot, undo.name == name,
-              let current = playlists.first(where: { $0.name == undo.name })?.bvids,
-              PlaybackState.playlistUndoOfferEligible(current: current, before: undo.rows, removed: undo.removed, deduped: undo.deduped)
-        else { return nil }
+        guard let undo = playlistUndo.snapshot, undo.edit.name == name,
+              undo.edit.matches({ key in playlists.first { $0.name == key }?.bvids }) else { return nil }
         return undo
     }
 
     @discardableResult
     func undoPlaylistChange(in name: String) -> Bool {
         guard let undo = playlistUndoOffer(for: name) else { return false }
-        LocalPlaylistStore.restoreRows(undo.rows, name: undo.name)
-        refreshPlaylists()
+        let restored = LocalPlaylistStore.restoreRows(undo.edit)
         playlistUndo.snapshot = nil
-        note("playlist change undone")
-        return true
+        refreshPlaylists()
+        return restored
     }
 
     // MARK: History removal undo (feat 307)

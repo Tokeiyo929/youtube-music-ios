@@ -403,57 +403,8 @@ struct PlaybackState {
         "已从歌单移除 \(removed) 首"
     }
 
-    /// feat 251 歌单移除撤销的子序列门: 撤销 pill 只在移除之后歌单再无
-    /// 任何其他改动时武装 — 当前行恰为快照前行剔除被移除键后的残序。
-    /// 重排/追加/二次改动都会使门落空 (pill 静默消失), 整表写回因此不
-    /// 吞旁路修改。键集语义与 store.remove 的 removeAll 对齐: 同键重复
-    /// 行视作一并移除。Pure so the core test layer pins it.
-    static func playlistUndoEligible(current: [String], before: [String], removed: Set<String>) -> Bool {
-        current == before.filter { !removed.contains($0) }
-    }
-
-    /// feat 303 去重撤销的形状门: 与 251 的键集全删不同, 去重保首个出现
-    /// 删掉后面的 — removed 键在 before 里的第一次出现必须活下来。未删除
-    /// 键的重复行照旧全保留 (store 从不擅自去重)。重排/追加/二次改动同
-    /// 样落空。Pure so the core test layer pins it.
-    static func playlistDedupeEligible(current: [String], before: [String], removed: Set<String>) -> Bool {
-        var seen: Set<String> = []
-        var expected: [String] = []
-        for key in before {
-            if removed.contains(key) && !seen.insert(key).inserted { continue }
-            expected.append(key)
-        }
-        return current == expected
-    }
-
-    /// feat 303's removed set: exactly the keys whose identity already
-    /// appeared earlier in `before` — keep-first means the first sight
-    /// survives and every later sighting is dropped. Keys without a
-    /// resolvable identity are untouchable (the store skips them too).
-    /// Generic so the model can hand its MediaID resolver without
-    /// dragging DemoTrack into the pure layer.
-    static func playlistDedupeRemovedKeys<ID: Hashable>(before: [String], identity: (String) -> ID?) -> Set<String> {
-        var seen: Set<ID> = []
-        var removed: Set<String> = []
-        for key in before {
-            guard let id = identity(key) else { continue }
-            if !seen.insert(id).inserted { removed.insert(key) }
-        }
-        return removed
-    }
-
-    /// feat 303 去重撤销 pill 的措辞 (toast 文案与 pill message 同源, 251
-    /// 的 playlistRemoveToast 同族 — 歌单域说 移除, 不说 已移出)。
     static func playlistDedupeToast(removed: Int) -> String {
         "去重完成：移除 \(removed) 首重复"
-    }
-
-    /// 251 门与 303 门的调度: deduped 旗选门, 调用侧 (playlistUndoOffer)
-    /// 不感知形状。纯函数, 双门各自被 core 钉测。
-    static func playlistUndoOfferEligible(current: [String], before: [String], removed: Set<String>, deduped: Bool) -> Bool {
-        deduped
-            ? playlistDedupeEligible(current: current, before: before, removed: removed)
-            : playlistUndoEligible(current: current, before: before, removed: removed)
     }
 
     /// feat 307 历史删除撤销的门: 撤销只补缺口——被删键仍不在当前表里
