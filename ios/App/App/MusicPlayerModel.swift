@@ -830,9 +830,11 @@ final class MusicPlayerModel {
         let resumeOnRecovery = isNetworkResumeOn && !pathIsAvailable && sleepTimer != .afterTrack
         if isPlaying { pausePlayback(resumeOn: resumeOnRecovery ? .network : nil) }
         isResolveFailed = true
-        guard shouldAdvance else { return }
+        guard shouldAdvance, pendingPlayback == nil else { return }
         consecutiveResolveFailures += 1
-        scheduleAdvance()
+        if let next = playbackOrder.nextAfterFailure(consecutiveResolveFailures) {
+            startTrack(at: next)
+        }
     }
 
     private static func controlStatusName(_ status: AVPlayer.TimeControlStatus) -> String {
@@ -1364,8 +1366,8 @@ final class MusicPlayerModel {
         }
     }
 
-    func play(at index: Int, startAt seconds: Double? = nil, fadeIn: Bool = false) async {
-        await startTrack(at: index, startAt: seconds, fadeIn: fadeIn)?.value
+    func play(at index: Int, startAt seconds: Double? = nil) async {
+        await startTrack(at: index, startAt: seconds)?.value
     }
 
     @discardableResult
@@ -3585,25 +3587,22 @@ final class MusicPlayerModel {
         return true
     }
 
-    /// Repeat-one must restart from the head: play() on an item parked at its
-    /// own end is a no-op, so the explicit seek is what makes it actually loop.
-    /// Other modes follow the pure repeatAdvance decision, nil meaning stop.
     private func handleTrackEnd() {
-        // A boundary at the last sample may deliver only the end notification.
         if rewindLoopIfNeeded(at: 1) { return }
         let fadeIn = trackFade == .falling
         pausePlayback(atEnd: true)
         countedSelection = nil
+        advanceAfterTrack(fadeIn: fadeIn, allowRadio: isRadioOn)
+    }
+
+    private func advanceAfterTrack(fadeIn: Bool, allowRadio: Bool) {
         let next = playbackOrder.automaticNext(repeatMode)
         if sleepTimer.stopsAtTrackEnd(next: next) {
             queueEnded = sleepTimer == .afterQueue
             setSleepTimer(.off)
             return
         }
-        if next == nil && !isRadioOn {
-            queueEnded = true
-            return
-        }
+        guard pendingPlayback == nil else { return }
         if repeatMode == .one {
             seek(to: 0)
             if fadeIn {
@@ -3612,40 +3611,25 @@ final class MusicPlayerModel {
             }
             startPlayback()
             updateNowPlaying()
-            return
+        } else if let next {
+            startTrack(at: next, fadeIn: fadeIn)
+        } else if allowRadio {
+            continueWithRadio(fadeIn: fadeIn)
+        } else {
+            queueEnded = true
         }
-        scheduleAdvance(fadeIn: fadeIn)
     }
 
-    private func scheduleAdvance(fadeIn: Bool = false) {
-        guard pendingPlayback == nil else { return }
+    private func continueWithRadio(fadeIn: Bool) {
         let request = UUID()
         pendingPlayback = request
         Task {
-            defer { if pendingPlayback == request { pendingPlayback = nil } }
             guard pendingPlayback == request else { return }
-            if isResolveFailed {
-                if let next = playbackOrder.nextAfterFailure(consecutiveResolveFailures) {
-                    await play(at: next)
-                }
-                return
-            }
+            await extendQueueWithRadio()
+            guard pendingPlayback == request else { return }
+            pendingPlayback = nil
             guard progress >= 1 else { return }
-            var next = playbackOrder.automaticNext(repeatMode)
-            if next == nil && isRadioOn {
-                await extendQueueWithRadio()
-                guard pendingPlayback == request, progress >= 1, isRadioOn, repeatMode == .off else { return }
-                next = playbackOrder.automaticNext(.off)
-            }
-            // The user can change the timer while recommendations load.
-            if sleepTimer.stopsAtTrackEnd(next: next) {
-                queueEnded = sleepTimer == .afterQueue
-                setSleepTimer(.off)
-            } else if let next {
-                await play(at: next, fadeIn: fadeIn)
-            } else {
-                queueEnded = true
-            }
+            advanceAfterTrack(fadeIn: fadeIn, allowRadio: false)
         }
     }
 

@@ -10319,12 +10319,7 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("270-history-play-all") { cont.resume() }
         }
-        // 拍2: playHistoryAll 同真路径接管——判据只读队列状态面。QFix0 非
-        // 真 cid, 挂载腿会走 failPlayback → scheduleAdvance(nextAfterFailure)
-        // 把游标从 0 推到 1 (run 50299580971: ok2 假在 index=1)——推进速度
-        // 跟着解析快慢掷骰, 慢解析 3s 窗内还停在 0。队列接管面 (count/序/
-        // cid/非随机) 与挂载命运无关, 所以游标收 [0,1]: 2 行队列推进一次
-        // 封顶, 不可能有第三个落点。
+        // 测试曲目可能解析失败并自动跳到第二首，保留两个合法位置。
         await player.playHistoryAll(plan, shuffle: false)
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         let took = player.queue.map(\.bvid)
