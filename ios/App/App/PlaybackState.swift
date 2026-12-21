@@ -106,10 +106,6 @@ enum SleepTimer {
 struct PlaybackState {
     private(set) var progress: Double = 0
     private(set) var lyricIndex = 0
-    /// feat 345 歌词偏移校准: 显示侧时间轴微调秒数 (钳 ±10s, 语义见
-    /// setLyricOffset)。行原始时间轴不动, 译文表/点击跳行/逐字 lineEnd
-    /// 都按原始秒读, 只有 now 侧加偏移。显式 Double: 0.5s 步进是小数。
-    private(set) var lyricOffset: Double = 0
     enum ResumeTrigger { case device, network, interruption }
     private var resumeTrigger: ResumeTrigger?
     private(set) var isPlaying = false
@@ -231,18 +227,6 @@ struct PlaybackState {
         updateLyricIndex()
     }
 
-    /// feat 345 歌词偏移校准: 正值让行提前激活 (歌词比音频晚出 → 提前校正),
-    /// 负值延后 (歌词比音频早出 → 延后校正)。生效侧不加 max(0,...) 钳制——
-    /// 负偏移下 intro 起点 rightly 沉入负秒, 二分自然给出 -1 (无激活行);
-    /// 钳制范围 ±10s 与 LocalLyricOffsetStore.clamped 同源, 恒等值 no-op
-    /// 不触发重算。
-    mutating func setLyricOffset(_ seconds: Double) {
-        let clamped = LocalLyricOffsetStore.clamped(seconds)
-        guard clamped != lyricOffset else { return }
-        lyricOffset = clamped
-        updateLyricIndex()
-    }
-
     mutating func play() {
         resumeTrigger = nil
         isPlaying = true
@@ -274,10 +258,7 @@ struct PlaybackState {
     }
 
     private mutating func updateLyricIndex() {
-        // feat 345: now 侧加偏移。负偏移可让 seconds 为负——二分自然命中
-        // lower=0 → index=-1 (无激活行), 不做 max(0,...) 钳 (钳了会让行 0
-        // 在 elapsed=0 恰被点亮, 与"intro 无激活行"语义冲突)。
-        let seconds = progress * duration + lyricOffset
+        let seconds = progress * duration
         var lower = 0
         var upper = lyricTimes.count
         while lower < upper {

@@ -55,10 +55,8 @@ private struct LyricLineRow: View {
         let font = Font.system(size: CGFloat(size * fontScale), weight: isActive ? .bold : .medium)
         if let sweepEnd, !reduceMotion {
             TimelineView(.animation(minimumInterval: 0.05, paused: !player.isPlaying || player.isBuffering)) { _ in
-                // feat 345: sweep 的 now 侧吃偏移 (行起点保持原始秒), 与
-                // lyricIndex 的生效侧同源——同一时刻同一偏移语义。
                 let count = KaraokeSweep.highlightedCount(text: line.text, start: line.seconds,
-                                                         end: sweepEnd, now: player.liveLyricSeconds + player.lyricOffset)
+                                                         end: sweepEnd, now: player.liveLyricSeconds)
                 SweptLyric(text: line.text, count: count)
                     .equatable()
                     .font(font)
@@ -113,36 +111,6 @@ struct LyricsView: View {
         .buttonBorderShape(.capsule)
         .tint(translationOn ? .white : Color.white.opacity(0.42))
         .accessibilityLabel(translationOn ? "关闭歌词翻译" : "开启歌词翻译")
-    }
-
-    /// feat 345 歌词偏移校准: 微调 per-track 显示时间轴 (±10s, 0.5s 步进)。
-    /// 歌词比音频早出选「延后」(负偏移), 晚出选「提前」(正偏移); 行原始
-    /// 时间戳不动, 译文表/点击跳行都不受影响。菜单展开态是 UIKit Menu
-    /// 拍不到, 判据面走模型合同 (probe 直驱 calibrateLyricOffset)。
-    private var offsetMenu: some View {
-        Menu {
-            Section("歌词偏移") {
-                Button("歌词提前 0.5 秒") { player.calibrateLyricOffset(by: 0.5) }
-                Button("歌词延后 0.5 秒") { player.calibrateLyricOffset(by: -0.5) }
-                Button("重置歌词偏移", systemImage: "arrow.counterclockwise") {
-                    player.resetLyricOffset()
-                }
-                .disabled(player.lyricOffset == 0)
-            }
-        } label: {
-            Label(offsetMenuLabel, systemImage: "metronome")
-                .font(.caption.weight(.semibold))
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .tint(player.lyricOffset == 0 ? Color.white.opacity(0.42) : .white)
-        .accessibilityLabel("歌词偏移校准")
-    }
-
-    /// 菜单门面现值: 0 → 「偏移」, 非零带符号 (正=提前、负=延后)。
-    private var offsetMenuLabel: String {
-        guard player.lyricOffset != 0 else { return "偏移" }
-        return String(format: "偏移 %+.1fs", player.lyricOffset)
     }
 
     /// 译文按原文行的时间戳索引:渲染时逐行查表,某行没有对应译文
@@ -212,9 +180,6 @@ struct LyricsView: View {
     private var lyricToolbar: some View {
         HStack(spacing: 8) {
             Spacer()
-            if !player.lyricsFace.isEmpty {
-                offsetMenu
-            }
             if !player.lyricsFace.isEmpty,
                (!player.track.lyricsTranslation.isEmpty || player.subtitleDualAvailable) {
                 translationToggle

@@ -91,19 +91,12 @@ final class MusicPlayerModel {
             if currentLyricIndex != playbackState.lyricIndex {
                 currentLyricIndex = playbackState.lyricIndex
             }
-            if lyricOffset != playbackState.lyricOffset {
-                lyricOffset = playbackState.lyricOffset
-            }
         }
     }
     private(set) var progress: Double = 0
     private(set) var isPlaying = false
     private(set) var duration = DemoTrack.bilibiliSample.duration
     private(set) var currentLyricIndex = 0
-    /// feat 345 歌词偏移校准显示面: 镜像 playbackState.lyricOffset (didSet
-    /// 同步), sweep 的 now 侧和校准菜单的现值展示都读它; 唯一写方是
-    /// setLyricOffset 路径。
-    private(set) var lyricOffset: Double = 0
     var presentedSheet: PlayerSheet? {
         didSet {
             if !lockScreenLyricsOn, (oldValue?.id == PlayerSheet.lyrics.id) != (presentedSheet?.id == PlayerSheet.lyrics.id) {
@@ -894,7 +887,6 @@ final class MusicPlayerModel {
 
     private func resetTimeline(for track: DemoTrack) {
         playbackState = PlaybackState(duration: track.duration, lyricTimes: lyricsFace.map(\.seconds))
-        playbackState.setLyricOffset(LocalLyricOffsetStore.offset(forTrackID: track.mediaID.key) ?? 0)
     }
 
     private func prepareTrack(_ target: DemoTrack, fadeIn: Bool = false) {
@@ -1087,8 +1079,7 @@ final class MusicPlayerModel {
         guard isPlaying, !needsStream else { return }
         let boundary = abLoopStart == nil ? nil : abLoopEnd.map { $0 * duration }
         let followsLyrics = lockScreenLyricsOn || presentedSheet?.id == PlayerSheet.lyrics.id
-        playbackClock.observe(activePlayer, loopEnd: boundary, lyrics: followsLyrics ? lyricsFace : [],
-                              lyricOffset: lyricOffset) { [weak self] in
+        playbackClock.observe(activePlayer, loopEnd: boundary, lyrics: followsLyrics ? lyricsFace : []) { [weak self] in
             self?.syncFromPlayer()
         }
     }
@@ -3626,22 +3617,6 @@ final class MusicPlayerModel {
 
     func seekToLyric(seconds: Double) {
         seek(to: seconds)
-    }
-
-    func calibrateLyricOffset(by delta: Double) {
-        applyLyricOffset(lyricOffset + delta)
-    }
-
-    func resetLyricOffset() {
-        applyLyricOffset(0)
-    }
-
-    private func applyLyricOffset(_ value: Double) {
-        capturePlaybackPosition()
-        playbackState.setLyricOffset(value)
-        LocalLyricOffsetStore.save(lyricOffset == 0 ? nil : lyricOffset, forTrackID: track.mediaID.key)
-        observePlaybackClock()
-        if lockScreenLyricsOn { syncLiveActivity() }
     }
 
     private func recordAudiblePlay() {

@@ -2396,48 +2396,6 @@ enum LocalLyricScaleStore {
     }
 }
 
-/// 每个分 P 独立保存显示偏移。正值提前高亮，点击歌词仍跳到原始时间。
-enum LocalLyricOffsetStore {
-    static let storageKey = "local_lyric_offsets"
-    static let offsetRange: ClosedRange<Double> = -10...10
-
-    static func clamped(_ value: Double) -> Double {
-        guard value.isFinite else { return 0 }
-        return min(max(value, offsetRange.lowerBound), offsetRange.upperBound)
-    }
-
-    static func offset(forTrackID id: String, defaults: UserDefaults = .standard) -> Double? {
-        guard !id.isEmpty, let map = loadMap(defaults) else { return nil }
-        return map[id]
-    }
-
-    /// nil 移除该行 (重置语义); 恒等值不写盘。
-    static func save(_ offset: Double?, forTrackID id: String, defaults: UserDefaults = .standard) {
-        guard !id.isEmpty else { return }
-        var map = loadMap(defaults) ?? [:]
-        guard let offset else {
-            guard map[id] != nil else { return }
-            map[id] = nil
-            persist(map, defaults)
-            return
-        }
-        let value = clamped(offset)
-        guard map[id] != value else { return }
-        map[id] = value
-        persist(map, defaults)
-    }
-
-    private static func loadMap(_ defaults: UserDefaults) -> [String: Double]? {
-        guard let data = defaults.data(forKey: storageKey) else { return nil }
-        return try? JSONDecoder().decode([String: Double].self, from: data)
-    }
-
-    private static func persist(_ map: [String: Double], _ defaults: UserDefaults) {
-        guard let data = try? JSONEncoder().encode(map) else { return }
-        defaults.set(data, forKey: storageKey)
-    }
-}
-
 /// Persisted Up Next queue: the whole queue and the playing slot survive
 /// relaunches, so an offline start (catalog fetch fails) still opens with
 /// the previous session's queue instead of the lone sample. Online starts
